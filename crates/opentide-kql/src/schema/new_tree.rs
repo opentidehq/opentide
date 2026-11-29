@@ -31,15 +31,14 @@ pub(crate) fn analyze(
     catalog: &Catalog,
     clean: bool,
 ) -> Analysis {
-    run(root, source, lines, catalog, clean, true).out
+    run(root, source, lines, catalog, clean, false).out
 }
 
 /// What a query returns: the schema of its one tabular statement, and where
 /// that statement's last operator (or its source, when it has none) is.
 /// `None` when the query has no tabular statement or several of them.
 ///
-/// The pass runs without the comma quirk ([`comma_quirk`], #1386): a
-/// `project`, `extend` or `summarize` list of several items leaves the
+/// A `project`, `extend` or `summarize` list of several items leaves the
 /// columns it names, as Kusto does. No diagnostic is made. A schema the pass
 /// cannot follow is [`Known::Open`]; the caller says "unknown" for it.
 pub(crate) fn output(
@@ -48,7 +47,7 @@ pub(crate) fn output(
     lines: &LineIndex<'_>,
     catalog: &Catalog,
 ) -> Option<(Schema, ByteSpan)> {
-    let pass = run(root, source, lines, catalog, false, false);
+    let pass = run(root, source, lines, catalog, false, true);
     match pass.queries.as_slice() {
         [(schema, at)] => Some((schema.clone(), *at)),
         _ => None,
@@ -61,7 +60,7 @@ fn run<'a>(
     lines: &'a LineIndex<'a>,
     catalog: &'a Catalog,
     clean: bool,
-    quirk: bool,
+    keep_schemas: bool,
 ) -> Pass<'a> {
     let mut pass = Pass {
         source,
@@ -69,7 +68,7 @@ fn run<'a>(
         lines,
         out: Analysis::default(),
         diagnose: clean,
-        quirk,
+        keep_schemas,
         depth: 0,
         function_schemas: HashMap::new(),
         bodies_read: 0,
@@ -83,11 +82,10 @@ fn run<'a>(
             K::QUERY => {
                 if let Some(body) = child_of(&child, K::TABULAR_EXPRESSION) {
                     let schema = pass.tabular(&body, &scope);
-                    // Only [`output`] (the pass without the comma quirk)
-                    // reads what each statement returns: the diagnostics
+                    // Only [`output`] reads what each statement returns: the diagnostics
                     // pass neither walks to its last operator nor keeps its
                     // schema (ADR 0014's allocation budget).
-                    if !pass.quirk {
+                    if pass.keep_schemas {
                         // The last operator, else the source.
                         let last = body
                             .children()
@@ -96,7 +94,7 @@ fn run<'a>(
                             .map_or_else(|| span(&body), |node| span(&node));
                         pass.queries.push((schema, last));
                     }
-                } else if !pass.quirk {
+                } else if pass.keep_schemas {
                     // A statement the pass does not read: what the query
                     // returns is not known.
                     pass.queries.push((Schema::open(), span(&child)));
@@ -159,9 +157,9 @@ struct Pass<'a> {
     lines: &'a LineIndex<'a>,
     out: Analysis,
     diagnose: bool,
-    /// Whether [`comma_quirk`] applies: on for the diagnostics, off for
-    /// [`output`].
-    quirk: bool,
+    /// Whether the pass keeps what each statement returns: on for
+    /// [`output`], off for the diagnostics.
+    keep_schemas: bool,
     /// Each tabular statement's schema and its last operator's span, in
     /// order ([`output`]).
     queries: Vec<(Schema, ByteSpan)>,
@@ -226,21 +224,6 @@ impl Defined {
             crate::schema::tests::count_name_compared();
             n == name
         })
-    }
-}
-
-/// Matches a quirk of the tree-sitter pass: it read the items of `project`,
-/// `extend` and either list of `summarize` by a field that also holds the
-/// commas between them, and took each comma for an item it cannot name, so
-/// a list of two or more items leaves the schema open (no column
-/// diagnostic after it). Kept for parity with the engine this one replaces
-/// (epic #1219); #1386 removes it after the port, behind a measurement of
-/// every new `kql_unknown_column` over the corpora.
-/// [`output`] runs the pass without it, so the schema it returns is what
-/// Kusto returns.
-fn comma_quirk(quirk: bool, out: &mut Schema, items: usize) {
-    if quirk && items >= 2 {
-        out.make_open();
     }
 }
 
@@ -761,7 +744,6 @@ impl<'a> Pass<'a> {
             K::EXTEND_OPERATOR | K::SERIALIZE_OPERATOR => {
                 let mut out = input.clone();
                 let mut defined = Defined::default();
-                comma_quirk(self.quirk, &mut out, op.children().count());
                 for item in op.children() {
                     match self.column_item(&item, &input, scope, op_span, Some(&defined)) {
                         Item::Named(names, type_name) => {
@@ -964,7 +946,6 @@ impl<'a> Pass<'a> {
             ..input.clone()
         };
         let mut defined = Defined::default();
-        comma_quirk(self.quirk, &mut out, op.children().count());
         for item in op.children() {
             match self.column_item(&item, &input, scope, op_span, Some(&defined)) {
                 Item::Named(names, type_name) => {
@@ -1020,8 +1001,6 @@ impl<'a> Pass<'a> {
         let (by_items, aggregates): (Vec<SyntaxNode>, Vec<SyntaxNode>) = items
             .into_iter()
             .partition(|n| by_at.is_some_and(|at| n.text_range().start() >= at));
-        comma_quirk(self.quirk, &mut out, by_items.len());
-        comma_quirk(self.quirk, &mut out, aggregates.len());
         let mut by_columns = Vec::new();
         for item in &by_items {
             match self.column_item(item, &ctx_input, scope, op_span, None) {
