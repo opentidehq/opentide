@@ -12,6 +12,7 @@ Usage: cargo xtask <COMMAND>
 Commands:
   check-layers       Check that every dependency between workspace crates points down the layer table (xtask/layers.toml, plan section 4)
   check-toml-values  Check that `toml::Value`, `toml::Table` and `toml::map` appear in the workspace's library code only in the modules xtask/src/toml_values.rs lists (#1967)
+  check-languages    Check that every query language (LanguageId::QUERY_LANGUAGES) has the artefacts of the add-language checklist, but the gaps xtask/src/languages.rs grandfathers (#2237)
   coverage           Check each workspace crate's line coverage against its gate (xtask/coverage.toml, plan section 5.4)
   conformance        Run every operation of tests/conformance/manifest.json on every corpus through the Rust, Python and Node SDKs and require byte-identical documents (UC-5.4, #839)
   corpus             Generate the heavy workspace, run the fault catalogue against the oracle, report coverage (UC-0.6, #804); `corpus help` lists its commands

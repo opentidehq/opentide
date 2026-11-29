@@ -1,0 +1,251 @@
+//! The send phase of a run: the plan's header, the sender, and each
+//! platform's checklist step as its rules are sent.
+
+use std::time::Instant;
+
+use anstyle::Style;
+use indexmap::IndexMap;
+use opentide_compile::Json as CJson;
+use opentide_compile::plan;
+use opentide_compile::strategy::StatusStrategy;
+use opentide_connectors::Environment;
+use opentide_workspace::Workspace;
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    Args, Context, DeployLog, NOT_ATTEMPTED, PERSIST_EXTERNALLY_ENV, Raised, Sender, Stops,
+    Unpromote, counts_text,
+};
+use crate::render::glyphs;
+use crate::render::progress::{Step, StepStatus};
+use crate::render::text::Text;
+
+/// The plan's header line, then the line of its changes.
+pub(super) fn header(
+    cx: &Context<'_>,
+    runs: &[StatusStrategy],
+    platforms: usize,
+    tenant_count: usize,
+    changes: &[plan::Change],
+) {
+    let separator = format!(" {} ", glyphs::SEPARATOR);
+    // The header is bold throughout, its labels bold and dim.
+    let bold_dim = Style::new().bold().dimmed();
+    let mut header = Text::styled("Deploy plan", &Style::new().bold());
+    header.append(&format!("{separator}strategy "), &bold_dim);
+    let strategy_names: Vec<&str> = runs.iter().map(|run| run.name()).collect();
+    header.append(&strategy_names.join(" "), &Style::new().bold());
+    header.append(
+        &format!("{separator}{}", plan::scope_text(platforms, tenant_count)),
+        &bold_dim,
+    );
+    cx.lines.line(&header, false);
+    cx.lines.line(
+        &Text::styled(&plan::message(changes), &Style::new().dimmed()),
+        false,
+    );
+}
+
+/// A rule no tenant takes was never sent: skipped, with why, never
+/// `deployed` (#1653).
+pub(super) fn log_unrouted(
+    workspace: &Workspace,
+    unrouted: &[(String, String, String)],
+    log: &mut DeployLog<'_>,
+) {
+    let index = workspace.index();
+    for (platform, uuid, reason) in unrouted {
+        let name = index
+            .get("rule", uuid)
+            .and_then(|object| object.root())
+            .map(CJson::from_node)
+            .and_then(|data| data.get("name").and_then(CJson::as_str).map(str::to_owned))
+            .unwrap_or_else(|| uuid.clone());
+        log.unrouted(platform, uuid, &name, reason);
+    }
+}
+
+/// The run's sender, before it sends anything.
+pub(super) fn sender<'s, 'c>(
+    args: &Args,
+    cx: &'s Context<'c>,
+    workspace: &'s Workspace,
+    compile: &'s opentide_compile::Context<'s>,
+    runs: &'s [StatusStrategy],
+    sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
+) -> Sender<'s, 'c> {
+    Sender {
+        cx,
+        workspace,
+        compile,
+        runs,
+        wide: args.wide,
+        persist: args.persist_state_externally
+            || cx
+                .env
+                .get(PERSIST_EXTERNALLY_ENV)
+                .is_some_and(|v| !v.is_empty()),
+        failed: false,
+        failures: Vec::new(),
+        stopped_tenants: Vec::new(),
+        warned: false,
+        sentinel_warned,
+        environment: Environment::from_pairs(cx.env.iter()),
+        cancel: CancellationToken::new(),
+        runtime: opentide_connectors::runtime::shared(),
+    }
+}
+
+/// Sends to each platform of `order`, one checklist step each
+/// ([`platform_step`]). A platform that stops the run leaves every platform
+/// after it skipped, not attempted. The platforms the run deployed to, and
+/// the stop with its platform.
+pub(super) fn send_all(
+    cx: &Context<'_>,
+    sender: &mut Sender<'_, '_>,
+    order: &IndexMap<String, Vec<String>>,
+    found: &super::deploy_retire::Found,
+    log: &mut DeployLog<'_>,
+    promoted: &mut Unpromote,
+) -> (Vec<String>, Option<(String, Raised)>) {
+    let total = order.len();
+    let mut deployed: Vec<String> = Vec::new();
+    let mut failure: Option<(String, Raised)> = None;
+    let mut completed = 0;
+    let mut steps: Vec<Step> = Vec::new();
+    for (system, uuids) in order {
+        let (step, sent, halted) = platform_step(sender, system, uuids, found, log, promoted);
+        completed += 1;
+        cx.lines.step(&step, completed, total);
+        steps.push(step);
+        if let Some(raised) = halted {
+            failure = Some((system.clone(), raised));
+            break;
+        }
+        if sent && deployed_to(sender, log, system) {
+            deployed.push(system.clone());
+        }
+    }
+    if let Some((system, _)) = &failure {
+        let after = order
+            .keys()
+            .position(|name| name == system)
+            .map_or(order.len(), |at| at + 1);
+        for rest in order.keys().skip(after) {
+            let mut step = Step::new(rest);
+            step.unit = "rule".into();
+            step.status = StepStatus::Skipped;
+            step.detail = NOT_ATTEMPTED.into();
+            completed += 1;
+            cx.lines.step(&step, completed, total);
+            steps.push(step);
+        }
+    }
+    cx.lines.checklist(&steps);
+    (deployed, failure)
+}
+
+/// One platform's checklist step: its rules sent, then the rules whose file
+/// is gone retired. The step, whether the platform's sends ran to their
+/// end, and the stop of a platform that stops the run (an interrupt).
+fn platform_step(
+    sender: &mut Sender<'_, '_>,
+    system: &str,
+    uuids: &[String],
+    found: &super::deploy_retire::Found,
+    log: &mut DeployLog<'_>,
+    promoted: &mut Unpromote,
+) -> (Step, bool, Option<Raised>) {
+    let mut step = Step::new(system);
+    step.unit = "rule".into();
+    let retirements: Vec<&super::deploy_retire::Retirement> = found.on(system).collect();
+    step.count = Some(uuids.len() + retirements.len());
+    let step_started = Instant::now();
+    let failed_before = sender.failed;
+    let mut sent = false;
+    let mut halted = None;
+    let deployed_here = if uuids.is_empty() {
+        Ok(())
+    } else {
+        sender.platform(system, uuids, log)
+    };
+    // The rules whose file is gone, once the platform's own are sent.
+    let deployed_here = match deployed_here {
+        Ok(()) if !retirements.is_empty() && !sender.interrupted() => {
+            sender.retire(system, &retirements, log)
+        }
+        other => other,
+    };
+    // A platform that stopped its own tenants on an interrupt returns:
+    // the run stops after it all the same.
+    let deployed_here = match deployed_here {
+        Ok(()) if sender.interrupted() => Err(Raised::new("interrupted").stopping(Stops::Run)),
+        other => other,
+    };
+    match deployed_here {
+        // An interrupt: nothing more is sent.
+        Err(raised) if raised.stops == Stops::Run => {
+            step.status = StepStatus::Failed;
+            log.unreached(None, "not_attempted", NOT_ATTEMPTED);
+            step.outcome = Some(counts_text(&log.platform_results(system)));
+            halted = Some(raised);
+        }
+        // The platform could not deploy (its tenants, its plugin): the
+        // run fails, its rules not sent are not attempted, and the other
+        // platforms go on.
+        Err(raised) => {
+            let error = raised.error();
+            tracing::error!(
+                system,
+                detail = error.as_str(),
+                critical = true,
+                "platform_deployment_failed"
+            );
+            sender.unusable(system, None, &error);
+            log.unreached(
+                Some(system),
+                "not_attempted",
+                &format!("not attempted: {system} failed"),
+            );
+            step.status = StepStatus::Failed;
+            step.outcome = Some(counts_text(&log.platform_results(system)));
+        }
+        Ok(()) => {
+            sent = true;
+            log.settle(system);
+            let mine = log.platform_results(system);
+            step.outcome = Some(counts_text(&mine));
+            step.status = if mine.iter().any(|result| result.status == "failed")
+                || (sender.failed && !failed_before)
+            {
+                StepStatus::Failed
+            } else {
+                StepStatus::Ok
+            };
+        }
+    }
+    // What reached a tenant stays promoted, whatever ends the run next.
+    promoted.received(&log.results);
+    step.seconds = step_started.elapsed().as_secs_f64();
+    (step, sent, halted)
+}
+
+/// Whether the run deployed to `system`: a tenant was planned there, and
+/// not every one could be used. A platform none of whose tenants could be
+/// used deployed nothing.
+fn deployed_to(sender: &Sender<'_, '_>, log: &DeployLog<'_>, system: &str) -> bool {
+    let planned_on: Vec<Option<&str>> = log
+        .planned
+        .keys()
+        .filter(|(name, _)| name == system)
+        .map(|(_, tenant)| tenant.as_deref())
+        .collect();
+    let unusable = !planned_on.is_empty()
+        && planned_on.iter().all(|tenant| {
+            sender
+                .stopped_tenants
+                .iter()
+                .any(|(platform, stopped)| platform == system && Some(stopped.as_str()) == *tenant)
+        });
+    !unusable && !planned_on.is_empty()
+}

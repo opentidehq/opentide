@@ -365,6 +365,9 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("editors/zed/opentide.json", {"wiring"}),
         ("src/opentide/_native/__init__.pyi", {"wiring", "stubs"}),
         ("tests/bench/instructions.toml", {"wiring"}),
+        ("scripts/engine/oracles/README.md", {"wiring"}),
+        ("highlights/generated/kql.tmLanguage.json", {"wiring"}),
+        ("docs/engine/LANGUAGE.md", {"wiring", "website"}),
         # The pages that restate the platform registry (platform_docs).
         ("AGENTS.md", {"wiring"}),
         ("docs/cli/new.md", {"wiring", "website"}),
@@ -377,7 +380,7 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         # What opentidehq/website syncs and publishes: docs/ (the website guard).
         ("docs/sdk/typescript.md", {"website"}),
         ("docs/meta.json", {"website"}),
-        ("docs/engine/THROUGHPUT.md", {"website"}),
+        ("docs/engine/THROUGHPUT.md", {"wiring", "website"}),
         # Not docs/: the root guides and the changelog are not synced.
         ("README.md", set()),
         ("CHANGELOG.md", set()),

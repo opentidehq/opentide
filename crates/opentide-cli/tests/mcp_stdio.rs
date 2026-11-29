@@ -640,7 +640,7 @@ fn a_native_server_ignores_opentide_fetch() {
     client.close();
 }
 
-/// Which protocol versions the server speaks, as rmcp 3.9 gives it (UC-3.7):
+/// Which protocol versions the server speaks, as rmcp 3.12 gives it (UC-3.7):
 /// `initialize` negotiates every version before 2026-07-28 and answers the
 /// newest of them (`2025-11-25`) to a client that asks for more; the
 /// 2026-07-28 revision's stateless requests, which carry their version and

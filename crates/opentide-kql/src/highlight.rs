@@ -193,7 +193,18 @@ pub(crate) fn capture(token: &SyntaxToken, parent: K) -> Option<&'static str> {
             return Some("keyword");
         }
         (K::CONTROL_COMMAND, K::DOT | K::IDENT) => return Some("error"),
+        // `a.b(1)`: the member called is a function.
+        (K::MEMBER_EXPR, K::IDENT)
+            if token
+                .parent()
+                .and_then(|p| p.parent())
+                .is_some_and(|g| g.kind() == K::MEMBER_CALL_EXPR) =>
+        {
+            return Some("function");
+        }
         (K::MEMBER_EXPR, K::IDENT) => return Some("property"),
+        // `view() { ... }`: the one word of a function definition.
+        (K::FUNCTION_DEFINITION, K::IDENT) => return Some("keyword"),
         (K::FUNCTION_CALL, K::IDENT) => return Some("function"),
         (K::TYPE | K::TABLE_COLUMN, K::IDENT) => return Some("type"),
         (K::TABLE_REF, K::IDENT) => {

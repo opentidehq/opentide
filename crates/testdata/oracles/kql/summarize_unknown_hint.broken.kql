@@ -1,0 +1,1 @@
+SigninLogs | summarize hint.x=1 count() by UserPrincipalName
