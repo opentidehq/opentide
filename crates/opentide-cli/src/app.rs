@@ -4774,6 +4774,79 @@ mod tests {
     }
 
     #[test]
+    fn validate_query_live_reports_a_rule_file_that_is_not_one_mapping_as_yaml_parse() {
+        // Part of #1659: `deploy` reported such a file as `yaml_parse` with its
+        // place (D9), and `validate query --live` still stopped with
+        // `command_failed`, an absolute path and no diagnostics.
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations/platforms")).unwrap();
+        std::fs::write(
+            dir.path()
+                .join(".opentide/configurations/platforms/sentinel.toml"),
+            "[platform]\nenabled = true\n",
+        )
+        .unwrap();
+        let repo = dir.path().display().to_string();
+        for (name, text, place, said) in [
+            (
+                "broken.yaml",
+                "name: [\n",
+                "objects/rules/broken.yaml:2:1",
+                "while parsing a node, did not find expected node content",
+            ),
+            (
+                "list.yaml",
+                "- a\n- b\n",
+                "objects/rules/list.yaml:1:1",
+                "expected a mapping at the top of the file, found a list",
+            ),
+        ] {
+            std::fs::write(rules.join(name), text).unwrap();
+            let command = "validate query --live --platform sentinel";
+            let line = format!("--repo {repo} --json {command}");
+            let ran = dispatched(&line, &[], false);
+            assert_eq!(ran.code, 1, "{name}: {}{}", ran.stdout, ran.stderr);
+            let document: serde_json::Value = serde_json::from_str(&ran.stdout)
+                .unwrap_or_else(|err| panic!("{name}: {err}: {}", ran.stdout));
+            assert_eq!(
+                document["failure"]["code"], "yaml_parse",
+                "{name}: {document}"
+            );
+            let message = document["failure"]["message"].as_str().unwrap_or_default();
+            assert!(
+                message.starts_with(&format!("{place}: ")) && message.contains(said),
+                "{name}: {message}"
+            );
+            let found = &document["diagnostics"][0];
+            assert_eq!(found["code"], "yaml_parse", "{name}: {document}");
+            assert_eq!(found["path"], format!("objects/rules/{name}"), "{name}");
+            assert!(found["line"].as_u64().is_some(), "{name}: {found}");
+            assert!(found["column"].as_u64().is_some(), "{name}: {found}");
+            // The text modes frame it above the `✗` line.
+            let human = dispatched(&format!("--repo {repo} {command}"), &[], false);
+            assert_eq!(human.code, 1, "{name}");
+            for part in [
+                "error[yaml_parse]: Could not parse object YAML",
+                &format!("╭─▶ {place}"),
+            ] {
+                assert!(
+                    human.stderr.contains(part),
+                    "{name}: {part}\n{}",
+                    human.stderr
+                );
+            }
+            assert!(
+                human.stderr.contains(&format!("{place}: ")),
+                "{name}: {}",
+                human.stderr
+            );
+            std::fs::remove_file(rules.join(name)).unwrap();
+        }
+    }
+
+    #[test]
     fn an_agent_at_a_terminal_keeps_each_line_whole() {
         // Review of #1691: an agent's pty is a terminal, and its output
         // must not wrap there either.
