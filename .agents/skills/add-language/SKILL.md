@@ -58,8 +58,8 @@ highlighter is not a language, and a platform whose language is unspecified gets
 entry that waives nothing); a new language adds none.
 
 - Falco and Exabeam: two parsers, a hand-written verdict parser beside a CST that only
-  highlights (#1612). Exabeam has no `.ungram`; Falco has one, whose typed AST no check reads
-  yet.
+  highlights (#1612). Exabeam has no `.ungram`; Falco has one, and `src/lower.rs` reads
+  libsinsp's AST off its typed AST.
 - Datadog, CQL and SPL generate a typed AST that no analysis reads; KQL's is read only by its
   conformance hooks (`src/inspect.rs`) (#2236).
 - kuery and Lucene, whose trees have a few kinds, and YARA, which reads `yara-x-parser`'s tree,

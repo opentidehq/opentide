@@ -35,7 +35,7 @@ A language has one tree per query: the checks, the highlight and the assists rea
 tree, in one walk (ADR 0014 §5a). Falco and Exabeam, which keep a hand-written verdict parser (the
 ports of libsinsp's parser and of the specification's reference checker) beside a CST
 (`src/cst.rs`) for highlighting and fields, are an exception (#1612), not a model (Falco's tree
-has a `.ungram`, whose typed AST no check reads yet); the
+has a `.ungram`, and `src/lower.rs` reads libsinsp's AST off its typed AST); the
 [`add-language`](../add-language/SKILL.md) skill lists every exception once.
 
 ## The crate layout (ADR 0017)
