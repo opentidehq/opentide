@@ -12,7 +12,9 @@ pub struct Rule {
     /// The document.
     pub data: Json,
     /// The document as read, for a compiler that needs a scalar as written
-    /// (Falco reads list items and exception values as text).
+    /// (Falco reads list items and exception values as text). A rule for a
+    /// tenant ([`crate::modifiers::rule_for_tenant`]) holds the platform
+    /// block's modified keys here as it does in `data`.
     pub node: std::sync::Arc<opentide_schema::node::Node>,
     /// `metadata.uuid`, in its canonical form ([`canonical_uuid`]).
     pub uuid: String,
