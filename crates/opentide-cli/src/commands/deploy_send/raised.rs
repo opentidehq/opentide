@@ -3,7 +3,7 @@
 //! error read as a failure in words.
 
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::{DeployError, DeployScope};
+use opentide_connectors::connector::{DeployError, DeployFailure, DeployScope};
 
 use super::{RuleResult, bounded};
 use crate::json::{Json, Object};
@@ -191,6 +191,19 @@ pub(super) fn coded_failure(failed: DeployError) -> Raised {
         Some(code) => raised(&coded(code, error)),
         None => raised(&error),
     })
+}
+
+/// A failure's words with its code first (`code: message`), as the row of a
+/// rule or tenant a platform's own sender reports shows it (#1909). A message
+/// that already starts with the code (an Exabeam tenant error's own text)
+/// is not given it twice.
+pub(super) fn coded_text(failure: &DeployFailure) -> String {
+    let prefix = format!("{}:", failure.code);
+    if failure.message.starts_with(&prefix) {
+        failure.message.clone()
+    } else {
+        format!("{} {}", prefix, failure.message)
+    }
 }
 
 /// *error* with *code* before its message (`code: message`), as the row's

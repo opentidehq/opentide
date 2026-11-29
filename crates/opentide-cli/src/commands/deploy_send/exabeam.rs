@@ -9,7 +9,7 @@ use opentide_schema::platforms::PlatformId;
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
-    operation_of, raised,
+    coded_text, operation_of, raised,
 };
 use crate::commands::deploy_state::{ExternalId, StateError};
 
@@ -239,14 +239,16 @@ impl Sender<'_, '_> {
             critical = true,
             "exabeam_tenant_deployment_failed"
         );
+        // The code leads the row's error, as a rule's failure's does (#1909).
+        let text = coded_text(&error.failure);
         if self.before_any_rule(connection, platform, tenant, log) {
             // The sign-in or the connection failed on the tenant's first
             // request: no rule was sent (#1701).
-            self.unused(platform, tenant, log, &error.failure.message);
+            self.unused(platform, tenant, log, &text);
             return Ok(());
         }
         self.failed = true;
-        result.fail(&error.failure.message);
+        result.fail(&text);
         log.finished(result);
         // An interrupt stops the run, not the tenant.
         if self.interrupted() {

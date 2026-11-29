@@ -1467,6 +1467,16 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
             .contains("HTTP 500"),
         "{rows:?}"
     );
+    // The code leads the row's error, as every other platform's does
+    // (#1909).
+    assert!(
+        rows[0]
+            .1
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("sysdig_request_failed: "),
+        "{rows:?}"
+    );
     let state = std::fs::read_to_string(
         ws.path()
             .join(format!(".opentide/states/deployment/{uuid}.json")),
@@ -4112,6 +4122,76 @@ fn exabeam_stops_a_tenant_refusing_the_token_on_a_rule() {
     rt.block_on(server.verify());
     assert_failed_before_any_rule(&sent, "exabeam", "lab", "");
     assert_tenant_stopped(&sent, "lab");
+}
+
+/// An Exabeam tenant that signs in and then never answers the first rule's
+/// first request (the connection closes once it is read) fails with
+/// `exabeam_tenant_unreachable`, and the code leads the tenant's error, as a
+/// rule's failure's does (#1909). The connector's text carries no code of
+/// its own for a request that got no answer.
+#[test]
+fn exabeam_names_the_code_of_a_tenant_that_never_answers() {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        // The sign-in is answered; every later request is read, then dropped.
+        let mut answered = false;
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buffer = vec![0_u8; 65536];
+            let _ = stream.read(&mut buffer);
+            if !answered {
+                answered = true;
+                let body = r#"{"access_token": "t1", "token_type": "Bearer", "expires_in": 14400}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: \
+                     {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        }
+    });
+    let setup = format!(
+        "region = \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\nclient_secret = \
+         \"$EXABEAM_CLIENT_SECRET\"\napi_url = \"http://{address}/\"\n"
+    );
+    let env = Env::from_pairs([
+        ("EXABEAM_CLIENT_ID".to_owned(), "id".to_owned()),
+        ("EXABEAM_CLIENT_SECRET".to_owned(), "secret".to_owned()),
+    ]);
+    let ws = workspace(
+        "exabeam",
+        "lab",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "First rule",
+                "00000000-0000-4000-8099-000000000213",
+                "A.",
+                EXABEAM_BLOCK,
+            ),
+        )],
+    );
+    let (sent, text) = deploy(
+        ws.path(),
+        "exabeam",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_failed_before_any_rule(&sent, "exabeam", "lab", "exabeam_tenant_unreachable: ");
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    let error = failures[0].get("error").and_then(Json::as_str).unwrap();
+    assert_eq!(
+        error.matches("exabeam_tenant_unreachable").count(),
+        1,
+        "{text}"
+    );
 }
 
 /// A push's environment in GitHub Actions for `ws`.
@@ -7602,7 +7682,7 @@ fn tenants_deploying_at_once_report_and_record_in_the_plans_order() {
     assert_eq!(
         value(&sent, "error"),
         &Json::str(
-            "Deployment to sysdig failed on First: create rule: HTTP 500: {\"id\": 10} (and 3 \
+            "Deployment to sysdig failed on First: sysdig_request_failed: create rule: HTTP 500: {\"id\": 10} (and 3 \
              more failures)"
         )
     );
