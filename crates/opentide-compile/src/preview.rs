@@ -1002,6 +1002,22 @@ mod tests {
         }
     }
 
+    /// Only a deployer that reads the tenant's `setup` has keys, and each key
+    /// is named once: Defender's requests carry no `setup` value, the one
+    /// deployer without.
+    #[test]
+    fn tenant_keys_belong_to_the_deployers_that_read_the_setup() {
+        for platform in PlatformId::ALL {
+            let keys = tenant_keys(platform);
+            let reads_setup =
+                matches!(platform, deployer!()) && platform != PlatformId::MicrosoftDefender;
+            assert_eq!(!keys.is_empty(), reads_setup, "{platform}");
+            let mut seen = std::collections::BTreeSet::new();
+            assert!(keys.iter().all(|key| seen.insert(*key)), "{platform}");
+        }
+        assert_eq!(tenant_keys(PlatformId::SentinelOne), ["url", "site_id"]);
+    }
+
     #[test]
     fn a_block_dumps_in_its_models_order_with_its_defaults() {
         let block: Json = serde_json::from_str(
