@@ -64,6 +64,20 @@ pub struct Declared {
     pub tenants: Vec<String>,
 }
 
+/// A `visibility.toml` its model refuses ([`declared`]): the model's first
+/// error, as the report's `problem` words it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "visibility.toml could not be read: {}{message}",
+    if at.is_empty() { String::new() } else { format!("{at}: ") }
+)]
+pub struct VisibilityError {
+    /// The dotted path of the error, empty at the root.
+    pub at: String,
+    /// The model's message.
+    pub message: String,
+}
+
 /// The `[[logsources]]` of a merged `visibility.toml` tree, checked by its
 /// model (`visibility::1.0`): the sources, or why the file could not be read
 /// (its first error).
@@ -71,7 +85,7 @@ pub struct Declared {
 /// # Errors
 ///
 /// The model's first error, as the report's `problem` words it.
-pub fn declared(tree: &Node) -> Result<Vec<Declared>, String> {
+pub fn declared(tree: &Node) -> Result<Vec<Declared>, VisibilityError> {
     let mut cx = Context::new();
     let model = VisibilityConfig::from_node(tree, &mut cx);
     let errors = cx.into_errors();
@@ -84,15 +98,10 @@ pub fn declared(tree: &Node) -> Result<Vec<Declared>, String> {
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(".");
-            return Err(format!(
-                "visibility.toml could not be read: {}{}",
-                if at.is_empty() {
-                    String::new()
-                } else {
-                    format!("{at}: ")
-                },
-                error.message
-            ));
+            return Err(VisibilityError {
+                at,
+                message: error.message.clone(),
+            });
         }
         (None, None) => return Ok(Vec::new()),
     };
@@ -565,9 +574,21 @@ mod tests {
     fn a_file_its_model_refuses_is_a_problem() {
         let tree = opentide_schema::node::load("logsources:\n- {name: x}\n").unwrap();
         let problem = declared(tree.root().unwrap()).unwrap_err();
-        assert!(
-            problem.starts_with("visibility.toml could not be read: "),
-            "{problem}"
+        assert!(!problem.at.is_empty(), "{problem:?}");
+        assert_eq!(
+            problem.to_string(),
+            format!(
+                "visibility.toml could not be read: {}: {}",
+                problem.at, problem.message
+            )
+        );
+        let root = VisibilityError {
+            at: String::new(),
+            message: "expected a table é😀".to_owned(),
+        };
+        assert_eq!(
+            root.to_string(),
+            "visibility.toml could not be read: expected a table é😀"
         );
     }
 
