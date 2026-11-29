@@ -439,7 +439,7 @@ impl Workspace {
     /// what [`names::facts`] reads of a file, which files are objects or
     /// sources (`identity_changed`), the configuration, or the whole
     /// workspace. A keystroke's run made them again from every rule, about a
-    /// fifth of its time at 5,000 rules (#2122).
+    /// third of its time at 5,000 rules (#2122).
     pub(crate) fn name_groups(&self) -> &NameGroups {
         self.name_groups
             .get_or_init(|| NameGroups::new(&self.index))
