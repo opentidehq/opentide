@@ -331,7 +331,7 @@ pub const EXCEPTIONS: &[Exception] = &[
         language: "yara",
         artefact: Artefact::Ungram,
         owner: "ADR 0012",
-        why: "a recovering tree beside YARA-X's own grammar, older than the .ungram rule",
+        why: "reads yara-x-parser's CST and AST: YARA-X is the language (#1225, decision 7.3)",
     },
     Exception {
         language: "datadog",
