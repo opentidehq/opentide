@@ -163,10 +163,10 @@ impl Source {
         }
     }
 
-    /// Whether only indentation comes before `index` on its line. PyYAML
-    /// ends a block scalar at the start of the next token's line, where
-    /// saphyr ends it at that token: either way the scalar's last line is
-    /// the one before.
+    /// Whether only indentation comes before `index` on its line. saphyr
+    /// ends a block scalar at the next token, a parser that ends it at the
+    /// start of that token's line marks one line later: either way the
+    /// scalar's last line is the one before.
     fn at_line_start(&self, index: usize) -> bool {
         let mut at = index;
         while at > 0 {
@@ -181,7 +181,7 @@ impl Source {
 }
 
 /// The rule files under `rules_dir`, `*.yaml` and `*.yml` at any depth, in
-/// path order; a linked folder is not entered (`Path.rglob`).
+/// path order; a linked folder is not entered.
 fn rule_files(rules_dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = walkdir::WalkDir::new(rules_dir)
         .min_depth(1)
@@ -551,7 +551,7 @@ pub fn run(repo: Option<&str>, env: &Env, cwd: &Path) -> Report {
     migrate(&workspace, &rules)
 }
 
-/// Moves every vendor id under `rules_dir` into shards (`run_migrate_state`).
+/// Moves every vendor id under `rules_dir` into shards.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn migrate(workspace: &Path, rules_dir: &Path) -> Report {
     if let Some(rule) = opentide_compile::git::state_ignore(workspace) {
@@ -1157,7 +1157,7 @@ mod tests {
         };
         let root = document.root().unwrap();
         let a = root.get("a").unwrap();
-        // PyYAML ends `b` at the start of `c`'s line: the blank line goes too.
+        // `b` ends before `c`'s line: the blank line goes too.
         assert_eq!(source.last_line(a.get("b").unwrap()), 4);
         assert_eq!(source.last_line(a.get("c").unwrap()), 6);
         assert_eq!(source.last_line(a.get("d").unwrap()), 9);

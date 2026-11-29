@@ -1233,8 +1233,8 @@ impl Run<'_> {
     }
 
     /// `opentide validate query`, from its parsed arguments. The options of
-    /// `validate` it also takes, typed before `query`, are its own
-    /// (`hand_down`); the others are refused, as is one typed on both.
+    /// `validate` it also takes, typed before `query`, are its own; the
+    /// others are refused, as is one typed on both.
     fn validate_query(
         &self,
         validate: &crate::tree::ValidateArgs,
@@ -1290,8 +1290,8 @@ impl Run<'_> {
             return report;
         }
         if parsed.platform.is_none() {
-            // A live check reads one platform's tenants: refused, as the
-            // oracle refuses it (a usage failure writes no CI job summary).
+            // A live check reads one platform's tenants: refused as a usage
+            // failure, which writes no CI job summary.
             return validate_query::live_without_platform().report(validate_query::COMMAND);
         }
         let interrupt = &self.host.interrupt;
@@ -1466,7 +1466,7 @@ impl Run<'_> {
     }
 
     /// The CI run's warning of a deploy over the workspace's platforms that
-    /// matched no rule (`emit_warning`), on stdout before the result; none
+    /// matched no rule, on stdout before the result; none
     /// in the machine modes or outside CI.
     fn no_rules_warning(&self, report: &mut crate::commands::Report) {
         if ![
@@ -1555,7 +1555,7 @@ impl Run<'_> {
                 let mut report = self.deploy_send(deploy, parsed);
                 if every_platform {
                     // A run over the workspace's platforms that matched no
-                    // rule says so to the CI run as a whole (`emit_warning`).
+                    // rule says so to the CI run as a whole.
                     self.no_rules_warning(&mut report);
                 }
                 for line in self.push_note_lines(&report.warnings).into_iter().rev() {
@@ -1872,7 +1872,7 @@ impl Run<'_> {
                 .as_ref()
                 .map(|failure| (failure.code.clone(), failure.suggestion.clone())),
             // A result's `detail` is a `note:` and its `advice` a `help:`
-            // under the outcome (`REMEDIATION_FIELDS`).
+            // under the outcome.
             detail: data_text(&outcome.data, "detail"),
             advice: data_text(&outcome.data, "advice"),
             warnings: report.warnings.clone(),
@@ -1963,8 +1963,8 @@ impl Run<'_> {
 
 impl Run<'_> {
     /// `share` and its subcommands (UC-4.4b, #834): the group's options
-    /// handed down to the subcommand that takes them too, or refused
-    /// (`hand_down`, `refuse_dropped`), then the run.
+    /// handed down to the subcommand that takes them too, or refused, then
+    /// the run.
     fn share(
         &self,
         share: &crate::tree::ShareArgs,
@@ -2079,7 +2079,7 @@ impl Run<'_> {
             SkillsCommand::Show(_) => "setup skills show",
         };
         // The groups' own options, which the subcommand would ignore, and
-        // their paths, which it takes (`_hand_down`, `_group_path`).
+        // their paths, which it takes.
         let mut group_paths: Vec<String> = Vec::new();
         let mut refusal: Option<String> = None;
         let mut current = matches;
@@ -2888,8 +2888,8 @@ mod tests {
         assert_eq!(clock.len(), 8);
     }
 
-    /// The strings humantime gave (checked against Python's `datetime`) for
-    /// the instants where a hand-written calendar goes wrong.
+    /// The strings humantime gives for the instants where a hand-written
+    /// calendar goes wrong.
     #[test]
     fn framework_utc_stamps_at_calendar_edges() {
         let after = |secs: u64, micros: u64| {

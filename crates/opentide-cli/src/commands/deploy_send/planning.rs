@@ -129,7 +129,7 @@ fn run_strategies(result: &Object) -> Vec<StatusStrategy> {
     }
 }
 
-/// Counts the blocks a status kept out of the plan (`_report_skipped`).
+/// Counts the blocks a status kept out of the plan.
 fn report_skipped(
     result: &mut CommandResult,
     skipped: &[plan::Skipped],

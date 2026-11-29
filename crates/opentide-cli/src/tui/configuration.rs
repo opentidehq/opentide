@@ -193,7 +193,7 @@ fn userinfo() -> &'static Regex {
     pattern(&CELL, r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/?#]*@")
 }
 
-/// `str.isdigit`: not empty, every character a digit.
+/// Whether `part` is a list index: not empty, every character a digit.
 fn is_index(part: &str) -> bool {
     !part.is_empty() && part.chars().all(char::is_numeric)
 }
@@ -449,7 +449,7 @@ fn walk_schema(
 }
 
 /// `dotted path → the comment above it` in a bundled file (`lint.toml` has
-/// no schema; `_comment_descriptions`).
+/// no schema).
 fn comment_descriptions(text: Option<&str>) -> BTreeMap<String, String> {
     static EXAMPLE: OnceLock<Regex> = OnceLock::new();
     static HEADER: OnceLock<Regex> = OnceLock::new();
@@ -558,7 +558,7 @@ fn basic_string(value: &str) -> String {
 }
 
 /// What the raw view changes in a document, found on `toml_edit`'s tree of
-/// it (`_Redactor`), which keeps each value's bytes: a secret value is
+/// it, which keeps each value's bytes: a secret value is
 /// replaced, and a string whose URL names a user is written again with the
 /// user hidden. Inline tables are read key by key and arrays item by item, so
 /// a value is found however it is written; an array whose path is a secret is
@@ -737,7 +737,7 @@ fn quoted_key_end(text: &str) -> usize {
 }
 
 /// `text` read by `toml_edit`, with every secret value replaced and every
-/// URL user hidden (`_Redactor`).
+/// URL user hidden.
 fn redacted_text(text: &str, env: &Env) -> Result<String, ScanError> {
     let parsed = toml_edit::ImDocument::parse(text).map_err(|_| ScanError)?;
     let mut redactor = Redactor {
@@ -979,7 +979,7 @@ fn findings(resolved: &Node) -> BTreeMap<String, Vec<ConfigFinding>> {
     found
 }
 
-/// `validate --check sharing-config`'s findings (`load_sharing`), shown on
+/// `validate --check sharing-config`'s findings, shown on
 /// `sharing.toml`: the bundled file, then each configuration folder's in
 /// `folders`, read as they are. `sharing.toml` has a loader of its own, so
 /// the merged configuration does not hold it, and a file that does not
@@ -1186,7 +1186,7 @@ fn platform_cards(resolved: &Node, rules: &[(String, &Node)], env: &Env) -> Vec<
 
 /// The tab's content for the workspace at `root`, whose configuration
 /// resolved to `resolved` from the configuration folders `folders`; `rules`
-/// are its rule bodies by UUID (`load_configuration_view`).
+/// are its rule bodies by UUID.
 pub fn load(
     root: Option<&Path>,
     resolved: &Node,

@@ -31,7 +31,7 @@ pub struct Context<'a> {
 
 /// What a tool returns.
 enum Payload {
-    /// A dict.
+    /// An object.
     One(Json),
     /// A list (`search`).
     List(Vec<Json>),
@@ -151,7 +151,7 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
         Ok(Payload::One(payload)) if is_failure(name, &payload) => failed_result(&payload),
         Ok(Payload::One(payload)) => ok_result(&payload),
         Ok(Payload::List(items)) => list_result(&items),
-        // As MCPServer reports a tool that raised.
+        // A tool that raised is reported as an error result naming it.
         Err(message) => error_result(&format!("Error executing tool {name}: {message}")),
     }
 }
@@ -182,8 +182,8 @@ fn object_type(args: &Args<'_>) -> Result<String, String> {
     ))
 }
 
-/// A list payload as MCPServer returns one: a text block per item, and the
-/// list as `structuredContent.result`.
+/// A list payload: a text block per item, and the list as
+/// `structuredContent.result`.
 pub fn list_result(items: &[Json]) -> Value {
     let content: Vec<Value> = items
         .iter()
@@ -203,7 +203,7 @@ pub fn list_result(items: &[Json]) -> Value {
     })
 }
 
-/// A tool's payload as MCPServer returns a dict: its JSON in one text block.
+/// A tool's payload as an object: its JSON in one text block.
 pub fn ok_result(payload: &Json) -> Value {
     let text = document_text(payload, true);
     json!({

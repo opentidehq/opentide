@@ -1,4 +1,4 @@
-//! Elastic Security's sender (`ElasticDeploy`): the [`Sender`] methods that
+//! Elastic Security's sender: the [`Sender`] methods that
 //! deploy the rules of `--platform elastic`, and what a tenant's rules share.
 
 use opentide_compile::Json as CJson;
@@ -16,7 +16,7 @@ use crate::json::Json;
 
 impl Sender<'_, '_> {
     /// Elastic: each rule deleted, or checked then created or updated; a
-    /// tenant that refuses the key stops its batch (`ElasticDeploy`).
+    /// tenant that refuses the key stops its batch.
     pub(super) fn elastic(
         &mut self,
         batches: &[Batch],
@@ -286,7 +286,7 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// `_deployment_error` for an Elastic rule, with the fields its event logs.
+    /// The failure of an Elastic rule, with the fields its event logs.
     fn elastic_failure(
         &mut self,
         result: &mut RuleResult,

@@ -336,7 +336,7 @@ pub fn visibility_detail(
 
 // -- Configuration ------------------------------------------------------------
 
-/// The style of a finding's severity (`_SEVERITY_STYLE`).
+/// The style of a finding's severity.
 fn severity_style(severity: &str) -> Style {
     match severity {
         "error" => bold().fg(Color::Red),

@@ -1,4 +1,4 @@
-//! Graylog's sender (`GraylogDeploy`): the [`Sender`] methods that deploy
+//! Graylog's sender: the [`Sender`] methods that deploy
 //! the rules of `--platform graylog`.
 
 use opentide_compile::strategy::StatusStrategy;
@@ -19,7 +19,7 @@ impl Sender<'_, '_> {
     /// Graylog: the version is read once per tenant (a vulnerable one warned
     /// about), then each rule's event definition, compiled for it, is
     /// created, updated, unscheduled or deleted through the platform's
-    /// `Deployer` (`GraylogDeploy`).
+    /// `Deployer`.
     pub(super) fn graylog(
         &mut self,
         batches: &[Batch],
@@ -195,8 +195,7 @@ impl Sender<'_, '_> {
         };
         let compiled = Graylog::compile(self.compile, rule, target).map_err(|error| {
             // An alias the tenant does not define (or any other compile
-            // failure) fails the rule with its own code
-            // (`_deployment_error(exc.code)`), and the reason keeps the
+            // failure) fails the rule with its own code, and the reason keeps the
             // hint the dry run shows (what to add to which table).
             tracing::error!(
                 uuid = rule.uuid.as_str(),

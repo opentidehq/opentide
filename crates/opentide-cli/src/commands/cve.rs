@@ -84,7 +84,7 @@ impl Settings {
         })
     }
 
-    /// Where a record's page is (`page_url_for`).
+    /// Where a record's page is.
     pub fn links(&self) -> CveLinks {
         CveLinks::new(Some(&self.base_url), Some(&self.default_db_link))
     }

@@ -1506,7 +1506,7 @@ impl App {
     }
 
     /// The Configuration tab: the files on the left; on the right the one
-    /// highlighted, read or raw (`ConfigurationPane`).
+    /// highlighted, read or raw.
     fn draw_configuration(&mut self, frame: &mut Frame<'_>, area: Rect) {
         let Some(catalogue) = &self.catalogue else {
             return;

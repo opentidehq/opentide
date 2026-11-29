@@ -41,7 +41,7 @@ use anstyle::Style;
 
 const COMMAND: &str = "setup ci";
 
-/// `path` relative to `base` (`os.path.relpath`), through `..` when it is
+/// `path` relative to `base`, through `..` when it is
 /// outside it, with `/` between parts; `.` for `base` itself.
 pub(crate) fn shown_relative(path: &Path, base: &Path) -> String {
     match pathdiff::diff_paths(path, base) {
@@ -178,7 +178,7 @@ pub fn is_valid_branch_name(name: &str) -> bool {
             .is_some_and(|read| read == name)
 }
 
-/// `path` made absolute against `cwd` as `Path.resolve()` gives it: the
+/// `path` made absolute against `cwd`: the
 /// links of its existing part resolved (before the `..` that follow them),
 /// `.` and `..` folded, the part that does not exist yet kept.
 pub(crate) fn resolved(cwd: &Path, path: &Path) -> PathBuf {
@@ -319,7 +319,7 @@ pub(crate) struct PromotionOverride {
 const PROMOTION_TARGET_FLAG: &str = "--promotion-target";
 
 /// What `.opentide/configurations/deployment.toml` needs so `deploy`
-/// promotes as asked (`plan_promotion_override`).
+/// promotes as asked.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub(crate) fn promotion_override(
     root: &Path,
@@ -446,7 +446,7 @@ pub(crate) fn promotion_override(
 }
 
 /// The platforms whose file under `.opentide/configurations/platforms/`
-/// enables them, by file name (`discover_enabled_platforms`).
+/// enables them, by file name.
 fn enabled_platforms(stage: &stage::Stage, root: &Path) -> Vec<String> {
     let dir = root.join(".opentide/configurations/platforms");
     stage
@@ -597,7 +597,7 @@ pub(crate) fn statuses(root: &Path, cx: &Context<'_>) -> Result<Vec<String>, Str
         .map_err(|error| error.to_string())
 }
 
-/// The names of the statuses `deployment.toml` defines, in order (`str(entry.get("name"))`).
+/// The names of the statuses `deployment.toml` defines, in order.
 fn deployment_statuses(resolved: &Resolved) -> Vec<String> {
     let Some(Value::Seq(entries)) = resolved
         .get("deployment")
@@ -914,7 +914,7 @@ fn ignored_flag_warnings(args: &CiArgs, warnings: &mut Vec<String>) {
     }
 }
 
-/// `run_ci_setup`: everything but the writing.
+/// `setup ci`: everything but the writing.
 pub(crate) fn prepare(
     stage: &stage::Stage,
     args: &CiArgs,
@@ -1412,8 +1412,8 @@ mod tests {
         assert_eq!(resolved(&root, &root.join("a")), root.join("a"));
     }
 
-    /// `..` after a link climbs from where the link points, as
-    /// `Path.resolve()` does, not from the link's own folder.
+    /// `..` after a link climbs from where the link points, not from the
+    /// link's own folder.
     #[cfg(unix)]
     #[test]
     fn resolved_follows_a_link_before_its_parent_step() {

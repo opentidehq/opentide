@@ -1,4 +1,4 @@
-//! Bitdefender GravityZone's sender (`BitdefenderDeploy`): the [`Sender`]
+//! Bitdefender GravityZone's sender: the [`Sender`]
 //! methods that deploy the rules of `--platform bitdefender`.
 
 use opentide_compile::Json as CJson;
@@ -19,7 +19,7 @@ impl Sender<'_, '_> {
     /// Bitdefender GravityZone: each rule planned from deployment state,
     /// compiled for the tenant (its targets resolved), then created (its id
     /// recorded), updated or disabled with the whole payload, or deleted
-    /// (its id forgotten) (`BitdefenderDeploy.deploy_tenant`).
+    /// (its id forgotten).
     pub(super) fn bitdefender(
         &mut self,
         batches: &[Batch],

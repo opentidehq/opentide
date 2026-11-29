@@ -1,4 +1,4 @@
-//! Google Security Operations' sender (`GoogleSecopsDeploy`): the [`Sender`]
+//! Google Security Operations' sender: the [`Sender`]
 //! methods that deploy the rules of `--platform google_secops`.
 
 use opentide_compile::compiler::{Compiler, GoogleSecops};
@@ -17,8 +17,8 @@ use crate::commands::deploy_state::{ExternalId, StateError};
 
 impl Sender<'_, '_> {
     /// Google Security Operations: each rule verified, created, updated,
-    /// disabled, archived or deleted by the id deployment state records
-    /// (`GoogleSecopsDeploy`). Credentials that cannot be loaded, refused
+    /// disabled, archived or deleted by the id deployment state records.
+    /// Credentials that cannot be loaded, refused
     /// credentials or an instance that cannot be reached stop the tenant.
     pub(super) fn google_secops(
         &mut self,
@@ -274,7 +274,7 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// A Google SecOps tenant no rule can deploy to (`_tenant_failed`): its
+    /// A Google SecOps tenant no rule can deploy to: its
     /// *code* ([`CREDENTIALS_MISSING`], [`TENANT_UNAUTHORIZED`]) when the
     /// error names one, else `google_secops_tenant_unreachable`.
     fn google_secops_tenant_failed(&mut self, tenant: &str, code: Option<&str>, text: &str) {

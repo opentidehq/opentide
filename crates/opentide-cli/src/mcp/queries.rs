@@ -1,4 +1,4 @@
-//! The query tools (`tool_validate_query`, `tool_run_query`): one query
+//! The query tools, `validate_query` and `run_query`: one query
 //! checked offline on the engines, and with `live` the command line's own
 //! `validate query --live` and `query`, run in this process.
 
@@ -12,7 +12,7 @@ use crate::queries::Profiles;
 /// `run_query`'s default row limit (`MAX_QUERY_ROWS`).
 pub const MAX_QUERY_ROWS: i64 = 100;
 
-/// The platforms `run_query` runs on (`QUERY_PLATFORMS`), sorted.
+/// The platforms `run_query` runs on, sorted.
 pub fn query_platforms() -> Vec<&'static str> {
     crate::commands::query::query_platforms()
 }

@@ -229,8 +229,8 @@ pub fn shown_directory(path: &Path, cwd: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// `3 objects valid · 0.9s` or `2 errors in 1 file · 3 objects checked · 0.9s`
-/// (`validate_outcome_line`); `fix` is what `--fix` did.
+/// `3 objects valid · 0.9s` or `2 errors in 1 file · 3 objects checked · 0.9s`;
+/// `fix` is what `--fix` did.
 pub fn outcome_line(
     summary: &opentide_workspace::validate::Summary,
     failed: bool,

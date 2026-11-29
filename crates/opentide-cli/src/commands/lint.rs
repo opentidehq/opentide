@@ -71,7 +71,7 @@ pub struct Context<'a> {
     pub terminal: &'a Terminal,
 }
 
-/// The object files the run changed (`changed_files_under`): the diff
+/// The object files the run changed: the diff
 /// `deploy` reads, every file under the workspace rather than the rules
 /// folder's alone.
 fn changed_files(root: &Path, cwd: &Path, env: &Env, objects: &[PathBuf]) -> Changed {

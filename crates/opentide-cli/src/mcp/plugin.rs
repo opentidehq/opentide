@@ -69,7 +69,7 @@ pub fn is_agent_plugin_root(fs: &dyn FileSystem, path: &Path) -> bool {
 }
 
 /// `None` unless the server starts in `cwd`, an Agent Plugin root that is no
-/// workspace (`resolve_plugin_launch`). A workspace a variable names wins,
+/// workspace. A workspace a variable names wins,
 /// and a plugin that is also a detection workspace is served as one.
 pub fn resolve(fs: &dyn FileSystem, cwd: &Path, env: &Env) -> Option<PluginLaunch> {
     let set = |name: &str| env.get(name).filter(|value| !value.is_empty());

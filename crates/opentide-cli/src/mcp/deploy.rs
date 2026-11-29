@@ -1,4 +1,4 @@
-//! `deploy_rule` (`tool_deploy_rule`): one rule's deployment to a platform,
+//! `deploy_rule`: one rule's deployment to a platform,
 //! previewed (`dry_run`, the default: nothing is sent), or with `dry_run`
 //! false the command line's own `deploy --uuid` for that rule, run in this
 //! process with the run strategies the rule's platform status maps to.

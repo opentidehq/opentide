@@ -1,4 +1,4 @@
-//! Exabeam New-Scale SIEM's sender (`ExabeamDeploy`): the [`Sender`]
+//! Exabeam New-Scale SIEM's sender: the [`Sender`]
 //! methods that deploy the rules of `--platform exabeam`.
 
 use opentide_compile::Json as CJson;
@@ -14,7 +14,7 @@ use super::{
 use crate::commands::deploy_state::{ExternalId, StateError};
 
 impl Sender<'_, '_> {
-    /// Exabeam New-Scale SIEM (`ExabeamDeploy`): each rule planned from
+    /// Exabeam New-Scale SIEM: each rule planned from
     /// deployment state, then created after a name check, updated (or
     /// disabled) by the recorded id, or deleted. A refused key, a tenant
     /// without the licence or with no answer stops its batch.

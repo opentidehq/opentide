@@ -447,7 +447,7 @@ pub struct Screen<'a> {
     pub home: Option<&'a Path>,
 }
 
-/// The whole screen for `facts` (`home_view`), each line ending in `\n`.
+/// The whole screen for `facts`, each line ending in `\n`.
 pub fn render(facts: &Facts, screen: &Screen<'_>) -> String {
     let colour = screen.colour;
     let mut title = brand::pill(colour);
