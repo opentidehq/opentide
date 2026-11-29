@@ -6,6 +6,7 @@ xtask --`): the repository's Rust tooling, as a workspace member that is never p
 | Command | Status |
 |---------|--------|
 | `check-layers [--metadata FILE] [--layers FILE]` | Checks that every dependency between workspace crates (normal, build and dev, on every target) points down the layer table, [`layers.toml`](layers.toml), against `cargo metadata --no-deps` |
+| `check-toml-values` | Checks that `toml::Value`, `toml::Table` and `toml::map` (also through `use toml::{..}` or `toml::*`) appear in `crates/*/src` and `bindings/*/src` only in the modules [`src/toml_values.rs`](src/toml_values.rs) lists (`ALLOWED`: a file and why it is a TOML text boundary), the rule of `crates/AGENTS.md`, "One value type per job" (#1967). Comments, string and character literals, `#[cfg(test)]` items, files declared `#[cfg(test)] mod name;` and `tests`/`benches`/`examples` directories are not scanned; `xtask` itself (tooling that reads and writes TOML files) and `toml_edit` are not covered. An entry whose file has no use left, or is not a scanned file, fails too: the list only shrinks. CI's `build` job and `scripts/ci-local.sh --quick` run it |
 | `coverage gate --report FILE [--policy FILE] [--metadata FILE]` | Line coverage per workspace crate (cargo-llvm-cov's JSON export) against the gates of [`coverage.toml`](coverage.toml): 90% for opentide-schema, -workspace, -compile and -cli once they exist, 80% for every other member; prints a Markdown table. UC-X.2 (#844) |
 | `conformance [--runners rust,python,node] [--corpus NAME,...] [--diverge RUNNER] [--keep]` | The cross-SDK conformance suite (UC-5.4, #839, `src/conformance/`): lays out the corpora of `tests/conformance/manifest.json`, runs the Rust, Python and Node runners on them and requires their documents byte-identical, the first difference of each named by its JSON pointer; `--diverge` is its own test, a runner diverging on purpose that it must catch ([`tests/conformance/README.md`](../tests/conformance/README.md)). CI's `conformance` job |
 | `corpus generate\|faults\|clean\|codes\|coverage` | The corpora of UC-0.6 (#804): the seeded heavy workspace, the fault catalogue run against the oracle (and, `--engine rust`, the Rust engine against the oracle), `clean` on either engine, the oracle's code inventory and coverage report ([`tests/corpora/README.md`](../tests/corpora/README.md)) |
@@ -151,11 +152,21 @@ of it): a command that failed early would measure nothing, so the bench stops wi
 - No panics: errors go through `anyhow` to exit status 2 (the workspace lints apply here too).
 - New commands follow the same shape: a stub that fails names the work item that implements it.
 
+## The TOML value allow-list
+
+[`src/toml_values.rs`](src/toml_values.rs)'s `ALLOWED` is the written list of modules that may name
+`toml::Value`, `toml::Table` or `toml::map`: each entry is a file and the reason it reads or writes
+TOML text. A new module joins it only when it converts the text once, at that boundary, into a typed
+struct or a `Json`. A crate-local converter between `Json`, `serde_json::Value` and `toml` is a
+finding, not an entry. Entries whose reason says "known exception" are debt, listed so the check
+passes today and shrinks as they move off `toml::Value`.
+
 ## Test
 
 ```bash
 cargo nextest run --profile fast -p xtask
 cargo xtask check-layers
+cargo xtask check-toml-values
 ```
 
 - Every git repository a test builds runs git with automatic maintenance and gc
@@ -165,6 +176,9 @@ cargo xtask check-layers
 - A test never spawns `cargo xtask` (or `cargo run`) on this workspace: under `cargo nextest
   run --workspace` the spawned cargo builds xtask alone, with other features than the test build,
   and recompiles much of it (#948).
+- `src/toml_values.rs` unit tests: fixture sources for a hit, an allowed hit, a commented and a
+  literal hit, test modules and files, and stale or missing entries; `tests/toml_values.rs` runs the
+  check on the repository itself.
 - `src/layers.rs` unit tests: synthetic tables and metadata, including a deliberate upward
   dependency on the repository's own table, which must fail.
 - `tests/cli.rs`: the binary through trycmd (`tests/cmd/*.trycmd`, fixtures in
