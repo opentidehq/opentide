@@ -36,7 +36,7 @@ impl SourceFile {
     }
 }
 
-/// `Pipeline = ('|' | step:Step)*`
+/// `Pipeline = ('|' | steps:Step)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Pipeline {
     syntax: SyntaxNode,
@@ -59,8 +59,8 @@ impl Pipeline {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
         probe.nodes(
-            "step",
-            self.step(),
+            "steps",
+            self.steps(),
             &[
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::NEGATED_FUNCTION_CALL as u16,
@@ -86,7 +86,7 @@ impl Pipeline {
         support::token(&self.syntax, T![|])
     }
     /// The `Step` children.
-    pub fn step(&self) -> AstChildren<Step> {
+    pub fn steps(&self) -> AstChildren<Step> {
         support::children(&self.syntax)
     }
 }
@@ -2773,7 +2773,7 @@ impl FunctionName {
     }
 }
 
-/// `ArgumentList = (Argument | NamedArgument) (',' (Argument | NamedArgument))*`
+/// `ArgumentList = CallArgument (',' CallArgument)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ArgumentList {
     syntax: SyntaxNode,
@@ -2795,28 +2795,64 @@ impl AstNode for ArgumentList {
 impl ArgumentList {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.nodes(
-            "arguments",
-            self.arguments(),
-            &[SyntaxKind::ARGUMENT as u16],
-        );
-        probe.nodes(
-            "named_arguments",
-            self.named_arguments(),
-            &[SyntaxKind::NAMED_ARGUMENT as u16],
+            "call_arguments",
+            self.call_arguments(),
+            &[
+                SyntaxKind::ARGUMENT as u16,
+                SyntaxKind::NAMED_ARGUMENT as u16,
+            ],
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
-    /// The `Argument` children.
-    pub fn arguments(&self) -> AstChildren<Argument> {
-        support::children(&self.syntax)
-    }
-    /// The `NamedArgument` children.
-    pub fn named_arguments(&self) -> AstChildren<NamedArgument> {
+    /// The `CallArgument` children.
+    pub fn call_arguments(&self) -> AstChildren<CallArgument> {
         support::children(&self.syntax)
     }
     /// The token child.
     pub fn comma_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![,])
+    }
+}
+
+/// `CallArgument = Argument | NamedArgument`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CallArgument {
+    /// A `Argument`.
+    Argument(Argument),
+    /// A `NamedArgument`.
+    NamedArgument(NamedArgument),
+}
+
+impl AstNode for CallArgument {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        Argument::can_cast(kind) || NamedArgument::can_cast(kind)
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let node = match syntax.kind() {
+            SyntaxKind::ARGUMENT => Self::Argument(Argument { syntax }),
+            SyntaxKind::NAMED_ARGUMENT => Self::NamedArgument(NamedArgument { syntax }),
+            _ => return None,
+        };
+        Some(node)
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            Self::Argument(it) => it.syntax(),
+            Self::NamedArgument(it) => it.syntax(),
+        }
+    }
+}
+
+impl From<Argument> for CallArgument {
+    fn from(node: Argument) -> Self {
+        Self::Argument(node)
+    }
+}
+
+impl From<NamedArgument> for CallArgument {
+    fn from(node: NamedArgument) -> Self {
+        Self::NamedArgument(node)
     }
 }
 
@@ -4059,7 +4095,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::PIPELINE as u16,
         name: "Pipeline",
-        text: "('|' | step:Step)*",
+        text: "('|' | steps:Step)*",
         rule: Rule::Rep(&Rule::Alt(&[
             Rule::Kind(T![|] as u16),
             Rule::Alt(&[
@@ -4668,7 +4704,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::ARGUMENT_LIST as u16,
         name: "ArgumentList",
-        text: "(Argument | NamedArgument) (',' (Argument | NamedArgument))*",
+        text: "CallArgument (',' CallArgument)*",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::ARGUMENT as u16),

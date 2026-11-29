@@ -603,22 +603,28 @@ fn multi_byte_text_is_read_whole_everywhere() {
 /// `token_at_offset` does): the nightly's macOS engine tests aborted on a 512 KiB-frame
 /// nesting ladder past the limit, in that call. A tree 20,000 levels deep, built level by level
 /// (no parse), on the browser module's 1 MB stack.
+///
+/// Built from the leaves up with `GreenNode::new`, not with a `GreenNodeBuilder`: the builder's
+/// node cache rehashes its entries as it grows with rowan's recursive `node_hash`, one frame per
+/// level of the entry's subtree, and that overflowed the 1 MB thread on the nightly's Windows
+/// engine tests (#1749), before the call under test ran.
 #[test]
 fn the_token_at_an_offset_is_found_in_a_tree_of_any_depth() {
     const LEVELS: usize = 20_000;
     std::thread::Builder::new()
         .stack_size(1 << 20)
         .spawn(|| {
-            let mut builder = rowan::GreenNodeBuilder::new();
-            for _ in 0..LEVELS {
-                builder.start_node(K::GROUP.raw());
+            let mut green = rowan::GreenNode::new(
+                K::GROUP.raw(),
+                [
+                    rowan::GreenToken::new(K::WORD.raw(), "é").into(),
+                    rowan::GreenToken::new(K::WORD.raw(), "x").into(),
+                ],
+            );
+            for _ in 1..LEVELS {
+                green = rowan::GreenNode::new(K::GROUP.raw(), [green.into()]);
             }
-            builder.token(K::WORD.raw(), "é");
-            builder.token(K::WORD.raw(), "x");
-            for _ in 0..LEVELS {
-                builder.finish_node();
-            }
-            let root = crate::SyntaxNode::new_root(builder.finish());
+            let root = crate::SyntaxNode::new_root(green);
             // A boundary between two tokens: the right one, as `right_biased` says.
             let at_boundary = crate::token_right_of(&root, rowan::TextSize::from(2));
             assert_eq!(at_boundary.map(|t| t.text().to_owned()), Some("x".into()));
