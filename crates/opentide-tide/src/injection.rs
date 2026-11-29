@@ -154,6 +154,7 @@ fn injected(
         field_path: key.path.clone(),
         inner,
         host_map,
+        escapes: scalar.escapes,
         host_span: ByteSpan::new(start, end),
         parts: Vec::new(),
     })
