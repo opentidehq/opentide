@@ -1,6 +1,5 @@
 //! `cargo xtask vocab ingest [--check|--apply]`: the weekly ATT&CK and MISP
-//! ingest (`.github/workflows/vocab-upstream.yml`), ported from the Python
-//! package's `opentide.vocabulary.sync_upstream` (removed in UC-6.2, #841).
+//! ingest (`.github/workflows/vocab-upstream.yml`).
 //!
 //! It fetches the latest MITRE ATT&CK STIX release ([`fetch_stix`]) and the
 //! MISP threat-actor galaxy, merges them into the specifications checkout's
@@ -10,9 +9,8 @@
 //! never move: a new key opens a minor contract that the run reports as
 //! unpinned.
 //!
-//! The vocabularies it writes hold the same data as the Python ingest's from
-//! the same inputs (`scripts/vocabulary/README.md` records the comparison);
-//! their layout is [`value::to_toml`]'s: every value on one line (the bundled
+//! The layout of the vocabularies it writes is [`value::to_toml`]'s
+//! (`scripts/vocabulary/README.md`): every value on one line (the bundled
 //! loader reads a description as one line). `[[keys]]` keep the merge order,
 //! which is data; the order of keys inside a table is not, and comes out
 //! sorted.

@@ -33,6 +33,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 - If you call `queries::Profiles::check_query`, pass a `QueryPosition` after the stack: `QueryPosition::Search` checks as before.
 - If you build an `opentide_analysis::Catalog` with a struct literal, drop the `deprecations` field (it is `fields` and `visibility` now); if you pass `Catalog.deprecations` text to `install_catalog`, `enter_catalog` or `set_default_catalog`, stop: nothing read it.
+- If you lock `opentide_analysis::queries::ENGINE` or call `save_visibility`, remove the lock and the guard. A run that checks its own workspace's queries carries its datasets (`Datasets`, `enter_catalog`, `queries::Profiles`) and needs neither; a host that installs datasets for the process (`install_visibility`, `install_catalog`) is the only one that does.
 
 #### `opentide-tide`
 
@@ -65,6 +66,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 - **`queries::Profiles::check_query` takes a `QueryPosition`** ([opentide#1993](https://github.com/opentidehq/opentide/issues/1993)), after the stack; pass `QueryPosition::Search` for the previous behaviour. The facade does not re-export it.
 - **`Catalog.deprecations` is gone** ([opentide#926](https://github.com/opentidehq/opentide/issues/926)). `install_catalog`, `enter_catalog` and `set_default_catalog` only checked that the text parsed, and `bundled_catalog` returned a copy no one read; the editor's deprecation findings are `validate`'s. `data/catalogs/tide/generated/deprecations.json` is no longer committed or compiled in.
+- **`queries::ENGINE`, `save_visibility` and `RestoreVisibility` are gone** ([opentide#2199](https://github.com/opentidehq/opentide/issues/2199)). Nothing in opentide took the lock since `validate` and `lint` carry their workspace's datasets (#1142), so it guarded nothing, and the guard restored the declared datasets but not the field catalog. Two `Workspace::validate` or `lint` runs on one rayon pool, and a run beside a language server in the same process, are now tested: they neither wait for each other nor change each other's datasets. The facade did not re-export either.
 
 #### `opentide-tide`
 
@@ -139,6 +141,12 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 - **The column pass follows a `project`, `extend` or `summarize` list of several items** ([opentide#1386](https://github.com/opentidehq/opentide/issues/1386)). `analyze` left the schema open after such a list (it counted the commas as items it could not name), so no `kql_unknown_column` followed it. It now keeps exactly the columns the list names, as `output` already did; a column the list dropped is reported.
 - **A run of adjacent string literals is one `Literal`** ([opentide#1374](https://github.com/opentidehq/opentide/issues/1374)). The parser took a single `string` token, so `"a" 'b'` was a syntax error where Kusto reads one string. `primary` now bumps every string token of the run into one `LITERAL` node (lossless, trivia between the tokens kept); the `.ungram` rule is `Literal = value:(...) more:'string'*`, so `Literal::more()` yields the tokens after `value()`. `table("a" 'b')` reads the concatenated name. An unterminated literal after the run is an error token as before.
+- **KQL accepts four forms Kusto parses** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `analyze` reported `kql_parse_error` on them:
+  - a signed `take` or `limit` count: `T | take -1`
+  - one `;` after the query: `T | take 1 ;`
+  - a view: `let v = view() { T };`
+  - a call on a member: `T | extend y = a.b()`
+- **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
 
 #### `opentide-workspace`
 

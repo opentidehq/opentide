@@ -30,7 +30,7 @@ Run local checks that mirror GitHub CI. Faster than waiting on remote runners.
 
 Options:
   --quick       Lint + type-check + package build (ruff, ty, cargo fmt and clippy,
-                cargo xtask check-layers and check-toml-values, engine checks, docs structure, uv build)
+                cargo xtask check-layers, check-toml-values and check-languages, engine checks, docs structure, uv build)
   --test        Lint + cargo test + unit pytest (excludes cli_e2e/cli_smoke) — default
   --full        Lint + cargo test + unit pytest + coverage gate + CLI E2E +
                 GitLab CI lint, and CI's Rust jobs: cargo nextest (profile
@@ -198,6 +198,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
 cargo xtask check-layers
 cargo xtask check-toml-values
+cargo xtask check-languages
 cargo xtask cassettes check
 
 echo "==> Engine invariants (I/O-free crates, names, skills, generated highlights)"

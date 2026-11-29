@@ -21,11 +21,12 @@
 //!
 //! The datasets a workspace declares are its [`Profiles`]': each check
 //! enters them on the thread that runs it, so checks of different
-//! workspaces run at once and take no lock (#1142).
+//! workspaces run at once, on one thread pool too, and take no lock
+//! (#1142, #2199). Nothing here installs datasets for the process: a
+//! language server's installation is its own.
 
 use std::borrow::Cow;
 use std::path::Path;
-use std::sync::Mutex;
 
 use crate::{LineStarts, MemoryWorkspace, Severity as EngineSeverity};
 use indexmap::IndexMap;
@@ -163,14 +164,6 @@ const DEFENDER_OUTPUT_ADVISORIES: [&str; 2] = [
     opentide_core::codes::MICROSOFT_DEFENDER_COLUMN_TYPE,
     opentide_core::codes::MICROSOFT_DEFENDER_UNPROJECTED_OUTPUT,
 ];
-
-/// Held by a host while it installs datasets or catalogs for the whole
-/// process. Nothing in opentide takes it any more (#1142): the queries
-/// checks of [`Profiles`] and the TUI's catalog are scoped to the threads
-/// that use them. Never hold it around a thread pool whose jobs could take
-/// it, as a pool's thread that waits for its jobs runs other jobs
-/// meanwhile, one that takes this lock included.
-pub static ENGINE: Mutex<()> = Mutex::new(());
 
 /// One engine finding, in the CLI's coordinates (1-based, code points,
 /// `end_column` exclusive and on `end_line`).

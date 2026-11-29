@@ -282,6 +282,15 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
                 p.bump();
                 p.expect_name();
                 lhs = p.done(m, K::MEMBER_EXPR);
+                // `a.b(1)`: Kusto reads a call on a member.
+                if p.current() == K::L_PAREN {
+                    let call = p.precede(lhs);
+                    let args = p.start();
+                    p.bump();
+                    call_arguments(p);
+                    p.done(args, K::ARGUMENT_LIST);
+                    lhs = p.done(call, K::MEMBER_CALL_EXPR);
+                }
             }
             _ => return Some(lhs),
         }
@@ -319,6 +328,12 @@ pub(super) fn function_call(p: &mut P<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump_as(K::IDENT);
     p.bump();
+    call_arguments(p);
+    p.done(m, K::FUNCTION_CALL)
+}
+
+/// The arguments of a call after its `(`, and the closing `)`.
+fn call_arguments(p: &mut P<'_>) {
     if p.current() != K::R_PAREN {
         loop {
             argument(p);
@@ -328,7 +343,6 @@ pub(super) fn function_call(p: &mut P<'_>) -> CompletedMarker {
         }
     }
     p.expect(K::R_PAREN);
-    p.done(m, K::FUNCTION_CALL)
 }
 
 fn argument(p: &mut P<'_>) {

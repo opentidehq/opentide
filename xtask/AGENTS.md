@@ -7,6 +7,7 @@ xtask --`): the repository's Rust tooling, as a workspace member that is never p
 |---------|--------|
 | `check-layers [--metadata FILE] [--layers FILE]` | Checks that every dependency between workspace crates (normal, build and dev, on every target) points down the layer table, [`layers.toml`](layers.toml), against `cargo metadata --no-deps` |
 | `check-toml-values` | Checks that `toml::Value`, `toml::Table` and `toml::map` (also through `use toml::{..}` or `toml::*`) appear in `crates/*/src` and `bindings/*/src` only in the modules [`src/toml_values.rs`](src/toml_values.rs) lists (`ALLOWED`: a file and why it is a TOML text boundary), the rule of `crates/AGENTS.md`, "One value type per job" (#1967). Comments, string and character literals, `#[cfg(test)]` items, files declared `#[cfg(test)] mod name;` and `tests`/`benches`/`examples` directories are not scanned; `xtask` itself (tooling that reads and writes TOML files) and `toml_edit` are not covered. An entry whose file has no use left, or is not a scanned file, fails too: the list only shrinks. CI's `build` job and `scripts/ci-local.sh --quick` run it |
+| `check-languages` | Checks that every query language (`LanguageId::QUERY_LANGUAGES`, itself held to the enum's declared variants, so a new variant is checked with no edit here) has each artefact of the add-language checklist ([`src/languages.rs`](src/languages.rs)'s `Artefact`, #2237): its crate, `AGENTS.md`, workspace entry and layer; `PARSER_CRATES` and `check-io-free.sh`; a `.ungram`, its generated AST, a use of that AST outside `generated/` and a conformance test; its codes, `ENGINE_REFERENCES` and analysis dispatch; the `KEYWORDS` table and TextMate grammar; the registry, output schema, Python stub, npm client, WASM sample and editors; the corpus and its `LANGUAGE.md` section, the corpus gate arm, the depth floors, a 1 MB-stack test, the parser baseline and a differential (`external_<id>.rs` or an oracles README row); the throughput row, page row and budgets; the fuzz target, matrix, script and seeds. The gaps that predate it are `EXCEPTIONS`, each with its issue or ADR; an entry that waives nothing fails too, so the table only shrinks. CI's `build` job, the `wiring` job (through `tests/language_wiring.rs`) and `scripts/ci-local.sh --quick` run it |
 | `coverage gate --report FILE [--policy FILE] [--metadata FILE]` | Line coverage per workspace crate (cargo-llvm-cov's JSON export) against the gates of [`coverage.toml`](coverage.toml): 90% for opentide-schema, -workspace, -compile and -cli once they exist, 80% for every other member; prints a Markdown table. UC-X.2 (#844) |
 | `conformance [--runners rust,python,node] [--corpus NAME,...] [--diverge RUNNER] [--keep]` | The cross-SDK conformance suite (UC-5.4, #839, `src/conformance/`): lays out the corpora of `tests/conformance/manifest.json`, runs the Rust, Python and Node runners on them and requires their documents byte-identical, the first difference of each named by its JSON pointer; `--diverge` is its own test, a runner diverging on purpose that it must catch ([`tests/conformance/README.md`](../tests/conformance/README.md)). CI's `conformance` job |
 | `corpus generate\|faults\|clean\|codes\|coverage` | The corpora of UC-0.6 (#804): the seeded heavy workspace, the fault catalogue run against the oracle (and, `--engine rust`, the Rust engine against the oracle), `clean` on either engine, the oracle's code inventory and coverage report ([`tests/corpora/README.md`](../tests/corpora/README.md)) |
@@ -167,6 +168,7 @@ passes today and shrinks as they move off `toml::Value`.
 cargo nextest run --profile fast -p xtask
 cargo xtask check-layers
 cargo xtask check-toml-values
+cargo xtask check-languages
 ```
 
 - Every git repository a test builds runs git with automatic maintenance and gc
@@ -179,6 +181,9 @@ cargo xtask check-toml-values
 - `src/toml_values.rs` unit tests: fixture sources for a hit, an allowed hit, a commented and a
   literal hit, test modules and files, and stale or missing entries; `tests/toml_values.rs` runs the
   check on the repository itself.
+- `src/languages/tests.rs`: a fixture repository of one language with every artefact, then without
+  each one in turn (each must fail alone), and the exceptions (waived, stale, unowned);
+  `tests/language_wiring.rs` runs the check on the repository itself.
 - `src/layers.rs` unit tests: synthetic tables and metadata, including a deliberate upward
   dependency on the repository's own table, which must fail.
 - `tests/cli.rs`: the binary through trycmd (`tests/cmd/*.trycmd`, fixtures in
@@ -209,6 +214,6 @@ cargo xtask check-toml-values
 
 ## Work items that change this crate
 
-UC-0.4 (#802) check-layers; UC-0.6 (#804) corpus; UC-1.8 (#814) codegen; UC-2.1 (#816) the `load` benchmark; UC-X.2 (#844) coverage, parity; UC-0.8 (#806) bench; UC-1.6 (#812) `vocab`; UC-6.3 `vocab ingest` and `spec-fields`; UC-0.3 (#801) wired the checks into one
+UC-0.4 (#802) check-layers; #2237 check-languages; UC-0.6 (#804) corpus; UC-1.8 (#814) codegen; UC-2.1 (#816) the `load` benchmark; UC-X.2 (#844) coverage, parity; UC-0.8 (#806) bench; UC-1.6 (#812) `vocab`; UC-6.3 `vocab ingest` and `spec-fields`; UC-0.3 (#801) wired the checks into one
 CI; #1142 retired the oracle comparisons (`golden`, `compare`, `mcp`, `config`, `registry`,
 `validate`, `lint`, `payloads`, `schema`, `vocab diff`). Lints and tests: [`crates/AGENTS.md`](../crates/AGENTS.md).

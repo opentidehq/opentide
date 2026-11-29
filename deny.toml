@@ -34,11 +34,10 @@ unsound = "all"
 # (docs/internal/supply-chain.md). RUSTSEC-2024-0449 (unsafe-libyaml,
 # through serde_yaml) went with serde_yaml (#850).
 ignore = [
-    # chrono is unmaintained (no vulnerability, no safe upgrade). Not a direct
-    # dependency: it comes through rmcp 3.9 and schemars 1.2. #1513 removes it.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; transitive through rmcp and schemars; #1513" },
-    # humantime wraps chrono; it comes only through trycmd, a dev-dependency.
-    { id = "RUSTSEC-2026-0542", reason = "humantime unmaintained; dev-only through trycmd; #1513" },
+    # humantime is unmaintained; it comes only through trycmd 1.2.1 (latest,
+    # hard dependency), a dev-dependency. Dropping it means replacing trycmd
+    # with a snapbox runner for 9 .trycmd files plus toml cases. #1513 stays open.
+    { id = "RUSTSEC-2026-0542", reason = "humantime unmaintained; dev-only through trycmd 1.2.1, no upstream fix; #1513" },
 ]
 
 # Licences of what we distribute. opentide is EUPL-1.2; every crate compiled

@@ -3,10 +3,14 @@
 //! case asserts the typed fields, the keys in order and the document of the
 //! result a run builds, with non-ASCII text throughout.
 
+use super::ending::Ending;
 use super::planning::Settled;
+use super::reading::unmatched_files;
+use super::routing::{Tenantless, no_tenants, nothing};
 use super::*;
-use crate::commands::result::FailureDetail;
-use crate::json::document_text;
+use crate::commands::result::{FailureDetail, Status};
+use crate::envelope::code;
+use crate::json::{Object, document_text};
 use crate::render::summary::deploy_summary;
 
 fn key(name: &str, value: Json) -> (String, Json) {

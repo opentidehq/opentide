@@ -24,30 +24,26 @@ use std::time::Instant;
 use super::interrupt::watched;
 use indexmap::IndexMap;
 use opentide_compile::Json as CJson;
-use opentide_compile::plan::{self, Scope, SelectOptions};
-use opentide_compile::strategy::{self, RunStrategies, StatusStrategy};
+use opentide_compile::plan;
+use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, Operation, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
-use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
 use tokio_util::sync::CancellationToken;
 
 use super::Report;
 use super::deploy_retire;
 use super::deploy_state::{self, ExternalId, StateError};
-use super::query::{Configured, log_unset};
-use super::result::{CommandResult, ExitCode, Status};
+use super::query::Configured;
+use super::result::{CommandResult, ExitCode};
 use super::validate_live::{Batch, batches};
 use crate::env::Env;
-use crate::envelope::code;
-use crate::json::{Json, Object};
+use crate::json::Json;
 use crate::logging::Sink;
-use crate::render::glyphs;
 use crate::render::outcome::Console;
-use crate::render::progress::{Step, StepStatus};
+use crate::render::progress::Step;
 use crate::render::text::Text;
-use anstyle::Style;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
 mod bitdefender;
@@ -55,6 +51,7 @@ mod by_uuid;
 mod crowdstrike;
 mod datadog;
 mod elastic;
+mod ending;
 mod exabeam;
 mod google_secops;
 mod graylog;
@@ -62,18 +59,25 @@ mod log;
 mod planning;
 mod plugin;
 mod raised;
+mod reading;
 #[cfg(test)]
 mod results;
 mod retire;
+mod routing;
+mod sending;
 mod sentinel_one;
 mod sysdig;
 
+use ending::{Ran, ending, stopped_by};
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
     Raised, Stops, Unusable, coded_failure, coded_rule_text, coded_text, failures, more_failures,
     raised, scoped, unset_variable,
 };
+use reading::{promote, promotion_warnings, scope, strategies};
+use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
+use sending::{header, log_unrouted, send_all, sender};
 
 /// The command path.
 pub const COMMAND: &str = "deploy";
@@ -311,78 +315,6 @@ fn refusal(code: String, message: &str, diagnostics: Option<Json>) -> CommandRes
     result
 }
 
-/// `--uuid` or `--file` named rules no file in `folder` holds: failed,
-/// exit 1.
-fn unmatched_files(folder: &str, unmatched: &[String]) -> CommandResult {
-    let mut result = failed(&format!(
-        "No rule file directly in {folder} matched: {}",
-        unmatched.join(", ")
-    ));
-    result.data = Object::from([
-        ("scope".into(), Json::str("selected")),
-        (
-            "unmatched".into(),
-            Json::Array(unmatched.iter().map(Json::str).collect()),
-        ),
-        ("dry_run".into(), Json::Bool(false)),
-    ]);
-    result
-}
-
-/// What a run whose platforms have no tenants does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tenantless {
-    /// `--skip-unconfigured`, every platform tenantless and no rule
-    /// refused: skipped, exit 0.
-    Skipped,
-    /// Planning refused rules as well: failed, exit 1.
-    Refused,
-    /// Failed, exit 1.
-    Failed,
-}
-
-/// The result of a run that planned rules for platforms with no tenants:
-/// `detail` says which, `advice` how to add one, `missing` maps each to its
-/// file.
-fn no_tenants(
-    kind: Tenantless,
-    detail: &str,
-    advice: &str,
-    missing: Json,
-    plan: Json,
-) -> CommandResult {
-    let (status, message, exit) = match kind {
-        Tenantless::Skipped => (
-            Status::Skipped,
-            format!("Skipped deploy: {detail}"),
-            ExitCode::Success,
-        ),
-        Tenantless::Refused => (
-            Status::Failed,
-            format!("Planning refused rules; {detail}"),
-            ExitCode::Failure,
-        ),
-        Tenantless::Failed => (
-            Status::Failed,
-            format!("Cannot deploy: {detail}"),
-            ExitCode::Failure,
-        ),
-    };
-    CommandResult {
-        status,
-        message: Some(message),
-        exit,
-        data: Object::from([
-            ("advice".into(), Json::str(advice)),
-            ("missing_tenants".into(), missing),
-            ("deployed".into(), Json::Array(Vec::new())),
-            ("dry_run".into(), Json::Bool(false)),
-            ("plan".into(), plan),
-        ]),
-        ..CommandResult::default()
-    }
-}
-
 /// Runs `deploy` without `--dry-run` on the process's runtime: here, or on
 /// a thread of its own with this thread's log subscriber when a host runs a
 /// runtime here (`sync_call`).
@@ -394,39 +326,6 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Sent {
     Sent {
         result: ran.unwrap_or_else(|_| failed("the deploy stopped unexpectedly")),
     }
-}
-
-/// A skipped deploy, in the same envelope as one that planned rules;
-/// a run whose planning refused a rule failed.
-fn nothing(message: &str, refused: bool, field: (&str, Json)) -> CommandResult {
-    let (status, message, exit) = if refused {
-        (
-            Status::Failed,
-            format!("{message}; planning reported rule errors"),
-            ExitCode::Failure,
-        )
-    } else {
-        (Status::Skipped, message.to_owned(), ExitCode::Success)
-    };
-    CommandResult {
-        status,
-        message: Some(message),
-        exit,
-        data: Object::from([
-            (field.0.to_owned(), field.1),
-            ("deployed".into(), Json::Array(Vec::new())),
-            ("dry_run".into(), Json::Bool(false)),
-            ("plan".into(), Json::Object(Object::new())),
-        ]),
-        ..CommandResult::default()
-    }
-}
-
-/// Whether the run would promote statuses (`StatusStrategy.RELEASE in run`
-/// on a push in CI, reading the changed files, without `--skip-promotion`).
-fn promotes(args: &Args, runs: &[StatusStrategy], env: &Env) -> bool {
-    let reads_changes = !args.all && args.uuids.is_empty() && args.files.is_empty();
-    !args.skip_promotion && super::promotion_preview::applies(runs, reads_changes, env)
 }
 
 /// The batch that opens `tenant` (one of `tables`) for its retirements: no
@@ -474,24 +373,9 @@ pub fn prune_refusal(
     }
 }
 
-/// Which rules the run reads, as [`super::deploy_retire::find`] reads
-/// evidence of deleted ones.
-fn retire_mode(args: &Args) -> super::deploy_retire::Mode {
-    if !args.uuids.is_empty() || !args.files.is_empty() {
-        super::deploy_retire::Mode::Selected
-    } else if args.all {
-        super::deploy_retire::Mode::All
-    } else {
-        super::deploy_retire::Mode::Changes
-    }
-}
-
 /// A run that sends: checks the run's options, plans, compiles, sends each
-/// rule and builds the result.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the run's steps in order, read top to bottom; split by #1959's split 9"
-)]
+/// rule and builds the result. An `Err` is a result that ends the run
+/// before anything is sent.
 fn deploy(
     args: &Args,
     cx: &Context<'_>,
@@ -500,369 +384,33 @@ fn deploy(
     plan_skipped: &mut Vec<plan::Skipped>,
     promoted: &mut Unpromote,
     retirable: &mut Option<Json>,
-) -> CommandResult {
-    if let Some(value) = cx
-        .env
-        .get(strategy::REMOVED_PLAN_ENV)
-        .filter(|value| !value.trim().is_empty())
-    {
-        return usage(
-            &strategy::removed_plan_message(Some(value), false),
-            code::USAGE_INVALID_VALUE,
-            None,
-        );
-    }
-    if args.strategies.is_empty() {
-        return usage(
-            opentide_compile::dry_run::STRATEGY_REQUIRED,
-            code::USAGE_MISSING_OPTION,
-            Some("--strategy"),
-        );
-    }
-    let owned = opentide_compile::Owned::new(
-        &Vocabularies::bundled(),
-        &workspace.configuration().resolved,
-    );
-    let runs: RunStrategies =
-        match strategy::parse_strategies(&args.strategies, &owned.statuses, "--strategy") {
-            Ok(runs) => runs,
-            Err(message) => {
-                let mut result = usage(&message, code::USAGE_INVALID_CHOICE, Some("--strategy"));
-                result.failure.suggestion =
-                    opentide_compile::dry_run::strategy_suggestion(&args.strategies);
-                return result;
-            }
-        };
-    if let Some(message) = prune_refusal(args.prune, &runs, &args.uuids, &args.files) {
-        return usage(message, code::USAGE_ERROR, Some("--prune"));
-    }
-    let fs = workspace.fs().as_ref();
-    let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(workspace);
-    let local = plan::local_scope(fs, &rules_dir, &folder);
-    let selecting = !args.uuids.is_empty() || !args.files.is_empty();
-    let request = opentide_compile::dry_run::Request {
-        strategies: args.strategies.clone(),
-        all: args.all,
-        uuids: args.uuids.clone(),
-        files: args.files.clone(),
-        platform: args.platform.clone(),
-        wide: args.wide,
-        keep_deprecated: args.keep_deprecated,
-        removed_plan: None,
-        cwd: cx.cwd.to_path_buf(),
-        plugins: crate::plugins::plugin_ids(),
-    };
-    let mut scope: Scope = if selecting {
-        let (scope, unmatched) =
-            opentide_compile::dry_run::selected_scope(fs, workspace, &local, &request, cx.cwd);
-        if !unmatched.is_empty() {
-            return unmatched_files(&folder, &unmatched);
-        }
-        scope
-    } else if args.all {
-        local
-    } else {
-        let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
-        let top = workspace.root().to_path_buf();
-        match opentide_compile::dry_run::git_scope(&top, cx.cwd, &lookup, &rules_dir, &folder) {
-            Ok((scope, warning)) => {
-                plan_warnings.extend(warning);
-                scope
-            }
-            Err(error) if error.exit_code == 2 => {
-                return usage(&error.message, "usage_error", None);
-            }
-            Err(error) => return failed(&error.message),
-        }
-    };
-    // Promotion rewrites the promoted rules' status on disk; the workspace
-    // read before it still holds the old status, which routes those rules
-    // to no RELEASE tenant and compiles them with the old status.
-    if !args.skip_promotion {
-        let reads_changes = !args.all && args.uuids.is_empty() && args.files.is_empty();
-        plan_warnings.extend(super::promotion_preview::warnings(
-            &runs,
-            reads_changes,
-            cx.env,
-            opentide_compile::promotion::Settings::new(&owned.config, &owned.statuses).enabled,
-        ));
-    }
-    let reopened;
-    let workspace = if promotes(args, &runs, cx.env) {
-        let settings = opentide_compile::promotion::Settings::new(&owned.config, &owned.statuses);
-        let debug = cx.debug || cx.env.opentide_debug();
-        let local = if debug {
-            plan::local_scope(fs, &rules_dir, &folder).files
-        } else {
-            Vec::new()
-        };
-        let promotion = super::deploy_promote::Promotion {
-            settings: &settings,
-            changed: &scope.files,
-            local: &local,
-            debug,
-        };
-        super::deploy_promote::guard_termination();
-        // The files it rewrote, even when a write failed part-way: put
-        // back unless a tenant receives their rule (#1653).
-        let (rewritten, outcome) = super::deploy_promote::run(&promotion, &cx.lines);
-        promoted.files = rewritten;
-        if let Err(stop) = outcome {
-            return super::deploy_promote::stopped(&stop);
-        }
-        if debug {
-            // Whole-folder promotion: deploy what it promoted besides the
-            // files the push changed, never the rest of the folder (#1653).
-            for file in &promoted.files {
-                if !scope.files.contains(&file.path) {
-                    scope.files.push(file.path.clone());
-                }
-            }
-        }
-        // Read the files the promotion may have rewritten again (a clone
-        // shares every other parse), so the plan and the payloads see the
-        // promoted status.
-        let changes: Vec<opentide_workspace::Change> = scope
-            .files
-            .iter()
-            .chain(&local)
-            .map(opentide_workspace::Change::changed)
-            .collect();
-        let mut promoted = workspace.clone();
-        if let Err(error) = promoted.invalidate(&changes) {
-            return failed(&error.to_string());
-        }
-        reopened = promoted;
-        &reopened
-    } else {
-        workspace
-    };
-    let enabled = plan::enabled_with(&owned.config, &crate::plugins::plugin_ids());
-    let read = |path: &Path| -> Result<opentide_schema::node::Node, String> {
-        let bytes = fs.read(path).map_err(|error| error.to_string())?;
-        let document =
-            opentide_schema::node::load_bytes(&bytes).map_err(|error| error.to_string())?;
-        document
-            .root()
-            .map(|root| (**root).clone())
-            .ok_or_else(|| "the file is empty".to_owned())
-    };
-    let keep_deprecated = args.keep_deprecated.unwrap_or(!args.all);
-    let selection = plan::select(
-        &owned.statuses,
-        &scope,
-        &read,
-        &SelectOptions {
-            runs: &runs,
-            wide: args.wide,
-            keep_deprecated,
-            enabled: &enabled,
-            folder: &folder,
-            log: false,
-        },
-    );
-    let selection = match selection {
-        Ok(selection) => selection,
-        Err(plan::PlanError::ObjectFile { path, problem }) => {
-            // The `yaml_parse` finding `validate` reports for the file, with
-            // its place (D9: `command_failed`, an absolute path, no place).
-            let (message, diagnostic) =
-                opentide_compile::dry_run::object_file_refusal(workspace, &path, &problem);
-            return match diagnostic {
-                Some(found) => refusal(
-                    super::YAML_PARSE.to_owned(),
-                    &message,
-                    Some(Json::Array(vec![found])),
-                ),
-                None => failed(&message),
-            };
-        }
-        Err(plan::PlanError::Failed(message)) => {
-            if !scope.nested.is_empty() {
-                plan_warnings.push(plan::nested_warning(&scope.nested, &folder));
-            }
-            return failed(&message);
-        }
-    };
-    plan_warnings.extend(selection.warnings.iter().cloned());
-    // `--platform`: another platform's blocks are not this run's to count
-    // as left out (#1662, D11).
-    plan_skipped.extend(
-        selection
-            .skipped
-            .iter()
-            .filter(|entry| args.platform.as_ref().is_none_or(|p| p == &entry.platform))
-            .cloned(),
-    );
-    // The rules deployed earlier whose file is gone (#1713): warned about,
-    // and with `--prune` retired below.
-    let found = super::deploy_retire::find(&super::deploy_retire::Search {
+) -> Result<CommandResult, Box<CommandResult>> {
+    let (owned, runs) = strategies(args, cx, workspace)?;
+    let mut reads = scope(args, cx, workspace, plan_warnings)?;
+    promotion_warnings(args, cx, &owned, &runs, plan_warnings);
+    let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;
+    let workspace = reopened.as_ref().unwrap_or(workspace);
+    let selection = select(
+        args,
         workspace,
-        owned: &owned,
-        env: cx.env,
-        cwd: cx.cwd,
-        mode: retire_mode(args),
-        platform: args.platform.as_deref(),
-        prune: args.prune,
-    });
-    plan_warnings.extend(found.warnings.iter().cloned());
-    *retirable = found.retirable_json();
-    let retiring = !found.retirements.is_empty();
-    // The commits changed no rule file: say so, rather than blame a status.
-    let unchanged = !selecting && !args.all && scope.files.is_empty() && scope.nested.is_empty();
+        &owned,
+        &runs,
+        &reads,
+        plan_warnings,
+        plan_skipped,
+    )?;
+    let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
     let refused = !selection.refused.is_empty();
-    let refused_rules = selection.refused.clone();
-    let mut deployment = selection.platforms.clone();
-    if let Some(platform) = &args.platform {
-        match deployment.shift_remove(platform) {
-            Some(uuids) => deployment = IndexMap::from([(platform.clone(), uuids)]),
-            None if retiring => deployment = IndexMap::new(),
-            None => {
-                return nothing(
-                    if unchanged {
-                        opentide_compile::dry_run::NO_RULE_FILE_CHANGED
-                    } else {
-                        "No rules to deploy for this platform"
-                    },
-                    refused,
-                    ("platform", Json::str(platform)),
-                );
-            }
-        }
-    }
-    let run_names = names(&runs);
-    if deployment.is_empty() && !retiring {
-        // A run without --platform: the command writes the CI
-        // annotation (`no_rules_warning`); with one, the platform's absence
-        // returned above.
-        return nothing(
-            if unchanged {
-                opentide_compile::dry_run::NO_RULE_FILE_CHANGED
-            } else {
-                opentide_compile::dry_run::NO_RULES_MATCHED
-            },
-            refused,
-            ("strategies", run_names),
-        );
-    }
-    let plan_payload = Json::Object(
-        deployment
-            .iter()
-            .map(|(platform, uuids)| {
-                (
-                    platform.clone(),
-                    Json::Array(uuids.iter().map(Json::str).collect()),
-                )
-            })
-            .collect(),
-    );
-    let config = &owned.config;
-    let tenantless: Vec<&String> = deployment
-        .keys()
-        .filter(|platform| plan::tenants(config, &PlatformKey::new(platform)).is_empty())
-        .collect();
-    if !tenantless.is_empty() {
-        let path = |platform: &str| format!(".opentide/configurations/platforms/{platform}.toml");
-        let detail: Vec<String> = tenantless
-            .iter()
-            .map(|platform| format!("{platform} has no tenants configured in {}", path(platform)))
-            .collect();
-        let advice: Vec<String> = tenantless
-            .iter()
-            .map(|platform| {
-                format!(
-                    "add (or uncomment) a [[tenants]] entry in {}",
-                    path(platform)
-                )
-            })
-            .collect();
-        let missing = Json::Object(
-            tenantless
-                .iter()
-                .map(|platform| ((*platform).clone(), Json::str(path(platform))))
-                .collect(),
-        );
-        let detail = detail.join("; ");
-        let skip = args.skip_unconfigured && tenantless.len() == deployment.len() && !refused;
-        return no_tenants(
-            if skip {
-                Tenantless::Skipped
-            } else if refused {
-                Tenantless::Refused
-            } else {
-                Tenantless::Failed
-            },
-            &detail,
-            &advice.join("; "),
-            missing,
-            plan_payload,
-        );
-    }
-    // Each platform's tenants, resolved before anything is sent.
-    let mut targets: IndexMap<String, IndexMap<String, Vec<String>>> = IndexMap::new();
-    // The rules no tenant of a platform takes: (platform, uuid, reason).
-    let mut unrouted: Vec<(String, String, String)> = Vec::new();
-    let index = workspace.index();
-    for (platform, uuids) in &deployment {
-        let tables = plan::tenants(config, &PlatformKey::new(platform));
-        let configured: Vec<Configured> = tables
-            .iter()
-            .map(|table| Configured {
-                name: opentide_compile::deploy::tenant_name(table).to_owned(),
-                setup: table
-                    .get("setup")
-                    .and_then(CJson::as_object)
-                    .cloned()
-                    .unwrap_or_default(),
-            })
-            .collect();
-        log_unset(&configured, cx.env, "a deploy");
-        let tenants: Vec<plan::Tenant> = tables
-            .iter()
-            .map(|table| plan::Tenant::from_json(table))
-            .collect();
-        let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();
-        for uuid in uuids {
-            let Some(rule) = index.get("rule", uuid).and_then(|object| object.root()) else {
-                continue;
-            };
-            let block = CJson::from_node(rule)
-                .get("configurations")
-                .and_then(|configurations| configurations.get(platform))
-                .cloned()
-                .unwrap_or(CJson::Null);
-            let status = block
-                .get("status")
-                .and_then(CJson::as_str)
-                .unwrap_or_default();
-            let Ok(rule_strategy) = owned.statuses.strategy(status) else {
-                continue;
-            };
-            let routed = plan::rule_tenants(&tenants, &block, rule_strategy, &runs, args.wide);
-            if routed.is_empty() {
-                unrouted.push((
-                    platform.clone(),
-                    opentide_compile::rule::canonical_uuid(uuid),
-                    plan::unrouted_reason(
-                        platform,
-                        &tenants,
-                        &block,
-                        status,
-                        rule_strategy,
-                        &runs,
-                        args.wide,
-                    ),
-                ));
-            }
-            for tenant in routed {
-                per_tenant
-                    .entry(tenant.name.clone())
-                    .or_default()
-                    .push(opentide_compile::rule::canonical_uuid(uuid));
-            }
-        }
-        targets.insert(platform.clone(), per_tenant);
-    }
+    let deployment = deployment(
+        args,
+        &reads,
+        &selection,
+        &runs,
+        !found.retirements.is_empty(),
+    )?;
+    let plan_payload = plan_payload(&deployment);
+    tenantless(args, &owned, &deployment, refused, &plan_payload)?;
+    let (targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
     let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
     changes.extend(
         found
@@ -876,389 +424,38 @@ fn deploy(
     for platform in found.platforms() {
         order.entry(platform).or_default();
     }
-    let mut reached: Vec<(&str, &str)> = targets
-        .iter()
-        .flat_map(|(platform, tenants)| {
-            tenants
-                .keys()
-                .map(move |tenant| (platform.as_str(), tenant.as_str()))
-        })
-        .chain(
-            found
-                .retirements
-                .iter()
-                .map(|r| (r.platform.as_str(), r.tenant.as_str())),
-        )
-        .collect();
-    reached.sort_unstable();
-    reached.dedup();
-    let tenant_count = reached.len();
+    let tenant_count = tenant_count(&targets, &found);
     let started = Instant::now();
-    let separator = format!(" {} ", glyphs::SEPARATOR);
-    // The header is bold throughout, its labels bold and dim.
-    let bold_dim = Style::new().bold().dimmed();
-    let mut header = Text::styled("Deploy plan", &Style::new().bold());
-    header.append(&format!("{separator}strategy "), &bold_dim);
-    let strategy_names: Vec<&str> = runs.iter().map(|run| run.name()).collect();
-    header.append(&strategy_names.join(" "), &Style::new().bold());
-    header.append(
-        &format!("{separator}{}", plan::scope_text(order.len(), tenant_count)),
-        &bold_dim,
-    );
-    cx.lines.line(&header, false);
-    cx.lines.line(
-        &Text::styled(&plan::message(&changes), &Style::new().dimmed()),
-        false,
-    );
-    let compile_cx = owned.context(index);
+    header(cx, &runs, order.len(), tenant_count, &changes);
+    let compile_cx = owned.context(workspace.index());
     let log_plan = LogPlan::new(&changes);
     let mut log = DeployLog::new(&cx.lines, &log_plan);
-    // A rule no tenant takes was never sent: skipped, with why, never
-    // `deployed` (#1653).
-    for (platform, uuid, reason) in &unrouted {
-        let name = index
-            .get("rule", uuid)
-            .and_then(|object| object.root())
-            .map(CJson::from_node)
-            .and_then(|data| data.get("name").and_then(CJson::as_str).map(str::to_owned))
-            .unwrap_or_else(|| uuid.clone());
-        log.unrouted(platform, uuid, &name, reason);
-    }
+    log_unrouted(workspace, &unrouted, &mut log);
     let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
-    let mut sender = Sender {
-        cx,
-        workspace,
-        compile: &compile_cx,
-        runs: &runs,
-        wide: args.wide,
-        persist: args.persist_state_externally
-            || cx
-                .env
-                .get(PERSIST_EXTERNALLY_ENV)
-                .is_some_and(|v| !v.is_empty()),
-        failed: false,
-        failures: Vec::new(),
-        stopped_tenants: Vec::new(),
-        warned: false,
-        sentinel_warned: &sentinel_warned,
-        environment: Environment::from_pairs(cx.env.iter()),
-        cancel: CancellationToken::new(),
-        runtime: opentide_connectors::runtime::shared(),
-    };
-    let total = order.len();
-    let mut deployed: Vec<String> = Vec::new();
-    let mut failure: Option<(String, Raised)> = None;
-    let mut completed = 0;
-    let mut steps: Vec<Step> = Vec::new();
-    for (system, uuids) in &order {
-        let mut step = Step::new(system);
-        step.unit = "rule".into();
-        let retirements: Vec<&super::deploy_retire::Retirement> = found.on(system).collect();
-        step.count = Some(uuids.len() + retirements.len());
-        let step_started = Instant::now();
-        let failed_before = sender.failed;
-        let mut sent = false;
-        let deployed_here = if uuids.is_empty() {
-            Ok(())
-        } else {
-            sender.platform(system, uuids, &mut log)
-        };
-        // The rules whose file is gone, once the platform's own are sent.
-        let deployed_here = match deployed_here {
-            Ok(()) if !retirements.is_empty() && !sender.interrupted() => {
-                sender.retire(system, &retirements, &mut log)
-            }
-            other => other,
-        };
-        // A platform that stopped its own tenants on an interrupt returns:
-        // the run stops after it all the same.
-        let deployed_here = match deployed_here {
-            Ok(()) if sender.interrupted() => Err(Raised::new("interrupted").stopping(Stops::Run)),
-            other => other,
-        };
-        match deployed_here {
-            // An interrupt: nothing more is sent.
-            Err(raised) if raised.stops == Stops::Run => {
-                step.status = StepStatus::Failed;
-                log.unreached(None, "not_attempted", NOT_ATTEMPTED);
-                step.outcome = Some(counts_text(&log.platform_results(system)));
-                failure = Some((system.clone(), raised));
-            }
-            // The platform could not deploy (its tenants, its plugin): the
-            // run fails, its rules not sent are not attempted, and the other
-            // platforms go on.
-            Err(raised) => {
-                let error = raised.error();
-                tracing::error!(
-                    system = system.as_str(),
-                    detail = error.as_str(),
-                    critical = true,
-                    "platform_deployment_failed"
-                );
-                sender.unusable(system, None, &error);
-                log.unreached(
-                    Some(system),
-                    "not_attempted",
-                    &format!("not attempted: {system} failed"),
-                );
-                step.status = StepStatus::Failed;
-                step.outcome = Some(counts_text(&log.platform_results(system)));
-            }
-            Ok(()) => {
-                sent = true;
-                log.settle(system);
-                let mine = log.platform_results(system);
-                step.outcome = Some(counts_text(&mine));
-                step.status = if mine.iter().any(|result| result.status == "failed")
-                    || (sender.failed && !failed_before)
-                {
-                    StepStatus::Failed
-                } else {
-                    StepStatus::Ok
-                };
-            }
-        }
-        // What reached a tenant stays promoted, whatever ends the run next.
-        promoted.received(&log.results);
-        step.seconds = step_started.elapsed().as_secs_f64();
-        completed += 1;
-        cx.lines.step(&step, completed, total);
-        steps.push(step);
-        if failure.is_some() {
-            break;
-        }
-        // A platform none of whose tenants could be used deployed nothing.
-        let planned_on: Vec<Option<&str>> = log
-            .planned
-            .keys()
-            .filter(|(name, _)| name == system)
-            .map(|(_, tenant)| tenant.as_deref())
-            .collect();
-        let unusable = !planned_on.is_empty()
-            && planned_on.iter().all(|tenant| {
-                sender.stopped_tenants.iter().any(|(platform, stopped)| {
-                    platform == system && Some(stopped.as_str()) == *tenant
-                })
-            });
-        if sent && !unusable && !planned_on.is_empty() {
-            deployed.push(system.clone());
-        }
-    }
-    if let Some((system, _)) = &failure {
-        let after = order
-            .keys()
-            .position(|name| name == system)
-            .map_or(order.len(), |at| at + 1);
-        for rest in order.keys().skip(after) {
-            let mut step = Step::new(rest);
-            step.unit = "rule".into();
-            step.status = StepStatus::Skipped;
-            step.detail = NOT_ATTEMPTED.into();
-            completed += 1;
-            cx.lines.step(&step, completed, total);
-            steps.push(step);
-        }
-    }
-    cx.lines.checklist(&steps);
+    let mut sender = sender(args, cx, workspace, &compile_cx, &runs, &sentinel_warned);
+    let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
     let seconds = started.elapsed().as_secs_f64();
     let results = log.results.clone();
-    let platforms = order.len();
     let ran = Ran {
         deployed,
         plan: plan_payload,
-        strategies: run_names,
+        strategies: names(&runs),
         changes: Json::Array(changes.iter().map(|change| change.to_json()).collect()),
         results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
-        summary: run_summary(&results, platforms, tenant_count, seconds),
+        summary: run_summary(&results, order.len(), tenant_count, seconds),
     };
-    if let Some((system, raised)) = failure {
-        let error = raised.error();
-        // The rule the stop came on: its error is the stop's own (a rule
-        // refused before it on the same platform is not the culprit).
-        let culprit = results.iter().rev().find(|result| {
-            result.platform == system
-                && result.status == "failed"
-                && result.error.as_deref() == Some(raised.describe().as_str())
-        });
-        if culprit.is_some() {
-            tracing::debug!(
-                system = system.as_str(),
-                detail = error.as_str(),
-                "platform_deployment_failed"
-            );
-        } else {
-            tracing::error!(
-                system = system.as_str(),
-                detail = error.as_str(),
-                "platform_deployment_failed"
-            );
-        }
-        // Every failure before the stop, and the stop itself when no rule
-        // carries it.
-        let mut unusable = sender.failures.clone();
-        if culprit.is_none() {
-            unusable.push(Unusable {
-                platform: system.clone(),
-                tenant: None,
-                error: bounded(&error),
-            });
-        }
-        let failures = failures(&results, &unusable, &refused_rules);
-        let culprit = culprit.map(|culprit| {
-            (
-                outcome_message(&results, seconds, true),
-                format!(
-                    "Deployment to {system} failed on {}: {}",
-                    culprit.name,
-                    culprit.error.clone().unwrap_or_default()
-                ),
-            )
-        });
-        return ran.stopped(
-            format!("Deployment to {system} failed: {error}"),
-            culprit,
-            failures,
-        );
-    }
-    let outcome_failed = sender.failed || refused;
-    let any_failed = results.iter().any(|result| result.status == "failed");
-    let failures = failures(&results, &sender.failures, &refused_rules);
-    // No rule failed: the first tenant or platform that could not deploy
-    // says why the run failed.
-    let message = if outcome_failed && !any_failed {
-        failures.first().map_or_else(
-            || "Deployment finished with errors".to_owned(),
-            |(line, _)| format!("{line}{}", more_failures(failures.len())),
-        )
-    } else {
-        outcome_message(&results, seconds, outcome_failed)
-    };
-    ran.ended(&Ending {
-        message,
-        failed: outcome_failed,
-        rule_failed: any_failed,
-        failures,
-        warned: sender.warned,
+    Ok(match failure {
+        Some((system, raised)) => stopped_by(
+            &system,
+            &raised,
+            ran,
+            &results,
+            &sender.failures,
+            &selection.refused,
+            seconds,
+        ),
+        None => ending(ran, &results, &sender, refused, &selection.refused, seconds),
     })
-}
-
-/// What a run that sent to its platforms ends with, however it ends.
-struct Ran {
-    /// `deployed`: the platforms the run deployed to.
-    deployed: Vec<String>,
-    /// `plan`: each platform's rules.
-    plan: Json,
-    /// `strategies`.
-    strategies: Json,
-    /// `changes`: the plan's rows.
-    changes: Json,
-    /// `results`: a row per rule and tenant.
-    results: Json,
-    /// `summary` ([`run_summary`]).
-    summary: Object,
-}
-
-/// How a run that sent to every platform ended.
-struct Ending {
-    /// `message`.
-    message: String,
-    /// The run failed: a rule, a tenant or a platform, or planning.
-    failed: bool,
-    /// A rule failed (`issues_found`).
-    rule_failed: bool,
-    /// Each failure, its line and its `failures` entry ([`failures`]).
-    failures: Vec<(String, Json)>,
-    /// Some rules reported deployment warnings.
-    warned: bool,
-}
-
-impl Ran {
-    /// The keys every such result starts with.
-    fn head(&self) -> Object {
-        Object::from([
-            (
-                "deployed".into(),
-                Json::Array(self.deployed.iter().map(Json::str).collect()),
-            ),
-            ("dry_run".into(), Json::Bool(false)),
-            ("plan".into(), self.plan.clone()),
-        ])
-    }
-
-    /// A run a platform stopped: failed, exit 1, with `message`, or, when
-    /// the stop came on a rule (`culprit`: the run's outcome message and the
-    /// rule's error), that message, the error and `issues_found`.
-    fn stopped(
-        self,
-        message: String,
-        culprit: Option<(String, String)>,
-        failures: Vec<(String, Json)>,
-    ) -> CommandResult {
-        let mut result = failed(&message);
-        result.data = self.head();
-        result.data.insert("strategies".into(), self.strategies);
-        result.data.insert("changes".into(), self.changes);
-        result.data.insert("results".into(), self.results);
-        result.summary = self.summary;
-        if let Some((outcome, error)) = culprit {
-            result.message = Some(outcome);
-            result.data.insert("error".into(), Json::Str(error));
-            result.failure.code = Some(super::ISSUES_FOUND.to_owned());
-        }
-        result.data.insert(
-            "failures".into(),
-            Json::Array(failures.into_iter().map(|(_, failure)| failure).collect()),
-        );
-        result
-    }
-
-    /// A run that sent to every platform: completed, or failed (exit 1) with
-    /// `issues_found` when a rule failed; the first failure is its `error`.
-    fn ended(self, ending: &Ending) -> CommandResult {
-        let (status, exit) = if ending.failed {
-            (Status::Failed, ExitCode::Failure)
-        } else {
-            (Status::Completed, ExitCode::Success)
-        };
-        let mut result = CommandResult {
-            status,
-            message: Some(ending.message.clone()),
-            exit,
-            summary: self.summary.clone(),
-            data: self.head(),
-            ..CommandResult::default()
-        };
-        result.data.insert("changes".into(), self.changes);
-        result.data.insert("results".into(), self.results);
-        if ending.failed && ending.rule_failed {
-            result.failure.code = Some(super::ISSUES_FOUND.to_owned());
-        }
-        if let Some((first, _)) = ending.failures.first() {
-            // The run's error names its first failure, the one that stopped
-            // the run when one did.
-            let more = more_failures(ending.failures.len());
-            result
-                .data
-                .insert("error".into(), Json::str(format!("{first}{more}")));
-            result.data.insert(
-                "failures".into(),
-                Json::Array(
-                    ending
-                        .failures
-                        .iter()
-                        .map(|(_, failure)| failure.clone())
-                        .collect(),
-                ),
-            );
-        }
-        if ending.warned {
-            result
-                .warnings
-                .push("Some rules reported deployment warnings".to_owned());
-        }
-        result.data.insert("strategies".into(), self.strategies);
-        result
-    }
 }
 
 // ---------------------------------------------------------------- sending
