@@ -45,7 +45,7 @@ AREAS = (
     "ci",  # actionlint and tests/test_ci: a workflow or the CI contracts changed
     "skills",  # the agent skills' validation
     "rust",  # the build, the Rust tests, engine lint
-    "python",  # the wheel and the Python job: the Python surface changed
+    "python",  # the wheel and the Python job: the Python surface or a crate the wheel ships changed
     "docs",  # docs validation
     "node",  # the Node package
     "wasm",  # the WebAssembly modules (browser, WASI server and command line)
@@ -128,10 +128,11 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("scripts/*.sh", ("ci",), ()),
     # What the engine compiles in, and its hosts.
     ("highlights/test/*", ("textmate",), ()),
-    ("highlights/*", ("textmate", "wasm"), ALL),
+    # (the highlights and the catalogs are compiled into the command line)
+    ("highlights/*", ("textmate", "wasm", "python"), ALL),
     ("editors/*", ("textmate",), ()),
     ("packages/*", ("wasm", "ts_packages"), ()),
-    ("data/*", (), ALL),
+    ("data/*", ("python",), ALL),
     # The WASI shims of memmap2 and filetime (vendor/README.md).
     ("vendor/*", ("deny", "wasm"), ALL),
     ("crates/testdata/*", (), ALL),
@@ -188,16 +189,27 @@ FACADE_SOURCES = (
     "opentide-workspace",
 )
 
+#: The crates the PyPI package is: `opentide` is the Rust command line compiled
+#: into `opentide._native`, and the Python suite (the console script, the MCP
+#: server over stdio, the wheel's install tests) is what proves the shipped
+#: package works. A change to one of these crates, or to any crate they depend
+#: on, can change the binary's behaviour, so it runs the Python job (the owner's
+#: decision, #1715). A crate the command line does not depend on (the
+#: WebAssembly host, xtask) does not.
+WHEEL_ROOTS = ("opentide-cli", "opentide-native")
+
+#: Files inside a crate that are not part of what it ships: documentation and
+#: the crate's own tests, benches and examples. They run the crate's Rust jobs,
+#: not the wheel's.
+NOT_SHIPPED = ("*.md", "*/tests/*", "*/benches/*", "*/examples/*")
+
 #: Paths inside crates that run a specialised job. Only the paths a job is
 #: about run it (a change below a crate runs that crate's reverse
 #: dependencies' tests, not every job that builds it): the push to the base
 #: branch runs every job.
 CRATE_PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    # The Python surface in Rust: the binding, and the facade's public API it
-    # re-exports. Any other crate's change is the Rust tests' (the maintainer:
-    # no wheel, no pytest for a Rust-only change on a pull request).
-    ("bindings/python/*", ("python",)),
-    ("crates/opentide/src/*", ("python",)),
+    # The Python job is not listed here: a crate the wheel ships runs it
+    # (WHEEL_ROOTS, `shipped_crates`).
     # A Python file inside a crate.
     ("*.py", ("pylint",)),
     # The facade's public API: every feature, rustdoc, cargo semver-checks.
@@ -428,6 +440,24 @@ def reverse_closure(crates: Iterable[str], rdeps: Mapping[str, set[str]]) -> set
     return seen
 
 
+def shipped_crates(rdeps: Mapping[str, set[str]]) -> set[str]:
+    """The crates the wheel is built from: ``WHEEL_ROOTS`` and everything they
+    depend on, transitively (the forward closure of the graph ``rdeps`` inverts)."""
+    deps: dict[str, set[str]] = {}
+    for crate, parents in rdeps.items():
+        deps.setdefault(crate, set())
+        for parent in parents:
+            deps.setdefault(parent, set()).add(crate)
+    seen = {root for root in WHEEL_ROOTS if root in deps}
+    stack = list(seen)
+    while stack:
+        for dep in deps[stack.pop()]:
+            if dep not in seen:
+                seen.add(dep)
+                stack.append(dep)
+    return seen
+
+
 def owning_crate(path: str, dirs: Mapping[str, str]) -> str | None:
     """The workspace member whose directory holds *path* (the deepest one)."""
     best: tuple[int, str] | None = None
@@ -458,6 +488,7 @@ def plan_for_paths(
     plan = Plan(mode="pr")
     members = list(dirs)
     changed: set[str] = set()
+    shipped = shipped_crates(rdeps)
     for path in paths:
         if any(_matches(path, pattern) for pattern in EVERYTHING):
             return everything(plan, members, f"{path}: shared configuration, everything runs")
@@ -470,6 +501,8 @@ def plan_for_paths(
         if crate is not None:
             changed.add(crate)
             plan.areas.add("rust")
+            if crate in shipped and not any(fnmatch.fnmatchcase(path, p) for p in NOT_SHIPPED):
+                plan.areas.add("python")
             for pattern, areas in CRATE_PATHS:
                 if _matches(path, pattern):
                     plan.areas.update(areas)

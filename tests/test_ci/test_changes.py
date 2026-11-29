@@ -127,11 +127,11 @@ def test_a_docs_only_change_runs_docs_and_the_website_guard_alone() -> None:
 def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     outputs = plan("crates/opentide-parse/src/lib.rs")
     assert set(outputs["crates"].split()) == ABOVE_PARSE
-    # A Rust-only change builds no wheel and runs no pytest: the Rust tests
-    # cover it (the maintainer's rule); of the specialised jobs, the parser
-    # layer runs the WebAssembly builds (WASI and browser) and the analysis's
-    # instruction counts, which it is built into.
-    assert on(outputs) == {"rust", "lint", "wasm", "throughput"}
+    # The parser layer is compiled into the command line, so the wheel and
+    # the Python E2E run (#1715); of the specialised jobs, it runs the
+    # WebAssembly builds (WASI and browser) and the analysis's instruction
+    # counts, which it is built into.
+    assert on(outputs) == {"rust", "lint", "wasm", "throughput", "python", "native"}
     # The anchors are built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
     built = set(outputs["packages"].replace("-p ", "").split())
@@ -205,7 +205,7 @@ def test_build_wasm_runs_its_own_tests_in_the_python_job() -> None:
     assert outputs["python"] == "true"
 
 
-def test_the_python_job_runs_on_the_python_surface_alone() -> None:
+def test_the_python_job_runs_on_the_python_surface() -> None:
     for path in (
         "src/opentide/sdk.py",
         "bindings/python/src/lib.rs",
@@ -215,15 +215,79 @@ def test_the_python_job_runs_on_the_python_surface_alone() -> None:
         "pyproject.toml",
     ):
         assert plan(path)["python"] == "true", path
-    assert plan("crates/opentide-cli/src/lib.rs")["python"] == "false"
     # The tests that need no wheel run without it.
     assert on(plan("tests/test_ci/test_workflows.py")) == {"ci", "pylint", "lint"}
     assert on(plan("tests/test_docs/test_docs_mdx.py")) == {"docs", "pylint", "lint"}
-    # An opentide-schema change runs `stubs`, not the wheel job nor pytest.
+    # The wheel's `_native` build is the `native` job's, which the Python job
+    # installs: a Python run always has it, and nothing else asks for it.
+    outputs = plan("src/opentide/sdk.py")
+    assert outputs["native"] == "true"
+    assert outputs["python"] == "true"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # The command line itself (#1715): the Python E2E drives the binary.
+        "crates/opentide-cli/src/lib.rs",
+        "crates/opentide-cli/src/commands/serve.rs",
+        # Its dependencies, direct and transitive: they alter its behaviour.
+        "crates/opentide-compile/src/plan.rs",
+        "crates/opentide-schema/src/python.rs",
+        "crates/opentide-kql/src/parse.rs",
+        "crates/opentide-parse/src/lib.rs",
+        # The facade and the binding, which the wheel links.
+        "crates/opentide/src/lib.rs",
+        "bindings/python/src/lib.rs",
+        # Data compiled into the binary.
+        "data/catalogs/platforms.toml",
+        "highlights/spec.toml",
+    ],
+)
+def test_a_change_that_can_alter_the_binary_runs_the_python_e2e(path: str) -> None:
+    outputs = plan(path)
+    assert outputs["python"] == "true"
+    assert outputs["native"] == "true"  # the wheel is built once, by `native`
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # Crates the command line does not depend on.
+        "crates/opentide-wasm/src/lib.rs",
+        "bindings/node/src/lib.rs",
+        "xtask/src/main.rs",
+        "crates/opentide-compare/src/lib.rs",
+        # What a crate holds that is not the binary: docs, tests, benches.
+        "crates/opentide-cli/README.md",
+        "crates/opentide-cli/tests/cli_snapshots.rs",
+        "crates/opentide-analysis/benches/parse.rs",
+        # Docs and scripts alone.
+        "docs/cli/serve.md",
+        "CHANGELOG.md",
+        "scripts/engine/check-names.sh",
+    ],
+)
+def test_a_change_that_cannot_alter_the_binary_does_not_run_the_python_e2e(path: str) -> None:
+    outputs = plan(path)
+    assert outputs["python"] == "false"
+    assert outputs["native"] == "false"
+
+
+def test_an_opentide_schema_change_runs_stubs_and_the_python_job() -> None:
     outputs = plan("crates/opentide-schema/src/python.rs")
     assert outputs["stubs"] == "true"
-    assert outputs["native"] == "false"
-    assert outputs["python"] == "false"
+    assert outputs["python"] == "true"
+
+
+def test_the_wheel_roots_are_the_real_workspace_packages() -> None:
+    # A renamed root would silently stop the Python job for the command line.
+    root = Path(__file__).resolve().parents[2]
+    for crate, directory in zip(
+        changes.WHEEL_ROOTS, ("crates/opentide-cli", "bindings/python"), strict=True
+    ):
+        manifest = (root / directory / "Cargo.toml").read_text(encoding="utf-8")
+        assert f'name = "{crate}"' in manifest
 
 
 @pytest.mark.parametrize(
