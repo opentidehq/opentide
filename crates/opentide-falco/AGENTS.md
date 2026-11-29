@@ -14,8 +14,9 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
 
 - One tree per analysis (#1612): the highlighting and the checks read `cst.rs`'s tree; the checks
   through the typed AST of `src/falco.ungram` (`cargo xtask codegen`), which `lower.rs` turns into
-  libsinsp's AST. `parser` runs only where the tree cannot stand for it (`lower.rs` lists where),
-  and `tests/lowering.rs` holds the two to the same AST.
+  libsinsp's AST. `parser` runs only where the tree cannot stand for it: the lexing differences
+  `lower.rs` lists, and, decided in `lib.rs`, a syntax error's message, a text list expansion
+  rewrote and a tuning's appended text. `tests/lowering.rs` holds the two to the same AST.
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
 - Falco findings are `opentide_core::Diagnostic`s with codes from `opentide_core::codes`; no error enum of its own.
 - `parser` follows libsinsp's `parser.cpp` step for step, error messages included; libs' own parser and compiler tests (`crates/testdata/conformance/libsinsp/`) all agree.
