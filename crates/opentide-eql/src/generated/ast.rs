@@ -3,8 +3,9 @@
 //! `opentide_parse::conformance`.
 
 use crate::{Lang, SyntaxKind, SyntaxNode, SyntaxToken, T};
+use opentide_parse::Grammar;
 use opentide_parse::ast::{AstChildren, AstNode, support};
-use opentide_parse::conformance::{NodeRule, Rule};
+use opentide_parse::conformance::{NodeRule, Probe, Rule, Visits};
 
 /// `SourceFile = query:Query? PipeStage*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -26,11 +27,22 @@ impl AstNode for SourceFile {
 }
 
 impl SourceFile {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.query().is_some());
-        found += self.pipe_stages().count();
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "query",
+            self.query(),
+            &[
+                SyntaxKind::SEQUENCE as u16,
+                SyntaxKind::SAMPLE as u16,
+                SyntaxKind::JOIN as u16,
+                SyntaxKind::EVENT_QUERY as u16,
+            ],
+        );
+        probe.nodes(
+            "pipe_stages",
+            self.pipe_stages(),
+            &[SyntaxKind::PIPE_STAGE as u16],
+        );
     }
     /// The `Query` child.
     pub fn query(&self) -> Option<Query> {
@@ -127,13 +139,31 @@ impl AstNode for PipeStage {
 }
 
 impl PipeStage {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.pipe_token().is_some());
-        found += usize::from(self.name().is_some());
-        found += self.exprs().count();
-        found += usize::from(self.comma_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.node("name", self.name(), &[SyntaxKind::IDENTIFIER as u16]);
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn pipe_token(&self) -> Option<SyntaxToken> {
@@ -173,14 +203,24 @@ impl AstNode for Sequence {
 }
 
 impl Sequence {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.sequence_token().is_some());
-        found += self.by().count();
-        found += self.params().count();
-        found += self.sequence_terms().count();
-        found += usize::from(self.until_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "sequence_token",
+            self.sequence_token(),
+            &[T![sequence] as u16],
+        );
+        probe.nodes("by", self.by(), &[SyntaxKind::JOIN_KEYS as u16]);
+        probe.nodes(
+            "params",
+            self.params(),
+            &[SyntaxKind::SEQUENCE_PARAMS as u16],
+        );
+        probe.nodes(
+            "sequence_terms",
+            self.sequence_terms(),
+            &[SyntaxKind::SEQUENCE_TERM as u16],
+        );
+        probe.token("until_token", self.until_token(), &[T![until] as u16]);
     }
     /// The token child.
     pub fn sequence_token(&self) -> Option<SyntaxToken> {
@@ -224,12 +264,14 @@ impl AstNode for Sample {
 }
 
 impl Sample {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.sample_token().is_some());
-        found += usize::from(self.by().is_some());
-        found += self.join_terms().count();
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("sample_token", self.sample_token(), &[T![sample] as u16]);
+        probe.node("by", self.by(), &[SyntaxKind::JOIN_KEYS as u16]);
+        probe.nodes(
+            "join_terms",
+            self.join_terms(),
+            &[SyntaxKind::JOIN_TERM as u16],
+        );
     }
     /// The token child.
     pub fn sample_token(&self) -> Option<SyntaxToken> {
@@ -265,13 +307,15 @@ impl AstNode for Join {
 }
 
 impl Join {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.join_token().is_some());
-        found += usize::from(self.by().is_some());
-        found += self.join_terms().count();
-        found += usize::from(self.until_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("join_token", self.join_token(), &[T![join] as u16]);
+        probe.node("by", self.by(), &[SyntaxKind::JOIN_KEYS as u16]);
+        probe.nodes(
+            "join_terms",
+            self.join_terms(),
+            &[SyntaxKind::JOIN_TERM as u16],
+        );
+        probe.token("until_token", self.until_token(), &[T![until] as u16]);
     }
     /// The token child.
     pub fn join_token(&self) -> Option<SyntaxToken> {
@@ -311,12 +355,34 @@ impl AstNode for EventQuery {
 }
 
 impl EventQuery {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.category().is_some());
-        found += usize::from(self.where_token().is_some());
-        found += usize::from(self.condition().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "category",
+            self.category(),
+            &[SyntaxKind::ANY as u16, SyntaxKind::EVENT_CATEGORY as u16],
+        );
+        probe.token("where_token", self.where_token(), &[T![where] as u16]);
+        probe.node(
+            "condition",
+            self.condition(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
     }
     /// The `Category` child.
     pub fn category(&self) -> Option<Category> {
@@ -584,10 +650,8 @@ impl AstNode for Any {
 }
 
 impl Any {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.any_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("any_token", self.any_token(), &[T![any] as u16]);
     }
     /// The token child.
     pub fn any_token(&self) -> Option<SyntaxToken> {
@@ -615,10 +679,12 @@ impl AstNode for EventCategory {
 }
 
 impl EventCategory {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.name().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "name",
+            self.name(),
+            &[SyntaxKind::IDENTIFIER as u16, SyntaxKind::STRING as u16],
+        );
     }
     /// The `CategoryName` child.
     pub fn name(&self) -> Option<CategoryName> {
@@ -688,10 +754,8 @@ impl AstNode for Identifier {
 }
 
 impl Identifier {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.word_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("word_token", self.word_token(), &[T![word] as u16]);
     }
     /// The token child.
     pub fn word_token(&self) -> Option<SyntaxToken> {
@@ -719,10 +783,8 @@ impl AstNode for String {
 }
 
 impl String {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.string_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
     }
     /// The token child.
     pub fn string_token(&self) -> Option<SyntaxToken> {
@@ -750,12 +812,30 @@ impl AstNode for JoinKeys {
 }
 
 impl JoinKeys {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.by_token().is_some());
-        found += self.exprs().count();
-        found += usize::from(self.comma_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("by_token", self.by_token(), &[T![by] as u16]);
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn by_token(&self) -> Option<SyntaxToken> {
@@ -791,13 +871,11 @@ impl AstNode for SequenceParams {
 }
 
 impl SequenceParams {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.with_token().is_some());
-        found += usize::from(self.maxspan_token().is_some());
-        found += usize::from(self.eq_token().is_some());
-        found += usize::from(self.maxspan().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("with_token", self.with_token(), &[T![with] as u16]);
+        probe.token("maxspan_token", self.maxspan_token(), &[T![maxspan] as u16]);
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.node("maxspan", self.maxspan(), &[SyntaxKind::TIME_UNIT as u16]);
     }
     /// The token child.
     pub fn with_token(&self) -> Option<SyntaxToken> {
@@ -837,12 +915,14 @@ impl AstNode for SequenceTerm {
 }
 
 impl SequenceTerm {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.subquery().is_some());
-        found += usize::from(self.by().is_some());
-        found += usize::from(self.term_option().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("subquery", self.subquery(), &[SyntaxKind::SUBQUERY as u16]);
+        probe.node("by", self.by(), &[SyntaxKind::JOIN_KEYS as u16]);
+        probe.node(
+            "term_option",
+            self.term_option(),
+            &[SyntaxKind::TERM_OPTION as u16],
+        );
     }
     /// The `Subquery` child.
     pub fn subquery(&self) -> Option<Subquery> {
@@ -878,11 +958,9 @@ impl AstNode for TimeUnit {
 }
 
 impl TimeUnit {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.value().is_some());
-        found += usize::from(self.unit().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("value", self.value(), &[SyntaxKind::NUMBER as u16]);
+        probe.node("unit", self.unit(), &[SyntaxKind::IDENTIFIER as u16]);
     }
     /// The `Number` child.
     pub fn value(&self) -> Option<Number> {
@@ -914,10 +992,8 @@ impl AstNode for Number {
 }
 
 impl Number {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.number_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
     }
     /// The token child.
     pub fn number_token(&self) -> Option<SyntaxToken> {
@@ -945,11 +1021,9 @@ impl AstNode for JoinTerm {
 }
 
 impl JoinTerm {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.subquery().is_some());
-        found += usize::from(self.by().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("subquery", self.subquery(), &[SyntaxKind::SUBQUERY as u16]);
+        probe.node("by", self.by(), &[SyntaxKind::JOIN_KEYS as u16]);
     }
     /// The `Subquery` child.
     pub fn subquery(&self) -> Option<Subquery> {
@@ -981,15 +1055,41 @@ impl AstNode for Subquery {
 }
 
 impl Subquery {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.l_brack_token().is_some());
-        found += usize::from(self.open().is_some());
-        found += usize::from(self.category().is_some());
-        found += usize::from(self.where_token().is_some());
-        found += usize::from(self.condition().is_some());
-        found += usize::from(self.r_brack_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_brack_token", self.l_brack_token(), &[T!['['] as u16]);
+        probe.node(
+            "open",
+            self.open(),
+            &[SyntaxKind::MISSING_EVENT_OPEN as u16],
+        );
+        probe.node(
+            "category",
+            self.category(),
+            &[SyntaxKind::ANY as u16, SyntaxKind::EVENT_CATEGORY as u16],
+        );
+        probe.token("where_token", self.where_token(), &[T![where] as u16]);
+        probe.node(
+            "condition",
+            self.condition(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("r_brack_token", self.r_brack_token(), &[T![']'] as u16]);
     }
     /// The token child.
     pub fn l_brack_token(&self) -> Option<SyntaxToken> {
@@ -1037,13 +1137,11 @@ impl AstNode for TermOption {
 }
 
 impl TermOption {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.with_token().is_some());
-        found += usize::from(self.key().is_some());
-        found += usize::from(self.eq_token().is_some());
-        found += usize::from(self.value().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("with_token", self.with_token(), &[T![with] as u16]);
+        probe.node("key", self.key(), &[SyntaxKind::IDENTIFIER as u16]);
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.node("value", self.value(), &[SyntaxKind::NUMBER as u16]);
     }
     /// The token child.
     pub fn with_token(&self) -> Option<SyntaxToken> {
@@ -1083,10 +1181,12 @@ impl AstNode for MissingEventOpen {
 }
 
 impl MissingEventOpen {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.bang_l_brack_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "bang_l_brack_token",
+            self.bang_l_brack_token(),
+            &[T![bang_l_brack] as u16],
+        );
     }
     /// The token child.
     pub fn bang_l_brack_token(&self) -> Option<SyntaxToken> {
@@ -1114,11 +1214,29 @@ impl AstNode for OrExpression {
 }
 
 impl OrExpression {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += self.exprs().count();
-        found += usize::from(self.or_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("or_token", self.or_token(), &[T![or] as u16]);
     }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
@@ -1150,11 +1268,29 @@ impl AstNode for AndExpression {
 }
 
 impl AndExpression {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += self.exprs().count();
-        found += usize::from(self.and_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("and_token", self.and_token(), &[T![and] as u16]);
     }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
@@ -1186,11 +1322,29 @@ impl AstNode for NotExpression {
 }
 
 impl NotExpression {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.not_token().is_some());
-        found += usize::from(self.operand().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("not_token", self.not_token(), &[T![not] as u16]);
+        probe.node(
+            "operand",
+            self.operand(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
     }
     /// The token child.
     pub fn not_token(&self) -> Option<SyntaxToken> {
@@ -1222,12 +1376,14 @@ impl AstNode for Relationship {
 }
 
 impl Relationship {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.relation().is_some());
-        found += usize::from(self.of_token().is_some());
-        found += usize::from(self.subquery().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "relation",
+            self.relation(),
+            &[SyntaxKind::IDENTIFIER as u16],
+        );
+        probe.token("of_token", self.of_token(), &[T![of] as u16]);
+        probe.node("subquery", self.subquery(), &[SyntaxKind::SUBQUERY as u16]);
     }
     /// The `Identifier` child.
     pub fn relation(&self) -> Option<Identifier> {
@@ -1263,12 +1419,61 @@ impl AstNode for Comparison {
 }
 
 impl Comparison {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.left().is_some());
-        found += usize::from(self.operator().is_some());
-        found += usize::from(self.right().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "left",
+            self.left(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token(
+            "operator",
+            self.operator(),
+            &[
+                T![==] as u16,
+                T![!=] as u16,
+                T![<] as u16,
+                T![<=] as u16,
+                T![>] as u16,
+                T![>=] as u16,
+            ],
+        );
+        probe.node(
+            "right",
+            self.right(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
     }
     /// The `Expr` child.
     pub fn left(&self) -> Option<Expr> {
@@ -1307,11 +1512,29 @@ impl AstNode for UnaryExpression {
 }
 
 impl UnaryExpression {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.operator().is_some());
-        found += usize::from(self.operand().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("operator", self.operator(), &[T![-] as u16, T![+] as u16]);
+        probe.node(
+            "operand",
+            self.operand(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
     }
     /// The token child.
     pub fn operator(&self) -> Option<SyntaxToken> {
@@ -1343,11 +1566,39 @@ impl AstNode for BinaryExpression {
 }
 
 impl BinaryExpression {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += self.exprs().count();
-        found += self.operator().len();
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.tokens(
+            "operator",
+            self.operator(),
+            &[
+                T![*] as u16,
+                T![/] as u16,
+                T![%] as u16,
+                T![+] as u16,
+                T![-] as u16,
+            ],
+        );
     }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
@@ -1379,15 +1630,45 @@ impl AstNode for PredicateExpression {
 }
 
 impl PredicateExpression {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += self.exprs().count();
-        found += usize::from(self.not_token().is_some());
-        found += usize::from(self.operator().is_some());
-        found += usize::from(self.l_paren_token().is_some());
-        found += usize::from(self.comma_token().is_some());
-        found += usize::from(self.r_paren_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("not_token", self.not_token(), &[T![not] as u16]);
+        probe.token(
+            "operator",
+            self.operator(),
+            &[
+                T![in] as u16,
+                T![in~] as u16,
+                T![:] as u16,
+                T![like] as u16,
+                T![like~] as u16,
+                T![regex] as u16,
+                T![regex~] as u16,
+            ],
+        );
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
@@ -1446,12 +1727,30 @@ impl AstNode for ParenthesizedExpression {
 }
 
 impl ParenthesizedExpression {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.l_paren_token().is_some());
-        found += usize::from(self.expr().is_some());
-        found += usize::from(self.r_paren_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
@@ -1487,14 +1786,39 @@ impl AstNode for FunctionCall {
 }
 
 impl FunctionCall {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.name().is_some());
-        found += usize::from(self.l_paren_token().is_some());
-        found += self.exprs().count();
-        found += usize::from(self.comma_token().is_some());
-        found += usize::from(self.r_paren_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "name",
+            self.name(),
+            &[
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::CASE_INSENSITIVE_NAME as u16,
+            ],
+        );
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::OR_EXPRESSION as u16,
+                SyntaxKind::AND_EXPRESSION as u16,
+                SyntaxKind::NOT_EXPRESSION as u16,
+                SyntaxKind::RELATIONSHIP as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::PREDICATE_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
     /// The `FunctionName` child.
     pub fn name(&self) -> Option<FunctionName> {
@@ -1538,13 +1862,22 @@ impl AstNode for Field {
 }
 
 impl Field {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.optional_marker().is_some());
-        found += self.name_parts().count();
-        found += usize::from(self.dot_token().is_some());
-        found += self.indexes().count();
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "optional_marker",
+            self.optional_marker(),
+            &[SyntaxKind::OPTIONAL_MARKER as u16],
+        );
+        probe.nodes(
+            "name_parts",
+            self.name_parts(),
+            &[
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::QUOTED_IDENTIFIER as u16,
+            ],
+        );
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
+        probe.nodes("indexes", self.indexes(), &[SyntaxKind::INDEX as u16]);
     }
     /// The `OptionalMarker` child.
     pub fn optional_marker(&self) -> Option<OptionalMarker> {
@@ -1584,10 +1917,8 @@ impl AstNode for Null {
 }
 
 impl Null {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.null_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("null_token", self.null_token(), &[T![null] as u16]);
     }
     /// The token child.
     pub fn null_token(&self) -> Option<SyntaxToken> {
@@ -1615,10 +1946,8 @@ impl AstNode for Boolean {
 }
 
 impl Boolean {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.value().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("value", self.value(), &[T![true] as u16, T![false] as u16]);
     }
     /// The token child.
     pub fn value(&self) -> Option<SyntaxToken> {
@@ -1690,10 +2019,12 @@ impl AstNode for CaseInsensitiveName {
 }
 
 impl CaseInsensitiveName {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.tilde_word_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "tilde_word_token",
+            self.tilde_word_token(),
+            &[T![tilde_word] as u16],
+        );
     }
     /// The token child.
     pub fn tilde_word_token(&self) -> Option<SyntaxToken> {
@@ -1721,10 +2052,8 @@ impl AstNode for OptionalMarker {
 }
 
 impl OptionalMarker {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.question_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("question_token", self.question_token(), &[T![?] as u16]);
     }
     /// The token child.
     pub fn question_token(&self) -> Option<SyntaxToken> {
@@ -1794,10 +2123,8 @@ impl AstNode for Index {
 }
 
 impl Index {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.index_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("index_token", self.index_token(), &[T![index] as u16]);
     }
     /// The token child.
     pub fn index_token(&self) -> Option<SyntaxToken> {
@@ -1825,10 +2152,12 @@ impl AstNode for QuotedIdentifier {
 }
 
 impl QuotedIdentifier {
-    fn exercise(&self) -> usize {
-        let mut found = 0;
-        found += usize::from(self.quoted_ident_token().is_some());
-        found
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "quoted_ident_token",
+            self.quoted_ident_token(),
+            &[T![quoted_ident] as u16],
+        );
     }
     /// The token child.
     pub fn quoted_ident_token(&self) -> Option<SyntaxToken> {
@@ -1836,140 +2165,418 @@ impl QuotedIdentifier {
     }
 }
 
-/// Reads every accessor of every typed node in `root`'s tree and returns how
-/// much they found: the conformance tests' proof that each is reachable.
-#[doc(hidden)]
-pub fn exercise(root: &SyntaxNode) -> usize {
-    let mut found = 0;
-    for node in root.descendants() {
-        if let Some(it) = SourceFile::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Query::cast(node.clone()) {
-            found += it.syntax().children().count();
-        }
-        if let Some(it) = PipeStage::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Sequence::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Sample::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Join::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = EventQuery::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Category::cast(node.clone()) {
-            found += it.syntax().children().count();
-        }
-        if let Some(it) = Expr::cast(node.clone()) {
-            found += it.syntax().children().count();
-        }
-        if let Some(it) = Any::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = EventCategory::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = CategoryName::cast(node.clone()) {
-            found += it.syntax().children().count();
-        }
-        if let Some(it) = Identifier::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = String::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = JoinKeys::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = SequenceParams::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = SequenceTerm::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = TimeUnit::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Number::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = JoinTerm::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Subquery::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = TermOption::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = MissingEventOpen::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = OrExpression::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = AndExpression::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = NotExpression::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Relationship::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Comparison::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = UnaryExpression::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = BinaryExpression::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = PredicateExpression::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = ParenthesizedExpression::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = FunctionCall::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Field::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Null::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = Boolean::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = FunctionName::cast(node.clone()) {
-            found += it.syntax().children().count();
-        }
-        if let Some(it) = CaseInsensitiveName::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = OptionalMarker::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = NamePart::cast(node.clone()) {
-            found += it.syntax().children().count();
-        }
-        if let Some(it) = Index::cast(node.clone()) {
-            found += it.exercise();
-        }
-        if let Some(it) = QuotedIdentifier::cast(node.clone()) {
-            found += it.exercise();
+impl SourceFile {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SourceFile", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
         }
     }
-    found
+}
+
+impl PipeStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "PipeStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Sequence {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Sequence", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Sample {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Sample", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Join {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Join", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl EventQuery {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "EventQuery", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Any {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Any", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl EventCategory {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "EventCategory", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Identifier {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Identifier", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl String {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "String", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl JoinKeys {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "JoinKeys", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SequenceParams {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SequenceParams", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SequenceTerm {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SequenceTerm", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl TimeUnit {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "TimeUnit", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Number {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Number", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl JoinTerm {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "JoinTerm", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Subquery {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Subquery", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl TermOption {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "TermOption", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl MissingEventOpen {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "MissingEventOpen", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl OrExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "OrExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl AndExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "AndExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl NotExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "NotExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Relationship {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Relationship", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Comparison {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Comparison", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl UnaryExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "UnaryExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl BinaryExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "BinaryExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl PredicateExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "PredicateExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ParenthesizedExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ParenthesizedExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FunctionCall {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FunctionCall", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Field {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Field", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Null {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Null", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Boolean {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Boolean", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl CaseInsensitiveName {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "CaseInsensitiveName", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl OptionalMarker {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "OptionalMarker", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Index {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Index", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl QuotedIdentifier {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "QuotedIdentifier", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+/// Every node kind's reader for [`exercise`].
+static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
+    SourceFile::exercise_node,
+    PipeStage::exercise_node,
+    Sequence::exercise_node,
+    Sample::exercise_node,
+    Join::exercise_node,
+    EventQuery::exercise_node,
+    Any::exercise_node,
+    EventCategory::exercise_node,
+    Identifier::exercise_node,
+    String::exercise_node,
+    JoinKeys::exercise_node,
+    SequenceParams::exercise_node,
+    SequenceTerm::exercise_node,
+    TimeUnit::exercise_node,
+    Number::exercise_node,
+    JoinTerm::exercise_node,
+    Subquery::exercise_node,
+    TermOption::exercise_node,
+    MissingEventOpen::exercise_node,
+    OrExpression::exercise_node,
+    AndExpression::exercise_node,
+    NotExpression::exercise_node,
+    Relationship::exercise_node,
+    Comparison::exercise_node,
+    UnaryExpression::exercise_node,
+    BinaryExpression::exercise_node,
+    PredicateExpression::exercise_node,
+    ParenthesizedExpression::exercise_node,
+    FunctionCall::exercise_node,
+    Field::exercise_node,
+    Null::exercise_node,
+    Boolean::exercise_node,
+    CaseInsensitiveName::exercise_node,
+    OptionalMarker::exercise_node,
+    Index::exercise_node,
+    QuotedIdentifier::exercise_node,
+];
+
+/// Reads every accessor of every typed node in `root`'s tree, checks each
+/// result against the grammar and the tree, and returns the visits per node
+/// kind: test support for `opentide_parse::conformance::assert_accessors`.
+#[doc(hidden)]
+pub fn exercise(root: &SyntaxNode, grammar: Grammar) -> Visits {
+    let mut visits = Visits::default();
+    for node in root.descendants() {
+        for read in EXERCISE {
+            read(&node, grammar, &mut visits);
+        }
+    }
+    visits
 }
 
 /// What the children of each node kind must match.

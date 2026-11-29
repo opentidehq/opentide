@@ -10,7 +10,7 @@
 
 use opentide_datadog::ast::{self, RULES};
 use opentide_parse::ast::AstNode;
-use opentide_parse::conformance::check;
+use opentide_parse::conformance::{Visits, assert_accessors, check};
 
 /// The corpus fixtures' queries and the published ones.
 fn queries() -> Vec<String> {
@@ -49,19 +49,22 @@ fn every_tree_that_parses_conforms_to_the_ungram() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Every accessor of every node kind is read on the trees of the corpus (the generated
-/// `exercise`): none panics, and the corpus reaches them, which is what holds the generated
-/// file in the crate's coverage.
+/// Node kinds of `datadog.ungram` no tree can have, each with the reason.
+const UNREACHABLE: &[(&str, &str)] = &[];
+
+/// Every accessor of every node of the corpus trees returns what the grammar declares for it,
+/// a child of the node it came from, in order, and the accessors together account for every
+/// child node; and the corpus has a node of every kind of the grammar bar `UNREACHABLE`.
 #[test]
-fn every_accessor_reads_the_corpus_trees() {
-    let mut found = 0;
+fn every_accessor_agrees_with_the_grammar_on_the_corpus_trees() {
+    let mut visits = Visits::default();
     for query in queries() {
         let (root, errors) = opentide_datadog::debug_syntax(&query);
         if errors == 0 {
-            found += ast::exercise(&root);
+            visits.merge(ast::exercise(&root, opentide_datadog::debug_grammar()));
         }
     }
-    assert!(found > 1_000, "the accessors found {found}");
+    assert_accessors(&visits, RULES, UNREACHABLE);
 }
 
 #[test]

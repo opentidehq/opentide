@@ -13,7 +13,7 @@ names the few the toolkit needs in a `Grammar`. I/O-free, no `unsafe`, no worksp
 | `tree.rs` | `build`: events to a lossless rowan `GreenNode` and `SyntaxError`s, iteratively, no deeper than `MAX_TREE_DEPTH` |
 | `green.rs` | The green tree builder `build` uses in place of rowan's `GreenNodeBuilder` (#1616): token and node caches hashed with foldhash's per-map seed and capped at 4,096 entries each (a full one is no longer consulted), so names crafted to collide under rowan's Fx hash cannot make a parse quadratic. Trees are built through `build`; rowan's builder appears only in tests |
 | `ast.rs` | `AstNode` and `support`: the runtime of the typed AST `cargo xtask codegen` generates from a language's `.ungram` (below) |
-| `conformance.rs` | `check`/`assert_conforms`: every node's children against its `.ungram` rule (`NodeRule`s, data the generated `RULES` holds), every mismatch reported with its range |
+| `conformance.rs` | `check`/`assert_conforms`: every node's children against its `.ungram` rule (`NodeRule`s, data the generated `RULES` holds), every mismatch reported with its range; `Probe`/`Visits`/`assert_accessors`: what the generated `exercise` uses to check every accessor against the grammar and the tree |
 | `debug.rs` | `debug_tree`/`debug_errors` for insta snapshots, `describe_expected` for messages |
 
 ## Place
@@ -71,7 +71,11 @@ per node, an enum per `A = B | C`, an accessor per child (nodes, `<token>_token`
 name), and `RULES`. The crate supplies `Lang` (its `rowan::Language`), `SyntaxKind` (a variant per
 node, `UPPER_SNAKE` of its name), `SyntaxNode`, `SyntaxToken` and a `T!` macro (`T![where]`,
 `T!['(']`) for the grammar's tokens. A corpus test then runs
-`assert_conforms(&root, RULES, GRAMMAR)` on every tree it parses. The generator refuses a node
+`assert_conforms(&root, RULES, GRAMMAR)` on every tree it parses. A second one runs the generated
+`exercise(&root, GRAMMAR)` (public but hidden, as the module is) on them and
+`assert_accessors(&visits, RULES, UNREACHABLE)`: every accessor returns a child of the declared
+kind, of its node, in order, the accessors together return every child node, and every node kind
+of the grammar is visited, bar the named kinds of `UNREACHABLE` (each with the reason; none today). The generator refuses a node
 type twice in one rule outside a repetition unless every occurrence is labeled, required and not
 repeated (and, where an enum contains another occurrence's type, each after only occurrences its
 type includes: `Index = base:Name idx:Expr` with `Name` in `Expr` is fine, `a:Expr b:Name` is not):

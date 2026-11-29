@@ -7,7 +7,7 @@
 
 use logos::Logos;
 use opentide_parse::ast::AstNode;
-use opentide_parse::conformance::{assert_conforms, check};
+use opentide_parse::conformance::{Probe, Visits, assert_accessors, assert_conforms, check};
 use opentide_parse::{Grammar, Input, Parser, TokenSet, build, lex};
 
 #[path = "generated/ast.rs"]
@@ -213,11 +213,123 @@ fn parsed_trees_conform_to_the_grammar() {
     }
 }
 
-/// The generated `exercise` reads every accessor of every node kind in a tree.
+/// The visits of the generated `exercise` over `sources`.
+fn visits(sources: &[&str]) -> Visits {
+    let mut all = Visits::default();
+    for source in sources {
+        let (root, _) = parse(source);
+        all.merge(ast::exercise(&root, GRAMMAR));
+    }
+    all
+}
+
+/// Reading every accessor of every node of the trees finds nothing the grammar does not
+/// declare, and the trees have every node kind of the grammar.
 #[test]
-fn exercise_reads_every_accessor() {
-    let (root, _) = parse("f(a, 1) + (b - 2)");
-    assert!(ast::exercise(&root) > 10);
+fn exercise_checks_every_accessor_against_the_grammar() {
+    let all = visits(&SOURCES);
+    assert_accessors(&all, RULES, &[]);
+    // `f(a, 1) + (b - 2)`: one call, two binaries (one in the group), three names, two numbers.
+    let one = visits(&["f(a, 1) + (b - 2)"]);
+    let count = |kind: &str| one.kinds.get(kind).copied();
+    assert_eq!(count("Call"), Some(1));
+    assert_eq!(count("Binary"), Some(2));
+    assert_eq!(count("Paren"), Some(1));
+    assert_eq!(count("Name"), Some(3));
+    assert_eq!(count("Literal"), Some(2));
+    assert_eq!(count("Args"), Some(1));
+    assert_eq!(count("Root"), Some(1));
+}
+
+/// A kind the trees lack fails unless it is listed, and a listed kind they have fails.
+#[test]
+fn a_kind_no_tree_has_must_be_listed_and_a_listed_kind_must_be_absent() {
+    let only_names = visits(&["a"]);
+    let failure = |visits: &Visits, listed: &[(&str, &str)]| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert_accessors(visits, RULES, listed);
+        }))
+        .err()
+        .and_then(|e| e.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+    };
+    let missing = failure(&only_names, &[]);
+    assert!(missing.contains("no tree has a `Call` node"), "{missing}");
+    let all: Vec<(&str, &str)> = ["Call", "Binary", "Paren", "Literal", "Args"]
+        .into_iter()
+        .map(|kind| (kind, "not in the sources"))
+        .collect();
+    assert_eq!(failure(&only_names, &all), "");
+    let stale = failure(&only_names, &[("Name", "it is there")]);
+    assert!(stale.contains("`Name` is listed unreachable"), "{stale}");
+    let unknown = failure(&visits(&SOURCES), &[("Nope", "no such kind")]);
+    assert!(
+        unknown.contains("`Nope` is listed unreachable but is no node kind"),
+        "{unknown}"
+    );
+}
+
+/// The probe reports what the generated code would never produce from a sound grammar: a
+/// child of a kind the grammar does not declare, of another parent, out of order, or unread.
+#[test]
+fn the_probe_reports_children_that_disagree_with_the_grammar_or_the_tree() {
+    let (root, _) = parse("f(a) + g(b)");
+    let node = |kind: SyntaxKind| root.descendants().find(|n| n.kind() == kind).unwrap();
+    let (binary_node, call_node) = (node(SyntaxKind::BINARY), node(SyntaxKind::CALL));
+    let binary = Binary::cast(binary_node.clone()).unwrap();
+    let call = Call::cast(call_node.clone()).unwrap();
+    let problems = |probe: Probe<Lang>| {
+        let mut found = Visits::default();
+        probe.finish(&mut found);
+        found.problems
+    };
+
+    // The kind: a name read where the grammar says a number.
+    let mut probe = Probe::new(&call_node, "Call", GRAMMAR);
+    probe.node("callee", call.callee(), &[SyntaxKind::LITERAL as u16]);
+    let wrong_kind = problems(probe);
+    assert!(
+        wrong_kind
+            .iter()
+            .any(|m| m.contains("Call::callee: returned a NAME")),
+        "{wrong_kind:?}"
+    );
+
+    // The parent: the binary's left side read as a child of the call.
+    let mut probe = Probe::new(&call_node, "Call", GRAMMAR);
+    probe.node("callee", binary.lhs(), &[SyntaxKind::CALL as u16]);
+    let wrong_parent = problems(probe);
+    assert!(
+        wrong_parent
+            .iter()
+            .any(|m| m.contains("parent is not the node")),
+        "{wrong_parent:?}"
+    );
+
+    // The order: the children of a repeated accessor reversed.
+    let (two, _) = parse("a b");
+    let names: Vec<Name> = two.descendants().filter_map(Name::cast).collect();
+    let mut probe = Probe::new(&two, "Root", GRAMMAR);
+    probe.nodes("exprs", names.into_iter().rev(), &[SyntaxKind::NAME as u16]);
+    let reversed = problems(probe);
+    assert!(
+        reversed.iter().any(|m| m.contains("source order")),
+        "{reversed:?}"
+    );
+
+    // The tree: children no accessor returned.
+    let unread = problems(Probe::new(&binary_node, "Binary", GRAMMAR));
+    assert_eq!(unread.len(), 2, "{unread:?}");
+    assert!(unread.iter().all(|m| m.contains("returned by no accessor")));
+
+    // A sound read is silent.
+    let sides = [SyntaxKind::CALL as u16, SyntaxKind::NAME as u16];
+    let mut probe = Probe::new(&binary_node, "Binary", GRAMMAR);
+    probe.node("lhs", binary.lhs(), &sides);
+    probe.token("op", binary.op(), &[T![+] as u16, T![-] as u16]);
+    probe.node("rhs", binary.rhs(), &sides);
+    let sound = problems(probe);
+    assert!(sound.is_empty(), "{sound:?}");
 }
 
 #[test]

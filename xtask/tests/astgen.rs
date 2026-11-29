@@ -105,27 +105,33 @@ fn accessors_are_named_by_labels_nodes_and_tokens() -> TestResult {
     Ok(())
 }
 
-/// The module's `exercise` reads every accessor of every node kind, so a test that walks a tree
-/// reaches the generated accessors no code of the crate calls (a coverage gate counts them).
+/// The module's `exercise` probes every accessor of every node kind against the kinds the
+/// grammar declares for it (an enum's members expanded), and no enum is a kind of its own. The
+/// generated output of the toolkit's test language is compiled and run in
+/// `crates/opentide-parse/tests/ast_fixture` (`exercise_checks_every_accessor_against_the_grammar` and the probe's negative tests), and
+/// `the_committed_asts_are_current` ties that file to the generator.
 #[test]
-fn exercise_reads_every_accessor_of_every_node() -> TestResult {
+fn exercise_probes_every_accessor_against_the_declared_kinds() -> TestResult {
     let text = generate(
         "Root = Entry* Tail? 'end'\nEntry = Word | Num\nWord = 'w'\nNum = 'n'\nTail = 't'\n",
         "toy.ungram",
     )?;
     let flat = squeezed(&text);
     for expected in [
-        "pub fn exercise(root: &SyntaxNode) -> usize",
-        "for node in root.descendants()",
-        "if let Some(it) = Root::cast(node.clone()) { found += it.exercise(); }",
-        "if let Some(it) = Entry::cast(node.clone()) { found += it.syntax().children().count(); }",
-        "if let Some(it) = Word::cast(node.clone()) { found += it.exercise(); }",
-        "found += self.entries().count();",
-        "found += usize::from(self.tail().is_some());",
-        "found += usize::from(self.end_token().is_some());",
+        "pub fn exercise(root: &SyntaxNode, grammar: Grammar) -> Visits",
+        "for node in root.descendants() { for read in EXERCISE { read(&node, grammar, &mut visits); } }",
+        "impl Root { fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) { if let Some(it) = Self::cast(node.clone()) { let mut probe = Probe::new(node, \"Root\", grammar); it.probe(&mut probe); probe.finish(visits); } } }",
+        "Word::exercise_node,",
+        "probe.nodes(\"entries\", self.entries(), &[SyntaxKind::WORD as u16, SyntaxKind::NUM as u16]);",
+        "probe.node(\"tail\", self.tail(), &[SyntaxKind::TAIL as u16]);",
+        "probe.token(\"end_token\", self.end_token(), &[T![end] as u16]);",
     ] {
         assert!(flat.contains(&squeezed(expected)), "{expected}\n{text}");
     }
+    assert!(
+        !flat.contains(&squeezed("Entry::exercise_node")),
+        "an enum is not a node kind"
+    );
     Ok(())
 }
 

@@ -7,12 +7,13 @@
 //! walks a tree and reports every node whose children (trivia aside) do not
 //! match, each with its range.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
-use rowan::{Language, NodeOrToken, SyntaxNode, TextRange};
+use rowan::{Language, NodeOrToken, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::Grammar;
+use crate::ast::AstNode;
 
 /// An ungrammar rule over raw syntax kinds (labels erased, enum nodes
 /// expanded into the alternatives they stand for).
@@ -173,6 +174,214 @@ fn advance(
             }
             ends
         }
+    }
+}
+
+/// What reading every accessor of a typed AST over trees found: how often
+/// each node kind was visited, and every accessor result that disagrees with
+/// the grammar. `cargo xtask codegen` writes the `exercise` function that
+/// fills it (a test-support item of each generated module, hidden like the
+/// module); [`assert_accessors`] holds the result to the grammar.
+#[derive(Debug, Default)]
+pub struct Visits {
+    /// Per node kind (its name in the grammar), the nodes visited.
+    pub kinds: BTreeMap<&'static str, usize>,
+    /// Every accessor result that is not what the grammar declares.
+    pub problems: Vec<String>,
+}
+
+impl Visits {
+    /// Adds what `other` found (the next tree's).
+    pub fn merge(&mut self, other: Self) {
+        for (kind, count) in other.kinds {
+            *self.kinds.entry(kind).or_default() += count;
+        }
+        self.problems.extend(other.problems);
+    }
+}
+
+/// Panics unless every accessor of `visits` agreed with the grammar and every
+/// node kind of `rules` was visited, bar the kinds in `unreachable`: each a
+/// kind and the reason no tree can have it. An entry that was visited or is
+/// not a kind of the grammar fails too, so the list cannot go stale.
+///
+/// # Panics
+///
+/// On any of those, naming each.
+#[track_caller]
+pub fn assert_accessors(visits: &Visits, rules: &[NodeRule], unreachable: &[(&str, &str)]) {
+    let mut failures: Vec<String> = visits.problems.iter().take(20).cloned().collect();
+    for rule in rules {
+        let seen = visits.kinds.get(rule.name).copied().unwrap_or(0);
+        let allowed = unreachable.iter().find(|(kind, _)| *kind == rule.name);
+        match (seen, allowed) {
+            (0, None) => failures.push(format!("no tree has a `{}` node", rule.name)),
+            (1.., Some((kind, why))) => {
+                failures.push(format!(
+                    "`{kind}` is listed unreachable ({why}) but was visited"
+                ));
+            }
+            _ => {}
+        }
+    }
+    for (kind, _) in unreachable {
+        if !rules.iter().any(|rule| rule.name == *kind) {
+            failures.push(format!(
+                "`{kind}` is listed unreachable but is no node kind"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "the generated accessors disagree with the grammar:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Reads the accessors of one node for the generated `exercise`: each
+/// accessor's result is checked against the kinds the grammar declares for
+/// it, against the node it came from (its parent) and against the tree (a
+/// child of that node, a repeated accessor's in source order); [`finish`]
+/// then checks that the accessors, together, returned every child node the
+/// parser made (trivia and error nodes aside).
+///
+/// [`finish`]: Probe::finish
+pub struct Probe<L: Language> {
+    node: SyntaxNode<L>,
+    name: &'static str,
+    grammar: Grammar,
+    /// The index among the node's children of each child node some accessor
+    /// returned.
+    read: BTreeSet<usize>,
+    problems: Vec<String>,
+}
+
+impl<L: Language> Probe<L> {
+    /// A probe of `node`, a node of the kind the grammar calls `name`.
+    #[must_use]
+    pub fn new(node: &SyntaxNode<L>, name: &'static str, grammar: Grammar) -> Self {
+        Self {
+            node: node.clone(),
+            name,
+            grammar,
+            read: BTreeSet::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    fn kind_name(raw: u16) -> String {
+        format!("{:?}", L::kind_from_raw(rowan::SyntaxKind(raw)))
+    }
+
+    /// Checks one child, node or token, that `accessor` returned: its kind is
+    /// one of `declared`, its parent is the node, and it comes after `after`
+    /// (the index of the previous result of a repeated accessor). Returns its
+    /// index among the node's children.
+    fn check(
+        &mut self,
+        accessor: &str,
+        (raw, parent, index): (u16, Option<SyntaxNode<L>>, usize),
+        declared: &[u16],
+        after: Option<usize>,
+    ) -> usize {
+        let mut problems = Vec::new();
+        if !declared.contains(&raw) {
+            let allowed: Vec<String> = declared.iter().map(|k| Self::kind_name(*k)).collect();
+            problems.push(format!(
+                "returned a {}, the grammar declares {}",
+                Self::kind_name(raw),
+                allowed.join(" | ")
+            ));
+        }
+        if parent.as_ref() != Some(&self.node) {
+            problems.push("the child's parent is not the node it was read from".to_owned());
+        }
+        if after.is_some_and(|previous| previous >= index) {
+            problems.push("the children are not in source order".to_owned());
+        }
+        let name = self.name;
+        self.problems.extend(
+            problems
+                .into_iter()
+                .map(|problem| format!("{name}::{accessor}: {problem}")),
+        );
+        index
+    }
+
+    /// An accessor returning one node.
+    pub fn node<N: AstNode<Language = L>>(
+        &mut self,
+        accessor: &str,
+        child: Option<N>,
+        declared: &[u16],
+    ) {
+        self.nodes(accessor, child, declared);
+    }
+
+    /// An accessor returning nodes, in order.
+    pub fn nodes<N: AstNode<Language = L>>(
+        &mut self,
+        accessor: &str,
+        children: impl IntoIterator<Item = N>,
+        declared: &[u16],
+    ) {
+        let mut after = None;
+        for child in children {
+            let syntax = child.syntax();
+            let found = (
+                L::kind_to_raw(syntax.kind()).0,
+                syntax.parent(),
+                syntax.index(),
+            );
+            let index = self.check(accessor, found, declared, after);
+            self.read.insert(index);
+            after = Some(index);
+        }
+    }
+
+    /// An accessor returning one token.
+    pub fn token(&mut self, accessor: &str, token: Option<SyntaxToken<L>>, declared: &[u16]) {
+        self.tokens(accessor, token, declared);
+    }
+
+    /// An accessor returning tokens, in order.
+    pub fn tokens(
+        &mut self,
+        accessor: &str,
+        tokens: impl IntoIterator<Item = SyntaxToken<L>>,
+        declared: &[u16],
+    ) {
+        let mut after = None;
+        for token in tokens {
+            let found = (
+                L::kind_to_raw(token.kind()).0,
+                token.parent(),
+                token.index(),
+            );
+            after = Some(self.check(accessor, found, declared, after));
+        }
+    }
+
+    /// Ends the probe: the accessors must account for every child node
+    /// (trivia and error nodes aside). Records the visit and the problems in
+    /// `visits`.
+    pub fn finish(mut self, visits: &mut Visits) {
+        for child in self.node.children() {
+            let raw = L::kind_to_raw(child.kind()).0;
+            if raw != self.grammar.error.0
+                && !self.grammar.trivia.contains(rowan::SyntaxKind(raw))
+                && !self.read.contains(&child.index())
+            {
+                self.problems.push(format!(
+                    "{}: the {} child at {:?} is returned by no accessor",
+                    self.name,
+                    Self::kind_name(raw),
+                    child.text_range()
+                ));
+            }
+        }
+        *visits.kinds.entry(self.name).or_default() += 1;
+        visits.problems.extend(self.problems);
     }
 }
 
