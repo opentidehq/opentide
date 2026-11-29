@@ -242,6 +242,11 @@ pub(crate) struct RootChecks {
     )>,
     /// Paths changed since the workspace last saw them.
     pending: Vec<Change>,
+    /// The paths among [`pending`](Self::pending) a watcher reported (or a
+    /// closed buffer handed back to the disk): a workspace loaded on a
+    /// thread of its own may have read them before they changed, so an open
+    /// buffer that now holds what the disk does is no reason to skip them.
+    reported: std::collections::BTreeSet<PathBuf>,
     /// The findings of the last run, by file, for the buffers and generation
     /// they were computed for.
     findings: Option<(u64, Vec<PathBuf>, Findings)>,
@@ -291,6 +296,7 @@ impl Default for RootChecks {
             #[cfg(not(any(target_family = "wasm", fuzzing)))]
             opening: None,
             pending: Vec::new(),
+            reported: std::collections::BTreeSet::new(),
             findings: None,
             all: None,
             memo: (0, ObjectMemo::default()),
@@ -369,6 +375,8 @@ impl RootChecks {
         self.states_changed |= changes
             .iter()
             .any(|change| is_state_shard(&change.path.to_string_lossy().replace('\\', "/")));
+        self.reported
+            .extend(changes.iter().map(|change| change.path.clone()));
         self.pending.extend(changes);
     }
 
@@ -474,15 +482,17 @@ impl RootChecks {
     }
 
     /// Whether `change` names an open buffer whose text is the file's on
-    /// disk: a workspace loaded meanwhile read the same bytes either way.
+    /// disk, and no watcher reported the file since: a workspace loaded
+    /// meanwhile read the same bytes either way.
     #[cfg(not(any(target_family = "wasm", fuzzing)))]
     fn is_unchanged_buffer(&self, change: &Change) -> bool {
-        self.buffers.get(&change.path).is_some_and(|text| {
-            self.fs
-                .base
-                .read(&change.path)
-                .is_ok_and(|bytes| bytes == text.as_bytes())
-        })
+        !self.reported.contains(&change.path)
+            && self.buffers.get(&change.path).is_some_and(|text| {
+                self.fs
+                    .base
+                    .read(&change.path)
+                    .is_ok_and(|bytes| bytes == text.as_bytes())
+            })
     }
 
     /// Hand what changed to the workspace, or load it.
@@ -508,6 +518,7 @@ impl RootChecks {
                     self.load(root, changes)
                 }
             };
+            self.reported.clear();
             match result {
                 Ok(()) => {
                     self.failure = None;
@@ -1845,6 +1856,43 @@ mod tests {
         kept.changed([target.clone()]);
         let found = kept.all_findings(&root, Buffers::default(), 9, 0);
         assert_eq!(found, fresh(&root), "mended through the target");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1777: a file a watcher reports changed after the workspace loading on
+    /// its own thread read it, then opened with what the disk now holds, is
+    /// read again: the buffer equals the disk, not what the load read.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn a_file_changed_after_the_load_read_it_is_read_again_when_opened() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-prefetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let mended = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let rule = root.join("objects/rules/rule-1.0.yaml");
+        std::fs::write(&rule, mended.replace("severity: High", "severity: Nope")).unwrap();
+
+        let mut kept = RootChecks::default();
+        kept.prefetch(&root);
+        assert!(kept.opening.is_some(), "the load is on a thread of its own");
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Mended on disk once the load read it, then opened.
+        std::fs::write(&rule, &mended).unwrap();
+        kept.changed([rule.clone()]);
+        let buffers = Buffers {
+            files: [(rule.clone(), mended)].into(),
+            stubs: Vec::new(),
+        };
+        let found = kept.findings(&root, buffers.clone(), vec![rule.clone()], 1, 0);
+        let fresh = RootChecks::default().findings(&root, buffers, vec![rule], 1, 0);
+        assert_eq!(*found, *fresh);
         let _ = std::fs::remove_dir_all(&root);
     }
 
