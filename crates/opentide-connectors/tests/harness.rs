@@ -277,7 +277,7 @@ fn replay(name: &str) -> Proxy {
 }
 
 #[test]
-fn harness_sample_connector_sends_what_the_python_client_sent() {
+fn harness_sample_connector_sends_the_documented_requests() {
     let proxy = replay("mock-platform/deploy");
     let outcome = deploy(&proxy, &RULE, true);
     assert_eq!(proxy.verify(), Vec::new());

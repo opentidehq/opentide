@@ -295,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn versions_parse_as_python_int_does() {
+    fn versions_parse_as_integers_with_underscores_and_signs() {
         assert_eq!(parse_version("1.2").unwrap(), (1, 2));
         assert_eq!(parse_version(" 3 ").unwrap(), (3, 0));
         assert_eq!(parse_version("1_0.+2").unwrap(), (10, 2));

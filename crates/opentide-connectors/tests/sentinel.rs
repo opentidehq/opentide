@@ -44,7 +44,7 @@ fn connector() -> Sentinel {
 }
 
 #[test]
-fn sentinel_deploy_sends_what_the_python_client_sent() {
+fn sentinel_deploy_sends_the_documented_requests() {
     let inputs = fixture("sentinel");
     let deploy = inputs.get("deploy").unwrap();
     let rule_id = text(deploy.get("rule_id").unwrap());
@@ -141,7 +141,7 @@ fn cells(row: &opentide_compile::json::Object) -> String {
 }
 
 #[test]
-fn sentinel_query_sends_what_the_python_runner_sent() {
+fn sentinel_query_sends_the_documented_requests() {
     let inputs = fixture("sentinel");
     let query = inputs.get("query").unwrap();
     let window = window(query.get("window").unwrap());

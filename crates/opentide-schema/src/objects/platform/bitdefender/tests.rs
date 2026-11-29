@@ -861,7 +861,7 @@ fn names_are_normalised_and_cut() {
 }
 
 #[test]
-fn the_schema_is_pydantics() {
+fn the_schema_types_each_action_as_a_literal_or_null() {
     let schema = schemars::schema_for!(BitdefenderActions);
     let value = serde_json::to_value(&schema).unwrap();
     assert_eq!(

@@ -66,7 +66,7 @@ fn plan(step: &Json, now: i64) -> ReportDeploy {
 }
 
 #[test]
-fn carbon_black_deploy_sends_what_the_python_deployer_sent() {
+fn carbon_black_deploy_sends_the_documented_requests() {
     let inputs = fixture("carbon_black");
     let Json::Int(now) = inputs.get("now").unwrap() else {
         panic!("now is a number")
@@ -127,7 +127,7 @@ fn carbon_black_a_single_byte_off_fails() {
 }
 
 #[test]
-fn carbon_black_query_sends_what_the_python_runner_sent() {
+fn carbon_black_query_sends_the_documented_requests() {
     let inputs = fixture("carbon_black");
     let query = inputs.get("query").unwrap();
     let window = window(query.get("window").unwrap());
@@ -225,7 +225,7 @@ fn carbon_black_validate_asks_search_validation() {
 /// clock as the report's timestamp. The requests are the recording's, and a
 /// deleted report is said (`report_deleted_with_rule`), not raised.
 #[test]
-fn carbon_black_the_deployer_sends_what_the_python_deployer_sent() {
+fn carbon_black_the_deployer_sends_the_documented_requests() {
     use opentide_connectors::connector::{
         DeployRequest, DeployScope, DeployWarning, Deployer, Operation,
     };

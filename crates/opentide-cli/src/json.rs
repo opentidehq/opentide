@@ -43,7 +43,7 @@ mod tests {
     }
 
     #[test]
-    fn floats_print_as_python_prints_them() {
+    fn floats_keep_their_decimal_point() {
         assert_eq!(document_text(&Json::Float(120.0), false), "120.0\n");
     }
 

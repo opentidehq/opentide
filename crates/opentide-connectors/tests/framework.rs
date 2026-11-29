@@ -453,7 +453,7 @@ fn fake_proxy(reply: Option<&'static str>) -> (String, Arc<AtomicUsize>) {
 }
 
 #[test]
-fn framework_proxy_variables_as_python_reads_them() {
+fn framework_proxy_variables_follow_the_documented_precedence() {
     // Lower case wins over upper case; all_proxy serves both schemes when
     // neither scheme variable is set; --proxy, then OPENTIDE_PROXY, replace
     // the scheme variables; no_proxy is read the same way.

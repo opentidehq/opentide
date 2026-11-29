@@ -674,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn api_errors_read_as_python_reads_them() {
+    fn api_errors_display_the_request_status_and_message() {
         let error = ApiError {
             method: "DELETE".to_owned(),
             path: "rules/ru_1".to_owned(),

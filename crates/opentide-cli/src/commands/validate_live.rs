@@ -3302,7 +3302,7 @@ mod tests {
     }
 
     #[test]
-    fn hosts_and_timeouts_read_as_python_writes_them() {
+    fn hosts_and_timeouts_read_from_the_tenant_setup() {
         let tenant = |pairs: &[(&str, CJson)]| Configured {
             name: "lab".into(),
             setup: pairs

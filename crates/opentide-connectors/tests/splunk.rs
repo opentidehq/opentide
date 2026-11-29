@@ -395,7 +395,7 @@ fn row_text(row: &Object) -> String {
 }
 
 #[test]
-fn splunk_query_sends_what_the_python_runner_sent() {
+fn splunk_query_sends_the_documented_requests() {
     let inputs = fixture("splunk");
     let query = inputs.get("query").unwrap();
     let window = window(query.get("window").unwrap());

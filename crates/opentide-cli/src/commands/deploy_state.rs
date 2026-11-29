@@ -773,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn a_uuid_reads_as_python_reads_it() {
+    fn a_uuid_reads_in_any_common_spelling() {
         assert_eq!(canonical(&UUID.to_uppercase()).as_deref(), Some(UUID));
         assert_eq!(
             canonical(&format!("{{urn:uuid:{}}}", UUID.replace('-', ""))).as_deref(),

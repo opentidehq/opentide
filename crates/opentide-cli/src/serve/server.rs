@@ -751,7 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn run_params_are_checked_as_the_python_host_checks_them() {
+    fn run_params_are_checked_before_the_command_runs() {
         for bad in [
             "null",
             "{}",

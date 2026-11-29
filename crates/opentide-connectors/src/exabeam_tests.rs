@@ -352,7 +352,7 @@ fn rows_are_flattened_with_their_total() {
 }
 
 #[test]
-fn errors_display_as_python_does() {
+fn errors_display_with_their_code_first() {
     let tenant = TenantError {
         code: UNAUTHORIZED,
         message: "tenant t refused the API key: HTTP 401".to_owned(),

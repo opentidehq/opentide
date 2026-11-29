@@ -271,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn title_is_pythons() {
+    fn title_capitalises_each_word() {
         assert_eq!(title("command and-control 3d"), "Command And-Control 3D");
         assert_eq!(title("eVASION"), "Evasion");
     }

@@ -216,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn a_deploy_reads_for_each_python_deployers_client_timeout() {
+    fn each_platform_deploys_with_its_pinned_timeout() {
         // Every platform in the registry, so none goes unchecked.
         for platform in opentide_schema::platforms::PLATFORMS.iter().map(|p| p.id) {
             let seconds = match platform {

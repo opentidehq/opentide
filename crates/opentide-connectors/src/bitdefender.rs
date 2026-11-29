@@ -1083,7 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn errors_read_as_the_python_client_writes_them() {
+    fn api_errors_display_the_method_code_and_details() {
         let mut error = ApiError::new(CREATE, Some(-32602), "Invalid params");
         assert_eq!(
             error.to_string(),

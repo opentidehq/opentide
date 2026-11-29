@@ -132,7 +132,7 @@ Set in the MCP host's server environment block when the catalogue is not discove
 | `DEBUG` | No | Verbose logging |
 | `OPENTIDE_FETCH` | No | `stdio` makes the WASI build's server ask its client to make each tenant request; the native server ignores it ([`opentide mcp`](../cli/mcp.md#tenant-requests-over-stdio-opentide_fetch)) |
 
-If `OPENTIDE_REPO_ROOT` is unset, `get_repo_root()` walks up from cwd to the nearest directory holding `.opentide/` or `objects/`, without leaving the enclosing git checkout, and falls back to the git top level. See [Repository root resolution](../cli/global-options.md#repository-root-resolution). A literal unexpanded token such as `${workspaceFolder}` is treated as a path, not interpolated by the server.
+If `OPENTIDE_REPO_ROOT` is unset, the server walks up from its working directory to the nearest directory holding `.opentide/` or `objects/`, without leaving the enclosing git checkout, and falls back to the git top level. See [Repository root resolution](../cli/global-options.md#repository-root-resolution). A literal unexpanded token such as `${workspaceFolder}` is treated as a path, not interpolated by the server.
 
 ### Cursor example
 

@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn each_constraint_reports_pydantics_type_and_message() {
+    fn each_constraint_reports_its_error_type_and_message() {
         assert_eq!(
             errors::<NonEmptyString>("\"\""),
             [(

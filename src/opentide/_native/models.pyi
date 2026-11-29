@@ -8193,7 +8193,7 @@ class GoogleSecopsConfig:
     @property
     def alerting(self, /) -> bool | None:
         """
-        Whether detections become alerts (`RuleDeployment.alerting`). Default: `false` under
+        Whether detections become alerts. Default: `false` under
         `PREVIEW`, `true` under `RELEASE` and `UNIVERSAL`.
         """
     @property
