@@ -367,3 +367,91 @@ fn obfuscated_strings_and_hex_integers_are_literals() {
     assert!(plain.iter().any(|c| c == "UserPrincipalName"), "{plain:?}");
     assert_eq!(columns("table(h\"SigninLogs\") | take 1"), plain);
 }
+
+/// #1374: Kusto reads two or more string literals in a row as one string
+/// (<https://learn.microsoft.com/kusto/query/scalar-data-types/string>).
+#[test]
+fn adjacent_string_literals_are_one_constant() {
+    for source in [
+        "print x = \"a\" 'b'",
+        "print x = \"Hello\" ' world' @\"!\"",
+        "print x = 'a' \"b\" @'c' @\"d\" h\"e\" H@'f' h```g``` ~~~h~~~",
+        "print x = \"a\"\n  // a comment between\n  'b'\n  // and another\n  \"c\"",
+        "print x = \"é\" '😀' @\"日本語\" h'ü'",
+        "SecurityEvent | where CommandLine has \"pow\" 'ershell'",
+        "SecurityEvent | where CommandLine in (\"a\" 'b', \"c\" @\"d\", 'e')",
+        "SecurityEvent | where CommandLine has_any (\"a\" 'b', h\"c\" \"d\")",
+        "SecurityEvent | extend n = strlen(\"ab\" 'cd'), s = strcat(\"a\" 'b', \"c\" 'd')",
+        "SecurityEvent | where Account == \"CONTOSO\" '\\\\svc' and EventID == 1",
+    ] {
+        assert_clean(source);
+    }
+    // A run is one string: a column of it is a string.
+    let types = |source: &str| -> Vec<String> {
+        let analysis = columns(source, Dialect::Sentinel);
+        let pipeline = analysis.pipelines.last().expect("a pipeline");
+        let schema = pipeline
+            .stages
+            .last()
+            .map_or(&pipeline.source, |s| &s.output);
+        schema
+            .columns
+            .iter()
+            .map(|c| format!("{}:{}", c.name, c.type_name.as_deref().unwrap_or("?")))
+            .collect()
+    };
+    assert_eq!(
+        types("print x = \"a\" 'b', y = 'c' @\"d\", n = 1"),
+        ["x:string", "y:string", "n:long"]
+    );
+    // A comparison of a column with a run reads as one with one string.
+    let findings = |source: &str| -> Vec<(String, String)> {
+        diagnostics(source)
+            .into_iter()
+            .map(|d| (d.code, d.message))
+            .collect()
+    };
+    assert_eq!(
+        findings("SecurityEvent | where EventID == \"1\" '2'"),
+        findings("SecurityEvent | where EventID == \"12\"")
+    );
+    // A table named by a run of literals is that table: its columns.
+    let table_columns = |source: &str| -> Vec<String> {
+        let analysis = columns(source, Dialect::Sentinel);
+        let pipeline = analysis.pipelines.last().expect("a pipeline");
+        pipeline
+            .source
+            .columns
+            .iter()
+            .map(|c| c.name.clone())
+            .collect()
+    };
+    let plain = table_columns("table(\"SigninLogs\") | take 1");
+    assert!(plain.iter().any(|c| c == "UserPrincipalName"), "{plain:?}");
+    for source in [
+        "table(\"Signin\" 'Logs') | take 1",
+        "table(h\"Sign\" @'in' \"Logs\") | take 1",
+    ] {
+        assert_eq!(table_columns(source), plain, "{source}");
+    }
+}
+
+#[test]
+fn an_unterminated_literal_after_a_run_is_one_error() {
+    for source in [
+        "print x = \"a\" \"b",
+        "print x = \"a\" 'b' @\"c",
+        "SecurityEvent | where Account == \"a\" 'b\n| take 1",
+    ] {
+        let found: Vec<_> = diagnostics(source)
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(!found.is_empty(), "{source} should not parse");
+        assert!(
+            found.iter().all(|d| d.code == codes::KQL_PARSE_ERROR),
+            "{source}: {found:?}"
+        );
+        assert!(found.len() <= 2, "{source}: noisy recovery {found:?}");
+    }
+}

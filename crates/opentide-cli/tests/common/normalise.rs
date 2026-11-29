@@ -39,6 +39,13 @@
 //! 10. **Live frames** (`<LIVE></LIVE>`, only for cases that opt in with
 //!     `live-frames`): the frame rule 1 keeps, for a live display that worker
 //!     threads update, whose first render can already show their progress.
+//! 11. **The engine's version** (`language server <ENGINE_VERSION>`,
+//!     `"engine":"<ENGINE_VERSION>"`): the version the build reports
+//!     (`opentide_analysis::VERSION`, the workspace's) in `doctor`'s analysis
+//!     engine check and in `validate query`'s `engine` field. Only that exact
+//!     string, only in those contexts: a release bump rewrites no
+//!     snapshot, and any other number (a rule's, a catalog's, a platform's)
+//!     stays.
 //!
 //! ANSI escape codes are kept: they are part of what human mode prints.
 //!
@@ -92,6 +99,9 @@ pub struct Volatile {
     pub recent_dates: Vec<String>,
     /// `git --version`'s number on this host, when git is installed.
     pub git_version: Option<String>,
+    /// The version this build reports for the analysis engine, which a release
+    /// bump changes (`opentide_analysis::VERSION`).
+    pub engine_version: Option<String>,
     /// UUIDs that are never fresh, beyond the fixture's: those in the case's
     /// argv, environment and stdin, and in the engine's bundled data. Only a
     /// UUID the run minted becomes `<UUID-n>`.
@@ -106,6 +116,7 @@ pub struct Normaliser {
     timestamp: Option<Regex>,
     today: Option<Regex>,
     git: Option<String>,
+    engine_version: Option<String>,
     fresh_uuids: Option<FreshUuids>,
     live_frames: bool,
 }
@@ -221,6 +232,10 @@ impl Normaliser {
                 .git_version
                 .clone()
                 .filter(|_| rules.contains(&Rule::HostGit)),
+            engine_version: volatile
+                .engine_version
+                .clone()
+                .filter(|version| !version.is_empty()),
             fresh_uuids,
             live_frames: rules.contains(&Rule::LiveFrames),
         }
@@ -298,6 +313,28 @@ impl Normaliser {
         out = osc8_id().replace_all(&out, "${1}id=<ID>").into_owned();
         if let Some(version) = &self.git {
             out = out.replace(&format!("git {version}"), "git <GIT_VERSION>");
+        }
+        if let Some(version) = &self.engine_version {
+            // Only the two places the engine's version is printed: doctor's
+            // message and validate query's `engine` field.
+            for (printed, placeholder) in [
+                (
+                    format!("language server {version})"),
+                    "language server <ENGINE_VERSION>)",
+                ),
+                (
+                    format!("\"engine\": \"{version}\""),
+                    "\"engine\": \"<ENGINE_VERSION>\"",
+                ),
+                // The raw document is compact: the snapshot pretty-prints it
+                // after the normaliser has run.
+                (
+                    format!("\"engine\":\"{version}\""),
+                    "\"engine\":\"<ENGINE_VERSION>\"",
+                ),
+            ] {
+                out = out.replace(&printed, placeholder);
+            }
         }
         if let Some(fresh) = &mut self.fresh_uuids {
             out = uuid()
@@ -470,6 +507,7 @@ mod tests {
             dates: vec!["2026-11-08".into()],
             recent_dates: vec!["2026-11-07".into()],
             git_version: Some("2.43.0".into()),
+            engine_version: Some("1.1.0".into()),
             known_uuids: BTreeSet::new(),
         }
     }
@@ -618,6 +656,40 @@ mod tests {
             norm("Example\n\n✓ git 2.43.0 · git"),
             "Example\n\n✓ git 2.43.0 · git"
         );
+    }
+
+    #[test]
+    fn engine_version_only_where_the_engine_prints_it() {
+        assert_eq!(
+            norm(r#""message": "The analysis engine (language server 1.1.0) loads""#),
+            r#""message": "The analysis engine (language server <ENGINE_VERSION>) loads""#
+        );
+        assert_eq!(
+            norm("    \"engine\": \"1.1.0\"\n"),
+            "    \"engine\": \"<ENGINE_VERSION>\"\n"
+        );
+        assert_eq!(
+            norm(r#"{"engine":{"engine":"1.1.0"}}"#),
+            r#"{"engine":{"engine":"<ENGINE_VERSION>"}}"#
+        );
+        // Another number, or the same number elsewhere, is content.
+        for kept in [
+            r#""engine": "1.1.1""#,
+            r#""engine":"1.1.1""#,
+            r#""engine": "11.1.0""#,
+            r#""version": "1.1.0""#,
+            "language server 1.1.1)",
+            "language server 1.1.01)",
+            "rule version 1.1.0",
+            "schema 1.1.0",
+        ] {
+            assert_eq!(norm(kept), kept);
+        }
+        // Without a version (a build that reports none), nothing is masked.
+        let mut none = volatile();
+        none.engine_version = None;
+        let text = r#""engine": "1.1.0""#;
+        assert_eq!(Normaliser::new(&none, &[], []).text(text), text);
     }
 
     #[test]

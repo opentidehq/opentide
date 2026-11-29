@@ -8,7 +8,7 @@ metadata:
 
 # Catalogs and conformance
 
-Catalogs are data compiled into the binary. The engine does not read them from disk at request time. A workspace override path exists for the Tide field catalog and deprecations (`.opentide/lsp/catalogs/generated/fields.json` and `deprecations.json`, written by `opentide generate schemas`); the bundled files under `data/catalogs/` are the fallback.
+Catalogs are data compiled into the binary. The engine does not read them from disk at request time. A workspace override path exists for the Tide field catalog (`.opentide/lsp/catalogs/generated/fields.json`, written by `opentide generate schemas`); the bundled files under `data/catalogs/` are the fallback.
 
 Read `references/highlight-spec.md` before touching `highlights/spec.toml` or a capture name.
 

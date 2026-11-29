@@ -983,33 +983,40 @@ mod tests {
         );
     }
 
-    /// An answer that sends a byte before each read timeout runs out, and
+    /// An answer that sends a byte long before each read timeout runs out, and
     /// never ends, stops at the exchange's deadline: the connect timeout
     /// plus [`DEADLINE_READ_TIMEOUTS`] read timeouts (#1936).
+    ///
+    /// The read timeout is fifty times the gap between two bytes, so a runner
+    /// that stalls the sending thread (or this one) for tens of milliseconds
+    /// cannot make one read time out before the deadline: the nightly's macOS
+    /// run saw a 200 ms timeout fire at a 50 ms gap, `Timeout` for `Deadline`.
     #[cfg(not(target_os = "wasi"))]
     #[test]
     fn an_answer_that_trickles_forever_stops_at_the_deadline() {
         use std::io::Write as _;
+        const READ_TIMEOUT: Duration = Duration::from_millis(500);
         let trickle = serve(|stream| {
             let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
             while stream.write_all(b"1\r\na\r\n").is_ok() {
                 let _ = stream.flush();
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(10));
             }
         });
         let started = Instant::now();
-        let body =
-            fetch(&trickle, Duration::from_millis(200), MAX_BODY_BYTES).map(Response::into_body);
+        let body = fetch(&trickle, READ_TIMEOUT, MAX_BODY_BYTES).map(Response::into_body);
         let took = started.elapsed();
+        let deadline = READ_TIMEOUT * (1 + DEADLINE_READ_TIMEOUTS);
         assert_eq!(
             body,
-            Ok(Err(TransportFailure::Deadline {
-                after: Duration::from_secs(1)
-            })),
+            Ok(Err(TransportFailure::Deadline { after: deadline })),
         );
-        // 200 ms + 4 × 200 ms = 1 s, not the minute of trickling.
-        assert!(took >= Duration::from_millis(900), "{took:?}");
-        assert!(took < Duration::from_secs(10), "{took:?}");
+        // 500 ms + 4 × 500 ms = 2.5 s, not the minute of trickling.
+        assert!(
+            took >= deadline.saturating_sub(Duration::from_millis(100)),
+            "{took:?}"
+        );
+        assert!(took < Duration::from_secs(20), "{took:?}");
     }
 
     /// An answer that stalls after its head times out on one read, long

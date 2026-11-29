@@ -145,6 +145,43 @@ fn a_documented_table_reports_near_misses_only() {
     assert!(column_errors("SigninLogs | where TenantId == 'x' and _ResourceId != '' and MyField_CF == 1 and _ItemId != ''").is_empty());
 }
 
+/// #1386: a list of several items leaves the columns it names, as Kusto does,
+/// and what it defines stays known.
+#[test]
+fn a_list_of_several_items_leaves_the_columns_it_names() {
+    let found = column_errors("SigninLogs | project UserPrincipalName, AppId | where Nope == 1");
+    assert_eq!(
+        found,
+        vec![("'Nope' is not a column after `project`".into(), None)]
+    );
+    let found =
+        column_errors("SigninLogs | project UserPrincipalName, AppId | where TenantId == 'x'");
+    assert_eq!(found.len(), 1, "{found:?}");
+    let found = column_errors(
+        "SigninLogs | summarize n = count() by UserPrincipalName, AppId | where Nope == 1",
+    );
+    assert_eq!(
+        found,
+        vec![("'Nope' is not a column after `summarize`".into(), None)]
+    );
+    // `extend` keeps the table's columns open (tables gain columns), and
+    // adds its own.
+    assert!(column_errors("SigninLogs | extend a = 1, b = 2 | where Nope == a + b").is_empty());
+    // What the lists define stays known.
+    for query in [
+        "SigninLogs | project UserPrincipalName, AppId | where AppId == 'x'",
+        "SigninLogs | project U = UserPrincipalName, AppId | where U == AppId",
+        "SigninLogs | summarize n = count(), m = dcount(AppId) by UserPrincipalName, AppId | where n > m",
+        "SigninLogs | summarize count(), dcount(AppId) by UserPrincipalName | where count_ > dcount_AppId",
+        "SigninLogs | summarize arg_max(TimeGenerated, *) by UserPrincipalName, AppId | where IPAddress == 'x'",
+        "SigninLogs | extend a = 1, b = a + 1 | where b == 2 and AppId == 'x'",
+        "SigninLogs | project UserPrincipalName, tolower(AppId) | where Whatever == 1",
+    ] {
+        let found = column_errors(query);
+        assert!(found.is_empty(), "{query}: {found:?}");
+    }
+}
+
 #[test]
 fn columns_after_an_operator_that_reshapes_are_exact() {
     let found = column_errors(

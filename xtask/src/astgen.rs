@@ -141,7 +141,7 @@ pub fn generate(source: &str, origin: &str) -> Result<String> {
         uses_children |= fields
             .iter()
             .any(|f| matches!(f.shape, Shape::Node { many: true, .. }));
-        nodes += &emit_struct(&grammar, node, &fields);
+        nodes += &emit_struct(&grammar, node, &fields)?;
         let mut leaves = BTreeSet::new();
         let rule = rule_expr(&grammar, &grammar[node].rule, &mut Vec::new(), &mut leaves)
             .with_context(|| format!("node `{name}`"))?;
@@ -152,6 +152,7 @@ pub fn generate(source: &str, origin: &str) -> Result<String> {
             render(&grammar, &grammar[node].rule, false),
         );
     }
+    nodes += &emit_exercise_all(&grammar)?;
     let t = if uses_tokens { ", T" } else { "" };
     let children = if uses_children { "AstChildren, " } else { "" };
     let support = if uses_support { ", support" } else { "" };
@@ -160,7 +161,8 @@ pub fn generate(source: &str, origin: &str) -> Result<String> {
          //! The typed AST of `{origin}`, and its rules as data for\n\
          //! `opentide_parse::conformance`.\n\n\
          use opentide_parse::ast::{{{children}AstNode{support}}};\n\
-         use opentide_parse::conformance::{{NodeRule, Rule}};\n\
+         use opentide_parse::Grammar;\n\
+         use opentide_parse::conformance::{{NodeRule, Probe, Rule, Visits}};\n\
          use crate::{{Lang, SyntaxKind, SyntaxNode, SyntaxToken{t}}};\n\n\
          {nodes}\
          /// What the children of each node kind must match.\n\
@@ -467,7 +469,7 @@ fn leaves(grammar: &Grammar, node: Node, open: &mut Vec<Node>) -> Result<BTreeSe
     Ok(out)
 }
 
-fn emit_struct(grammar: &Grammar, node: Node, fields: &[Field]) -> String {
+fn emit_struct(grammar: &Grammar, node: Node, fields: &[Field]) -> Result<String> {
     let name = &grammar[node].name;
     let kind = upper_snake(name);
     let rule = render(grammar, &grammar[node].rule, false);
@@ -483,9 +485,10 @@ fn emit_struct(grammar: &Grammar, node: Node, fields: &[Field]) -> String {
          fn syntax(&self) -> &SyntaxNode {{ &self.syntax }}\n}}\n\n"
     );
     if fields.is_empty() {
-        return out;
+        return Ok(out);
     }
     out += &format!("impl {name} {{\n");
+    out += &emit_probe(grammar, fields)?;
     for field in fields {
         let fname = &field.name;
         out += &match &field.shape {
@@ -529,7 +532,100 @@ fn emit_struct(grammar: &Grammar, node: Node, fields: &[Field]) -> String {
             }
         };
     }
-    out + "}\n\n"
+    Ok(out + "}\n\n")
+}
+
+/// The kinds a child of type `ty` may have, as the `&[u16]` the probe takes:
+/// the type's node kind, or an enum's every member's.
+fn declared_kinds(grammar: &Grammar, ty: &str) -> Result<String> {
+    let node = grammar
+        .iter()
+        .find(|n| grammar[*n].name == ty)
+        .ok_or_else(|| anyhow!("no node `{ty}`"))?;
+    let kinds = leaves(grammar, node, &mut Vec::new())?
+        .into_iter()
+        .map(|n| format!("SyntaxKind::{} as u16", upper_snake(&grammar[n].name)))
+        .collect::<Vec<_>>();
+    Ok(format!("&[{}]", kinds.join(", ")))
+}
+
+/// The private `probe` method of a node with accessors: it reads every one
+/// through the `Probe`, which checks what each returns against the kinds the
+/// grammar declares for it (see [`emit_exercise_all`]).
+fn emit_probe(grammar: &Grammar, fields: &[Field]) -> Result<String> {
+    let mut calls = String::new();
+    for field in fields {
+        let fname = &field.name;
+        calls += &match &field.shape {
+            Shape::Node { ty, many, .. } => {
+                let declared = declared_kinds(grammar, ty)?;
+                let call = if *many { "nodes" } else { "node" };
+                format!("probe.{call}({fname:?}, self.{fname}(), {declared});\n")
+            }
+            Shape::Tokens { tokens, many } => {
+                let declared = tokens
+                    .iter()
+                    .map(|t| format!("T![{}] as u16", t_arg(&grammar[*t].name)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let call = if *many && tokens.len() > 1 {
+                    "tokens"
+                } else {
+                    "token"
+                };
+                format!("probe.{call}({fname:?}, self.{fname}(), &[{declared}]);\n")
+            }
+        };
+    }
+    Ok(format!(
+        "fn probe(&self, probe: &mut Probe<Lang>) {{\n{calls}}}\n"
+    ))
+}
+
+/// The `exercise` function of the module, a test-support item (public but
+/// hidden, as the module is): it reads every accessor of every typed node in
+/// a tree through `opentide_parse::conformance::Probe`, which checks each
+/// result against the grammar and the tree, and returns the visits per node
+/// kind. A conformance test holds them to the grammar with
+/// `conformance::assert_accessors`; the accessors no code of the crate calls
+/// are covered by it, and tested.
+fn emit_exercise_all(grammar: &Grammar) -> Result<String> {
+    let mut impls = String::new();
+    let mut table = String::new();
+    for node in grammar.iter() {
+        if enum_members(grammar, node).is_some() {
+            continue;
+        }
+        let name = &grammar[node].name;
+        let (it, read) = if fields(grammar, node)?.is_empty() {
+            ("_", "")
+        } else {
+            ("it", "it.probe(&mut probe);\n")
+        };
+        impls += &format!(
+            "impl {name} {{\n\
+             fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {{\n\
+             if let Some({it}) = Self::cast(node.clone()) {{\n\
+             let mut probe = Probe::new(node, {name:?}, grammar);\n{read}\
+             probe.finish(visits);\n}}\n}}\n}}\n\n"
+        );
+        table += &format!("{name}::exercise_node,\n");
+    }
+    Ok(format!(
+        "{impls}\
+         /// Every node kind's reader for [`exercise`].\n\
+         static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[\n{table}];\n\n\
+         /// Reads every accessor of every typed node in `root`'s tree, checks each\n\
+         /// result against the grammar and the tree, and returns the visits per node\n\
+         /// kind: test support for `opentide_parse::conformance::assert_accessors`.\n\
+         #[doc(hidden)]\n\
+         pub fn exercise(root: &SyntaxNode, grammar: Grammar) -> Visits {{\n\
+         let mut visits = Visits::default();\n\
+         for node in root.descendants() {{\n\
+         for read in EXERCISE {{\n\
+         read(&node, grammar, &mut visits);\n}}\n}}\n\
+         visits\n}}\n\n"
+    ))
 }
 
 fn emit_enum(grammar: &Grammar, name: &str, members: &[Node]) -> String {

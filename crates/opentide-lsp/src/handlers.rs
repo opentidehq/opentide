@@ -2391,7 +2391,7 @@ fn handle_code_action(
 
 /// lint's file-name finding, whose suggestion is the file name the object
 /// should have (KG-03: it retires the editor's `filename_slug`; the server
-/// reports it once `lint::lint_file` is wired in, #905).
+/// reports it from `Workspace::editor_lint`, #926).
 const FILENAME_MISMATCH: &str = "filename_mismatch";
 
 /// "Rename the file to {name}" for a file-name finding (#215): its suggestion is

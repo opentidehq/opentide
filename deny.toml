@@ -117,8 +117,16 @@ skip = [
   { crate = "redox_syscall@0.9.5", reason = "parking_lot_core 0.10 (gix) uses redox_syscall 0.9 on Redox; parking_lot_core 0.9 uses 0.5; #1675" },
   # xtask (never published or shipped) needs rustix for the golden runner's
   # pseudo-terminals, and tempfile: both bring bitflags 2, beside the bitflags
-  # 1 of lsp-types (fluent-uri 0.1).
-  { crate = "bitflags@2.13.2", reason = "xtask (rustix, tempfile), opentide-workspace (tempfile; inotify through notify, `--watch`) and opentide-cli (inquire and crossterm, the setup wizard's prompts) use bitflags 2; lsp-types 0.97 (directly and through fluent-uri 0.1, the latest lsp-types) and portable-pty 0.9 (a dev-dependency) still use bitflags 1" },
+  # 1 of lsp-types (fluent-uri 0.1). No release removes bitflags 1 yet:
+  # lsp-types 0.97 is the latest, and its bump to bitflags 2 is an open pull
+  # request (https://github.com/gluon-lang/lsp-types/pull/288, and the wider
+  # https://github.com/gluon-lang/lsp-types/pull/302); portable-pty 0.9, the
+  # latest, takes bitflags 1.3 on Windows (a dev-dependency). Cargo.lock also
+  # lists bitflags 1 for defmt 1 and wezterm-input-types, behind ratatui's
+  # optional `termwiz` backend (termwiz, ratatui-termwiz, and sha2 0.10 with
+  # digest 0.10 beside the sha2 0.11 of the build): no feature of ours enables
+  # it, so none of them is built and cargo-deny does not see them (#2198).
+  { crate = "bitflags@2.13.2", reason = "xtask (rustix, tempfile), opentide-workspace (tempfile; inotify through notify, `--watch`) and opentide-cli (inquire and crossterm, the setup wizard's prompts) use bitflags 2; lsp-types 0.97 (directly and through fluent-uri 0.1, the latest lsp-types; bump open at https://github.com/gluon-lang/lsp-types/pull/288) and portable-pty 0.9 (a dev-dependency, bitflags 1.3 on Windows, the latest release) still use bitflags 1" },
   # xtask's schema comparison (UC-1.8b, #900; `cargo xtask codegen --check`)
   # validates the corpora with the jsonschema crate, which brings these second
   # versions. Only xtask (tooling, never shipped) depends on jsonschema.
@@ -132,12 +140,15 @@ skip = [
   { crate = "windows-sys@0.52.0", reason = "ring 0.17 (rustls's provider for the connectors, UC-4.1) uses windows-sys 0.52 on Windows" },
   # wiremock 0.6 (the recorded-HTTP harness) and jsonwebtoken 9 (the test that
   # cross-checks opentide-connectors' RS256 signer, #1966) are on base64 0.22,
-  # both dev-dependencies only; our crates and reqwest's hyper-util are on 0.23.
-  { crate = "base64@0.22.1", reason = "wiremock 0.6 and jsonwebtoken 9.3 (dev-dependencies only: test tooling, never shipped) use base64 0.22; opentide's crates and reqwest's hyper-util use 0.23" },
-  # rcgen (opentide-cassette's test certificates) is on pem 4; jsonwebtoken 9
-  # (the test that cross-checks the Google SecOps RS256 signer) is on pem 3.
-  # Both are test tooling, never shipped.
-  { crate = "pem@4.0.0", reason = "only opentide-cassette (test tooling, never shipped) uses it, through rcgen 0.14; jsonwebtoken 9 (a dev-dependency of opentide-connectors) uses pem 3" },
+  # both only for tests; our crates and reqwest's hyper-util are on 0.23.
+  # wiremock 0.6.5 is its latest release; the bump to base64 0.23 is an open
+  # pull request (https://github.com/LukeMathWalker/wiremock-rs/pull/179).
+  # jsonwebtoken 12 would drop pem 3 and its base64 0.22 from the test, but its
+  # RustCrypto backend adds dozens of crates (rsa, p256, p384, ed25519-dalek)
+  # to the lock for one dev-dependency, and wiremock keeps base64 0.22 anyway.
+  # pem 3 is jsonwebtoken's alone, so cargo-deny, which leaves dev-dependencies
+  # out, sees one pem and needs no skip for pem 4.
+  { crate = "base64@0.22.1", reason = "wiremock 0.6.5 (the latest; bump to base64 0.23 open at https://github.com/LukeMathWalker/wiremock-rs/pull/179) and jsonwebtoken 9.3 (dev-dependencies only: test tooling, never shipped) use base64 0.22; opentide's crates and reqwest's hyper-util use 0.23" },
   # Two proc macros convert identifiers' case at compile time: crossterm's
   # derive_more-impl (opentide-cli's setup wizard) with convert_case 0.10, and
   # napi-derive (the Node binding, UC-5.3) with 0.12.

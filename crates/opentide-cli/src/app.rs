@@ -3180,7 +3180,13 @@ mod tests {
             "{}",
             crashed.stderr
         );
-        assert!(crashed.stderr.contains("src/app.rs:"), "{}", crashed.stderr);
+        // `file!()` spells the path with the separator of the system that
+        // built it (`src\app.rs` on Windows).
+        assert!(
+            crashed.stderr.replace('\\', "/").contains("src/app.rs:"),
+            "{}",
+            crashed.stderr
+        );
     }
 
     /// A panic raised again without a record of its own clears this

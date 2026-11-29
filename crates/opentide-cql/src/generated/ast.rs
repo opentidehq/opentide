@@ -3,8 +3,9 @@
 //! `opentide_parse::conformance`.
 
 use crate::{Lang, SyntaxKind, SyntaxNode, SyntaxToken, T};
+use opentide_parse::Grammar;
 use opentide_parse::ast::{AstChildren, AstNode, support};
-use opentide_parse::conformance::{NodeRule, Rule};
+use opentide_parse::conformance::{NodeRule, Probe, Rule, Visits};
 
 /// `SourceFile = Pipeline?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +27,9 @@ impl AstNode for SourceFile {
 }
 
 impl SourceFile {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("pipeline", self.pipeline(), &[SyntaxKind::PIPELINE as u16]);
+    }
     /// The `Pipeline` child.
     pub fn pipeline(&self) -> Option<Pipeline> {
         support::child(&self.syntax)
@@ -52,6 +56,31 @@ impl AstNode for Pipeline {
 }
 
 impl Pipeline {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.nodes(
+            "step",
+            self.step(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::NEGATED_FUNCTION_CALL as u16,
+                SyntaxKind::FIELD_SHORTHAND as u16,
+                SyntaxKind::STATS_SHORTHAND as u16,
+                SyntaxKind::CASE_STATEMENT as u16,
+                SyntaxKind::MATCH_STATEMENT as u16,
+                SyntaxKind::SAVED_QUERY as u16,
+                SyntaxKind::LINK_CONSTRAINT as u16,
+                SyntaxKind::ASSIGNMENT as u16,
+                SyntaxKind::AND_FILTER as u16,
+                SyntaxKind::OR_FILTER as u16,
+                SyntaxKind::NOT_FILTER as u16,
+                SyntaxKind::PARENTHESIZED_FILTER as u16,
+                SyntaxKind::FIELD_FILTER as u16,
+                SyntaxKind::FREE_TEXT as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+    }
     /// The token child.
     pub fn pipe_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![|])
@@ -314,6 +343,16 @@ impl AstNode for FunctionCall {
 }
 
 impl FunctionCall {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("name", self.name(), &[SyntaxKind::FUNCTION_NAME as u16]);
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.node(
+            "arguments",
+            self.arguments(),
+            &[SyntaxKind::ARGUMENT_LIST as u16],
+        );
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
     /// The `FunctionName` child.
     pub fn name(&self) -> Option<FunctionName> {
         support::child(&self.syntax)
@@ -352,6 +391,15 @@ impl AstNode for NegatedFunctionCall {
 }
 
 impl NegatedFunctionCall {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("not", self.not(), &[SyntaxKind::NOT as u16]);
+        probe.token("bang_token", self.bang_token(), &[T![!] as u16]);
+        probe.node(
+            "function",
+            self.function(),
+            &[SyntaxKind::FUNCTION_CALL as u16],
+        );
+    }
     /// The `Not` child.
     pub fn not(&self) -> Option<Not> {
         support::child(&self.syntax)
@@ -386,6 +434,30 @@ impl AstNode for FieldShorthand {
 }
 
 impl FieldShorthand {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "field",
+            self.field(),
+            &[
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+            ],
+        );
+        probe.token(
+            "eq_tilde_token",
+            self.eq_tilde_token(),
+            &[T![eq_tilde] as u16],
+        );
+        probe.node(
+            "function",
+            self.function(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::NEGATED_FUNCTION_CALL as u16,
+            ],
+        );
+    }
     /// The `Field` child.
     pub fn field(&self) -> Option<Field> {
         support::child(&self.syntax)
@@ -420,6 +492,33 @@ impl AstNode for StatsShorthand {
 }
 
 impl StatsShorthand {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_brack_token", self.l_brack_token(), &[T!['['] as u16]);
+        probe.nodes(
+            "array_elements",
+            self.array_elements(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::ASSIGNMENT as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::ATTRIBUTED_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("r_brack_token", self.r_brack_token(), &[T![']'] as u16]);
+    }
     /// The token child.
     pub fn l_brack_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['['])
@@ -458,6 +557,17 @@ impl AstNode for CaseStatement {
 }
 
 impl CaseStatement {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("case_token", self.case_token(), &[T![case] as u16]);
+        probe.token("l_curly_token", self.l_curly_token(), &[T!['{'] as u16]);
+        probe.nodes(
+            "case_branches",
+            self.case_branches(),
+            &[SyntaxKind::CASE_BRANCH as u16],
+        );
+        probe.token("semicolon_token", self.semicolon_token(), &[T![;] as u16]);
+        probe.token("r_curly_token", self.r_curly_token(), &[T!['}'] as u16]);
+    }
     /// The token child.
     pub fn case_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![case])
@@ -500,6 +610,26 @@ impl AstNode for MatchStatement {
 }
 
 impl MatchStatement {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "field",
+            self.field(),
+            &[
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+            ],
+        );
+        probe.token("match_token", self.match_token(), &[T![match] as u16]);
+        probe.token("l_curly_token", self.l_curly_token(), &[T!['{'] as u16]);
+        probe.nodes(
+            "match_branches",
+            self.match_branches(),
+            &[SyntaxKind::MATCH_BRANCH as u16],
+        );
+        probe.token("semicolon_token", self.semicolon_token(), &[T![;] as u16]);
+        probe.token("r_curly_token", self.r_curly_token(), &[T!['}'] as u16]);
+    }
     /// The `Field` child.
     pub fn field(&self) -> Option<Field> {
         support::child(&self.syntax)
@@ -546,6 +676,25 @@ impl AstNode for SavedQuery {
 }
 
 impl SavedQuery {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("dollar_token", self.dollar_token(), &[T![$] as u16]);
+        probe.node(
+            "name",
+            self.name(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::SAVED_QUERY_NAME as u16,
+            ],
+        );
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.nodes(
+            "saved_query_arguments",
+            self.saved_query_arguments(),
+            &[SyntaxKind::SAVED_QUERY_ARGUMENT as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
     /// The token child.
     pub fn dollar_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![$])
@@ -592,6 +741,31 @@ impl AstNode for LinkConstraint {
 }
 
 impl LinkConstraint {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "left",
+            self.left(),
+            &[
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+            ],
+        );
+        probe.token(
+            "lt_eq_gt_token",
+            self.lt_eq_gt_token(),
+            &[T![lt_eq_gt] as u16],
+        );
+        probe.node(
+            "right",
+            self.right(),
+            &[
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+            ],
+        );
+    }
     /// The `Field` child.
     pub fn left(&self) -> Option<Field> {
         support::child(&self.syntax)
@@ -626,6 +800,42 @@ impl AstNode for Assignment {
 }
 
 impl Assignment {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "field",
+            self.field(),
+            &[
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+            ],
+        );
+        probe.token(
+            "colon_eq_token",
+            self.colon_eq_token(),
+            &[T![colon_eq] as u16],
+        );
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+    }
     /// The `Field` child.
     pub fn field(&self) -> Option<Field> {
         support::child(&self.syntax)
@@ -660,6 +870,22 @@ impl AstNode for AndFilter {
 }
 
 impl AndFilter {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "filters",
+            self.filters(),
+            &[
+                SyntaxKind::AND_FILTER as u16,
+                SyntaxKind::OR_FILTER as u16,
+                SyntaxKind::NOT_FILTER as u16,
+                SyntaxKind::PARENTHESIZED_FILTER as u16,
+                SyntaxKind::FIELD_FILTER as u16,
+                SyntaxKind::FREE_TEXT as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.nodes("ands", self.ands(), &[SyntaxKind::AND as u16]);
+    }
     /// The `Filter` children.
     pub fn filters(&self) -> AstChildren<Filter> {
         support::children(&self.syntax)
@@ -690,6 +916,22 @@ impl AstNode for OrFilter {
 }
 
 impl OrFilter {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "filters",
+            self.filters(),
+            &[
+                SyntaxKind::AND_FILTER as u16,
+                SyntaxKind::OR_FILTER as u16,
+                SyntaxKind::NOT_FILTER as u16,
+                SyntaxKind::PARENTHESIZED_FILTER as u16,
+                SyntaxKind::FIELD_FILTER as u16,
+                SyntaxKind::FREE_TEXT as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.nodes("ors", self.ors(), &[SyntaxKind::OR as u16]);
+    }
     /// The `Filter` children.
     pub fn filters(&self) -> AstChildren<Filter> {
         support::children(&self.syntax)
@@ -720,6 +962,23 @@ impl AstNode for NotFilter {
 }
 
 impl NotFilter {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("not", self.not(), &[SyntaxKind::NOT as u16]);
+        probe.token("bang_token", self.bang_token(), &[T![!] as u16]);
+        probe.node(
+            "operand",
+            self.operand(),
+            &[
+                SyntaxKind::AND_FILTER as u16,
+                SyntaxKind::OR_FILTER as u16,
+                SyntaxKind::NOT_FILTER as u16,
+                SyntaxKind::PARENTHESIZED_FILTER as u16,
+                SyntaxKind::FIELD_FILTER as u16,
+                SyntaxKind::FREE_TEXT as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+    }
     /// The `Not` child.
     pub fn not(&self) -> Option<Not> {
         support::child(&self.syntax)
@@ -754,6 +1013,23 @@ impl AstNode for ParenthesizedFilter {
 }
 
 impl ParenthesizedFilter {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.node(
+            "filter",
+            self.filter(),
+            &[
+                SyntaxKind::AND_FILTER as u16,
+                SyntaxKind::OR_FILTER as u16,
+                SyntaxKind::NOT_FILTER as u16,
+                SyntaxKind::PARENTHESIZED_FILTER as u16,
+                SyntaxKind::FIELD_FILTER as u16,
+                SyntaxKind::FREE_TEXT as u16,
+                SyntaxKind::BOOLEAN as u16,
+            ],
+        );
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
@@ -788,6 +1064,47 @@ impl AstNode for FieldFilter {
 }
 
 impl FieldFilter {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "field",
+            self.field(),
+            &[
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::REGEX as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+            ],
+        );
+        probe.token(
+            "operator",
+            self.operator(),
+            &[
+                T![=] as u16,
+                T![!=] as u16,
+                T![like] as u16,
+                T![<] as u16,
+                T![<=] as u16,
+                T![>] as u16,
+                T![>=] as u16,
+            ],
+        );
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::REGEX as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+            ],
+        );
+    }
     /// The `FilterOperand` child.
     pub fn field(&self) -> Option<FilterOperand> {
         support::child(&self.syntax)
@@ -825,6 +1142,18 @@ impl AstNode for FreeText {
 }
 
 impl FreeText {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::REGEX as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+            ],
+        );
+    }
     /// The `FreeTextValue` child.
     pub fn value(&self) -> Option<FreeTextValue> {
         support::child(&self.syntax)
@@ -851,6 +1180,10 @@ impl AstNode for Boolean {
 }
 
 impl Boolean {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("true_token", self.true_token(), &[T![true] as u16]);
+        probe.token("false_token", self.false_token(), &[T![false] as u16]);
+    }
     /// The token child.
     pub fn true_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![true])
@@ -881,6 +1214,9 @@ impl AstNode for And {
 }
 
 impl And {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("and_token", self.and_token(), &[T![and] as u16]);
+    }
     /// The token child.
     pub fn and_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![and])
@@ -907,6 +1243,9 @@ impl AstNode for Or {
 }
 
 impl Or {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("or_token", self.or_token(), &[T![or] as u16]);
+    }
     /// The token child.
     pub fn or_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![or])
@@ -933,6 +1272,9 @@ impl AstNode for Not {
 }
 
 impl Not {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("not_token", self.not_token(), &[T![not] as u16]);
+    }
     /// The token child.
     pub fn not_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![not])
@@ -1109,6 +1451,9 @@ impl AstNode for FieldName {
 }
 
 impl FieldName {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("word_token", self.word_token(), &[T![word] as u16]);
+    }
     /// The token child.
     pub fn word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![word])
@@ -1135,6 +1480,9 @@ impl AstNode for Tag {
 }
 
 impl Tag {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("tag_token", self.tag_token(), &[T![tag] as u16]);
+    }
     /// The token child.
     pub fn tag_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![tag])
@@ -1161,6 +1509,9 @@ impl AstNode for String {
 }
 
 impl String {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
+    }
     /// The token child.
     pub fn string_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![string])
@@ -1187,6 +1538,12 @@ impl AstNode for UnquotedPattern {
 }
 
 impl UnquotedPattern {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pattern_token", self.pattern_token(), &[T![pattern] as u16]);
+        probe.token("word_token", self.word_token(), &[T![word] as u16]);
+        probe.token("tag_token", self.tag_token(), &[T![tag] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+    }
     /// The token child.
     pub fn pattern_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![pattern])
@@ -1225,6 +1582,9 @@ impl AstNode for Number {
 }
 
 impl Number {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+    }
     /// The token child.
     pub fn number_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![number])
@@ -1251,6 +1611,15 @@ impl AstNode for Regex {
 }
 
 impl Regex {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("slash_token", self.slash_token(), &[T![/] as u16]);
+        probe.node(
+            "pattern",
+            self.pattern(),
+            &[SyntaxKind::REGEX_PATTERN as u16],
+        );
+        probe.node("flags", self.flags(), &[SyntaxKind::REGEX_FLAGS as u16]);
+    }
     /// The token child.
     pub fn slash_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![/])
@@ -1285,6 +1654,24 @@ impl AstNode for QueryParameter {
 }
 
 impl QueryParameter {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("question_token", self.question_token(), &[T![?] as u16]);
+        probe.token(
+            "question_l_brace_token",
+            self.question_l_brace_token(),
+            &[T![question_l_brace] as u16],
+        );
+        probe.node(
+            "name",
+            self.name(),
+            &[SyntaxKind::STRING as u16, SyntaxKind::PARAMETER_NAME as u16],
+        );
+        probe.node(
+            "default",
+            self.default(),
+            &[SyntaxKind::PARAMETER_DEFAULT as u16],
+        );
+    }
     /// The token child.
     pub fn question_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![?])
@@ -1650,6 +2037,9 @@ impl AstNode for CaseBranch {
 }
 
 impl CaseBranch {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("pipeline", self.pipeline(), &[SyntaxKind::PIPELINE as u16]);
+    }
     /// The `Pipeline` child.
     pub fn pipeline(&self) -> Option<Pipeline> {
         support::child(&self.syntax)
@@ -1676,6 +2066,23 @@ impl AstNode for MatchBranch {
 }
 
 impl MatchBranch {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "guard",
+            self.guard(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::NEGATED_FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::REGEX as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+            ],
+        );
+        probe.token("fat_arrow_token", self.fat_arrow_token(), &[T![=>] as u16]);
+        probe.node("body", self.body(), &[SyntaxKind::PIPELINE as u16]);
+    }
     /// The `MatchGuard` child.
     pub fn guard(&self) -> Option<MatchGuard> {
         support::child(&self.syntax)
@@ -1852,6 +2259,31 @@ impl AstNode for SavedQueryArgument {
 }
 
 impl SavedQueryArgument {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "name",
+            self.name(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARGUMENT_NAME as u16,
+                SyntaxKind::ARRAY as u16,
+            ],
+        );
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARGUMENT_NAME as u16,
+                SyntaxKind::ARRAY as u16,
+            ],
+        );
+    }
     /// The `ArgumentOperand` child.
     pub fn name(&self) -> Option<ArgumentOperand> {
         support::child(&self.syntax)
@@ -1886,6 +2318,13 @@ impl AstNode for SavedQueryName {
 }
 
 impl SavedQueryName {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "saved_query_name_token",
+            self.saved_query_name_token(),
+            &[T![saved_query_name] as u16],
+        );
+    }
     /// The token child.
     pub fn saved_query_name_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![saved_query_name])
@@ -1988,6 +2427,9 @@ impl AstNode for ArgumentName {
 }
 
 impl ArgumentName {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("word_token", self.word_token(), &[T![word] as u16]);
+    }
     /// The token child.
     pub fn word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![word])
@@ -2014,6 +2456,33 @@ impl AstNode for Array {
 }
 
 impl Array {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_brack_token", self.l_brack_token(), &[T!['['] as u16]);
+        probe.nodes(
+            "array_elements",
+            self.array_elements(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::ASSIGNMENT as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::ATTRIBUTED_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("r_brack_token", self.r_brack_token(), &[T![']'] as u16]);
+    }
     /// The token child.
     pub fn l_brack_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['['])
@@ -2094,6 +2563,18 @@ impl AstNode for ParameterDefault {
 }
 
 impl ParameterDefault {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+            ],
+        );
+        probe.token("r_curly_token", self.r_curly_token(), &[T!['}'] as u16]);
+    }
     /// The token child.
     pub fn eq_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![=])
@@ -2170,6 +2651,15 @@ impl AstNode for ParameterName {
 }
 
 impl ParameterName {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "parameter_name_token",
+            self.parameter_name_token(),
+            &[T![parameter_name] as u16],
+        );
+        probe.token("word_token", self.word_token(), &[T![word] as u16]);
+        probe.token("pattern_token", self.pattern_token(), &[T![pattern] as u16]);
+    }
     /// The token child.
     pub fn parameter_name_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![parameter_name])
@@ -2204,6 +2694,13 @@ impl AstNode for RegexPattern {
 }
 
 impl RegexPattern {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "regex_pattern_token",
+            self.regex_pattern_token(),
+            &[T![regex_pattern] as u16],
+        );
+    }
     /// The token child.
     pub fn regex_pattern_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![regex_pattern])
@@ -2230,6 +2727,13 @@ impl AstNode for RegexFlags {
 }
 
 impl RegexFlags {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "regex_flags_token",
+            self.regex_flags_token(),
+            &[T![regex_flags] as u16],
+        );
+    }
     /// The token child.
     pub fn regex_flags_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![regex_flags])
@@ -2256,6 +2760,13 @@ impl AstNode for FunctionName {
 }
 
 impl FunctionName {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "function_name_token",
+            self.function_name_token(),
+            &[T![function_name] as u16],
+        );
+    }
     /// The token child.
     pub fn function_name_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![function_name])
@@ -2282,6 +2793,19 @@ impl AstNode for ArgumentList {
 }
 
 impl ArgumentList {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "arguments",
+            self.arguments(),
+            &[SyntaxKind::ARGUMENT as u16],
+        );
+        probe.nodes(
+            "named_arguments",
+            self.named_arguments(),
+            &[SyntaxKind::NAMED_ARGUMENT as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
     /// The `Argument` children.
     pub fn arguments(&self) -> AstChildren<Argument> {
         support::children(&self.syntax)
@@ -2316,6 +2840,29 @@ impl AstNode for Argument {
 }
 
 impl Argument {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::ATTRIBUTED_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+    }
     /// The `AttributedExpr` child.
     pub fn value(&self) -> Option<AttributedExpr> {
         support::child(&self.syntax)
@@ -2342,6 +2889,53 @@ impl AstNode for NamedArgument {
 }
 
 impl NamedArgument {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "name",
+            self.name(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARGUMENT_NAME as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::ATTRIBUTED_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARGUMENT_NAME as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::ATTRIBUTED_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+    }
     /// The `NamedArgumentOperand` child.
     pub fn name(&self) -> Option<NamedArgumentOperand> {
         support::child(&self.syntax)
@@ -2460,6 +3054,33 @@ impl AstNode for AttributedExpression {
 }
 
 impl AttributedExpression {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "expression",
+            self.expression(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+        probe.nodes(
+            "expression_attributes",
+            self.expression_attributes(),
+            &[SyntaxKind::EXPRESSION_ATTRIBUTE as u16],
+        );
+    }
     /// The `Expr` child.
     pub fn expression(&self) -> Option<Expr> {
         support::child(&self.syntax)
@@ -2490,6 +3111,30 @@ impl AstNode for ExpressionAttribute {
 }
 
 impl ExpressionAttribute {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("name", self.name(), &[SyntaxKind::IDENTIFIER as u16]);
+        probe.token("colon_token", self.colon_token(), &[T![:] as u16]);
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+    }
     /// The `Identifier` child.
     pub fn name(&self) -> Option<Identifier> {
         support::child(&self.syntax)
@@ -2524,6 +3169,9 @@ impl AstNode for Identifier {
 }
 
 impl Identifier {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("word_token", self.word_token(), &[T![word] as u16]);
+    }
     /// The token child.
     pub fn word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![word])
@@ -2550,6 +3198,44 @@ impl AstNode for BinaryExpression {
 }
 
 impl BinaryExpression {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+        probe.token("eqeq_token", self.eqeq_token(), &[T![==] as u16]);
+        probe.token("neq_token", self.neq_token(), &[T![!=] as u16]);
+        probe.token("l_angle_token", self.l_angle_token(), &[T![<] as u16]);
+        probe.token("lteq_token", self.lteq_token(), &[T![<=] as u16]);
+        probe.token("r_angle_token", self.r_angle_token(), &[T![>] as u16]);
+        probe.token("gteq_token", self.gteq_token(), &[T![>=] as u16]);
+        probe.token(
+            "lt_eq_gt_token",
+            self.lt_eq_gt_token(),
+            &[T![lt_eq_gt] as u16],
+        );
+        probe.token("plus_token", self.plus_token(), &[T![+] as u16]);
+        probe.token("minus_token", self.minus_token(), &[T![-] as u16]);
+        probe.token("star_token", self.star_token(), &[T![*] as u16]);
+        probe.token("slash_token", self.slash_token(), &[T![/] as u16]);
+        probe.token("percent_token", self.percent_token(), &[T![%] as u16]);
+    }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
@@ -2624,6 +3310,29 @@ impl AstNode for UnaryExpression {
 }
 
 impl UnaryExpression {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("operator", self.operator(), &[T![-] as u16, T![!] as u16]);
+        probe.node(
+            "operand",
+            self.operand(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+    }
     /// The token child.
     pub fn operator(&self) -> Option<SyntaxToken> {
         support::token_in(&self.syntax, &[T![-], T![!]])
@@ -2654,6 +3363,31 @@ impl AstNode for ParenthesizedExpression {
 }
 
 impl ParenthesizedExpression {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.node(
+            "expression",
+            self.expression(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::FIELD_NAME as u16,
+                SyntaxKind::TAG as u16,
+                SyntaxKind::STRING as u16,
+                SyntaxKind::UNQUOTED_PATTERN as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::QUERY_PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+                SyntaxKind::ATTRIBUTED_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::SUBQUERY as u16,
+                SyntaxKind::NAMED_SUBQUERY as u16,
+            ],
+        );
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
@@ -2688,6 +3422,11 @@ impl AstNode for Subquery {
 }
 
 impl Subquery {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_curly_token", self.l_curly_token(), &[T!['{'] as u16]);
+        probe.node("pipeline", self.pipeline(), &[SyntaxKind::PIPELINE as u16]);
+        probe.token("r_curly_token", self.r_curly_token(), &[T!['}'] as u16]);
+    }
     /// The token child.
     pub fn l_curly_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['{'])
@@ -2722,6 +3461,11 @@ impl AstNode for NamedSubquery {
 }
 
 impl NamedSubquery {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("name", self.name(), &[SyntaxKind::IDENTIFIER as u16]);
+        probe.token("colon_token", self.colon_token(), &[T![:] as u16]);
+        probe.node("query", self.query(), &[SyntaxKind::SUBQUERY as u16]);
+    }
     /// The `Identifier` child.
     pub fn name(&self) -> Option<Identifier> {
         support::child(&self.syntax)
@@ -2734,6 +3478,574 @@ impl NamedSubquery {
     pub fn query(&self) -> Option<Subquery> {
         support::child(&self.syntax)
     }
+}
+
+impl SourceFile {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SourceFile", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Pipeline {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Pipeline", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FunctionCall {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FunctionCall", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl NegatedFunctionCall {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "NegatedFunctionCall", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FieldShorthand {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FieldShorthand", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl StatsShorthand {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "StatsShorthand", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl CaseStatement {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "CaseStatement", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl MatchStatement {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "MatchStatement", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SavedQuery {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SavedQuery", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl LinkConstraint {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "LinkConstraint", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Assignment {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Assignment", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl AndFilter {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "AndFilter", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl OrFilter {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "OrFilter", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl NotFilter {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "NotFilter", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ParenthesizedFilter {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ParenthesizedFilter", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FieldFilter {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FieldFilter", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FreeText {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FreeText", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Boolean {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Boolean", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl And {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "And", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Or {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Or", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Not {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Not", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FieldName {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FieldName", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Tag {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Tag", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl String {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "String", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl UnquotedPattern {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "UnquotedPattern", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Number {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Number", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Regex {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Regex", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl QueryParameter {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "QueryParameter", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl CaseBranch {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "CaseBranch", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl MatchBranch {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "MatchBranch", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SavedQueryArgument {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SavedQueryArgument", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SavedQueryName {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SavedQueryName", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ArgumentName {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ArgumentName", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Array {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Array", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ParameterDefault {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ParameterDefault", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ParameterName {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ParameterName", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl RegexPattern {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "RegexPattern", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl RegexFlags {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "RegexFlags", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FunctionName {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FunctionName", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ArgumentList {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ArgumentList", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Argument {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Argument", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl NamedArgument {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "NamedArgument", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl AttributedExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "AttributedExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ExpressionAttribute {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ExpressionAttribute", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Identifier {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Identifier", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl BinaryExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "BinaryExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl UnaryExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "UnaryExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ParenthesizedExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ParenthesizedExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Subquery {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Subquery", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl NamedSubquery {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "NamedSubquery", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+/// Every node kind's reader for [`exercise`].
+static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
+    SourceFile::exercise_node,
+    Pipeline::exercise_node,
+    FunctionCall::exercise_node,
+    NegatedFunctionCall::exercise_node,
+    FieldShorthand::exercise_node,
+    StatsShorthand::exercise_node,
+    CaseStatement::exercise_node,
+    MatchStatement::exercise_node,
+    SavedQuery::exercise_node,
+    LinkConstraint::exercise_node,
+    Assignment::exercise_node,
+    AndFilter::exercise_node,
+    OrFilter::exercise_node,
+    NotFilter::exercise_node,
+    ParenthesizedFilter::exercise_node,
+    FieldFilter::exercise_node,
+    FreeText::exercise_node,
+    Boolean::exercise_node,
+    And::exercise_node,
+    Or::exercise_node,
+    Not::exercise_node,
+    FieldName::exercise_node,
+    Tag::exercise_node,
+    String::exercise_node,
+    UnquotedPattern::exercise_node,
+    Number::exercise_node,
+    Regex::exercise_node,
+    QueryParameter::exercise_node,
+    CaseBranch::exercise_node,
+    MatchBranch::exercise_node,
+    SavedQueryArgument::exercise_node,
+    SavedQueryName::exercise_node,
+    ArgumentName::exercise_node,
+    Array::exercise_node,
+    ParameterDefault::exercise_node,
+    ParameterName::exercise_node,
+    RegexPattern::exercise_node,
+    RegexFlags::exercise_node,
+    FunctionName::exercise_node,
+    ArgumentList::exercise_node,
+    Argument::exercise_node,
+    NamedArgument::exercise_node,
+    AttributedExpression::exercise_node,
+    ExpressionAttribute::exercise_node,
+    Identifier::exercise_node,
+    BinaryExpression::exercise_node,
+    UnaryExpression::exercise_node,
+    ParenthesizedExpression::exercise_node,
+    Subquery::exercise_node,
+    NamedSubquery::exercise_node,
+];
+
+/// Reads every accessor of every typed node in `root`'s tree, checks each
+/// result against the grammar and the tree, and returns the visits per node
+/// kind: test support for `opentide_parse::conformance::assert_accessors`.
+#[doc(hidden)]
+pub fn exercise(root: &SyntaxNode, grammar: Grammar) -> Visits {
+    let mut visits = Visits::default();
+    for node in root.descendants() {
+        for read in EXERCISE {
+            read(&node, grammar, &mut visits);
+        }
+    }
+    visits
 }
 
 /// What the children of each node kind must match.

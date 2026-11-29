@@ -66,9 +66,12 @@ Byte-for-byte parity with Python is not what they check; what the Rust CLI does 
   the week back only for `query`'s default window), the spinner's glyph and a live frame's
   content where the case opts in, crash-log names, catalog fingerprints, UUIDs a run mints where
   the case opts in (`fresh-uuids`), the host's git version where the case opts in (`host-git`, the vendor's suffix with it),
-  a refused connection's errno (`<ECONNREFUSED>`, 111 on Linux, 61 on macOS), and `validate`'s worker counts in JSON
-  (`<CORES>`). The host reports a fixed version (`0.28.1`, `tests/common/snapshot.rs`
-  `VERSION`), so a release changes nothing. Every case runs under umask 022 with `/dev/null` as
+  a refused connection's errno (`<ECONNREFUSED>`, 111 on Linux, 61 on macOS), `validate`'s worker counts in JSON
+  (`<CORES>`), and the analysis engine's version (`<ENGINE_VERSION>`: the build's own
+  `opentide_analysis::VERSION`, the workspace's, in `doctor`'s `language server X.Y.Z` message and
+  `validate query`'s `"engine": "X.Y.Z"`, and nowhere else, so a release bump re-records nothing).
+  The host reports a fixed version (`0.28.1`, `tests/common/snapshot.rs` `VERSION`), so a release
+  changes nothing. Every case runs under umask 022 with `/dev/null` as
   standard input, and the fixtures get fixed modes. A case's `PATH` is `/usr/local/bin:/usr/bin:/bin`
   unless its `env` names one: `<TMP>/bin` holds a stand-in `opentide` and `<TMP>/empty` nothing, so a
   case that looks for `opentide` (`setup mcp`) names the one it means rather than reading the host's.

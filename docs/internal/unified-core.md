@@ -5,7 +5,7 @@ description: The plan to move every opentide implementation into one Rust worksp
 
 # Unified core
 
-**Status:** the core migration (UC-0 to UC-4) is complete on `integration/unified-core` (2026-11-18); proposed 2026-11-07. **Epic:** [#790](https://github.com/opentidehq/opentide/issues/790). **Companion page:** the "opentide Unified Core" artifact (benchmarks, figures).
+**Status:** the migration (UC-0 to UC-6 and UC-X) is complete; the core landed on `integration/unified-core` (2026-11-18) and is in `development`; proposed 2026-11-07. **Epic:** [#790](https://github.com/opentidehq/opentide/issues/790). **Companion page:** the "opentide Unified Core" artifact (benchmarks, figures).
 
 When this plan was written, opentide was implemented twice. Python decided in the CLI, the SDK and MCP; the Rust engine from `opentidehq/language-server` decided in the editor, fed a catalog generated from the Pydantic models. This plan moves every implementation into one Rust workspace in this repository. The CLI, the Python SDK, the TypeScript SDK, the language server and the WebAssembly build are all built from that one core. Python becomes the SDK wrapper and the CLI launcher; it does no work of its own.
 
@@ -18,16 +18,13 @@ The core migration is done on `integration/unified-core`: every implementation i
 - **Tree-sitter is gone** ([#1231](https://github.com/opentidehq/opentide/issues/1231)): every query parser is pure Rust on `opentide-parse` (ADR 0012), YARA's reads `yara-x-parser`.
 - **The Python oracle is retired** (#1496, #1512, #1522, #1525, under [#1142](https://github.com/opentidehq/opentide/issues/1142)): the command line is held by its own snapshots (`tests/golden/README.md`), not by a comparison with the Python implementation. Frozen artefacts of it remain as fixtures: `opentide-compile`'s `tests/oracle.rs` payloads and the benchmarks' 0.23.0 baselines.
 - **The crate layout is amended** ([ADR 0016](./adr/0016-tide-into-analysis.md), [#1965](https://github.com/opentidehq/opentide/issues/1965)): `opentide-tide` folds into `opentide-analysis`, not into `opentide-workspace`, which keeps no query engine among its dependencies (§4). The code move is tracked on #1965.
-- **Phases.** UC-0 to UC-4 are closed (#791 to #795). UC-5, UC-6 and UC-X (#796, #797, #798) stay open on the items below.
+- **Phases.** Every phase is closed: UC-0 to UC-6 and UC-X (#791 to #798), the epic ([#790](https://github.com/opentidehq/opentide/issues/790)) with them. `integration/unified-core` landed in `development` ([#1511](https://github.com/opentidehq/opentide/issues/1511), closed), the npm packages shipped ([#838](https://github.com/opentidehq/opentide/issues/838), closed; `@opentide/wasm` is dropped, ADR 0006) and language-server is archived ([#842](https://github.com/opentidehq/opentide/issues/842), closed).
 
 What remains is tracked in open issues, not in this plan:
 
 | Issue | What |
 |-------|------|
-| [#1511](https://github.com/opentidehq/opentide/issues/1511) | Land `integration/unified-core` in `development` and cut 1.0.0-rc.1 |
-| [#838](https://github.com/opentidehq/opentide/issues/838) | UC-5.3: the npm packages (`@opentide/opentide`; `@opentide/wasm` is dropped, ADR 0006) and their trusted publishers |
 | [opentidehq/vscode-extension#75](https://github.com/opentidehq/vscode-extension/issues/75) | UC-6.1: the VS Code extension without its CPython bundle |
-| [#842](https://github.com/opentidehq/opentide/issues/842) | UC-6.3: archive language-server and publish the migration guide |
 | [#1513](https://github.com/opentidehq/opentide/issues/1513) | Supply chain: replace or drop `chrono` and `humantime` |
 
 The rest of this page is the plan as it was written, kept for its decisions and its evidence; parts changed as it was carried out (the repository layout of section 9, the golden capture of section 5.1).
