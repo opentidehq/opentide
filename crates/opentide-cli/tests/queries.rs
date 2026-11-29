@@ -266,7 +266,6 @@ fn line_endings_count_as_a_text_mode_read_counts_them() {
 fn a_broken_visibility_toml_declares_nothing_not_the_last_workspace_s_datasets() {
     let text = rule("  microsoft_defender:\n    query: MyCustomTable | take 1\n");
     let unknown_in = |fs: &MemoryFs| {
-        let _engine = opentide_cli::queries::ENGINE.lock().unwrap();
         let profiles = Profiles::install(fs, Some(std::path::Path::new("/ws")));
         let unknown = profiles.check_object(&text)[0]
             .findings
@@ -315,7 +314,6 @@ fn esql_unavailable(elastic: Option<&str>) -> Vec<(opentide_analysis::Severity, 
         ));
     }
     let ws = workspace(&files);
-    let _engine = opentide_cli::queries::ENGINE.lock().unwrap();
     let profiles = Profiles::install(ws.fs().as_ref(), Some(ws.root()));
     let checked = profiles.check_object(&text);
     assert_eq!(checked.len(), 1);
@@ -470,7 +468,6 @@ fn validate_runs_the_engines_and_drops_what_the_schema_check_rejects() {
     assert_eq!(validation.checks, [(Check::Queries, "failed")]);
     assert_eq!(validation.report.issues[0].code, "kql_parse_error");
     // The profiles a host reads, without validate.
-    let _engine = opentide_cli::queries::ENGINE.lock().unwrap();
     let fs = MemoryFs::new();
     let profiles = Profiles::install(&fs, None);
     assert!(profiles.visibility_problem.is_none());
@@ -484,7 +481,6 @@ fn validate_runs_the_engines_and_drops_what_the_schema_check_rejects() {
 /// workspace: (code, severity, line) per finding.
 fn lint_check(text: &str) -> Vec<(String, String, usize)> {
     use opentide_workspace::lint::LintQueryCheck;
-    let _engine = opentide_cli::queries::ENGINE.lock().unwrap();
     let fs = MemoryFs::new();
     fs.create_dir("/ws/.opentide/configurations");
     let check = EngineLintQueries::install(&fs, std::path::Path::new("/ws"));
@@ -834,7 +830,6 @@ fn lint_reports_the_graylog_block_advisories() {
     let block = "  graylog:\n    enabled: true\n    status: STAGING\n    \
                  schedule: {every: 5m, window: 15m}\n    query: 'EventID:1'\n";
     let text = rule(block);
-    let _engine = opentide_cli::queries::ENGINE.lock().unwrap();
     let fs = MemoryFs::new();
     fs.create_dir("/ws/.opentide/configurations/platforms");
     fs.write(GRAYLOG_CONFIGURATION, graylog_tenant(""));

@@ -101,16 +101,10 @@ mod tests {
     use super::*;
 
     /// A query checked on its own on a thread where a host installed a
-    /// workspace's datasets, while another thread holds the engines' lock:
-    /// it neither waits for the lock nor sees those datasets.
+    /// workspace's datasets for the process: it does not see them.
     #[test]
-    fn a_query_on_its_own_never_waits_for_or_sees_a_workspace_run() {
-        let _engine = opentide_analysis::queries::ENGINE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (done, finished) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _restore = opentide_analysis::save_visibility();
+    fn a_query_on_its_own_never_sees_a_host_s_workspace_datasets() {
+        let codes = std::thread::spawn(move || {
             opentide_analysis::install_visibility(Some(
                 "[[logsources]]\nname = \"SecurityEvent\"\ndescription = \"x\"\nsystem = \"sentinel\"\n",
             ))
@@ -122,11 +116,11 @@ mod tests {
             .into_iter()
             .map(|diagnostic| diagnostic.code)
             .collect();
-            let _ = done.send(codes);
-        });
-        let codes = finished
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .expect("analyze_query waited for the engines' lock");
+            opentide_analysis::install_visibility(None).unwrap();
+            codes
+        })
+        .join()
+        .unwrap();
         assert!(
             !codes.iter().any(|code| code == "kql_table_not_declared"),
             "{codes:?}"
