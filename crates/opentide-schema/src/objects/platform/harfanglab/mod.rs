@@ -266,8 +266,7 @@ fn missing_keys(value: &HarfangLabYara) -> Vec<&'static str> {
 }
 
 /// After the fields: a `yara` object without `signature` sets `meta`,
-/// `strings` and `condition`. As in Pydantic, it runs only once the fields
-/// validated.
+/// `strings` and `condition`. It runs only once the fields validated.
 fn decomposed_form(value: &HarfangLabYara, node: &Node, cx: &mut Context) -> bool {
     let missing = missing_keys(value);
     if missing.is_empty() {

@@ -7,12 +7,12 @@
 //! are written once, in [`revisions!`], which repeats them into each struct.
 //!
 //! Field order is serde order, which is also the template and serialisation
-//! order, and it is Pydantic's: a subclass's new fields come after the
-//! inherited ones, and a field a subclass overrides keeps its parent's
-//! position (`DetectionRule_v1_1.metadata` stays second, as in
-//! `DetectionRule`). So the shared fields come in up to four groups, `@0` to
-//! `@3`, placed where they belong in each struct; a field a revision overrides
-//! sits between two groups, in every revision.
+//! order: a later revision's new fields come after the inherited ones, and a
+//! field a revision overrides keeps its parent's position
+//! (`DetectionRule_v1_1.metadata` stays second, as in `DetectionRule`). So the
+//! shared fields come in up to four groups, `@0` to `@3`, placed where they
+//! belong in each struct; a field a revision overrides sits between two
+//! groups, in every revision.
 
 /// Declares a family's revision structs.
 ///

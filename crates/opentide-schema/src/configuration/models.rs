@@ -1,6 +1,6 @@
 //! One model per configuration file: names, order, defaults, closure (a
-//! model with `deny_unknown_fields` refuses unknown keys, as Pydantic's
-//! `extra="forbid"`; one without it takes them, as `extra="allow"`), unions
+//! model with `deny_unknown_fields` refuses unknown keys (`extra_forbidden`);
+//! one without it takes them), unions
 //! and constraints ([`super::types`]).
 //!
 //! The configuration models are strict: a value takes its

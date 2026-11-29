@@ -2,9 +2,9 @@
 //!
 //! Each key keeps its name: a field carries it as
 //! `#[schemars(extend("tide.…" = value))]`, so the schema the struct derives
-//! holds the same key with the same value as Pydantic's `json_schema_extra`,
-//! and the generation pipeline (UC-1.8, #814) strips every `tide.*` key from
-//! the editor schemas it writes, as `strip_framework_keywords` does today.
+//! holds the key with the value the field declares, and the generation
+//! pipeline (UC-1.8, #814) strips every `tide.*` key from the editor schemas
+//! it writes.
 //!
 //! The list is every `tide.*` string that names metadata: the four highlight
 //! captures (`tide.keyword`, `tide.property`, `tide.schema`, `tide.uuid`) are

@@ -39,7 +39,7 @@ pub fn schema_identifiers(entry: &Registered) -> Vec<&'static str> {
     vec![entry.schema]
 }
 
-/// `platform_root_extras`: the block's root-level schema extras, `required`
+/// The block's root-level schema extras, `required`
 /// and `property_extras` (`status`, `contributors`, `tenants` and `schema`),
 /// keyed by YAML key. `schema` offers and accepts only the identifiers the
 /// model registers, and `null`, which validation accepts too.

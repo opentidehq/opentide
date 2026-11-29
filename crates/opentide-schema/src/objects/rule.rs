@@ -143,7 +143,7 @@ impl RuleConfigurations {
     }
 }
 
-/// `file`'s schema: a path, as Pydantic writes a `Path` field.
+/// `file`'s schema: a path (`format: path`).
 fn file_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "anyOf": [{"type": "string", "format": "path"}, {"type": "null"}]

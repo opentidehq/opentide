@@ -207,7 +207,7 @@ pub enum TreatAsThreat {
     Suspicious,
 }
 
-/// Pydantic's `expected` for the literal.
+/// The `expected` of the literal's error.
 const TREAT_AS_THREAT_EXPECTED: &str = "False, 'Malicious' or 'Suspicious'";
 
 impl FromNode for TreatAsThreat {

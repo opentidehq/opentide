@@ -151,7 +151,7 @@ pub struct SectionAlias {
     /// The section key.
     pub key: &'static str,
     /// The 0-based line of the node the alias names, where its anchor is
-    /// (`attach_yaml_lines` places the issue there).
+    /// (the finding's `yaml_line` places the issue there).
     pub yaml_line: usize,
 }
 

@@ -9,7 +9,7 @@
 //! The entity kinds ([`ENTITY_KINDS`]) and automated actions ([`ACTIONS`])
 //! are tables: the checks, the compiler's request body and the tests read
 //! them, so a field is named once. The typed models below give the JSON
-//! Schema and the Python classes the same fields.
+//! Schema and the SDK's Python classes the same fields.
 
 pub mod checks;
 pub mod required_columns;

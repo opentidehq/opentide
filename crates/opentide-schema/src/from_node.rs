@@ -29,8 +29,8 @@
 //!   type; a key that is not a string is written as YAML writes it (`true`,
 //!   `12`).
 //!
-//! The messages are the CLI's (Pydantic's wording, which says what is wrong
-//! plainly). Constraints (garde, with the [`crate::Pins`] context) run after a
+//! The messages are the ones the CLI prints (pydantic-core's wording, which
+//! says what is wrong plainly). Constraints (garde, with the [`crate::Pins`] context) run after a
 //! successful conversion: [`validate`].
 
 use std::collections::BTreeMap;
@@ -158,7 +158,7 @@ impl Context {
         self.error_with(kind, message, input, &[]);
     }
 
-    /// Reports an error with Pydantic's `ctx`.
+    /// Reports an error with its `ctx` (the context `ValidationError.errors()` reports).
     pub fn error_with(
         &mut self,
         kind: ErrorKind,
@@ -241,10 +241,10 @@ pub trait FromNode: Sized {
 }
 
 /// A model's class name and fields, written by `#[derive(FromNode)]` on a
-/// struct: what the Python classes read for `model_dump`, `__repr__` and the
+/// struct: what the SDK's Python classes read for `model_dump`, `repr` and the
 /// serialised names (UC-1.9, #815).
 pub trait Model {
-    /// The Pydantic class name (`#[from_node(model = "...")]`, else the Rust
+    /// The class name (`#[from_node(model = "...")]`, else the Rust
     /// name).
     const CLASS: &'static str;
     /// Each field's attribute name and serialised name, in declaration order
@@ -360,8 +360,8 @@ impl<'n> Fields<'n> {
 
     /// One field: the first of `names` (the serialised name, then each alias)
     /// present is converted with `convert` under that key; when none is,
-    /// `missing` decides. `before` runs first on the value (a Pydantic
-    /// `mode="before"` field validator): `false` stops the field there.
+    /// `missing` decides. `before` runs first on the node:
+    /// `false` stops the field there.
     pub fn field<T>(
         &mut self,
         cx: &mut Context,

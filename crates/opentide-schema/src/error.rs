@@ -1,9 +1,10 @@
 //! Typed schema errors and the stable codes they map to (ADR 0001, "Errors").
 //!
 //! Every error the model reports is a [`SchemaError`]: a [`ErrorKind`], the
-//! path of the value it is about and a message. The kind names Pydantic's
-//! error type ([`ErrorKind::pydantic_type`]), which the Python models'
-//! `ValidationError` carries, and maps to the diagnostic code the CLI prints
+//! path of the value it is about and a message. The kind names the error's
+//! `type` ([`ErrorKind::pydantic_type`], pydantic-core's vocabulary), which
+//! the SDK's `ValidationError.errors()` reports, and maps to the diagnostic
+//! code the CLI prints
 //! ([`SchemaError::code`]). The codes are the ones in [`codes`] and the
 //! platform constraints' own ([`ErrorKind::Constraint`]); this module adds no
 //! other.
@@ -34,7 +35,7 @@ pub mod codes {
     pub const SCHEMA_MISSING: &str = "schema_missing";
 }
 
-/// Where a model is read from. The same Pydantic error maps to a different
+/// Where a model is read from. The same error maps to a different
 /// diagnostic code for an object file than for a configuration file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
@@ -49,11 +50,11 @@ pub enum Surface {
     Configuration,
 }
 
-/// The kind of a schema error, one per Pydantic error type the model raises.
+/// The kind of a schema error, one per error `type` the model raises.
 ///
 /// The structural conversion (UC-1.2, #808, [`crate::from_node`]) reports
-/// `Missing`, `UnknownKey`, and `InvalidType` / `InvalidValue` with Pydantic's
-/// type (`string_type`, `int_parsing`, `model_type`, `invalid_key`,
+/// `Missing`, `UnknownKey`, and `InvalidType` / `InvalidValue` with their
+/// `type` (`string_type`, `int_parsing`, `model_type`, `invalid_key`,
 /// `literal_error`, `enum`, `vocab_list_type`, …), and `Limit` when it stops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -61,36 +62,35 @@ pub enum ErrorKind {
     /// The document does not parse: `yaml_parse` for an object file,
     /// `config_parse` for a configuration file.
     Syntax,
-    /// A required key is absent. Pydantic `missing`.
+    /// A required key is absent: `type` `missing`.
     Missing,
     /// A key the model does not declare, on a closed model
-    /// (`extra="forbid"`). Pydantic `extra_forbidden`.
+    /// (`extra="forbid"`): `type` `extra_forbidden`.
     UnknownKey,
-    /// A value of the wrong type, with Pydantic's exact type: `string_type`,
+    /// A value of the wrong type, with its exact `type`: `string_type`,
     /// `int_type`, `list_type`, `model_type`, …
     InvalidType(&'static str),
     /// A value of the right type that a constraint or a custom validator
-    /// rejects, with Pydantic's exact type: `value_error`, `literal_error`,
+    /// rejects, with its exact `type`: `value_error`, `literal_error`,
     /// `greater_than_equal`, …
     InvalidValue(&'static str),
     /// A platform block's constraint, reported by its own code at the path
     /// the platform's specification fixes for it (exabeam-1.0, graylog-1.0,
-    /// bitdefender-1.0). Its Pydantic error type is the code itself, and
+    /// bitdefender-1.0). Its error `type` is the code itself, and
     /// [`SchemaError::code`] reports it as the finding's code on every
     /// surface.
     Constraint(&'static str),
     /// The conversion stopped: the document produced more work than
     /// [`crate::from_node::BUDGET`] allows (a tree of aliases nested to
-    /// billions of nodes). Not a Pydantic error: it has no Pydantic type
+    /// billions of nodes). Not a validation error: it has no `type`
     /// ([`ErrorKind::pydantic_type`] is `None`).
     Limit,
 }
 
 impl ErrorKind {
-    /// Pydantic's error type for this kind, as `ValidationError.errors()`
-    /// reports it in `type` (the differential runner compares on it), or
-    /// `None` for [`ErrorKind::Syntax`]: the loader reports that before
-    /// Pydantic runs.
+    /// The error `type` for this kind, as `ValidationError.errors()` reports
+    /// it, or `None` for [`ErrorKind::Syntax`] and [`ErrorKind::Limit`]: the
+    /// loader reports those before validation runs.
     pub const fn pydantic_type(self) -> Option<&'static str> {
         match self {
             Self::Syntax | Self::Limit => None,
@@ -104,7 +104,7 @@ impl ErrorKind {
 }
 
 /// One step of the path to the value an error is about: a key or a list
-/// index, as Pydantic's `loc` holds them.
+/// index, as `ValidationError.errors()` holds them in `loc`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PathSegment {
     /// A mapping key (the serialised name, `schema`, not `schema_id`).
@@ -122,7 +122,7 @@ impl fmt::Display for PathSegment {
     }
 }
 
-/// A schema error: what is wrong, where, and the message Pydantic would print.
+/// A schema error: what is wrong, where, and the message to print.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{}: {message}", display_path(path))]
 pub struct SchemaError {
@@ -130,19 +130,19 @@ pub struct SchemaError {
     pub kind: ErrorKind,
     /// The path from the document root to the value, empty for the document.
     pub path: Vec<PathSegment>,
-    /// The message, in Pydantic's wording where Pydantic reports the error.
+    /// The message, in pydantic-core's wording for the errors it names.
     pub message: String,
-    /// Where the CLI points for it (`SourceFiles.span`), when the error came
+    /// Where the CLI points for it, when the error came
     /// from a document: [`crate::node::Document::span`].
     pub span: Option<Span>,
-    /// The finding's `yaml_line` (0-based, `attach_yaml_lines`):
+    /// The finding's `yaml_line` (0-based):
     /// [`crate::node::Document::yaml_line`].
     pub yaml_line: Option<usize>,
-    /// Pydantic's `input`, when it is a string. `opentide validate` reads it
-    /// for references and vocabulary values, which are strings.
+    /// The `input` of `ValidationError.errors()`, when it is a string.
+    /// `opentide validate` reads it for references and vocabulary values, which are strings.
     pub input: Option<String>,
-    /// Pydantic's `ctx`, each value as `str()` gives it (`class_name`,
-    /// `expected`, `field`, `value`, `error`).
+    /// The `ctx` of `ValidationError.errors()`, each value as text
+    /// (`class_name`, `expected`, `field`, `value`, `error`).
     pub context: BTreeMap<String, String>,
 }
 
@@ -175,7 +175,7 @@ impl SchemaError {
         }
     }
 
-    /// The path as the CLI's `field_path` tuple: keys and indexes as strings.
+    /// The path as the findings' `field_path`: keys and indexes as strings.
     pub fn field_path(&self) -> Vec<String> {
         self.path.iter().map(ToString::to_string).collect()
     }

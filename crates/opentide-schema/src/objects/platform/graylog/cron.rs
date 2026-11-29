@@ -8,8 +8,8 @@
 //! takes `L-n` in day of week (0.26.0: day of month only).
 //!
 //! The time zone names are the IANA database's zones and links
-//! (`data/catalogs/tz/zones.txt`, the list the editor reads), where 0.26.0
-//! asked Python's `zoneinfo`.
+//! (`data/catalogs/tz/zones.txt`, the list the editor reads), the same on
+//! every host; 0.26.0 asked the host's own tz database.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;

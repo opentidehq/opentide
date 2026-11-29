@@ -1,6 +1,6 @@
 //! Field types of the configuration models that carry a constraint or a
-//! `mode="before"` validator, each reporting Pydantic's error type and
-//! message (`pydantic-core` wording, which the CLI prints as is).
+//! pre-validation step, each reporting an error `type` and message
+//! (`pydantic-core` wording, which the CLI prints as is).
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -129,7 +129,7 @@ impl JsonSchema for PositiveFloat {
 }
 
 /// A string that must match a pattern (`Field(pattern=...)`, searched from
-/// the start as `pydantic-core` does with the `regex` crate).
+/// the start, with the `regex` crate).
 pub trait Pattern {
     /// The pattern, as the message prints it.
     const PATTERN: &'static str;

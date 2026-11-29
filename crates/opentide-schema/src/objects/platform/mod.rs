@@ -150,8 +150,8 @@ macro_rules! platform_block {
 pub(crate) use platform_block;
 
 /// Declares a unit enum of literal values (`Literal["a", "b"]`), each
-/// `Variant = "value"`, with Pydantic's schema: `{"type": "string", "enum":
-/// [...]}`, or `const` for a single value.
+/// `Variant = "value"`, with the schema `{"type": "string", "enum": [...]}`,
+/// or `const` for a single value.
 macro_rules! literal_enum {
     ($(#[$meta:meta])* $name:ident { $($variant:ident = $value:literal,)* }) => {
         $(#[$meta])*
@@ -176,7 +176,7 @@ macro_rules! literal_enum {
                 stringify!($name).into()
             }
 
-            // Pydantic writes a `Literal` in place, never under `$defs`; the
+            // A `Literal` is written in place, never under `$defs`; the
             // templates offer its first value only so (generate::template).
             fn inline_schema() -> bool {
                 true
@@ -191,7 +191,7 @@ macro_rules! literal_enum {
 
 pub(crate) use literal_enum;
 
-/// Pydantic's schema of a string `Literal`: `const` for one value, else
+/// The schema of a string `Literal`: `const` for one value, else
 /// `enum`.
 pub(crate) fn literal_schema(values: &[&str]) -> schemars::Schema {
     match values {
@@ -200,9 +200,9 @@ pub(crate) fn literal_schema(values: &[&str]) -> schemars::Schema {
     }
 }
 
-/// Pydantic's schema of an optional `Literal` (`Literal[...] | None`):
-/// `anyOf` the literal and `null`. Without it, schemars folds the null into
-/// the inlined literal's `enum` (`[..., null]`), which no Pydantic schema has.
+/// The schema of an optional `Literal` (`Literal[...] | None`): `anyOf` the
+/// literal and `null`. Without it, schemars folds the null into the inlined
+/// literal's `enum` (`[..., null]`), which no published schema has.
 pub(crate) fn optional_literal<T: schemars::JsonSchema>(
     generator: &mut schemars::SchemaGenerator,
 ) -> schemars::Schema {
@@ -210,19 +210,19 @@ pub(crate) fn optional_literal<T: schemars::JsonSchema>(
     schemars::json_schema!({"anyOf": [literal, {"type": "null"}]})
 }
 
-/// Pydantic's schema of `float`: a number, without schemars' `format`.
+/// The schema of a `float`: a number, without schemars' `format`.
 pub(crate) fn number_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": "number"})
 }
 
-/// Pydantic's schema of `list[Any] | None`.
+/// The schema of `list[Any] | None`.
 pub(crate) fn optional_any_list(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"anyOf": [{"type": "array", "items": {}}, {"type": "null"}]})
 }
 
 /// What every platform block has (`PlatformConfigBase`).
 pub trait PlatformBlock {
-    /// The block's registered schema identifier (`__schema_identifier__`).
+    /// The block's registered schema identifier.
     const SCHEMA_IDENTIFIER: &'static str;
 
     /// `status`: the deployment status the planner selects on.
@@ -245,7 +245,7 @@ pub trait PlatformBlock {
 }
 
 /// One entry of the closed registry: the key under `configurations`, the
-/// model's (Pydantic class) name, and its schema identifier.
+/// model's class name, and its schema identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Registered {
     /// The key under `configurations` (`sentinel`).
@@ -294,7 +294,7 @@ pub fn registered_model(key: &str) -> Option<&'static Registered> {
 pub type LegacyKeys = &'static [(&'static str, Option<&'static str>)];
 
 /// The keys a model's before-validator accepts although its schema does not
-/// list them (`__legacy_keys__`), by model name: each a legacy spelling,
+/// list them, by model name: each a legacy spelling,
 /// relative to the model, and the field it fills, or `None` when the key is
 /// dropped. The language server's catalog reads them. Every list here is
 /// empty: the before-validators report constraint codes and accept no extra
@@ -318,7 +318,7 @@ pub fn legacy_keys(model: &str) -> LegacyKeys {
         .map_or(&[], |(_, keys)| *keys)
 }
 
-/// The `__legacy_keys__` pre-pass: a block with each of `model`'s legacy
+/// The legacy-keys pre-pass: a block with each of `model`'s legacy
 /// top-level keys moved to the field it fills, unless that field is set
 /// (`None` drops the key). The keys are tolerated by the model, so the
 /// conversion reports nothing about them; with no key declared

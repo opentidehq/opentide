@@ -10,16 +10,16 @@
 //! |-------|------------|
 //! | `name` | required: no serde default, so a missing key is an error |
 //! | `uuid` | an identifier kept as the string the file holds, unchecked here: a workspace check (`invalid_uuid`) owns its format |
-//! | `schema_id` | serialised as `schema`, also read as `schema_id` (Pydantic `alias` with `populate_by_name=True`) |
+//! | `schema_id` | serialised as `schema`, also read as `schema_id` (an alias, so both names are read) |
 //! | `description` | `tide.*` keys as `#[schemars(extend(...))]` |
 //! | `severity` | a vocabulary field: `tide.vocab`, and a custom validator that reads the [`Pins`] context |
-//! | `effort` | optional (`T \| None = None`): `Option<T>`, missing or `null` read as `None`, `None` not written; a garde constraint schemars also emits. Revision 1.1 overrides it (adding `tide.template.required`) and it keeps its position, between shared groups `@0` and `@1`, as an overridden Pydantic field does |
+//! | `effort` | optional (`T \| None = None`): `Option<T>`, missing or `null` read as `None`, `None` not written; a garde constraint schemars also emits. Revision 1.1 overrides it (adding `tide.template.required`) and it keeps its position, between shared groups `@0` and `@1`, as every overridden field does |
 //! | `enabled` | defaulted (`bool = True`): missing reads as the default, which is always written |
 //! | `examples` | an optional list of a shared, closed sub-struct, validated with `dive` (its `description` must not be empty) |
 //! | `tags` | a field only revision 1.1 has, defaulted to empty, after the inherited ones |
 //!
-//! Every class is `frozen` and has `eq` and `hash`, as a frozen Pydantic model
-//! is hashable by its field values.
+//! Every class is `frozen` and has `eq` and `hash`: it is hashable by its field
+//! values.
 
 use garde::Validate;
 use schemars::JsonSchema;

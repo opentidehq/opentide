@@ -120,7 +120,7 @@ impl Finding {
         self.message.unwrap_or_else(|| message(self.code))
     }
 
-    /// The path as the CLI's `field_path` parts.
+    /// The path as the findings' `field_path` parts.
     pub fn field_path(&self) -> Vec<String> {
         self.path.iter().map(ToString::to_string).collect()
     }

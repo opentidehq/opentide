@@ -1,5 +1,5 @@
-//! A value of any shape, kept as the node the document holds: Pydantic's
-//! `Any` (`DetectionRule.platforms`), and the platform blocks until their
+//! A value of any shape, kept as the node the document holds: an `Any`
+//! (`DetectionRule.platforms`), and the platform blocks until their
 //! models arrive (UC-1.4, #810).
 
 use std::borrow::Cow;

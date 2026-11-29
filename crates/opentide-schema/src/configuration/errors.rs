@@ -29,7 +29,7 @@ pub fn model_errors(errors: &[SchemaError]) -> Vec<ModelError> {
 }
 
 /// The message a configuration error shows: plain words for a key,
-/// Pydantic's otherwise.
+/// the validator's own message otherwise.
 pub fn describe_error(kind: &str, message: &str) -> String {
     match kind {
         "extra_forbidden" => "unknown key".to_owned(),

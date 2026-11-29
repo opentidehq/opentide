@@ -407,7 +407,7 @@ model! {
 
 model! {
     /// Repeated triggers suppressed (`ExabeamSuppression`). The YAML key is
-    /// `for`, a Python keyword: `for_` is an unknown key.
+    /// `for` (the Rust field is `for_`): `for_` as a key is an unknown key.
     ExabeamSuppression = "ExabeamSuppression" {
         /// Suppress repeated triggers for this long: whole `m`, `h`, `d`, or `w`
         #[serde(rename = "for")]
@@ -435,8 +435,8 @@ model! {
 }
 
 model! {
-    /// When the rule is active (`ExabeamRecurrence`). The YAML key is `from`,
-    /// a Python keyword: `from_` is an unknown key.
+    /// When the rule is active (`ExabeamRecurrence`). The YAML key is `from`
+    /// (the Rust field is `from_`): `from_` as a key is an unknown key.
     ExabeamRecurrence = "ExabeamRecurrence" {
         /// `day`, `week`, `month`, or `days` (a range of weekdays)
         pub every: ExabeamEvery,
@@ -582,7 +582,7 @@ impl Finding {
         }
     }
 
-    /// The path as the CLI's `field_path` tuple: keys and indexes as strings.
+    /// The path as the findings' `field_path`: keys and indexes as strings.
     pub fn field_path(&self) -> Vec<String> {
         self.path.iter().map(ToString::to_string).collect()
     }
