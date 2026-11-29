@@ -28,9 +28,9 @@ CORPUS = Path("tests/fixtures/tide_corpus/current").resolve()
 RULE_FILE = "rule-0013-sysdig-falco.yaml"
 UUID = "00000000-0000-4000-8003-0000005d1a90"
 ROOT = Path(tempfile.mkdtemp(prefix="sysdig-cassette-"))
-shutil.copytree(CORPUS / "Configurations", ROOT / ".opentide" / "configurations")
+shutil.copytree(CORPUS / ".opentide" / "configurations", ROOT / ".opentide" / "configurations")
 (ROOT / "objects" / "rules").mkdir(parents=True)
-shutil.copy(CORPUS / "Objects" / "Detection Rules" / RULE_FILE, ROOT / "objects" / "rules")
+shutil.copy(CORPUS / "objects" / "rules" / RULE_FILE, ROOT / "objects" / "rules")
 os.environ["OPENTIDE_REPO_ROOT"] = str(ROOT)
 os.environ["OPENTIDE_TIDE_WORKSPACE"] = str(ROOT)
 for flag in ("DEPLOYMENT_ERROR_RAISED", "DEPLOYMENT_WARNING_RAISED", "CI"):

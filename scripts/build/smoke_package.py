@@ -42,13 +42,6 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests" / "fixtures" / "tide_corpus" / "current"
-#: The legacy folders of the fixture and where the current layout keeps them.
-LAYOUT = {
-    "Configurations": ".opentide/configurations",
-    "Objects/Threat Vectors": "objects/threats",
-    "Objects/Detection Objectives": "objects/objectives",
-    "Objects/Detection Rules": "objects/rules",
-}
 
 
 def fail(message: str) -> None:
@@ -87,10 +80,8 @@ def check_requirements() -> list[str]:
 
 
 def materialise(dest: Path) -> Path:
-    """The tide corpus in the current workspace layout, copied (no symlinks,
-    which Windows refuses without Developer Mode)."""
-    for legacy, current in LAYOUT.items():
-        shutil.copytree(CORPUS / legacy, dest / current)
+    """The tide corpus, which is in the current workspace layout, copied."""
+    shutil.copytree(CORPUS, dest)
     for folder in ("schemas", "templates", "exports", "inflight"):
         (dest / ".opentide" / folder).mkdir(parents=True, exist_ok=True)
     return dest

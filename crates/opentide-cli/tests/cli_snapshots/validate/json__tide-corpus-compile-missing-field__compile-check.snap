@@ -69,14 +69,14 @@ exit: 1
           "grouping",
           "alert"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
         "fix": null,
         "help": "Sentinel deploy requires incident grouping (grouping.alert.enabled)",
         "line": 37,
         "message": "configurations.sentinel.grouping.alert is missing",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000001",
-        "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
         "severity": "error",
         "suggestion": "Sentinel deploy requires incident grouping (grouping.alert.enabled)",
         "yaml_line": 36

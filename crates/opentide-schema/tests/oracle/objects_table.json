@@ -9176,7 +9176,7 @@
    ]
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Objectives/objective-0001-credential-access.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/objectives/objective-0001-credential-access.yaml",
    "family": "objective",
    "yaml": "name: Credential Access Objective\n\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: objective::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\nobjective:\n  priority: High\n  type: Threat\n  description: Detect credential access techniques\n  composition:\n    strategy: Combined\n    description: Compose signals for credential access detection\n  threats:\n    - 00000000-0000-4000-8001-000000000001\n  signals:\n    - name: Suspicious logon signal\n      uuid: 00000000-0000-4000-8099-000000000001\n      description: Suspicious authentication activity\n      severity: Medium\n      methodology: Statistical\n      entities:\n        - Host::Hostname\n      data:\n        availability: Complete\n        requirements: Security event logs\n",
    "value": {
@@ -9220,7 +9220,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0001-sentinel-kql.yaml",
    "family": "rule",
    "yaml": "name: Sentinel KQL Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated Sentinel rule for CLI E2E corpus.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  sentinel:\n    enabled: true\n    name: Sentinel KQL Rule\n    status: STAGING\n    query: |\n      SecurityEvent\n      | where EventID == 4688\n      | take 1\n    scheduling:\n      frequency: PT1H\n      lookback: PT2H\n    alert:\n      title: Sentinel KQL Rule\n      suppression: false\n    grouping:\n      event: SingleAlert\n      alert:\n        enabled: false\n",
    "value": {
@@ -9270,7 +9270,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0002-defender-kql.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0002-defender-kql.yaml",
    "family": "rule",
    "yaml": "name: Defender KQL Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000002\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated Defender rule for CLI E2E corpus.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  microsoft_defender:\n    enabled: true\n    name: Defender KQL Rule\n    status: STAGING\n    query: |\n      DeviceProcessEvents\n      | take 1\n      | project Timestamp, DeviceId, ReportId\n    schedule:\n      frequency: 1H\n    alert:\n      title: Defender KQL Rule\n    entities:\n      hosts:\n        - device_id: DeviceId\n",
    "value": {
@@ -9315,7 +9315,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0003-splunk-spl.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0003-splunk-spl.yaml",
    "family": "rule",
    "yaml": "name: Splunk SPL Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000003\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated Splunk rule for CLI E2E corpus.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  splunk:\n    enabled: true\n    name: Splunk SPL Rule\n    status: STAGING\n    query: index=main | head 1\n    scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n",
    "value": {
@@ -9355,7 +9355,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0004-sentinel-one-s1ql.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0004-sentinel-one-s1ql.yaml",
    "family": "rule",
    "yaml": "name: SentinelOne S1QL Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000004\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated SentinelOne rule for CLI E2E corpus.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  sentinel_one:\n    enabled: true\n    name: SentinelOne S1QL Rule\n    status: STAGING\n    condition:\n      type: Correlation\n      correlation:\n        entity: host\n        match_in_order: true\n        time_window: 1h\n        sub_queries:\n          - query: EventType = \"Process Create\"\n            matches_required: 1\n    response:\n      treat_as_threat: Malicious\n      network_quarantine: false\n",
    "value": {
@@ -9407,7 +9407,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0005-carbon-black-lucene.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0005-carbon-black-lucene.yaml",
    "family": "rule",
    "yaml": "name: Carbon Black Lucene Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000005\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated Carbon Black rule for CLI E2E corpus.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  carbon_black_cloud:\n    enabled: true\n    name: Carbon Black Lucene Rule\n    status: STAGING\n    query: process_name:cmd.exe\n",
    "value": {
@@ -9442,7 +9442,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0006-crowdstrike-deploy-only.yaml",
    "family": "rule",
    "yaml": "name: CrowdStrike Deploy Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000006\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated CrowdStrike rule for CLI E2E corpus (deploy-only).\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  crowdstrike:\n    enabled: true\n    name: CrowdStrike Deploy Rule\n    status: STAGING\n    query: index=main\n    details:\n      trigger: verbose\n      outcome: detection\n    schedule:\n      frequency: 1h\n      lookback: 2h\n",
    "value": {
@@ -9485,7 +9485,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0007-harfanglab-deploy-only.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0007-harfanglab-deploy-only.yaml",
    "family": "rule",
    "yaml": "name: HarfangLab Deploy Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000007\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated HarfangLab rule for CLI E2E corpus (deploy-only).\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  harfanglab:\n    enabled: true\n    name: HarfangLab Deploy Rule\n    status: STAGING\n    action: Alert\n    sigma:\n      logsource:\n        category: process_creation\n        product: windows\n      selections:\n        - name: selection\n          field: Image\n          value: cmd.exe\n      condition: selection\n",
    "value": {
@@ -9536,7 +9536,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0008-staging-promote.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0008-staging-promote.yaml",
    "family": "rule",
    "yaml": "name: Staging Promote Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000008\n  schema: rule::1.0\n  version: 2\n  created: 2026-01-01\n  modified: 2026-01-03\n  tlp: clear\n\ndescription: |\n  Rule with higher metadata.version for mutate/promote E2E tests.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: Medium\n\nconfigurations:\n  sentinel:\n    enabled: true\n    name: Staging Promote Rule\n    status: STAGING\n    query: |\n      SecurityEvent | take 1\n    scheduling:\n      frequency: PT1H\n      lookback: PT2H\n    alert:\n      title: Staging Promote Rule\n      suppression: false\n    grouping:\n      event: SingleAlert\n      alert:\n        enabled: false\n",
    "value": {
@@ -9586,7 +9586,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0009-elastic-kql.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0009-elastic-kql.yaml",
    "family": "rule",
    "yaml": "name: Elastic KQL Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000009\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated Elastic rule for CLI E2E corpus.\nstatus: STAGING\nseverity: High\ntechniques:\n  - T1059\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: High\n\nconfigurations:\n  elastic:\n    enabled: true\n    schema: platform::elastic::1.0\n    status: STAGING\n    type: query\n    language: kuery\n    query: |\n      process.name: \"powershell.exe\"\n    index:\n      - logs-*\n    scheduling:\n      interval: 5m\n      lookback: 1m\n",
    "value": {
@@ -9632,7 +9632,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0013-sysdig-falco.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0013-sysdig-falco.yaml",
    "family": "rule",
    "yaml": "name: Sysdig Falco Rule\n\nmetadata:\n  uuid: 00000000-0000-4000-8003-0000005d1a90\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\ndescription: |\n  Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in\n  a container.\nstatus: STAGING\nseverity: Medium\ntechniques:\n  - T1059.004\ndetection_model: 00000000-0000-4000-8002-000000000001\n\nresponse:\n  alert_severity: Medium\n\nconfigurations:\n  sysdig:\n    enabled: true\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: >\n      spawned_process and container\n      and proc.name in (corpus_shells)\n    lists:\n      - name: corpus_shells\n        items: [bash, sh, zsh]\n    tags: [container, shell]\n",
    "value": {
@@ -9682,7 +9682,7 @@
    }
   },
   {
-   "id": "file:tests/fixtures/tide_corpus/current/Objects/Threat Vectors/threat-0001-simulated-actor.yaml",
+   "id": "file:tests/fixtures/tide_corpus/current/objects/threats/threat-0001-simulated-actor.yaml",
    "family": "threat",
    "yaml": "name: Simulated Actor\ncriticality: High\n\nmetadata:\n  uuid: 00000000-0000-4000-8001-000000000001\n  schema: threat::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\nthreat:\n  description: Simulated threat actor for CLI E2E corpus\n  severity: Substantial incident\n  impact:\n    - Data Breach\n    - Identity Theft\n  leverage:\n    - Information Gathering\n    - Elevation of privilege\n  viability: Likely\n  terrain: Endpoint workstations and user devices.\n  surface:\n    - OS::Windows::Desktop\n  mitre_attack:\n    - T1059\n  actors:\n    - name: att&ck::G0006\n",
    "value": {

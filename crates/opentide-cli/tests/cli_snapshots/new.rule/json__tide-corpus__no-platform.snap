@@ -13,22 +13,22 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "file_path": "<WS>/Objects/Detection Rules/lsass-access.yaml",
+  "file_path": "<WS>/objects/rules/lsass-access.yaml",
   "generated": [
     "templates",
     "schemas"
   ],
-  "message": "Created Objects/Detection Rules/lsass-access.yaml · 1 placeholder to replace",
+  "message": "Created objects/rules/lsass-access.yaml · 1 placeholder to replace",
   "name": "LSASS Access",
   "next_actions": [
     {
-      "command": "opentide --json validate --file Objects/Detection Rules/lsass-access.yaml",
+      "command": "opentide --json validate --file objects/rules/lsass-access.yaml",
       "reason": "check it"
     }
   ],
   "ok": true,
   "organisation": null,
-  "path": "Objects/Detection Rules/lsass-access.yaml",
+  "path": "objects/rules/lsass-access.yaml",
   "placeholders": [
     "description"
   ],
@@ -4571,7 +4571,7 @@ threat:
   #reports:
     #- 
 
-━━━ ws/Objects/Detection Rules/lsass-access.yaml · created 0644
+━━━ ws/objects/rules/lsass-access.yaml · created 0644
 name: LSASS Access
 
 metadata:

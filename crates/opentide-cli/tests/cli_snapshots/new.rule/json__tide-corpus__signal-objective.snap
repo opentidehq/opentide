@@ -13,22 +13,22 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "file_path": "<WS>/Objects/Detection Rules/logon-signal.yaml",
+  "file_path": "<WS>/objects/rules/logon-signal.yaml",
   "generated": [
     "templates",
     "schemas"
   ],
-  "message": "Created Objects/Detection Rules/logon-signal.yaml · 1 placeholder to replace",
+  "message": "Created objects/rules/logon-signal.yaml · 1 placeholder to replace",
   "name": "Logon Signal",
   "next_actions": [
     {
-      "command": "opentide --json validate --file Objects/Detection Rules/logon-signal.yaml",
+      "command": "opentide --json validate --file objects/rules/logon-signal.yaml",
       "reason": "check it"
     }
   ],
   "ok": true,
   "organisation": null,
-  "path": "Objects/Detection Rules/logon-signal.yaml",
+  "path": "objects/rules/logon-signal.yaml",
   "placeholders": [
     "description"
   ],
@@ -4571,7 +4571,7 @@ threat:
   #reports:
     #- 
 
-━━━ ws/Objects/Detection Rules/logon-signal.yaml · created 0644
+━━━ ws/objects/rules/logon-signal.yaml · created 0644
 name: Logon Signal
 
 metadata:

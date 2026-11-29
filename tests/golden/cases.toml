@@ -32,7 +32,7 @@ timeout_secs = 180
 [fixtures.tide-corpus]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
-about = "tests/fixtures/tide_corpus, in the .opentide/ layout the Python suite gives it"
+about = "tests/fixtures/tide_corpus, which is in the .opentide/ layout"
 vars = { threat = "00000000-0000-4000-8001-000000000001", objective = "00000000-0000-4000-8002-000000000001", signal = "00000000-0000-4000-8099-000000000001", rule = "00000000-0000-4000-8003-000000000001", rule_file = "objects/rules/rule-0001-sentinel-kql.yaml" }
 
 [fixtures.tide-corpus-lint-code-note]
@@ -51,7 +51,7 @@ edits = [{ path = ".opentide/configurations/lint.toml", find = "", replace = "[q
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus whose Sentinel rule searches every table (`search`), a warning of the queries check, with lint.toml raising that code (`[queries.codes]`): the engine's finding takes the table's severity (#1802)"
-edits = [{ path = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml", find = "      SecurityEvent\n      | where EventID == 4688\n      | take 1\n", replace = "      search \"mimikatz\"\n      | take 1\n" }, { path = ".opentide/configurations/lint.toml", find = "", replace = "[queries.codes]\nkql_unscoped_search = \"error\"\n" }]
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "      SecurityEvent\n      | where EventID == 4688\n      | take 1\n", replace = "      search \"mimikatz\"\n      | take 1\n" }, { path = ".opentide/configurations/lint.toml", find = "", replace = "[queries.codes]\nkql_unscoped_search = \"error\"\n" }]
 
 [fixtures.tide-corpus-lint-retired-code]
 kind = "tide-corpus"
@@ -62,17 +62,17 @@ edits = [{ path = ".opentide/configurations/lint.toml", find = "", replace = "[f
 [fixtures.tide-corpus-folders]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
-about = "tide-corpus with `objects/threats`, `objects/objectives` and `objects/rules` real folders (copies of `Objects/`), not links to them: `migrate vocab-scope` enters no link to a folder, so over the links it scans no file"
+about = "tide-corpus with `objects/threats`, `objects/objectives` and `objects/rules` as real folders, which `tide-corpus` has too since its fixture moved to the current layout (#744); the name stays for the cases and snapshots that use it"
 
 [fixtures.tide-corpus-legacy-ids]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with vendor rule ids still on its rules: Microsoft Defender (a tenant key and a bundle), CrowdStrike and SentinelOne ids, which `deploy migrate-state` moves into deployment state shards, and a Sentinel id, which it drops as unused"
 edits = [
-  { path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "\n  microsoft_defender:\n    enabled: true\n", replace = "\n  microsoft_defender:\n    rule_id::prod: 12345\n    rule_id_bundle:\n      lab: '678'\n      # staging comes later\n    enabled: true\n" },
-  { path = "Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml", find = "\n  crowdstrike:\n    enabled: true\n", replace = "\n  crowdstrike:\n    enabled: true\n    rule_id:\n      us-1: ab12cd34\n" },
-  { path = "Objects/Detection Rules/rule-0004-sentinel-one-s1ql.yaml", find = "\n  sentinel_one:\n    enabled: true\n", replace = "\n  sentinel_one:\n    rule_id::soc: 901\n    enabled: true\n" },
-  { path = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml", find = "\n  sentinel:\n    enabled: true\n", replace = "\n  sentinel:\n    rule_id::soc: 9f2c\n    enabled: true\n" },
+  { path = "objects/rules/rule-0002-defender-kql.yaml", find = "\n  microsoft_defender:\n    enabled: true\n", replace = "\n  microsoft_defender:\n    rule_id::prod: 12345\n    rule_id_bundle:\n      lab: '678'\n      # staging comes later\n    enabled: true\n" },
+  { path = "objects/rules/rule-0006-crowdstrike-deploy-only.yaml", find = "\n  crowdstrike:\n    enabled: true\n", replace = "\n  crowdstrike:\n    enabled: true\n    rule_id:\n      us-1: ab12cd34\n" },
+  { path = "objects/rules/rule-0004-sentinel-one-s1ql.yaml", find = "\n  sentinel_one:\n    enabled: true\n", replace = "\n  sentinel_one:\n    rule_id::soc: 901\n    enabled: true\n" },
+  { path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "\n  sentinel:\n    enabled: true\n", replace = "\n  sentinel:\n    rule_id::soc: 9f2c\n    enabled: true\n" },
 ]
 
 [fixtures.tide-corpus-legacy-id-error]
@@ -80,88 +80,88 @@ kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with a SentinelOne rule id written with a leading zero, which `deploy migrate-state` refuses (exit 1) and leaves on the rule, beside a CrowdStrike id it moves"
 edits = [
-  { path = "Objects/Detection Rules/rule-0004-sentinel-one-s1ql.yaml", find = "\n  sentinel_one:\n    enabled: true\n", replace = "\n  sentinel_one:\n    rule_id::soc: '0901'\n    enabled: true\n" },
-  { path = "Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml", find = "\n  crowdstrike:\n    enabled: true\n", replace = "\n  crowdstrike:\n    enabled: true\n    rule_id::us-1: ab12cd34\n" },
+  { path = "objects/rules/rule-0004-sentinel-one-s1ql.yaml", find = "\n  sentinel_one:\n    enabled: true\n", replace = "\n  sentinel_one:\n    rule_id::soc: '0901'\n    enabled: true\n" },
+  { path = "objects/rules/rule-0006-crowdstrike-deploy-only.yaml", find = "\n  crowdstrike:\n    enabled: true\n", replace = "\n  crowdstrike:\n    enabled: true\n    rule_id::us-1: ab12cd34\n" },
 ]
 
 [fixtures.tide-corpus-cve]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with CVE references on its threat (one written in lower case, one repeated), which `validate --check cve` looks up on Vulnerability-Lookup: without a network every lookup fails, a warning per threat"
-edits = [{ path = "Objects/Threat Vectors/threat-0001-simulated-actor.yaml", find = "\nthreat:\n  description: Simulated threat actor for CLI E2E corpus\n", replace = "\nthreat:\n  description: Simulated threat actor for CLI E2E corpus\n  cve:\n    - cve-2024-3094\n    - GHSA-RXWQ-X6H5-QC8M\n    - CVE-2024-3094\n" }]
+edits = [{ path = "objects/threats/threat-0001-simulated-actor.yaml", find = "\nthreat:\n  description: Simulated threat actor for CLI E2E corpus\n", replace = "\nthreat:\n  description: Simulated threat actor for CLI E2E corpus\n  cve:\n    - cve-2024-3094\n    - GHSA-RXWQ-X6H5-QC8M\n    - CVE-2024-3094\n" }]
 
 [fixtures.tide-corpus-typo]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with one typo `validate --fix` repairs in place (`severity: high`)"
 vars = { rule_file = "objects/rules/rule-0001-sentinel-kql.yaml" }
-edits = [{ path = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml", find = "\nseverity: High\n", replace = "\nseverity: high\n" }]
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "\nseverity: High\n", replace = "\nseverity: high\n" }]
 
 [fixtures.tide-corpus-bad-values]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with values the models do not take: CrowdStrike `trigger: sometimes` and `severity: low`, SentinelOne `treat_as_threat: maybe`, Microsoft Defender `alert.severity: Severe` (#1751: deploy refuses both severities)"
-edits = [{ path = "Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml", find = "      trigger: verbose\n", replace = "      trigger: sometimes\n" }, { path = "Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml", find = "      outcome: detection\n", replace = "      outcome: detection\n      severity: low\n" }, { path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "      title: Defender KQL Rule\n", replace = "      title: Defender KQL Rule\n      severity: Severe\n" }, { path = "Objects/Detection Rules/rule-0004-sentinel-one-s1ql.yaml", find = "      treat_as_threat: Malicious\n", replace = "      treat_as_threat: maybe\n" }]
+edits = [{ path = "objects/rules/rule-0006-crowdstrike-deploy-only.yaml", find = "      trigger: verbose\n", replace = "      trigger: sometimes\n" }, { path = "objects/rules/rule-0006-crowdstrike-deploy-only.yaml", find = "      outcome: detection\n", replace = "      outcome: detection\n      severity: low\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      title: Defender KQL Rule\n", replace = "      title: Defender KQL Rule\n      severity: Severe\n" }, { path = "objects/rules/rule-0004-sentinel-one-s1ql.yaml", find = "      treat_as_threat: Malicious\n", replace = "      treat_as_threat: maybe\n" }]
 
 [fixtures.tide-corpus-defender-entity-identifier]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus whose Defender rule maps #1884's entities: a registry value without its `key`, which Graph refuses at deploy (`microsoft_defender_entity_identifier`, an error at `entities.registry_values.0`), and beside the issue's account by UPN an account by name alone (`microsoft_defender_impacted_asset_identifier`, a warning). Its query ends without the `project` the base corpus has, so the columns those entities name are the table's and #1885's output checks report nothing"
-edits = [{ path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "    entities:\n      hosts:\n        - device_id: DeviceId\n", replace = "    entities:\n      accounts:\n        - upn: InitiatingProcessAccountUpn\n        - name: AccountName\n      registry_values:\n        - value_name: RegistryValueName   # no key\n" }, { path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "      | take 1\n      | project Timestamp, DeviceId, ReportId\n", replace = "      | take 1\n" }]
+edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "    entities:\n      hosts:\n        - device_id: DeviceId\n", replace = "    entities:\n      accounts:\n        - upn: InitiatingProcessAccountUpn\n        - name: AccountName\n      registry_values:\n        - value_name: RegistryValueName   # no key\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | take 1\n      | project Timestamp, DeviceId, ReportId\n", replace = "      | take 1\n" }]
 
 [fixtures.tide-corpus-defender-limits]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with its Microsoft Defender rule past limits Microsoft's custom detection docs set (#1890): four `{{Column}}` columns in `alert.title` (`microsoft_defender_placeholder_limit`, validate's and lint's) and `frequency: NRT` on a query with a comment (`microsoft_defender_nrt_query`, lint's); the query projects the four columns, so #1885's output checks find nothing"
-edits = [{ path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "      title: Defender KQL Rule\n", replace = "      title: '{{DeviceName}} ran {{FileName}} as {{AccountName}} from {{FolderPath}}'\n" }, { path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "      frequency: 1H\n", replace = "      frequency: NRT\n" }, { path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "    query: |\n      DeviceProcessEvents\n", replace = "    query: |\n      // one device\n      DeviceProcessEvents\n" }, { path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "      | project Timestamp, DeviceId, ReportId\n", replace = "      | project Timestamp, DeviceId, ReportId, DeviceName, FileName, AccountName, FolderPath\n" }]
+edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "      title: Defender KQL Rule\n", replace = "      title: '{{DeviceName}} ran {{FileName}} as {{AccountName}} from {{FolderPath}}'\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      frequency: 1H\n", replace = "      frequency: NRT\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "    query: |\n      DeviceProcessEvents\n", replace = "    query: |\n      // one device\n      DeviceProcessEvents\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | project Timestamp, DeviceId, ReportId\n", replace = "      | project Timestamp, DeviceId, ReportId, DeviceName, FileName, AccountName, FolderPath\n" }]
 
 [fixtures.tide-corpus-splunk-advanced]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with an `advanced` table on its Splunk rule: a custom alert action's parameters, which 0.21.0 to 0.23.0 refused as a splunk::2.x key and 0.24.0 validates and deploys again"
-edits = [{ path = "Objects/Detection Rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: index=main | head 1\n    advanced:\n      action.misp_alert_create_event.param.title: \"Canary token triggered\"\n      action.misp_alert_create_event.param.distribution: 0\n      action.misp_alert_create_event.param.publish_on_creation: false\n      action.misp_alert_create_event.param.tags:\n" }]
+edits = [{ path = "objects/rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: index=main | head 1\n    advanced:\n      action.misp_alert_create_event.param.title: \"Canary token triggered\"\n      action.misp_alert_create_event.param.distribution: 0\n      action.misp_alert_create_event.param.publish_on_creation: false\n      action.misp_alert_create_event.param.tags:\n" }]
 
 [fixtures.tide-corpus-legacy-text-id]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with a legacy `rule_id::<tenant>` key whose id is text on its Sysdig rule, a model that refuses unknown keys: 0.23.0's validate crashed reading the tenant as a schema version (#913)"
-edits = [{ path = "Objects/Detection Rules/rule-0013-sysdig-falco.yaml", find = "\n  sysdig:\n    enabled: true\n", replace = "\n  sysdig:\n    rule_id::prod: '12'\n    enabled: true\n" }]
+edits = [{ path = "objects/rules/rule-0013-sysdig-falco.yaml", find = "\n  sysdig:\n    enabled: true\n", replace = "\n  sysdig:\n    rule_id::prod: '12'\n    enabled: true\n" }]
 
 [fixtures.tide-corpus-compile-missing-field]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with its Sentinel rule's `grouping.alert` deleted: the schema accepts it and the Sentinel compiler refuses it, so validate's compile check reports `compile_missing_field` (UC-2.2, #817)"
-edits = [{ path = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml", find = "\n      alert:\n        enabled: false\n", replace = "\n" }]
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "\n      alert:\n        enabled: false\n", replace = "\n" }]
 
 [fixtures.tide-corpus-compile-invalid-value]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with `alert.suppression: true` on its Sentinel rule, which the Sentinel compiler refuses: validate's compile check reports `compile_invalid_value` (UC-2.2, #817)"
-edits = [{ path = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml", find = "      suppression: false\n", replace = "      suppression: true\n" }]
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "      suppression: false\n", replace = "      suppression: true\n" }]
 
 [fixtures.tide-corpus-compile-empty-block]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with its Sentinel rule's `response` empty and no `alert.severity`, so the Sentinel compiler has no alert severity to read: validate's compile check reports `compile_empty_block` (UC-2.2, #817)"
-edits = [{ path = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml", find = "\nresponse:\n  alert_severity: High\n", replace = "\nresponse:\n" }]
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "\nresponse:\n  alert_severity: High\n", replace = "\nresponse:\n" }]
 
 [fixtures.tide-corpus-compile-invalid-rule]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with `scheduling.frequency: hourly` on its Sentinel rule: the oracle reports `compile_invalid_rule` from validate's compile check, the Rust model `schema_validation` on the field (KG-01, `sentinel-durations`)"
-edits = [{ path = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml", find = "      frequency: PT1H\n", replace = "      frequency: hourly\n" }]
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "      frequency: PT1H\n", replace = "      frequency: hourly\n" }]
 
 [fixtures.tide-corpus-compile-elastic-severity]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with `severity: {default: high}` and no `mapping` on its Elastic rule: the oracle's Elastic compiler fails on the missing mapping (`compile_failed`, KG-09), the Rust one sends no severity mapping"
-edits = [{ path = "Objects/Detection Rules/rule-0009-elastic-kql.yaml", find = "    scheduling:\n      interval: 5m\n", replace = "    severity:\n      default: high\n    scheduling:\n      interval: 5m\n" }]
+edits = [{ path = "objects/rules/rule-0009-elastic-kql.yaml", find = "    scheduling:\n      interval: 5m\n", replace = "    severity:\n      default: high\n    scheduling:\n      interval: 5m\n" }]
 
 [fixtures.tide-corpus-compile-hidden]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus-compile-missing-field with an unrelated error in another rule (`tlp: clearr`): the compile check runs only when the run has no other error, so validate reports the `vocab_unknown` alone (KG-10)"
-edits = [{ path = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml", find = "\n      alert:\n        enabled: false\n", replace = "\n" }, { path = "Objects/Detection Rules/rule-0002-defender-kql.yaml", find = "  tlp: clear\n", replace = "  tlp: clearr\n" }]
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "\n      alert:\n        enabled: false\n", replace = "\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "  tlp: clear\n", replace = "  tlp: clearr\n" }]
 
 [fixtures.vscode-unscoped]
 kind = "copy"

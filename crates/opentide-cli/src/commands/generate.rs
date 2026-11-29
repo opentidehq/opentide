@@ -2128,10 +2128,9 @@ mod tests {
         std::fs::create_dir_all(root.join("objects/rules")).unwrap();
         std::fs::create_dir_all(root.join("objects/objectives")).unwrap();
         let corpus = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/tide_corpus/current/Objects");
+            .join("../../tests/fixtures/tide_corpus/current/objects");
         let rule =
-            std::fs::read_to_string(corpus.join("Detection Rules/rule-0001-sentinel-kql.yaml"))
-                .unwrap();
+            std::fs::read_to_string(corpus.join("rules/rule-0001-sentinel-kql.yaml")).unwrap();
         std::fs::write(root.join("objects/rules/rule.yaml"), rule).unwrap();
         // The objective the rule names, cut short so it does not parse.
         std::fs::write(

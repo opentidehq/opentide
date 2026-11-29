@@ -57,7 +57,7 @@ def _workspace(root: Path) -> Path:
         FIXTURE / "workspace" / "acme.toml",
         repo / ".opentide" / "configurations" / "platforms" / "acme.toml",
     )
-    rules = repo / "Objects" / "Detection Rules"
+    rules = repo / "objects" / "rules"
     for name in ("rule-acme-process.yaml", "rule-acme-invalid.yaml"):
         shutil.copy(FIXTURE / "workspace" / name, rules / name)
     return repo

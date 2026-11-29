@@ -118,7 +118,7 @@ fn two_findings_on_one_line() -> (tempfile::TempDir, std::path::PathBuf) {
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     replay::fixture("tide-corpus", &ws);
-    let path = ws.join("Objects/Detection Rules/rule-0001-sentinel-kql.yaml");
+    let path = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
     let text = std::fs::read_to_string(&path).unwrap();
     let block = "response:\n  alert_severity: High\n";
     assert_eq!(text.matches(block).count(), 1);

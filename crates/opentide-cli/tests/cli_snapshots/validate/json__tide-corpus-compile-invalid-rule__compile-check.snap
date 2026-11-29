@@ -67,14 +67,14 @@ exit: 1
           "scheduling",
           "frequency"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
         "fix": null,
         "help": "the template in .opentide/templates/ shows the field and its values",
         "line": 32,
         "message": "Duration \"hourly\" is not an ISO 8601 duration (PT1H, PT30M, P1D) or a shorthand duration (30m, 1h, 1d, 1h10m)",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000001",
-        "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
         "severity": "error",
         "suggestion": null,
         "yaml_line": 31

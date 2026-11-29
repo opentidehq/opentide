@@ -39,7 +39,7 @@ exit: 0
       "before": "high",
       "code": "vocab_unknown",
       "line": 14,
-      "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml"
+      "path": "objects/rules/rule-0001-sentinel-kql.yaml"
     }
   ],
   "message": "Validation passed",
@@ -76,7 +76,7 @@ exit: 0
 
 ━━━ stderr · empty
 
-━━━ ws/Objects/Detection Rules/rule-0001-sentinel-kql.yaml · modified 0644
+━━━ ws/objects/rules/rule-0001-sentinel-kql.yaml · modified 0644
 name: Sentinel KQL Rule
 
 metadata:

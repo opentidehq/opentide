@@ -55,7 +55,7 @@ fn workspace(root: &Path, linked: bool) -> Workspace {
     let rules = if linked {
         let real = root.join("legacy").join("Detection Rules");
         fs::create_dir_all(&real).unwrap();
-        // Relative, one component at a time, as the fixture links are.
+        // Relative, one component at a time, as a user's links are.
         let target: PathBuf = ["..", "legacy", "Detection Rules"].iter().collect();
         link_dir(&target, &objects.join("rules"));
         assert!(

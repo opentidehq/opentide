@@ -531,15 +531,7 @@ fn lay_out(repo: &Path, corpus: &super::Corpus, root: &Path) -> Result<Vec<(Stri
     let dir = root.join(&corpus.name);
     match corpus.kind.as_str() {
         "tide_corpus" => {
-            let source = repo.join("tests/fixtures/tide_corpus/current");
-            for (legacy, today) in [
-                ("Configurations", ".opentide/configurations"),
-                ("Objects/Threat Vectors", "objects/threats"),
-                ("Objects/Detection Objectives", "objects/objectives"),
-                ("Objects/Detection Rules", "objects/rules"),
-            ] {
-                copy_tree(&source.join(legacy), &dir.join(today))?;
-            }
+            copy_tree(&repo.join("tests/fixtures/tide_corpus/current"), &dir)?;
             Ok(vec![(corpus.name.clone(), dir)])
         }
         "heavy" => {

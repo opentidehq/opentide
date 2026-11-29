@@ -26,25 +26,12 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// The corpus in the `.opentide/` layout, its objects in the default folders.
+/// The corpus, its objects in the default folders.
 fn corpus(root: &Path) -> PathBuf {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
     let ws = root.join("ws");
-    copy_tree(
-        &source.join("Configurations"),
-        &ws.join(".opentide/configurations"),
-    );
-    for (family, folder) in [
-        ("threats", "Threat Vectors"),
-        ("objectives", "Detection Objectives"),
-        ("rules", "Detection Rules"),
-    ] {
-        copy_tree(
-            &source.join("Objects").join(folder),
-            &ws.join("objects").join(family),
-        );
-    }
+    copy_tree(&source, &ws);
     ws
 }
 

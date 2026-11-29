@@ -147,7 +147,7 @@ fn workspace() -> (tempfile::TempDir, PathBuf) {
     let platforms = ws.join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
     std::fs::copy(sample.join("acme.toml"), platforms.join("acme.toml")).unwrap();
-    let rules = ws.join("Objects/Detection Rules");
+    let rules = ws.join("objects/rules");
     std::fs::copy(
         sample.join("rule-acme-process.yaml"),
         rules.join("rule-acme-process.yaml"),
@@ -157,7 +157,7 @@ fn workspace() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn rule_file(ws: &Path) -> PathBuf {
-    ws.join("Objects/Detection Rules/rule-acme-process.yaml")
+    ws.join("objects/rules/rule-acme-process.yaml")
 }
 
 /// Rewrites the sample rule's file: *find* replaced by *replace*.
@@ -354,7 +354,7 @@ fn a_plugin_create_without_an_id_or_refused_fails_the_run() {
 #[test]
 fn a_plugin_tenant_failure_after_a_rule_was_sent_fails_its_rule() {
     let (_scratch, ws) = workspace();
-    let rules = ws.join("Objects/Detection Rules");
+    let rules = ws.join("objects/rules");
     let original = std::fs::read_to_string(rule_file(&ws)).unwrap();
     let mut files = Vec::new();
     for (n, severity) in [(1, 9), (2, 8), (3, 3)] {
@@ -447,7 +447,7 @@ fn a_plugin_tenants_setup_tables_reach_its_deploy_and_live_check() {
     std::fs::write(&platform, text).unwrap();
     let routing = vec![("queue".to_owned(), "soc-tier-2".to_owned())];
     // A rule of its own, so the other tests' `sent(RULE)` never sees it.
-    let routed = ws.join("Objects/Detection Rules/rule-acme-routed.yaml");
+    let routed = ws.join("objects/rules/rule-acme-routed.yaml");
     let text = std::fs::read_to_string(rule_file(&ws)).unwrap();
     assert_eq!(text.matches(RULE).count(), 1);
     std::fs::write(&routed, text.replace(RULE, ROUTED)).unwrap();

@@ -3,7 +3,7 @@ source: crates/opentide-schema/src/objects/table.rs
 expression: "serde_json::to_string_pretty(&results).unwrap()"
 ---
 {
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Objectives/objective-0001-credential-access.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/objectives/objective-0001-credential-access.yaml": {
     "value": {
       "metadata": {
         "created": "2026-01-01",
@@ -44,7 +44,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       }
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0001-sentinel-kql.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0001-sentinel-kql.yaml": {
     "value": {
       "configurations": {
         "sentinel": {
@@ -91,7 +91,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0002-defender-kql.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0002-defender-kql.yaml": {
     "value": {
       "configurations": {
         "microsoft_defender": {
@@ -136,7 +136,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0003-splunk-spl.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0003-splunk-spl.yaml": {
     "value": {
       "configurations": {
         "splunk": {
@@ -173,7 +173,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0004-sentinel-one-s1ql.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0004-sentinel-one-s1ql.yaml": {
     "value": {
       "configurations": {
         "sentinel_one": {
@@ -222,7 +222,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0005-carbon-black-lucene.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0005-carbon-black-lucene.yaml": {
     "value": {
       "configurations": {
         "carbon_black_cloud": {
@@ -254,7 +254,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0006-crowdstrike-deploy-only.yaml": {
     "value": {
       "configurations": {
         "crowdstrike": {
@@ -294,7 +294,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0007-harfanglab-deploy-only.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0007-harfanglab-deploy-only.yaml": {
     "value": {
       "configurations": {
         "harfanglab": {
@@ -342,7 +342,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0008-staging-promote.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0008-staging-promote.yaml": {
     "value": {
       "configurations": {
         "sentinel": {
@@ -389,7 +389,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0009-elastic-kql.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0009-elastic-kql.yaml": {
     "value": {
       "configurations": {
         "elastic": {
@@ -432,7 +432,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0013-sysdig-falco.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/rules/rule-0013-sysdig-falco.yaml": {
     "value": {
       "configurations": {
         "sysdig": {
@@ -479,7 +479,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       ]
     }
   },
-  "file:tests/fixtures/tide_corpus/current/Objects/Threat Vectors/threat-0001-simulated-actor.yaml": {
+  "file:tests/fixtures/tide_corpus/current/objects/threats/threat-0001-simulated-actor.yaml": {
     "value": {
       "criticality": "High",
       "metadata": {

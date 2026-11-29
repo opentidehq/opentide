@@ -103,7 +103,7 @@ def test_the_rust_host_carries_the_extra_hint_of_a_plugin_check_that_needs_pydan
     )
     shutil.copy(
         FIXTURE / "workspace" / "rule-acme-process.yaml",
-        repo / "Objects" / "Detection Rules" / "rule-acme-process.yaml",
+        repo / "objects" / "rules" / "rule-acme-process.yaml",
     )
 
     _, document = _run(["validate"], _env(site, repo), repo)

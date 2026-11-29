@@ -40,7 +40,7 @@ exit: 0
       ],
       "language": "kql",
       "line": 28,
-      "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+      "path": "objects/rules/rule-0001-sentinel-kql.yaml",
       "platform": "sentinel"
     },
     {
@@ -53,7 +53,7 @@ exit: 0
       ],
       "language": "kql",
       "line": 28,
-      "path": "Objects/Detection Rules/rule-0002-defender-kql.yaml",
+      "path": "objects/rules/rule-0002-defender-kql.yaml",
       "platform": "microsoft_defender"
     },
     {
@@ -66,7 +66,7 @@ exit: 0
       ],
       "language": "spl",
       "line": 27,
-      "path": "Objects/Detection Rules/rule-0003-splunk-spl.yaml",
+      "path": "objects/rules/rule-0003-splunk-spl.yaml",
       "platform": "splunk"
     },
     {
@@ -79,7 +79,7 @@ exit: 0
       ],
       "language": "lucene",
       "line": 27,
-      "path": "Objects/Detection Rules/rule-0005-carbon-black-lucene.yaml",
+      "path": "objects/rules/rule-0005-carbon-black-lucene.yaml",
       "platform": "carbon_black_cloud"
     },
     {
@@ -92,7 +92,7 @@ exit: 0
       ],
       "language": "cql",
       "line": 27,
-      "path": "Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml",
+      "path": "objects/rules/rule-0006-crowdstrike-deploy-only.yaml",
       "platform": "crowdstrike"
     },
     {
@@ -105,7 +105,7 @@ exit: 0
       ],
       "language": "kql",
       "line": 28,
-      "path": "Objects/Detection Rules/rule-0008-staging-promote.yaml",
+      "path": "objects/rules/rule-0008-staging-promote.yaml",
       "platform": "sentinel"
     },
     {
@@ -118,7 +118,7 @@ exit: 0
       ],
       "language": "kuery",
       "line": 30,
-      "path": "Objects/Detection Rules/rule-0009-elastic-kql.yaml",
+      "path": "objects/rules/rule-0009-elastic-kql.yaml",
       "platform": "elastic"
     },
     {
@@ -131,7 +131,7 @@ exit: 0
       ],
       "language": "falco",
       "line": 29,
-      "path": "Objects/Detection Rules/rule-0013-sysdig-falco.yaml",
+      "path": "objects/rules/rule-0013-sysdig-falco.yaml",
       "platform": "sysdig"
     }
   ],

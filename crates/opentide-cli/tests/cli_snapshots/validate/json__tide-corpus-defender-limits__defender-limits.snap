@@ -62,14 +62,14 @@ exit: 0
           "alert",
           "title"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0002-defender-kql.yaml",
+        "file_path": "<WS>/objects/rules/rule-0002-defender-kql.yaml",
         "fix": null,
         "help": null,
         "line": 35,
         "message": "alert.title references 4 columns ({{DeviceName}}, {{FileName}}, {{AccountName}}, {{FolderPath}}); Defender documents at most 3 per field",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000002",
-        "path": "Objects/Detection Rules/rule-0002-defender-kql.yaml",
+        "path": "objects/rules/rule-0002-defender-kql.yaml",
         "severity": "warning",
         "suggestion": null,
         "yaml_line": 34
@@ -88,7 +88,7 @@ exit: 0
     "warnings": 1
   },
   "warnings": [
-    "<WS>/Objects/Detection Rules/rule-0002-defender-kql.yaml:35: configurations.microsoft_defender.alert.title: alert.title references 4 columns ({{DeviceName}}, {{FileName}}, {{AccountName}}, {{FolderPath}}); Defender documents at most 3 per field"
+    "<WS>/objects/rules/rule-0002-defender-kql.yaml:35: configurations.microsoft_defender.alert.title: alert.title references 4 columns ({{DeviceName}}, {{FileName}}, {{AccountName}}, {{FolderPath}}); Defender documents at most 3 per field"
   ],
   "workspace": "<WS>"
 }

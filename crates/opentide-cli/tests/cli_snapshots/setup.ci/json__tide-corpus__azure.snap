@@ -630,14 +630,14 @@ stages:
               if [ -d .opentide/states/deployment ] || [ -n "$(git ls-files -- .opentide/states/deployment)" ]; then
                 git add -A -- .opentide/states/deployment
               fi
-              git diff -z --name-only -- 'Objects/Detection Rules' > "$(git rev-parse --git-path opentide-rule-files)"
+              git diff -z --name-only -- objects/rules > "$(git rev-parse --git-path opentide-rule-files)"
               set --
               while IFS= read -r -d '' rule_file; do
                 set -- "$@" --file "$rule_file"
               done < "$(git rev-parse --git-path opentide-rule-files)"
               if [ "$#" -gt 0 ]; then
                 if opentide validate --strict "$@"; then
-                  git add -u -- 'Objects/Detection Rules'
+                  git add -u -- objects/rules
                 else
                   echo "opentide validate --strict failed on the deployed rule files: committing the deployment state only, not the rule files." >&2
                   writeback_status=1

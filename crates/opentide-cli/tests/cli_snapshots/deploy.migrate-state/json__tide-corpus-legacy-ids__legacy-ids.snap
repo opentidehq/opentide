@@ -17,7 +17,7 @@ exit: 0
   "migrated": [
     {
       "bindings": [],
-      "file": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+      "file": "objects/rules/rule-0001-sentinel-kql.yaml",
       "removed": [
         "configurations.sentinel.rule_id::soc"
       ],
@@ -26,7 +26,7 @@ exit: 0
     },
     {
       "bindings": [],
-      "file": "Objects/Detection Rules/rule-0002-defender-kql.yaml",
+      "file": "objects/rules/rule-0002-defender-kql.yaml",
       "removed": [
         "configurations.microsoft_defender.rule_id::prod",
         "configurations.microsoft_defender.rule_id_bundle"
@@ -42,7 +42,7 @@ exit: 0
           "tenant": "soc"
         }
       ],
-      "file": "Objects/Detection Rules/rule-0004-sentinel-one-s1ql.yaml",
+      "file": "objects/rules/rule-0004-sentinel-one-s1ql.yaml",
       "removed": [
         "configurations.sentinel_one.rule_id::soc"
       ],
@@ -57,7 +57,7 @@ exit: 0
           "tenant": "us-1"
         }
       ],
-      "file": "Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml",
+      "file": "objects/rules/rule-0006-crowdstrike-deploy-only.yaml",
       "removed": [
         "configurations.crowdstrike.rule_id"
       ],
@@ -79,37 +79,37 @@ exit: 0
   "unused": [
     {
       "external_id": "9f2c",
-      "file": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+      "file": "objects/rules/rule-0001-sentinel-kql.yaml",
       "platform": "sentinel",
       "tenant": "soc",
       "uuid": "00000000-0000-4000-8003-000000000001"
     },
     {
       "external_id": "12345",
-      "file": "Objects/Detection Rules/rule-0002-defender-kql.yaml",
+      "file": "objects/rules/rule-0002-defender-kql.yaml",
       "platform": "microsoft_defender",
       "tenant": "prod",
       "uuid": "00000000-0000-4000-8003-000000000002"
     },
     {
       "external_id": "678",
-      "file": "Objects/Detection Rules/rule-0002-defender-kql.yaml",
+      "file": "objects/rules/rule-0002-defender-kql.yaml",
       "platform": "microsoft_defender",
       "tenant": "lab",
       "uuid": "00000000-0000-4000-8003-000000000002"
     }
   ],
   "warnings": [
-    "external_id_unused: sentinel tenant soc id 9f2c removed from Objects/Detection Rules/rule-0001-sentinel-kql.yaml (never read by its deployer; not stored)",
-    "external_id_unused: microsoft_defender tenant prod id 12345 removed from Objects/Detection Rules/rule-0002-defender-kql.yaml (never read by its deployer; not stored)",
-    "external_id_unused: microsoft_defender tenant lab id 678 removed from Objects/Detection Rules/rule-0002-defender-kql.yaml (never read by its deployer; not stored)"
+    "external_id_unused: sentinel tenant soc id 9f2c removed from objects/rules/rule-0001-sentinel-kql.yaml (never read by its deployer; not stored)",
+    "external_id_unused: microsoft_defender tenant prod id 12345 removed from objects/rules/rule-0002-defender-kql.yaml (never read by its deployer; not stored)",
+    "external_id_unused: microsoft_defender tenant lab id 678 removed from objects/rules/rule-0002-defender-kql.yaml (never read by its deployer; not stored)"
   ]
 }
 
 ━━━ stderr
-{"platform":"sentinel","tenant":"soc","value":"9f2c","file":"Objects/Detection Rules/rule-0001-sentinel-kql.yaml","event":"external_id_unused","level":"warning","timestamp":"0000-00-00 00:00:00"}
-{"platform":"microsoft_defender","tenant":"prod","value":"12345","file":"Objects/Detection Rules/rule-0002-defender-kql.yaml","event":"external_id_unused","level":"warning","timestamp":"0000-00-00 00:00:00"}
-{"platform":"microsoft_defender","tenant":"lab","value":"678","file":"Objects/Detection Rules/rule-0002-defender-kql.yaml","event":"external_id_unused","level":"warning","timestamp":"0000-00-00 00:00:00"}
+{"platform":"sentinel","tenant":"soc","value":"9f2c","file":"objects/rules/rule-0001-sentinel-kql.yaml","event":"external_id_unused","level":"warning","timestamp":"0000-00-00 00:00:00"}
+{"platform":"microsoft_defender","tenant":"prod","value":"12345","file":"objects/rules/rule-0002-defender-kql.yaml","event":"external_id_unused","level":"warning","timestamp":"0000-00-00 00:00:00"}
+{"platform":"microsoft_defender","tenant":"lab","value":"678","file":"objects/rules/rule-0002-defender-kql.yaml","event":"external_id_unused","level":"warning","timestamp":"0000-00-00 00:00:00"}
 
 ━━━ ws/.opentide/states/ · created 0755
 
@@ -137,7 +137,7 @@ exit: 0
   "schema": "deployment.state::1.0"
 }
 
-━━━ ws/Objects/Detection Rules/rule-0001-sentinel-kql.yaml · modified 0644
+━━━ ws/objects/rules/rule-0001-sentinel-kql.yaml · modified 0644
 name: Sentinel KQL Rule
 
 metadata:
@@ -179,7 +179,7 @@ configurations:
       alert:
         enabled: false
 
-━━━ ws/Objects/Detection Rules/rule-0002-defender-kql.yaml · modified 0644
+━━━ ws/objects/rules/rule-0002-defender-kql.yaml · modified 0644
 name: Defender KQL Rule
 
 metadata:
@@ -219,7 +219,7 @@ configurations:
       hosts:
         - device_id: DeviceId
 
-━━━ ws/Objects/Detection Rules/rule-0004-sentinel-one-s1ql.yaml · modified 0644
+━━━ ws/objects/rules/rule-0004-sentinel-one-s1ql.yaml · modified 0644
 name: SentinelOne S1QL Rule
 
 metadata:
@@ -259,7 +259,7 @@ configurations:
       treat_as_threat: Malicious
       network_quarantine: false
 
-━━━ ws/Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml · modified 0644
+━━━ ws/objects/rules/rule-0006-crowdstrike-deploy-only.yaml · modified 0644
 name: CrowdStrike Deploy Rule
 
 metadata:

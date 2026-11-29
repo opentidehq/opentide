@@ -42,15 +42,6 @@ PLAN_ENV = "OPENTIDE_CONFORMANCE_PLAN"
 OUT_ENV = "OPENTIDE_CONFORMANCE_OUT"
 DIVERGE_ENV = "OPENTIDE_CONFORMANCE_DIVERGE"
 
-#: The tide corpus's legacy folders and today's.
-TIDE_CORPUS_LAYOUT = (
-    ("Configurations", ".opentide/configurations"),
-    ("Objects/Threat Vectors", "objects/threats"),
-    ("Objects/Detection Objectives", "objects/objectives"),
-    ("Objects/Detection Rules", "objects/rules"),
-)
-
-
 #: The members that hold a run's own clock, by their path from the document's
 #: root: its wall time and the time it ran, the values two runs of one
 #: operation differ in. Every runner writes them as null, and changes nothing else.
@@ -74,19 +65,12 @@ def canonical(document: Any) -> str:
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
-def lay_out_tide_corpus(dest: Path) -> Path:
-    """``tests/fixtures/tide_corpus/current`` in today's layout under *dest*."""
-    source = REPO / "tests" / "fixtures" / "tide_corpus" / "current"
-    for legacy, today in TIDE_CORPUS_LAYOUT:
-        shutil.copytree(source / legacy, dest / today)
-    return dest
-
-
 def standalone_plan(tmp: Path) -> dict[str, Any]:
     """Every operation of the manifest on the tide corpus, laid out under *tmp*;
     its ``urls`` are the stand-ins' once :func:`stand_ins` started them."""
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    root = lay_out_tide_corpus(tmp / "tide_corpus")
+    root = tmp / "tide_corpus"
+    shutil.copytree(REPO / "tests" / "fixtures" / "tide_corpus" / "current", root)
     return {
         "corpora": [{"name": "tide_corpus", "root": str(root)}],
         "operations": manifest["operations"],

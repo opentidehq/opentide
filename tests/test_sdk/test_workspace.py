@@ -230,7 +230,7 @@ def test_cwd_is_where_file_paths_are_read_from(tmp_path: Path) -> None:
 def test_validate_lint_and_deploy_plan_narrow_to_files_and_uuids(
     ws: Workspace, tide_corpus_repo: Path
 ) -> None:
-    rule = next((tide_corpus_repo / "Objects" / "Detection Rules").glob("rule-0003-*.yaml"))
+    rule = next((tide_corpus_repo / "objects" / "rules").glob("rule-0003-*.yaml"))
     path = str(rule.relative_to(tide_corpus_repo))
     assert ws.validate(files=[path], queries="off").summary["objects"] == 1
     by_uuid = ws.validate(uuids=[CORPUS_RULE_UUIDS["splunk"]], queries="off")

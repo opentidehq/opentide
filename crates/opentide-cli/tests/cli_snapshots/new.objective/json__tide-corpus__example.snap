@@ -13,22 +13,22 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "file_path": "<WS>/Objects/Detection Objectives/detect-credential-dumping.yaml",
+  "file_path": "<WS>/objects/objectives/detect-credential-dumping.yaml",
   "generated": [
     "templates",
     "schemas"
   ],
-  "message": "Created Objects/Detection Objectives/detect-credential-dumping.yaml · 12 placeholders to replace",
+  "message": "Created objects/objectives/detect-credential-dumping.yaml · 12 placeholders to replace",
   "name": "Detect Credential Dumping",
   "next_actions": [
     {
-      "command": "opentide --json validate --file Objects/Detection Objectives/detect-credential-dumping.yaml",
+      "command": "opentide --json validate --file objects/objectives/detect-credential-dumping.yaml",
       "reason": "check it"
     }
   ],
   "ok": true,
   "organisation": null,
-  "path": "Objects/Detection Objectives/detect-credential-dumping.yaml",
+  "path": "objects/objectives/detect-credential-dumping.yaml",
   "placeholders": [
     "objective.priority",
     "objective.type",
@@ -4582,7 +4582,7 @@ threat:
   #reports:
     #- 
 
-━━━ ws/Objects/Detection Objectives/detect-credential-dumping.yaml · created 0644
+━━━ ws/objects/objectives/detect-credential-dumping.yaml · created 0644
 name: Detect Credential Dumping
 
 metadata:

@@ -28,18 +28,6 @@ pub fn fixture(name: &str, ws: &Path) {
     match name {
         "tide-corpus" => {
             copy_tree(&repo().join("tests/fixtures/tide_corpus/current"), ws);
-            copy_tree(
-                &ws.join("Configurations"),
-                &ws.join(".opentide/configurations"),
-            );
-            std::fs::create_dir_all(ws.join("objects")).unwrap();
-            for (family, legacy) in [
-                ("threats", "../Objects/Threat Vectors"),
-                ("objectives", "../Objects/Detection Objectives"),
-                ("rules", "../Objects/Detection Rules"),
-            ] {
-                std::os::unix::fs::symlink(legacy, ws.join("objects").join(family)).unwrap();
-            }
             for dir in ["schemas", "templates", "exports", "inflight"] {
                 std::fs::create_dir_all(ws.join(".opentide").join(dir)).unwrap();
             }

@@ -32,26 +32,20 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// The CLI end-to-end corpus in the `.opentide/` layout; the number of its
-/// object files.
+/// The CLI end-to-end corpus; the number of its object files.
 fn corpus(root: &Path) -> (PathBuf, usize) {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
     let ws = root.join("ws");
-    copy_tree(
-        &source.join("Configurations"),
-        &ws.join(".opentide/configurations"),
-    );
-    let mut objects = 0;
-    for (family, folder) in [
-        ("threats", "Threat Vectors"),
-        ("objectives", "Detection Objectives"),
-        ("rules", "Detection Rules"),
-    ] {
-        let from = source.join("Objects").join(folder);
-        objects += std::fs::read_dir(&from).unwrap().count();
-        copy_tree(&from, &ws.join("objects").join(family));
-    }
+    copy_tree(&source, &ws);
+    let objects = ["threats", "objectives", "rules"]
+        .iter()
+        .map(|family| {
+            std::fs::read_dir(ws.join("objects").join(family))
+                .unwrap()
+                .count()
+        })
+        .sum();
     (ws, objects)
 }
 

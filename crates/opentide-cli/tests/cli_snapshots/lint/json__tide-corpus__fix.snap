@@ -508,7 +508,7 @@ exit: 0
 
 ━━━ stderr · empty
 
-━━━ ws/Objects/Detection Objectives/credential-access-objective.yaml · created 0644
+━━━ ws/objects/objectives/credential-access-objective.yaml · created 0644
 name: Credential Access Objective
 
 metadata:
@@ -540,9 +540,9 @@ objective:
         availability: Complete
         requirements: Security event logs
 
-━━━ ws/Objects/Detection Objectives/objective-0001-credential-access.yaml · deleted
+━━━ ws/objects/objectives/objective-0001-credential-access.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/carbon-black-lucene-rule.yaml · created 0644
+━━━ ws/objects/rules/carbon-black-lucene-rule.yaml · created 0644
 name: Carbon Black Lucene Rule
 
 metadata:
@@ -571,7 +571,7 @@ configurations:
     status: STAGING
     query: process_name:cmd.exe
 
-━━━ ws/Objects/Detection Rules/crowdstrike-deploy-rule.yaml · created 0644
+━━━ ws/objects/rules/crowdstrike-deploy-rule.yaml · created 0644
 name: CrowdStrike Deploy Rule
 
 metadata:
@@ -606,7 +606,7 @@ configurations:
       frequency: 1h
       lookback: 2h
 
-━━━ ws/Objects/Detection Rules/defender-kql-rule.yaml · created 0644
+━━━ ws/objects/rules/defender-kql-rule.yaml · created 0644
 name: Defender KQL Rule
 
 metadata:
@@ -645,7 +645,7 @@ configurations:
       hosts:
         - device_id: DeviceId
 
-━━━ ws/Objects/Detection Rules/elastic-kql-rule.yaml · created 0644
+━━━ ws/objects/rules/elastic-kql-rule.yaml · created 0644
 name: Elastic KQL Rule
 
 metadata:
@@ -682,7 +682,7 @@ configurations:
       interval: 5m
       lookback: 1m
 
-━━━ ws/Objects/Detection Rules/harfanglab-deploy-rule.yaml · created 0644
+━━━ ws/objects/rules/harfanglab-deploy-rule.yaml · created 0644
 name: HarfangLab Deploy Rule
 
 metadata:
@@ -720,27 +720,27 @@ configurations:
           value: cmd.exe
       condition: selection
 
-━━━ ws/Objects/Detection Rules/rule-0001-sentinel-kql.yaml · deleted
+━━━ ws/objects/rules/rule-0001-sentinel-kql.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0002-defender-kql.yaml · deleted
+━━━ ws/objects/rules/rule-0002-defender-kql.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0003-splunk-spl.yaml · deleted
+━━━ ws/objects/rules/rule-0003-splunk-spl.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0004-sentinel-one-s1ql.yaml · deleted
+━━━ ws/objects/rules/rule-0004-sentinel-one-s1ql.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0005-carbon-black-lucene.yaml · deleted
+━━━ ws/objects/rules/rule-0005-carbon-black-lucene.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml · deleted
+━━━ ws/objects/rules/rule-0006-crowdstrike-deploy-only.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0007-harfanglab-deploy-only.yaml · deleted
+━━━ ws/objects/rules/rule-0007-harfanglab-deploy-only.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0008-staging-promote.yaml · deleted
+━━━ ws/objects/rules/rule-0008-staging-promote.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0009-elastic-kql.yaml · deleted
+━━━ ws/objects/rules/rule-0009-elastic-kql.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/rule-0013-sysdig-falco.yaml · deleted
+━━━ ws/objects/rules/rule-0013-sysdig-falco.yaml · deleted
 
-━━━ ws/Objects/Detection Rules/sentinel-kql-rule.yaml · created 0644
+━━━ ws/objects/rules/sentinel-kql-rule.yaml · created 0644
 name: Sentinel KQL Rule
 
 metadata:
@@ -782,7 +782,7 @@ configurations:
       alert:
         enabled: false
 
-━━━ ws/Objects/Detection Rules/sentinelone-s1ql-rule.yaml · created 0644
+━━━ ws/objects/rules/sentinelone-s1ql-rule.yaml · created 0644
 name: SentinelOne S1QL Rule
 
 metadata:
@@ -822,7 +822,7 @@ configurations:
       treat_as_threat: Malicious
       network_quarantine: false
 
-━━━ ws/Objects/Detection Rules/splunk-spl-rule.yaml · created 0644
+━━━ ws/objects/rules/splunk-spl-rule.yaml · created 0644
 name: Splunk SPL Rule
 
 metadata:
@@ -854,7 +854,7 @@ configurations:
       schedule:
         cron: "0 * * * *"
 
-━━━ ws/Objects/Detection Rules/staging-promote-rule.yaml · created 0644
+━━━ ws/objects/rules/staging-promote-rule.yaml · created 0644
 name: Staging Promote Rule
 
 metadata:
@@ -894,7 +894,7 @@ configurations:
       alert:
         enabled: false
 
-━━━ ws/Objects/Detection Rules/sysdig-falco-rule.yaml · created 0644
+━━━ ws/objects/rules/sysdig-falco-rule.yaml · created 0644
 name: Sysdig Falco Rule
 
 metadata:
@@ -930,7 +930,7 @@ configurations:
         items: [bash, sh, zsh]
     tags: [container, shell]
 
-━━━ ws/Objects/Threat Vectors/simulated-actor.yaml · created 0644
+━━━ ws/objects/threats/simulated-actor.yaml · created 0644
 name: Simulated Actor
 criticality: High
 
@@ -960,4 +960,4 @@ threat:
   actors:
     - name: att&ck::G0006
 
-━━━ ws/Objects/Threat Vectors/threat-0001-simulated-actor.yaml · deleted
+━━━ ws/objects/threats/threat-0001-simulated-actor.yaml · deleted

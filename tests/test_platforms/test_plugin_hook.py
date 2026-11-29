@@ -120,7 +120,7 @@ def workspace(tmp_path: Path) -> Path:
         FIXTURE / "workspace" / "acme.toml",
         repo / ".opentide" / "configurations" / "platforms" / "acme.toml",
     )
-    rules = repo / "Objects" / "Detection Rules"
+    rules = repo / "objects" / "rules"
     for name in ("rule-acme-process.yaml", "rule-acme-invalid.yaml"):
         shutil.copy(FIXTURE / "workspace" / name, rules / name)
     return repo
@@ -203,7 +203,7 @@ def test_validate_reports_the_plugin_models_findings_at_their_positions(
     severity = by_field[("configurations", "acme", "severity")]
     assert severity["code"] == "schema_validation"
     assert severity["message"].startswith("acme: Input should be a valid integer")
-    source = (workspace / "Objects" / "Detection Rules" / "rule-acme-invalid.yaml").read_text(
+    source = (workspace / "objects" / "rules" / "rule-acme-invalid.yaml").read_text(
         encoding="utf-8"
     )
     lines = source.splitlines()
@@ -249,7 +249,7 @@ def _record(repo: Path, remote_id: str) -> None:
 
 
 def _set_status(repo: Path, status: str) -> None:
-    rule = repo / "Objects" / "Detection Rules" / "rule-acme-process.yaml"
+    rule = repo / "objects" / "rules" / "rule-acme-process.yaml"
     text = rule.read_text(encoding="utf-8")
     rule.write_text(
         text.replace("acme:\n    status: STAGING", f"acme:\n    status: {status}"),

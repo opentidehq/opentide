@@ -71,7 +71,7 @@ exit: 1
         "field_path": [
           "severity"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
         "fix": {
           "edits": [
             {
@@ -89,7 +89,7 @@ exit: 1
         "message": "Value \"high\" is not a valid \"alert_severity::1.0\" vocabulary entry",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000001",
-        "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
         "severity": "error",
         "suggestion": "High",
         "yaml_line": 13

@@ -64,20 +64,7 @@ fn validate_and_the_language_server_report_the_same_codes_on_the_same_lines() {
     let dir = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(dir.path()).unwrap();
     let corpus = Path::new(CORPUS);
-    copy_tree(
-        &corpus.join("Configurations"),
-        &ws.join(".opentide/configurations"),
-    );
-    for (family, legacy) in [
-        ("threats", "Threat Vectors"),
-        ("objectives", "Detection Objectives"),
-        ("rules", "Detection Rules"),
-    ] {
-        copy_tree(
-            &corpus.join("Objects").join(legacy),
-            &ws.join("objects").join(family),
-        );
-    }
+    copy_tree(corpus, &ws);
     let rules = ws.join("objects/rules");
     edit(
         &rules.join("rule-0001-sentinel-kql.yaml"),

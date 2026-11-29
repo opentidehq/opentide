@@ -32,7 +32,7 @@ facade (`xtask/layers.toml`), above the applications: its features reach opentid
 | `src/connectors.rs` | `connectors` feature: `Workspace::tenants`, `TenantConfig`, `ConnectOptions`, `Connection` (`query`, `validate_query`, `deploy`: async, on tokio, over `opentide-connectors`' traits), `Canceller`, `block_on`, `runtime` (doc-hidden: the process's runtime, for the bindings), `Error::Connector`'s codes |
 | `src/bin/opentide.rs` | The `opentide` binary (`required-features = ["cli"]`) |
 | `examples/` | `validate`, `catalog`, `deploy_plan`, `query` (`connectors`): the four examples of `docs/sdk/rust.md`; the page shows `query`'s `docs:start`..`docs:end` part verbatim, which `tests/examples.rs` checks |
-| `tests/api.rs` | The API on `tests/fixtures/tide_corpus` laid out under a temporary folder |
+| `tests/api.rs` | The API on `tests/fixtures/tide_corpus` copied under a temporary folder |
 | `tests/examples.rs` | Each example compiled in (`#[path]`) and run on the corpus |
 | `tests/cli.rs` | `cli`: the binary and `run_json` |
 | `tests/lsp.rs` | `lsp`: the lifecycle over frames and one message at a time |

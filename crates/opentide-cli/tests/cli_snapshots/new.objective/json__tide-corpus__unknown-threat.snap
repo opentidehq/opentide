@@ -9,16 +9,16 @@ exit: 2
 {
   "command": "new objective",
   "duration_ms": 0,
-  "error": "No threat in Objects/Threat Vectors has uuid 00000000-0000-4000-8000-000000000000",
+  "error": "No threat in objects/threats has uuid 00000000-0000-4000-8000-000000000000",
   "exit_code": 2,
   "failure": {
     "argument": "--threat",
     "code": "reference_not_found",
     "crash_log": null,
-    "message": "No threat in Objects/Threat Vectors has uuid 00000000-0000-4000-8000-000000000000",
+    "message": "No threat in objects/threats has uuid 00000000-0000-4000-8000-000000000000",
     "suggestion": null
   },
-  "message": "No threat in Objects/Threat Vectors has uuid 00000000-0000-4000-8000-000000000000",
+  "message": "No threat in objects/threats has uuid 00000000-0000-4000-8000-000000000000",
   "next_actions": [],
   "ok": false,
   "schema_version": 1,

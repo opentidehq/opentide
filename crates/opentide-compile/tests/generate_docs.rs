@@ -241,7 +241,7 @@ fn gitlab_front_matter_reads_back_as_the_name() {
     ];
     for name in names {
         let (_dir, workspace) = open_edited("tide-corpus", |ws| {
-            let rule = ws.join("Objects/Detection Rules/rule-0001-sentinel-kql.yaml");
+            let rule = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
             let text = std::fs::read_to_string(&rule).unwrap();
             let mut lines = text.lines().map(str::to_owned).collect::<Vec<_>>();
             let at = lines
@@ -532,7 +532,7 @@ fn gitlab_pages_are_ordered_and_named_by_uuid() {
 #[test]
 fn no_page_shares_a_name_with_an_index_but_for_case() {
     let (_dir, workspace) = open_edited("tide-corpus", |ws| {
-        let rule = ws.join("Objects/Detection Rules/rule-0001-sentinel-kql.yaml");
+        let rule = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
         let text = std::fs::read_to_string(&rule).unwrap();
         std::fs::write(&rule, text.replacen("Sentinel KQL Rule", "README", 1)).unwrap();
     });
@@ -552,7 +552,7 @@ fn no_page_shares_a_name_with_an_index_but_for_case() {
     // GitLab without UUID permalinks names its pages by slug: `.order`
     // lists the page under its suffixed name, after the folder's README.
     let (_dir, slugged) = open_edited("tide-corpus", |ws| {
-        let rule = ws.join("Objects/Detection Rules/rule-0001-sentinel-kql.yaml");
+        let rule = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
         let text = std::fs::read_to_string(&rule).unwrap();
         std::fs::write(&rule, text.replacen("Sentinel KQL Rule", "README", 1)).unwrap();
         documentation(
@@ -640,20 +640,20 @@ fn names_are_escaped_where_they_become_markdown() {
     };
     let quoted = opentide_schema::node::double_quoted;
     let (_dir, workspace) = open_edited("tide-corpus", |ws| {
-        let objects = ws.join("Objects");
+        let objects = ws.join("objects");
         rename(
-            &objects.join("Detection Rules/rule-0001-sentinel-kql.yaml"),
+            &objects.join("rules/rule-0001-sentinel-kql.yaml"),
             "Sentinel KQL Rule",
             &quoted(RULE),
         );
-        let objective = objects.join("Detection Objectives/objective-0001-credential-access.yaml");
+        let objective = objects.join("objectives/objective-0001-credential-access.yaml");
         rename(&objective, "Suspicious logon signal", &quoted(SIGNAL));
         rename(
             &objective,
             "Credential Access Objective",
             &quoted(OBJECTIVE),
         );
-        let threat = objects.join("Threat Vectors/threat-0001-simulated-actor.yaml");
+        let threat = objects.join("threats/threat-0001-simulated-actor.yaml");
         rename(&threat, "Simulated Actor", &quoted(THREAT));
         rename(
             &threat,
@@ -662,7 +662,7 @@ fn names_are_escaped_where_they_become_markdown() {
         );
         append(
             ws,
-            "Objects/Threat Vectors/threat-0001-simulated-actor.yaml",
+            "objects/threats/threat-0001-simulated-actor.yaml",
             "  cve:\n    - CVE-2023-0001\n",
         );
     });
@@ -779,7 +779,7 @@ fn a_rule_with_several_blocks_shows_each_platform() {
     let (_dir, workspace) = open_edited("tide-corpus", |ws| {
         append(
             ws,
-            "Objects/Detection Rules/rule-0003-splunk-spl.yaml",
+            "objects/rules/rule-0003-splunk-spl.yaml",
             "  carbon_black_cloud:\n    enabled: true\n    name: Splunk SPL Rule\n    status: STAGING\n    query: process_name:cmd.exe\n  sentinel:\n    enabled: true\n    name: Splunk SPL Rule\n    status: PRODUCTION\n    query: SecurityEvent | take 1\n    scheduling:\n      frequency: PT1H\n      lookback: PT2H\n    alert:\n      title: Splunk SPL Rule\n      suppression: false\n    grouping:\n      event: SingleAlert\n      alert:\n        enabled: false\n",
         );
     });
@@ -832,7 +832,7 @@ fn a_rule_with_several_blocks_shows_each_platform() {
 #[test]
 fn docs_navigator_and_coverage_count_a_rules_inherited_techniques() {
     let (_dir, workspace) = open_edited("tide-corpus", |ws| {
-        let rules = ws.join("Objects/Detection Rules");
+        let rules = ws.join("objects/rules");
         for entry in std::fs::read_dir(&rules).unwrap() {
             let path = entry.unwrap().path();
             let text = std::fs::read_to_string(&path).unwrap();
@@ -852,8 +852,7 @@ fn docs_navigator_and_coverage_count_a_rules_inherited_techniques() {
             }
             std::fs::write(&path, text).unwrap();
         }
-        let objective =
-            ws.join("Objects/Detection Objectives/objective-0001-credential-access.yaml");
+        let objective = ws.join("objects/objectives/objective-0001-credential-access.yaml");
         let text = std::fs::read_to_string(&objective).unwrap();
         std::fs::write(
             &objective,
@@ -995,7 +994,7 @@ fn a_threats_cves_link_to_their_records() {
         move |ws: &Path| {
             append(
                 ws,
-                "Objects/Threat Vectors/threat-0001-simulated-actor.yaml",
+                "objects/threats/threat-0001-simulated-actor.yaml",
                 "  cve:\n    - cve-2024-3094\n    - GCVE-0-2024-3094\n    - GHSA-AbCd-1234-zzzz\n    - gcve-1-2025-0001\n",
             );
             documentation(ws, toml);
@@ -1068,7 +1067,7 @@ fn a_threats_cve_details_show_severity_epss_exploitation_and_weakness() {
     let (_dir, workspace) = open_edited("tide-corpus", |ws: &Path| {
         append(
             ws,
-            "Objects/Threat Vectors/threat-0001-simulated-actor.yaml",
+            "objects/threats/threat-0001-simulated-actor.yaml",
             "  cve:\n    - CVE-2023-0001\n    - CVE-2023-0002\n    - CVE-2023-0003\n",
         );
     });
@@ -1170,7 +1169,7 @@ fn cve_details_are_needed_with_retrieve_details_on() {
         move |ws: &Path| {
             append(
                 ws,
-                "Objects/Threat Vectors/threat-0001-simulated-actor.yaml",
+                "objects/threats/threat-0001-simulated-actor.yaml",
                 "  cve:\n    - cve-2024-3094\n",
             );
             if !toml.is_empty() {

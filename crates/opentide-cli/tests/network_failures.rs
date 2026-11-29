@@ -464,9 +464,9 @@ fn cve_workspace(base_url: &str) -> (tempfile::TempDir, PathBuf) {
     .unwrap();
     let threats = ws.join("objects/threats");
     std::fs::create_dir_all(&threats).unwrap();
-    let threat = std::fs::read_to_string(
-        repo().join("tests/fixtures/tide_corpus/current/Objects/Threat Vectors/threat-0001-simulated-actor.yaml"),
-    )
+    let threat = std::fs::read_to_string(repo().join(
+        "tests/fixtures/tide_corpus/current/objects/threats/threat-0001-simulated-actor.yaml",
+    ))
     .unwrap();
     let anchor = "\nthreat:\n  description: Simulated threat actor for CLI E2E corpus\n";
     assert!(threat.contains(anchor));
