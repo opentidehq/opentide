@@ -207,9 +207,7 @@ fn parse_error(
     };
     let at = usize::from(error.anchor(source.len()));
     // The token where the parser stopped, if it is not the end.
-    let next = root
-        .token_at_offset(error.gap.end())
-        .right_biased()
+    let next = token_right_of(root, error.gap.end())
         .filter(|t| t.text_range().start() == error.gap.end() && !t.text_range().is_empty());
     let span = next
         .as_ref()
@@ -228,6 +226,28 @@ fn parse_error(
         format!("Datadog search syntax error: {message}")
     };
     (code, text, span)
+}
+
+/// `root.token_at_offset(offset).right_biased()` without the recursion: rowan's
+/// `token_at_offset` descends once per tree level, and a query nested to the grammar's limit
+/// is a tree thousands of levels deep (its frames overflowed a 1 MB stack on macOS). A scan of
+/// the tokens in order, on rowan's iterative preorder.
+fn token_right_of(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
+    let mut found = None;
+    for token in root
+        .descendants_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+    {
+        let range = token.text_range();
+        if range.start() > offset {
+            break;
+        }
+        // Up to two tokens hold the offset (one ends there, one starts there): the later one.
+        if range.end() >= offset {
+            found = Some(token);
+        }
+    }
+    found
 }
 
 /// Whether `source` parses without an error: the parse alone, with no analysis, for the
