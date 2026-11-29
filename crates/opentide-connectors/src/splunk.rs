@@ -1112,7 +1112,7 @@ fn all_messages(body: &Object) -> String {
 fn epoch(at: jiff::Timestamp) -> String {
     #[expect(
         clippy::cast_precision_loss,
-        reason = "Python formats the float timestamp() the same way"
+        reason = "an epoch in seconds takes about 31 of an f64's 53 bits, which leaves well under a microsecond for the three decimals"
     )]
     let seconds = at.as_second() as f64 + f64::from(at.subsec_nanosecond()) / 1e9;
     format!("{seconds:.3}")

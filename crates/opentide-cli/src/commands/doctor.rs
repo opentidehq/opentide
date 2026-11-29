@@ -10,7 +10,7 @@
 //! The network checks (the newest release on PyPI, the proxy's reachability)
 //! are [`super::doctor_network`]'s; `--offline` skips them.
 //!
-//! What the Rust command line reports differently, and why:
+//! The checks whose answer follows from opentide being one compiled program:
 //!
 //! - It has no `python_version` and no `platform_sdk` check (UC-6.0d, #841,
 //!   #977): it does not run on Python, and the platforms are its own
@@ -2419,7 +2419,7 @@ mod tests {
             ["opentide_version", "opentide_latest", "workspace"]
         );
         assert!(codes.contains(&"mcp_config"));
-        // Neither Python check is run (UC-6.0d, #841).
+        // There is no `python_version` and no `platform_sdk` check (UC-6.0d, #841).
         assert!(!codes.contains(&"python_version"));
         assert!(!codes.contains(&"platform_sdk"));
     }

@@ -1,9 +1,8 @@
 //! `cargo xtask cassettes`: check the recorded-HTTP cassettes (UC-4.1, #831;
 //! plan §5.4 "HTTP").
 //!
-//! `tests/cassettes/scenarios.toml` lists the scenarios, each recorded from
-//! the frozen Python implementation (`cassettes record`, retired with the
-//! oracle in #1142; a cassette is now re-recorded only by hand, with the
+//! `tests/cassettes/scenarios.toml` lists the scenarios, each with its
+//! recorded cassette (a cassette is re-recorded only by hand, with the
 //! proxy of `opentide-cassette`). `check` reads every cassette and
 //! fails on a digest that does not match (a hand edit), on a request or
 //! answer that redaction would still change (a secret, a transport header),
@@ -430,7 +429,7 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(exit_status(&["check"]), 0);
         }
-        // `record` was retired with the Python CLI (#1142).
+        // There is no `record`: a cassette is re-recorded by hand (#1142).
         assert_eq!(exit_status(&["record"]), 2);
     }
 
