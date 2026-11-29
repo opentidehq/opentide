@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-eql/tests/parser_trees.rs
+source: crates/opentide-eql/tests/trees.rs
 expression: "parser::debug(&source)"
 input_file: crates/testdata/corpus/eql/pipe__valid.eql
 ---
