@@ -440,29 +440,39 @@ impl Walker<'_> {
     }
 
     /// A lower-case `to`, and an inclusive bound with an exclusive one.
+    ///
+    /// The brackets and the `TO` are read in one pass over the range's tokens rather than
+    /// through `Range`'s five token accessors: each accessor is a pass of its own, and rowan
+    /// makes a cursor for each element a pass meets (2,696 more allocator calls on Datadog's
+    /// published queries, over the throughput budget, ADR 0014).
     fn range(&mut self, range: &ast::Range) {
-        if let Some(to) = range.to_token()
-            && to.text() != "TO"
-        {
-            self.push(
-                codes::DATADOG_RANGE,
-                Severity::Error,
-                format!(
-                    "`{}` in a range: `TO` is an operator in upper case only",
-                    to.text()
-                ),
-                span(to.text_range()),
-            );
+        let mut open = None;
+        let mut close = None;
+        for element in range.syntax().children_with_tokens() {
+            let NodeOrToken::Token(token) = element else {
+                continue;
+            };
+            match token.kind() {
+                K::L_BRACK | K::L_BRACE => open = Some(token.kind()),
+                K::R_BRACK | K::R_BRACE => close = Some(token.kind()),
+                K::TO_KW if token.text() != "TO" => {
+                    self.push(
+                        codes::DATADOG_RANGE,
+                        Severity::Error,
+                        format!(
+                            "`{}` in a range: `TO` is an operator in upper case only",
+                            token.text()
+                        ),
+                        span(token.text_range()),
+                    );
+                }
+                _ => {}
+            }
         }
-        let inclusive = (
-            range.l_brack_token().is_some(),
-            range.r_brack_token().is_some(),
+        let mixed = matches!(
+            (open, close),
+            (Some(K::L_BRACK), Some(K::R_BRACE)) | (Some(K::L_BRACE), Some(K::R_BRACK))
         );
-        let exclusive = (
-            range.l_curly_token().is_some(),
-            range.r_curly_token().is_some(),
-        );
-        let mixed = (inclusive.0 && exclusive.1) || (exclusive.0 && inclusive.1);
         if mixed {
             self.push(
                 codes::DATADOG_RANGE,
