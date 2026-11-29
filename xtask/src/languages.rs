@@ -539,7 +539,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("falco", "lexer corpus", "none"),
     layout("falco", "parser corpus", "tests/trees.rs"),
     layout("falco", "parser depth", "none in the crate"),
-    layout("cql", "trees", "tests/parser_trees.rs"),
     layout("yara", "highlight", "src/cst.rs"),
     layout("yara", "assist", "src/editor.rs"),
     layout("yara", "long runs", "tests/cst_long_runs.rs"),

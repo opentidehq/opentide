@@ -9,6 +9,12 @@ through the typed AST (`ast::`, generated from `cql.ungram`), and `assist` gives
 signature help. Catalogs: `data/catalogs/cql/` (`scripts/engine/sync_cql_catalog.py`). Design:
 `docs/engine/CQL.md`.
 
+The files are the roles of ADR 0017's layout
+([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
+and `cargo xtask check-languages` holds them there. The crate has no domain modules; beside the
+canonical tests are `tests/productions.rs` (the productions the corpus gate requires, against
+the parser) and `tests/linear_ranges.rs` (findings to LSP ranges stay linear).
+
 ## Place
 
 foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-tide and -analysis.
