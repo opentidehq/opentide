@@ -34,11 +34,12 @@ checkout, and build dependencies (`cc`) run at build time and link nothing in, a
 
 **Advisories.** Vulnerable, unsound, unmaintained and yanked crates all fail. An exception is an
 `[advisories] ignore` entry with its reason and its follow-up issue; `cargo audit` reads the same
-list (`scripts/engine/audit.py ignores`). Today there are two:
+list (`scripts/engine/audit.py ignores`). Today there is one:
 
-- Two are unmaintained, with no safe upgrade and no vulnerability: RUSTSEC-2026-0543 (`chrono`,
-  through `rmcp` and `schemars`) and RUSTSEC-2026-0542 (`humantime`, dev-only through `trycmd`).
-  [#1513](https://github.com/opentidehq/opentide/issues/1513) removes them.
+- RUSTSEC-2026-0542 (`humantime`, unmaintained, no vulnerability) comes only through `trycmd`
+  1.2.1, a dev-dependency with no newer release. It leaves with `trycmd`.
+  [#1513](https://github.com/opentidehq/opentide/issues/1513) tracks it. RUSTSEC-2026-0543
+  (`chrono`) went with `rmcp` 3.12, which no longer enables `schemars/chrono04`.
 
 Nine more, RUSTSEC-2026-0574 to RUSTSEC-2026-0582 (`heapless` 0.8, unsound), went with the move to
 the gix 0.29 generation, whose `gix-hash` uses `faster-hex` 2.0, where `heapless` is optional
