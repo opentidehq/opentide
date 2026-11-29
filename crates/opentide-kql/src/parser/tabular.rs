@@ -1,7 +1,7 @@
 //! A tabular expression: a source and the operators after its pipes.
 //! `kql.ungram` has each operator's shape.
 
-use super::{P, expr, statement};
+use super::{P, expr, reserved, statement};
 use crate::syntax::SyntaxKind as K;
 
 /// `item, item, ...`
@@ -428,7 +428,7 @@ fn operator(p: &mut P<'_>) {
             // `T | search kind=case_sensitive in (U) "x"`: a source's grammar.
             p.bump();
             search_options(p);
-            search_body(p, false);
+            search_body(p, Find::No);
             K::SEARCH_OPERATOR
         }
         K::MAKE_GRAPH_KW => make_graph(p),
@@ -485,7 +485,9 @@ fn assignment_or_expr(p: &mut P<'_>) {
     let named = ((p.name_at(0) && !matches!(p.current(), K::DYNAMIC_KW | K::TOSCALAR_KW))
         || p.at(K::QUOTED_IDENT))
         && p.nth(1) == K::EQ;
-    let tuple = p.at(K::L_PAREN) && p.nth(p.after_group(0)) == K::EQ;
+    // `current`, not `at`: a `(` is no token to offer where the item is
+    // missing (`project long` says only that `long` is a keyword).
+    let tuple = p.current() == K::L_PAREN && p.nth(p.after_group(0)) == K::EQ;
     if named || tuple {
         assignment(p);
     } else {
@@ -856,7 +858,7 @@ fn mv_expand_item(p: &mut P<'_>) {
     if p.eat(K::TO_KW) {
         p.expect(K::TYPEOF_KW);
         p.expect(K::L_PAREN);
-        statement::type_(p);
+        statement::typeof_type(p);
         p.expect(K::R_PAREN);
     }
     p.done(m, K::MV_EXPAND_ITEM);
@@ -1148,19 +1150,71 @@ fn search_source(p: &mut P<'_>) {
     } else {
         p.bump();
         search_options(p);
-        search_body(p, false);
+        search_body(p, Find::No);
     }
     p.done(m, K::SEARCH_SOURCE);
 }
 
 /// `find in (T) where x project a`, at the start of a query or after a pipe.
+/// The `where` may be left out only when neither an option nor an `in`
+/// list comes before it (`find "x"`), as Kusto reads it.
 fn find_rest(p: &mut P<'_>) {
     p.bump();
-    options(p);
-    search_body(p, true);
+    let options = find_options(p);
+    search_body(
+        p,
+        if options {
+            Find::Where
+        } else {
+            Find::MaybeWhere
+        },
+    );
     if p.at(K::PROJECT_KW) {
         find_project(p);
     }
+}
+
+/// The options `find` takes, as Kusto reads them: `datascope` (`all` or
+/// `hotcache`) first if at all, then `kind`, `withsource` (or
+/// `with_source`), `isfuzzy`, `bagexpansion`, `decodeblocks` and the hints
+/// Kusto knows. Any other name is no option (`find foo=1 where x`), nor is
+/// a `datascope` after another option. Whether there was one.
+fn find_options(p: &mut P<'_>) -> bool {
+    const NAMES: &[&str] = &[
+        "kind",
+        "withsource",
+        "with_source",
+        "isfuzzy",
+        "bagexpansion",
+        "decodeblocks",
+    ];
+    let mut any = false;
+    if at_named_option(p, &["datascope"]) {
+        let value_ok = matches!(p.nth_text(2), "all" | "hotcache") && p.name_at(2);
+        option_after_name(p, K::OPERATOR_OPTION);
+        if !value_ok {
+            p.error("expected `all` or `hotcache`");
+        }
+        any = true;
+    }
+    while at_named_option(p, NAMES)
+        || (p.at(K::HINT_NAME) && p.nth(1) == K::EQ && HINTS.contains(&p.nth_text(0)))
+    {
+        option_after_name(p, K::OPERATOR_OPTION);
+        any = true;
+    }
+    any
+}
+
+/// What a search's body takes before its predicate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Find {
+    /// `search`: no `where`.
+    No,
+    /// `find` with no option: a `where`, or none.
+    MaybeWhere,
+    /// `find` after an option or an `in` list: the `where` is required.
+    Where,
 }
 
 /// The options `search` takes, as Kusto reads them: `kind` with one
@@ -1189,18 +1243,29 @@ fn search_options(p: &mut P<'_>) {
 
 /// What follows a search's options: its tables, then its predicate, after a
 /// `where` only in a `find`.
-fn search_body(p: &mut P<'_>, find: bool) {
+fn search_body(p: &mut P<'_>, find: Find) {
     // `in` after `search` starts the table list, as in the old grammar.
+    let mut find = find;
     if p.at(K::IN_KW) {
         p.bump();
         if p.expect(K::L_PAREN) {
             list(p, search_table);
             p.expect(K::R_PAREN);
         }
+        if find == Find::MaybeWhere {
+            find = Find::Where;
+        }
     }
-    if find {
-        p.eat(K::WHERE_KW);
+    match find {
+        Find::No => {}
+        Find::MaybeWhere => {
+            p.eat(K::WHERE_KW);
+        }
+        Find::Where => {
+            p.expect(K::WHERE_KW);
+        }
     }
+    let find = find != Find::No;
     // `search *`: every row, the star standing alone where the predicate is.
     // Elsewhere a bare `*` is no expression (`T | where *` is an error).
     if !find && p.at(K::STAR) && matches!(p.nth(1), K::EOF | K::PIPE | K::R_PAREN | K::SEMICOLON) {
@@ -1232,16 +1297,24 @@ fn find_project(p: &mut P<'_>) {
     p.done(m, K::FIND_PROJECT);
 }
 
-/// `name` or `name: type`, the type a scalar one.
+/// `name` or `name: type`, the type a scalar one. A word Kusto keeps
+/// (`project long`, `project where`, `project kind`) is no column unless
+/// bracketed.
 fn find_column(p: &mut P<'_>) {
     let m = p.start();
+    if p.name_at(0) && reserved::in_find_project(p.nth_text(0)) {
+        let message = reserved::keyword_message(p.nth_text(0));
+        p.error(&message);
+    }
     if !p.eat(K::QUOTED_IDENT) {
         p.expect_name();
     }
     if p.eat(K::COLON) {
         let t = p.start();
-        if !p.eat(K::DYNAMIC_KW) {
-            p.expect_name();
+        if p.current() == K::DYNAMIC_KW {
+            p.bump();
+        } else {
+            statement::scalar_type_name(p, true);
         }
         p.done(t, K::TYPE);
     }
