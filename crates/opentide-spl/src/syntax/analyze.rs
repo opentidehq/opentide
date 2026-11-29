@@ -6,13 +6,21 @@
 //! On broken input it is never noisier than before: one diagnostic per error
 //! region, at most [`MAX_PARSE_ERRORS`], and no hint after the first syntax
 //! error (recovery leaves fragments a hint would misread).
+//!
+//! A check reads a node's children through the typed AST of `spl.ungram`
+//! ([`crate::ast`]). What stays on the rowan tree reads tokens and ancestors
+//! of any node, which the typed AST does not model: the error regions and
+//! unclosed brackets, a command's first token, the trailing `|` (the order
+//! of a pipeline's `|` tokens and stages), and the search for a `tstats`
+//! clause's comparisons under any node but a subsearch.
 
 use super::kind::SyntaxKind as K;
-use super::{SyntaxNode, SyntaxToken, parse};
-use crate::{AnalyzeResult, Catalog};
+use super::{Lang, SyntaxNode, SyntaxToken, parse};
+use crate::{AnalyzeResult, Catalog, ast};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::SyntaxError;
+use opentide_parse::ast::AstNode;
 use rowan::{NodeOrToken, TextRange};
 
 /// A badly broken query reports this many error regions, not one per token.
@@ -392,12 +400,14 @@ fn unknown_commands(
     // The finding of each name, made once: its typo check and "did you mean"
     // scan the whole catalog, and a query can repeat one unknown command.
     let mut made: std::collections::HashMap<String, Diagnostic> = std::collections::HashMap::new();
-    for node in index
+    for command in index
         .nodes
         .iter()
-        .filter(|n| n.kind() == K::UNKNOWN_COMMAND)
+        .filter(|n| ast::UnknownCommand::can_cast(n.kind()))
+        .filter_map(|n| ast::UnknownCommand::cast(n.clone()))
     {
-        let token = first_token(node);
+        let node = command.syntax();
+        let token = command.name().and_then(|n| n.syntax().first_token());
         let name = token_text(token.as_ref());
         if catalog.command(name).is_none() {
             let range = lines.range(shown(node.text_range()));
@@ -413,12 +423,12 @@ fn unknown_commands(
 
 // ---------------------------------------------------------------- stages
 
-fn child_nodes(node: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
-    node.children()
-}
-
-fn has_child(node: &SyntaxNode, kinds: &[K]) -> bool {
-    child_nodes(node).any(|c| kinds.contains(&c.kind()))
+/// Runs `check` on `node` as the typed node `N`; `None` when it is not one.
+fn with_ast<N: AstNode<Language = Lang>, T>(
+    node: &SyntaxNode,
+    check: impl FnOnce(N) -> T,
+) -> Option<T> {
+    N::cast(node.clone()).map(check)
 }
 
 /// What an argumentless command does, or `None` when it has arguments or
@@ -427,18 +437,26 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
     let token = first_token(node);
     let name = token_text(token.as_ref());
     let empty = match node.kind() {
-        K::WHERE_COMMAND => child_nodes(node).next().is_none(),
-        K::SEARCH_COMMAND => !has_child(node, &[K::SEARCH_EXPRESSION]),
-        K::FIELDS_COMMAND => !has_child(node, &[K::IDENTIFIER, K::GLOB, K::STR, K::MACRO_CALL]),
-        K::LOOKUP_COMMAND | K::INPUTLOOKUP_COMMAND => {
-            !has_child(node, &[K::IDENTIFIER, K::STR, K::MACRO_CALL])
-        }
-        K::STATS_COMMAND => {
-            !has_child(node, &[K::AGGREGATE_ITEM, K::MACRO_CALL])
+        K::WHERE_COMMAND => with_ast(node, |c: ast::WhereCommand| c.predicate().is_none()),
+        K::SEARCH_COMMAND => with_ast(node, |c: ast::SearchCommand| {
+            c.search_expression().is_none()
+        }),
+        K::FIELDS_COMMAND => with_ast(node, |c: ast::FieldsCommand| {
+            c.field_names().next().is_none()
+        }),
+        K::LOOKUP_COMMAND => with_ast(node, |c: ast::LookupCommand| {
+            c.lookup_words().next().is_none()
+        }),
+        K::INPUTLOOKUP_COMMAND => with_ast(node, |c: ast::InputlookupCommand| {
+            c.lookup_words().next().is_none()
+        }),
+        K::STATS_COMMAND => with_ast(node, |c: ast::StatsCommand| {
+            c.stats_items().next().is_none()
                 && matches!(name, "stats" | "eventstats" | "streamstats" | "sistats")
-        }
-        _ => false,
-    };
+        }),
+        _ => None,
+    }
+    .unwrap_or(false);
     if !empty {
         return None;
     }
@@ -476,10 +494,11 @@ fn stages(
     lines: &LineIndex<'_>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let Some(pipeline) = root.children().find(|n| n.kind() == K::PIPELINE) else {
+    let Some(pipeline) = ast::SourceFile::cast(root.clone()).and_then(|f| f.pipeline()) else {
         return;
     };
-    command_without_pipe(&pipeline, source, errors, catalog, lines, out);
+    let pipeline = pipeline.syntax();
+    command_without_pipe(pipeline, source, errors, catalog, lines, out);
     // `has_error` of the root, from the index: its error nodes are all of the
     // tree's, and a walk of every node found none in a query without one.
     let root_range = root.text_range();
@@ -489,7 +508,7 @@ fn stages(
                 && root_range.contains_inclusive(e.gap.end())
         });
     if !root_error {
-        empty_stage(&pipeline, lines, out);
+        empty_stage(pipeline, lines, out);
     }
     for node in &index.nodes {
         if let Some((name, what, error)) = empty_command(node)
@@ -540,19 +559,23 @@ fn command_without_pipe(
     else {
         return;
     };
-    if search.kind() != K::BARE_SEARCH || has_error(&search, errors) {
+    let Some(search) = ast::BareSearch::cast(search).filter(|s| !has_error(s.syntax(), errors))
+    else {
         return;
-    }
+    };
     // The first term must be a word: a leading `NOT` is no command.
-    let Some(first) = search.children().next() else {
+    let Some(first) = search.search_items().next() else {
         return;
     };
     let terms = search
-        .children()
-        .filter(|n| n.kind() != K::SEARCH_BOOLEAN)
+        .search_items()
+        .filter(|n| !matches!(n, ast::SearchItem::SearchBoolean(_)))
         .skip(1);
-    let word = first.first_token();
-    if first.kind() != K::IDENTIFIER || word.as_ref().map(SyntaxToken::kind) != Some(K::IDENT) {
+    let ast::SearchItem::Identifier(first) = first else {
+        return;
+    };
+    let first = first.syntax();
+    if first.first_token().as_ref().map(SyntaxToken::kind) != Some(K::IDENT) {
         return;
     }
     let range = span(first.text_range());
@@ -588,18 +611,14 @@ fn command_without_pipe(
 fn rejects(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
     for node in &index.nodes {
         if node.kind() == K::TSTATS_COMMAND
-            && let Some(clause) = node.children().find(|n| n.kind() == K::SEARCH_EXPRESSION)
+            && let Some(clause) =
+                with_ast(node, |c: ast::TstatsCommand| c.search_expression()).flatten()
         {
-            loose_operators(&clause, lines, out);
+            loose_operators(clause.syntax(), lines, out);
         }
         if node.kind() == K::STATS_COMMAND && token_text(first_token(node).as_ref()) == "geostats" {
-            let first = node.children().find(|n| {
-                matches!(
-                    n.kind(),
-                    K::AGGREGATE_ITEM | K::MACRO_CALL | K::COMMAND_OPTION
-                ) && n.kind() != K::COMMAND_OPTION
-            });
-            if let Some(first) = first
+            let first = with_ast(node, |c: ast::StatsCommand| c.stats_items().next()).flatten();
+            if let Some(first) = first.as_ref().map(AstNode::syntax)
                 && first.text().to_string().eq_ignore_ascii_case("by")
             {
                 out.push(Diagnostic::error(
@@ -617,11 +636,9 @@ fn loose_operators(node: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagn
         match element {
             NodeOrToken::Node(n) if n.kind() == K::SUBSEARCH => {}
             NodeOrToken::Node(n) => {
-                if n.kind() == K::FIELD_VALUE
-                    && let Some(op) = n
-                        .children_with_tokens()
-                        .filter_map(NodeOrToken::into_token)
-                        .find(|t| LOOSE_OPERATORS.contains(&t.kind()))
+                if let Some(op) = with_ast(&n, |v: ast::FieldValue| v.operator())
+                    .flatten()
+                    .filter(|t| LOOSE_OPERATORS.contains(&t.kind()))
                 {
                     out.push(Diagnostic::error(
                         codes::SPL_PARSE_ERROR,
@@ -661,13 +678,9 @@ fn capture(token: &SyntaxToken) -> Option<&'static str> {
     let grand = parent.parent();
     let parent_kind = parent.kind();
     let grand_kind = grand.as_ref().map(SyntaxNode::kind);
-    let first_child = |of: &SyntaxNode| of.children().next().as_ref() == Some(&parent);
     match parent_kind {
         K::IDENTIFIER => {
-            let role = grand
-                .as_ref()
-                .filter(|g| first_child(g))
-                .map(SyntaxNode::kind);
+            let role = grand.as_ref().and_then(|g| named_by(g, &parent));
             return Some(match role {
                 Some(K::FUNCTION_CALL) => "function",
                 Some(K::UNKNOWN_COMMAND) => "error",
@@ -736,6 +749,29 @@ fn capture(token: &SyntaxToken) -> Option<&'static str> {
         k if k.is_keyword() => "keyword",
         _ => return None,
     })
+}
+
+/// The kind of `grand` when `ident` is the name it starts with: a call's name, an unknown
+/// command's, an option's or a comparison's field.
+fn named_by(grand: &SyntaxNode, ident: &SyntaxNode) -> Option<K> {
+    let is = |n: Option<&SyntaxNode>| n == Some(ident);
+    let named = match grand.kind() {
+        // A call's first child is its name (`FunctionCall` in `spl.ungram`).
+        K::FUNCTION_CALL => with_ast(grand, |c: ast::FunctionCall| {
+            is(c.exprs().next().as_ref().map(AstNode::syntax))
+        }),
+        K::UNKNOWN_COMMAND => with_ast(grand, |c: ast::UnknownCommand| {
+            is(c.name().as_ref().map(AstNode::syntax))
+        }),
+        K::COMMAND_OPTION => with_ast(grand, |c: ast::CommandOption| {
+            is(c.name().as_ref().map(AstNode::syntax))
+        }),
+        K::COMPARISON => with_ast(grand, |c: ast::Comparison| {
+            is(c.field().as_ref().map(AstNode::syntax))
+        }),
+        _ => None,
+    };
+    named.unwrap_or(false).then(|| grand.kind())
 }
 
 fn in_field_value(field_ref: Option<&SyntaxNode>) -> bool {
