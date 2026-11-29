@@ -62,4 +62,8 @@ percent-encoding.workspace = true
 rustix = { workspace = true, features = ["std", "event", "fs"] }
 
 [dev-dependencies]
-trycmd.workspace = true
+# The command-line cases (tests/cli.rs, crates/testdata/cmd_cases.rs).
+shlex.workspace = true
+snapbox.workspace = true
+toml.workspace = true
+toml_edit.workspace = true

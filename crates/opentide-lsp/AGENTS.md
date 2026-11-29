@@ -31,7 +31,7 @@ while opentide-workspace and opentide-schema are (ADR 0010's addendum).
 ## Test
 
 ```bash
-cargo nextest run --profile fast -p opentide-lsp        # in-process MessageSession tests, trycmd CLI
+cargo nextest run --profile fast -p opentide-lsp        # in-process MessageSession tests, the CLI cases
 cargo nextest run --profile ci -p opentide-lsp          # adds the stdio server tests
 cargo run -p opentide-lsp -- generate-highlights --check
 cargo xtask lsp parity --corpus faults                  # published diagnostics = validate's

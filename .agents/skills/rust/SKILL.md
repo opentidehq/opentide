@@ -1,6 +1,6 @@
 ---
 name: rust
-description: The working loop for opentide's Cargo workspace - the pinned toolchain, clippy under the workspace lints, nextest's fast and ci profiles, insta snapshot review, trycmd cases, cargo xtask check-layers, and worktrees with one Cargo target pool each. Use when building, linting or testing any Rust crate here (crates/, bindings/python/, xtask/, a new unified-core crate), when clippy, nextest or the layer check fails, or when running several agents in parallel. The engine crates' coding rules are in rust-engine.
+description: The working loop for opentide's Cargo workspace - the pinned toolchain, clippy under the workspace lints, nextest's fast and ci profiles, insta snapshot review, the command-line cases (tests/cmd), cargo xtask check-layers, and worktrees with one Cargo target pool each. Use when building, linting or testing any Rust crate here (crates/, bindings/python/, xtask/, a new unified-core crate), when clippy, nextest or the layer check fails, or when running several agents in parallel. The engine crates' coding rules are in rust-engine.
 ---
 
 # Rust workspace: the loop
@@ -126,18 +126,21 @@ cargo insta review
 - CI sets `INSTA_UPDATE=no`: a changed or missing snapshot fails, and nothing is written.
 - Never commit a `.snap.new` (it is gitignored).
 
-## trycmd (command-line cases)
+## Command-line cases (tests/cmd)
 
 `tests/cmd/*.trycmd` hold a binary's commands with their output and exit status (`? 2`). The
 directory `tests/cmd/<case>.in/` is the case's working directory, and `[..]` elides a part that
-varies. `opentide-lsp` and `xtask` use it.
+varies. `opentide-cli`'s `tests/cmd/*.toml` hold one command each. `opentide-cli`, `opentide-lsp`
+and `xtask` run them from `tests/cli.rs` with
+[`crates/testdata/cmd_cases.rs`](../../../crates/testdata/cmd_cases.rs) (on snapbox), whose header
+documents the format: trycmd's, though trycmd itself is gone (#1513).
 
 ```bash
 cargo nextest run -p xtask --test cli
 ```
 
-After an intended change, `TRYCMD=overwrite cargo test -p <crate> --test cli` rewrites the expected
-output. Read the diff before committing.
+After an intended change, `SNAPSHOTS=overwrite cargo test -p <crate> --test cli` rewrites the
+expected output. Read the diff before committing.
 
 ## xtask
 
@@ -185,5 +188,5 @@ worktrees and target pools", has the recipe and the reasons. The rules:
 - `#[ignore]`, delete or weaken a test (or skip or xfail a pytest) to get green. A failing test is
   fixed at its cause.
 - Commit a rewritten `Cargo.lock` with a change that is not about dependencies.
-- Hand-edit a snapshot or a trycmd case: regenerate it and review the diff.
+- Hand-edit a snapshot or a command-line case's output: regenerate it and review the diff.
 - Point two worktrees at one target pool at the same time.
