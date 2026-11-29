@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-esql/tests/parser_snapshots.rs
+source: crates/opentide-esql/tests/trees.rs
 expression: "format!(\"{tree}--- errors\\n{errors}\")"
 input_file: crates/testdata/oracles/elasticsearch/esql-reference/080_eval_b_a_1_c_b_2.esql
 ---

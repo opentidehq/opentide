@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-esql/tests/parser_snapshots.rs
+source: crates/opentide-esql/tests/trees.rs
 expression: "format!(\"{tree}--- errors\\n{errors}\")"
 input_file: crates/testdata/corpus/esql/where_command__valid.esql
 ---

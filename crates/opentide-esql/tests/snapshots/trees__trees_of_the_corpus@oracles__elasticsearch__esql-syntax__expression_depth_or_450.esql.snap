@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-esql/tests/parser_snapshots.rs
+source: crates/opentide-esql/tests/trees.rs
 expression: "summary(&root, &source, &errors)"
 input_file: crates/testdata/oracles/elasticsearch/esql-syntax/expression_depth_or_450.esql
 ---
