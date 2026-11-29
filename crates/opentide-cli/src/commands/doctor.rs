@@ -2808,9 +2808,11 @@ mod tests {
         ]);
         let config = config_path(Os::current(), &env, Some(&home)).unwrap();
         std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        // A command that exists on every system: this test's own executable.
+        let command = std::env::current_exe().unwrap();
         let mcp = |for_root: &Path| {
             let entry = serde_json::json!({"mcpServers": {"opentide": {
-                "command": "/bin/sh",
+                "command": command,
                 "args": ["mcp", "start"],
                 "env": {"OPENTIDE_REPO_ROOT": for_root},
             }}});
