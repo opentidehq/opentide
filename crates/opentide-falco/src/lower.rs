@@ -13,7 +13,8 @@
 //! - a word operator or a modifier with no blank after it, a modifier with
 //!   no blank before it, a modifier libsinsp does not know, or one before a
 //!   name that starts with `and`, `or` or `not`;
-//! - a field argument with blanks inside its brackets;
+//! - a field argument with blanks inside its brackets, or longer than
+//!   libsinsp lexes it;
 //! - `or(` before an `and`, which libsinsp's `or` loop does not read;
 //! - a number operator's value that is not one number;
 //! - a quoted string libsinsp refuses to unescape;
@@ -42,8 +43,16 @@ const NUM_OPS: [&str; 4] = ["<=", "<", ">=", ">"];
 /// libsinsp's AST of `text`, read off its tree `parsed`; `None` where the
 /// parser must decide (see the module).
 pub(crate) fn lower(parsed: &Parsed, text: &str) -> Option<Expr> {
+    if text.bytes().any(|b| matches!(b, 8 | 11 | 12)) {
+        return None;
+    }
+    read(parsed, text)
+}
+
+/// [`lower`] without its control-byte guard.
+fn read(parsed: &Parsed, text: &str) -> Option<Expr> {
     let (root, parse) = parsed;
-    if !parse.errors.is_empty() || text.bytes().any(|b| matches!(b, 8 | 11 | 12)) {
+    if !parse.errors.is_empty() {
         return None;
     }
     let file = ast::SourceFile::cast(root.clone())?;
@@ -377,8 +386,11 @@ impl Lower<'_> {
                 unescaped(&quoted)?
             }
             (None, Some(value)) => {
+                let text = value.syntax().text().to_string();
+                (field_arg_len(self.text.as_bytes().get(self.pos..)?) == text.len())
+                    .then_some(())?;
                 self.node(&value)?;
-                value.syntax().text().to_string()
+                text
             }
             _ => return None,
         };
@@ -596,4 +608,38 @@ fn bare_len(rest: &[u8]) -> usize {
             )
         })
         .count()
+}
+
+/// `lex_field_arg_bare_str`'s length: `[^][\"'[:space:]]+`.
+fn field_arg_len(rest: &[u8]) -> usize {
+    rest.iter()
+        .take_while(|b| {
+            !matches!(
+                b,
+                b'[' | b']' | b'"' | b'\'' | b' ' | b'\t' | b'\n' | 11 | 12 | b'\r'
+            )
+        })
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A field argument is read only as far as libsinsp lexes it, even
+    /// without [`lower`]'s control-byte guard: a vertical tab ends it there,
+    /// not in the tree.
+    #[test]
+    fn a_field_argument_is_libsinsps_extent() {
+        for text in ["evt.arg[a\x0bb] exists", "proc.aname[2\x0b] = x"] {
+            assert_eq!(read(&crate::cst::parse(text), text), None, "{text:?}");
+        }
+        assert!(
+            read(
+                &crate::cst::parse("evt.arg[ab] exists"),
+                "evt.arg[ab] exists"
+            )
+            .is_some()
+        );
+    }
 }
