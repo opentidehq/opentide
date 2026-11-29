@@ -21,7 +21,8 @@
 // - Comments and whitespace are trivia tokens, in no rule.
 // - Broken input is an `Error` node in place, in no rule.
 
-SourceFile = (LetStatement | QueryParametersStatement)* (Query | ControlCommand)?
+// A `;` after the query is accepted, as Kusto accepts it.
+SourceFile = (LetStatement | QueryParametersStatement)* (Query ';'? | ControlCommand)?
 
 LetStatement = 'let' name:'ident' '=' value:LetValue ';'?
 
@@ -31,9 +32,10 @@ QueryParametersStatement =
 
 LetValue = Expr | TabularExpression | FunctionDefinition
 
-// `let f = (t: (*), n: int = 1) { let y = 2; t | take n };`
+// `let f = (t: (*), n: int = 1) { let y = 2; t | take n };`, or `let v = view() { T };`
+// (`view` is a word here, not a keyword).
 FunctionDefinition =
-  '(' (Parameter (',' Parameter)*)? ')'
+  view:'ident'? '(' (Parameter (',' Parameter)*)? ')'
   '{' LetStatement* body:LetValue ';'? '}'
 
 Parameter = name:'ident' ':' Type ('=' default:Expr)?
@@ -211,8 +213,9 @@ ParseKvOperator =
   ('as' '(' DatatableColumn (',' DatatableColumn)* ','? ')')?
   ('with' '(' OperatorOption (',' OperatorOption)* ')')?
 
-TakeOperator = 'take' count:'number'
-LimitOperator = 'limit' count:'number'
+// The count may carry a sign: `take -1` parses in Kusto.
+TakeOperator = 'take' sign:('-' | '+')? count:'number'
+LimitOperator = 'limit' sign:('-' | '+')? count:'number'
 TopOperator = 'top' count:'number' ('by' SortItem (',' SortItem)*)?
 CountOperator = 'count'
 
@@ -375,6 +378,7 @@ Expr =
 | MultiplicativeExpr
 | UnaryExpr
 | MemberExpr
+| MemberCallExpr
 | IndexExpr
 | FunctionCall
 | ToscalarExpr
@@ -402,6 +406,9 @@ ExpressionList = '(' (Expr (',' Expr)* | TabularExpression)? ')'
 Range = '(' from:Expr '..' to:Expr ')'
 
 MemberExpr = object:Expr '.' member:'ident'
+// `a.b(1)`: a call on a member.
+MemberCallExpr = callee:MemberExpr ArgumentList
+ArgumentList = '(' (Argument (',' Argument)*)? ')'
 // `a[0]`, `d["k"]`, and the dotted form `d.["a.b"]`.
 IndexExpr = object:Expr '.'? '[' index:Expr ']'
 

@@ -139,6 +139,12 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 - **The column pass follows a `project`, `extend` or `summarize` list of several items** ([opentide#1386](https://github.com/opentidehq/opentide/issues/1386)). `analyze` left the schema open after such a list (it counted the commas as items it could not name), so no `kql_unknown_column` followed it. It now keeps exactly the columns the list names, as `output` already did; a column the list dropped is reported.
 - **A run of adjacent string literals is one `Literal`** ([opentide#1374](https://github.com/opentidehq/opentide/issues/1374)). The parser took a single `string` token, so `"a" 'b'` was a syntax error where Kusto reads one string. `primary` now bumps every string token of the run into one `LITERAL` node (lossless, trivia between the tokens kept); the `.ungram` rule is `Literal = value:(...) more:'string'*`, so `Literal::more()` yields the tokens after `value()`. `table("a" 'b')` reads the concatenated name. An unterminated literal after the run is an error token as before.
+- **KQL accepts four forms Kusto parses** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `analyze` reported `kql_parse_error` on them:
+  - a signed `take` or `limit` count: `T | take -1`
+  - one `;` after the query: `T | take 1 ;`
+  - a view: `let v = view() { T };`
+  - a call on a member: `T | extend y = a.b()`
+- **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
 
 #### `opentide-workspace`
 

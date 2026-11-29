@@ -5,7 +5,7 @@ use super::{P, expr, tabular};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::TokenSet;
 
-/// `SourceFile = (LetStatement | QueryParametersStatement)* (Query | ControlCommand)?`
+/// `SourceFile = (LetStatement | QueryParametersStatement)* (Query ';'? | ControlCommand)?`
 pub(super) fn source_file(p: &mut P<'_>) {
     let m = p.start();
     loop {
@@ -23,6 +23,11 @@ pub(super) fn source_file(p: &mut P<'_>) {
         let q = p.start();
         tabular::tabular_expression(p);
         p.done(q, K::QUERY);
+        // `T | take 1 ;`: Kusto takes one `;` after the query. Not `eat`, so
+        // that the `;` is not offered in the error after a query.
+        if p.current() == K::SEMICOLON {
+            p.bump();
+        }
     }
     if !p.at_eof() {
         p.err_until("unexpected input after the query", TokenSet::EMPTY);
@@ -84,7 +89,7 @@ pub(super) fn let_value(p: &mut P<'_>) {
     if !p.enter() {
         return;
     }
-    if p.current() == K::L_PAREN && p.nth(p.after_group(0)) == K::L_BRACE {
+    if at_function_definition(p) {
         function_definition(p);
     } else if names_dynamic(p) {
         // `let t = dynamic;`, `let t = (dynamic | take 1);`: a `let` value is
@@ -97,6 +102,12 @@ pub(super) fn let_value(p: &mut P<'_>) {
         expr::expr(p);
     }
     p.exit();
+}
+
+/// Whether a function definition starts here: `(...) {`, or `view(...) {`.
+fn at_function_definition(p: &P<'_>) -> bool {
+    let open = usize::from(p.current() == K::IDENT && p.nth_text(0) == "view");
+    p.nth(open) == K::L_PAREN && p.nth(p.after_group(open)) == K::L_BRACE
 }
 
 /// Whether the value starts, past its opening parentheses, with `dynamic` or
@@ -145,6 +156,9 @@ fn is_tabular(p: &P<'_>) -> bool {
 /// `(a: int, t: (*)) { let y = 1; body }`
 fn function_definition(p: &mut P<'_>) {
     let m = p.start();
+    if p.current() == K::IDENT {
+        p.bump();
+    }
     p.bump();
     if p.current() != K::R_PAREN {
         loop {

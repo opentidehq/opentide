@@ -878,3 +878,32 @@ fn adjacent_string_literals_are_one_literal_node() {
     assert_eq!(SyntaxNode::new_root(parsed.green).to_string(), source);
     assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
 }
+
+// #1650: forms Kusto parses that the parser rejected, and hints it rejects.
+snapshots! {
+    take_signed_count: "T | take -1 | limit + 2";
+    trailing_semicolon: "T | take 1 ;";
+    let_view: "let v = view() { T };\nv";
+    member_call: "T | extend y = a.b(1, n = 2).c()[0]";
+    known_hints: "T | distinct hint.strategy = shuffle a | sample-distinct hint.concurrency = 4 5 of a";
+}
+
+/// #1650: a `hint.*` name Kusto does not know, or spells otherwise, is no
+/// hint; nor is a second sign, a second `;`, or a `view` without parameters.
+#[test]
+fn forms_kusto_rejects_are_errors() {
+    for source in [
+        "T | distinct hint.x = 1 a",
+        "T | distinct hint.Strategy = shuffle a",
+        "T | sample-distinct hint.x = 1 5 of a",
+        "T | summarize hint.x = 1 count()",
+        "T | partition hint.x = 1 by a (take 1)",
+        "T | evaluate hint.x = 1 bag_unpack(a)",
+        "T | take --1",
+        "T | take 1 ; ;",
+        "let v = view { T };\nv",
+        "T | extend y = f()()",
+    ] {
+        assert!(!errors(source).is_empty(), "{source} parses");
+    }
+}

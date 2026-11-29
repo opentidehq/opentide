@@ -7,7 +7,7 @@ use opentide_parse::Grammar;
 use opentide_parse::ast::{AstChildren, AstNode, support};
 use opentide_parse::conformance::{NodeRule, Probe, Rule, Visits};
 
-/// `SourceFile = (LetStatement | QueryParametersStatement)* (Query | ControlCommand)?`
+/// `SourceFile = (LetStatement | QueryParametersStatement)* ((Query ';'?) | ControlCommand)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SourceFile {
     syntax: SyntaxNode,
@@ -39,6 +39,7 @@ impl SourceFile {
             &[SyntaxKind::QUERY_PARAMETERS_STATEMENT as u16],
         );
         probe.node("query", self.query(), &[SyntaxKind::QUERY as u16]);
+        probe.token("semicolon_token", self.semicolon_token(), &[T![;] as u16]);
         probe.node(
             "control_command",
             self.control_command(),
@@ -56,6 +57,10 @@ impl SourceFile {
     /// The `Query` child.
     pub fn query(&self) -> Option<Query> {
         support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![;])
     }
     /// The `ControlCommand` child.
     pub fn control_command(&self) -> Option<ControlCommand> {
@@ -105,6 +110,7 @@ impl LetStatement {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -368,6 +374,7 @@ impl Parameter {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -399,7 +406,7 @@ impl Parameter {
     }
 }
 
-/// `Expr = OrExpr | AndExpr | NotExpr | ComparisonExpr | InExpr | BetweenExpr | AdditiveExpr | MultiplicativeExpr | UnaryExpr | MemberExpr | IndexExpr | FunctionCall | ToscalarExpr | ParenExpr | NameRef | Literal | DynamicLiteral | StarExpr`
+/// `Expr = OrExpr | AndExpr | NotExpr | ComparisonExpr | InExpr | BetweenExpr | AdditiveExpr | MultiplicativeExpr | UnaryExpr | MemberExpr | MemberCallExpr | IndexExpr | FunctionCall | ToscalarExpr | ParenExpr | NameRef | Literal | DynamicLiteral | StarExpr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Expr {
     /// A `OrExpr`.
@@ -422,6 +429,8 @@ pub enum Expr {
     UnaryExpr(UnaryExpr),
     /// A `MemberExpr`.
     MemberExpr(MemberExpr),
+    /// A `MemberCallExpr`.
+    MemberCallExpr(MemberCallExpr),
     /// A `IndexExpr`.
     IndexExpr(IndexExpr),
     /// A `FunctionCall`.
@@ -453,6 +462,7 @@ impl AstNode for Expr {
             || MultiplicativeExpr::can_cast(kind)
             || UnaryExpr::can_cast(kind)
             || MemberExpr::can_cast(kind)
+            || MemberCallExpr::can_cast(kind)
             || IndexExpr::can_cast(kind)
             || FunctionCall::can_cast(kind)
             || ToscalarExpr::can_cast(kind)
@@ -476,6 +486,7 @@ impl AstNode for Expr {
             }
             SyntaxKind::UNARY_EXPR => Self::UnaryExpr(UnaryExpr { syntax }),
             SyntaxKind::MEMBER_EXPR => Self::MemberExpr(MemberExpr { syntax }),
+            SyntaxKind::MEMBER_CALL_EXPR => Self::MemberCallExpr(MemberCallExpr { syntax }),
             SyntaxKind::INDEX_EXPR => Self::IndexExpr(IndexExpr { syntax }),
             SyntaxKind::FUNCTION_CALL => Self::FunctionCall(FunctionCall { syntax }),
             SyntaxKind::TOSCALAR_EXPR => Self::ToscalarExpr(ToscalarExpr { syntax }),
@@ -500,6 +511,7 @@ impl AstNode for Expr {
             Self::MultiplicativeExpr(it) => it.syntax(),
             Self::UnaryExpr(it) => it.syntax(),
             Self::MemberExpr(it) => it.syntax(),
+            Self::MemberCallExpr(it) => it.syntax(),
             Self::IndexExpr(it) => it.syntax(),
             Self::FunctionCall(it) => it.syntax(),
             Self::ToscalarExpr(it) => it.syntax(),
@@ -569,6 +581,12 @@ impl From<UnaryExpr> for Expr {
 impl From<MemberExpr> for Expr {
     fn from(node: MemberExpr) -> Self {
         Self::MemberExpr(node)
+    }
+}
+
+impl From<MemberCallExpr> for Expr {
+    fn from(node: MemberCallExpr) -> Self {
+        Self::MemberCallExpr(node)
     }
 }
 
@@ -713,7 +731,7 @@ impl TabularExpression {
     }
 }
 
-/// `FunctionDefinition = '(' (Parameter (',' Parameter)*)? ')' '{' LetStatement* body:LetValue ';'? '}'`
+/// `FunctionDefinition = view:'ident'? '(' (Parameter (',' Parameter)*)? ')' '{' LetStatement* body:LetValue ';'? '}'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionDefinition {
     syntax: SyntaxNode,
@@ -734,6 +752,7 @@ impl AstNode for FunctionDefinition {
 
 impl FunctionDefinition {
     fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("view", self.view(), &[T![ident] as u16]);
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.nodes(
             "parameters",
@@ -766,6 +785,7 @@ impl FunctionDefinition {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -776,6 +796,10 @@ impl FunctionDefinition {
         );
         probe.token("semicolon_token", self.semicolon_token(), &[T![;] as u16]);
         probe.token("r_curly_token", self.r_curly_token(), &[T!['}'] as u16]);
+    }
+    /// The token child.
+    pub fn view(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
     }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
@@ -1864,6 +1888,7 @@ impl PrintOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -1997,6 +2022,7 @@ impl DatatableExpression {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -2097,6 +2123,7 @@ impl ExternaldataExpression {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -2190,6 +2217,7 @@ impl RangeOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -2215,6 +2243,7 @@ impl RangeOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -2240,6 +2269,7 @@ impl RangeOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -2324,6 +2354,7 @@ impl FunctionCall {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -2467,6 +2498,7 @@ impl SearchSource {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -2923,6 +2955,7 @@ impl WhereOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -2980,6 +3013,7 @@ impl FilterOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3039,6 +3073,7 @@ impl ProjectOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3281,6 +3316,7 @@ impl ExtendOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3354,6 +3390,7 @@ impl SummarizeOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3436,6 +3473,7 @@ impl JoinOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3515,6 +3553,7 @@ impl ParseOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3598,6 +3637,7 @@ impl ParseWhereOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3676,6 +3716,7 @@ impl ParseKvOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3787,6 +3828,7 @@ impl LookupOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -3823,7 +3865,7 @@ impl LookupOperator {
     }
 }
 
-/// `TakeOperator = 'take' count:'number'`
+/// `TakeOperator = 'take' sign:('-' | '+')? count:'number'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TakeOperator {
     syntax: SyntaxNode,
@@ -3845,6 +3887,7 @@ impl AstNode for TakeOperator {
 impl TakeOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("take_token", self.take_token(), &[T![take] as u16]);
+        probe.token("sign", self.sign(), &[T![-] as u16, T![+] as u16]);
         probe.token("count", self.count(), &[T![number] as u16]);
     }
     /// The token child.
@@ -3852,12 +3895,16 @@ impl TakeOperator {
         support::token(&self.syntax, T![take])
     }
     /// The token child.
+    pub fn sign(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[T![-], T![+]])
+    }
+    /// The token child.
     pub fn count(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![number])
     }
 }
 
-/// `LimitOperator = 'limit' count:'number'`
+/// `LimitOperator = 'limit' sign:('-' | '+')? count:'number'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LimitOperator {
     syntax: SyntaxNode,
@@ -3879,11 +3926,16 @@ impl AstNode for LimitOperator {
 impl LimitOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("limit_token", self.limit_token(), &[T![limit] as u16]);
+        probe.token("sign", self.sign(), &[T![-] as u16, T![+] as u16]);
         probe.token("count", self.count(), &[T![number] as u16]);
     }
     /// The token child.
     pub fn limit_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![limit])
+    }
+    /// The token child.
+    pub fn sign(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[T![-], T![+]])
     }
     /// The token child.
     pub fn count(&self) -> Option<SyntaxToken> {
@@ -4027,6 +4079,7 @@ impl MvExpandOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -4112,6 +4165,7 @@ impl MvApplyOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -4219,6 +4273,7 @@ impl MakeSeriesOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -4424,6 +4479,7 @@ impl DistinctOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -4598,6 +4654,7 @@ impl SampleDistinctOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -4623,6 +4680,7 @@ impl SampleDistinctOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -4861,6 +4919,7 @@ impl PartitionOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -4986,6 +5045,7 @@ impl ScanOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5111,6 +5171,7 @@ impl SerializeOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5216,6 +5277,7 @@ impl TopHittersOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5241,6 +5303,7 @@ impl TopHittersOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5321,6 +5384,7 @@ impl ReduceOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5415,6 +5479,7 @@ impl SearchOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5586,6 +5651,7 @@ impl GraphMatchOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5679,6 +5745,7 @@ impl GraphShortestPathsOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5853,6 +5920,7 @@ impl KeywordOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -5920,6 +5988,7 @@ impl UnknownOperator {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -6332,6 +6401,7 @@ impl Assignment {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -6398,6 +6468,7 @@ impl TupleAssignment {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -6692,6 +6763,7 @@ impl SortItem {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -6761,6 +6833,7 @@ impl MvExpandItem {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -6840,6 +6913,7 @@ impl SeriesAggregate {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -6903,6 +6977,7 @@ impl SeriesDefault {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -6994,6 +7069,7 @@ impl NamedArgument {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -7153,6 +7229,7 @@ impl TopNestedClause {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -7239,6 +7316,7 @@ impl TopNestedOf {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -7298,6 +7376,7 @@ impl TopNestedOthers {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -7365,6 +7444,7 @@ impl TopNestedBy {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -7500,6 +7580,7 @@ impl ScanStep {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -7605,6 +7686,7 @@ impl TopHittersBy {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -7890,6 +7972,7 @@ impl GraphProject {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8109,6 +8192,7 @@ impl GraphRange {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8134,6 +8218,7 @@ impl GraphRange {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8250,6 +8335,7 @@ impl OrExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8307,6 +8393,7 @@ impl AndExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8365,6 +8452,7 @@ impl NotExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8421,6 +8509,7 @@ impl ComparisonExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8448,6 +8537,7 @@ impl ComparisonExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8516,6 +8606,7 @@ impl InExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8578,6 +8669,7 @@ impl BetweenExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8640,6 +8732,7 @@ impl AdditiveExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8697,6 +8790,7 @@ impl MultiplicativeExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8755,6 +8849,7 @@ impl UnaryExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8811,6 +8906,7 @@ impl MemberExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8833,6 +8929,44 @@ impl MemberExpr {
     /// The token child.
     pub fn member(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![ident])
+    }
+}
+
+/// `MemberCallExpr = callee:MemberExpr ArgumentList`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MemberCallExpr {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for MemberCallExpr {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::MEMBER_CALL_EXPR
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl MemberCallExpr {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("callee", self.callee(), &[SyntaxKind::MEMBER_EXPR as u16]);
+        probe.node(
+            "argument_list",
+            self.argument_list(),
+            &[SyntaxKind::ARGUMENT_LIST as u16],
+        );
+    }
+    /// The `MemberExpr` child.
+    pub fn callee(&self) -> Option<MemberExpr> {
+        support::child(&self.syntax)
+    }
+    /// The `ArgumentList` child.
+    pub fn argument_list(&self) -> Option<ArgumentList> {
+        support::child(&self.syntax)
     }
 }
 
@@ -8873,6 +9007,7 @@ impl IndexExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -8899,6 +9034,7 @@ impl IndexExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -9021,6 +9157,7 @@ impl ParenExpr {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -9219,6 +9356,7 @@ impl ExpressionList {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -9295,6 +9433,7 @@ impl Range {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -9320,6 +9459,7 @@ impl Range {
                 SyntaxKind::MULTIPLICATIVE_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
                 SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
                 SyntaxKind::INDEX_EXPR as u16,
                 SyntaxKind::TOSCALAR_EXPR as u16,
                 SyntaxKind::PAREN_EXPR as u16,
@@ -9345,6 +9485,76 @@ impl Range {
     /// The `Expr` child, number 1 from 0 among the `Expr` children.
     pub fn to(&self) -> Option<Expr> {
         support::nth_child(&self.syntax, 1)
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
+    }
+}
+
+/// `ArgumentList = '(' (Argument (',' Argument)*)? ')'`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ArgumentList {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for ArgumentList {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::ARGUMENT_LIST
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl ArgumentList {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.nodes(
+            "arguments",
+            self.arguments(),
+            &[
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::NAME_REF as u16,
+                SyntaxKind::STAR_ARG as u16,
+                SyntaxKind::NAMED_ARGUMENT as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::NOT_EXPR as u16,
+                SyntaxKind::COMPARISON_EXPR as u16,
+                SyntaxKind::IN_EXPR as u16,
+                SyntaxKind::BETWEEN_EXPR as u16,
+                SyntaxKind::ADDITIVE_EXPR as u16,
+                SyntaxKind::MULTIPLICATIVE_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::MEMBER_EXPR as u16,
+                SyntaxKind::MEMBER_CALL_EXPR as u16,
+                SyntaxKind::INDEX_EXPR as u16,
+                SyntaxKind::TOSCALAR_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::DYNAMIC_LITERAL as u16,
+                SyntaxKind::STAR_EXPR as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The `Argument` children.
+    pub fn arguments(&self) -> AstChildren<Argument> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
@@ -10838,6 +11048,16 @@ impl MemberExpr {
     }
 }
 
+impl MemberCallExpr {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "MemberCallExpr", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl IndexExpr {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -10912,6 +11132,16 @@ impl Range {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
             let mut probe = Probe::new(node, "Range", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ArgumentList {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ArgumentList", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
@@ -11079,6 +11309,7 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     MultiplicativeExpr::exercise_node,
     UnaryExpr::exercise_node,
     MemberExpr::exercise_node,
+    MemberCallExpr::exercise_node,
     IndexExpr::exercise_node,
     ToscalarExpr::exercise_node,
     ParenExpr::exercise_node,
@@ -11087,6 +11318,7 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     StarExpr::exercise_node,
     ExpressionList::exercise_node,
     Range::exercise_node,
+    ArgumentList::exercise_node,
     JsonArray::exercise_node,
     JsonObject::exercise_node,
     JsonScalar::exercise_node,
@@ -11112,14 +11344,17 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SOURCE_FILE as u16,
         name: "SourceFile",
-        text: "(LetStatement | QueryParametersStatement)* (Query | ControlCommand)?",
+        text: "(LetStatement | QueryParametersStatement)* ((Query ';'?) | ControlCommand)?",
         rule: Rule::Seq(&[
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::LET_STATEMENT as u16),
                 Rule::Kind(SyntaxKind::QUERY_PARAMETERS_STATEMENT as u16),
             ])),
             Rule::Opt(&Rule::Alt(&[
-                Rule::Kind(SyntaxKind::QUERY as u16),
+                Rule::Seq(&[
+                    Rule::Kind(SyntaxKind::QUERY as u16),
+                    Rule::Opt(&Rule::Kind(T![;] as u16)),
+                ]),
                 Rule::Kind(SyntaxKind::CONTROL_COMMAND as u16),
             ])),
         ]),
@@ -11144,6 +11379,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11213,6 +11449,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11286,8 +11523,9 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::FUNCTION_DEFINITION as u16,
         name: "FunctionDefinition",
-        text: "'(' (Parameter (',' Parameter)*)? ')' '{' LetStatement* body:LetValue ';'? '}'",
+        text: "view:'ident'? '(' (Parameter (',' Parameter)*)? ')' '{' LetStatement* body:LetValue ';'? '}'",
         rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Kind(T![ident] as u16)),
             Rule::Kind(T!['('] as u16),
             Rule::Opt(&Rule::Seq(&[
                 Rule::Kind(SyntaxKind::PARAMETER as u16),
@@ -11311,6 +11549,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11444,6 +11683,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11470,6 +11710,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11535,6 +11776,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11557,6 +11799,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11602,6 +11845,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11624,6 +11868,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11667,6 +11912,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11688,6 +11934,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11709,6 +11956,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11742,6 +11990,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11768,6 +12017,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11835,6 +12085,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -11974,6 +12225,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12002,6 +12254,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12033,6 +12286,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12059,6 +12313,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12156,6 +12411,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12182,6 +12438,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12217,6 +12474,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12243,6 +12501,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12271,6 +12530,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12297,6 +12557,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12331,6 +12592,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12353,6 +12615,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12383,6 +12646,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12421,6 +12685,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12458,6 +12723,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12510,6 +12776,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12532,6 +12799,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12547,14 +12815,28 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TAKE_OPERATOR as u16,
         name: "TakeOperator",
-        text: "'take' count:'number'",
-        rule: Rule::Seq(&[Rule::Kind(T![take] as u16), Rule::Kind(T![number] as u16)]),
+        text: "'take' sign:('-' | '+')? count:'number'",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![take] as u16),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![+] as u16),
+            ])),
+            Rule::Kind(T![number] as u16),
+        ]),
     },
     NodeRule {
         kind: SyntaxKind::LIMIT_OPERATOR as u16,
         name: "LimitOperator",
-        text: "'limit' count:'number'",
-        rule: Rule::Seq(&[Rule::Kind(T![limit] as u16), Rule::Kind(T![number] as u16)]),
+        text: "'limit' sign:('-' | '+')? count:'number'",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![limit] as u16),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![+] as u16),
+            ])),
+            Rule::Kind(T![number] as u16),
+        ]),
     },
     NodeRule {
         kind: SyntaxKind::TOP_OPERATOR as u16,
@@ -12607,6 +12889,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12644,6 +12927,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12687,6 +12971,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12715,6 +13000,7 @@ pub static RULES: &[NodeRule] = &[
                                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12742,6 +13028,7 @@ pub static RULES: &[NodeRule] = &[
                                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12768,6 +13055,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12795,6 +13083,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12823,6 +13112,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12849,6 +13139,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12911,6 +13202,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12937,6 +13229,7 @@ pub static RULES: &[NodeRule] = &[
                                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -12996,6 +13289,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13017,6 +13311,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13131,6 +13426,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13185,6 +13481,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13207,6 +13504,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13258,6 +13556,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13284,6 +13583,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13325,6 +13625,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13346,6 +13647,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13377,6 +13679,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13438,6 +13741,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13486,6 +13790,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13520,6 +13825,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13579,6 +13885,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13607,6 +13914,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13793,6 +14101,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13822,6 +14131,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13881,6 +14191,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13919,6 +14230,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13957,6 +14269,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -13988,6 +14301,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14023,6 +14337,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14074,6 +14389,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14108,6 +14424,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14139,6 +14456,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14170,6 +14488,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14233,6 +14552,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14270,6 +14590,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14363,6 +14684,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14389,6 +14711,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14461,6 +14784,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14482,6 +14806,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14525,6 +14850,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14547,6 +14873,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14575,6 +14902,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14597,6 +14925,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14626,6 +14955,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14653,6 +14983,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14677,6 +15008,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14704,6 +15036,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14733,6 +15066,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14762,6 +15096,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14784,6 +15119,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14812,6 +15148,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14838,6 +15175,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                     Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                     Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                     Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                     Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                     Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14867,6 +15205,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14894,6 +15233,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14905,6 +15245,15 @@ pub static RULES: &[NodeRule] = &[
             ]),
             Rule::Kind(T![.] as u16),
             Rule::Kind(T![ident] as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::MEMBER_CALL_EXPR as u16,
+        name: "MemberCallExpr",
+        text: "callee:MemberExpr ArgumentList",
+        rule: Rule::Seq(&[
+            Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+            Rule::Kind(SyntaxKind::ARGUMENT_LIST as u16),
         ]),
     },
     NodeRule {
@@ -14923,6 +15272,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14945,6 +15295,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -14985,6 +15336,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -15053,6 +15405,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                         Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                         Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                         Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                         Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                         Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -15075,6 +15428,7 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                             Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                             Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                             Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                             Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                             Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -15108,6 +15462,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -15129,6 +15484,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
                 Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
                 Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
                 Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
@@ -15138,6 +15494,70 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
                 Rule::Kind(SyntaxKind::STAR_EXPR as u16),
             ]),
+            Rule::Kind(T![')'] as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::ARGUMENT_LIST as u16,
+        name: "ArgumentList",
+        text: "'(' (Argument (',' Argument)*)? ')'",
+        rule: Rule::Seq(&[
+            Rule::Kind(T!['('] as u16),
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
+                    Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                    Rule::Alt(&[
+                        Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                        Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                        Rule::Kind(SyntaxKind::NOT_EXPR as u16),
+                        Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
+                        Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
+                        Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
+                        Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
+                        Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                        Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
+                        Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::NAME_REF as u16),
+                        Rule::Kind(SyntaxKind::LITERAL as u16),
+                        Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
+                        Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                    ]),
+                ]),
+                Rule::Rep(&Rule::Seq(&[
+                    Rule::Kind(T![,] as u16),
+                    Rule::Alt(&[
+                        Rule::Kind(SyntaxKind::NAMED_ARGUMENT as u16),
+                        Rule::Kind(SyntaxKind::STAR_ARG as u16),
+                        Rule::Alt(&[
+                            Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                            Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                            Rule::Kind(SyntaxKind::NOT_EXPR as u16),
+                            Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
+                            Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                            Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
+                            Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
+                            Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
+                            Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
+                            Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                            Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
+                            Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                            Rule::Kind(SyntaxKind::NAME_REF as u16),
+                            Rule::Kind(SyntaxKind::LITERAL as u16),
+                            Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
+                            Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                        ]),
+                    ]),
+                ])),
+            ])),
             Rule::Kind(T![')'] as u16),
         ]),
     },
