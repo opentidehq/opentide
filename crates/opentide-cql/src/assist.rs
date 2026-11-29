@@ -1,10 +1,12 @@
 //! Hover, completion and signature help for CQL, from the catalogs.
 
+use crate::ast;
 use crate::catalog::{Catalog, Event, Field, Function, Parameter};
 use crate::check::{call_name, name_text, unquote};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use crate::{nth, text};
+use crate::text;
 use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_parse::ast::AstNode;
 
 /// Hover at byte `offset` of `source` (an LSP host converts the editor's
 /// UTF-16 position once, with `opentide_core::position_to_offset`).
@@ -14,19 +16,28 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
     let catalog = Catalog::cached();
     let node = leaf_at(&root, offset)?;
     let parent = node.parent();
-    let is_field = |p: &SyntaxNode, n: usize| nth(p, n).as_ref() == Some(&node);
+    let is = |child: Option<SyntaxNode>| child.as_ref() == Some(&node);
     if let Some(p) = &parent {
-        if p.kind() == K::FUNCTION_CALL && node.kind() == K::FUNCTION_NAME {
+        if ast::FunctionCall::can_cast(p.kind()) && ast::FunctionName::can_cast(node.kind()) {
             return catalog.function(text(&node, source)).map(function_hover);
         }
-        if p.kind() == K::NAMED_ARGUMENT && is_field(p, 0) {
-            let call = p.parent().and_then(|list| list.parent())?;
+        if let Some(argument) = ast::NamedArgument::cast(p.clone())
+            && is(argument.name().map(|n| n.syntax().clone()))
+        {
+            let call = p
+                .parent()
+                .and_then(|list| list.parent())
+                .and_then(ast::FunctionCall::cast)?;
             let function = catalog.function(call_name(&call, source))?;
             let parameter = function.parameter(name_text(&node, source))?;
             return Some(parameter_hover(function, parameter));
         }
-        if p.kind() == K::FIELD_FILTER && is_field(p, 1) {
-            let field = nth(p, 0).map_or("", |f| unquote(text(&f, source)));
+        if let Some(filter) = ast::FieldFilter::cast(p.clone())
+            && is(filter.value().map(|v| v.syntax().clone()))
+        {
+            let field = filter
+                .field()
+                .map_or("", |f| unquote(text(f.syntax(), source)));
             if (field == "#event_simpleName" || field == "event_simpleName")
                 && let Some(e) = catalog.event(unquote(text(&node, source)))
             {
@@ -34,7 +45,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
             }
         }
     }
-    if matches!(node.kind(), K::FIELD_NAME | K::TAG | K::STRING) {
+    if ast::Field::can_cast(node.kind()) {
         return catalog.field(unquote(text(&node, source))).map(field_hover);
     }
     None

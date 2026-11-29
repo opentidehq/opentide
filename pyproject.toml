@@ -79,7 +79,12 @@ dev = [
     "pyyaml>=6.0",
     "ruff>=0.17.2",
     "ty>=0.0.65",
-    "pre-commit>=4.0",
+    # The git hooks (.pre-commit-config.yaml) run on 3.11 and later only.
+    # pre-commit's virtualenv takes filelock, and every filelock release
+    # with the 4.2.1 security fixes needs Python 3.11, so on 3.10 the lock
+    # would hold a vulnerable one (filelock <= 4.2.0). Python 3.10 runs the
+    # test suite (the nightly), which never runs pre-commit.
+    "pre-commit>=4.0; python_full_version >= '3.11'",
 ]
 # The language server against real editors' capabilities
 # (scripts/engine/clients, the nightly's `clients` job): pytest-lsp, with

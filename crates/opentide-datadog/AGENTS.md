@@ -10,7 +10,7 @@ the reference and the conformance results are [`docs/engine/DATADOG.md`](../../d
 | `src/lexer.rs` | The logos lexer: small pieces (words, escapes, phrases, punctuation) that the parser glues where they touch. Words, escapes and phrases are scanned by callbacks, never by a repeated regex class (the 1 MB stack) |
 | `src/parser.rs` | The grammar on `opentide-parse`: modifiers bind tightest, then AND (written or implied), then OR, the same inside a value group. Runs of AND and of OR are one flat node; only a group is a level of `MAX_DEPTH` (1,000) |
 | `src/datadog.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
-| `src/check.rs` | The checks of RFC §6.7 and the highlight of §6.8 in one walk (`walk`, ADR 0014 §5a) |
+| `src/check.rs` | The checks of RFC §6.7 and the highlight of §6.8 in one walk (`walk`, ADR 0014 §5a); a node's children are read through the typed AST (`ast::`), never by kind |
 | `src/catalog.rs` | The reserved and standard attributes (`data/catalogs/datadog/`, `scripts/engine/sync_datadog_catalog.py`), for hover and completion |
 | `src/assist.rs` | Hover and completion |
 

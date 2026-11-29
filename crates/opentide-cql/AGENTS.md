@@ -4,7 +4,8 @@ The CrowdStrike Query Language (CQL) engine of Falcon LogScale and Falcon Next-G
 (`configurations.crowdstrike.query`, hunts with `system: crowdstrike`, `.cql` files): its
 parser (`src/lexer.rs`, whose modes read what CQL lexes by position, and `src/parser.rs`, on
 `opentide-parse`, with `cql.ungram`) builds the tree,
-`check` runs CrowdStrike's compile-time rules on the tree, and `assist` gives hover, completion and
+`check` runs CrowdStrike's compile-time rules on the tree, reading a node's children
+through the typed AST (`ast::`, generated from `cql.ungram`), and `assist` gives hover, completion and
 signature help. Catalogs: `data/catalogs/cql/` (`scripts/engine/sync_cql_catalog.py`). Design:
 `docs/engine/CQL.md`.
 
