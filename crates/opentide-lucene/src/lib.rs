@@ -21,14 +21,21 @@
     clippy::too_many_lines,
     reason = "engine dispatchers match every node kind in one function"
 )]
+mod assist;
 pub mod carbon_black;
+mod check;
 mod ecs;
 pub mod graylog;
+mod highlight;
+mod lexer;
 mod parser;
 pub mod regexp;
 mod syntax;
+#[cfg(test)]
+mod tests;
 mod tree;
 
+pub use assist::{completions, completions_dialect, fields, hover, hover_dialect};
 pub use ecs::ecs_diagnostics;
 
 /// The tree of `source` and its errors as indented text, for the snapshot
@@ -39,11 +46,8 @@ pub fn debug_parse(source: &str) -> String {
     parser::debug(source)
 }
 
-use opentide_core::{
-    ByteSpan, CompletionItem, Diagnostic, LineIndex, Range, Severity, codes, position_to_offset,
-};
-use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
-use syntax::SyntaxKind as K;
+use opentide_core::Diagnostic;
+use opentide_highlight::HighlightToken;
 
 /// `text[start..end]`, a range this crate computes: a token's bounds, a
 /// character's, or an ASCII byte's, so its ends are char boundaries. A range
@@ -53,7 +57,7 @@ pub(crate) fn cut(text: &str, start: usize, end: usize) -> &str {
     debug_assert!(piece.is_some(), "{start}..{end} in {} bytes", text.len());
     piece.unwrap_or_default()
 }
-use tree::{Node, Tree, walk_once};
+use tree::Tree;
 
 /// Which product runs the query. One grammar serves both; the diagnostics
 /// differ where the products do.
@@ -153,6 +157,10 @@ impl opentide_highlight::QueryEngine for Engine {
     ) -> Vec<opentide_core::CompletionItem> {
         completions_dialect(source, offset, Dialect::for_platform(setting.platform))
     }
+}
+
+pub fn analyze_dialect(source: &str, dialect: Dialect) -> AnalyzeResult {
+    check::analyze_dialect(source, dialect)
 }
 
 /// Whether the grammar reports an error in `source`, and the `Debug` names of

@@ -22,7 +22,7 @@
 //!
 //! Verified on Graylog 7.2.2 and 6.3.5 (`crates/testdata/oracles/graylog/`).
 
-use crate::Cx;
+use crate::check::Cx;
 use crate::syntax::SyntaxKind as K;
 use crate::tree::Node;
 use opentide_core::{ByteSpan, CompletionItem, Diagnostic, codes};

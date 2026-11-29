@@ -1,8 +1,19 @@
+//! The one walk over a Lucene tree (ADR 0014 §5a, on [`walk_once`]) and the
+//! checks it runs: the diagnostics, and each token's capture handed to the
+//! highlight.
+
+use crate::highlight::capture;
+use crate::syntax::{self, SyntaxKind as K};
+use crate::tree::{self, Node, Tree, walk_once};
+use crate::{AnalyzeResult, Dialect, carbon_black, cut, graylog, parser, regexp};
+use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes, position_to_offset};
+use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
+
 #[expect(
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
-pub fn analyze_dialect(source: &str, dialect: Dialect) -> AnalyzeResult {
+pub(crate) fn analyze_dialect(source: &str, dialect: Dialect) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     // Carbon Black deploy collapses newlines to spaces; same byte offsets.
     let joined;

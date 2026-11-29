@@ -1,3 +1,11 @@
+//! Hover and completion on a Lucene query, in each dialect, and the fields it
+//! names.
+
+use crate::syntax::SyntaxKind as K;
+use crate::tree::Tree;
+use crate::{Dialect, carbon_black, graylog};
+use opentide_core::CompletionItem;
+
 const SYNTAX_DOCS: &str = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query#query-string-syntax";
 
 /// Field names a query mentions, for completion.

@@ -1,7 +1,12 @@
+//! The HighlightSpec capture of a Lucene token, from its kind and the node it
+//! stands in; the walk in `check.rs` hands each token here.
+
+use crate::syntax::{self, SyntaxKind as K};
+
 /// The HighlightSpec capture of a token: `highlights/queries/lucene/
 /// highlights.scm` as a match on kinds (a field name's token first, then
 /// what a token is, then what its node is).
-fn capture(token: &rowan::SyntaxToken<syntax::Lucene>) -> Option<&'static str> {
+pub(crate) fn capture(token: &rowan::SyntaxToken<syntax::Lucene>) -> Option<&'static str> {
     let parent = token.parent().map(|p| p.kind());
     if parent == Some(K::FieldName) {
         return Some("property");

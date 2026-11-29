@@ -1,8 +1,6 @@
-//! The Lucene classic query syntax's kinds, lexer and rowan language.
-//!
+//! The Lucene classic query syntax's kinds and rowan language.
 
-use opentide_parse::{Lexeme, TokenSet};
-use rowan::{TextRange, TextSize};
+use opentide_parse::TokenSet;
 
 /// A token or node of the Lucene tree. The names follow the tree-sitter
 /// grammar this replaces (`grammars/tree-sitter-opentide-lucene`), so the

@@ -1,7 +1,14 @@
+//! The Lucene classic query syntax's lexer.
+//!
 //! The lexer is hand-driven (the toolkit's `Lexeme`s, not a logos token):
 //! a range's bounds are lexed by their own rules (`RANGE_GOOP` runs to a
 //! space, `]` or `}`; `TO` is a keyword only between them), which no
 //! context-free token set can say.
+
+use crate::syntax::SyntaxKind;
+use SyntaxKind as K;
+use opentide_parse::Lexeme;
+use rowan::{TextRange, TextSize};
 
 /// Lucene's whitespace: NBSP is a term character, U+3000 is whitespace.
 fn is_ws(c: char) -> bool {

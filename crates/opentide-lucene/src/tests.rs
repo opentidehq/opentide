@@ -1,4 +1,8 @@
+//! The unit tests of the checks, the highlight and the assists, in every
+//! dialect.
+
 use super::*;
+use opentide_core::{Diagnostic, Severity, codes};
 
 fn codes_of(src: &str) -> Vec<String> {
     analyze(src)
