@@ -193,6 +193,9 @@ fn the_parser_decides_where_libsinsp_lexes_otherwise() {
         // libsinsp's blanks are not the tree's.
         "proc.name = a\x0cand b",
         "not\x08(a)",
+        // A vertical tab ends libsinsp's field argument, not the tree's.
+        "evt.arg[a\x0bb] exists",
+        "proc.aname[2\x0b] = x",
         // A tuning's fragment; deeper than the lowering goes.
         "and proc.name = a",
         &format!("{}a{}", "(".repeat(13), ")".repeat(13)),
