@@ -41,7 +41,7 @@ mod launch_tests {
     use super::Launch;
 
     #[test]
-    fn the_root_options_export_what_the_python_root_callback_does() {
+    fn the_root_options_export_their_environment_variables() {
         assert!(Launch::default().environment().is_empty());
         let launch = Launch {
             cwd: None,

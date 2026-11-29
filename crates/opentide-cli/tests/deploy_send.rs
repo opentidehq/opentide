@@ -245,7 +245,7 @@ fn sentinel_registry() -> Registry {
 }
 
 #[test]
-fn sentinel_retires_a_rule_as_the_python_deployer_did() {
+fn sentinel_retires_a_rule_with_the_documented_requests() {
     let ws = workspace(
         "sentinel",
         "soc",
@@ -347,7 +347,7 @@ fn cbc_workspace() -> tempfile::TempDir {
 const CBC_NOW: i64 = 1_793_088_000;
 
 #[test]
-fn carbon_black_creates_the_report_as_the_python_deployer_did() {
+fn carbon_black_creates_the_report_with_the_documented_requests() {
     let ws = cbc_workspace();
     // The watchlists read once (#1932), the other rule's report, the new report, the watchlist.
     let (proxy, env, _ca) = replay("carbon_black/deploy", &[0, 1, 2, 3], "CBC_TOKEN");
@@ -367,7 +367,7 @@ fn carbon_black_creates_the_report_as_the_python_deployer_did() {
 }
 
 #[test]
-fn carbon_black_updates_the_report_as_the_python_deployer_did() {
+fn carbon_black_updates_the_report_with_the_documented_requests() {
     let ws = cbc_workspace();
     // The watchlists, both reports, then the rule's own report replaced.
     let (proxy, env, _ca) = replay("carbon_black/deploy", &[4, 5, 6, 7], "CBC_TOKEN");
@@ -384,7 +384,7 @@ fn carbon_black_updates_the_report_as_the_python_deployer_did() {
 }
 
 #[test]
-fn harfanglab_deletes_a_yara_file_as_the_python_client_did() {
+fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     let ws = workspace(
         "harfanglab",
         "lab",

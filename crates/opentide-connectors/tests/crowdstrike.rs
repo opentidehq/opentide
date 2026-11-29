@@ -111,7 +111,7 @@ fn refusal(error: &ConnectorError) -> (String, Option<String>) {
 }
 
 #[test]
-fn crowdstrike_deploys_as_the_python_client_does() {
+fn crowdstrike_deploy_sends_the_documented_requests() {
     let replay = replay("crowdstrike/deploy", &[SECRET]);
     let (tenant, http) = tenant(
         &replay,
@@ -235,7 +235,7 @@ fn query(text: &str, limit: usize, index: &[&str], timeout: Duration) -> QueryRe
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn crowdstrike_runs_and_stops_query_jobs_as_the_python_runner_does() {
+fn crowdstrike_query_jobs_run_and_stop_with_the_documented_requests() {
     let replay = replay("crowdstrike/query", &[SECRET]);
     let (tenant, http) = tenant(
         &replay,

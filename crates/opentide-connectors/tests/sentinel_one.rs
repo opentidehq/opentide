@@ -39,7 +39,7 @@ fn limit(item: &Json) -> usize {
 }
 
 #[test]
-fn sentinel_one_deploy_sends_what_the_python_client_sent() {
+fn sentinel_one_deploy_sends_the_documented_requests() {
     let inputs = fixture("sentinel_one");
     let deploy = inputs.get("deploy").unwrap();
     let rules = items(deploy.get("rules").unwrap());
@@ -116,7 +116,7 @@ fn sentinel_one_a_single_byte_off_fails() {
 }
 
 #[test]
-fn sentinel_one_query_polls_as_the_python_runner_does() {
+fn sentinel_one_query_polls_until_the_job_finishes() {
     let inputs = fixture("sentinel_one");
     let query = inputs.get("query").unwrap();
     let window = window(query.get("window").unwrap());

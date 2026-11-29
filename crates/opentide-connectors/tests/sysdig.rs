@@ -94,7 +94,7 @@ fn update(id: &str) -> Action {
 }
 
 #[test]
-fn sysdig_deploys_as_the_python_deployer_does() {
+fn sysdig_deploy_sends_the_documented_requests() {
     let replay = replay("sysdig/deploy", &[TOKEN]);
     let (tenant, http) = tenant(
         &replay,

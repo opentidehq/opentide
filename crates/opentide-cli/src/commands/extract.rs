@@ -2542,7 +2542,7 @@ mod elastic_tests {
     /// created, so a re-import keeps them: the test checks against that
     /// outside source.
     #[test]
-    fn prebuilt_rule_ids_match_python_uuid5() {
+    fn prebuilt_rule_ids_are_version_5_uuids_of_the_migration_namespace() {
         assert_eq!(
             migration_namespace().to_string(),
             "5da6e36a-e8d0-548e-a5c9-ab00fc1064b8"

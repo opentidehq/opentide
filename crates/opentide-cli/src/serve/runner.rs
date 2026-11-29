@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn documents_are_built_as_the_python_host_built_them() {
+    fn documents_are_built_from_the_command_result() {
         let interrupted = failure(&words("validate"), "Interrupted", 130);
         assert_eq!(
             interrupted.result_text(),

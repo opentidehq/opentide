@@ -408,7 +408,7 @@ platform_block! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(schema_with = "optional_literal::<Severity>")]
         pub priority: Option<Severity>,
-        /// Whether detections become alerts (`RuleDeployment.alerting`). Default: `false` under
+        /// Whether detections become alerts. Default: `false` under
         /// `PREVIEW`, `true` under `RELEASE` and `UNIVERSAL`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub alerting: Option<bool>,

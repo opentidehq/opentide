@@ -579,7 +579,7 @@ fn a_list_or_map_under_every_is_exabeam_schedule() {
 }
 
 #[test]
-fn the_python_names_of_keyword_keys_are_unknown_keys() {
+fn unsuffixed_keyword_names_are_the_only_spelling() {
     assert_eq!(
         errors(&block(&json!({"suppression": {"for_": "1h"}}))),
         vec![pair("exabeam_duration", &["suppression", "for"])]

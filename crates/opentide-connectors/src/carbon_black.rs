@@ -1029,7 +1029,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sdk_values_read_as_python_reads_them() {
+    fn sdk_values_are_strings_as_they_are_and_anything_else_as_json() {
         let value = |text: &str| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
         // A string as it is, anything else as its JSON (the job status's
         // `message`, a tag that is not a string).

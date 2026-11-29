@@ -3726,8 +3726,8 @@
       "additionalProperties": false,
       "properties": {
         "alerting": {
-          "description": "Whether detections become alerts (RuleDeployment.alerting). Default: false under PREVIEW, true under RELEASE and UNIVERSAL.",
-          "markdownDescription": "Whether detections become alerts (`RuleDeployment.alerting`). Default: `false` under\n`PREVIEW`, `true` under `RELEASE` and `UNIVERSAL`.",
+          "description": "Whether detections become alerts. Default: false under PREVIEW, true under RELEASE and UNIVERSAL.",
+          "markdownDescription": "Whether detections become alerts. Default: `false` under\n`PREVIEW`, `true` under `RELEASE` and `UNIVERSAL`.",
           "type": [
             "boolean",
             "null"

@@ -872,7 +872,7 @@ mod tests {
     }
 
     #[test]
-    fn quote_matches_python() {
+    fn paths_are_percent_encoded_for_links() {
         assert_eq!(
             utf8_percent_encode("/a b#c/名.yaml", PATH_SAFE).to_string(),
             "/a%20b%23c/%E5%90%8D.yaml"

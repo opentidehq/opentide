@@ -104,7 +104,7 @@ template list is empty.
 
 ## Vocabulary resources
 
-Vocabularies are `model_dump()`-ed to JSON objects, not `repr()` strings:
+Vocabularies are JSON objects, not text renderings of an in-memory object:
 
 ```json
 {

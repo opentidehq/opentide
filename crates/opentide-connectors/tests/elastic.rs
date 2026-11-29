@@ -101,7 +101,7 @@ fn summary(deployed: &Deployed) -> String {
 }
 
 #[test]
-fn elastic_deploy_sends_what_the_python_deployer_sent() {
+fn elastic_deploy_sends_the_documented_requests() {
     let tenant = replay("elastic/deploy");
     let seen = block_on(async {
         let mut seen = Vec::new();
@@ -198,7 +198,7 @@ fn elastic_find_rules_names_a_body_that_is_not_json() {
 }
 
 #[test]
-fn elastic_query_sends_what_the_python_runner_sent() {
+fn elastic_query_sends_the_documented_requests() {
     let inputs = fixture("elastic");
     let query = inputs.get("query").unwrap();
     let window = window(query.get("window").unwrap());
@@ -489,7 +489,7 @@ fn request_of(rule: &ElasticRule) -> DeployRequest {
 /// tenant's `index` the checks' fallback; each outcome names what was done,
 /// each failure its event's code, and the refused key fails the tenant.
 #[test]
-fn elastic_deploys_through_the_platform_as_the_python_deployer_did() {
+fn elastic_deploys_through_the_platform_with_the_documented_requests() {
     let tenant = replay("elastic/deploy");
     let seen = block_on(async {
         let mut seen = Vec::new();

@@ -121,7 +121,7 @@ fn deploy_refusal(error: &DeployError) -> (String, Option<String>) {
 }
 
 #[test]
-fn harfanglab_deploys_as_the_python_client_does() {
+fn harfanglab_deploy_sends_the_documented_requests() {
     let replay = replay("harfanglab/deploy", &[TOKEN]);
     let registry = registry();
     let platform = registry.get("harfanglab").unwrap();
@@ -290,7 +290,7 @@ fn query_cassette() -> opentide_cassette::Cassette {
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn harfanglab_searches_telemetry_as_the_python_runner_does() {
+fn harfanglab_telemetry_search_sends_the_documented_requests() {
     let replay = replay_cassette(query_cassette(), &[TOKEN]);
     let (tenant, http) = tenant(
         &replay,

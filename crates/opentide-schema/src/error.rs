@@ -245,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn pydantic_types_are_pydantics() {
+    fn each_error_kind_has_its_machine_readable_type() {
         assert_eq!(ErrorKind::Syntax.pydantic_type(), None);
         assert_eq!(ErrorKind::Limit.pydantic_type(), None);
         assert_eq!(ErrorKind::Missing.pydantic_type(), Some("missing"));

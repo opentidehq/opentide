@@ -165,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn booleans_read_as_pydantic_reads_them() {
+    fn booleans_accept_boolean_like_values() {
         let arguments = map(json!({
             "a": true, "b": "Yes", "c": 0, "d": "sometimes", "e": 2, "f": [true]
         }));
@@ -183,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn integers_read_as_pydantic_reads_them() {
+    fn integers_accept_whole_numbers_strings_and_whole_floats() {
         let arguments =
             map(json!({"a": 5, "b": " 12 ", "c": 3.0, "d": 3.5, "e": "many", "f": true}));
         let args = Args::new(&arguments);

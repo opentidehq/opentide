@@ -1430,7 +1430,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_read_as_the_python_cli_reads_them() {
+    fn time_windows_resolve_from_duration_and_bounds() {
         let now = at("2026-10-27T08:00:00Z");
         let day = resolve_window(None, None, None, now).unwrap();
         assert_eq!(TimeWindow::utc_z(day.start), "2026-10-26T08:00:00.000Z");

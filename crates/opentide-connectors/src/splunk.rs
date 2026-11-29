@@ -1481,7 +1481,7 @@ mod tests {
     }
 
     #[test]
-    fn atom_entries_read_as_the_python_client_reads_them() {
+    fn atom_entries_yield_the_path_search_and_content() {
         let feed = br#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:s="http://dev.splunk.com/ns/rest"><entry><title>a b</title><link href="/servicesNS/nobody/search/saved/searches/a%20b" rel="alternate"/><content type="text/xml"><s:dict><s:key name="search">index=x &amp; y &lt;z&gt;</s:key></s:dict></content></entry></feed>"#;
         let found = entries(feed);
         assert_eq!(

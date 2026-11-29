@@ -37,7 +37,7 @@ fn replay(scenario: &str) -> Replayed {
 }
 
 #[test]
-fn defender_query_sends_what_the_python_runner_sent() {
+fn defender_query_sends_the_documented_requests() {
     let inputs = fixture("defender");
     let query = inputs.get("query").unwrap();
     let window = window(query.get("window").unwrap());
