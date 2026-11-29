@@ -305,9 +305,9 @@ pub struct Exception {
 pub const EXCEPTIONS: &[Exception] = &[
     Exception {
         language: "falco",
-        artefact: Artefact::Ungram,
+        artefact: Artefact::AstUsed,
         owner: "#1612",
-        why: "a ported libsinsp verdict parser beside a rowan tree that only highlights",
+        why: "the typed AST's reader, src/lower.rs, comes in the next step of #1612",
     },
     Exception {
         language: "exabeam",
