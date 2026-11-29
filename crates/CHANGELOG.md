@@ -148,6 +148,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a call on a member: `T | extend y = a.b()`
 - **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
 
+#### `opentide-spl`
+
+- **`analyze` takes linear time on a query of many argumentless commands** ([opentide#2285](https://github.com/opentidehq/opentide/pull/2285)). Each empty `where`, `search`, `fields`, `lookup`, `inputlookup` or `stats` re-read the whole query or subsearch it was in: 8,000 `| where` stages took 8.8 s in a debug build. They take 0.13 s.
+
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
