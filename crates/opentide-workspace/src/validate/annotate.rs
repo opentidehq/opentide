@@ -444,6 +444,34 @@ pub fn relative_path(fs: &dyn FileSystem, path: &Path, workspace: &Path) -> Stri
     posix(path)
 }
 
+/// A rule file a run reads itself (`deploy`) that does not load as one
+/// mapping, as `validate` reports it: the `yaml_parse` finding with its place
+/// (`path`, `line`, `column`), its help and its frame, and the problem in
+/// words without the place (`while parsing a node, did not find expected node
+/// content`). `None` when the file loads.
+pub fn object_file_diagnostic(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    file: &Path,
+) -> Option<(Diagnostic, String)> {
+    let bytes = fs.read(file).ok()?;
+    let crate::load::Parsed::Failed(failure) = crate::load::parse(&bytes) else {
+        return None;
+    };
+    let problem = match failure.error.rsplit_once(" at line ") {
+        Some((problem, place)) if place.contains(", column ") => problem.to_owned(),
+        _ => failure.error.clone(),
+    };
+    let mut found = [Diagnostic::error(
+        "yaml_parse",
+        format!("Could not parse object YAML: {}", failure.error),
+    )
+    .file(file)];
+    annotate(&mut found, &mut Sources::files(fs), workspace);
+    let [diagnostic] = found;
+    Some((diagnostic, problem))
+}
+
 /// Adds the place and the step to each finding of `diagnostics`, in order.
 /// A value repeated in a list is found each time it is written.
 pub fn annotate(diagnostics: &mut [Diagnostic], sources: &mut Sources<'_>, workspace: &Path) {

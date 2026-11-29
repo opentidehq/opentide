@@ -664,7 +664,18 @@ fn deploy(
     let selection = match selection {
         Ok(selection) => selection,
         Err(plan::PlanError::ObjectFile { path, problem }) => {
-            return failed(&format!("{}: {problem}", path.display()));
+            // The `yaml_parse` finding `validate` reports for the file, with
+            // its place (D9: `command_failed`, an absolute path, no place).
+            let (message, diagnostic) =
+                opentide_compile::dry_run::object_file_refusal(workspace, &path, &problem);
+            return match diagnostic {
+                Some(found) => refusal(
+                    super::YAML_PARSE.to_owned(),
+                    &message,
+                    Some(Json::Array(vec![found])),
+                ),
+                None => failed(&message),
+            };
         }
         Err(plan::PlanError::Failed(message)) => {
             if !scope.nested.is_empty() {

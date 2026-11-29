@@ -57,12 +57,14 @@ pub const MARKDOWN: CodeLanguage = language("Markdown", "markdown");
 /// Anything else.
 pub const TEXT: CodeLanguage = language("Text", "text");
 
-/// The code languages of a platform's settings, by path (list indices
-/// removed: `exclusions.query`).
-fn languages(platform: &str) -> &'static [(&'static str, CodeLanguage)] {
-    let Some(platform) = PlatformId::parse(platform) else {
-        return &[];
-    };
+/// The code languages of a built-in platform's settings, by path (list
+/// indices removed: `exclusions.query`). An exhaustive match: a platform the
+/// registry gains fails to compile here until it names its code settings.
+///
+/// The languages are the pages' own ([`CodeLanguage`]: a caption and a fence,
+/// which `LanguageId` has no room for: S1QL, Graylog's search, Markdown), so
+/// they stay with the one generator that reads them.
+const fn languages(platform: PlatformId) -> &'static [(&'static str, CodeLanguage)] {
     match platform {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender => {
             &[("query", KQL), ("exclusions.query", KQL)]
@@ -110,7 +112,9 @@ fn elastic_language(path: &str, block: &Json) -> Option<CodeLanguage> {
 /// The language of the setting at `path` of `platform`'s `block`, if it
 /// holds code.
 pub fn code_language(platform: &str, path: &str, block: &Json) -> Option<CodeLanguage> {
-    if platform == "elastic"
+    // A platform plugin's settings hold no code the pages know.
+    let platform = PlatformId::parse(platform)?;
+    if platform == PlatformId::Elastic
         && let Some(found) = elastic_language(path, block)
     {
         return Some(found);
@@ -124,7 +128,7 @@ pub fn code_language(platform: &str, path: &str, block: &Json) -> Option<CodeLan
 /// The language of `platform`'s `query` setting, when the platform has one
 /// whatever the block says (not Elastic's, which depends on the rule type).
 pub fn query_language(platform: &str) -> Option<CodeLanguage> {
-    languages(platform)
+    languages(PlatformId::parse(platform)?)
         .iter()
         .find(|(pattern, _)| *pattern == "query")
         .map(|(_, language)| *language)
@@ -189,11 +193,20 @@ mod tests {
                 opentide_schema::platforms::get(platform).is_some(),
                 "{platform} has no label"
             );
-            assert!(
-                platform == "elastic" || !languages(platform).is_empty(),
-                "{platform} names no code setting"
+        }
+        for platform in PlatformId::ALL {
+            assert_eq!(
+                languages(platform).is_empty(),
+                platform == PlatformId::Elastic,
+                "{platform} names no code setting (only Elastic's depend on the rule)"
             );
         }
+    }
+
+    #[test]
+    fn a_plugin_platform_has_no_code_settings() {
+        assert_eq!(code_language("my_plugin", "query", &json("{}")), None);
+        assert_eq!(query_language("my_plugin"), None);
     }
 
     #[test]
