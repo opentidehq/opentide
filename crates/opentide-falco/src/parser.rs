@@ -1195,7 +1195,16 @@ impl<'a> Parser<'a> {
 
 /// Parse a condition as libsinsp does.
 pub fn parse(input: &str) -> Result<Expr, ParseError> {
+    #[cfg(test)]
+    PARSES.set(PARSES.get() + 1);
     Parser::new(input).parse()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The texts [`parse`] read on this thread: what the work count of an
+    /// analysis counts (`crate::tests::one_parse_per_analysis`).
+    pub(crate) static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

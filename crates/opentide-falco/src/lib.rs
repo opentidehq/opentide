@@ -487,7 +487,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         .flatten()
     {
         Some(ast) => Ok(ast),
-        None => parse_condition(&full),
+        None => parser::parse(&full),
     };
     if let Some(misplaced) = original
         .as_ref()
@@ -507,7 +507,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     let expanded = expand_lists(&full, ctx);
     // Falco parses the text after expansion; when no list expanded, that is
     // the text already read.
-    let after = (expanded.text != full).then(|| parse_condition(&expanded.text));
+    let after = (expanded.text != full).then(|| parser::parse(&expanded.text));
     let ast = match after.as_ref().unwrap_or(&original) {
         Ok(ast) => ast,
         Err(e) => {
@@ -618,7 +618,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             .filter(|rule| rule.source == ctx.source())
             .and_then(|rule| {
                 let combined = format!("{} {text}", rule.condition);
-                parse_condition(&expand_lists(&combined, ctx).text).ok()
+                parser::parse(&expand_lists(&combined, ctx).text).ok()
             })
     } else {
         None
@@ -648,14 +648,6 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         }
     }
     out
-}
-
-/// libsinsp's parse of a condition the tree could not stand for: what the
-/// work count of an analysis counts (`tests::one_parse_per_analysis`).
-fn parse_condition(text: &str) -> Result<parser::Expr, parser::ParseError> {
-    #[cfg(test)]
-    CONDITION_PARSES.set(CONDITION_PARSES.get() + 1);
-    parser::parse(text)
 }
 
 /// Lists used where Falco's text expansion breaks the condition: as a macro,
@@ -919,8 +911,6 @@ impl<'a> EventCodes<'a> {
 
     /// Macro `name`'s condition, its lists expanded, parsed.
     fn parse_macro(&self, name: &str) -> Option<std::rc::Rc<parser::Expr>> {
-        #[cfg(test)]
-        MACRO_PARSES.set(MACRO_PARSES.get() + 1);
         self.ctx
             .macros
             .get(name)
@@ -933,6 +923,8 @@ impl<'a> EventCodes<'a> {
             })
             .and_then(|condition| {
                 let expanded = expand_lists(&condition, self.ctx);
+                #[cfg(test)]
+                MACRO_PARSES.set(MACRO_PARSES.get() + 1);
                 parser::parse(&expanded.text).ok()
             })
             .map(std::rc::Rc::new)
@@ -1012,9 +1004,6 @@ impl<'a> EventCodes<'a> {
 thread_local! {
     /// The macro conditions parsed to resolve event codes on this thread.
     static MACRO_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// The conditions libsinsp's parser read on this thread: the ones the
-    /// tree could not stand for, and the texts list expansion rewrote.
-    static CONDITION_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The macros resolved to codes on this thread (not served by the memo).
     static MACRO_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -2785,16 +2774,22 @@ mod event_code_tests {
     /// the checks, and libsinsp's parser reads only what the tree cannot
     /// stand for (a text list expansion rewrote, a syntax error's message, a
     /// tuning's appended text). It read each condition three times, and the
-    /// tree a fourth.
+    /// tree a fourth. Every `parser::parse` call counts (`parser::PARSES`),
+    /// but for the macros resolved to event codes, each counted once on its
+    /// own (`each_macro_is_parsed_once`).
     #[test]
     fn one_parse_per_analysis() {
         let count = |text: &str, ctx: &Context| {
-            let (trees, conditions) = (cst::TREE_PARSES.get(), CONDITION_PARSES.get());
+            let (trees, parses, macros) = (
+                cst::TREE_PARSES.get(),
+                parser::PARSES.get(),
+                MACRO_PARSES.get(),
+            );
             let result = analyze_with(text, ctx);
             assert!(!result.tokens.is_empty(), "{text}");
             (
                 cst::TREE_PARSES.get() - trees,
-                CONDITION_PARSES.get() - conditions,
+                parser::PARSES.get() - parses - (MACRO_PARSES.get() - macros),
             )
         };
         let plain = Context::default();
