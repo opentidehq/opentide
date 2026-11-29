@@ -346,12 +346,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         why: "checks and assists match SyntaxKind and walk children by hand",
     },
     Exception {
-        language: "spl",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "checks match SyntaxKind and walk children by hand",
-    },
-    Exception {
         language: "kql",
         artefact: Artefact::AstUsed,
         owner: "#2236",
