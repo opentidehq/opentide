@@ -870,8 +870,8 @@ pub fn completions(
                     // they tell completion a new word starts.
                     let mut query = inj.inner.clone();
                     if inner >= inj.inner.len()
-                        && let Some(&last) = inj.host_map.last()
-                        && let Some(gap) = text.get(last + 1..offset)
+                        && let Some(end) = inj.host_end(inj.inner.len().saturating_sub(1))
+                        && let Some(gap) = text.get(end..offset)
                     {
                         query.push_str(gap);
                     }

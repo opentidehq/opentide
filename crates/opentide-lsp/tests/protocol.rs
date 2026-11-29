@@ -1138,7 +1138,7 @@ fn links_and_lenses_come_from_the_index() {
 
 /// lint's file-name finding as a client sends it back with a code action
 /// request: `filename_mismatch`, whose suggestion is the file name (KG-03;
-/// the server reports it once `lint::lint_file` is wired in, #905).
+/// the server reports it from `Workspace::editor_lint`, #926).
 fn file_name_finding(text: &str, suggestion: &str) -> Value {
     let line = text.lines().position(|l| l.starts_with("name:")).unwrap();
     let name = text.lines().nth(line).unwrap();
@@ -1201,7 +1201,26 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
         .filter_map(|a| a["title"].as_str())
         .collect();
     assert_eq!(titles, ["Rename the file to sentinel-kql-rule.yaml"]);
+    // The quick fix applies: its edit renames the file to the suggestion,
+    // and the object under that name has no `filename_mismatch`.
+    let rename = &actions["result"][0]["edit"]["documentChanges"][0];
+    assert_eq!(rename["kind"], "rename", "{rename}");
+    assert_eq!(rename["oldUri"], uri.as_str(), "{rename}");
+    let renamed = root.join("objects/rules/sentinel-kql-rule.yaml");
+    let renamed_uri = file_uri(&renamed);
+    assert_eq!(rename["newUri"], renamed_uri.as_str(), "{rename}");
+    std::fs::rename(&path, &renamed).unwrap();
+    lsp.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    let codes = codes_for(&mut lsp, &renamed_uri, &fixture(RULE));
+    assert!(
+        !codes.contains(&"filename_mismatch".to_string()),
+        "{codes:?}"
+    );
     drop(lsp);
+    std::fs::rename(&renamed, &path).unwrap();
 
     std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
     std::fs::write(
