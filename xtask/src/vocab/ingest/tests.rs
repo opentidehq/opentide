@@ -305,7 +305,7 @@ fn timestamps_and_tags_are_the_old_ingests() {
     assert_eq!(format_utc(1_793_092_207, 420), "2026-10-27T09:10:07.420Z");
     assert_eq!(format_utc(951_782_400, 5), "2000-02-29T00:00:00.005Z");
     // The dates where a hand-written calendar goes wrong (checked against
-    // Python's `datetime`): 2100 is not a leap year, and a year rolls over.
+    // the `datetime` module of CPython): 2100 is not a leap year, and a year rolls over.
     assert_eq!(format_utc(1_709_210_096, 789), "2024-02-29T12:34:56.789Z");
     assert_eq!(format_utc(4_107_542_399, 0), "2100-02-28T23:59:59.000Z");
     assert_eq!(format_utc(4_107_542_400, 0), "2100-03-01T00:00:00.000Z");

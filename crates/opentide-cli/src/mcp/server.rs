@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ConstString, CustomRequest,
-    CustomResult, ErrorCode, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult,
-    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
-    ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CompleteRequestParams, CompleteResult,
+    ConstString, CustomRequest, CustomResult, ErrorCode, ListResourceTemplatesResult,
+    ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
+    ReadResourceResponse, ReadResourceResult, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
@@ -425,6 +425,17 @@ impl ServerHandler for Server {
                 .map_err(|error| invalid_result(&error)),
             Answer::Error(error) => Err(error_data(&error)),
         }
+    }
+
+    /// `completion/complete`: no suggestions, a complete result (docs/cli/mcp.md).
+    /// rmcp 3.11 and later answer it `Method not found` for a server that does
+    /// not advertise `completions`, where 3.9 answered this; the server keeps it.
+    fn complete(
+        &self,
+        _request: CompleteRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<CompleteResult, ErrorData>> + Send + '_ {
+        std::future::ready(Ok(CompleteResult::default()))
     }
 
     /// A method the server has no handler for: `Method not found`, with the

@@ -40,7 +40,8 @@ pub(super) fn run_deploy(args: &Args, cx: &Context<'_>) -> CommandResult {
         &mut skipped,
         &mut promoted,
         &mut retirable,
-    );
+    )
+    .unwrap_or_else(|ended| *ended);
     promoted.finish().apply(&mut result, &mut warnings);
     // What `--prune` would retire, sent nowhere (#1713).
     if let Some(retirable) = retirable {

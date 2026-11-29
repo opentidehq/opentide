@@ -1,0 +1,2 @@
+let Failures = view { SigninLogs | where ResultType != "0" };
+Failures | summarize count() by UserPrincipalName

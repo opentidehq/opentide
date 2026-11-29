@@ -10,6 +10,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use xtask::coverage;
+use xtask::languages;
 use xtask::layers::{self, LayerTable, Metadata};
 use xtask::toml_values;
 
@@ -37,6 +38,10 @@ enum Cmd {
     /// workspace's library code only in the modules xtask/src/toml_values.rs
     /// lists (#1967)
     CheckTomlValues,
+    /// Check that every query language (LanguageId::QUERY_LANGUAGES) has the
+    /// artefacts of the add-language checklist, but the gaps
+    /// xtask/src/languages.rs grandfathers (#2237)
+    CheckLanguages,
     /// Check each workspace crate's line coverage against its gate
     /// (xtask/coverage.toml, plan section 5.4)
     Coverage {
@@ -132,6 +137,7 @@ fn main() -> ExitCode {
     match command {
         Cmd::CheckLayers(args) => verdict("check-layers", check_layers(&args)),
         Cmd::CheckTomlValues => verdict("check-toml-values", check_toml_values()),
+        Cmd::CheckLanguages => verdict("check-languages", check_languages()),
         Cmd::Coverage { command } => verdict("coverage", coverage_command(&command)),
         Cmd::Conformance(args) => status("conformance", xtask::conformance::cli::run(&args)),
         Cmd::Corpus { command } => status("corpus", xtask::corpus::cli::run_command(&command)),
@@ -211,14 +217,7 @@ fn check_layers(args: &CheckLayersArgs) -> Result<bool> {
 /// Runs the TOML value check and prints its report: whether every use is in
 /// a listed module.
 fn check_toml_values() -> Result<bool> {
-    // At run time, never compiled in (xtask/AGENTS.md, "Invariants").
-    let root = match std::env::var_os("CARGO_MANIFEST_DIR") {
-        Some(dir) => Path::new(&dir)
-            .parent()
-            .map(Path::to_path_buf)
-            .context("CARGO_MANIFEST_DIR has no parent")?,
-        None => std::env::current_dir().context("the working directory")?,
-    };
+    let root = repository_root()?;
     let sources = toml_values::read_sources(&root)?;
     if sources.is_empty() {
         bail!(
@@ -245,6 +244,58 @@ fn check_toml_values() -> Result<bool> {
         );
     }
     Ok(report.passed())
+}
+
+/// Runs the language check and prints its report: whether every query
+/// language has every artefact, but the grandfathered gaps.
+fn check_languages() -> Result<bool> {
+    let root = repository_root()?;
+    if !root.join("crates/opentide-core/src/lib.rs").is_file() {
+        bail!(
+            "no crates/opentide-core/src/lib.rs under {}: run it from the repository",
+            root.display()
+        );
+    }
+    let (query_languages, registry) = languages::repository_inputs();
+    let report = languages::check(
+        &root,
+        &query_languages,
+        &registry,
+        languages::EXCEPTIONS,
+        languages::parse_name,
+    );
+    for violation in &report.violations {
+        eprintln!("error: {violation}");
+    }
+    if report.passed() {
+        println!(
+            "check-languages: {} query languages, {} artefacts each; {} found, {} grandfathered \
+             (xtask/src/languages.rs EXCEPTIONS)",
+            report.languages,
+            languages::Artefact::ALL.len(),
+            report.found,
+            report.waived
+        );
+    } else {
+        eprintln!(
+            "check-languages: {} violation(s) (the checklist is .agents/skills/add-language/SKILL.md)",
+            report.violations.len()
+        );
+    }
+    Ok(report.passed())
+}
+
+/// The repository to check, found at run time and never compiled in
+/// (xtask/AGENTS.md, "Invariants"): the parent of `CARGO_MANIFEST_DIR`, which
+/// `cargo run` sets to xtask's directory, else the working directory.
+fn repository_root() -> Result<PathBuf> {
+    match std::env::var_os("CARGO_MANIFEST_DIR") {
+        Some(dir) => Path::new(&dir)
+            .parent()
+            .map(Path::to_path_buf)
+            .context("CARGO_MANIFEST_DIR has no parent"),
+        None => std::env::current_dir().context("the working directory"),
+    }
 }
 
 /// `coverage gate`: prints the report and returns whether every crate met

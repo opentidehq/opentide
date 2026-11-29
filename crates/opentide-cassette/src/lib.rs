@@ -3,10 +3,10 @@
 //!
 //! A cassette ([`cassette`]) holds the requests a client sent in one
 //! scenario and the answers it got, normalised so that no secret lands in it
-//! and only what the client itself chose to send is kept ([`redact`]). The
-//! Python client's cassettes are recorded through [`proxy::Proxy`] in record
-//! mode, a proxy that stands in for every host with a CA made for the run
-//! ([`tls`]); a Rust client is then run against the same cassette through
+//! and only what the client itself chose to send is kept ([`redact`]). A
+//! cassette is recorded through [`proxy::Proxy`] in record mode, a proxy
+//! that stands in for every host with a CA made for the run ([`tls`]); a
+//! Rust client is then run against the same cassette through
 //! the proxy in replay mode, or straight against a [`replay::Replay`]
 //! (wiremock), which serves the recorded answers in order and asserts that
 //! the requests mean what the recorded ones do: URLs and form bodies as

@@ -71,16 +71,22 @@ fn object_name(object: &Object) -> String {
 impl<'a> Graph<'a> {
     /// The graph of `index`, with `vocabularies` and the configuration's
     /// `deployment` table.
-    pub fn new(
+    pub fn new(index: &'a Index, vocabularies: Vocabularies, deployment: Option<&Node>) -> Self {
+        Self::with_objects(
+            index,
+            with_object_vocabularies(index, vocabularies),
+            deployment,
+        )
+    }
+
+    /// [`Graph::new`] with `vocabularies` that already hold the object
+    /// vocabularies of `index` ([`with_object_vocabularies`]): a workspace
+    /// keeps them from one run to the next (#2122).
+    pub(crate) fn with_objects(
         index: &'a Index,
-        mut vocabularies: Vocabularies,
+        vocabularies: Vocabularies,
         deployment: Option<&Node>,
     ) -> Self {
-        for family in opentide_schema::vocab::OBJECT_TYPES {
-            if let Some(vocabulary) = object_vocabulary(index, family) {
-                vocabularies.insert(vocabulary);
-            }
-        }
         let statuses = deployment
             .map(opentide_schema::configuration::checks::status_names)
             .unwrap_or_default();
@@ -202,10 +208,39 @@ fn responder_names(deployment: &Node) -> Vec<String> {
         .collect()
 }
 
+/// `vocabularies` with the vocabulary of each family's objects of `index`,
+/// keyed by UUID and named by each object's name: what they are made of is
+/// what [`crate::Invalidation::identity_changed`] says changed.
+pub(crate) fn with_object_vocabularies(
+    index: &Index,
+    mut vocabularies: Vocabularies,
+) -> Vocabularies {
+    for family in opentide_schema::vocab::OBJECT_TYPES {
+        if let Some(vocabulary) = object_vocabulary(index, family) {
+            vocabularies.insert(vocabulary);
+        }
+    }
+    vocabularies
+}
+
+thread_local! {
+    /// [`object_vocabulary_steps`].
+    static OBJECT_VOCABULARY_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts the objects put in an object vocabulary on this thread: for the
+/// test that holds an edit that keeps every object's name to none (a work
+/// count, not a wall clock).
+#[cfg(test)]
+pub(crate) fn object_vocabulary_steps() -> usize {
+    OBJECT_VOCABULARY_STEPS.get()
+}
+
 /// The vocabulary of a family's objects, keyed by UUID.
 fn object_vocabulary(index: &Index, family: &str) -> Option<Vocabulary> {
     use opentide_core::json::{Json as Ordered, Object as OrderedObject};
     let objects = index.objects.get(family)?;
+    OBJECT_VOCABULARY_STEPS.set(OBJECT_VOCABULARY_STEPS.get() + objects.len());
     let keys = objects
         .values()
         .map(|object| {

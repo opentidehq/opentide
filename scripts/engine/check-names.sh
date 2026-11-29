@@ -84,13 +84,15 @@ for dir in "${scan_paths[@]}"; do
   fi
 done
 
-# The crates' sources say what the code does and the contract it keeps, not
-# that a behaviour was copied from the retired Python CLI (#2197, after #1958):
-# no `[Errno 2]`, no `requests.HTTPError`, no "match Python", no "Python's
-# <behaviour>", no "the frozen Python models". Statements about the plugin
-# host, the SDK, `_native` and the `#[pyclass]` bindings are true and stay: say
-# them without those phrases, or put the file in LINEAGE_KEPT with the reason.
-LINEAGE='\[Errno|requests\.[A-Za-z]*(Error|Exception)|Python'"'"'s|([Ff]rozen|[Ee]arlier|[Rr]etired|[Ff]ormer|[Oo]ld) Python|Python (CLI|port|implementation|original|keyword|private)|([Mm]atch(es)?|[Mm]irror(s|ed)?|[Ss]ame as|[Ll]ike|[Aa]s) (the )?Python\b( does| did| has| had| reads| prints|\)|,|\.|$)|the Python names'
+# The crates' sources and xtask's say what the code does and the contract it
+# keeps, not that a behaviour was copied from the retired Python CLI (#2197,
+# after #1958): no `[Errno 2]`, no `requests.HTTPError`, no "match Python", no
+# "Python's <behaviour>", no "the frozen Python models", no "ported from", no
+# "the Python check". Statements about the plugin host, the SDK, `_native` and
+# the `#[pyclass]` bindings are true and stay: say them without those phrases,
+# or put the file in LINEAGE_KEPT with the reason. xtask's live Python
+# baseline (LIVE_BASELINE) names the release it runs and is not read.
+LINEAGE='\[Errno|requests\.[A-Za-z]*(Error|Exception)|Python'"'"'s|([Ff]rozen|[Ee]arlier|[Rr]etired|[Ff]ormer|[Oo]ld) Python|Python (CLI|port|implementation|original|keyword|private|check|ingest|pipeline)|([Mm]atch(es)?|[Mm]irror(s|ed)?|[Ss]ame as|[Ll]ike|[Aa]s) (the )?Python\b( does| did| has| had| reads| prints|\)|,|\.|$)|the Python names|(^|[^A-Za-z])[Pp]orted from|[Cc]opied from (the )?Python'
 # Files that still hold such a phrase and are not swept yet. Empty since the
 # last crate was swept (#2197); the mechanism stays for a file that must be
 # swept later. Only ever shrink this list: a file that no longer matches must
@@ -100,8 +102,11 @@ LINEAGE_PENDING=()
 LINEAGE_KEPT=(
   crates/opentide/src/connectors.rs # the SDK's async surfaces: Node's promises, Python's awaitables
 )
+lineage_paths=("$root"/crates/*/src)
+[[ -d "$root/xtask/src" ]] && lineage_paths+=("$root/xtask/src")
 lineage_hits="$(
-  { grep -RHInE "$LINEAGE" "$root"/crates/*/src || true; } | sed "s|^$root/||"
+  { grep -RHInE "$LINEAGE" "${lineage_paths[@]}" 2>/dev/null || true; } \
+    | sed "s|^$root/||" | { grep -vE "$LIVE_BASELINE" || true; }
 )"
 lineage_failed=0
 while IFS= read -r hit; do

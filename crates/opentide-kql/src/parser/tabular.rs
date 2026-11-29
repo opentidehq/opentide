@@ -231,6 +231,10 @@ fn operator(p: &mut P<'_>) {
                 K::LIMIT_OPERATOR
             };
             p.bump();
+            // `take -1`, `take - 1`: Kusto takes a signed count.
+            if matches!(p.current(), K::MINUS | K::PLUS) && p.nth(1) == K::NUMBER {
+                p.bump();
+            }
             p.expect(K::NUMBER);
             kind
         }
@@ -594,12 +598,30 @@ fn mv_options(p: &mut P<'_>) {
     }
 }
 
-/// `hint.*` options only.
+/// `hint.*` options only, of the names Kusto knows (`HINTS`): any other
+/// (`hint.x=1`) is left for the operator's next step to report, as Kusto
+/// reports it.
 fn hint_options(p: &mut P<'_>) {
-    while p.current() == K::HINT_NAME && p.nth(1) == K::EQ {
+    while p.current() == K::HINT_NAME && p.nth(1) == K::EQ && HINTS.contains(&p.nth_text(0)) {
         option_after_name(p, K::HINT_OPTION);
     }
 }
+
+/// The `hint.*` names Kusto's parser knows, spelt as it spells them: it
+/// matches case-sensitively, so `hint.Strategy` is no hint either.
+const HINTS: &[&str] = &[
+    "hint.concurrency",
+    "hint.distribution",
+    "hint.materialized",
+    "hint.num_partitions",
+    "hint.pass_filters",
+    "hint.pass_filters_column",
+    "hint.progressive_top",
+    "hint.remote",
+    "hint.shufflekey",
+    "hint.spread",
+    "hint.strategy",
+];
 
 // -------------------------------------------------------------- operators
 

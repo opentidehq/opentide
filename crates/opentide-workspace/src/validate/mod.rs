@@ -33,7 +33,6 @@ use std::time::Instant;
 use indexmap::IndexMap;
 use opentide_schema::configuration::{self, Finding};
 use opentide_schema::node::{Node, Value};
-use opentide_schema::vocab::Vocabularies;
 use rayon::prelude::*;
 use serde::Serialize;
 
@@ -686,13 +685,61 @@ fn workers(items: usize) -> usize {
     }
 }
 
-/// One UUID written in an object file (`_IdScanRow`).
+/// One UUID written in an object file (`_IdScanRow`). It borrows what it
+/// reads: its name and field path are made only for a row `id_uniqueness`
+/// reports, a UUID written again, so that a run over a workspace with none
+/// makes nothing per file (a keystroke's narrowed run made a name, a UUID
+/// and a field path for each of 5,000 files, #2122).
 struct IdRow<'a> {
     path: &'a Path,
     family: &'a str,
-    uuid: String,
-    name: String,
-    field_path: Vec<String>,
+    uuid: std::borrow::Cow<'a, str>,
+    /// What holds the row's `name`: the object's root, or its signal.
+    named: &'a Node,
+    /// Where a signal's UUID is in its objective's `signals`; `None` for
+    /// the object's own.
+    signal: Option<usize>,
+}
+
+impl IdRow<'_> {
+    fn name(&self) -> String {
+        id_rows_named(1);
+        self.named
+            .get("name")
+            .map_or_else(String::new, |n| n.value.to_string())
+    }
+
+    fn field_path(&self) -> Vec<String> {
+        match self.signal {
+            None => vec!["metadata".to_owned(), "uuid".to_owned()],
+            Some(position) => vec![
+                "objective".to_owned(),
+                "signals".to_owned(),
+                position.to_string(),
+                "uuid".to_owned(),
+            ],
+        }
+    }
+}
+
+/// A scalar as its text, borrowed where it is a string: what
+/// `value.to_string()` makes.
+fn scalar_text(value: &Value) -> std::borrow::Cow<'_, str> {
+    match value {
+        Value::Str(text) | Value::Datetime(text) => std::borrow::Cow::Borrowed(text),
+        other => std::borrow::Cow::Owned(other.to_string()),
+    }
+}
+
+thread_local! {
+    /// [`id_rows_named`].
+    static ID_ROWS_NAMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts the names of `id_uniqueness`'s rows made on this thread: for the
+/// test that holds a run with no UUID written twice to none (a work count).
+fn id_rows_named(n: usize) {
+    ID_ROWS_NAMED.set(ID_ROWS_NAMED.get() + n);
 }
 
 fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
@@ -701,9 +748,6 @@ fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
         let Some(root) = source.document.root() else {
             continue;
         };
-        let name = root
-            .get("name")
-            .map_or_else(String::new, |n| n.value.to_string());
         let uuid = root
             .get("metadata")
             .filter(|m| matches!(m.value, Value::Map(_)))
@@ -713,9 +757,9 @@ fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
             rows.push(IdRow {
                 path: &source.path,
                 family: &source.family,
-                uuid: uuid.value.to_string(),
-                name,
-                field_path: vec!["metadata".to_owned(), "uuid".to_owned()],
+                uuid: scalar_text(&uuid.value),
+                named: root,
+                signal: None,
             });
         }
         if source.family == "objective" {
@@ -732,16 +776,9 @@ fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
                         rows.push(IdRow {
                             path: &source.path,
                             family: "signal",
-                            uuid: uuid.value.to_string(),
-                            name: signal
-                                .get("name")
-                                .map_or_else(String::new, |n| n.value.to_string()),
-                            field_path: vec![
-                                "objective".to_owned(),
-                                "signals".to_owned(),
-                                position.to_string(),
-                                "uuid".to_owned(),
-                            ],
+                            uuid: scalar_text(&uuid.value),
+                            named: signal,
+                            signal: Some(position),
                         });
                     }
                 }
@@ -929,8 +966,8 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
     let mut first: IndexMap<&str, &IdRow<'_>> = IndexMap::new();
     let mut out = Vec::new();
     for row in &rows {
-        let Some(original) = first.get(row.uuid.as_str()).copied() else {
-            first.insert(row.uuid.as_str(), row);
+        let Some(original) = first.get(row.uuid.as_ref()).copied() else {
+            first.insert(row.uuid.as_ref(), row);
             continue;
         };
         let in_scope = scope.is_full()
@@ -945,10 +982,11 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
         if !in_scope {
             continue;
         }
+        let (name, original_name) = (row.name(), original.name());
         let mut origin = IndexMap::new();
         origin.insert(
             "name".to_owned(),
-            ContextValue::from(original.name.as_str()),
+            ContextValue::from(original_name.as_str()),
         );
         origin.insert(
             "file_name".to_owned(),
@@ -960,7 +998,7 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
         );
         origin.insert(
             "field_path".to_owned(),
-            ContextValue::from(original.field_path.clone()),
+            ContextValue::from(original.field_path()),
         );
         out.push(
             Diagnostic::error(
@@ -968,16 +1006,16 @@ fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic
                 format!(
                     "Duplicated ID {} on {} @ {}; already used by {} @ {}",
                     row.uuid,
-                    opentide_schema::vocab::quote(&row.name),
+                    opentide_schema::vocab::quote(&name),
                     file_name(row.path),
-                    opentide_schema::vocab::quote(&original.name),
+                    opentide_schema::vocab::quote(&original_name),
                     file_name(original.path)
                 ),
             )
-            .object(row.uuid.clone(), row.family)
+            .object(row.uuid.as_ref(), row.family)
             .file(row.path)
-            .at(row.field_path.clone())
-            .with("value", row.uuid.as_str())
+            .at(row.field_path())
+            .with("value", row.uuid.as_ref())
             .with("original", ContextValue::Map(origin)),
         );
     }
@@ -1361,7 +1399,11 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
     let has = |check: Check| checks.contains(&check);
     let resolved = &ws.configuration().resolved;
 
-    let mut graph = Graph::new(index, Vocabularies::bundled(), resolved.get("deployment"));
+    let mut graph = Graph::with_objects(
+        index,
+        ws.validate_vocabularies(),
+        resolved.get("deployment"),
+    );
     graph.graylog_tenants =
         opentide_schema::objects::platform::graylog::configured_tenants(resolved.get("platforms"));
     let listed = ListedPaths::new(fs, ws.links());
@@ -2202,6 +2244,121 @@ mod tests {
             large < small * 8,
             "{small} steps for 100 rules, {large} for 400"
         );
+    }
+
+    /// #2122: a run narrowed to one file after an edit that keeps every
+    /// object's UUID, family and name (a keystroke) makes no object
+    /// vocabulary again and no name of a UUID's row, and after each edit
+    /// the kept workspace reports what a fresh one does, and holds the
+    /// vocabularies a fresh one makes: a rename, an objective's UUID changed
+    /// and back (the open rule's `detection_model` names no objective, then
+    /// one), a UUID written twice.
+    #[test]
+    fn a_keystroke_s_run_makes_nothing_per_object_and_reports_what_a_fresh_run_does() {
+        use std::sync::Arc;
+
+        use crate::fs::{FileSystem, MemoryFs};
+        use crate::root::RootOptions;
+        use crate::workspace::{Change, Options as WorkspaceOptions, Workspace};
+
+        const RULES: usize = 40;
+        const RULE: &str = include_str!("../../../testdata/objects/rules/rule-1.0.yaml");
+        const OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
+        const RULE_UUID: &str = "00000000-0000-4000-8003-000000000001";
+        const OBJECTIVE_UUID: &str = "00000000-0000-4000-8002-000000000001";
+        let rule = |i: usize| {
+            RULE.replace(RULE_UUID, &format!("00000000-0000-4000-8003-{i:012}"))
+                .replace("Sentinel KQL Rule", &format!("Règle é😀 {i}"))
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        fs.write("/ws/objects/objectives/o.yaml", OBJECTIVE);
+        for i in 0..RULES {
+            fs.write(format!("/ws/objects/rules/r{i}.yaml"), rule(i));
+        }
+        let options = || WorkspaceOptions {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        };
+        let mut ws = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        let selection = Selection {
+            files: vec!["/ws/objects/rules/r0.yaml".to_owned()],
+            ..Selection::default()
+        };
+        let narrowed = |ws: &Workspace| {
+            let run = validate(
+                ws,
+                &Options {
+                    selection: Some(&selection),
+                    ..Options::default()
+                },
+            );
+            (run.report.issues, run.report.warnings)
+        };
+        // The work a narrowed run does: objects put in an object vocabulary,
+        // and names of UUID rows made.
+        let counted = |ws: &Workspace| {
+            let before = (objects::object_vocabulary_steps(), ID_ROWS_NAMED.get());
+            let found = narrowed(ws);
+            let after = (objects::object_vocabulary_steps(), ID_ROWS_NAMED.get());
+            (found, (after.0 - before.0, after.1 - before.1))
+        };
+        let fresh = || Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        let (_, first) = counted(&ws);
+        assert_eq!(first.0, RULES + 1, "the first run makes the vocabularies");
+        let mut edit = |path: &str, text: String| {
+            fs.write(path, text);
+            ws.invalidate(&[Change::changed(path)]).unwrap();
+            let (found, work) = counted(&ws);
+            let fresh = fresh();
+            assert_eq!(found, narrowed(&fresh), "after the edit of {path}");
+            // What the kept vocabularies are made of is what they are made
+            // of in a fresh workspace.
+            assert_eq!(
+                format!("{:?}", ws.validate_vocabularies()),
+                format!("{:?}", fresh.validate_vocabularies()),
+                "after the edit of {path}"
+            );
+            (found, work)
+        };
+        // Keystrokes in the open rule's description and in another rule's:
+        // nothing per object.
+        let r0 = "/ws/objects/rules/r0.yaml";
+        let r1 = "/ws/objects/rules/r1.yaml";
+        let (_, work) = edit(r0, rule(0).replace("Minimal valid", "Une règle é"));
+        assert_eq!(work, (0, 0), "a keystroke in the open rule");
+        let (_, work) = edit(r1, rule(1).replace("Minimal valid", "Une règle é"));
+        assert_eq!(work, (0, 0), "a keystroke in another rule");
+        // Another rule's name: the vocabularies are made again.
+        let (_, work) = edit(r1, rule(1).replacen("name: Règle é😀 1", "name: Autre", 1));
+        assert_eq!(work.0, RULES + 1, "a rename");
+        // The objective's UUID: the open rule's `detection_model` names no
+        // objective, then names it again.
+        let objective = "/ws/objects/objectives/o.yaml";
+        let other = "00000000-0000-4000-8002-0000000000ff";
+        let (found, _) = edit(objective, OBJECTIVE.replace(OBJECTIVE_UUID, other));
+        assert!(
+            found.0.iter().any(|d| d.code == "invalid_ref"),
+            "{found:#?}"
+        );
+        let (found, _) = edit(objective, OBJECTIVE.to_owned());
+        assert!(found.0.is_empty(), "{found:#?}");
+        // Another rule takes the open rule's UUID: a row is named for each.
+        let (found, work) = edit(
+            r1,
+            rule(1).replace(
+                "00000000-0000-4000-8003-000000000001",
+                "00000000-0000-4000-8003-000000000000",
+            ),
+        );
+        assert!(
+            found.0.iter().any(|d| d.code == "duplicate_id"),
+            "{found:#?}"
+        );
+        assert_eq!(work.1, 2, "the duplicate's name and its original's");
     }
 
     /// #2122: a run places its findings from the index's documents, looked
