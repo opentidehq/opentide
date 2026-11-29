@@ -332,6 +332,40 @@ fn a_failed_plan_puts_error_right_after_the_warnings() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
+/// A YAML file that ends inside `[` is reported on the line after its last
+/// (#1659): the frame of `validate` and of `deploy` draws the last line with
+/// the marker after it, with or without a final line break, while the
+/// location and the `--json` position stay the parser's.
+#[test]
+fn a_yaml_error_past_the_last_line_is_framed_on_the_last_line() {
+    for text in ["name: [\n", "name: ["] {
+        let ws = workspace();
+        std::fs::write(ws.join("objects/rules/broken.yaml"), text).unwrap();
+        let frame = "  ╭─▶ objects/rules/broken.yaml:2:1\n  \
+                       │\n\
+                     1 │ name: [\n  \
+                       │        ━\n";
+        for args in [
+            &["validate"][..],
+            &["deploy", "--strategy", "PREVIEW", "--all", "--dry-run"],
+        ] {
+            let ran = deploy(&ws, args, &[("OPENTIDE_OUTPUT", "plain".to_owned())]);
+            let text_out = format!("{}{}", ran.stdout, ran.stderr);
+            assert!(text_out.contains(frame), "{args:?} {text:?}:\n{text_out}");
+        }
+        let ran = deploy(&ws, &["--json", "validate"], &[]);
+        let document: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+        let issue = document["report"]["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|issue| issue["code"] == "yaml_parse")
+            .unwrap_or_else(|| panic!("no yaml_parse: {document}"));
+        assert_eq!((&issue["line"], &issue["column"]), (&2.into(), &1.into()));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+}
+
 /// `--json deploy --strategy RELEASE --all --dry-run` run from `cwd`.
 fn release_all(cwd: &Path) -> Ran {
     deploy(

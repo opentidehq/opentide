@@ -25,7 +25,9 @@
 //! `human` mode the location is an OSC 8 link and query lines are coloured as
 //! the editor colours them.
 
-use super::diagnostic::{Diagnostic, Severity, Sources, relative_path, sort_diagnostics};
+use super::diagnostic::{
+    Diagnostic, Severity, Sources, relative_path, sort_diagnostics, split_yaml_lines,
+};
 use super::glyphs;
 use super::text::{Colour, Text, cell_len};
 use crate::env::Env;
@@ -423,6 +425,31 @@ impl QueryHighlighter {
     }
 }
 
+/// `diagnostic` with its place moved to the end of the file when its line is
+/// the one right after the last the file has: a parser that reaches the end
+/// of the stream inside a value (`name: [`) reports that line, which has no
+/// text to draw. The frame then shows the last line with the marker one
+/// column past its last character, as rustc does for an unexpected end of
+/// file. `None` when the line exists, the file cannot be read or it is empty.
+/// A line further past the end is no end-of-file position (the finding is
+/// stale or wrong), so it is drawn as reported, with no source row.
+/// Only the source rows move: the headline's location, the `--json` document,
+/// SARIF and the CI sinks keep the finding's own `line` and `column`.
+fn at_end_of_file(diagnostic: &Diagnostic, sources: &mut dyn Sources) -> Option<Diagnostic> {
+    let (path, line) = (diagnostic.file_path.as_deref()?, diagnostic.line?);
+    let lines = split_yaml_lines(sources.text(path)?);
+    let last = lines.last()?;
+    if line != lines.len() + 1 {
+        return None;
+    }
+    let mut moved = diagnostic.clone();
+    moved.line = Some(lines.len());
+    moved.column = Some(last.chars().count() + 1);
+    moved.end_line = None;
+    moved.end_column = None;
+    Some(moved)
+}
+
 impl Frames {
     /// The lines of one diagnostic's frame.
     #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
@@ -432,6 +459,12 @@ impl Frames {
         sources: &mut dyn Sources,
         mut styles: Option<&mut QueryHighlighter>,
     ) -> Vec<Text> {
+        // The headline's location stays where the finding is (the `✗` line,
+        // the message and `--json` say the same); the source rows are drawn
+        // at the end of the file when that is where it points.
+        let reported = diagnostic;
+        let moved = at_end_of_file(diagnostic, sources);
+        let diagnostic = moved.as_ref().unwrap_or(diagnostic);
         let style = severity_style(diagnostic.severity);
         let bold = Style::new().bold();
         let mut header = Text::default();
@@ -490,7 +523,7 @@ impl Frames {
             text
         };
 
-        if let Some(location) = location(diagnostic, &self.cwd) {
+        if let Some(location) = location(reported, &self.cwd) {
             let opener = if source.is_some() || !notes.is_empty() {
                 glyphs::FRAME_OPEN
             } else {
@@ -500,14 +533,8 @@ impl Frames {
             line.append(opener, &blue);
             line.push_str(" ");
             let url = if self.links {
-                diagnostic.file_path.as_deref().and_then(|path| {
-                    link_url(
-                        path,
-                        diagnostic.line,
-                        diagnostic.column,
-                        &self.cwd,
-                        &self.env,
-                    )
+                reported.file_path.as_deref().and_then(|path| {
+                    link_url(path, reported.line, reported.column, &self.cwd, &self.env)
                 })
             } else {
                 None
@@ -806,6 +833,7 @@ pub fn render_fixed(changes: &[FixedValue], cwd: &Path, colour: Colour) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::diagnostic::MemorySources;
 
     const FAMILY: &str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
     const HEART: &str = "\u{2764}\u{fe0f}";
@@ -1243,5 +1271,86 @@ mod tests {
             "fixed: objects/x.yaml:8:8 \"clearr\" → \"clear\"\n\n"
         );
         assert_eq!(render_fixed(&[], Path::new("/"), Colour::None), "");
+    }
+
+    /// The frame of a YAML end-of-stream error on `text`, as `plain` draws it.
+    fn frame_at_line(text: &str, line: usize) -> String {
+        let base = std::env::temp_dir().join("ws");
+        let file = base.join("objects").join("rule.yaml");
+        let mut sources = MemorySources::default();
+        sources.texts.insert(file.clone(), text.to_owned());
+        let mut diagnostic = Diagnostic::new("yaml_parse", Severity::Error, "bad YAML");
+        diagnostic.path = Some("objects/rule.yaml".into());
+        diagnostic.file_path = Some(file);
+        // What saphyr reports for an end of stream inside `[`: the position
+        // after the last line, which is empty.
+        diagnostic.line = Some(line);
+        diagnostic.column = Some(1);
+        diagnostic.end_line = Some(line);
+        diagnostic.end_column = Some(2);
+        let frames = Frames {
+            colour: Colour::None,
+            links: false,
+            columns: None,
+            highlight: false,
+            cwd: base,
+            env: Env::default(),
+        };
+        frames.render(&[diagnostic], &mut sources, false)
+    }
+
+    #[test]
+    fn a_line_past_the_end_of_the_file_draws_the_last_line_with_the_marker_after_it() {
+        // With and without the final line break the file has the same last
+        // line: `name: [` is 7 characters, so the marker is at column 8.
+        let expected = "error[yaml_parse]: bad YAML\n  \
+             ╭─▶ objects/rule.yaml:2:1\n  \
+             │\n\
+             1 │ name: [\n  \
+             │        ━\n\n";
+        assert_eq!(frame_at_line("name: [\n", 2), expected);
+        assert_eq!(frame_at_line("name: [", 2), expected);
+        assert_eq!(frame_at_line("name: [\r\n", 2), expected);
+        // The line before it is shown when it has text, as for any finding.
+        assert_eq!(
+            frame_at_line("a: 1\nb: [\n", 3),
+            "error[yaml_parse]: bad YAML\n  \
+             ╭─▶ objects/rule.yaml:3:1\n  \
+             │\n\
+             1 │ a: 1\n\
+             2 │ b: [\n  \
+             │     ━\n\n"
+        );
+    }
+
+    #[test]
+    fn a_line_inside_the_file_or_a_file_with_no_lines_is_drawn_as_reported() {
+        assert!(frame_at_line("name: [\n", 1).contains("objects/rule.yaml:1:1\n"));
+        // Further past the end is no end of file: the location alone.
+        assert_eq!(
+            frame_at_line("name: [\n", 9),
+            "error[yaml_parse]: bad YAML\n  ╰─▶ objects/rule.yaml:9:1\n\n"
+        );
+        // Nothing to draw: the location alone, where the finding says.
+        assert_eq!(
+            frame_at_line("", 2),
+            "error[yaml_parse]: bad YAML\n  ╰─▶ objects/rule.yaml:2:1\n\n"
+        );
+    }
+
+    #[test]
+    fn moving_a_frame_to_the_end_of_the_file_leaves_the_finding_alone() {
+        let file = PathBuf::from("rule.yaml");
+        let mut sources = MemorySources::default();
+        sources.texts.insert(file.clone(), "name: [\n".to_owned());
+        let mut diagnostic = Diagnostic::new("yaml_parse", Severity::Error, "bad YAML");
+        diagnostic.file_path = Some(file);
+        diagnostic.line = Some(2);
+        diagnostic.column = Some(1);
+        let moved = at_end_of_file(&diagnostic, &mut sources).unwrap();
+        assert_eq!((moved.line, moved.column), (Some(1), Some(8)));
+        assert_eq!((diagnostic.line, diagnostic.column), (Some(2), Some(1)));
+        diagnostic.line = Some(1);
+        assert_eq!(at_end_of_file(&diagnostic, &mut sources), None);
     }
 }

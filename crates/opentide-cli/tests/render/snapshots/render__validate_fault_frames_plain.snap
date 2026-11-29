@@ -1,6 +1,5 @@
 ---
 source: crates/opentide-cli/tests/render.rs
-expression: candidate
 ---
 error[deployment_state_uuid_mismatch]: <WS>/.opentide/states/deployment/1fe3b71b-24be-4604-9b91-72cb32381bfc.json records object_uuid '00000000-0000-4000-8000-000000000001', but its file name is '1fe3b71b-24be-4604-9b91-72cb32381bfc'
   ╰─▶ .opentide/states/deployment/1fe3b71b-24be-4604-9b91-72cb32381bfc.json
@@ -242,9 +241,14 @@ error[kql_unknown_column]: 'EventIDD' is not a column of SecurityEvent
    ╰─ help: try: EventID
 
 error[yaml_parse]: Could not parse object YAML: did not find expected ',' or ']'
-  ╭─▶ objects/rules/encoded-spray-rule-0023.yaml:53:1
-  ├─ note: while parsing a flow sequence that starts at line 52, column 9
-  ╰─ help: look at the indentation, a missing ':' or an unclosed quote at or just before this position
+   ╭─▶ objects/rules/encoded-spray-rule-0023.yaml:53:1
+   │
+51 │       selection: All
+52 │ broken: [unclosed
+   │                  ━
+   │
+   ├─ note: while parsing a flow sequence that starts at line 52, column 9
+   ╰─ help: look at the indentation, a missing ':' or an unclosed quote at or just before this position
 
 error[vocab_unknown]: 'clearr' is not a TLP value
   ╭─▶ objects/rules/encoded-tunnel-rule-0011.yaml:9:8
@@ -600,9 +604,14 @@ error[falco_parse_error]: expected a string value or a field with a valid transf
    ╰─ help: the Falco condition reference: https://falco.org/docs/concepts/rules/conditions/
 
 error[yaml_parse]: Could not parse object YAML: did not find expected ',' or ']'
-  ╭─▶ objects/rules/rogue-relay-rule-0035.yaml:59:1
-  ├─ note: while parsing a flow sequence that starts at line 58, column 9
-  ╰─ help: look at the indentation, a missing ':' or an unclosed quote at or just before this position
+   ╭─▶ objects/rules/rogue-relay-rule-0035.yaml:59:1
+   │
+57 │     query: process_name:mshta.exe AND process_cmdline:*encoded*
+58 │ broken: [unclosed
+   │                  ━
+   │
+   ├─ note: while parsing a flow sequence that starts at line 58, column 9
+   ╰─ help: look at the indentation, a missing ':' or an unclosed quote at or just before this position
 
 error[eql_argument_type]: the first argument of `length` must be a string, found integer `1`
    ╭─▶ objects/rules/scheduled-beacon-rule-0047.yaml:76:28

@@ -257,8 +257,13 @@ source: crates/opentide-cli/tests/render.rs
 [34m  │[0m             [1m[31m━━━━━━━━━━[0m
 
 [1m[31merror[yaml_parse][0m[1m: Could not parse object YAML: did not find expected ',' or ']'[0m
-  [34m╭─▶[0m ]8;;file://<WS>/objects/rules/encoded-spray-rule-0023.yaml\objects/rules/encoded-spray-rule-0023.yaml:53:1]8;;\
-  [34m╰─[0m [1m[34mnote:[0m while parsing a flow sequence that starts at line 52, column 9
+   [34m╭─▶[0m ]8;;file://<WS>/objects/rules/encoded-spray-rule-0023.yaml\objects/rules/encoded-spray-rule-0023.yaml:53:1]8;;\
+[34m   │[0m
+[34m51 │[0m       selection: All
+[34m52 │[0m broken: [unclosed
+[34m   │[0m                  [1m[31m━[0m
+[34m   │[0m
+   [34m╰─[0m [1m[34mnote:[0m while parsing a flow sequence that starts at line 52, column 9
 
 [1m[33mwarning[falco_unknown_list][0m[1m: `nope_list` is not a list of this block or of the Falco default rules:[0m
   [1mit is compared as the single value 'nope_list'[0m
@@ -610,8 +615,13 @@ source: crates/opentide-cli/tests/render.rs
    [34m╰─[0m [1m[36mhelp:[0m opentide explain lookback_zero describes it
 
 [1m[31merror[yaml_parse][0m[1m: Could not parse object YAML: did not find expected ',' or ']'[0m
-  [34m╭─▶[0m ]8;;file://<WS>/objects/rules/rogue-relay-rule-0035.yaml\objects/rules/rogue-relay-rule-0035.yaml:59:1]8;;\
-  [34m╰─[0m [1m[34mnote:[0m while parsing a flow sequence that starts at line 58, column 9
+   [34m╭─▶[0m ]8;;file://<WS>/objects/rules/rogue-relay-rule-0035.yaml\objects/rules/rogue-relay-rule-0035.yaml:59:1]8;;\
+[34m   │[0m
+[34m57 │[0m     query: process_name:mshta.exe AND process_cmdline:*encoded*
+[34m58 │[0m broken: [unclosed
+[34m   │[0m                  [1m[31m━[0m
+[34m   │[0m
+   [34m╰─[0m [1m[34mnote:[0m while parsing a flow sequence that starts at line 58, column 9
 
 [1m[33mwarning[lookback_long][0m[1m: scheduling.lookback exceeds 1h: in Elastic it is overlap added to interval,[0m
   [1mnot the whole query window as in Sentinel[0m
