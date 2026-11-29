@@ -50,8 +50,10 @@ cargo test -p opentide-analysis --test corpus_gate --test parser_baseline --test
 `src/tests.rs` (the grammar, every code with its RFC example, the single walk's visit count),
 `tests/published.rs` (Datadog's 2,895 published queries: no error but `EXCEPTIONS.toml`'s, the
 count of each code pinned), `tests/parser_depth.rs` (a million characters of every token class
-on a 1 MB stack), `tests/long_runs.rs` (growth, never absolute time), `tests/trees.rs` and
-`tests/ast_conformance.rs`. The VRL oracle is `scripts/engine/oracles/datadog/`.
+on a 1 MB stack), `tests/long_runs.rs` (growth, never absolute time), `tests/lexer_corpus.rs`
+and `tests/parser_corpus.rs` (every fixture, published query and broken twin: the lexemes tile
+it, the tree holds every byte, no toolkit guard fires, a valid fixture parses clean),
+`tests/trees.rs` and `tests/ast_conformance.rs`. The VRL oracle is `scripts/engine/oracles/datadog/`.
 
 ## Do not
 
