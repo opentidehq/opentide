@@ -351,12 +351,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         owner: "#2236",
         why: "checks match SyntaxKind and walk children by hand",
     },
-    Exception {
-        language: "kql",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "only the conformance hooks of src/inspect.rs read the generated AST",
-    },
 ];
 
 /// A failure of the check.
