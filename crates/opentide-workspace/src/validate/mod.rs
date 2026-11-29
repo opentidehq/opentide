@@ -6,11 +6,11 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, and every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`); warnings `deprecated_field`, `platform_not_enabled` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `platform_not_enabled` |
 //! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`; warnings `asset_unknown` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
-//! | `schema`, once nothing else failed | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
+//! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
 //! | every run | `nested_object_file` (warning), `scope_no_match`, `file_not_found` |
 //!
 //! The online part of `cve` asks the host's [`CveCheck`] (UC-4.4, #834);
@@ -124,6 +124,13 @@ impl Check {
                 "deployment_state_uuid_mismatch",
                 "deployment_state_platform",
                 "deployment_state_shape",
+                // The compile check's, which the `schema` check runs once
+                // nothing else failed (#1909).
+                "compile_missing_field",
+                "compile_invalid_value",
+                "compile_empty_block",
+                "compile_invalid_rule",
+                "compile_failed",
             ],
             Self::Cve => &["invalid_cve"],
             Self::Queries => &[
@@ -166,6 +173,11 @@ pub const VALIDATION_CODES: &[&str] = &[
     "api_key_literal",
     "asset_unknown",
     "chaining_relation_unknown",
+    "compile_empty_block",
+    "compile_failed",
+    "compile_invalid_rule",
+    "compile_invalid_value",
+    "compile_missing_field",
     "config_enum_unknown",
     "config_parse",
     "cve_lookup_unavailable",
@@ -2450,6 +2462,36 @@ mod tests {
         for (code, _) in ELSEWHERE {
             assert!(opentide_core::codes::ALL.contains(code), "{code}");
         }
+        // The compile check's codes (`opentide-compile`, above this crate)
+        // have no entry in `codes::ALL`, but each has an `explain` page, and
+        // the `schema` check runs them: a page with no place here fails.
+        let pages =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/opentide/data/diagnostics");
+        let mut compile_pages = BTreeSet::new();
+        for entry in std::fs::read_dir(&pages).expect("the explain pages") {
+            let name = entry
+                .expect("a page")
+                .file_name()
+                .to_string_lossy()
+                .into_owned();
+            if let Some(code) = name
+                .strip_suffix(".md")
+                .filter(|c| c.starts_with("compile_"))
+            {
+                compile_pages.insert(code.to_owned());
+            }
+        }
+        assert!(!compile_pages.is_empty(), "no compile_* pages in {pages:?}");
+        let schema_compile: BTreeSet<String> = Check::Schema
+            .issue_codes()
+            .iter()
+            .filter(|code| code.starts_with("compile_"))
+            .map(|code| (*code).to_owned())
+            .collect();
+        assert_eq!(
+            schema_compile, compile_pages,
+            "the compile_* codes the schema check fails on, and the compile_* explain pages"
+        );
     }
 
     /// A constraint code fails the `schema` check on an object's model

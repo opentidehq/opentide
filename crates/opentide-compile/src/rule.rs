@@ -102,6 +102,15 @@ pub mod codes {
     pub const COMPILE_INVALID_RULE: &str = "compile_invalid_rule";
     /// Any other failure.
     pub const COMPILE_FAILED: &str = "compile_failed";
+
+    /// Every code above.
+    pub const ALL: [&str; 5] = [
+        COMPILE_MISSING_FIELD,
+        COMPILE_INVALID_VALUE,
+        COMPILE_EMPTY_BLOCK,
+        COMPILE_INVALID_RULE,
+        COMPILE_FAILED,
+    ];
 }
 
 /// A rule a platform cannot compile: a stable code, the reason alone, and
