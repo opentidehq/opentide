@@ -106,11 +106,16 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   pass for the command's now and then (more often under load and coverage instrumentation).
   What xtask touches after the exec (the language server's reader thread and messages) is not
   in the child's floor, so the read does not wait for the reap.
-- A command-line scenario runs through a fresh xtask process (`bench --internal-measure`,
+- A command-line scenario runs through a small process of its own (`src/bin/bench-measure.rs`,
   `measure::run_isolated`) that spawns the command, waits for it and writes its time and
-  `wait4` numbers to a file: the floor is that small process's memory (a few MiB), not the
-  benchmark's (18 to 32 MiB by profile), which the smallest Rust commands (`rules unreviewed`,
-  about 14 MiB) peak under. The language server is spawned directly: its time ends at its first
+  `wait4` numbers to a file: the floor is that process's memory (about 2 MiB), not xtask's
+  (17 to 32 MiB by profile: a debug `xtask` holds 17 MiB at start, the relocations of an
+  executable that links the whole workspace, and grows with it), which the smallest Rust
+  commands (`rules unreviewed`, about 16 MiB) peak under. It was once a mode of `xtask` itself;
+  the nightly's bench job failed when the floor passed the command's peak (#1749). It shares no
+  code with the `xtask` library, which would bring that memory back. `cargo xtask` builds only
+  the `xtask` binary (`default-run`), so `run_isolated` builds `bench-measure` when it is not
+  next to xtask. The language server is spawned directly: its time ends at its first
   diagnostics, and it peaks far above the floor.
 - The `memory_*` tests of `measure` and `lsp` measure this process's own mark, which the other
   tests of a plain `cargo test` (threads of one process) move: each runs itself again in a child

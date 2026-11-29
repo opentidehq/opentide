@@ -10,6 +10,7 @@
 //! fields are replaced, so running setup from another workspace points
 //! Claude Desktop at that one.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use super::jsonc;
@@ -81,17 +82,46 @@ pub fn home(os: Os, env: &Env) -> Option<PathBuf> {
 ///   ignore).
 pub fn config_path(os: Os, env: &Env, home: Option<&Path>) -> Option<PathBuf> {
     let set = |name: &str| env.get(name).filter(|value| !value.is_empty());
+    let home = home.map(Path::as_os_str);
     let folder = match os {
-        Os::MacOs => home?.join("Library").join("Application Support"),
+        Os::MacOs => join(os, &join(os, home?, "Library"), "Application Support"),
         Os::Windows => set("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| home.map(|home| home.join("AppData").join("Roaming")))?,
+            .map(OsString::from)
+            .or_else(|| home.map(|home| join(os, &join(os, home, "AppData"), "Roaming")))?,
+        // The XDG specification ignores a relative `XDG_CONFIG_HOME`; an
+        // absolute path here starts with `/` whichever system runs this.
         Os::Other => set("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|folder| folder.is_absolute())
-            .or_else(|| home.map(|home| home.join(".config")))?,
+            .filter(|folder| folder.starts_with('/'))
+            .map(OsString::from)
+            .or_else(|| home.map(|home| join(os, home, ".config")))?,
     };
-    Some(folder.join("Claude").join(CONFIG_FILE))
+    Some(PathBuf::from(join(
+        os,
+        &join(os, &folder, "Claude"),
+        CONFIG_FILE,
+    )))
+}
+
+/// `base` and `part` joined with `os`'s separator (`\` on Windows, `/`
+/// elsewhere), not the separator of the system running this: the path of a
+/// file on `os` is the same whichever system asks for it. `base` keeps its
+/// own bytes, so a home folder that is not UTF-8 survives.
+fn join(os: Os, base: &OsStr, part: &str) -> OsString {
+    let (separator, accepted): (&str, &[u8]) = if os == Os::Windows {
+        ("\\", b"\\/")
+    } else {
+        ("/", b"/")
+    };
+    let mut joined = base.to_os_string();
+    if !base
+        .as_encoded_bytes()
+        .last()
+        .is_some_and(|last| accepted.contains(last))
+    {
+        joined.push(separator);
+    }
+    joined.push(part);
+    joined
 }
 
 /// The command Claude Desktop runs to start the server.
@@ -363,34 +393,42 @@ mod tests {
 
     #[test]
     fn the_configuration_is_where_each_systems_claude_desktop_reads_it() {
-        let home = Path::new("/home/é😀");
-        let file = |folder: &Path| folder.join("Claude").join(CONFIG_FILE);
-        let xdg = env(&[("XDG_CONFIG_HOME", "/xdg"), ("APPDATA", "/appdata")]);
+        // Each system's paths are spelled with its own separator, so the
+        // expectations are the same on whichever system runs the test.
+        let unix_home = Path::new("/home/é😀");
+        let windows_home = Path::new(r"C:\Users\é😀");
+        let path = |text: &str| Some(PathBuf::from(text));
+        let xdg = env(&[("XDG_CONFIG_HOME", "/xdg"), ("APPDATA", r"D:\Roaming")]);
         assert_eq!(
-            config_path(Os::MacOs, &xdg, Some(home)),
-            Some(file(&home.join("Library/Application Support"))),
+            config_path(Os::MacOs, &xdg, Some(unix_home)),
+            path("/home/é😀/Library/Application Support/Claude/claude_desktop_config.json"),
             "macOS reads neither XDG_CONFIG_HOME nor APPDATA"
         );
         assert_eq!(
-            config_path(Os::Windows, &xdg, Some(home)),
-            Some(file(Path::new("/appdata")))
+            config_path(Os::Windows, &xdg, Some(windows_home)),
+            path(r"D:\Roaming\Claude\claude_desktop_config.json")
         );
         assert_eq!(
-            config_path(Os::Windows, &env(&[("APPDATA", "")]), Some(home)),
-            Some(file(&home.join("AppData").join("Roaming")))
+            config_path(Os::Windows, &env(&[("APPDATA", "")]), Some(windows_home)),
+            path(r"C:\Users\é😀\AppData\Roaming\Claude\claude_desktop_config.json")
         );
         assert_eq!(
-            config_path(Os::Other, &xdg, Some(home)),
-            Some(file(Path::new("/xdg")))
+            config_path(Os::Windows, &env(&[]), Some(Path::new(r"C:\"))),
+            path(r"C:\AppData\Roaming\Claude\claude_desktop_config.json"),
+            "no doubled separator after a drive root"
+        );
+        assert_eq!(
+            config_path(Os::Other, &xdg, Some(unix_home)),
+            path("/xdg/Claude/claude_desktop_config.json")
         );
         for unusable in ["", "relative/xdg"] {
             assert_eq!(
                 config_path(
                     Os::Other,
                     &env(&[("XDG_CONFIG_HOME", unusable)]),
-                    Some(home)
+                    Some(unix_home)
                 ),
-                Some(file(&home.join(".config"))),
+                path("/home/é😀/.config/Claude/claude_desktop_config.json"),
                 "{unusable:?}"
             );
         }
@@ -398,7 +436,7 @@ mod tests {
         assert_eq!(config_path(Os::Other, &env(&[]), None), None);
         assert_eq!(
             config_path(Os::Other, &xdg, None),
-            Some(file(Path::new("/xdg")))
+            path("/xdg/Claude/claude_desktop_config.json")
         );
     }
 

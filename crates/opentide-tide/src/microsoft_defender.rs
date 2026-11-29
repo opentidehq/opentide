@@ -461,8 +461,8 @@ fn named(
     textual: bool,
 ) -> Option<Named> {
     let first = *scalar.map.get(start)?;
-    let last = *scalar.map.get(end.checked_sub(1)?)?;
-    let span = ByteSpan::new(first, last + 1);
+    let after = scalar.host_end(end.checked_sub(1)?)?;
+    let span = ByteSpan::new(first, after);
     // Each byte of the name is the source byte after the one before.
     let replaceable = scalar
         .map

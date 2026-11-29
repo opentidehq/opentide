@@ -37,7 +37,6 @@ fn a_catalog_entered_on_a_thread_is_that_thread_s_alone_until_it_drops() {
     assert_eq!(before, (false, false, false));
     let workspace = Catalog {
         fields: Some(fields("workspace", &["clear", "house"])),
-        deprecations: None,
         visibility: Some(
             "[[logsources]]\nname = \"MyTable_CL\"\ndescription = \"x\"\nsystem = \"sentinel\"\n"
                 .into(),

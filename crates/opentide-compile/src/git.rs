@@ -250,6 +250,11 @@ fn env_path(env: OsEnv<'_>, name: &str, start: &Path) -> Option<PathBuf> {
     Some(absolute(&start.join(value)))
 }
 
+/// `path` without Windows' verbatim prefix, where it has a plain spelling.
+fn simple(path: PathBuf) -> PathBuf {
+    dunce::simplified(&path).to_path_buf()
+}
+
 /// `path`, absolute against the working directory (as written when that
 /// cannot be read).
 fn absolute(path: &Path) -> PathBuf {
@@ -263,6 +268,18 @@ fn absolute(path: &Path) -> PathBuf {
 /// checkout, or the repository is bare.
 #[must_use]
 pub fn discover_with(start: &Path, env: OsEnv<'_>) -> Option<(PathBuf, PathBuf)> {
+    // Both paths without Windows' verbatim prefix (`\\?\C:\...`), whichever
+    // spelling `start` and the environment came in: git does not read it
+    // (`fatal: not in a git directory`), and two spellings of one directory
+    // never compare equal.
+    let (top, git_dir) = discover_raw(start, env)?;
+    Some((
+        dunce::simplified(&top).to_path_buf(),
+        dunce::simplified(&git_dir).to_path_buf(),
+    ))
+}
+
+fn discover_raw(start: &Path, env: OsEnv<'_>) -> Option<(PathBuf, PathBuf)> {
     let work_tree = env_path(env, "GIT_WORK_TREE", start);
     if let Some(git_dir) = env_path(env, "GIT_DIR", start) {
         return named_repository(start, git_dir, work_tree);
@@ -287,8 +304,8 @@ pub fn discover_with(start: &Path, env: OsEnv<'_>) -> Option<(PathBuf, PathBuf)>
         let found = work_dir
             .as_deref()
             .or_else(|| git_dir.parent())
-            .and_then(|dir| gix_path::realpath(dir).ok());
-        let start = gix_path::realpath(start).ok();
+            .and_then(|dir| gix_path::realpath(dir).ok().map(simple));
+        let start = gix_path::realpath(start).ok().map(simple);
         if found.is_some_and(|found| Some(&found) != start.as_ref() && ceilings.contains(&found)) {
             return None;
         }
@@ -347,7 +364,9 @@ fn ceiling_dirs(value: &std::ffi::OsStr) -> Vec<PathBuf> {
         if dir.as_os_str().is_empty() {
             resolve = false;
         } else if dir.is_absolute() {
-            let resolved = resolve.then(|| gix_path::realpath(&dir).ok()).flatten();
+            let resolved = resolve
+                .then(|| gix_path::realpath(&dir).ok().map(simple))
+                .flatten();
             dirs.push(resolved.unwrap_or(dir));
         }
     }
@@ -1295,8 +1314,8 @@ pub fn commit_changes(
 /// `top` (`/`-separated, empty for the whole tree).
 fn pathspec_scope(start: &Path, top: &Path, folder: &str) -> String {
     let below = match (gix_path::realpath(start), gix_path::realpath(top)) {
-        (Ok(start), Ok(top)) => start
-            .strip_prefix(&top)
+        (Ok(start), Ok(top)) => dunce::simplified(&start)
+            .strip_prefix(dunce::simplified(&top))
             .ok()
             .map(|relative| {
                 relative
@@ -3109,7 +3128,7 @@ mod tests {
     #[test]
     fn git_dir_and_git_work_tree_name_a_bare_repository_and_its_work_tree() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let bare = root.join("dépôt.git");
         git_init(&bare, &["--bare"]);
         let work_tree = root.join("arbre 😀");
@@ -3128,8 +3147,8 @@ mod tests {
             ("GIT_WORK_TREE", Path::new("..")),
         ]);
         let (top, git_dir) = discover_with(&sub, &relative).unwrap();
-        assert_eq!(top.canonicalize().unwrap(), work_tree);
-        assert_eq!(git_dir.canonicalize().unwrap(), bare);
+        assert_eq!(dunce::canonicalize(top).unwrap(), work_tree);
+        assert_eq!(dunce::canonicalize(git_dir).unwrap(), bare);
         // A bare repository without `GIT_WORK_TREE` has no work tree.
         assert_eq!(discover_with(&sub, &os_lookup(&[("GIT_DIR", &bare)])), None);
         // `core.bare` wins over `core.worktree`, as in git.
@@ -3148,7 +3167,7 @@ mod tests {
     #[test]
     fn git_dir_alone_makes_the_running_directory_the_work_tree() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let repo = root.join("repo");
         git_init(&repo, &[]);
         let elsewhere = root.join("ailleurs");
@@ -3173,7 +3192,7 @@ mod tests {
     #[test]
     fn a_ceiling_directory_stops_the_search_above_the_start() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let repo = root.join("dépôt");
         git_init(&repo, &[]);
         let deep = repo.join("a").join("b");

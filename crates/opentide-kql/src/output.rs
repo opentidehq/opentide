@@ -3,8 +3,7 @@
 //!
 //! The column pass ([`crate::schema`]) follows the columns through every
 //! operator of the query; its schema after the last operator of the query's
-//! one tabular statement is the query's output. Run here without the comma
-//! quirk the diagnostics keep for now (#1386): `| project A, B, C` returns
+//! one tabular statement is the query's output: `| project A, B, C` returns
 //! exactly `A`, `B` and `C`.
 //!
 //! The inference says "unknown" ([`output`] is `None`) rather than guess:
@@ -340,13 +339,13 @@ mod tests {
     }
 
     #[test]
-    fn the_diagnostics_keep_the_comma_quirk() {
-        // #1386: the diagnostics still leave the schema open after a list
-        // of two items, while the output is exact.
+    fn the_diagnostics_follow_a_list_of_several_items() {
+        // #1386: a `project` of two items leaves exactly them, in the
+        // diagnostics as in the output.
         let query = "DeviceEvents | project DeviceId, ReportId | where Nope == 1";
         let diagnostics = crate::analyze(query, Dialect::Defender).diagnostics;
         assert!(
-            !diagnostics
+            diagnostics
                 .iter()
                 .any(|d| d.code == opentide_core::codes::KQL_UNKNOWN_COLUMN),
             "{diagnostics:?}"

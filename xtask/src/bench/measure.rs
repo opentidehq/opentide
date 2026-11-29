@@ -233,26 +233,67 @@ fn run_with(
     })
 }
 
-/// The hidden mode in which xtask measures one command for its parent
-/// ([`run_isolated`], [`measure_here`]).
-pub const INTERNAL_MEASURE: &str = "--internal-measure";
+/// The small executable that measures one command for xtask
+/// (`src/bin/bench-measure.rs`, [`run_isolated`]).
+pub const MEASURE_BIN: &str = "bench-measure";
 
-/// [`run`], through a fresh xtask process that spawns `command`, waits for
-/// it and writes what it measured to a file in `run`: the command's floor
-/// ([`own_peak_rss`]) is that small process's memory, not the benchmark's.
-/// A Rust command can peak below a running xtask (`rules unreviewed`, about
-/// 14 MiB, against 18 to 32 MiB by xtask's profile) and would be refused
-/// ([`distinct_from_own`]). The command keeps `command`'s program,
+/// The path of [`MEASURE_BIN`], next to xtask's own executable (under
+/// `deps/` when this is a test binary: one level up), built first when it is
+/// not there: `cargo xtask` builds only the `xtask` binary.
+fn measure_bin() -> Result<PathBuf> {
+    let exe = std::env::current_exe().context("find xtask's own executable")?;
+    let mut dir = exe
+        .parent()
+        .context("xtask's executable has no directory")?
+        .to_path_buf();
+    if dir.file_name().is_some_and(|name| name == "deps") {
+        dir.pop();
+    }
+    let path = dir.join(format!("{MEASURE_BIN}{}", std::env::consts::EXE_SUFFIX));
+    if path.is_file() {
+        return Ok(path);
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut build = Command::new(cargo);
+    build
+        .args([
+            "build",
+            "--locked",
+            "--quiet",
+            "--package",
+            "xtask",
+            "--bin",
+        ])
+        .arg(MEASURE_BIN);
+    if dir.file_name().is_some_and(|name| name == "release") {
+        build.arg("--release");
+    }
+    let status = build
+        .status()
+        .with_context(|| format!("build {MEASURE_BIN}"))?;
+    if !status.success() || !path.is_file() {
+        bail!(
+            "cargo build --bin {MEASURE_BIN} did not make {}",
+            path.display()
+        );
+    }
+    Ok(path)
+}
+
+/// [`run`], through a small process ([`MEASURE_BIN`]) that spawns `command`,
+/// waits for it and writes what it measured to a file in `run`: the command's
+/// floor ([`own_peak_rss`]) is that process's memory (about 2 MiB), not
+/// xtask's. A Rust command can peak below a running xtask (`rules
+/// unreviewed`, about 16 MiB, against the 17 to 32 MiB xtask holds by its
+/// profile, from the relocations of an executable that links the whole
+/// workspace) and would be refused ([`distinct_from_own`]). The command keeps `command`'s program,
 /// arguments, directory and environment (`command` clears the inherited
 /// one, as [`command`] does); its output goes to `run`'s files. The time is
-/// the trampoline's, spawn to reap, so its own start is not counted.
+/// the measuring process's, spawn to reap, so its own start is not counted.
 pub fn run_isolated(command: &Command, run: &RunDir, inject: Option<Duration>) -> Result<Measured> {
     let result = run.root.join("measured.txt");
-    let xtask = std::env::current_exe().context("find xtask's own executable")?;
-    let mut trampoline = Command::new(xtask);
+    let mut trampoline = Command::new(measure_bin()?);
     trampoline
-        .arg("bench")
-        .arg(INTERNAL_MEASURE)
         .arg(&result)
         .arg(command.get_program())
         .args(command.get_args())
@@ -276,18 +317,15 @@ pub fn run_isolated(command: &Command, run: &RunDir, inject: Option<Duration>) -
     );
     let status = trampoline
         .status()
-        .context("run xtask's measuring process")?;
+        .with_context(|| format!("run {MEASURE_BIN}"))?;
     if !status.success() {
-        bail!(
-            "xtask's measuring process failed ({status}): {}",
-            run.stderr_tail()
-        );
+        bail!("{MEASURE_BIN} failed ({status}): {}", run.stderr_tail());
     }
     let text =
         std::fs::read_to_string(&result).with_context(|| format!("read {}", result.display()))?;
     let mut measured = parse_measured(&text).with_context(|| {
         format!(
-            "{}: not what {INTERNAL_MEASURE} writes: {text:?}",
+            "{}: not what {MEASURE_BIN} writes: {text:?}",
             result.display()
         )
     })?;
@@ -299,8 +337,9 @@ pub fn run_isolated(command: &Command, run: &RunDir, inject: Option<Duration>) -
     Ok(measured)
 }
 
-/// What [`measure_here`] writes: `wall_s peak_rss_bytes exit_code
+/// What [`MEASURE_BIN`] writes (the tests read it back): `wall_s peak_rss_bytes exit_code
 /// own_peak_rss`, `-` for a value it has not.
+#[cfg(test)]
 fn format_measured(measured: &Measured) -> String {
     let or_dash = |value: Option<String>| value.unwrap_or_else(|| "-".to_owned());
     format!(
@@ -337,21 +376,6 @@ fn optional<T: std::str::FromStr>(field: &str) -> Result<Option<T>, T::Err> {
     } else {
         field.parse().map(Some)
     }
-}
-
-/// `xtask bench --internal-measure RESULT PROGRAM ARGS...`: runs PROGRAM in
-/// this process's directory, environment and standard streams, measures it
-/// as [`run`] does, and writes the result to RESULT ([`run_isolated`]).
-///
-/// # Errors
-///
-/// The command cannot be spawned or waited for, or RESULT not written.
-pub fn measure_here(result: &Path, program: &str, args: &[String]) -> Result<()> {
-    let mut command = Command::new(program);
-    command.args(args);
-    let measured = run(&mut command, None)?;
-    std::fs::write(result, format_measured(&measured))
-        .with_context(|| format!("write {}", result.display()))
 }
 
 /// A child [`spawn`] started for measuring.
@@ -548,6 +572,38 @@ mod tests {
         assert!(measured.sample.wall_s > 0.0);
         assert!(measured.sample.peak_rss_bytes > 0, "wait4 reported no RSS");
         assert_eq!(run_dir.read_stdout().unwrap(), "hi\n");
+    }
+
+    #[test]
+    fn an_isolated_run_reports_its_exit_code_wall_time_and_rss() {
+        let root = scratch("isolated");
+        let run_dir = RunDir::prepare(&root, None).unwrap();
+        let command = command(
+            Path::new("sh"),
+            &["-c".into(), "echo hi; exit 3".into()],
+            &run_dir,
+        )
+        .unwrap();
+        let measured = run_isolated(&command, &run_dir, None).unwrap();
+        assert_eq!(measured.exit_code, Some(3));
+        assert!(measured.sample.wall_s > 0.0);
+        assert!(measured.sample.peak_rss_bytes > 0, "wait4 reported no RSS");
+        assert_eq!(run_dir.read_stdout().unwrap(), "hi\n");
+    }
+
+    /// The floor under an isolated run is the measuring process's own memory,
+    /// not xtask's: xtask holds about 17 MiB once started (the relocations of
+    /// an executable that links the whole workspace), which a command like
+    /// `rules unreviewed` peaks under (the nightly's bench job failed on it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_isolated_runs_floor_is_far_below_xtasks() {
+        let root = scratch("floor");
+        let run_dir = RunDir::prepare(&root, None).unwrap();
+        let command = command(Path::new("true"), &[], &run_dir).unwrap();
+        let measured = run_isolated(&command, &run_dir, None).unwrap();
+        let floor = measured.own_peak_rss.expect("VmHWM is read on Linux");
+        assert!(floor < 8 << 20, "the measuring process held {floor} bytes");
     }
 
     // Reads /proc (VmHWM, clear_refs) and Linux's ru_maxrss semantics.

@@ -210,7 +210,13 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
     let mut lhs = match p.current() {
         K::STRING | K::NUMBER | K::TIMESPAN | K::TYPED_LITERAL | K::BOOLEAN | K::NULL_KW => {
             let m = p.start();
+            let string = p.current() == K::STRING;
             p.bump();
+            // Kusto reads a run of string literals (`"a" 'b' @"c"`) as one
+            // constant: one `LITERAL` holds every token of the run.
+            while string && p.current() == K::STRING {
+                p.bump();
+            }
             p.done(m, K::LITERAL)
         }
         K::DYNAMIC_KW if p.nth(1) == K::L_PAREN => dynamic_literal(p),

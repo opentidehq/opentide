@@ -524,3 +524,146 @@ fn a_value_only_a_check_refuses_still_compiles() {
     let Json::Str(text) = out else { panic!() };
     assert!(text.contains("\"minimumEngineVersion\":-1"), "{text}");
 }
+
+/// A workspace whose rule holds `block` and whose Sysdig configuration has
+/// the tenant `lab` and `modifiers` (TOML: `[[modifiers]]` tables).
+fn workspace_with_modifiers(block: &str, modifiers: &str) -> Workspace {
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/ws/.opentide/configurations/platforms");
+    fs.create_dir("/ws/objects/rules");
+    fs.write(
+        "/ws/objects/rules/r.yaml",
+        format!(
+            "name: Rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n\
+             description: d\nconfigurations:\n  sysdig:\n{block}"
+        ),
+    );
+    fs.write(
+        "/ws/.opentide/configurations/platforms/sysdig.toml",
+        format!(
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n\
+             strategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"https://lab.invalid\"\n\
+             api_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n{modifiers}"
+        ),
+    );
+    Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        Options {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap()
+}
+
+/// The dry run's entries of the rule for `tenants`, and the same rule's
+/// entry for no tenant (its modifiers do not apply).
+fn entries(block: &str, modifiers: &str, tenants: &[&str]) -> (Json, Json) {
+    let workspace = workspace_with_modifiers(block, modifiers);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    );
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let object = index.get("rule", UUID).unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    let key = PlatformKey::new("sysdig");
+    let tenants: Vec<String> = tenants.iter().map(|name| (*name).to_owned()).collect();
+    (
+        preview::preview_on(&cx, &key, &rule, &tenants),
+        preview::preview(&cx, &key, &rule),
+    )
+}
+
+/// A `[[modifiers]]` table for the tenant `lab` with `modifications` (TOML
+/// lines).
+fn modifier(modifications: &str) -> String {
+    format!(
+        "[[modifiers]]\nname = \"lab\"\n[modifiers.conditions]\ntenants = [\"lab\"]\n\
+         [modifiers.modifications]\n{modifications}\n"
+    )
+}
+
+/// The block every modifier test starts from: a macro, a list and an
+/// exception, each of ASCII text, and a list item Falco reads as written.
+const MODIFIED_BLOCK: &str = "    status: STAGING\n    condition: m and proc.name in (l)\n    \
+     macros:\n    - name: m\n      condition: proc.pname = base\n    lists:\n    - name: l\n      \
+     items: [bash, 1.50]\n    exceptions:\n    - name: e\n      fields: proc.name\n      \
+     comps: =\n      values: [sh]\n";
+
+/// The `details` object of a dry run's entry, as compact text.
+fn sent_details(entry: &Json) -> String {
+    entry
+        .get("api_request")
+        .and_then(|request| request.get("details"))
+        .unwrap_or_else(|| panic!("no details: {}", entry.to_compact()))
+        .to_compact()
+}
+
+/// A tenant's `[[modifiers]]` on `macros` change the condition the dry run
+/// shows, as they change the one a deploy sends (#2196): the compile reads
+/// the key from the rule's node, which a modifier did not reach. The
+/// modifier's non-ASCII text is in it; a run for no tenant is unchanged.
+#[test]
+fn a_modifier_on_macros_changes_the_condition() {
+    let modifiers =
+        modifier("macros = [{ name = \"m\", condition = \"proc.pname = \\\"é😀\\\"\" }]");
+    let (entry, offline) = entries(MODIFIED_BLOCK, &modifiers, &["lab"]);
+    let details = sent_details(&entry);
+    assert!(details.contains("proc.pname = \\\"é😀\\\""), "{details}");
+    assert!(!details.contains("base"), "{details}");
+    assert_eq!(entry.get("tenant").and_then(Json::as_str), Some("lab"));
+    let unchanged = sent_details(&offline);
+    assert!(unchanged.contains("proc.pname = base"), "{unchanged}");
+    assert!(!unchanged.contains("é😀"), "{unchanged}");
+}
+
+/// A modifier on `lists` changes the items the condition expands to, and
+/// leaves the scalars of the keys it did not touch as the file writes them.
+#[test]
+fn a_modifier_on_lists_changes_the_expanded_items() {
+    let modifiers = modifier("lists = [{ name = \"l\", items = [\"é😀\", \"ünï\"] }]");
+    let (entry, offline) = entries(MODIFIED_BLOCK, &modifiers, &["lab"]);
+    let details = sent_details(&entry);
+    assert!(details.contains("proc.name in ( é😀, ünï )"), "{details}");
+    assert!(!details.contains("bash"), "{details}");
+    let unchanged = sent_details(&offline);
+    assert!(
+        unchanged.contains("proc.name in ( bash, 1.50 )"),
+        "{unchanged}"
+    );
+}
+
+/// A modifier on `exceptions` changes the exceptions sent.
+#[test]
+fn a_modifier_on_exceptions_changes_the_exceptions_sent() {
+    let modifiers = modifier(
+        "exceptions = [{ name = \"e\", fields = \"proc.name\", comps = \"=\", values = \
+         [\"é😀\"] }]",
+    );
+    let (entry, offline) = entries(MODIFIED_BLOCK, &modifiers, &["lab"]);
+    let details = sent_details(&entry);
+    assert!(details.contains("\"values\":[\"é😀\"]"), "{details}");
+    assert!(!details.contains("\"sh\""), "{details}");
+    let unchanged = sent_details(&offline);
+    assert!(unchanged.contains("\"values\":[\"sh\"]"), "{unchanged}");
+}
+
+/// A modifier on one of the three keys leaves the other two as the file
+/// writes them: `1.50` stays `1.50` in the list beside a modified macro and
+/// exception.
+#[test]
+fn a_modifier_leaves_the_untouched_keys_text_as_written() {
+    let modifiers = modifier(
+        "macros = [{ name = \"m\", condition = \"proc.pname = é\" }]\nexceptions = \
+         [{ name = \"e\", fields = \"proc.name\", values = [\"ü\"] }]",
+    );
+    let (entry, _) = entries(MODIFIED_BLOCK, &modifiers, &["lab"]);
+    let details = sent_details(&entry);
+    assert!(details.contains("proc.name in ( bash, 1.50 )"), "{details}");
+    assert!(details.contains("proc.pname = é"), "{details}");
+}

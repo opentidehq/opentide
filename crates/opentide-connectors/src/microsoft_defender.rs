@@ -34,6 +34,7 @@ use crate::connector::{
 use crate::entra::CredentialNames;
 use crate::error::ConnectorError;
 use crate::retry::RetryPolicy;
+use crate::tenant::GRAPH_HOST;
 use crate::token::TokenCache;
 use crate::{HttpSettings, Secret};
 
@@ -197,7 +198,7 @@ impl MicrosoftDefender {
             DefenderError::Connector(ConnectorError::Answer {
                 platform: PLATFORM.into(),
                 tenant: cx.tenant.label.tenant.clone(),
-                address: "https://graph.microsoft.com".into(),
+                address: GRAPH_HOST.into(),
                 reason: format!("listing the detection rules: {error}"),
             })
         };
@@ -226,7 +227,7 @@ impl MicrosoftDefender {
                 return Err(DefenderError::Connector(ConnectorError::Answer {
                     platform: PLATFORM.into(),
                     tenant: cx.tenant.label.tenant.clone(),
-                    address: "https://graph.microsoft.com".into(),
+                    address: GRAPH_HOST.into(),
                     reason: format!(
                         "listing the detection rules: {}",
                         answer.not_json_page().unwrap_or_default()

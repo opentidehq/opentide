@@ -537,7 +537,7 @@ fn absolute(text: &str) -> Result<PathBuf, String> {
 }
 
 /// The hidden modes in which a child xtask works for a benchmark
-/// (`--internal-generate`, `--internal-measure`): `Some` with the exit code
+/// (`--internal-generate`): `Some` with the exit code
 /// when `args` (those after `bench`) name one. They are this binary calling
 /// itself, not part of the command line.
 pub fn internal(args: &[String]) -> Option<ExitCode> {
@@ -558,19 +558,6 @@ pub fn internal(args: &[String]) -> Option<ExitCode> {
                 ExitCode::from(2)
             }
         });
-    }
-    if let [flag, result, program, rest @ ..] = args
-        && flag == measure::INTERNAL_MEASURE
-    {
-        return Some(
-            match measure::measure_here(Path::new(result), program, rest) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("xtask bench {}: {err:#}", measure::INTERNAL_MEASURE);
-                    ExitCode::from(2)
-                }
-            },
-        );
     }
     None
 }

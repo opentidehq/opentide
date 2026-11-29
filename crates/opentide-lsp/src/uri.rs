@@ -135,7 +135,13 @@ mod tests {
             assert_eq!(uri_to_path(&path_to_uri(path)), path, "{path}");
         }
         assert_eq!(path_to_uri("/a b"), "file:///a%20b");
-        assert_eq!(uri_to_path("file:///C:/d%C3%A9t/%F0%9F%98%80"), "C:/dét/😀");
+        // A drive path is the platform's own: `C:\dét\😀` on Windows.
+        let drive = if cfg!(windows) {
+            "C:\\dét\\😀"
+        } else {
+            "C:/dét/😀"
+        };
+        assert_eq!(uri_to_path("file:///C:/d%C3%A9t/%F0%9F%98%80"), drive);
     }
 
     #[test]
