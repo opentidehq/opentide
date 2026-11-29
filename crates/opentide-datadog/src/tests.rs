@@ -598,3 +598,38 @@ fn multi_byte_text_is_read_whole_everywhere() {
         }
     }
 }
+
+/// The token the parser stopped before is found without recursing once per tree level (rowan's
+/// `token_at_offset` does): the nightly's macOS engine tests aborted on a 512 KiB-frame
+/// nesting ladder past the limit, in that call. A tree 20,000 levels deep, built level by level
+/// (no parse), on the browser module's 1 MB stack.
+#[test]
+fn the_token_at_an_offset_is_found_in_a_tree_of_any_depth() {
+    const LEVELS: usize = 20_000;
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(|| {
+            let mut builder = rowan::GreenNodeBuilder::new();
+            for _ in 0..LEVELS {
+                builder.start_node(K::GROUP.raw());
+            }
+            builder.token(K::WORD.raw(), "é");
+            builder.token(K::WORD.raw(), "x");
+            for _ in 0..LEVELS {
+                builder.finish_node();
+            }
+            let root = crate::SyntaxNode::new_root(builder.finish());
+            // A boundary between two tokens: the right one, as `right_biased` says.
+            let at_boundary = crate::token_right_of(&root, rowan::TextSize::from(2));
+            assert_eq!(at_boundary.map(|t| t.text().to_owned()), Some("x".into()));
+            let inside = crate::token_right_of(&root, rowan::TextSize::from(1));
+            assert_eq!(inside.map(|t| t.text().to_owned()), Some("é".into()));
+            let past = crate::token_right_of(&root, rowan::TextSize::from(9));
+            assert!(past.is_none());
+            // Deep trees drop recursively in rowan: leak this one rather than test its drop.
+            std::mem::forget(root);
+        })
+        .expect("a thread")
+        .join()
+        .expect("no stack overflow, no panic");
+}
