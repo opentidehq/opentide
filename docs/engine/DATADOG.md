@@ -21,7 +21,7 @@ behind Datadog's Observability Pipelines.
 |-------|-----------------|--------|
 | Syntax, precedence, profiles, every code | RFC §6.3 to §6.7 | `src/lexer.rs`, `src/parser.rs`, `src/datadog.ungram`, `src/check.rs` |
 | Reserved and standard attributes | Datadog's Default Standard Attributes table, DataDog/documentation@12f7b8d3 (BSD-3-Clause), facts only | `data/catalogs/datadog/` (`scripts/engine/sync_datadog_catalog.py`), `src/catalog.rs` |
-| Highlighting | RFC §6.8 (existing HighlightSpec captures only) | `src/check.rs` (the same walk as the checks) |
+| Highlighting | RFC §6.8 (existing HighlightSpec captures only) | `src/highlight.rs`, called by `src/check.rs`'s walk (the same walk as the checks) |
 | Accept-or-reject differential | VRL's `src/datadog/search/grammar.pest` at `1e3e2e8a` (MPL-2.0), CI only | `scripts/engine/oracles/datadog/` |
 
 Phase 1 of the RFC brought the language; phase 2 brought the `datadog` platform: a block's
