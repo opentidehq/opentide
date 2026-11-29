@@ -151,6 +151,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
+- **`Workspace::invalidate` reports a nested file that came, went or changed** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). A file below a family's folder (`Index::nested`) has no parse, so it was never in `Invalidation::changed`, and `identity_changed` stayed false: a host that keeps findings by file and checks only `changed` again (the language server) kept a stale `nested_object_file`, or never showed a new one. Such a file is now in `changed`, and `identity_changed` is set.
 
 ## [1.1.0] - 2026-11-26
 
