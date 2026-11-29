@@ -12,6 +12,8 @@
     reason = "a test helper: a broken recording is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
 

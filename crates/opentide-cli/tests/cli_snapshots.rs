@@ -10,6 +10,8 @@
     reason = "a test harness: a broken manifest or fixture is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/normalise.rs"]
 mod normalise;
 #[path = "common/replay.rs"]

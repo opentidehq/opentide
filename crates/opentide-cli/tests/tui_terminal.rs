@@ -16,6 +16,9 @@
     reason = "test helpers: a terminal that does not open is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::OwnedFd;
@@ -86,6 +89,7 @@ fn tui_reading(
         .arg("tui")
         .current_dir(dir.path())
         .env_clear()
+        .envs(isolate::env())
         .env("HOME", dir.path())
         .env("TERM", "xterm-256color")
         .envs(pairs.iter().copied())
