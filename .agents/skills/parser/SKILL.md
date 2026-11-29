@@ -67,11 +67,11 @@ lexing difference `lower.rs` lists). `tests/lowering.rs` holds the two to the sa
 
 Navigate the tree through the generated accessors (`WhereOp::predicate()`), not by walking
 children by kind. `crates/opentide-parse/AGENTS.md` ("The typed AST") has the generator's rules:
-label a node type that repeats in one rule, label tokens you need apart. Each language
-with a `.ungram` checks every corpus tree that parses without an error against it
+label a node type that repeats in one rule, label tokens you need apart. Each of the six
+languages with a `.ungram` checks every corpus tree that parses without an error against it
 (`opentide_parse::conformance::check` or `assert_conforms` with the generated `RULES`: the
-`tests/ast_conformance.rs` of CQL, ES|QL, EQL and Falco, SPL's `tests/conformance.rs`, the corpus
-tests of KQL and YARA-L), so a parser
+`tests/ast_conformance.rs` of CQL, ES|QL and EQL, SPL's `tests/conformance.rs`, the corpus tests
+of KQL and YARA-L), so a parser
 change that breaks the documented shape fails.
 
 ## Corpus gate
