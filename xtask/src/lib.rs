@@ -21,6 +21,7 @@ pub mod script;
 pub mod spec_fields;
 pub mod stubs;
 pub mod throughput;
+pub mod toml_values;
 #[cfg(test)]
 mod verdict;
 pub mod vocab;

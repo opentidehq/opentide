@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use xtask::coverage;
 use xtask::layers::{self, LayerTable, Metadata};
+use xtask::toml_values;
 
 /// The repository's Rust tooling.
 ///
@@ -32,6 +33,10 @@ enum Cmd {
     /// Check that every dependency between workspace crates points down the
     /// layer table (xtask/layers.toml, plan section 4)
     CheckLayers(CheckLayersArgs),
+    /// Check that `toml::Value`, `toml::Table` and `toml::map` appear in the
+    /// workspace's library code only in the modules xtask/src/toml_values.rs
+    /// lists (#1967)
+    CheckTomlValues,
     /// Check each workspace crate's line coverage against its gate
     /// (xtask/coverage.toml, plan section 5.4)
     Coverage {
@@ -126,6 +131,7 @@ fn main() -> ExitCode {
     let command = Cli::parse().command;
     match command {
         Cmd::CheckLayers(args) => verdict("check-layers", check_layers(&args)),
+        Cmd::CheckTomlValues => verdict("check-toml-values", check_toml_values()),
         Cmd::Coverage { command } => verdict("coverage", coverage_command(&command)),
         Cmd::Conformance(args) => status("conformance", xtask::conformance::cli::run(&args)),
         Cmd::Corpus { command } => status("corpus", xtask::corpus::cli::run_command(&command)),
@@ -197,6 +203,45 @@ fn check_layers(args: &CheckLayersArgs) -> Result<bool> {
             "check-layers: {} violation(s) of the layer table ({})",
             report.violations.len(),
             layers_file.display()
+        );
+    }
+    Ok(report.passed())
+}
+
+/// Runs the TOML value check and prints its report: whether every use is in
+/// a listed module.
+fn check_toml_values() -> Result<bool> {
+    // At run time, never compiled in (xtask/AGENTS.md, "Invariants").
+    let root = match std::env::var_os("CARGO_MANIFEST_DIR") {
+        Some(dir) => Path::new(&dir)
+            .parent()
+            .map(Path::to_path_buf)
+            .context("CARGO_MANIFEST_DIR has no parent")?,
+        None => std::env::current_dir().context("the working directory")?,
+    };
+    let sources = toml_values::read_sources(&root)?;
+    if sources.is_empty() {
+        bail!(
+            "no crates/*/src or bindings/*/src files under {}: run it from the repository",
+            root.display()
+        );
+    }
+    let report = toml_values::check(&sources, toml_values::ALLOWED);
+    for violation in &report.violations {
+        eprintln!("error: {violation}");
+    }
+    if report.passed() {
+        println!(
+            "check-toml-values: {} source files; toml::Value, toml::Table and toml::map appear \
+             only in the {} listed modules ({} uses)",
+            report.files,
+            toml_values::ALLOWED.len(),
+            report.allowed_hits
+        );
+    } else {
+        eprintln!(
+            "check-toml-values: {} violation(s) (the list is xtask/src/toml_values.rs)",
+            report.violations.len()
         );
     }
     Ok(report.passed())
