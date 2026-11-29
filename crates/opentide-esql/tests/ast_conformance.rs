@@ -5,7 +5,7 @@
 
 use opentide_esql::{SyntaxNode, ast, parser};
 
-use opentide_parse::conformance::check;
+use opentide_parse::conformance::{Visits, assert_accessors, check};
 use std::path::{Path, PathBuf};
 
 /// Every `.esql` file under `crates/testdata`.
@@ -55,6 +55,26 @@ fn every_corpus_tree_conforms_to_the_ungram() {
         bad.join("\n")
     );
     assert!(checked > 120, "checked {checked} trees");
+}
+
+/// Node kinds of `esql.ungram` no tree can have, each with the reason.
+const UNREACHABLE: &[(&str, &str)] = &[];
+
+/// Every accessor of every node of the corpus trees returns what the grammar declares for it,
+/// a child of the node it came from, in order, and the accessors together account for every
+/// child node; and the corpus has a node of every kind of the grammar bar `UNREACHABLE`.
+#[test]
+fn every_accessor_agrees_with_the_grammar_on_the_corpus_trees() {
+    let mut visits = Visits::default();
+    for path in corpus() {
+        let source = std::fs::read_to_string(&path).unwrap_or_default();
+        let parse = parser::parse(&source);
+        if parse.errors.is_empty() {
+            let root = SyntaxNode::new_root(parse.green);
+            visits.merge(ast::exercise(&root, parser::GRAMMAR));
+        }
+    }
+    assert_accessors(&visits, ast::RULES, UNREACHABLE);
 }
 
 /// Beyond the corpus: one query per command and per expression form, among

@@ -121,6 +121,14 @@ pub fn conformance(source: &str) -> Vec<String> {
         .collect()
 }
 
+/// What reading every accessor of the typed AST over the tree of `source`
+/// found (the generated `exercise`, `opentide_parse::conformance::Visits`).
+#[must_use]
+pub fn accessor_visits(source: &str) -> opentide_parse::conformance::Visits {
+    let root = SyntaxNode::new_root(parse(source).green);
+    crate::ast::exercise(&root, crate::parser::GRAMMAR)
+}
+
 /// The pipelines of `source` as text: each one's source and its operators,
 /// for the differential's generated queries.
 #[must_use]

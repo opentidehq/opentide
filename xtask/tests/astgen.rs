@@ -105,6 +105,36 @@ fn accessors_are_named_by_labels_nodes_and_tokens() -> TestResult {
     Ok(())
 }
 
+/// The module's `exercise` probes every accessor of every node kind against the kinds the
+/// grammar declares for it (an enum's members expanded), and no enum is a kind of its own. The
+/// generated output of the toolkit's test language is compiled and run in
+/// `crates/opentide-parse/tests/ast_fixture` (`exercise_checks_every_accessor_against_the_grammar` and the probe's negative tests), and
+/// `the_committed_asts_are_current` ties that file to the generator.
+#[test]
+fn exercise_probes_every_accessor_against_the_declared_kinds() -> TestResult {
+    let text = generate(
+        "Root = Entry* Tail? 'end'\nEntry = Word | Num\nWord = 'w'\nNum = 'n'\nTail = 't'\n",
+        "toy.ungram",
+    )?;
+    let flat = squeezed(&text);
+    for expected in [
+        "pub fn exercise(root: &SyntaxNode, grammar: Grammar) -> Visits",
+        "for node in root.descendants() { for read in EXERCISE { read(&node, grammar, &mut visits); } }",
+        "impl Root { fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) { if let Some(it) = Self::cast(node.clone()) { let mut probe = Probe::new(node, \"Root\", grammar); it.probe(&mut probe); probe.finish(visits); } } }",
+        "Word::exercise_node,",
+        "probe.nodes(\"entries\", self.entries(), &[SyntaxKind::WORD as u16, SyntaxKind::NUM as u16]);",
+        "probe.node(\"tail\", self.tail(), &[SyntaxKind::TAIL as u16]);",
+        "probe.token(\"end_token\", self.end_token(), &[T![end] as u16]);",
+    ] {
+        assert!(flat.contains(&squeezed(expected)), "{expected}\n{text}");
+    }
+    assert!(
+        !flat.contains(&squeezed("Entry::exercise_node")),
+        "an enum is not a node kind"
+    );
+    Ok(())
+}
+
 /// A labelled choice of tokens under `?` or `*` reads every token of the
 /// choice (#1454: `direction:('asc' | 'desc')?` read `asc` only).
 #[test]

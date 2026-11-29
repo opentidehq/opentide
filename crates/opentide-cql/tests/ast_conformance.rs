@@ -5,7 +5,7 @@
 use opentide_cql::{ast, parser};
 
 use opentide_parse::ast::AstNode;
-use opentide_parse::conformance::{assert_conforms, check};
+use opentide_parse::conformance::{Visits, assert_accessors, assert_conforms, check};
 use std::path::{Path, PathBuf};
 
 /// Every `.cql` file under `crates/testdata`.
@@ -71,6 +71,25 @@ fn the_accessors_reach_a_filter_and_a_call() {
     let file = ast::SourceFile::cast(root).expect("a source file");
     let pipeline = file.pipeline().expect("a pipeline");
     assert_eq!(pipeline.syntax().children().count(), 2);
+}
+
+/// Node kinds of `cql.ungram` no tree can have, each with the reason.
+const UNREACHABLE: &[(&str, &str)] = &[];
+
+/// Every accessor of every node of the corpus trees returns what the grammar declares for it,
+/// a child of the node it came from, in order, and the accessors together account for every
+/// child node; and the corpus has a node of every kind of the grammar bar `UNREACHABLE`.
+#[test]
+fn every_accessor_agrees_with_the_grammar_on_the_corpus_trees() {
+    let mut visits = Visits::default();
+    for path in corpus() {
+        let file = std::fs::read_to_string(&path).unwrap_or_default();
+        let (root, parse) = parser::parse(query(&file));
+        if parse.errors.is_empty() {
+            visits.merge(ast::exercise(&root, parser::GRAMMAR));
+        }
+    }
+    assert_accessors(&visits, ast::RULES, UNREACHABLE);
 }
 
 /// Trees of generated valid queries (corpus files joined by a pipe, and every prefix of a

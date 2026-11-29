@@ -9,9 +9,10 @@
 //! the generated file, so a grammar change cannot leave one out.
 
 use opentide_kql::ast::*;
-use opentide_kql::inspect::tree;
+use opentide_kql::inspect::{accessor_visits, tree};
 use opentide_kql::{SyntaxNode, SyntaxToken};
 use opentide_parse::ast::{AstChildren, AstNode};
+use opentide_parse::conformance::{Visits, assert_accessors};
 use std::path::{Path, PathBuf};
 
 /// What an accessor returned: the elements it reached, with their parents.
@@ -387,6 +388,24 @@ fn every_accessor_reaches_a_child_of_its_node() {
         .filter(|t| !casts.contains(t))
         .collect();
     assert!(missing.is_empty(), "no corpus tree has a {missing:?}");
+}
+
+/// Node kinds of `kql.ungram` no tree can have, each with the reason.
+const UNREACHABLE: &[(&str, &str)] = &[];
+
+/// The generated `exercise` (which holds the generated file in the coverage gate) finds every
+/// accessor of every node of the corpus trees returning what the grammar declares for it, a
+/// child of its node, in order, the accessors together accounting for every child node; and
+/// the corpus has a node of every kind of the grammar bar `UNREACHABLE`.
+#[test]
+fn every_accessor_agrees_with_the_grammar_on_the_corpus_trees() {
+    let mut visits = Visits::default();
+    for source in corpus() {
+        if is_clean(&tree(&source)) {
+            visits.merge(accessor_visits(&source));
+        }
+    }
+    assert_accessors(&visits, opentide_kql::ast::RULES, UNREACHABLE);
 }
 
 #[test]
