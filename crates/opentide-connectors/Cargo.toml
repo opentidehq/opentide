@@ -86,5 +86,8 @@ tempfile.workspace = true
 # Entra's sign-in: what it logs is collected, to show the secret is not in it.
 tracing-subscriber.workspace = true
 # Google SecOps: the assertion is cross-checked against jsonwebtoken's, and its
-# signature verified with the test key's public half.
-jsonwebtoken = { version = "9.3", default-features = false, features = ["use_pem"] }
+# signature verified with the test key's public half. jsonwebtoken 10 and later
+# take their cryptography from a provider the process installs; the tests
+# install ring's RS256 (google_secops/auth/tests.rs), so neither aws-lc nor
+# RustCrypto's RSA comes in with it. 10.3 fixes GHSA-h395-gr6q-cpjc.
+jsonwebtoken = { version = "12", default-features = false, features = ["use_pem"] }
