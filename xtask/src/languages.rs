@@ -116,7 +116,7 @@ pub enum Artefact {
     SmallStack,
     /// A row of `parser_baseline.rs`.
     ParserBaseline,
-    /// `external_<id>.rs`, or a row of the oracles README.
+    /// `external_<id>.rs`, or a row of `scripts/engine/oracles/README.md`.
     Differential,
     /// A row of the throughput bench's `LANGUAGES`.
     ThroughputBench,
