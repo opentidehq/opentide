@@ -228,6 +228,28 @@ fn depth_walk(root: &SyntaxNode) -> Option<ByteSpan> {
     None
 }
 
+/// Each token's capture (`highlight::captures`), a known function's as `function.builtin`.
+#[cfg(test)]
+fn highlight(spec: &HighlightSpec, source: &str, root: &syntax::SyntaxNode) -> Vec<HighlightToken> {
+    highlight_spans(spec, source, highlight::captures(root))
+}
+
+/// The semantic tokens of `spans`, with a catalog function's call marked a builtin.
+fn highlight_spans(
+    spec: &HighlightSpec,
+    source: &str,
+    mut spans: Vec<(ByteSpan, &'static str)>,
+) -> Vec<HighlightToken> {
+    let catalog = Catalog::cached();
+    for (span, capture) in &mut spans {
+        let name = source.get(span.start..span.end).unwrap_or("");
+        if *capture == "function" && catalog.function(name.trim_end_matches('~')).is_some() {
+            *capture = "function.builtin";
+        }
+    }
+    tokens_from_spans(spec, source, &spans).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
