@@ -86,8 +86,7 @@ impl ApiError {
         (400..500).contains(&self.http_status) && !matches!(self.http_status, 401 | 403 | 404 | 429)
     }
 
-    /// `error.status`, else `HTTP <status>`, then the message
-    /// (`_request_failed`'s text).
+    /// `error.status`, else `HTTP <status>`, then the message.
     pub fn short(&self) -> String {
         let status = if self.status.is_empty() {
             format!("HTTP {}", self.http_status)
@@ -233,7 +232,7 @@ impl From<ApiError> for Failure {
     }
 }
 
-/// One instance's client (`GoogleSecopsClient`).
+/// One instance's client.
 #[derive(Clone, Copy, Debug)]
 pub struct Client<'a> {
     cx: TenantContext<'a>,

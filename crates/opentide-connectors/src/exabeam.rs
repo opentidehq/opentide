@@ -1,7 +1,6 @@
 //! Exabeam New-Scale SIEM (exabeam-1.0): correlation rules through the
 //! Correlation Rules API, and Exabeam Query Language searches through
-//! Search, a port of 0.28.0's `platforms/exabeam/{client,deployer,runner,
-//! validator}.py`.
+//! Search.
 //!
 //! One [`Session`] serves one tenant for a run. It asks for one bearer token
 //! (`POST /auth/v1/token`, client credentials) and reuses it; a `401` whose
@@ -108,7 +107,7 @@ pub fn shared_pacer() -> Arc<Pacer> {
 // ---------------------------------------------------------------------------
 
 /// The tenant cannot take any request: a refused key, no licence for the
-/// feature, no token (`ExabeamTenantError`). It stops the tenant.
+/// feature, no token. It stops the tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TenantError {
     /// [`UNAUTHORIZED`], [`FEATURE_UNAVAILABLE`] or [`UNREACHABLE`].
@@ -123,7 +122,7 @@ impl std::fmt::Display for TenantError {
     }
 }
 
-/// A request that failed for this rule or query only (`ExabeamApiError`).
+/// A request that failed for this rule or query only.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ApiError {
     /// What was asked (`PUT /correlation-rules/v2/rules/<id>`).
@@ -190,7 +189,7 @@ impl From<ConnectorError> for Failure {
     }
 }
 
-/// One `errors[]` entry as `code: message (fields: a, b)` (`_error_entry`).
+/// One `errors[]` entry as `code: message (fields: a, b)`.
 fn error_entry(entry: &Object) -> String {
     let code = entry.get("code").filter(|code| code.is_filled());
     let message = entry
@@ -299,7 +298,7 @@ pub struct Reply {
 
 impl Reply {
     /// Whether a `401` says the bearer token expired, in its body or its
-    /// challenge (`_token_expired`).
+    /// challenge.
     fn token_expired(&self) -> bool {
         expired_pattern().is_match(&self.answer.text())
             || self
@@ -309,7 +308,7 @@ impl Reply {
     }
 
     /// The body as JSON; `None` for an empty body; an [`ApiError`] for one
-    /// that is not JSON (`_json`).
+    /// that is not JSON.
     fn json(&self, action: &str) -> Result<Option<Json>, ApiError> {
         if self.answer.body.is_empty() {
             return Ok(None);
@@ -347,7 +346,7 @@ pub fn base_url(cx: TenantContext<'_>) -> Result<String, ConnectorError> {
     ))
 }
 
-/// One tenant's client for a run (`ExabeamClient`): its token, asked for
+/// One tenant's client for a run: its token, asked for
 /// once, and the shared pacer.
 #[derive(Debug)]
 pub struct Session<'a> {
@@ -397,7 +396,7 @@ impl<'a> Session<'a> {
     }
 
     /// One request, paced, with `429`s waited out. No status is judged
-    /// here (`_send`).
+    /// here.
     async fn send(
         &self,
         method: &crate::transport::Method,
@@ -572,7 +571,7 @@ impl<'a> Session<'a> {
 
     /// The token for a request, or the [`TenantError`] that stops the
     /// tenant: the request itself was never sent, so a create that needed
-    /// it is not unconfirmed (`_token_for`).
+    /// it is not unconfirmed.
     async fn token_for(&self, action: &str, refresh: bool) -> Result<Secret, Failure> {
         match self.token(refresh).await {
             Ok(token) => Ok(token),
@@ -748,7 +747,7 @@ impl<'a> Session<'a> {
 // Deploy.
 // ---------------------------------------------------------------------------
 
-/// What a deploy does to the rule on the tenant (`ExternalIdAction`).
+/// What a deploy does to the rule on the tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// No id is recorded: create the rule, unless one has its name.
@@ -770,9 +769,8 @@ pub struct RuleDeploy {
     pub name: String,
     /// Whether the block's status is a DISABLEMENT.
     pub disable: bool,
-    /// Why deployment state cannot take a rule created again, when it cannot
-    /// (`deployment_state_ignore`, `unpersisted_error`): the code and the
-    /// message. A recorded rule the tenant lost is then not created again.
+    /// Why deployment state cannot take a rule created again, when it cannot:
+    /// the code and the message. A recorded rule the tenant lost is then not created again.
     pub recreate_refusal: Option<(&'static str, String)>,
 }
 
@@ -822,9 +820,9 @@ pub struct RuleOutcome {
     /// What was done (`exabeam_rule_created`, `_updated`, `_disabled`,
     /// `_deleted`), with the rule id, when it was.
     pub done: Option<(&'static str, String)>,
-    /// Warnings raised (`DEPLOYMENT_WARNING_RAISED`).
+    /// Warnings raised.
     pub warnings: Vec<Event>,
-    /// The rule's failure (`DEPLOYMENT_ERROR_RAISED`).
+    /// The rule's failure.
     pub failure: Option<Event>,
 }
 
@@ -1045,7 +1043,7 @@ async fn run(
     Ok(())
 }
 
-/// The create path (`_create`): its failures name the Exabeam rule
+/// The create path: its failures name the Exabeam rule
 /// (`name`, the compiled name), where the update path's name the object.
 async fn create(
     session: &Session<'_>,
@@ -1165,7 +1163,7 @@ async fn create_unnamed(
 }
 
 /// The bound rule is gone (`PUT` 404): create it again, or forget it under
-/// a DISABLEMENT (`_recreate`).
+/// a DISABLEMENT.
 async fn recreate(
     session: &Session<'_>,
     rule: &RuleDeploy,
@@ -1210,7 +1208,7 @@ fn select_patterns() -> &'static (Regex, Regex, Regex) {
     })
 }
 
-/// `text` split at the commas outside brackets and strings (`_split_columns`).
+/// `text` split at the commas outside brackets and strings.
 fn split_columns(text: &str) -> Vec<String> {
     let mut columns = Vec::new();
     let mut depth: i64 = 0;
@@ -1272,7 +1270,7 @@ pub fn selected_columns(query: &str) -> Vec<String> {
         .collect()
 }
 
-/// The answer's rows, flattened, and its `totalRows` (`_rows`).
+/// The answer's rows, flattened, and its `totalRows`.
 fn rows(payload: &Json) -> (Vec<Row>, Option<i64>) {
     let Json::Object(payload) = payload else {
         return (Vec::new(), None);
@@ -1292,8 +1290,7 @@ fn rows(payload: &Json) -> (Vec<Row>, Option<i64>) {
     (rows, total)
 }
 
-/// `POST /search/v2/events`: the answer's JSON, or the reason it has none
-/// (`_search`).
+/// `POST /search/v2/events`: the answer's JSON, or the reason it has none.
 async fn search(
     session: &Session<'_>,
     body: &Json,
@@ -1340,7 +1337,7 @@ async fn search(
     }
 }
 
-/// Runs `request` on the tenant (`ExabeamQueryRunner.run`): at most 3,000
+/// Runs `request` on the tenant: at most 3,000
 /// rows, the query's `SELECT` columns or every field.
 pub async fn run_query(
     session: &Session<'_>,
@@ -1375,7 +1372,7 @@ pub async fn run_query(
 }
 
 /// One row over `request.window`, every field: whether the tenant accepts
-/// the filter (`ExabeamQueryRunner.check`). A `200` passes, a `400`
+/// the filter. A `200` passes, a `400`
 /// refuses the query with Exabeam's message, any other answer fails.
 pub async fn check_query(
     session: &Session<'_>,
@@ -1401,7 +1398,7 @@ pub async fn check_query(
 }
 
 /// The window a rule's sequence filters are checked over: the 15 minutes
-/// before `end`, the console's "Test Last 15 mins" (`ExabeamQueryValidator`).
+/// before `end`, the console's "Test Last 15 mins".
 pub fn rule_check_window(end: jiff::Timestamp) -> crate::connector::TimeWindow {
     let start = end
         .checked_sub(jiff::SignedDuration::from_mins(

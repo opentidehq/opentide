@@ -30,7 +30,7 @@
 //!
 //! The params are `opentide-compile`'s (`bitdefender::create_params`,
 //! `update_params`, `delete_params`). GravityZone has no live validation and
-//! no query runner here (`supported: False`).
+//! no query runner here (`supported: false`).
 
 use std::hash::BuildHasher as _;
 use std::sync::OnceLock;
@@ -120,7 +120,7 @@ pub fn http_defaults() -> HttpSettings {
     }
 }
 
-/// A JSON-RPC call that failed for this rule only (`BitdefenderApiError`).
+/// A JSON-RPC call that failed for this rule only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApiError {
     /// The JSON-RPC method that failed (`createCustomRule`).
@@ -274,7 +274,7 @@ impl From<ApiError> for CallError {
     }
 }
 
-/// One tenant's client (`BitdefenderClient`).
+/// One tenant's client.
 pub struct Client<'a> {
     cx: TenantContext<'a>,
     pacer: &'a Pacer,
@@ -495,7 +495,7 @@ impl<'a> Client<'a> {
     }
 }
 
-/// `error.data.details`, or `error.data` when it is a string (`_details`).
+/// `error.data.details`, or `error.data` when it is a string.
 fn details(data: Option<&Json>) -> Option<String> {
     match data? {
         Json::Object(data) => data
@@ -507,7 +507,7 @@ fn details(data: Option<&Json>) -> Option<String> {
     }
 }
 
-/// What a deploy does to the rule on the tenant (`ExternalIdAction`).
+/// What a deploy does to the rule on the tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// No id is recorded: create the rule.
@@ -532,7 +532,7 @@ pub struct RuleDeploy {
     /// `automatic_actions` is false): they are not sent.
     pub actions_unsupported: bool,
     /// Why deployment state cannot take a rule created again, when it
-    /// cannot (`deployment_state_ignore`, `unpersisted_error`): a recorded
+    /// cannot: a recorded
     /// rule the tenant lost is then not created again.
     pub recreate_refusal: Option<String>,
 }
@@ -548,7 +548,7 @@ pub enum StateChange {
     Forget,
 }
 
-/// A warning a deploy raises (`DEPLOYMENT_WARNING_RAISED`), or a log event.
+/// A warning a deploy raises, or a log event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
     /// The event (`bitdefender_rule_recreated`).
@@ -559,12 +559,13 @@ pub struct Warning {
     pub raised: bool,
 }
 
-/// Why a rule failed (`DEPLOYMENT_ERROR_RAISED`).
+/// Why a rule failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     /// A request failed: its code (`bitdefender_request_failed`,
-    /// `_name_conflict`, `_create_unconfirmed`, `_create_no_id`,
-    /// `_kind_changed`), the error, and the request's own text.
+    /// `bitdefender_name_conflict`, `bitdefender_create_unconfirmed`,
+    /// `bitdefender_create_no_id`, `bitdefender_kind_changed`), the error, and
+    /// the request's own text.
     Request {
         /// Which of the codes above.
         code: &'static str,
@@ -826,7 +827,7 @@ async fn create(
 }
 
 /// The bound rule is gone (`-32002`): create it again, or forget it under a
-/// DISABLEMENT (`_recreate`).
+/// DISABLEMENT.
 async fn recreate(
     client: &Client<'_>,
     rule: &RuleDeploy,

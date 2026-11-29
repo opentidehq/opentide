@@ -104,7 +104,7 @@ fn resolve(cx: TenantContext<'_>) -> Result<(), ConnectorError> {
     cx.tenant.secret("api_token").map(|_| ())
 }
 
-/// One tenant's client (`HarfangLabService`).
+/// One tenant's client.
 #[derive(Debug, Clone, Copy)]
 pub struct Client<'a> {
     cx: TenantContext<'a>,
@@ -151,7 +151,7 @@ impl<'a> Client<'a> {
         Answer::fetch(self.cx.http, request, self.cx.cancel).await
     }
 
-    /// An answer that is not the one expected (`_http_errors`): a 401
+    /// An answer that is not the one expected: a 401
     /// refuses the token, so the tenant ([`ConnectorError::Authentication`],
     /// #1701); a 403 is the token's permissions, any other the rule's
     /// refusal.
@@ -186,8 +186,7 @@ impl<'a> Client<'a> {
     }
 
     /// Puts the Sigma rule *rule_id* (the rule's UUID) from its compiled
-    /// *body*, and creates it with `POST` when the tenant answers 404
-    /// (`create_or_update_sigma_rule`).
+    /// *body*, and creates it with `POST` when the tenant answers 404.
     pub async fn put_sigma_rule(&self, rule_id: &str, body: &[u8]) -> Result<(), ConnectorError> {
         let endpoint = self.endpoint(Kind::Sigma)?;
         let put = self
@@ -220,7 +219,7 @@ impl<'a> Client<'a> {
     }
 
     /// Posts a YARA file from its compiled *body*, which the tenant creates
-    /// or overwrites (`create_or_update_yara_rule`).
+    /// or overwrites.
     pub async fn post_yara_rule(&self, body: &[u8]) -> Result<(), ConnectorError> {
         let endpoint = self.endpoint(Kind::Yara)?;
         let answer = self
@@ -235,8 +234,7 @@ impl<'a> Client<'a> {
         Err(self.http_error(&answer, "Could not create or update the YARA file"))
     }
 
-    /// Deletes the rule *rule_id* of *kind* (`delete_sigma_rule`,
-    /// `delete_yara_rule`: 200 or 204).
+    /// Deletes the rule *rule_id* of *kind*: 200 or 204 is deleted.
     pub async fn delete_rule(&self, kind: Kind, rule_id: &str) -> Result<(), ConnectorError> {
         let url = format!("{}{rule_id}/", self.endpoint(kind)?);
         let answer = self
@@ -263,8 +261,7 @@ impl<'a> Client<'a> {
         )
     }
 
-    /// A telemetry search (`HarfangLabQueryRunner.run` once the query is
-    /// read): the source's filters, the window, newest first, one row past
+    /// A telemetry search: the source's filters, the window, newest first, one row past
     /// the limit.
     pub async fn telemetry(
         &self,

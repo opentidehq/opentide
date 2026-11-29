@@ -94,8 +94,8 @@ fn sdk_error(method: &str, uri: &str, answer: &Answer) -> Option<SdkError> {
     })
 }
 
-/// What a deploy of one rule does to its watchlist report
-/// (`_deploy_to_org`): the fields the deployer worked out from the rule.
+/// What a deploy of one rule does to its watchlist report: the fields the deployer worked
+/// out from the rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportDeploy {
     /// The rule's UUID: its IOC's id.
@@ -118,8 +118,7 @@ pub struct ReportDeploy {
     /// The report the IOC goes to (the block's `report`, else the rule's
     /// name).
     pub report: String,
-    /// The time the SDK stamps a built or updated report with
-    /// (`int(time.time())`).
+    /// The time a built or updated report is stamped with, in epoch seconds.
     pub now: i64,
 }
 
@@ -193,7 +192,7 @@ struct SearchValidation<'a> {
 struct SearchJob<'a> {
     query: &'a str,
     rows: i64,
-    /// Always `null`: the SDK asks for no sort.
+    /// Always `null`: no sort is asked for.
     sort: Option<&'a str>,
     time_range: TimeRange<'a>,
 }
@@ -206,8 +205,7 @@ struct TimeRange<'a> {
 }
 
 impl CarbonBlack {
-    /// One request (`api_json_request`): the answer, or the SDK's
-    /// exception for an error status.
+    /// One request: the answer, or the [`SdkError`] for an error status.
     async fn call(
         cx: TenantContext<'_>,
         org: &Org,
@@ -237,8 +235,8 @@ impl CarbonBlack {
         })
     }
 
-    /// `get_object`, `post_object`, `put_object`: the answer's JSON (sorted
-    /// keys; `None` for a 204), or the SDK's exception.
+    /// A `GET`, `POST` or `PUT`: the answer's JSON (sorted keys; `None` for a
+    /// 204), or the [`SdkError`] for an error status.
     async fn json(
         cx: TenantContext<'_>,
         org: &Org,
@@ -263,7 +261,7 @@ impl CarbonBlack {
         }
     }
 
-    /// `get_object` in a deploy: the JSON, or the SDK's exception raised.
+    /// A `GET` in a deploy: the JSON, or the refusal raised.
     async fn get(cx: TenantContext<'_>, org: &Org, path: &str) -> Result<Value, ConnectorError> {
         match Self::json(cx, org, crate::transport::Method::GET, path, NO_BODY).await? {
             Ok(value) => Ok(value.unwrap_or(Value::Null)),
@@ -271,8 +269,8 @@ impl CarbonBlack {
         }
     }
 
-    /// A deploy call the tenant refused: the SDK's exception, raised out of
-    /// the deployer.
+    /// A deploy call the tenant refused: the [`SdkError`], raised out of the
+    /// deployer.
     fn refused(cx: TenantContext<'_>, error: &SdkError) -> ConnectorError {
         match error {
             SdkError::Unauthorized(text) => {
@@ -284,8 +282,7 @@ impl CarbonBlack {
         }
     }
 
-    /// Writes the rule's IOC to its watchlist report, or retires it
-    /// (`_deploy_to_org`).
+    /// Writes the rule's IOC to its watchlist report, or retires it.
     #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub async fn deploy_report(
         &self,
@@ -524,7 +521,7 @@ impl CarbonBlack {
         Ok(ReportChange::Updated)
     }
 
-    /// A process search over the request's window (`CarbonBlackQueryRunner.run`):
+    /// A process search over the request's window:
     /// validated, started, polled until it completes, read until one row
     /// more than the limit.
     #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
@@ -703,7 +700,7 @@ impl CarbonBlack {
         })
     }
 
-    /// Carbon Black's `search_validation` (`CarbonBlackQueryRunner.check`):
+    /// Carbon Black's `search_validation`:
     /// the query is parsed, no search runs.
     pub async fn check(
         &self,
@@ -757,7 +754,7 @@ impl CarbonBlack {
     }
 }
 
-/// `str(value)` of a JSON value from the SDK.
+/// A JSON value as text: a string as it is, anything else as its JSON.
 fn value_str(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -769,7 +766,7 @@ impl Prober for CarbonBlack {
     /// Opens the tenant as a deploy does (`url`, `org_key` and `token`
     /// resolved), then reads the organisation's watchlists: the `GET` a
     /// deploy makes first, which writes nothing and needs the token. The
-    /// SDK's refusal of the token is [`ConnectorError::Authentication`].
+    /// refusal of the token is [`ConnectorError::Authentication`].
     fn probe<'a>(
         &'a self,
         cx: TenantContext<'a>,

@@ -67,7 +67,7 @@ pub fn http_defaults() -> HttpSettings {
     }
 }
 
-/// The API of a tenant's cloud (`_get_base_api`), or the setup error.
+/// The API of a tenant's cloud, or the setup error.
 pub fn base_api(cx: TenantContext<'_>) -> Result<&'static str, ConnectorError> {
     let domain = cx.tenant.secret("api")?;
     opentide_compile::crowdstrike::base_api(domain.expose()).map_err(|_| ConnectorError::Setup {
@@ -359,9 +359,8 @@ impl<'a> Session<'a> {
         ))
     }
 
-    /// Runs a CQL search (`CrowdstrikeQueryRunner.run` after the client is
-    /// built): starts the query job, polls it until done, and stops it
-    /// (`DELETE`) when it outlives *request*'s timeout, the tenant cancels
+    /// Runs a CQL search: starts the query job, polls it until done, and stops
+    /// it (`DELETE`) when it outlives *request*'s timeout, the tenant cancels
     /// it, or the run is cancelled.
     pub async fn search(&self, request: &QueryRequest) -> Result<QueryOutcome, ConnectorError> {
         let repository = request
@@ -488,7 +487,7 @@ impl<'a> Session<'a> {
     }
 
     /// Stops the search at *url*, which the runner no longer waits for; a
-    /// failure to stop it is not the caller's error (`_stop`). It is sent
+    /// failure to stop it is not the caller's error. It is sent
     /// even when the run was cancelled.
     async fn stop(&self, url: &str) {
         let cancel = CancellationToken::new();
@@ -496,7 +495,7 @@ impl<'a> Session<'a> {
         let _ = tokio::time::timeout(STOP_TIMEOUT, stopping).await;
     }
 
-    /// The answer's JSON object (`_json`): an HTTP error is a refusal
+    /// The answer's JSON object: an HTTP error is a refusal
     /// naming *action* (with the scope a 403 lacks), an answer that is not
     /// JSON a refusal describing it, and JSON that is not an object an
     /// empty one.

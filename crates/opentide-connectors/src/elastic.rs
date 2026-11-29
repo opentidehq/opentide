@@ -185,11 +185,11 @@ pub fn http_settings(timeout: std::time::Duration) -> HttpSettings {
 /// Why an Elasticsearch check, a preview or a deploy stopped.
 #[derive(Debug, thiserror::Error)]
 pub enum ElasticError {
-    /// The rule itself failed (`ElasticRuleCheckError`): the other rules go on.
+    /// The rule itself failed: the other rules go on.
     #[error("{0}")]
     Rule(String),
-    /// The tenant cannot check or take any rule (`ElasticTenantError`: auth,
-    /// a missing preview privilege): the rest of its batch is not sent.
+    /// The tenant cannot check or take any rule (auth, a missing preview
+    /// privilege): the rest of its batch is not sent.
     #[error("{0}")]
     Tenant(String),
     /// The tenant could not be reached, or the run was cancelled.
@@ -224,7 +224,7 @@ pub struct ElasticRule {
     pub payload: Json,
 }
 
-/// What deploying one rule did (`_deploy_rule`).
+/// What deploying one rule did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Deployed {
     /// It was not there and was created (`POST`).
@@ -238,7 +238,7 @@ pub enum Deployed {
     Recreated,
     /// It was deleted (or was not there).
     Deleted,
-    /// It failed; the rest of the batch goes on (`_deployment_error`).
+    /// It failed; the rest of the batch goes on.
     Failed {
         /// The log event (`create_elastic_rule_failed`).
         event: String,
@@ -483,7 +483,7 @@ impl Client {
         .await
     }
 
-    /// `get_data_view_response`.
+    /// The data view *id* from Kibana.
     async fn data_view(&self, cx: TenantContext<'_>, id: &str) -> Result<Answer, ConnectorError> {
         let url = format!("{}/api/data_views/data_view/{id}", self.kibana_base);
         self.call(cx, crate::transport::Method::GET, &url, None, false)
@@ -551,7 +551,7 @@ impl Client {
 
 // ---- small readers of a block ----
 
-/// `block.get(key, default)`: the default only when the key is missing.
+/// The block's *key*, or *default* only when the key is missing.
 fn get_or<'j>(block: &'j Json, key: &str, default: &'j Json) -> &'j Json {
     block.get(key).unwrap_or(default)
 }
@@ -587,7 +587,7 @@ fn tenant_error(action: &str, status: u16) -> ElasticError {
     ElasticError::Tenant(format!("Elasticsearch {action} failed: HTTP {status}"))
 }
 
-/// `_error_payload`: the error's type, its reason and its text.
+/// The error's type, its reason and its text.
 fn error_payload(answer: &Answer) -> (String, String, String) {
     let text = answer.text();
     let json_type = answer
@@ -666,7 +666,7 @@ fn json_answer(answer: &Answer, cx: TenantContext<'_>, what: &str) -> Result<Jso
     })
 }
 
-/// `any(isinstance(cap, dict) and cap.get(flag) is True for cap in caps.values())`.
+/// Whether any capability object in *caps* has *flag* set to `true`.
 fn any_cap(caps: &Json, flag: &str) -> bool {
     caps.as_object().is_some_and(|caps| {
         caps.values()
@@ -726,7 +726,7 @@ impl Elastic {
         Ok((None, false))
     }
 
-    /// `run_esql_preflight`: the query with `| LIMIT 0`; its columns.
+    /// The query with `| LIMIT 0`; its columns.
     async fn esql_preflight(
         client: &Client,
         cx: TenantContext<'_>,
@@ -777,7 +777,7 @@ impl Elastic {
         )))
     }
 
-    /// `run_elasticsearch_checks`: the pre-flight and mapping checks of a
+    /// The pre-flight and mapping checks of a
     /// rule block; returns the warnings, fails on the rule or the tenant.
     pub async fn checks(
         &self,
@@ -809,7 +809,7 @@ impl Elastic {
         Ok(warnings)
     }
 
-    /// `run_aggregation_fields_check`.
+    /// The check that the fields a rule aggregates on exist and can be aggregated.
     async fn aggregation_fields(
         client: &Client,
         cx: TenantContext<'_>,
@@ -900,7 +900,7 @@ impl Elastic {
         Ok(())
     }
 
-    /// `run_timestamp_fields_check`.
+    /// The check that the rule's timestamp field exists and is a date.
     async fn timestamp_fields(
         client: &Client,
         cx: TenantContext<'_>,
@@ -967,7 +967,7 @@ impl Elastic {
         Ok(())
     }
 
-    /// `_check_searchable_fields`.
+    /// The check that a rule's fields are searchable on the tenant.
     async fn searchable_fields(
         client: &Client,
         cx: TenantContext<'_>,
@@ -1000,7 +1000,7 @@ impl Elastic {
         Ok(())
     }
 
-    /// `run_threat_match_fields_check`.
+    /// The check that the fields an indicator match rule compares exist.
     async fn threat_match_fields(
         client: &Client,
         cx: TenantContext<'_>,
@@ -1068,7 +1068,7 @@ impl Elastic {
         Ok(())
     }
 
-    /// Deploys one rule (`ElasticDeploy._deploy_rule`): deletes it, or runs
+    /// Deploys one rule: deletes it, or runs
     /// its Elasticsearch checks, then creates it, replaces it (keeping the
     /// remote's fields the block leaves out) or, when its type changes,
     /// deletes and creates it. A prebuilt rule is never modified. A 401 or
@@ -1140,7 +1140,7 @@ impl Elastic {
     }
 
     /// Creates, replaces or recreates `rule` after its checks raised
-    /// `warnings` (`_deploy_rule` past the checks).
+    /// `warnings`.
     async fn write_rule(
         &self,
         cx: TenantContext<'_>,
@@ -1248,8 +1248,8 @@ impl Elastic {
         ))
     }
 
-    /// Kibana's preview of the rule *payload*, once, ending at *end*
-    /// (`ElasticQueryRunner.preview_rule`). Creates no rule.
+    /// Kibana's preview of the rule *payload*, once, ending at *end*.
+    /// Creates no rule.
     pub async fn preview_rule(
         &self,
         cx: TenantContext<'_>,
@@ -1354,7 +1354,7 @@ impl Elastic {
         Ok(warnings)
     }
 
-    /// Runs a query (`ElasticQueryRunner.run`): ES|QL, EQL and Lucene on
+    /// Runs a query: ES|QL, EQL and Lucene on
     /// Elasticsearch; KQL (`kuery`) as a rule preview, whose alerts are the
     /// rows. *setup_index* is the tenant's `index`.
     pub async fn run(
@@ -1427,7 +1427,7 @@ impl LiveValidator for Elastic {
     }
 }
 
-/// The events a rule's failed deploy is logged with (`_deployment_error`),
+/// The events a rule's failed deploy is logged with,
 /// each its [`DeployFailure`]'s code.
 pub const FAILURE_EVENTS: [&str; 8] = [
     "elasticsearch_checks_failed",
@@ -1702,7 +1702,7 @@ fn http_error_text(answer: &Answer, url: &str) -> String {
     format!("Elastic answered HTTP {}{reason} for {url}", answer.status)
 }
 
-/// `_write_failed`: a 401 or 403 fails the tenant; any other error fails
+/// A 401 or 403 fails the tenant; any other error fails
 /// the rule.
 fn write_failed(
     answer: &Answer,
@@ -1728,7 +1728,7 @@ fn write_failed(
     Ok(None)
 }
 
-/// `_kibana_error`: Kibana's `message`, else the body's text.
+/// Kibana's `message`, else the body's text.
 fn kibana_error(answer: &Answer) -> String {
     match answer.quotable_json() {
         Some(body) => match body.get("message").filter(|m| m.is_filled()) {
@@ -1771,7 +1771,7 @@ fn gateway(cx: TenantContext<'_>, answer: &Answer, status: u16, step: &str) -> E
 }
 
 /// Whether *remote* is an Elastic prebuilt rule: `immutable`, or a
-/// `rule_source.type` of `external` (`_is_prebuilt_rule`).
+/// `rule_source.type` of `external`.
 fn is_prebuilt_rule(remote: &Json) -> bool {
     if matches!(remote.get("immutable"), Some(Json::Bool(true))) {
         return true;
@@ -1783,7 +1783,8 @@ fn is_prebuilt_rule(remote: &Json) -> bool {
         == Some("external")
 }
 
-/// A data view's title: `(body.get("data_view") or body).get("title")`.
+/// A data view's title: the `title` of the answer's `data_view`, else of the
+/// answer itself.
 fn data_view_title(body: &Json) -> Option<String> {
     let view = body
         .get("data_view")
@@ -1794,7 +1795,7 @@ fn data_view_title(body: &Json) -> Option<String> {
         .map(Json::to_text)
 }
 
-/// `format_utc_ms`: UTC to the second, `.000Z`.
+/// UTC to the second, `.000Z`.
 pub fn utc_ms(moment: jiff::Timestamp) -> String {
     let civil = jiff::tz::Offset::UTC.to_datetime(moment);
     format!(
@@ -1808,7 +1809,7 @@ pub fn utc_ms(moment: jiff::Timestamp) -> String {
     )
 }
 
-/// `_range`: the window on `@timestamp`.
+/// The window on `@timestamp`.
 fn range(window: &TimeWindow) -> Json {
     let mut bounds = Object::new();
     bounds.insert("gte".into(), Json::Str(utc_z(window.start)));
@@ -1858,7 +1859,7 @@ pub fn esql_with_limit(query: &str, limit: usize) -> String {
     format!("{text}\n| LIMIT {}", limit.saturating_add(1))
 }
 
-/// `_body`: the answer's JSON object, or the refusal it is.
+/// The answer's JSON object, or the refusal it is.
 fn body(answer: &Answer, tenant: &str, what: &str) -> Result<Json, ConnectorError> {
     let Some(body) = answer.json() else {
         return Err(ConnectorError::refused(
@@ -1959,7 +1960,7 @@ fn is_index_not_found(answer: &Answer, index: &str) -> bool {
     is_missing(error) || list(error.get("root_cause")).iter().any(is_missing)
 }
 
-/// `_total`: `hits.total` (or its `value`) when it is an integer.
+/// `hits.total` (or its `value`) when it is an integer.
 fn total(hits: &Json) -> i64 {
     let total = hits.get("total");
     let total = match total {
@@ -1976,7 +1977,7 @@ fn exceeds(total: i64, limit: usize) -> bool {
     usize::try_from(total).is_ok_and(|total| total > limit)
 }
 
-/// `_event_row`: the hit's `_source` flattened, after `_sequence` and `_index`.
+/// The hit's `_source` flattened, after `_sequence` and `_index`.
 fn event_row(hit: &Json) -> Json {
     let mut row = match hit.get("_source") {
         Some(Json::Object(source)) => flatten(source),
@@ -2335,7 +2336,7 @@ async fn kuery_preview(
     })
 }
 
-/// `_indices`: `--index`, the data view's title, or the tenant's index.
+/// `--index`, the data view's title, or the tenant's index.
 async fn indices(
     client: &Client,
     cx: TenantContext<'_>,
@@ -2475,7 +2476,7 @@ fn edge(character: Option<char>) -> bool {
     character.is_some_and(|c| c.is_alphanumeric() || "_.*:-".contains(c))
 }
 
-/// Where `METADATA` starts as a keyword (`_METADATA`), any case.
+/// Where `METADATA` starts as a keyword, any case.
 fn metadata_at(masked: &str) -> Option<usize> {
     metadata_keywords(masked).next()
 }
@@ -2620,7 +2621,7 @@ pub fn eql_maxspan(query: &str) -> Option<(String, u128)> {
     ))
 }
 
-// ---- advisories (`validator._emit_rule_advisories`) ----
+// ---- advisories ----
 
 /// Kibana severity bands of the explicit risk score (RFC 0007 §3).
 const RISK_BANDS: [(&str, i64, i64); 4] = [
@@ -2640,7 +2641,7 @@ pub fn risk_band(severity: &str) -> Option<(i64, i64)> {
 }
 
 /// The log event an advisory code replaced, which its log line carries as
-/// `legacy_event` (`advisories.LEGACY_EVENTS`); empty for an unknown code.
+/// `legacy_event`; empty for an unknown code.
 pub fn legacy_event(code: &str) -> &'static str {
     match code {
         "lookback_zero" => "elastic_lookback_zero_warning",
@@ -2654,8 +2655,7 @@ pub fn legacy_event(code: &str) -> &'static str {
 }
 
 /// The advisories a live check reports about an Elastic rule, as the codes
-/// `opentide validate` and the language server name them
-/// (`_emit_rule_advisories`). *severity* is the compiled rule's Kibana
+/// `opentide validate` and the language server name them. *severity* is the compiled rule's Kibana
 /// `severity`; *suppression* the tenant's `setup.suppression`;
 /// *non_enterprise* whether the rule names a technique outside ATT&CK
 /// Enterprise. An unreadable duration is an error, never a skipped advisory.

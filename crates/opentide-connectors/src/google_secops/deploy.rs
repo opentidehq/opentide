@@ -23,7 +23,7 @@ use super::auth::Authorizer;
 use super::client::{ApiError, Client, Failure};
 use super::diagnostics::{VerifyOutcome, describe_diagnostic, read_verify_answer};
 
-/// What a deploy does to the rule on the tenant (`ExternalIdAction`).
+/// What a deploy does to the rule on the tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// No id is recorded: create the rule.
@@ -55,8 +55,7 @@ pub struct RuleDeploy {
     /// The tenant's `deletion` is `delete`.
     pub delete: bool,
     /// Why deployment state cannot take a rule created again, when it
-    /// cannot (`deployment_state_ignore`, `unpersisted_error`): its code and
-    /// message.
+    /// cannot: its code and message.
     pub recreate_refusal: Option<(&'static str, String)>,
 }
 
@@ -71,7 +70,7 @@ pub enum StateChange {
     Forget,
 }
 
-/// A warning a deploy raises (`_deployment_warning`), or a log line worth
+/// A warning a deploy raises, or a log line worth
 /// keeping (`google_secops_compile_warning`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
@@ -81,7 +80,7 @@ pub struct Warning {
     pub detail: String,
 }
 
-/// A failure of this rule (`_deployment_error`).
+/// A failure of this rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleFailure {
     /// The code (`google_secops_verify_failed`, `google_secops_request_failed`, …).

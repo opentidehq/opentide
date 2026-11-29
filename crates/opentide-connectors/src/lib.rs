@@ -20,8 +20,8 @@
 //! [`builtin`] registers them, and [`plugin::with_plugins`] adds the platforms
 //! a Python package registers (UC-4.5, #835) after them.
 //!
-//! The recorded-HTTP harness that proves a connector sends what the Python
-//! client sends is `opentide-cassette`, a test crate.
+//! The recorded-HTTP harness that proves what a connector sends is
+//! `opentide-cassette`, a test crate.
 //!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead (its

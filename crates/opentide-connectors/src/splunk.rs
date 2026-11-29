@@ -1,5 +1,5 @@
-//! Splunk's management API (UC-4.3, #833): the saved searches deploy writes
-//! (`_apply_saved_search`), the one-shot searches of `opentide query`, the
+//! Splunk's management API (UC-4.3, #833): the saved searches deploy writes, the
+//! one-shot searches of `opentide query`, the
 //! `search/parser` check (`validate query --live`), and the `server/info`
 //! reads that choose between the v1 and v2 search endpoints.
 //!
@@ -8,7 +8,7 @@
 //! `Content-Type: application/x-www-form-urlencoded`. The tenant is
 //! `https://<url>:<port>`, and every path but `server/info` is under the
 //! app's namespace (`/servicesNS/nobody/<app>/`). An HTML page in place of
-//! the API's answer is a gateway's or a proxy's (`_html_answer`).
+//! the API's answer is a gateway's or a proxy's.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
@@ -40,8 +40,8 @@ pub const DEFAULT_PORT: &str = "8089";
 pub const PARSER_TIMEOUT_WARNING: &str =
     "Splunk's parser timed out behind a gateway; the query is assumed valid";
 
-/// The settings a saved search takes only once the others are set
-/// (`_apply_saved_search`'s second stage), in the order they are sent.
+/// The settings a saved search takes only once the others are set, in the
+/// order they are sent.
 pub const SECOND_STAGE: [&str; 4] = ["alert.suppress", "is_scheduled", "actions", "search"];
 
 /// The HTTP settings of a Splunk tenant: *timeout* on connecting and on
@@ -96,7 +96,7 @@ impl Reply {
             .mask_text(&messages(body, &["ERROR", "FATAL"]))
     }
 
-    /// What a failed parser check is (`_validate`), read from the masked
+    /// What a failed parser check is, read from the masked
     /// text: a 307 "Network Error" is the parser's timeout, a 502 to 504
     /// that is not JSON a gateway's, a 401 the credential's, anything else a
     /// refusal.
@@ -259,7 +259,7 @@ fn entries(body: &[u8]) -> Vec<Entry> {
         .collect()
 }
 
-/// An entity's path without its namespace (`_entity_path`): the link's,
+/// An entity's path without its namespace: the link's,
 /// percent-decoded, after `servicesNS/<owner>/<app>/` or `services/`.
 fn entity_path(link: &str) -> String {
     let raw = percent_encoding::percent_decode_str(link)
@@ -357,7 +357,7 @@ pub fn spl_search(query: &str) -> String {
     format!("search {text}")
 }
 
-/// `_parse`: the body as a JSON object; a body that is not JSON is one
+/// The body as a JSON object; a body that is not JSON is one
 /// `ERROR` message holding its text, an empty one `{}`.
 fn parse(body: &[u8]) -> Object {
     let text = String::from_utf8_lossy(body);
@@ -378,7 +378,7 @@ fn parse(body: &[u8]) -> Object {
     }
 }
 
-/// `_messages`: the texts of the messages of the *kinds*, joined by `; `.
+/// The texts of the messages of the *kinds*, joined by `; `.
 fn messages(body: &Object, kinds: &[&str]) -> String {
     let Some(Json::Array(items)) = body.get("messages") else {
         return String::new();
@@ -491,8 +491,7 @@ impl Splunk {
         ))
     }
 
-    /// One request through the urllib handler: the answer, or the error an
-    /// HTML page in its place is (`request_handler`).
+    /// One request: the answer, or the error an HTML page in its place is.
     async fn send(
         cx: TenantContext<'_>,
         method: crate::transport::Method,
@@ -916,8 +915,8 @@ impl Splunk {
         Ok(done)
     }
 
-    /// Writes the saved search *name* with *settings*
-    /// (`_apply_saved_search`): its settings, actions and `search`, as the
+    /// Writes the saved search *name* with *settings*: its settings, actions
+    /// and `search`, as the
     /// deployer compiles them. Looked up first; created when missing; with
     /// *deletion*, deleted instead (nothing when it is already gone). The
     /// settings Splunk takes only once the others are set
@@ -962,7 +961,7 @@ impl Splunk {
         Ok(Some(true))
     }
 
-    /// Runs *request* as a one-shot search (`SplunkQueryRunner.run`): epoch
+    /// Runs *request* as a one-shot search: epoch
     /// seconds for the window, one row more than the limit, JSON rows.
     pub async fn run(
         &self,
@@ -1053,7 +1052,7 @@ impl Splunk {
         })
     }
 
-    /// Splunk's `search/parser` (`SplunkQueryRunner.check`): the query is
+    /// Splunk's `search/parser`: the query is
     /// parsed with its macros and lookups, no search job runs. A refusal is
     /// [`ConnectorError::Refused`]; the gateway's 307 `Network Error` passes
     /// with [`PARSER_TIMEOUT_WARNING`].
@@ -1109,7 +1108,7 @@ fn all_messages(body: &Object) -> String {
         .join("; ")
 }
 
-/// *at* in epoch seconds with three decimals (`f"{timestamp():.3f}"`).
+/// *at* in epoch seconds with three decimals.
 fn epoch(at: jiff::Timestamp) -> String {
     #[expect(
         clippy::cast_precision_loss,
@@ -1134,7 +1133,7 @@ fn call_refusal(tenant: &str, reply: &Reply) -> ConnectorError {
     ConnectorError::refused(PLATFORM, tenant, reply.http_error(), None)
 }
 
-/// An HTML page, which the REST API never sends (`_looks_like_html`): a
+/// An HTML page, which the REST API never sends: a
 /// body labelled XML, JSON or text is trusted whatever it starts with.
 fn looks_like_html(answer: &Answer) -> bool {
     let kind = answer
@@ -1157,7 +1156,7 @@ fn looks_like_html(answer: &Answer) -> bool {
     head.starts_with(b"<!doctype html") || head.starts_with(b"<html")
 }
 
-/// The error an HTML page answering *url* is (`_html_answer`): a gateway's
+/// The error an HTML page answering *url* is: a gateway's
 /// ([`ConnectorError::Gateway`]: one query timed out), else a proxy's or a
 /// wrong port's ([`ConnectorError::Unreachable`]).
 fn html_answer(cx: TenantContext<'_>, url: &str, answer: &Answer) -> ConnectorError {

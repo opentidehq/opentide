@@ -1,4 +1,4 @@
-//! The HTTP client of one tenant: `TenantSession` in Rust.
+//! The HTTP client of one tenant.
 //!
 //! One [`HttpClient`] per tenant, built from that tenant's [`HttpSettings`]
 //! and the run's environment: TLS on or off and the CA bundles it trusts
@@ -131,7 +131,7 @@ impl HttpClient {
     }
 
     /// The proxy a request to *url* goes through, as `scheme://host[:port]`
-    /// without credentials; `None` when it goes direct (`splunk_route`).
+    /// without credentials; `None` when it goes direct.
     pub fn route(&self, url: &url::Url) -> Option<String> {
         self.proxies.route(url)
     }

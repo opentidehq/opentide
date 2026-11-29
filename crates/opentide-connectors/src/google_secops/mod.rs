@@ -51,7 +51,7 @@ pub const COMPILE_WARNING: &str = "google_secops_compile_warning";
 /// A block `run_frequency` Google does not allow for the rule.
 pub const FREQUENCY_NOT_ALLOWED: &str = "google_secops_run_frequency_not_allowed";
 
-/// How an instance is reached: the caller's timeout (`for_tenant`'s), and no
+/// How an instance is reached: the caller's timeout, and no
 /// transport-level retry (the client waits out 429 and 503 itself).
 pub fn http_settings(timeout: std::time::Duration) -> HttpSettings {
     HttpSettings {

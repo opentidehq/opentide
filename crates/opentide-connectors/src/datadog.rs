@@ -1036,7 +1036,7 @@ fn put_answered(reply: &Reply, rule: &RuleDeploy, rule_id: &str, outcome: &mut R
     }
 }
 
-/// The `PUT` body (`SecurityMonitoringRuleUpdatePayload`): the compiled body
+/// The `PUT` body: the compiled body
 /// with Datadog's defaults written in ([`with_defaults`]), without `type`,
 /// which the update does not take, and with the `version` the `GET` read.
 pub fn update_body(compiled: &Json, version: Json) -> Object {

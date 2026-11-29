@@ -48,7 +48,7 @@ pub fn http_settings() -> HttpSettings {
     }
 }
 
-/// Why a STAR rule call failed (`_http_errors`).
+/// Why a STAR rule call failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SentinelOneError {
     /// HTTP 400: the console refused the rule (`invalid user input`).
@@ -57,8 +57,7 @@ pub enum SentinelOneError {
         /// The console's answer, as text.
         detail: String,
     },
-    /// HTTP 401: the token may not do this
-    /// (`TideTenantConfigurationMissingPermissions`).
+    /// HTTP 401: the token may not do this.
     #[error("SentinelOne refused the API token (HTTP 401): {detail}")]
     Unauthorized {
         /// The console's answer, as text.
@@ -225,8 +224,7 @@ impl SentinelOne {
         )
     }
 
-    /// Creates the STAR rule *body*, or replaces rule *rule_id* with it
-    /// (`create_update_detection_rule`); returns the rule's id.
+    /// Creates the STAR rule *body*, or replaces rule *rule_id* with it; returns the rule's id.
     pub async fn create_update_rule(
         &self,
         cx: TenantContext<'_>,
@@ -262,7 +260,7 @@ impl SentinelOne {
         Err(http_error(&answer))
     }
 
-    /// Disables rule *rule_id* (`disable_detection_rule`).
+    /// Disables rule *rule_id*.
     pub async fn disable_rule(
         &self,
         cx: TenantContext<'_>,
@@ -348,7 +346,7 @@ impl SentinelOne {
     }
 
     /// Runs a PowerQuery over the request's window and polls it until it
-    /// finishes (`SentinelOneQueryRunner.run`).
+    /// finishes.
     #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub async fn run(
         &self,
@@ -471,7 +469,7 @@ impl SentinelOne {
     }
 
     /// `validate query --live`'s check of one query: one row over the
-    /// request's window (`QueryRunner.check`).
+    /// request's window.
     pub async fn check(
         &self,
         cx: TenantContext<'_>,
@@ -513,7 +511,7 @@ fn refusal_detail(answer: &Answer) -> String {
         .map_or_else(|| Json::to_text(&body), Json::to_text)
 }
 
-/// The error of a STAR rule call that did not answer 200 (`_http_errors`).
+/// The error of a STAR rule call that did not answer 200.
 fn http_error(answer: &Answer) -> SentinelOneError {
     let detail = answer.text();
     match answer.status {
@@ -544,7 +542,7 @@ pub fn powerquery_with_limit(query: &str, limit: usize) -> String {
     format!("{text}\n| limit {}", limit.saturating_add(1))
 }
 
-/// Whether a PowerQuery is done; a failed one is a refusal (`_finished`).
+/// Whether a PowerQuery is done; a failed one is a refusal.
 fn finished(data: &Json, tenant: &str) -> Result<bool, ConnectorError> {
     let status = data
         .get("status")
@@ -569,7 +567,7 @@ fn finished(data: &Json, tenant: &str) -> Result<bool, ConnectorError> {
     Ok(status == "FINISHED")
 }
 
-/// The `data` of a PowerQuery answer, or the refusal it is (`_data`).
+/// The `data` of a PowerQuery answer, or the refusal it is.
 fn data(answer: &Answer, tenant: &str) -> Result<Json, ConnectorError> {
     let Some(body) = answer.json() else {
         return Err(ConnectorError::refused(
@@ -635,7 +633,7 @@ fn data(answer: &Answer, tenant: &str) -> Result<Json, ConnectorError> {
 }
 
 /// A column's `name`, else its `title`, else empty; a column that is not an
-/// object, as text (`_column_name`).
+/// object, as text.
 fn column_name(column: &Json) -> String {
     match column {
         Json::Object(_) => column
@@ -649,7 +647,7 @@ fn column_name(column: &Json) -> String {
     }
 }
 
-/// `int(external_id)` of a deployment-state id.
+/// A deployment-state id as the integer STAR rule id.
 pub fn rule_id(text: &str) -> Result<i64, SentinelOneError> {
     text.trim()
         .parse::<i64>()
