@@ -17,15 +17,16 @@
 //! compares `text` with `==` and casts a string constant compared with an
 //! `ip` or a date, so comparisons are never reported.
 
+use crate::SyntaxNode;
 use crate::catalog::Catalog;
+use crate::check::gates::{first_token, nodes_after, parts, span_of, text_of as text};
+use crate::check::{range, string_value};
 use crate::columns::{
     Assignment, assignment, child_of, dissect_keys, grok_names, nodes, qualified_of as qualified,
     renamed,
 };
-use crate::gates::{first_token, nodes_after, parts, span_of, text_of as text};
 use crate::syntax::SyntaxKind as K;
 use crate::tree::Tree;
-use crate::{SyntaxNode, range, string_value};
 use opentide_core::{ByteSpan, Diagnostic};
 use opentide_ecs::ValueType;
 use std::collections::HashSet;
@@ -112,7 +113,7 @@ pub(crate) fn dataset_diagnostics(tree: &Tree, source: &str) -> Vec<Diagnostic> 
 /// it reads held ECS documents. `analyze` adds them itself when the `FROM`
 /// indices do; this entry point is for callers that know more.
 pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
-    crate::with_lines(source, || field_diagnostics(source))
+    crate::check::with_lines(source, || field_diagnostics(source))
 }
 
 fn field_diagnostics(source: &str) -> Vec<Diagnostic> {

@@ -6,9 +6,9 @@
 //! as `identifier`), a token's text (`from`, `|`). A one-token production
 //! (an identifier, a string) has no parts the analysis reads, the hidden
 //! `WITH {map}` is no node of its own, and a comment is a named leaf
-//! wherever it stands (`gates::children_of`).
+//! wherever it stands (`check::gates::children_of`).
 
-use crate::gates::SyntaxElement;
+use crate::check::gates::SyntaxElement;
 use crate::parser;
 use crate::syntax::{Lang, SyntaxKind as K};
 use opentide_core::ByteSpan;
@@ -255,7 +255,7 @@ pub(crate) fn named_kinds(source: &str) -> (bool, Vec<&'static str>) {
         match &element {
             NodeOrToken::Node(node) => {
                 kinds.push(node_name(node.kind()));
-                stack.extend(crate::gates::children_of(node).into_iter().rev());
+                stack.extend(crate::check::gates::children_of(node).into_iter().rev());
             }
             NodeOrToken::Token(token) if token.kind() == K::COMMENT => kinds.push("comment"),
             NodeOrToken::Token(_) => {}

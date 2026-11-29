@@ -429,7 +429,7 @@ fn gates_of(node: &SyntaxNode, source: &str) -> Vec<Gate> {
             out.push(Gate::new(
                 "`LIMIT … BY`",
                 Availability::since_9(4),
-                crate::keyword_span_of(node),
+                super::keyword_span_of(node),
             ));
         }
         K::GROK_COMMAND if nodes.len() > 2 => {

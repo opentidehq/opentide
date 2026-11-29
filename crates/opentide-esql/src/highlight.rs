@@ -1,5 +1,20 @@
-/// The highlight of the tree-sitter leaves `leaves` ([`walk`]).
-fn highlight_leaves(
+//! The highlight capture of each leaf of the tree-sitter tree, from its kind
+//! and the node it stands in, and the highlight of the leaves the walk of
+//! [`crate::check`] hands over.
+
+use crate::catalog::Catalog;
+use crate::check::gates::{SyntaxElement, element_span};
+use crate::syntax::SyntaxKind as K;
+use crate::tree::{node_name, parent_of, token_name};
+#[cfg(test)]
+use crate::{check::gates, tree};
+use opentide_core::ByteSpan;
+use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
+use rowan::NodeOrToken;
+use std::sync::OnceLock;
+
+/// The highlight of the tree-sitter leaves `leaves` ([`walk`](crate::check::walk)).
+pub(crate) fn highlight_leaves(
     spec: &HighlightSpec,
     leaves: Vec<SyntaxElement>,
     source: &str,
@@ -11,7 +26,7 @@ fn highlight_leaves(
         if span.end <= span.start {
             continue;
         }
-        let Some(capture) = tree::capture(&element) else {
+        let Some(capture) = capture(&element) else {
             continue;
         };
         let capture = if capture == "function"
@@ -52,7 +67,7 @@ pub(crate) fn highlight(
         if span.end <= span.start {
             continue;
         }
-        let Some(capture) = tree::capture(&element) else {
+        let Some(capture) = capture(&element) else {
             continue;
         };
         let capture = if capture == "function"
@@ -126,7 +141,7 @@ pub(crate) fn capture(element: &SyntaxElement) -> Option<&'static str> {
     // FUSE's method: its first node, before `KEY`, `GROUP` or `SCORE`.
     let method = || {
         parent_node.as_ref().is_some_and(|p| {
-            let parts = crate::gates::parts(p);
+            let parts = crate::check::gates::parts(p);
             let at = parts.iter().position(|e| e.as_node().is_some());
             at.is_some_and(|at| {
                 parts[at].as_node() == Some(node)

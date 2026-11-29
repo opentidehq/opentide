@@ -37,11 +37,13 @@
     clippy::too_many_lines,
     reason = "engine dispatchers match every node kind in one function"
 )]
+mod assist;
 pub mod catalog;
 mod catalog_model;
+mod check;
 mod columns;
 mod ecs;
-mod gates;
+mod highlight;
 // The lexer, the parser and the kinds: public but hidden, as the typed AST, for the crate's
 // corpus, tree and conformance tests (`tests/`). Not an API.
 #[doc(hidden)]
@@ -67,6 +69,10 @@ pub use columns::output_columns;
 pub use ecs::{ecs_diagnostics, source_indices};
 pub use version::{Availability, RELEASES, StackTarget};
 
+pub use assist::{completions, hover, signature_help};
+#[doc(hidden)]
+pub use check::suggestion_scans;
+
 /// `text[start..end]`, a range this crate computes: a token's bounds, a
 /// character's, or an ASCII byte's, so its ends are char boundaries. A range
 /// that is not fails a debug assertion and reads as empty.
@@ -76,17 +82,8 @@ pub(crate) fn cut(text: &str, start: usize, end: usize) -> &str {
     piece.unwrap_or_default()
 }
 
-use gates::{
-    SyntaxElement, element_span, first_token, is_named, nodes_after, parts, span_of, text_of,
-};
-use opentide_core::{
-    ByteSpan, CompletionItem, Diagnostic, ParameterInformation, Range, Severity, SignatureHelp,
-    SignatureInformation, codes, span_to_range,
-};
-use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
-use rowan::NodeOrToken;
-use std::collections::HashMap;
-use syntax::SyntaxKind as K;
+use opentide_core::Diagnostic;
+use opentide_highlight::HighlightToken;
 
 pub struct AnalyzeResult {
     pub diagnostics: Vec<Diagnostic>,
@@ -197,5 +194,8 @@ impl opentide_highlight::QueryEngine for Engine {
 /// what other stacks lack is not reported. Snapshot-only names are an error
 /// either way.
 pub fn analyze_for(source: &str, target: Option<StackTarget>) -> AnalyzeResult {
-    with_lines(source, || analyze_with_lines(source, target))
+    check::with_lines(source, || check::analyze_with_lines(source, target))
 }
+
+#[cfg(test)]
+mod tests;

@@ -32,6 +32,17 @@ fn escape_fix_keeps_valid_escapes() {
 }
 
 use super::*;
+use crate::check::gates::{self, element_span, span_of};
+use crate::check::{
+    Lines, NAMED_READ, VISITS, availability, double_invalid_escapes, expression_depth, named_nodes,
+    walk,
+};
+use crate::highlight::{self, highlight, highlight_leaves};
+use crate::syntax::SyntaxKind as K;
+use crate::{catalog, tree, version};
+use opentide_core::{ByteSpan, Severity, codes, span_to_range};
+use opentide_highlight::HighlightSpec;
+use rowan::NodeOrToken;
 
 #[test]
 fn declared_targets_order_and_skip_the_metadata_advisory() {
@@ -100,9 +111,7 @@ fn unknown_function_is_diagnosed() {
 
 #[test]
 fn metadata_id_advisory_only_for_non_aggregating_from() {
-    assert!(
-        codes_of("FROM logs-* | WHERE a == 1").contains(&codes::ESQL_METADATA_ID.to_string())
-    );
+    assert!(codes_of("FROM logs-* | WHERE a == 1").contains(&codes::ESQL_METADATA_ID.to_string()));
     assert!(
         !codes_of("FROM logs-* | STATS c = COUNT(*) BY host.name")
             .contains(&codes::ESQL_METADATA_ID.to_string())
@@ -367,13 +376,13 @@ fn the_checks_and_the_highlight_visit_each_element_once() {
             .count();
         VISITS.set(0);
         NAMED_READ.set(0);
-        tree::CAPTURES.set(0);
+        highlight::CAPTURES.set(0);
         let _ = analyze(source);
         // No other walk: the walk visits every element, the checks read
         // no node from `named_nodes`, and the highlight no leaf twice.
         assert_eq!(VISITS.get(), elements, "{source:?}");
         assert_eq!(NAMED_READ.get(), 0, "{source:?}");
-        assert_eq!(tree::CAPTURES.get(), leaves, "{source:?}");
+        assert_eq!(highlight::CAPTURES.get(), leaves, "{source:?}");
     }
 }
 
@@ -694,9 +703,7 @@ fn cast_types_are_checked() {
         .expect("unknown type");
     assert_eq!(d.severity, Severity::Error);
     assert_eq!(d.suggestion.as_deref(), Some("string"));
-    assert!(
-        codes_of("ROW a = 1 | EVAL b = a::STRING, c = a::long, d = a::datetime").is_empty()
-    );
+    assert!(codes_of("ROW a = 1 | EVAL b = a::STRING, c = a::long, d = a::datetime").is_empty());
     let r = analyze("ROW a = 1 | EVAL b = a::text");
     assert!(
         r.diagnostics

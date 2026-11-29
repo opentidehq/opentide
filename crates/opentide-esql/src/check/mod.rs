@@ -1,8 +1,28 @@
+//! The one walk over an ES|QL tree (ADR 0014 §5a): the diagnostics of each
+//! node, and the leaves it hands to the highlight ([`crate::highlight`]).
+//! The version gates of the syntax forms only some releases accept are
+//! [`gates`].
+
+pub(crate) mod gates;
+
+use crate::catalog::{Catalog, Lifecycle, StackVersion, TypeRow};
+use crate::highlight::highlight_leaves;
+use crate::syntax::SyntaxKind as K;
+use crate::version::{Availability, StackTarget};
+use crate::{AnalyzeResult, SyntaxNode, cut, ecs, tree};
+use gates::{
+    SyntaxElement, element_span, first_token, is_named, nodes_after, parts, span_of, text_of,
+};
+use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
+use opentide_highlight::HighlightSpec;
+use rowan::NodeOrToken;
+use std::collections::HashMap;
+
 #[expect(
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
-fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> AnalyzeResult {
+pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     let catalog = Catalog::cached();
     let mut suggestions = Suggestions::new(catalog);
@@ -141,7 +161,7 @@ fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> AnalyzeResul
 
 /// `root` and the nodes below it in document order, but not the insides of
 /// a one-token node (`IndexName`'s string): what the checks see.
-fn named_nodes(root: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
+pub(crate) fn named_nodes(root: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
     let mut stack = vec![root.clone()];
     std::iter::from_fn(move || {
         let node = stack.pop()?;
@@ -217,7 +237,7 @@ fn string_escape(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
 /// `t` with each backslash that starts an invalid escape doubled, so
 /// `"C:\Users\n\Bob"` becomes `"C:\\Users\n\\Bob"`: the valid escapes keep
 /// their meaning and every other backslash becomes a literal one.
-fn double_invalid_escapes(t: &str) -> String {
+pub(crate) fn double_invalid_escapes(t: &str) -> String {
     let mut out = String::with_capacity(t.len() + 4);
     let mut chars = t.chars().peekable();
     while let Some(c) = chars.next() {
@@ -320,7 +340,7 @@ fn pattern_problems(node: &SyntaxNode, source: &str) -> Vec<Diagnostic> {
 /// arithmetic, predicate, cast, call, or parenthesized node adds one. A flat
 /// chain of `k` terms nests `k - 1` levels (the first two terms the deepest,
 /// as in a left-leaning tree); the span reported is the innermost pair.
-fn expression_depth(root: &SyntaxNode) -> (usize, Option<ByteSpan>) {
+pub(crate) fn expression_depth(root: &SyntaxNode) -> (usize, Option<ByteSpan>) {
     const NESTING: &[K] = &[
         K::NOT_EXPRESSION,
         K::AND_EXPRESSION,
@@ -408,7 +428,7 @@ fn parse_problem(tree: &tree::Tree, source: &str) -> Option<Diagnostic> {
 /// [`with_lines`] when one is installed for this very `source`, else by
 /// [`span_to_range`]'s scan from the start (one scan per finding made a
 /// query with many findings quadratic).
-fn range(source: &str, span: ByteSpan) -> Range {
+pub(crate) fn range(source: &str, span: ByteSpan) -> Range {
     LINES.with(|lines| match &*lines.borrow() {
         Some(table) if table.source == (source.as_ptr() as usize, source.len()) => Range {
             start: table.position(source, span.start),
@@ -419,7 +439,7 @@ fn range(source: &str, span: ByteSpan) -> Range {
 }
 
 /// The line starts of the source an entry point is analyzing.
-struct Lines {
+pub(crate) struct Lines {
     /// The source's address and length: the table is used for it only.
     source: (usize, usize),
     starts: Vec<usize>,
@@ -428,7 +448,7 @@ struct Lines {
 }
 
 impl Lines {
-    fn new(source: &str) -> Self {
+    pub(crate) fn new(source: &str) -> Self {
         let mut starts = vec![0];
         starts.extend(source.match_indices('\n').map(|(i, _)| i + 1));
         let ascii = starts
@@ -447,7 +467,7 @@ impl Lines {
     }
 
     /// What [`opentide_core::offset_to_position`] answers, by a binary search.
-    fn position(&self, source: &str, offset: usize) -> opentide_core::Position {
+    pub(crate) fn position(&self, source: &str, offset: usize) -> opentide_core::Position {
         let offset = source.floor_char_boundary(offset);
         let line = self
             .starts
@@ -476,7 +496,7 @@ thread_local! {
 
 /// Runs `run` with the line table of `source` installed for [`range`], and
 /// puts back whatever was installed before, even on a panic.
-fn with_lines<T>(source: &str, run: impl FnOnce() -> T) -> T {
+pub(crate) fn with_lines<T>(source: &str, run: impl FnOnce() -> T) -> T {
     struct Restore(Option<Lines>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -490,7 +510,7 @@ fn with_lines<T>(source: &str, run: impl FnOnce() -> T) -> T {
 }
 
 /// The text of a node or token.
-fn element_text<'s>(element: &SyntaxElement, source: &'s str) -> &'s str {
+pub(crate) fn element_text<'s>(element: &SyntaxElement, source: &'s str) -> &'s str {
     let span = element_span(element);
     source.get(span.start..span.end).unwrap_or("")
 }
@@ -531,7 +551,7 @@ pub(crate) fn command_name(node: &SyntaxNode, source: &str) -> Option<String> {
     })
 }
 
-fn display_name(name: &str) -> String {
+pub(crate) fn display_name(name: &str) -> String {
     name.to_ascii_uppercase()
 }
 
@@ -766,7 +786,7 @@ fn gates_for_type(row: &TypeRow, span: ByteSpan) -> gates::Gate {
     clippy::too_many_arguments,
     reason = "a private helper, called with each fact of one name"
 )]
-fn availability(
+pub(crate) fn availability(
     target: Option<StackTarget>,
     name: &str,
     what: &str,
@@ -885,23 +905,23 @@ fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     )
 }
 
-/// What [`analyze_for`] reads of a tree, from one walk over it (ADR 0014
+/// What [`analyze_for`](crate::analyze_for) reads of a tree, from one walk over it (ADR 0014
 /// §5a).
-struct Walked {
+pub(crate) struct Walked {
     /// The nodes the checks see, as [`named_nodes`] gives them.
-    named: Vec<SyntaxNode>,
+    pub(crate) named: Vec<SyntaxNode>,
     /// The tree-sitter tree's leaves in document order, as the highlight
     /// read them ([`tree_children`](gates::tree_children) down to a node
     /// with none): tokens, comments, one-token nodes and empty nodes.
-    leaves: Vec<SyntaxElement>,
+    pub(crate) leaves: Vec<SyntaxElement>,
 }
 
 #[cfg(test)]
 thread_local! {
     /// Elements [`walk`] visited on this thread.
-    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Nodes [`named_nodes`] gave on this thread.
-    static NAMED_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static NAMED_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Visits each element of `root` once, in preorder. The elements below a
@@ -910,7 +930,7 @@ thread_local! {
 /// root is never read in place. A node is a leaf of the highlight when none of its children is
 /// listed: whitespace is not, and a `WITH {…}` (`NamedParameters`) child
 /// lists its own children in its place, so it is never a leaf itself.
-fn walk(root: &SyntaxNode) -> Walked {
+pub(crate) fn walk(root: &SyntaxNode) -> Walked {
     /// An open node: its depth, its place among the leaves while no child is
     /// listed, and whether it is a `NamedParameters` read in place.
     struct Open {

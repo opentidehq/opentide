@@ -1,3 +1,14 @@
+//! Hover, completion and signature help.
+
+use crate::catalog::{self, Catalog, CommandRow, FunctionRow, Lifecycle};
+use crate::check::gates::{self, SyntaxElement, is_named, span_of, text_of};
+use crate::check::{command_name, display_name, element_text, keyword_span, named_nodes};
+use crate::syntax::SyntaxKind as K;
+use crate::version::{self, Availability};
+use crate::{SyntaxNode, cut, tree};
+use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use rowan::NodeOrToken;
+
 /// `METADATA` fields an `esql` rule can request. Hover text only.
 const METADATA_FIELDS: &[(&str, &str)] = &[
     (
@@ -392,4 +403,3 @@ fn innermost_call(before: &str) -> Option<(String, u32)> {
     let name = cut(head, name_start, head.len()).to_string();
     (!name.is_empty()).then_some((name, commas))
 }
-
