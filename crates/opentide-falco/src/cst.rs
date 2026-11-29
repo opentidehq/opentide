@@ -515,7 +515,7 @@ fn bare_string_capture(text: &str) -> &'static str {
 
 /// Whether `text` is all of `[+-]?[0-9]+([.][0-9]*)?([eE][+-][0-9]+)?` or
 /// `0[xX][0-9a-fA-F]+`: the grammar's `number`.
-fn is_number(text: &[u8]) -> bool {
+pub(crate) fn is_number(text: &[u8]) -> bool {
     if let [b'0', b'x' | b'X', hex @ ..] = text
         && !hex.is_empty()
         && hex.iter().all(u8::is_ascii_hexdigit)

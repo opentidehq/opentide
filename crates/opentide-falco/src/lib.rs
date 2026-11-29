@@ -35,6 +35,7 @@ use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
 use std::collections::BTreeMap;
 
 mod cst;
+mod lower;
 mod syntax;
 
 /// The typed AST `cargo xtask codegen` writes from `falco.ungram`. Public but
@@ -1872,6 +1873,15 @@ pub const CODES: &[(&str, Severity)] = &[
 #[must_use]
 pub fn parses(source: &str) -> bool {
     cst::parse(source).1.errors.is_empty()
+}
+
+/// libsinsp's AST of `source` read off its tree, or `None` where libsinsp's
+/// parser must read it: what `tests/lowering.rs` holds to [`parser::parse`].
+/// Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_lower(source: &str) -> Option<parser::Expr> {
+    lower::lower(&cst::parse(source), source)
 }
 
 /// Where the tree of `source` departs from `falco.ungram`, one line each
