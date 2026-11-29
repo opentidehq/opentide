@@ -17,6 +17,7 @@
     "0013-language-catalogs",
     "0014-analysis-performance",
     "0015-languages-and-dialects",
-    "0016-tide-into-analysis"
+    "0016-tide-into-analysis",
+    "0017-language-crate-layout"
   ]
 }

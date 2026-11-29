@@ -491,33 +491,13 @@ pub fn reap_by(mut child: Child, deadline: Instant) -> Result<(u64, Option<i32>)
     }
 }
 
-#[cfg(all(test, unix))]
-mod tests {
+/// The measuring process's output read back, on every OS: [`format_measured`]
+/// is test-only, and while this test sat in the Unix-only module below a
+/// Windows test build failed on it as dead code (the nightly's Windows engine
+/// tests, #1749).
+#[cfg(test)]
+mod format_tests {
     use super::*;
-
-    /// A temporary directory removed with the test, read as its path.
-    struct TestDir(tempfile::TempDir);
-
-    impl std::ops::Deref for TestDir {
-        type Target = Path;
-
-        fn deref(&self) -> &Path {
-            self.0.path()
-        }
-    }
-
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a test helper: this module is cfg(all(test, unix)), outside clippy's test exemption"
-    )]
-    fn scratch(name: &str) -> TestDir {
-        TestDir(
-            tempfile::Builder::new()
-                .prefix(&format!("xtask-bench-measure-{name}-"))
-                .tempdir()
-                .unwrap(),
-        )
-    }
 
     #[test]
     fn what_the_measuring_process_writes_reads_back() {
@@ -555,6 +535,35 @@ mod tests {
         ] {
             assert!(parse_measured(bad).is_none(), "{bad:?}");
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A temporary directory removed with the test, read as its path.
+    struct TestDir(tempfile::TempDir);
+
+    impl std::ops::Deref for TestDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a test helper: this module is cfg(all(test, unix)), outside clippy's test exemption"
+    )]
+    fn scratch(name: &str) -> TestDir {
+        TestDir(
+            tempfile::Builder::new()
+                .prefix(&format!("xtask-bench-measure-{name}-"))
+                .tempdir()
+                .unwrap(),
+        )
     }
 
     #[test]

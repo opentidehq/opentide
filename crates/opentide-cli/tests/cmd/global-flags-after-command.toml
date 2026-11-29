@@ -2,6 +2,10 @@ bin.name = "opentide"
 args = ["validate", "--json", "--quiet"]
 env.inherit = false
 fs.cwd = "../../../../tests/fixtures/tide_corpus/current"
+# A copy of the corpus, not the checkout: with no inherited environment an
+# instrumented binary (the nightly's coverage job) writes its profile into its
+# working directory, and every harness that copies the corpus picked it up.
+fs.sandbox = true
 stdout = '''
 {"checks":{[..]},"report":{"ok":true,[..]"status":"passed",[..]"command":"validate",[..]"exit_code":0,[..]
 '''
