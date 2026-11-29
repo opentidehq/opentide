@@ -3138,6 +3138,7 @@ dependencies = [
  "opentide-lsp",
  "opentide-schema",
  "opentide-workspace",
+ "rayon",
  "serde",
  "serde_json",
  "tempfile",

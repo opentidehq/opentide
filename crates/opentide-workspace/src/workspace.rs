@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+use opentide_schema::vocab::Vocabularies;
 
 use rayon::prelude::*;
 
@@ -147,6 +149,9 @@ pub struct Workspace {
     /// What [`Workspace::editor_lint`] keeps between runs.
     pub(crate) lint_records: Arc<crate::lint::RecordCache>,
     index: Arc<Index>,
+    /// The vocabularies `validate` checks the objects against, with the
+    /// index's object vocabularies ([`Workspace::validate_vocabularies`]).
+    validate_vocabularies: Arc<OnceLock<Vocabularies>>,
     stats: Stats,
 }
 
@@ -242,6 +247,7 @@ impl Workspace {
             scans: Arc::new(Vec::new()),
             lint_records: Arc::default(),
             index: Arc::new(Index::default()),
+            validate_vocabularies: Arc::default(),
         };
         workspace.refresh(&HashSet::new());
         Ok(workspace)
@@ -354,6 +360,7 @@ impl Workspace {
         let identity_changed = identity != identity_facts(&self.index, stale);
         if identity_changed {
             self.lint_records.forget_stems();
+            self.validate_vocabularies = Arc::default();
         }
         // The objects and signals are the ones before, and so are the
         // references but for the ones the replaced documents wrote.
@@ -401,6 +408,23 @@ impl Workspace {
     /// not load.
     pub fn index(&self) -> &Arc<Index> {
         &self.index
+    }
+
+    /// The bundled vocabularies and the vocabulary of each family's objects,
+    /// as `validate` checks objects against them: made on the first run that
+    /// asks, and kept until an invalidation changes an object's UUID, family
+    /// or name (`identity_changed`), the configuration, or the whole
+    /// workspace. A keystroke's run made them again from every object, a
+    /// sixth of its time at 5,000 objects (#2122).
+    pub(crate) fn validate_vocabularies(&self) -> Vocabularies {
+        self.validate_vocabularies
+            .get_or_init(|| {
+                crate::validate::objects::with_object_vocabularies(
+                    &self.index,
+                    Vocabularies::bundled(),
+                )
+            })
+            .clone()
     }
 
     /// What loading has done so far.
@@ -566,6 +590,9 @@ impl Workspace {
         let identity_changed = identity_changed || needs_every_check(&before, &self.index, &paths);
         if identity_changed {
             self.lint_records.forget_stems();
+        }
+        if identity_changed || configuration {
+            self.validate_vocabularies = Arc::default();
         }
         Ok(Invalidation {
             full: false,

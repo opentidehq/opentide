@@ -1,0 +1,1 @@
+SigninLogs | distinct hint.strategy=shuffle hint.shufflekey=UserPrincipalName UserPrincipalName

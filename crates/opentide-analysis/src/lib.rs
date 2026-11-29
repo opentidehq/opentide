@@ -541,36 +541,15 @@ pub fn check_visibility(text: &str) -> Result<(), String> {
 /// Tide catalogs as they are: what a host calls when the file changes, so an
 /// edit applies at once. `None` declares nothing. Text that is not TOML is an
 /// error and keeps the declarations in use.
+///
+/// The installation is the process's, for one host at a time: a language
+/// server's. A run that checks a workspace of its own carries that
+/// workspace's datasets ([`Datasets`], [`enter_catalog`]) and never reads
+/// or replaces these (#1142, #2199); there is no lock to take around it.
 pub fn install_visibility(text: Option<&str>) -> Result<(), String> {
     let datasets = parse_visibility(text)?;
     set_dataset_layer(true, datasets);
     Ok(())
-}
-
-/// The workspace's declared datasets as they were when [`save_visibility`]
-/// made it: dropping it installs them again, so a run that installs its own
-/// leaves the process as it found it, on an early return or a panic too.
-/// Drop it while the host still holds the lock it installs datasets under.
-#[must_use = "dropping it at once restores the datasets at once"]
-pub struct RestoreVisibility {
-    previous: Option<DeclaredDatasets>,
-}
-
-impl Drop for RestoreVisibility {
-    fn drop(&mut self) {
-        set_dataset_layer(true, self.previous.take());
-    }
-}
-
-/// Saves the workspace's declared datasets in use now; see
-/// [`RestoreVisibility`].
-pub fn save_visibility() -> RestoreVisibility {
-    let layers = dataset_layers()
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    RestoreVisibility {
-        previous: layers.workspace.clone(),
-    }
 }
 
 fn set_dataset_layer(workspace: bool, datasets: Option<DeclaredDatasets>) {
