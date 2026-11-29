@@ -243,6 +243,7 @@ fn the_assertion_is_google_auths_and_deterministic_under_a_fixed_clock() {
     )
     .unwrap();
     assert_eq!(jwt, again);
+    ring_jwt::install();
     let header = jsonwebtoken::decode_header(&jwt).unwrap();
     assert_eq!(header.alg, jsonwebtoken::Algorithm::RS256);
     assert_eq!(header.kid.as_deref(), Some("kid-1"));
@@ -271,6 +272,28 @@ fn the_assertion_is_google_auths_and_deterministic_under_a_fixed_clock() {
             "scope": SCOPE,
         })
     );
+    // The test's provider does verify: a token signed for other claims is
+    // refused.
+    let (signed, _) = jwt.rsplit_once('.').unwrap();
+    let other = assertion(
+        &client_email,
+        &private_key,
+        private_key_id.as_deref(),
+        &token_uri,
+        Timestamp::from_second(NOW + 1).unwrap(),
+    )
+    .unwrap();
+    let forged = format!("{signed}.{}", other.rsplit_once('.').unwrap().1);
+    let refused = jsonwebtoken::decode::<serde_json::Value>(
+        &forged,
+        &jsonwebtoken::DecodingKey::from_rsa_der(&public),
+        &validation,
+    )
+    .unwrap_err();
+    assert_eq!(
+        *refused.kind(),
+        jsonwebtoken::errors::ErrorKind::InvalidSignature
+    );
 }
 
 #[derive(serde::Serialize)]
@@ -286,8 +309,116 @@ const SOME_CLAIMS: SomeClaims = SomeClaims {
     note: "a \"quoted\" / slashed value",
 };
 
+/// jsonwebtoken (10 and later) signs and verifies through the
+/// `CryptoProvider` the process installs. The tests install ring's RS256,
+/// the backend jsonwebtoken 9 had built in, so its token stays an
+/// independent framing of the header, the claims and the signature.
+mod ring_jwt {
+    use jsonwebtoken::crypto::{CryptoProvider, JwtSigner, JwtVerifier, KeyUtils};
+    use jsonwebtoken::errors::{ErrorKind, Result};
+    use jsonwebtoken::signature::{self, Signer, Verifier};
+    use jsonwebtoken::{Algorithm, AlgorithmFamily, DecodingKey, DecodingKeyKind, EncodingKey};
+    use ring::signature::{
+        RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents,
+        UnparsedPublicKey,
+    };
+
+    /// RS256 on ring; every other algorithm is refused.
+    static PROVIDER: CryptoProvider = CryptoProvider {
+        signer_factory,
+        verifier_factory,
+        key_utils: KeyUtils::new_unimplemented(),
+    };
+
+    /// Installs [`PROVIDER`]; a test thread that comes second finds it there.
+    pub(super) fn install() {
+        // Only the first call installs; the provider is the same either way.
+        let _ = PROVIDER.install_default();
+    }
+
+    struct Rs256Signer(EncodingKey);
+
+    impl Signer<Vec<u8>> for Rs256Signer {
+        fn try_sign(&self, message: &[u8]) -> std::result::Result<Vec<u8>, signature::Error> {
+            // The PKCS#1 `RSAPrivateKey` jsonwebtoken takes from either PEM form.
+            let pair =
+                RsaKeyPair::from_der(self.0.as_bytes()).map_err(|_| signature::Error::new())?;
+            let mut out = vec![0; pair.public().modulus_len()];
+            pair.sign(
+                &RSA_PKCS1_SHA256,
+                &ring::rand::SystemRandom::new(),
+                message,
+                &mut out,
+            )
+            .map_err(|_| signature::Error::new())?;
+            Ok(out)
+        }
+    }
+
+    impl JwtSigner for Rs256Signer {
+        fn algorithm(&self) -> Algorithm {
+            Algorithm::RS256
+        }
+    }
+
+    struct Rs256Verifier(DecodingKey);
+
+    impl Verifier<Vec<u8>> for Rs256Verifier {
+        fn verify(
+            &self,
+            message: &[u8],
+            signature: &Vec<u8>,
+        ) -> std::result::Result<(), signature::Error> {
+            match self.0.kind() {
+                DecodingKeyKind::SecretOrDer(der) => {
+                    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, der)
+                        .verify(message, signature)
+                }
+                DecodingKeyKind::RsaModulusExponent { n, e } => RsaPublicKeyComponents { n, e }
+                    .verify(&RSA_PKCS1_2048_8192_SHA256, message, signature),
+            }
+            .map_err(|_| signature::Error::new())
+        }
+    }
+
+    impl JwtVerifier for Rs256Verifier {
+        fn algorithm(&self) -> Algorithm {
+            Algorithm::RS256
+        }
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "CryptoProvider's signer_factory type"
+    )]
+    fn signer_factory(algorithm: &Algorithm, key: &EncodingKey) -> Result<Box<dyn JwtSigner>> {
+        if *algorithm != Algorithm::RS256 {
+            return Err(ErrorKind::InvalidAlgorithm.into());
+        }
+        if key.family() != AlgorithmFamily::Rsa {
+            return Err(ErrorKind::InvalidKeyFormat.into());
+        }
+        Ok(Box::new(Rs256Signer(key.clone())))
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "CryptoProvider's verifier_factory type"
+    )]
+    fn verifier_factory(algorithm: &Algorithm, key: &DecodingKey) -> Result<Box<dyn JwtVerifier>> {
+        if *algorithm != Algorithm::RS256 {
+            return Err(ErrorKind::InvalidAlgorithm.into());
+        }
+        if key.family() != AlgorithmFamily::Rsa {
+            return Err(ErrorKind::InvalidKeyFormat.into());
+        }
+        Ok(Box::new(Rs256Verifier(key.clone())))
+    }
+}
+
 /// The token jsonwebtoken signs for the same key, header and claims.
 fn jsonwebtoken_token(pem: &str, kid: Option<&str>) -> String {
+    ring_jwt::install();
     let key = jsonwebtoken::EncodingKey::from_rsa_pem(pem.as_bytes()).unwrap();
     let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
     header.kid = kid.map(str::to_owned);

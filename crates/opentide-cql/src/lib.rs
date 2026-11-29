@@ -313,15 +313,5 @@ pub(crate) fn range(source: &str, node: &SyntaxNode) -> Range {
     span_to_range(source, bounds(node.text_range()))
 }
 
-/// The `n`th child node of `node` (ERROR nodes included).
-pub(crate) fn nth(node: &SyntaxNode, n: usize) -> Option<SyntaxNode> {
-    node.children().nth(n)
-}
-
-/// The first child node of `node` of `kind`.
-pub(crate) fn child(node: &SyntaxNode, kind: K) -> Option<SyntaxNode> {
-    node.children().find(|c| c.kind() == kind)
-}
-
 #[cfg(test)]
 mod tests;
