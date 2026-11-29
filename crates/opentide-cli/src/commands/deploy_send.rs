@@ -487,11 +487,8 @@ fn retire_mode(args: &Args) -> super::deploy_retire::Mode {
 }
 
 /// A run that sends: checks the run's options, plans, compiles, sends each
-/// rule and builds the result.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the run's steps in order, read top to bottom; split by #1959's split 9"
-)]
+/// rule and builds the result. An `Err` is a result that ends the run
+/// before anything is sent.
 fn deploy(
     args: &Args,
     cx: &Context<'_>,
@@ -500,24 +497,105 @@ fn deploy(
     plan_skipped: &mut Vec<plan::Skipped>,
     promoted: &mut Unpromote,
     retirable: &mut Option<Json>,
-) -> CommandResult {
+) -> Result<CommandResult, Box<CommandResult>> {
+    let (owned, runs) = strategies(args, cx, workspace)?;
+    let mut reads = scope(args, cx, workspace, plan_warnings)?;
+    promotion_warnings(args, cx, &owned, &runs, plan_warnings);
+    let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;
+    let workspace = reopened.as_ref().unwrap_or(workspace);
+    let selection = select(
+        args,
+        workspace,
+        &owned,
+        &runs,
+        &reads,
+        plan_warnings,
+        plan_skipped,
+    )?;
+    let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
+    let refused = !selection.refused.is_empty();
+    let deployment = deployment(
+        args,
+        &reads,
+        &selection,
+        &runs,
+        !found.retirements.is_empty(),
+    )?;
+    let plan_payload = plan_payload(&deployment);
+    tenantless(args, &owned, &deployment, refused, &plan_payload)?;
+    let (targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
+    let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
+    changes.extend(
+        found
+            .retirements
+            .iter()
+            .map(super::deploy_retire::Retirement::change),
+    );
+    // Each platform the run sends to: those it deploys, then those it only
+    // retires on.
+    let mut order: IndexMap<String, Vec<String>> = deployment.clone();
+    for platform in found.platforms() {
+        order.entry(platform).or_default();
+    }
+    let tenant_count = tenant_count(&targets, &found);
+    let started = Instant::now();
+    header(cx, &runs, order.len(), tenant_count, &changes);
+    let compile_cx = owned.context(workspace.index());
+    let log_plan = LogPlan::new(&changes);
+    let mut log = DeployLog::new(&cx.lines, &log_plan);
+    log_unrouted(workspace, &unrouted, &mut log);
+    let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
+    let mut sender = sender(args, cx, workspace, &compile_cx, &runs, &sentinel_warned);
+    let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
+    let seconds = started.elapsed().as_secs_f64();
+    let results = log.results.clone();
+    let ran = Ran {
+        deployed,
+        plan: plan_payload,
+        strategies: names(&runs),
+        changes: Json::Array(changes.iter().map(|change| change.to_json()).collect()),
+        results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
+        summary: run_summary(&results, order.len(), tenant_count, seconds),
+    };
+    Ok(match failure {
+        Some((system, raised)) => stopped_by(
+            &system,
+            &raised,
+            ran,
+            &results,
+            &sender.failures,
+            &selection.refused,
+            seconds,
+        ),
+        None => ending(ran, &results, &sender, refused, &selection.refused, seconds),
+    })
+}
+
+/// The run's strategies, once its options are checked, and what the
+/// workspace's configuration owns: the removed plan variable is refused,
+/// `--strategy` is required and parsed, and `--prune` needs a `RELEASE` run.
+fn strategies(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+) -> Result<(opentide_compile::Owned, RunStrategies), Box<CommandResult>> {
     if let Some(value) = cx
         .env
         .get(strategy::REMOVED_PLAN_ENV)
         .filter(|value| !value.trim().is_empty())
     {
-        return usage(
+        return Err(Box::new(usage(
             &strategy::removed_plan_message(Some(value), false),
             code::USAGE_INVALID_VALUE,
             None,
-        );
+        )));
     }
     if args.strategies.is_empty() {
-        return usage(
+        return Err(Box::new(usage(
             opentide_compile::dry_run::STRATEGY_REQUIRED,
             code::USAGE_MISSING_OPTION,
             Some("--strategy"),
-        );
+        )));
     }
     let owned = opentide_compile::Owned::new(
         &Vocabularies::bundled(),
@@ -530,12 +608,35 @@ fn deploy(
                 let mut result = usage(&message, code::USAGE_INVALID_CHOICE, Some("--strategy"));
                 result.failure.suggestion =
                     opentide_compile::dry_run::strategy_suggestion(&args.strategies);
-                return result;
+                return Err(Box::new(result));
             }
         };
     if let Some(message) = prune_refusal(args.prune, &runs, &args.uuids, &args.files) {
-        return usage(message, code::USAGE_ERROR, Some("--prune"));
+        return Err(Box::new(usage(message, code::USAGE_ERROR, Some("--prune"))));
     }
+    Ok((owned, runs))
+}
+
+/// The rule files a run reads ([`scope`]).
+struct Reads {
+    /// The rules folder.
+    rules_dir: PathBuf,
+    /// The rules folder as the workspace spells it.
+    folder: String,
+    /// The files.
+    scope: Scope,
+    /// `--uuid` or `--file` named the rules.
+    selecting: bool,
+}
+
+/// The rule files the run reads: those `--uuid` and `--file` name, every
+/// file of the rules folder with `--all`, else those the commits changed.
+fn scope(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    plan_warnings: &mut Vec<String>,
+) -> Result<Reads, Box<CommandResult>> {
     let fs = workspace.fs().as_ref();
     let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(workspace);
     let local = plan::local_scope(fs, &rules_dir, &folder);
@@ -552,11 +653,11 @@ fn deploy(
         cwd: cx.cwd.to_path_buf(),
         plugins: crate::plugins::plugin_ids(),
     };
-    let mut scope: Scope = if selecting {
+    let scope: Scope = if selecting {
         let (scope, unmatched) =
             opentide_compile::dry_run::selected_scope(fs, workspace, &local, &request, cx.cwd);
         if !unmatched.is_empty() {
-            return unmatched_files(&folder, &unmatched);
+            return Err(Box::new(unmatched_files(&folder, &unmatched)));
         }
         scope
     } else if args.all {
@@ -570,73 +671,116 @@ fn deploy(
                 scope
             }
             Err(error) if error.exit_code == 2 => {
-                return usage(&error.message, "usage_error", None);
+                return Err(Box::new(usage(&error.message, "usage_error", None)));
             }
-            Err(error) => return failed(&error.message),
+            Err(error) => return Err(Box::new(failed(&error.message))),
         }
     };
-    // Promotion rewrites the promoted rules' status on disk; the workspace
-    // read before it still holds the old status, which routes those rules
-    // to no RELEASE tenant and compiles them with the old status.
+    Ok(Reads {
+        rules_dir,
+        folder,
+        scope,
+        selecting,
+    })
+}
+
+/// What the run's status promotion would warn about.
+fn promotion_warnings(
+    args: &Args,
+    cx: &Context<'_>,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    plan_warnings: &mut Vec<String>,
+) {
     if !args.skip_promotion {
         let reads_changes = !args.all && args.uuids.is_empty() && args.files.is_empty();
         plan_warnings.extend(super::promotion_preview::warnings(
-            &runs,
+            runs,
             reads_changes,
             cx.env,
             opentide_compile::promotion::Settings::new(&owned.config, &owned.statuses).enabled,
         ));
     }
-    let reopened;
-    let workspace = if promotes(args, &runs, cx.env) {
-        let settings = opentide_compile::promotion::Settings::new(&owned.config, &owned.statuses);
-        let debug = cx.debug || cx.env.opentide_debug();
-        let local = if debug {
-            plan::local_scope(fs, &rules_dir, &folder).files
-        } else {
-            Vec::new()
-        };
-        let promotion = super::deploy_promote::Promotion {
-            settings: &settings,
-            changed: &scope.files,
-            local: &local,
-            debug,
-        };
-        super::deploy_promote::guard_termination();
-        // The files it rewrote, even when a write failed part-way: put
-        // back unless a tenant receives their rule (#1653).
-        let (rewritten, outcome) = super::deploy_promote::run(&promotion, &cx.lines);
-        promoted.files = rewritten;
-        if let Err(stop) = outcome {
-            return super::deploy_promote::stopped(&stop);
-        }
-        if debug {
-            // Whole-folder promotion: deploy what it promoted besides the
-            // files the push changed, never the rest of the folder (#1653).
-            for file in &promoted.files {
-                if !scope.files.contains(&file.path) {
-                    scope.files.push(file.path.clone());
-                }
+}
+
+/// The status promotion of a run that promotes ([`promotes`]): the
+/// workspace with the files it rewrote read again, or `None` when the run
+/// promotes nothing.
+fn promote(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    reads: &mut Reads,
+    promoted: &mut Unpromote,
+) -> Result<Option<Workspace>, Box<CommandResult>> {
+    // Promotion rewrites the promoted rules' status on disk; the workspace
+    // read before it still holds the old status, which routes those rules
+    // to no RELEASE tenant and compiles them with the old status.
+    if !promotes(args, runs, cx.env) {
+        return Ok(None);
+    }
+    let fs = workspace.fs().as_ref();
+    let settings = opentide_compile::promotion::Settings::new(&owned.config, &owned.statuses);
+    let debug = cx.debug || cx.env.opentide_debug();
+    let local = if debug {
+        plan::local_scope(fs, &reads.rules_dir, &reads.folder).files
+    } else {
+        Vec::new()
+    };
+    let promotion = super::deploy_promote::Promotion {
+        settings: &settings,
+        changed: &reads.scope.files,
+        local: &local,
+        debug,
+    };
+    super::deploy_promote::guard_termination();
+    // The files it rewrote, even when a write failed part-way: put
+    // back unless a tenant receives their rule (#1653).
+    let (rewritten, outcome) = super::deploy_promote::run(&promotion, &cx.lines);
+    promoted.files = rewritten;
+    if let Err(stop) = outcome {
+        return Err(Box::new(super::deploy_promote::stopped(&stop)));
+    }
+    if debug {
+        // Whole-folder promotion: deploy what it promoted besides the
+        // files the push changed, never the rest of the folder (#1653).
+        for file in &promoted.files {
+            if !reads.scope.files.contains(&file.path) {
+                reads.scope.files.push(file.path.clone());
             }
         }
-        // Read the files the promotion may have rewritten again (a clone
-        // shares every other parse), so the plan and the payloads see the
-        // promoted status.
-        let changes: Vec<opentide_workspace::Change> = scope
-            .files
-            .iter()
-            .chain(&local)
-            .map(opentide_workspace::Change::changed)
-            .collect();
-        let mut promoted = workspace.clone();
-        if let Err(error) = promoted.invalidate(&changes) {
-            return failed(&error.to_string());
-        }
-        reopened = promoted;
-        &reopened
-    } else {
-        workspace
-    };
+    }
+    // Read the files the promotion may have rewritten again (a clone
+    // shares every other parse), so the plan and the payloads see the
+    // promoted status.
+    let changes: Vec<opentide_workspace::Change> = reads
+        .scope
+        .files
+        .iter()
+        .chain(&local)
+        .map(opentide_workspace::Change::changed)
+        .collect();
+    let mut promoted = workspace.clone();
+    if let Err(error) = promoted.invalidate(&changes) {
+        return Err(Box::new(failed(&error.to_string())));
+    }
+    Ok(Some(promoted))
+}
+
+/// The plan's selection of the rules the run reads: each platform's rules,
+/// the rules planning refused, and the blocks a status kept out.
+fn select(
+    args: &Args,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    reads: &Reads,
+    plan_warnings: &mut Vec<String>,
+    plan_skipped: &mut Vec<plan::Skipped>,
+) -> Result<plan::Selection, Box<CommandResult>> {
+    let fs = workspace.fs().as_ref();
     let enabled = plan::enabled_with(&owned.config, &crate::plugins::plugin_ids());
     let read = |path: &Path| -> Result<opentide_schema::node::Node, String> {
         let bytes = fs.read(path).map_err(|error| error.to_string())?;
@@ -650,14 +794,14 @@ fn deploy(
     let keep_deprecated = args.keep_deprecated.unwrap_or(!args.all);
     let selection = plan::select(
         &owned.statuses,
-        &scope,
+        &reads.scope,
         &read,
         &SelectOptions {
-            runs: &runs,
+            runs,
             wide: args.wide,
             keep_deprecated,
             enabled: &enabled,
-            folder: &folder,
+            folder: &reads.folder,
             log: false,
         },
     );
@@ -668,20 +812,20 @@ fn deploy(
             // its place (D9: `command_failed`, an absolute path, no place).
             let (message, diagnostic) =
                 opentide_compile::dry_run::object_file_refusal(workspace, &path, &problem);
-            return match diagnostic {
+            return Err(Box::new(match diagnostic {
                 Some(found) => refusal(
                     super::YAML_PARSE.to_owned(),
                     &message,
                     Some(Json::Array(vec![found])),
                 ),
                 None => failed(&message),
-            };
+            }));
         }
         Err(plan::PlanError::Failed(message)) => {
-            if !scope.nested.is_empty() {
-                plan_warnings.push(plan::nested_warning(&scope.nested, &folder));
+            if !reads.scope.nested.is_empty() {
+                plan_warnings.push(plan::nested_warning(&reads.scope.nested, &reads.folder));
             }
-            return failed(&message);
+            return Err(Box::new(failed(&message)));
         }
     };
     plan_warnings.extend(selection.warnings.iter().cloned());
@@ -694,11 +838,22 @@ fn deploy(
             .filter(|entry| args.platform.as_ref().is_none_or(|p| p == &entry.platform))
             .cloned(),
     );
-    // The rules deployed earlier whose file is gone (#1713): warned about,
-    // and with `--prune` retired below.
+    Ok(selection)
+}
+
+/// The rules deployed earlier whose file is gone (#1713): warned about,
+/// and with `--prune` retired by the run.
+fn retirements(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    plan_warnings: &mut Vec<String>,
+    retirable: &mut Option<Json>,
+) -> super::deploy_retire::Found {
     let found = super::deploy_retire::find(&super::deploy_retire::Search {
         workspace,
-        owned: &owned,
+        owned,
         env: cx.env,
         cwd: cx.cwd,
         mode: retire_mode(args),
@@ -707,18 +862,32 @@ fn deploy(
     });
     plan_warnings.extend(found.warnings.iter().cloned());
     *retirable = found.retirable_json();
-    let retiring = !found.retirements.is_empty();
+    found
+}
+
+/// Each platform's rules the run deploys, narrowed to `--platform`: a run
+/// with nothing to deploy or retire ends here, skipped, or failed when
+/// planning refused rules.
+fn deployment(
+    args: &Args,
+    reads: &Reads,
+    selection: &plan::Selection,
+    runs: &[StatusStrategy],
+    retiring: bool,
+) -> Result<IndexMap<String, Vec<String>>, Box<CommandResult>> {
     // The commits changed no rule file: say so, rather than blame a status.
-    let unchanged = !selecting && !args.all && scope.files.is_empty() && scope.nested.is_empty();
+    let unchanged = !reads.selecting
+        && !args.all
+        && reads.scope.files.is_empty()
+        && reads.scope.nested.is_empty();
     let refused = !selection.refused.is_empty();
-    let refused_rules = selection.refused.clone();
     let mut deployment = selection.platforms.clone();
     if let Some(platform) = &args.platform {
         match deployment.shift_remove(platform) {
             Some(uuids) => deployment = IndexMap::from([(platform.clone(), uuids)]),
             None if retiring => deployment = IndexMap::new(),
             None => {
-                return nothing(
+                return Err(Box::new(nothing(
                     if unchanged {
                         opentide_compile::dry_run::NO_RULE_FILE_CHANGED
                     } else {
@@ -726,26 +895,30 @@ fn deploy(
                     },
                     refused,
                     ("platform", Json::str(platform)),
-                );
+                )));
             }
         }
     }
-    let run_names = names(&runs);
     if deployment.is_empty() && !retiring {
         // A run without --platform: the command writes the CI
         // annotation (`no_rules_warning`); with one, the platform's absence
         // returned above.
-        return nothing(
+        return Err(Box::new(nothing(
             if unchanged {
                 opentide_compile::dry_run::NO_RULE_FILE_CHANGED
             } else {
                 opentide_compile::dry_run::NO_RULES_MATCHED
             },
             refused,
-            ("strategies", run_names),
-        );
+            ("strategies", names(runs)),
+        )));
     }
-    let plan_payload = Json::Object(
+    Ok(deployment)
+}
+
+/// `plan`: each platform's rules.
+fn plan_payload(deployment: &IndexMap<String, Vec<String>>) -> Json {
+    Json::Object(
         deployment
             .iter()
             .map(|(platform, uuids)| {
@@ -755,55 +928,81 @@ fn deploy(
                 )
             })
             .collect(),
-    );
+    )
+}
+
+/// A run that planned rules for platforms with no tenants ends here
+/// ([`no_tenants`]).
+fn tenantless(
+    args: &Args,
+    owned: &opentide_compile::Owned,
+    deployment: &IndexMap<String, Vec<String>>,
+    refused: bool,
+    plan_payload: &Json,
+) -> Result<(), Box<CommandResult>> {
     let config = &owned.config;
     let tenantless: Vec<&String> = deployment
         .keys()
         .filter(|platform| plan::tenants(config, &PlatformKey::new(platform)).is_empty())
         .collect();
-    if !tenantless.is_empty() {
-        let path = |platform: &str| format!(".opentide/configurations/platforms/{platform}.toml");
-        let detail: Vec<String> = tenantless
-            .iter()
-            .map(|platform| format!("{platform} has no tenants configured in {}", path(platform)))
-            .collect();
-        let advice: Vec<String> = tenantless
-            .iter()
-            .map(|platform| {
-                format!(
-                    "add (or uncomment) a [[tenants]] entry in {}",
-                    path(platform)
-                )
-            })
-            .collect();
-        let missing = Json::Object(
-            tenantless
-                .iter()
-                .map(|platform| ((*platform).clone(), Json::str(path(platform))))
-                .collect(),
-        );
-        let detail = detail.join("; ");
-        let skip = args.skip_unconfigured && tenantless.len() == deployment.len() && !refused;
-        return no_tenants(
-            if skip {
-                Tenantless::Skipped
-            } else if refused {
-                Tenantless::Refused
-            } else {
-                Tenantless::Failed
-            },
-            &detail,
-            &advice.join("; "),
-            missing,
-            plan_payload,
-        );
+    if tenantless.is_empty() {
+        return Ok(());
     }
-    // Each platform's tenants, resolved before anything is sent.
-    let mut targets: IndexMap<String, IndexMap<String, Vec<String>>> = IndexMap::new();
-    // The rules no tenant of a platform takes: (platform, uuid, reason).
+    let path = |platform: &str| format!(".opentide/configurations/platforms/{platform}.toml");
+    let detail: Vec<String> = tenantless
+        .iter()
+        .map(|platform| format!("{platform} has no tenants configured in {}", path(platform)))
+        .collect();
+    let advice: Vec<String> = tenantless
+        .iter()
+        .map(|platform| {
+            format!(
+                "add (or uncomment) a [[tenants]] entry in {}",
+                path(platform)
+            )
+        })
+        .collect();
+    let missing = Json::Object(
+        tenantless
+            .iter()
+            .map(|platform| ((*platform).clone(), Json::str(path(platform))))
+            .collect(),
+    );
+    let detail = detail.join("; ");
+    let skip = args.skip_unconfigured && tenantless.len() == deployment.len() && !refused;
+    Err(Box::new(no_tenants(
+        if skip {
+            Tenantless::Skipped
+        } else if refused {
+            Tenantless::Refused
+        } else {
+            Tenantless::Failed
+        },
+        &detail,
+        &advice.join("; "),
+        missing,
+        plan_payload.clone(),
+    )))
+}
+
+/// Each platform's tenants and the rules each takes.
+type Targets = IndexMap<String, IndexMap<String, Vec<String>>>;
+
+/// Each platform's tenants, resolved before anything is sent, and the
+/// rules no tenant of a platform takes: (platform, uuid, reason).
+fn targets(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    deployment: &IndexMap<String, Vec<String>>,
+) -> (Targets, Vec<(String, String, String)>) {
+    let config = &owned.config;
+    let mut targets: Targets = IndexMap::new();
     let mut unrouted: Vec<(String, String, String)> = Vec::new();
     let index = workspace.index();
-    for (platform, uuids) in &deployment {
+    for (platform, uuids) in deployment {
         let tables = plan::tenants(config, &PlatformKey::new(platform));
         let configured: Vec<Configured> = tables
             .iter()
@@ -838,7 +1037,7 @@ fn deploy(
             let Ok(rule_strategy) = owned.statuses.strategy(status) else {
                 continue;
             };
-            let routed = plan::rule_tenants(&tenants, &block, rule_strategy, &runs, args.wide);
+            let routed = plan::rule_tenants(&tenants, &block, rule_strategy, runs, args.wide);
             if routed.is_empty() {
                 unrouted.push((
                     platform.clone(),
@@ -849,7 +1048,7 @@ fn deploy(
                         &block,
                         status,
                         rule_strategy,
-                        &runs,
+                        runs,
                         args.wide,
                     ),
                 ));
@@ -863,19 +1062,12 @@ fn deploy(
         }
         targets.insert(platform.clone(), per_tenant);
     }
-    let mut changes = plan_changes(workspace, &owned, &deployment, &targets);
-    changes.extend(
-        found
-            .retirements
-            .iter()
-            .map(super::deploy_retire::Retirement::change),
-    );
-    // Each platform the run sends to: those it deploys, then those it only
-    // retires on.
-    let mut order: IndexMap<String, Vec<String>> = deployment.clone();
-    for platform in found.platforms() {
-        order.entry(platform).or_default();
-    }
+    (targets, unrouted)
+}
+
+/// How many tenants the run reaches: those it sends rules to and those it
+/// only retires on.
+fn tenant_count(targets: &Targets, found: &super::deploy_retire::Found) -> usize {
     let mut reached: Vec<(&str, &str)> = targets
         .iter()
         .flat_map(|(platform, tenants)| {
@@ -892,8 +1084,17 @@ fn deploy(
         .collect();
     reached.sort_unstable();
     reached.dedup();
-    let tenant_count = reached.len();
-    let started = Instant::now();
+    reached.len()
+}
+
+/// The plan's header line, then the line of its changes.
+fn header(
+    cx: &Context<'_>,
+    runs: &[StatusStrategy],
+    platforms: usize,
+    tenant_count: usize,
+    changes: &[plan::Change],
+) {
     let separator = format!(" {} ", glyphs::SEPARATOR);
     // The header is bold throughout, its labels bold and dim.
     let bold_dim = Style::new().bold().dimmed();
@@ -902,20 +1103,25 @@ fn deploy(
     let strategy_names: Vec<&str> = runs.iter().map(|run| run.name()).collect();
     header.append(&strategy_names.join(" "), &Style::new().bold());
     header.append(
-        &format!("{separator}{}", plan::scope_text(order.len(), tenant_count)),
+        &format!("{separator}{}", plan::scope_text(platforms, tenant_count)),
         &bold_dim,
     );
     cx.lines.line(&header, false);
     cx.lines.line(
-        &Text::styled(&plan::message(&changes), &Style::new().dimmed()),
+        &Text::styled(&plan::message(changes), &Style::new().dimmed()),
         false,
     );
-    let compile_cx = owned.context(index);
-    let log_plan = LogPlan::new(&changes);
-    let mut log = DeployLog::new(&cx.lines, &log_plan);
-    // A rule no tenant takes was never sent: skipped, with why, never
-    // `deployed` (#1653).
-    for (platform, uuid, reason) in &unrouted {
+}
+
+/// A rule no tenant takes was never sent: skipped, with why, never
+/// `deployed` (#1653).
+fn log_unrouted(
+    workspace: &Workspace,
+    unrouted: &[(String, String, String)],
+    log: &mut DeployLog<'_>,
+) {
+    let index = workspace.index();
+    for (platform, uuid, reason) in unrouted {
         let name = index
             .get("rule", uuid)
             .and_then(|object| object.root())
@@ -924,12 +1130,22 @@ fn deploy(
             .unwrap_or_else(|| uuid.clone());
         log.unrouted(platform, uuid, &name, reason);
     }
-    let sentinel_warned = std::sync::Mutex::new(std::collections::HashSet::new());
-    let mut sender = Sender {
+}
+
+/// The run's sender, before it sends anything.
+fn sender<'s, 'c>(
+    args: &Args,
+    cx: &'s Context<'c>,
+    workspace: &'s Workspace,
+    compile: &'s opentide_compile::Context<'s>,
+    runs: &'s [StatusStrategy],
+    sentinel_warned: &'s std::sync::Mutex<std::collections::HashSet<String>>,
+) -> Sender<'s, 'c> {
+    Sender {
         cx,
         workspace,
-        compile: &compile_cx,
-        runs: &runs,
+        compile,
+        runs,
         wide: args.wide,
         persist: args.persist_state_externally
             || cx
@@ -940,107 +1156,40 @@ fn deploy(
         failures: Vec::new(),
         stopped_tenants: Vec::new(),
         warned: false,
-        sentinel_warned: &sentinel_warned,
+        sentinel_warned,
         environment: Environment::from_pairs(cx.env.iter()),
         cancel: CancellationToken::new(),
         runtime: opentide_connectors::runtime::shared(),
-    };
+    }
+}
+
+/// Sends to each platform of `order`, one checklist step each
+/// ([`platform_step`]). A platform that stops the run leaves every platform
+/// after it skipped, not attempted. The platforms the run deployed to, and
+/// the stop with its platform.
+fn send_all(
+    cx: &Context<'_>,
+    sender: &mut Sender<'_, '_>,
+    order: &IndexMap<String, Vec<String>>,
+    found: &super::deploy_retire::Found,
+    log: &mut DeployLog<'_>,
+    promoted: &mut Unpromote,
+) -> (Vec<String>, Option<(String, Raised)>) {
     let total = order.len();
     let mut deployed: Vec<String> = Vec::new();
     let mut failure: Option<(String, Raised)> = None;
     let mut completed = 0;
     let mut steps: Vec<Step> = Vec::new();
-    for (system, uuids) in &order {
-        let mut step = Step::new(system);
-        step.unit = "rule".into();
-        let retirements: Vec<&super::deploy_retire::Retirement> = found.on(system).collect();
-        step.count = Some(uuids.len() + retirements.len());
-        let step_started = Instant::now();
-        let failed_before = sender.failed;
-        let mut sent = false;
-        let deployed_here = if uuids.is_empty() {
-            Ok(())
-        } else {
-            sender.platform(system, uuids, &mut log)
-        };
-        // The rules whose file is gone, once the platform's own are sent.
-        let deployed_here = match deployed_here {
-            Ok(()) if !retirements.is_empty() && !sender.interrupted() => {
-                sender.retire(system, &retirements, &mut log)
-            }
-            other => other,
-        };
-        // A platform that stopped its own tenants on an interrupt returns:
-        // the run stops after it all the same.
-        let deployed_here = match deployed_here {
-            Ok(()) if sender.interrupted() => Err(Raised::new("interrupted").stopping(Stops::Run)),
-            other => other,
-        };
-        match deployed_here {
-            // An interrupt: nothing more is sent.
-            Err(raised) if raised.stops == Stops::Run => {
-                step.status = StepStatus::Failed;
-                log.unreached(None, "not_attempted", NOT_ATTEMPTED);
-                step.outcome = Some(counts_text(&log.platform_results(system)));
-                failure = Some((system.clone(), raised));
-            }
-            // The platform could not deploy (its tenants, its plugin): the
-            // run fails, its rules not sent are not attempted, and the other
-            // platforms go on.
-            Err(raised) => {
-                let error = raised.error();
-                tracing::error!(
-                    system = system.as_str(),
-                    detail = error.as_str(),
-                    critical = true,
-                    "platform_deployment_failed"
-                );
-                sender.unusable(system, None, &error);
-                log.unreached(
-                    Some(system),
-                    "not_attempted",
-                    &format!("not attempted: {system} failed"),
-                );
-                step.status = StepStatus::Failed;
-                step.outcome = Some(counts_text(&log.platform_results(system)));
-            }
-            Ok(()) => {
-                sent = true;
-                log.settle(system);
-                let mine = log.platform_results(system);
-                step.outcome = Some(counts_text(&mine));
-                step.status = if mine.iter().any(|result| result.status == "failed")
-                    || (sender.failed && !failed_before)
-                {
-                    StepStatus::Failed
-                } else {
-                    StepStatus::Ok
-                };
-            }
-        }
-        // What reached a tenant stays promoted, whatever ends the run next.
-        promoted.received(&log.results);
-        step.seconds = step_started.elapsed().as_secs_f64();
+    for (system, uuids) in order {
+        let (step, sent, halted) = platform_step(sender, system, uuids, found, log, promoted);
         completed += 1;
         cx.lines.step(&step, completed, total);
         steps.push(step);
-        if failure.is_some() {
+        if let Some(raised) = halted {
+            failure = Some((system.clone(), raised));
             break;
         }
-        // A platform none of whose tenants could be used deployed nothing.
-        let planned_on: Vec<Option<&str>> = log
-            .planned
-            .keys()
-            .filter(|(name, _)| name == system)
-            .map(|(_, tenant)| tenant.as_deref())
-            .collect();
-        let unusable = !planned_on.is_empty()
-            && planned_on.iter().all(|tenant| {
-                sender.stopped_tenants.iter().any(|(platform, stopped)| {
-                    platform == system && Some(stopped.as_str()) == *tenant
-                })
-            });
-        if sent && !unusable && !planned_on.is_empty() {
+        if sent && deployed_to(sender, log, system) {
             deployed.push(system.clone());
         }
     }
@@ -1060,69 +1209,185 @@ fn deploy(
         }
     }
     cx.lines.checklist(&steps);
-    let seconds = started.elapsed().as_secs_f64();
-    let results = log.results.clone();
-    let platforms = order.len();
-    let ran = Ran {
-        deployed,
-        plan: plan_payload,
-        strategies: run_names,
-        changes: Json::Array(changes.iter().map(|change| change.to_json()).collect()),
-        results: Json::Array(results.iter().map(RuleResult::to_json).collect()),
-        summary: run_summary(&results, platforms, tenant_count, seconds),
+    (deployed, failure)
+}
+
+/// One platform's checklist step: its rules sent, then the rules whose file
+/// is gone retired. The step, whether the platform's sends ran to their
+/// end, and the stop of a platform that stops the run (an interrupt).
+fn platform_step(
+    sender: &mut Sender<'_, '_>,
+    system: &str,
+    uuids: &[String],
+    found: &super::deploy_retire::Found,
+    log: &mut DeployLog<'_>,
+    promoted: &mut Unpromote,
+) -> (Step, bool, Option<Raised>) {
+    let mut step = Step::new(system);
+    step.unit = "rule".into();
+    let retirements: Vec<&super::deploy_retire::Retirement> = found.on(system).collect();
+    step.count = Some(uuids.len() + retirements.len());
+    let step_started = Instant::now();
+    let failed_before = sender.failed;
+    let mut sent = false;
+    let mut halted = None;
+    let deployed_here = if uuids.is_empty() {
+        Ok(())
+    } else {
+        sender.platform(system, uuids, log)
     };
-    if let Some((system, raised)) = failure {
-        let error = raised.error();
-        // The rule the stop came on: its error is the stop's own (a rule
-        // refused before it on the same platform is not the culprit).
-        let culprit = results.iter().rev().find(|result| {
-            result.platform == system
-                && result.status == "failed"
-                && result.error.as_deref() == Some(raised.describe().as_str())
-        });
-        if culprit.is_some() {
-            tracing::debug!(
-                system = system.as_str(),
-                detail = error.as_str(),
-                "platform_deployment_failed"
-            );
-        } else {
+    // The rules whose file is gone, once the platform's own are sent.
+    let deployed_here = match deployed_here {
+        Ok(()) if !retirements.is_empty() && !sender.interrupted() => {
+            sender.retire(system, &retirements, log)
+        }
+        other => other,
+    };
+    // A platform that stopped its own tenants on an interrupt returns:
+    // the run stops after it all the same.
+    let deployed_here = match deployed_here {
+        Ok(()) if sender.interrupted() => Err(Raised::new("interrupted").stopping(Stops::Run)),
+        other => other,
+    };
+    match deployed_here {
+        // An interrupt: nothing more is sent.
+        Err(raised) if raised.stops == Stops::Run => {
+            step.status = StepStatus::Failed;
+            log.unreached(None, "not_attempted", NOT_ATTEMPTED);
+            step.outcome = Some(counts_text(&log.platform_results(system)));
+            halted = Some(raised);
+        }
+        // The platform could not deploy (its tenants, its plugin): the
+        // run fails, its rules not sent are not attempted, and the other
+        // platforms go on.
+        Err(raised) => {
+            let error = raised.error();
             tracing::error!(
-                system = system.as_str(),
+                system,
                 detail = error.as_str(),
+                critical = true,
                 "platform_deployment_failed"
             );
+            sender.unusable(system, None, &error);
+            log.unreached(
+                Some(system),
+                "not_attempted",
+                &format!("not attempted: {system} failed"),
+            );
+            step.status = StepStatus::Failed;
+            step.outcome = Some(counts_text(&log.platform_results(system)));
         }
-        // Every failure before the stop, and the stop itself when no rule
-        // carries it.
-        let mut unusable = sender.failures.clone();
-        if culprit.is_none() {
-            unusable.push(Unusable {
-                platform: system.clone(),
-                tenant: None,
-                error: bounded(&error),
-            });
+        Ok(()) => {
+            sent = true;
+            log.settle(system);
+            let mine = log.platform_results(system);
+            step.outcome = Some(counts_text(&mine));
+            step.status = if mine.iter().any(|result| result.status == "failed")
+                || (sender.failed && !failed_before)
+            {
+                StepStatus::Failed
+            } else {
+                StepStatus::Ok
+            };
         }
-        let failures = failures(&results, &unusable, &refused_rules);
-        let culprit = culprit.map(|culprit| {
-            (
-                outcome_message(&results, seconds, true),
-                format!(
-                    "Deployment to {system} failed on {}: {}",
-                    culprit.name,
-                    culprit.error.clone().unwrap_or_default()
-                ),
-            )
+    }
+    // What reached a tenant stays promoted, whatever ends the run next.
+    promoted.received(&log.results);
+    step.seconds = step_started.elapsed().as_secs_f64();
+    (step, sent, halted)
+}
+
+/// Whether the run deployed to `system`: a tenant was planned there, and
+/// not every one could be used. A platform none of whose tenants could be
+/// used deployed nothing.
+fn deployed_to(sender: &Sender<'_, '_>, log: &DeployLog<'_>, system: &str) -> bool {
+    let planned_on: Vec<Option<&str>> = log
+        .planned
+        .keys()
+        .filter(|(name, _)| name == system)
+        .map(|(_, tenant)| tenant.as_deref())
+        .collect();
+    let unusable = !planned_on.is_empty()
+        && planned_on.iter().all(|tenant| {
+            sender
+                .stopped_tenants
+                .iter()
+                .any(|(platform, stopped)| platform == system && Some(stopped.as_str()) == *tenant)
         });
-        return ran.stopped(
-            format!("Deployment to {system} failed: {error}"),
-            culprit,
-            failures,
+    !unusable && !planned_on.is_empty()
+}
+
+/// The result of a run `system` stopped with `raised` ([`Ran::stopped`]).
+fn stopped_by(
+    system: &str,
+    raised: &Raised,
+    ran: Ran,
+    results: &[RuleResult],
+    sender_failures: &[Unusable],
+    refused_rules: &[String],
+    seconds: f64,
+) -> CommandResult {
+    let error = raised.error();
+    // The rule the stop came on: its error is the stop's own (a rule
+    // refused before it on the same platform is not the culprit).
+    let culprit = results.iter().rev().find(|result| {
+        result.platform == system
+            && result.status == "failed"
+            && result.error.as_deref() == Some(raised.describe().as_str())
+    });
+    if culprit.is_some() {
+        tracing::debug!(
+            system,
+            detail = error.as_str(),
+            "platform_deployment_failed"
+        );
+    } else {
+        tracing::error!(
+            system,
+            detail = error.as_str(),
+            "platform_deployment_failed"
         );
     }
+    // Every failure before the stop, and the stop itself when no rule
+    // carries it.
+    let mut unusable = sender_failures.to_vec();
+    if culprit.is_none() {
+        unusable.push(Unusable {
+            platform: system.to_owned(),
+            tenant: None,
+            error: bounded(&error),
+        });
+    }
+    let failures = failures(results, &unusable, refused_rules);
+    let culprit = culprit.map(|culprit| {
+        (
+            outcome_message(results, seconds, true),
+            format!(
+                "Deployment to {system} failed on {}: {}",
+                culprit.name,
+                culprit.error.clone().unwrap_or_default()
+            ),
+        )
+    });
+    ran.stopped(
+        format!("Deployment to {system} failed: {error}"),
+        culprit,
+        failures,
+    )
+}
+
+/// The result of a run that sent to every platform ([`Ran::ended`]).
+fn ending(
+    ran: Ran,
+    results: &[RuleResult],
+    sender: &Sender<'_, '_>,
+    refused: bool,
+    refused_rules: &[String],
+    seconds: f64,
+) -> CommandResult {
     let outcome_failed = sender.failed || refused;
     let any_failed = results.iter().any(|result| result.status == "failed");
-    let failures = failures(&results, &sender.failures, &refused_rules);
+    let failures = failures(results, &sender.failures, refused_rules);
     // No rule failed: the first tenant or platform that could not deploy
     // says why the run failed.
     let message = if outcome_failed && !any_failed {
@@ -1131,7 +1396,7 @@ fn deploy(
             |(line, _)| format!("{line}{}", more_failures(failures.len())),
         )
     } else {
-        outcome_message(&results, seconds, outcome_failed)
+        outcome_message(results, seconds, outcome_failed)
     };
     ran.ended(&Ending {
         message,
