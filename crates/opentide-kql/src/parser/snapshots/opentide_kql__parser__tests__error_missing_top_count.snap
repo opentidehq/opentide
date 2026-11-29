@@ -20,4 +20,4 @@ SOURCE_FILE@0..12
           NAME_REF@11..12
             IDENT@11..12 "a"
 errors:
-7..8: expected a number (expected a number)
+7..8: expected an expression (expected `by`)

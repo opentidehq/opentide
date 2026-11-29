@@ -972,9 +972,9 @@ mod tests {
 
     #[test]
     fn the_syntax_error_says_what_was_expected_on_the_next_token() {
-        let d = parse_error("T | take x");
-        assert_eq!(d.message, "KQL syntax error: expected a number");
-        assert_eq!((d.range.start.character, d.range.end.character), (9, 10));
+        let d = parse_error("T | top 3 x");
+        assert_eq!(d.message, "KQL syntax error: expected `by`");
+        assert_eq!((d.range.start.character, d.range.end.character), (10, 11));
         let d = parse_error("T | where a == 1 )");
         assert!(
             d.message

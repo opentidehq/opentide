@@ -147,6 +147,14 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a view: `let v = view() { T };`
   - a call on a member: `T | extend y = a.b()`
 - **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
+- **KQL accepts five more forms Kusto parses** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `analyze` reported `kql_parse_error` on them:
+  - several queries, each but the last ended by a `;`: `T | take 1; let n = 2; U | take n`
+  - an expression as the query: `2 * 3`, `T + 1`, `(-1)`, a new `ScalarSource` node under `TabularSource`
+  - an expression as the count of `take`, `limit` and `top`: `take 1 + 1`, `top -1 by x` (`count()` is an `Expr`)
+  - `find` after a pipe: `T | find in (U) where x == 1 project a`, a `FindOperator` with the grammar of the `find` source (it was a `KeywordOperator`)
+  - a table in another scope in a `search` or `find` `in (...)` list: `search in (cluster("c").database("d").T*) "x"`, a `QualifiedTable` there
+  - `search *` and `make-graph ... with T on k` already parsed; they get probes
+- **KQL rejects a `top` without `by`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)), as Kusto does: `T | top 10` passed.
 
 #### `opentide-workspace`
 
