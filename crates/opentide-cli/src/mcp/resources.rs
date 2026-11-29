@@ -456,23 +456,6 @@ fn template(workspace: &Workspace, object_type: &str) -> Json {
     }
 }
 
-fn toml_json(value: &toml::Value) -> Json {
-    match value {
-        toml::Value::String(text) => Json::str(text),
-        toml::Value::Integer(number) => Json::Int(*number),
-        toml::Value::Float(number) => Json::Float(*number),
-        toml::Value::Boolean(flag) => Json::Bool(*flag),
-        toml::Value::Datetime(datetime) => Json::Str(datetime.to_string()),
-        toml::Value::Array(items) => Json::Array(items.iter().map(toml_json).collect()),
-        toml::Value::Table(table) => Json::Object(
-            table
-                .iter()
-                .map(|(key, value)| (key.clone(), toml_json(value)))
-                .collect(),
-        ),
-    }
-}
-
 /// A bundled vocabulary as the registry's index holds it
 /// (`VocabularyDefinition.to_index_dict`).
 fn index_vocabulary(vocabulary: &Vocabulary) -> Json {
@@ -505,7 +488,7 @@ fn index_vocabulary(vocabulary: &Vocabulary) -> Json {
         ("stages".to_owned(), Json::Array(stages)),
     ]);
     for (key, value) in &metadata.extra {
-        meta.insert(key.clone(), toml_json(value));
+        meta.insert(key.clone(), value.clone());
     }
     let entries = vocabulary
         .entries
@@ -531,7 +514,7 @@ fn index_vocabulary(vocabulary: &Vocabulary) -> Json {
                 ),
             ]);
             for (name, value) in &entry.extra {
-                members.insert(name.clone(), toml_json(value));
+                members.insert(name.clone(), value.clone());
             }
             (key.clone(), Json::Object(members))
         })
@@ -1198,5 +1181,58 @@ mod tests {
         let (_, first) = entries.get_index(0).unwrap();
         assert_eq!(first.get("removed"), Some(&Json::Null));
         assert!(first.get("extra").is_some());
+    }
+
+    /// A vocabulary's other keys reach the registry's index as the document
+    /// wrote them (#1967): a nested table, non-ASCII text, integers at the
+    /// `i64` bounds, a float, a date as its text, and a list, at the top level and
+    /// in an entry, each table in key order. The expected text is what the
+    /// `toml::Value` conversion this replaced wrote.
+    #[test]
+    fn a_vocabulary_index_keeps_the_values_of_its_other_keys() {
+        let vocabulary = opentide_schema::vocab::Vocabulary::parse(
+            r#"
+name = "Edge"
+field = "edge"
+key = "name"
+released = 2024-05-06
+ratio = 2.0
+"vocab.search_hints" = false
+[reference]
+title = "日本語 é 😀"
+pages = [1, 2]
+[reference.nested]
+deep = { x = 9223372036854775807, y = -9223372036854775808 }
+[[keys]]
+name = "ünï"
+alias = ["Ä", 2, true]
+seen = 2023-01-02T03:04:05Z
+[keys.more]
+"dotted.key" = "日本"
+"#,
+            "edge",
+        )
+        .unwrap();
+        let dumped = index_vocabulary(&vocabulary);
+        let metadata = dumped.get("metadata").unwrap();
+        let entry = dumped
+            .get("entries")
+            .and_then(|entries| entries.get("ünï"))
+            .unwrap();
+        assert_eq!(
+            metadata.to_compact(),
+            concat!(
+                r#"{"name":"Edge","field":"edge","description":"","icon":"","key":"name","model":false,"stages":[],"#,
+                r#""ratio":2.0,"reference":{"nested":{"deep":{"x":9223372036854775807,"y":-9223372036854775808}},"#,
+                r#""pages":[1,2],"title":"日本語 é 😀"},"released":"2024-05-06","vocab.search_hints":false}"#,
+            )
+        );
+        assert_eq!(
+            entry.to_compact(),
+            concat!(
+                r#"{"name":"ünï","version":"1.0","description":"","icon":"","link":"","tide.vocab.stages":[],"#,
+                r#""alias":["Ä",2,true],"more":{"dotted.key":"日本"},"seen":"2023-01-02T03:04:05Z"}"#,
+            )
+        );
     }
 }

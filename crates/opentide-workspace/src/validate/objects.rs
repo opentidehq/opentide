@@ -205,22 +205,24 @@ fn responder_names(deployment: &Node) -> Vec<String> {
 /// The vocabulary of a family's objects, keyed by UUID
 /// (`build_object_vocabularies`).
 fn object_vocabulary(index: &Index, family: &str) -> Option<Vocabulary> {
+    use opentide_core::json::{Json as Ordered, Object as OrderedObject};
     let objects = index.objects.get(family)?;
-    let mut table = toml::Table::new();
-    table.insert("name".to_owned(), toml::Value::String(family.to_owned()));
-    table.insert("field".to_owned(), toml::Value::String(family.to_owned()));
-    table.insert("key".to_owned(), toml::Value::String("id".to_owned()));
     let keys = objects
         .values()
         .map(|object| {
-            let mut entry = toml::Table::new();
-            entry.insert("id".to_owned(), toml::Value::String(object.uuid.clone()));
-            entry.insert("name".to_owned(), toml::Value::String(object_name(object)));
-            toml::Value::Table(entry)
+            Ordered::object([
+                ("id", Ordered::Str(object.uuid.clone())),
+                ("name", Ordered::Str(object_name(object))),
+            ])
         })
         .collect();
-    table.insert("keys".to_owned(), toml::Value::Array(keys));
-    Vocabulary::from_table(table, family).ok()
+    let table = OrderedObject::from([
+        ("name".to_owned(), Ordered::str(family)),
+        ("field".to_owned(), Ordered::str(family)),
+        ("key".to_owned(), Ordered::str("id")),
+        ("keys".to_owned(), Ordered::Array(keys)),
+    ]);
+    Vocabulary::from_object(table, family).ok()
 }
 
 /// Parses, ahead of the first check of an object of revision `identifier`,

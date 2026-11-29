@@ -300,7 +300,7 @@ pub fn vocabulary_release(path: &Path) -> Result<String> {
         .metadata
         .extra
         .get("source_version")
-        .and_then(toml::Value::as_str)
+        .and_then(opentide_core::json::Json::as_str)
         .context("att&ck.vocab.toml has no source_version")?
         .to_owned())
 }

@@ -20,8 +20,6 @@ opentide-schema.workspace = true
 # The revisions' JSON Schemas, whose `tide.vocab` keys the vocabulary check reads.
 schemars.workspace = true
 serde.workspace = true
-# The object vocabularies (threat, objective, rule) are built as vocabulary tables.
-toml.workspace = true
 # Canonical paths without Windows' verbatim (`\\?\`) prefix.
 dunce.workspace = true
 # Objects in the order the registry meets them, looked up by UUID.

@@ -435,6 +435,33 @@ impl From<&serde_json::Value> for Json {
     }
 }
 
+impl From<toml::Value> for Json {
+    /// A value read from TOML text, keys in the order the table holds them.
+    /// TOML has no `null`, and no integer past `i64`, so neither arrives; a
+    /// date or time, which JSON has no value for, is its text.
+    fn from(value: toml::Value) -> Json {
+        match value {
+            toml::Value::String(text) => Json::Str(text),
+            toml::Value::Integer(number) => Json::Int(number),
+            toml::Value::Float(number) => Json::Float(number),
+            toml::Value::Boolean(flag) => Json::Bool(flag),
+            toml::Value::Datetime(datetime) => Json::Str(datetime.to_string()),
+            toml::Value::Array(items) => Json::Array(items.into_iter().map(Json::from).collect()),
+            toml::Value::Table(table) => Json::Object(Object::from(table)),
+        }
+    }
+}
+
+impl From<toml::Table> for Object {
+    /// A TOML table, its keys in the order the table holds them.
+    fn from(table: toml::Table) -> Object {
+        table
+            .into_iter()
+            .map(|(key, value)| (key, Json::from(value)))
+            .collect()
+    }
+}
+
 impl From<&serde_json::Number> for Json {
     fn from(number: &serde_json::Number) -> Json {
         if let Some(value) = number.as_i64() {
@@ -831,5 +858,53 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(refused.contains("a JSON object"), "{refused}");
+    }
+
+    /// A value read from TOML text keeps every scalar as written: integers to
+    /// the `i64` bounds, floats (the infinities and NaN included), non-ASCII
+    /// text, a date as its text, and tables and arrays nested, in the table's
+    /// key order.
+    #[test]
+    fn a_toml_value_converts_scalar_for_scalar() {
+        let table: toml::Table = toml::from_str(
+            r#"
+big = 9223372036854775807
+small = -9223372036854775808
+float = 1.0
+huge = 1e300
+nan = nan
+inf = -inf
+yes = true
+text = "日本 é 😀 \"quoted\""
+when = 2024-05-06T07:08:09Z
+day = 2024-05-06
+list = [1, "é", [2.5], { k = "v" }]
+[nested.deeper]
+"dotted.key" = "x"
+"#,
+        )
+        .unwrap();
+        let object = Object::from(table);
+        let keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        assert_eq!(keys, sorted, "a TOML table is read in its key order");
+        assert_eq!(object["big"], Json::Int(i64::MAX));
+        assert_eq!(object["small"], Json::Int(i64::MIN));
+        assert_eq!(object["float"], Json::Float(1.0));
+        assert_eq!(object["huge"], Json::Float(1e300));
+        assert!(matches!(object["nan"], Json::Float(value) if value.is_nan()));
+        assert_eq!(object["inf"], Json::Float(f64::NEG_INFINITY));
+        assert_eq!(object["yes"], Json::Bool(true));
+        assert_eq!(object["text"], Json::str("日本 é 😀 \"quoted\""));
+        assert_eq!(object["when"], Json::str("2024-05-06T07:08:09Z"));
+        assert_eq!(object["day"], Json::str("2024-05-06"));
+        assert_eq!(object["list"].to_compact(), r#"[1,"é",[2.5],{"k":"v"}]"#);
+        assert_eq!(
+            object["nested"]
+                .get("deeper")
+                .and_then(|deeper| deeper.get("dotted.key")),
+            Some(&Json::str("x"))
+        );
     }
 }

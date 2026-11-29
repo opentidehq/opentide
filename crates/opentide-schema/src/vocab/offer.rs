@@ -12,6 +12,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
+use opentide_core::json::Json;
+
 use super::{Entry, KeyKind, OBJECT_TYPES, VocabRef, Vocabulary, first_sentence, plain_text};
 
 /// The values, Markdown dropdowns and plain descriptions a field offers.
@@ -154,7 +156,7 @@ fn extra<'e>(entry: &'e Entry, key: &str) -> Option<&'e str> {
     entry
         .extra
         .get(key)
-        .and_then(toml::Value::as_str)
+        .and_then(Json::as_str)
         .filter(|text| !text.is_empty())
 }
 
@@ -162,7 +164,7 @@ fn extra<'e>(entry: &'e Entry, key: &str) -> Option<&'e str> {
 /// matches its value by besides the value.
 pub(crate) fn search_text(entry: &Entry) -> String {
     let mut tips = entry.name.clone();
-    if let Some(toml::Value::Array(aliases)) = entry.extra.get("alias")
+    if let Some(Json::Array(aliases)) = entry.extra.get("alias")
         && !aliases.is_empty()
     {
         let aliases: Vec<String> = aliases
@@ -170,7 +172,7 @@ pub(crate) fn search_text(entry: &Entry) -> String {
             .map(|alias| {
                 alias
                     .as_str()
-                    .map_or_else(|| alias.to_string(), str::to_owned)
+                    .map_or_else(|| alias.to_text(), str::to_owned)
             })
             .collect();
         tips.push_str(", ");
@@ -303,7 +305,7 @@ pub(crate) fn dropdown(vocabulary: &Vocabulary, entry: &Entry, stages: &[String]
                     .map(|value| {
                         value
                             .as_str()
-                            .map_or_else(|| value.to_string(), str::to_owned)
+                            .map_or_else(|| value.to_text(), str::to_owned)
                     })
                     .filter(|value| !value.is_empty())
                     .map(|value| format!("**{label}**: {value}"))

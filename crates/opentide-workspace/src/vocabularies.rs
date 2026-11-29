@@ -4,24 +4,25 @@
 //! an objective's signals after it (`<objective>::<signal>`), so a rule's
 //! `detection_model` offers both.
 
+use opentide_core::json::{Json, Object};
 use opentide_schema::node::{Node, Value};
 use opentide_schema::vocab::{OBJECT_TYPES, Vocabulary};
 
 use crate::index::Index;
 
-fn scalar(node: &Node) -> Option<toml::Value> {
+fn scalar(node: &Node) -> Option<Json> {
     Some(match &node.value {
         Value::Null => return None,
-        Value::Bool(flag) => toml::Value::Boolean(*flag),
-        Value::Int(number) => toml::Value::Integer(*number),
-        Value::Float(number) => toml::Value::Float(*number),
-        Value::Str(text) | Value::Datetime(text) => toml::Value::String(text.replace("\n ", " ")),
-        Value::Seq(items) => toml::Value::Array(items.iter().filter_map(|i| scalar(i)).collect()),
-        Value::Map(_) => toml::Value::String(node.value.to_string()),
+        Value::Bool(flag) => Json::Bool(*flag),
+        Value::Int(number) => Json::Int(*number),
+        Value::Float(number) => Json::Float(*number),
+        Value::Str(text) | Value::Datetime(text) => Json::Str(text.replace("\n ", " ")),
+        Value::Seq(items) => Json::Array(items.iter().filter_map(|i| scalar(i)).collect()),
+        Value::Map(_) => Json::Str(node.value.to_string()),
     })
 }
 
-fn put(entry: &mut toml::Table, key: &str, node: Option<&Node>) {
+fn put(entry: &mut Object, key: &str, node: Option<&Node>) {
     if let Some(value) = node.and_then(scalar) {
         entry.insert(key.to_owned(), value);
     }
@@ -64,12 +65,9 @@ pub fn object_vocabularies(index: &Index, config: &Node) -> Vec<Vocabulary> {
             else {
                 continue;
             };
-            let mut entry = toml::Table::new();
-            entry.insert("id".to_owned(), toml::Value::String(object.uuid.clone()));
-            entry.insert(
-                "name".to_owned(),
-                toml::Value::String(name.replace("\n ", " ")),
-            );
+            let mut entry = Object::new();
+            entry.insert("id".to_owned(), Json::Str(object.uuid.clone()));
+            entry.insert("name".to_owned(), Json::Str(name.replace("\n ", " ")));
             put(&mut entry, "tlp", metadata.get("tlp").map(AsRef::as_ref));
             put(
                 &mut entry,
@@ -100,7 +98,7 @@ pub fn object_vocabularies(index: &Index, config: &Node) -> Vec<Vocabulary> {
                 );
             }
             put(&mut entry, "description", description.map(AsRef::as_ref));
-            keys.push(toml::Value::Table(entry));
+            keys.push(Json::Object(entry));
             if family != "objective" {
                 continue;
             }
@@ -115,15 +113,15 @@ pub fn object_vocabularies(index: &Index, config: &Node) -> Vec<Vocabulary> {
                 let (Some(uuid), Some(signal_name)) = (uuid, signal_name) else {
                     continue;
                 };
-                let mut entry = toml::Table::new();
-                entry.insert("id".to_owned(), toml::Value::String(uuid));
+                let mut entry = Object::new();
+                entry.insert("id".to_owned(), Json::Str(uuid));
                 entry.insert(
                     "name".to_owned(),
-                    toml::Value::String(format!("{name}::{signal_name}").replace("\n ", " ")),
+                    Json::Str(format!("{name}::{signal_name}").replace("\n ", " ")),
                 );
                 entry.insert(
                     opentide_schema::keys::OBJECT_PARENT.to_owned(),
-                    toml::Value::String(object.uuid.clone()),
+                    Json::Str(object.uuid.clone()),
                 );
                 put(&mut entry, "tlp", metadata.get("tlp").map(AsRef::as_ref));
                 put(
@@ -136,21 +134,21 @@ pub fn object_vocabularies(index: &Index, config: &Node) -> Vec<Vocabulary> {
                     "description",
                     signal.get("description").map(AsRef::as_ref),
                 );
-                keys.push(toml::Value::Table(entry));
+                keys.push(Json::Object(entry));
             }
         }
-        let mut table = toml::Table::new();
+        let mut table = Object::new();
         let display = config
             .get("documentation")
             .and_then(|documentation| documentation.get("object_names"))
             .and_then(|names| names.get(family))
             .and_then(|name| name.value.as_str())
             .unwrap_or(family);
-        table.insert("name".to_owned(), toml::Value::String(display.to_owned()));
-        table.insert("field".to_owned(), toml::Value::String(family.to_owned()));
-        table.insert("key".to_owned(), toml::Value::String("id".to_owned()));
-        table.insert("keys".to_owned(), toml::Value::Array(keys));
-        if let Ok(vocabulary) = Vocabulary::from_table(table, family) {
+        table.insert("name".to_owned(), Json::str(display));
+        table.insert("field".to_owned(), Json::str(family));
+        table.insert("key".to_owned(), Json::str("id"));
+        table.insert("keys".to_owned(), Json::Array(keys));
+        if let Ok(vocabulary) = Vocabulary::from_object(table, family) {
             out.push(vocabulary);
         }
     }
@@ -209,7 +207,7 @@ mod tests {
             objective.entries["o1"]
                 .extra
                 .get("priority")
-                .and_then(toml::Value::as_str),
+                .and_then(Json::as_str),
             Some("High")
         );
         let signal = &objective.entries["s1"];
@@ -218,7 +216,7 @@ mod tests {
             signal
                 .extra
                 .get(opentide_schema::keys::OBJECT_PARENT)
-                .and_then(toml::Value::as_str),
+                .and_then(Json::as_str),
             Some("o1")
         );
         assert!(vocabularies[2].entries.is_empty());

@@ -3,6 +3,7 @@ use super::*;
 use crate::configuration::toml::parse;
 use crate::vocab::offer::{HINT_ABBREVIATIONS, dropdown, search_hint, search_text, summary_in};
 use crate::vocab::{Entry, Vocabulary};
+use opentide_core::json::{Json, Object};
 
 fn sources(config: &str, objects: &[Vocabulary]) -> Sources {
     let mut vocabularies = Vocabularies::bundled();
@@ -16,22 +17,23 @@ fn sources(config: &str, objects: &[Vocabulary]) -> Sources {
 }
 
 fn objectives(entries: &[(&str, &str)]) -> Vocabulary {
-    let keys: Vec<toml::Value> = entries
+    let keys: Vec<Json> = entries
         .iter()
         .map(|(id, name)| {
-            let mut entry = toml::Table::new();
-            entry.insert("id".to_owned(), (*id).into());
-            entry.insert("name".to_owned(), (*name).into());
-            entry.insert("description".to_owned(), "Finds it. Then more.".into());
-            toml::Value::Table(entry)
+            Json::object([
+                ("id", Json::from(*id)),
+                ("name", Json::from(*name)),
+                ("description", Json::from("Finds it. Then more.")),
+            ])
         })
         .collect();
-    let mut table = toml::Table::new();
-    table.insert("name".to_owned(), "Detection Objectives".into());
-    table.insert("field".to_owned(), "objective".into());
-    table.insert("key".to_owned(), "id".into());
-    table.insert("keys".to_owned(), toml::Value::Array(keys));
-    Vocabulary::from_table(table, "objective").unwrap()
+    let table = Object::from([
+        ("name".to_owned(), Json::from("Detection Objectives")),
+        ("field".to_owned(), Json::from("objective")),
+        ("key".to_owned(), Json::from("id")),
+        ("keys".to_owned(), Json::Array(keys)),
+    ]);
+    Vocabulary::from_object(table, "objective").unwrap()
 }
 
 const CONFIG: &str = r#"
@@ -217,7 +219,7 @@ fn long_hints_are_abbreviated_unless_the_field_says_not_to() {
         icon: String::new(),
         link: String::new(),
         stages: Vec::new(),
-        extra: toml::Table::new(),
+        extra: Object::new(),
     };
     // Whole words only, and none dropped: `Use` and `to` stay.
     assert_eq!(
@@ -237,7 +239,7 @@ fn long_hints_are_abbreviated_unless_the_field_says_not_to() {
     entry.name = "Short".to_owned();
     entry
         .extra
-        .insert("alias".to_owned(), toml::Value::Array(vec!["S".into()]));
+        .insert("alias".to_owned(), Json::Array(vec!["S".into()]));
     assert_eq!(search_hint("T1", &entry, false), "T1 #Short, S");
 }
 
@@ -652,14 +654,16 @@ fn what_the_build_made_is_what_is_worked_out_at_run_time() {
 fn a_vocabulary_of_the_workspace_is_worked_out_not_read() {
     use crate::vocab::bundled_offers;
 
-    let mut replaced = toml::Table::new();
-    replaced.insert("name".to_owned(), "Traffic Light Protocol".into());
-    replaced.insert("field".to_owned(), "tlp".into());
-    replaced.insert("key".to_owned(), "name".into());
-    let mut entry = toml::Table::new();
-    entry.insert("name".to_owned(), "mine".into());
-    replaced.insert("keys".to_owned(), toml::Value::Array(vec![entry.into()]));
-    let own = Vocabulary::from_table(replaced, "tlp").unwrap();
+    let replaced = Object::from([
+        ("name".to_owned(), Json::from("Traffic Light Protocol")),
+        ("field".to_owned(), Json::from("tlp")),
+        ("key".to_owned(), Json::from("name")),
+        (
+            "keys".to_owned(),
+            Json::Array(vec![Json::object([("name", Json::from("mine"))])]),
+        ),
+    ]);
+    let own = Vocabulary::from_object(replaced, "tlp").unwrap();
     let options = VocabOptions {
         scoped: false,
         no_wrap: false,
