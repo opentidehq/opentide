@@ -1,0 +1,2 @@
+// prod:member_call_expr valid
+SigninLogs | extend City = LocationDetails.city(1, n = 2).state()

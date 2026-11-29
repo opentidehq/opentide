@@ -1,0 +1,1 @@
+SigninLogs | extend City = parse_json(LocationDetails)()
