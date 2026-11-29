@@ -1,8 +1,24 @@
+//! The one walk over a Kibana KQL tree (ADR 0014 §5a) and the checks that
+//! read what it gathers: the diagnostics, and each token's capture handed to
+//! the highlight.
+
+use crate::highlight::capture;
+use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::{AnalyzeResult, cut, parser};
+use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
+use opentide_highlight::{HighlightSpec, tokens_in};
+use opentide_parse::TokenSet;
+use regex::Regex;
+use rowan::{NodeOrToken, TextRange, TextSize};
+use std::sync::OnceLock;
+
+/// [`crate::analyze`]: one walk, then the checks in its order, then the
+/// highlight from the captures it gathered.
 #[expect(
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
-pub fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeResult {
+pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     // Kibana reads `or`, `and`, and `not` as keywords only with whitespace
     // after them; at the end of the query or before `)` they are value text.
@@ -588,7 +604,7 @@ fn unclosed_quote(source: &str) -> Option<usize> {
 
 /// `/…/` with a regex metacharacter. A plain path such as
 /// `/var/lib/tool/` is not one.
-fn looks_like_regex(word: &str) -> bool {
+pub(crate) fn looks_like_regex(word: &str) -> bool {
     word.strip_prefix('/')
         .and_then(|rest| rest.strip_suffix('/'))
         .is_some_and(|inner| inner.contains(['^', '$', '+', '?', '|', '[', ']', '\\']))
@@ -624,7 +640,7 @@ fn child(node: &SyntaxNode, kind: K) -> Option<SyntaxNode> {
 
 /// The value of a `field:value` node: a list node, or a literal (a node or
 /// a quoted-string token), the first element after the `:`.
-fn field_value(node: &SyntaxNode) -> Option<SyntaxElement> {
+pub(crate) fn field_value(node: &SyntaxNode) -> Option<SyntaxElement> {
     node.children_with_tokens()
         .skip_while(|e| e.kind() != K::Colon)
         .skip(1)
@@ -636,7 +652,7 @@ fn bounds(r: TextRange) -> (usize, usize) {
 }
 
 /// A range, never empty so editors can show it.
-fn node_span(r: TextRange) -> ByteSpan {
+pub(crate) fn node_span(r: TextRange) -> ByteSpan {
     let (start, end) = bounds(r);
     ByteSpan::new(start, end.max(start + 1))
 }
@@ -647,11 +663,11 @@ fn point(at: usize) -> ByteSpan {
 
 /// The LSP range of `span`: a binary search in the line index, so a query
 /// with thousands of diagnostics stays linear.
-fn range(lines: &LineIndex<'_>, span: ByteSpan) -> Range {
+pub(crate) fn range(lines: &LineIndex<'_>, span: ByteSpan) -> Range {
     lines.range(span)
 }
 
-fn text(r: TextRange, source: &str) -> &str {
+pub(crate) fn text(r: TextRange, source: &str) -> &str {
     source.get(std::ops::Range::<usize>::from(r)).unwrap_or("")
 }
 
@@ -670,7 +686,7 @@ struct Walked {
 #[cfg(test)]
 thread_local! {
     /// Elements [`walk`] visited on this thread.
-    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Visits each element of `root` once, in preorder.

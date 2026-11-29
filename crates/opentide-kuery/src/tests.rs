@@ -1,4 +1,9 @@
+//! The unit tests of the checks, the highlight and the assists.
+
 use super::*;
+use crate::check::{VISITS, looks_like_regex};
+use crate::highlight::CAPTURES;
+use opentide_core::{Diagnostic, Severity, codes};
 
 /// [`super::analyze`] with a Lucene grammar that accepts nothing: the
 /// Lucene engine depends on this crate, so its verdict is out of reach

@@ -1,3 +1,11 @@
+//! Hover and completion on a Kibana KQL query, and the fields it names.
+
+use crate::check::text;
+use crate::parser;
+use crate::syntax::SyntaxKind as K;
+use opentide_core::CompletionItem;
+use rowan::{NodeOrToken, TextRange, TextSize};
+
 const KQL_DOCS: &str = "https://www.elastic.co/docs/reference/query-languages/kql";
 
 /// Field names a query mentions, for completion and for Tide checks.

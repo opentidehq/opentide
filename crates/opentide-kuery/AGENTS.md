@@ -9,6 +9,14 @@ Kusto is `opentide-kql`.
 
 foundation, tier 2: depends on opentide-core, -ecs, -parse, -highlight. Used by opentide-lucene (`parses`), -tide and -analysis. `analyze` takes the Lucene grammar's verdict (`opentide_lucene::parses`) as an argument: Lucene sits above this crate.
 
+## Layout
+
+ADR 0017's files ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)):
+`lib.rs` the API and dispatch, `syntax.rs` the kinds, `lexer.rs`, `parser.rs`, `check.rs` the one
+walk and the checks, `highlight.rs` the capture rule, `assist.rs` hover, completion and `fields`,
+`tests.rs` the unit tests. No `.ungram` (ADR 0012's exception: a tree of a few kinds). Domain
+module: `ecs.rs`, the ECS value checks (`ecs_diagnostics`).
+
 ## Invariants
 
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).

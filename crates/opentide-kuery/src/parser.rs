@@ -3,7 +3,8 @@
 //! `grammar.peggy`): `or` < `and` < `not`; a run of `and` (or `or`) is one
 //! flat node, so a 20 000-term chain is not 20 000 levels deep.
 
-use crate::syntax::{SyntaxKind as K, SyntaxNode, lex};
+use crate::lexer::lex;
+use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Event, Grammar, Input, LastParse, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
 };

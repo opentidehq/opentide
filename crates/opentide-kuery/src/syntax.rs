@@ -1,7 +1,6 @@
-//! Kibana KQL's kinds, lexer and rowan language.
+//! Kibana KQL's kinds and rowan language.
 
-use logos::Logos;
-use opentide_parse::{Lexeme, TokenSet};
+use opentide_parse::TokenSet;
 
 /// A token or node of the Kibana KQL tree (the tree-sitter grammar's names).
 /// Token kinds come first, so every one fits a [`TokenSet`].

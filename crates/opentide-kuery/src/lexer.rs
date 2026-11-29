@@ -1,3 +1,11 @@
+//! Kibana KQL's lexer: logos, with the words and quoted strings scanned by
+//! a loop.
+
+use crate::syntax::SyntaxKind;
+use SyntaxKind as K;
+use logos::Logos;
+use opentide_parse::Lexeme;
+
 /// The lexer: the grammar's `word` is a run of characters other than
 /// whitespace and `\():<>"{}`, or Kibana's escapes; whitespace includes NBSP.
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]

@@ -14,13 +14,8 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
-use opentide_core::{ByteSpan, CompletionItem, Diagnostic, LineIndex, Range, Severity, codes};
-use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
-use opentide_parse::TokenSet;
-use regex::Regex;
-use rowan::{NodeOrToken, TextRange, TextSize};
-use std::sync::OnceLock;
-use syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken};
+use opentide_core::Diagnostic;
+use opentide_highlight::HighlightToken;
 
 /// `text[start..end]`, a range this crate computes: a token's bounds, or an
 /// ASCII byte's, so its ends are char boundaries. A range that is not fails a
@@ -31,9 +26,15 @@ pub(crate) fn cut(text: &str, start: usize, end: usize) -> &str {
     piece.unwrap_or_default()
 }
 
+mod assist;
+mod check;
 mod ecs;
+mod highlight;
+mod lexer;
 mod parser;
 mod syntax;
+#[cfg(test)]
+mod tests;
 
 /// The tree of `source` and its errors as indented text, for the snapshot
 /// tests of the parser (`tests/trees.rs`). Not part of the API.
@@ -42,6 +43,7 @@ pub fn debug_parse(source: &str) -> String {
     parser::debug(source)
 }
 
+pub use assist::{completions, fields, hover};
 pub use ecs::ecs_diagnostics;
 
 /// Whether Kibana's KQL grammar accepts `source` as written: no syntax error,
@@ -76,6 +78,9 @@ pub struct AnalyzeResult {
 /// `opentide_lucene::parses`): a query Kibana rejects and Lucene accepts is one
 /// sign that it was written for `language: lucene`. The Lucene engine depends
 /// on this one ([`parses`]), so it cannot be called from here.
+pub fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeResult {
+    check::analyze(source, lucene_parses)
+}
 
 /// The Kibana KQL [`QueryEngine`](opentide_highlight::QueryEngine) (#1953).
 ///
