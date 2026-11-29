@@ -452,7 +452,7 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
 }
 
 /// In a pipeline whose query or subsearch has a syntax error.
-fn in_broken_pipeline(node: &SyntaxNode, errors: &[SyntaxError]) -> bool {
+fn in_broken_pipeline(node: &SyntaxNode, broken: &mut BrokenOwners<'_>) -> bool {
     let mut at = node.parent();
     while let Some(parent) = at {
         if parent.kind() == K::ERROR {
@@ -460,11 +460,70 @@ fn in_broken_pipeline(node: &SyntaxNode, errors: &[SyntaxError]) -> bool {
         }
         if parent.kind() == K::PIPELINE {
             let owner = parent.parent().unwrap_or(parent);
-            return has_error(&owner, errors);
+            return broken.has_error(&owner);
         }
         at = parent.parent();
     }
     false
+}
+
+/// [`has_error`] of the query or subsearch that owns each pipeline, asked
+/// once per empty command: a walk of the owner's subtree per command made
+/// `| where ` × 4,000 take 2.1 s and × 8,000 8.8 s. The error nodes are the
+/// index's, in preorder, and the syntax errors' gaps are sorted once, so an
+/// owner is two binary searches; the last owner's answer is kept for the
+/// commands after it.
+struct BrokenOwners<'a> {
+    error_nodes: &'a [SyntaxNode],
+    gaps: Vec<TextRange>,
+    last: Option<(SyntaxNode, bool)>,
+}
+
+impl<'a> BrokenOwners<'a> {
+    fn new(index: &'a TreeIndex, errors: &[SyntaxError]) -> Self {
+        let mut gaps: Vec<TextRange> = errors.iter().map(|e| e.gap).collect();
+        gaps.sort_unstable_by_key(|g| (g.start(), g.end()));
+        Self {
+            error_nodes: &index.errors,
+            gaps,
+            last: None,
+        }
+    }
+
+    /// `has_error(owner, errors)`, from the sorted lists.
+    fn has_error(&mut self, owner: &SyntaxNode) -> bool {
+        if let Some((last, known)) = &self.last
+            && last == owner
+        {
+            return *known;
+        }
+        let range = owner.text_range();
+        // An error node under `owner` (or `owner` itself) starts in its
+        // range; in preorder they come sorted by start. One that starts
+        // there but lies outside (an empty node at an edge) has an ancestor
+        // outside the range, which stops the walk up.
+        let from = self
+            .error_nodes
+            .partition_point(|n| n.text_range().start() < range.start());
+        let error_node = self.error_nodes[from..]
+            .iter()
+            .take_while(|n| n.text_range().start() <= range.end())
+            .any(|n| {
+                n.ancestors()
+                    .take_while(|a| range.contains_range(a.text_range()))
+                    .any(|a| a == *owner)
+            });
+        // A syntax error whose gap lies in the range, ends included.
+        let error = error_node || {
+            let from = self.gaps.partition_point(|g| g.start() < range.start());
+            self.gaps[from..]
+                .iter()
+                .take_while(|g| g.start() <= range.end())
+                .any(|g| g.end() <= range.end())
+        };
+        self.last = Some((owner.clone(), error));
+        error
+    }
 }
 
 fn stages(
@@ -491,9 +550,10 @@ fn stages(
     if !root_error {
         empty_stage(&pipeline, lines, out);
     }
+    let mut broken = BrokenOwners::new(index, errors);
     for node in &index.nodes {
         if let Some((name, what, error)) = empty_command(node)
-            && !in_broken_pipeline(node, errors)
+            && !in_broken_pipeline(node, &mut broken)
         {
             let range = lines.range(shown(node.text_range()));
             let message = format!("`{name}` with no arguments {what}");
@@ -882,6 +942,7 @@ mod walk_tests {
         "index=main | geostats by city | mispsearch field=user | stast count | eval",
         "index=main | eval a=\"unclosed [ | stats count | (",
         "search index=a `macro(arg)` | append [| makeresults | eval y=1] | lookup assets ip as src",
+        "| where [| where ) | where ] [| where ( ] | where ]",
     ];
 
     fn texts() -> Vec<String> {
@@ -919,6 +980,24 @@ mod walk_tests {
                 .filter(|n| n.kind() == K::ERROR)
                 .collect();
             assert_eq!(index.errors, errors, "{source:?}");
+        }
+    }
+
+    /// The owners' lookup answers what [`has_error`]'s walk does, for every
+    /// node, broken trees and empty error nodes included.
+    #[test]
+    fn the_owner_lookup_is_the_walk() {
+        for source in texts() {
+            let (root, parsed) = parse(&source);
+            let index = TreeIndex::new(&root);
+            let mut broken = BrokenOwners::new(&index, &parsed.errors);
+            for node in &index.nodes {
+                assert_eq!(
+                    broken.has_error(node),
+                    has_error(node, &parsed.errors),
+                    "{source:?} {node:?}"
+                );
+            }
         }
     }
 
