@@ -73,7 +73,7 @@ pub fn failures(
         if let Some(Err(error)) = preview::compile_offline(cx, platform, &compiled) {
             found.push(CompileFailure {
                 platform: platform.as_str().to_owned(),
-                code: error.code.to_owned(),
+                code: error.code.as_str().to_owned(),
                 message: error.reason,
                 hint: error.hint,
                 field_path: error.field,
