@@ -11,8 +11,10 @@
 //! messages. `crates/testdata/conformance/libsinsp/parser.json` holds libs' own
 //! parser tests; the engine agrees with every verdict and message.
 //!
-//! The tree-sitter grammar (`grammars/tree-sitter-opentide-falco`) is for
-//! highlighting and editor structure; verdicts come from here.
+//! The analysis reads a condition off the tree (`crate::lower`, #1612) and
+//! parses it here only where the tree cannot stand for it: a syntax error,
+//! whose message is libsinsp's, a text list expansion rewrote, or a lexing
+//! difference.
 
 use std::fmt::Write as _;
 

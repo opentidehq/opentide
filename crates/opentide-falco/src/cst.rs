@@ -3,9 +3,10 @@
 //! condition grammar), and what the editor reads from the tree: the highlight
 //! captures and the field names.
 //!
-//! Diagnostics do not come from here: [`crate::parser`] is the port of
-//! libsinsp's parser, and its verdicts decide what is an error. The tree is
-//! for highlighting and fields, so it recovers rather than reports.
+//! Diagnostics do not come from here: the tree recovers rather than
+//! reports. The checks read it through the typed AST of `falco.ungram`
+//! ([`crate::lower`]); where it has an error, [`crate::parser`], the port of
+//! libsinsp's parser, gives libsinsp's verdict and message.
 //!
 //! `or` < `and` < `not`; a run of `and` (or `or`) is one flat node, so a
 //! 20,000-term chain is not 20,000 levels deep.
@@ -64,6 +65,12 @@ const LIST_WORDS: [&str; 3] = ["in", "intersects", "pmatch"];
 /// A tree and its parse.
 pub(crate) type Parsed = (SyntaxNode, Parse);
 
+#[cfg(test)]
+thread_local! {
+    /// The trees built on this thread: the work count of an analysis.
+    pub(crate) static TREE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The parse of `source`, shared by the highlighting and the fields of one
 /// text (one parse per text, epic #1219): the last parse on this thread is
 /// kept.
@@ -84,6 +91,8 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
 
 /// Parses `source`.
 pub(crate) fn parse(source: &str) -> Parsed {
+    #[cfg(test)]
+    TREE_PARSES.set(TREE_PARSES.get() + 1);
     let input = Input::new(source, lex(source), GRAMMAR);
     let mut p = Parser::new(&input);
     source_file(&mut p);
@@ -576,7 +585,7 @@ fn token_capture(token: &SyntaxToken) -> Option<&'static str> {
     })
 }
 
-fn captures_of(root: &SyntaxNode) -> Vec<(ByteSpan, &'static str)> {
+pub(crate) fn captures_of(root: &SyntaxNode) -> Vec<(ByteSpan, &'static str)> {
     let mut out = Vec::new();
     let mut walk = root.preorder_with_tokens();
     while let Some(event) = walk.next() {

@@ -38,9 +38,9 @@ mod cst;
 mod lower;
 mod syntax;
 
-/// The typed AST `cargo xtask codegen` writes from `falco.ungram`. Public but
-/// hidden, for the crate's conformance tests (`tests/ast_conformance.rs`).
-/// Not an API.
+/// The typed AST `cargo xtask codegen` writes from `falco.ungram`: what the
+/// analysis reads the tree through (`lower`). Public but hidden, for the
+/// crate's conformance tests (`tests/ast_conformance.rs`). Not an API.
 #[doc(hidden)]
 #[path = "generated/ast.rs"]
 pub mod ast;
@@ -192,9 +192,11 @@ pub fn analyze_with(text: &str, ctx: &Context) -> AnalyzeResult {
 )]
 fn analyze_lines(text: &str, ctx: &Context) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
+    // One parse serves the highlighting and the checks (#1612).
+    let tree = cst::parse_memo(text);
     AnalyzeResult {
-        diagnostics: condition_diagnostics(text, ctx),
-        tokens: highlight(spec, text, ctx),
+        diagnostics: condition_diagnostics(text, ctx, &tree),
+        tokens: highlight(spec, text, ctx, &tree),
     }
 }
 
@@ -434,7 +436,7 @@ fn leading_bool_op(text: &str) -> Option<(usize, usize)> {
     None
 }
 
-fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
+fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if text.trim().is_empty() {
         // Falco's rules schema: "Value must be non-empty".
@@ -477,7 +479,21 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
         )
     };
 
-    if let Some(misplaced) = misplaced_lists(&full, ctx) {
+    // libsinsp's AST of the text before list expansion: read off the tree
+    // where it can be, parsed otherwise (`lower`).
+    let original = match prefix
+        .is_empty()
+        .then(|| lower::lower(tree, text))
+        .flatten()
+    {
+        Some(ast) => Ok(ast),
+        None => parse_condition(&full),
+    };
+    if let Some(misplaced) = original
+        .as_ref()
+        .ok()
+        .and_then(|ast| misplaced_lists(ast, ctx))
+    {
         for (span, message) in misplaced {
             out.push(Diagnostic::error(
                 codes::FALCO_MISPLACED_LIST,
@@ -489,7 +505,10 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
     }
 
     let expanded = expand_lists(&full, ctx);
-    let ast = match parser::parse(&expanded.text) {
+    // Falco parses the text after expansion; when no list expanded, that is
+    // the text already read.
+    let after = (expanded.text != full).then(|| parse_condition(&expanded.text));
+    let ast = match after.as_ref().unwrap_or(&original) {
         Ok(ast) => ast,
         Err(e) => {
             let at = expanded.original(parser::Span {
@@ -513,7 +532,7 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
 
     let catalog = Catalog::cached();
     let mut compiler = compile::Compiler::new(catalog, ctx.source());
-    compiler.condition(&ast);
+    compiler.condition(ast);
     for f in compiler.findings {
         let mut d = match f.level {
             compile::Level::Error => Diagnostic::error(f.code, f.message, Range::point(0, 0)),
@@ -527,7 +546,7 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
     }
 
     let mut identifiers = Vec::new();
-    collect_identifiers(&ast, &mut identifiers);
+    collect_identifiers(ast, &mut identifiers);
     for (name, span) in identifiers {
         if name == TUNED && lead.is_some() {
             continue;
@@ -554,8 +573,8 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
 
     // Judged on the text before expansion: after it, a known list is gone.
     let mut list_values = Vec::new();
-    if let Ok(original) = parser::parse(&full) {
-        collect_list_identifiers(&original, &mut list_values);
+    if let Ok(original) = &original {
+        collect_list_identifiers(original, &mut list_values);
     }
     for (name, span) in list_values {
         if ctx.is_list(&name) {
@@ -571,7 +590,7 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
     }
 
     let mut newer = Vec::new();
-    compile::newer_syntax(&ast, &mut newer);
+    compile::newer_syntax(ast, &mut newer);
     for (span, message) in newer {
         out.push(Diagnostic::warning(
             codes::FALCO_NEWER_SYNTAX,
@@ -581,7 +600,7 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
     }
 
     let mut na = Vec::new();
-    compile::unsafe_na_checks(&ast, &mut na);
+    compile::unsafe_na_checks(ast, &mut na);
     for span in na {
         out.push(Diagnostic::warning(
             codes::FALCO_UNSAFE_NA_CHECK,
@@ -599,13 +618,13 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
             .filter(|rule| rule.source == ctx.source())
             .and_then(|rule| {
                 let combined = format!("{} {text}", rule.condition);
-                parser::parse(&expand_lists(&combined, ctx).text).ok()
+                parse_condition(&expand_lists(&combined, ctx).text).ok()
             })
     } else {
         None
     };
     let judged = if lead.is_none() {
-        Some(&ast)
+        Some(ast)
     } else {
         tuned.as_ref()
     };
@@ -631,11 +650,18 @@ fn condition_diagnostics(text: &str, ctx: &Context) -> Vec<Diagnostic> {
     out
 }
 
+/// libsinsp's parse of a condition the tree could not stand for: what the
+/// work count of an analysis counts (`tests::one_parse_per_analysis`).
+fn parse_condition(text: &str) -> Result<parser::Expr, parser::ParseError> {
+    #[cfg(test)]
+    CONDITION_PARSES.set(CONDITION_PARSES.get() + 1);
+    parser::parse(text)
+}
+
 /// Lists used where Falco's text expansion breaks the condition: as a macro,
 /// as the value of a scalar operator, or after a list operator without
-/// parentheses. `None` when the text does not parse unexpanded.
-fn misplaced_lists(full: &str, ctx: &Context) -> Option<Vec<(parser::Span, String)>> {
-    let ast = parser::parse(full).ok()?;
+/// parentheses, in `ast`, the condition before expansion.
+fn misplaced_lists(ast: &parser::Expr, ctx: &Context) -> Option<Vec<(parser::Span, String)>> {
     let mut out = Vec::new();
     fn walk(e: &parser::Expr, ctx: &Context, out: &mut Vec<(parser::Span, String)>) {
         use parser::Expr;
@@ -663,7 +689,7 @@ fn misplaced_lists(full: &str, ctx: &Context) -> Option<Vec<(parser::Span, Strin
             _ => {}
         }
     }
-    walk(&ast, ctx, &mut out);
+    walk(ast, ctx, &mut out);
     (!out.is_empty()).then_some(out)
 }
 
@@ -986,6 +1012,9 @@ impl<'a> EventCodes<'a> {
 thread_local! {
     /// The macro conditions parsed to resolve event codes on this thread.
     static MACRO_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The conditions libsinsp's parser read on this thread: the ones the
+    /// tree could not stand for, and the texts list expansion rewrote.
+    static CONDITION_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The macros resolved to codes on this thread (not served by the memo).
     static MACRO_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1108,9 +1137,14 @@ fn range(text: &str, span: ByteSpan) -> Range {
     span_to_range(text, span)
 }
 
-fn highlight(spec: &HighlightSpec, text: &str, ctx: &Context) -> Vec<HighlightToken> {
+fn highlight(
+    spec: &HighlightSpec,
+    text: &str,
+    ctx: &Context,
+    tree: &cst::Parsed,
+) -> Vec<HighlightToken> {
     // A bare value-list item that names a list is a reference, not text.
-    let refs: Vec<(ByteSpan, &str)> = highlight_captures(text)
+    let refs: Vec<(ByteSpan, &str)> = cst::captures_of(&tree.0)
         .into_iter()
         .map(|(span, capture)| {
             let raw = text.get(span.start..span.end).unwrap_or("");
@@ -1875,9 +1909,9 @@ pub fn parses(source: &str) -> bool {
     cst::parse(source).1.errors.is_empty()
 }
 
-/// libsinsp's AST of `source` read off its tree, or `None` where libsinsp's
-/// parser must read it: what `tests/lowering.rs` holds to [`parser::parse`].
-/// Not part of the API.
+/// libsinsp's AST of `source` read off its tree, as the analysis reads it,
+/// or `None` where the analysis runs libsinsp's parser instead: what
+/// `tests/lowering.rs` holds to [`parser::parse`]. Not part of the API.
 #[doc(hidden)]
 #[must_use]
 pub fn debug_lower(source: &str) -> Option<parser::Expr> {
@@ -2745,5 +2779,41 @@ mod event_code_tests {
         let before = MACRO_PARSES.get();
         EventCodes::new(&plain).codes(&ast, false, 0);
         assert_eq!(MACRO_PARSES.get() - before, 0);
+    }
+
+    /// One parse per analysis (#1612): the tree serves the highlighting and
+    /// the checks, and libsinsp's parser reads only what the tree cannot
+    /// stand for (a text list expansion rewrote, a syntax error's message, a
+    /// tuning's appended text). It read each condition three times, and the
+    /// tree a fourth.
+    #[test]
+    fn one_parse_per_analysis() {
+        let count = |text: &str, ctx: &Context| {
+            let (trees, conditions) = (cst::TREE_PARSES.get(), CONDITION_PARSES.get());
+            let result = analyze_with(text, ctx);
+            assert!(!result.tokens.is_empty(), "{text}");
+            (
+                cst::TREE_PARSES.get() - trees,
+                CONDITION_PARSES.get() - conditions,
+            )
+        };
+        let plain = Context::default();
+        assert_eq!(
+            count("spawned_process and proc.name = bash", &plain),
+            (1, 0)
+        );
+        assert_eq!(
+            count(
+                "spawned_process and not proc.name in (shell_binaries)",
+                &plain
+            ),
+            (1, 1)
+        );
+        assert_eq!(count("spawned_process and proc.name = (", &plain), (1, 1));
+        let tuning = Context {
+            append: Some(true),
+            ..Context::default()
+        };
+        assert_eq!(count("and proc.name = bash", &tuning), (1, 1));
     }
 }

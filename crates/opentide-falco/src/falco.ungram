@@ -1,7 +1,8 @@
 // Falco rule conditions (libsinsp's filter language): the shape of the tree
 // the parser on `opentide-parse` builds (`src/cst.rs`), read as the spec of the
 // grammar beside libsinsp's `parser.cpp`. `cargo xtask codegen` turns it into
-// the typed AST over rowan (`src/generated/ast.rs`).
+// the typed AST over rowan (`src/generated/ast.rs`), which the checks read the
+// tree through (`src/lower.rs`).
 //
 // Conventions
 // - A node is a CamelCase name; its `SyntaxKind` is the UPPER_SNAKE of it.

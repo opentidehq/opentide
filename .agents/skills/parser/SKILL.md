@@ -31,10 +31,12 @@ Read `crates/opentide-parse/AGENTS.md` before changing a parser: the toolkit's i
 | `src/<lang>.ungram`, and `src/generated/ast.rs` that `cargo xtask codegen` writes from it (`codegen --check` in CI) | KQL, SPL, ES\|QL, EQL, CQL, YARA-L, Datadog, Falco; kuery, Lucene and Exabeam have none (small trees, or highlighting only) |
 | `KEYWORDS`: the keywords and punctuation the TextMate grammar lists, each with its HighlightSpec capture | `crates/opentide-highlight/src/keywords/<lang>.rs`, every query language |
 
-Falco and Exabeam keep a hand-written verdict parser (the ports of libsinsp's parser and of the
-specification's reference checker): their CST (`src/cst.rs`) is for highlighting and fields, and
-recovers rather than reports. Falco's tree has a `.ungram` and a typed AST, which its checks are
-moving onto (#1612).
+Exabeam keeps a hand-written verdict parser (the port of the specification's reference
+checker): its CST (`src/cst.rs`) is for highlighting and fields, and recovers rather than
+reports. Falco's checks read its tree (#1612): `src/lower.rs` reads libsinsp's AST off it through
+the typed AST, and the port of libsinsp's parser (`src/parser.rs`) runs only where the tree cannot
+stand for it (a syntax error, whose message is libsinsp's; a text list expansion rewrote; a
+lexing difference `lower.rs` lists). `tests/lowering.rs` holds the two to the same AST.
 
 ## Rules
 

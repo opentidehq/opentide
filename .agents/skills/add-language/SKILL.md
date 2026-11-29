@@ -18,8 +18,8 @@ why a box does not apply.
 - `opentide-esql` and `opentide-eql`: the most complete languages, with a `.ungram`, an AST
   conformance test, catalogs, hover, completion and signature help.
 - `opentide-falco`: the smallest complete crate (`build.rs`, catalogs from a generator, block
-  context from Tide). Its verdict parser is a port of libsinsp's, and its tree only highlights, so
-  it has no `.ungram`: do not copy that part.
+  context from Tide). Its checks read its tree through a `.ungram`'s typed AST (`src/lower.rs`);
+  the port of libsinsp's parser still reports the syntax errors (#1612): do not copy that part.
 - `opentide-lucene`: the single walk for the checks and the highlight (ADR 0014 §5a,
   `src/tree.rs`).
 - `opentide-exabeam`: a language whose specification ships a reference checker. Port the checker
@@ -37,7 +37,7 @@ highlighter is not a language, and a platform whose language is unspecified gets
 
 | Rule | Where it is written |
 |------|---------------------|
-| Pure Rust: a logos lexer (or one by hand where the language lexes by context), a hand-written recursive-descent or Pratt grammar on `opentide-parse`, a lossless rowan tree. No C, no `cc` or `*-sys` crate, no `unsafe`, no generated parser. A new language has a `.ungram` and `cargo xtask codegen`, unless its tree only highlights (Falco's and Exabeam's, beside their verdict parsers); kuery and Lucene, whose trees have a few kinds, predate the rule | [ADR 0012](../../../docs/internal/adr/0012-pure-rust-parsing.md), [`parser`](../parser/SKILL.md), [`crates/opentide-parse/AGENTS.md`](../../../crates/opentide-parse/AGENTS.md) |
+| Pure Rust: a logos lexer (or one by hand where the language lexes by context), a hand-written recursive-descent or Pratt grammar on `opentide-parse`, a lossless rowan tree. No C, no `cc` or `*-sys` crate, no `unsafe`, no generated parser. A new language has a `.ungram` and `cargo xtask codegen`, unless its tree only highlights (Exabeam's, beside its verdict parser); kuery and Lucene, whose trees have a few kinds, predate the rule | [ADR 0012](../../../docs/internal/adr/0012-pure-rust-parsing.md), [`parser`](../parser/SKILL.md), [`crates/opentide-parse/AGENTS.md`](../../../crates/opentide-parse/AGENTS.md) |
 | The depth contract: `Grammar::max_depth` (one `TooDeep`, the rest in one error node), `MAX_TREE_DEPTH` and `TreeTooDeep`; a new language's nesting floor is `NESTING_CEILING` (1 000 levels); every token class safe at 1 000 000 characters on a 1 MB stack; linear on broken input; recovery that never makes broken input noisier | ADR 0012 decision 4, [`parser`](../parser/SKILL.md) "Rules" |
 | Catalogs: generated TOML in ADR 0013's form, built and indexed once in a `OnceLock`, read item by item through `opentide_core::catalog` (`array_items`, `preamble`, `compiled_in`), never `toml::from_str` on a whole file; included with `concat!(env!("OPENTIDE_ASSETS"), ...)`, which the crate's `build.rs` sets | [ADR 0013](../../../docs/internal/adr/0013-language-catalogs.md), [`catalogs`](../catalogs/SKILL.md) |
 | Analysis: nothing shared copied per call (`HighlightSpec::shared()`, not `load()`); indexes and prepared suggestions built once per catalog; memos keyed by what they read and bounded; a cheap bound before an expensive measure; walk once, from where the answer is; measured with callgrind; held by work counts | [ADR 0014](../../../docs/internal/adr/0014-analysis-performance.md) §1 to §7 |

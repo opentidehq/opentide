@@ -12,6 +12,10 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
 
 ## Invariants
 
+- One tree per analysis (#1612): the highlighting and the checks read `cst.rs`'s tree; the checks
+  through the typed AST of `src/falco.ungram` (`cargo xtask codegen`), which `lower.rs` turns into
+  libsinsp's AST. `parser` runs only where the tree cannot stand for it (`lower.rs` lists where),
+  and `tests/lowering.rs` holds the two to the same AST.
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
 - Falco findings are `opentide_core::Diagnostic`s with codes from `opentide_core::codes`; no error enum of its own.
 - `parser` follows libsinsp's `parser.cpp` step for step, error messages included; libs' own parser and compiler tests (`crates/testdata/conformance/libsinsp/`) all agree.
@@ -23,8 +27,10 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
 cargo nextest run --profile fast -p opentide-falco
 ```
 
-`tests/libsinsp_parser.rs`, `tests/libsinsp_compiler.rs` (libs' tests) and
-`tests/tree_agreement.rs` (inputs libsinsp accepts parse into a tree without an error); the Falco
+`tests/libsinsp_parser.rs`, `tests/libsinsp_compiler.rs` (libs' tests),
+`tests/tree_agreement.rs` (inputs libsinsp accepts parse into a tree without an error),
+`tests/lowering.rs` (the AST read off the tree is the parser's) and `tests/ast_conformance.rs`
+(the trees against `falco.ungram`); the Falco
 oracle runs through `scripts/engine/ci-oracle.sh`.
 
 ## Do not
