@@ -37,6 +37,43 @@ ports of libsinsp's parser and of the specification's reference checker) beside 
 (`src/cst.rs`) for highlighting and fields, are an exception (#1612), not a model; the
 [`add-language`](../add-language/SKILL.md) skill lists every exception once.
 
+## The crate layout (ADR 0017)
+
+Every query-language crate puts each part in one place
+([ADR 0017](../../../docs/internal/adr/0017-language-crate-layout.md), #2239); the table above
+is where each crate's parts are today, until its rename pull request. `cargo xtask
+check-languages` reads the same roles (`LAYOUT` in `xtask/src/languages.rs`) and lists each
+crate's deviations in its exceptions table, which only shrinks; YARA keeps ADR 0012's subset (no
+syntax, lexer, parser, `.ungram` or their tests: they are YARA-X's). "File or directory" accepts
+`<name>.rs` or `<name>/mod.rs`.
+
+| Role | Path | Shape | Required |
+|---|---|---|---|
+| guide | `AGENTS.md` | file | always; lists the crate's domain modules |
+| API | `src/lib.rs` | file | always: `Engine`, `analyze*`, `parses`, the `debug_*` hooks; dispatch, no logic |
+| syntax | `src/syntax.rs` | file or directory | always: `SyntaxKind`, `Lang`, `SyntaxNode`, `SyntaxToken` |
+| lexer | `src/lexer.rs` | file or directory | always |
+| grammar | `src/parser.rs` | file or directory | always |
+| shape | `src/<id>.ungram` | file | always |
+| typed AST | `src/generated/ast.rs` | file | with a `.ungram` (`cargo xtask codegen`) |
+| AST helpers | `src/ast_ext.rs` | file | optional |
+| checks | `src/check.rs` | file or directory | always: the one walk, each token handed to the highlight |
+| highlight | `src/highlight.rs` | file or directory | always: a token's capture from its kind and parent |
+| assists | `src/assist.rs` | file or directory | always: hover, completion, signature help |
+| catalog | `src/catalog.rs`, `src/catalog_model.rs` | file or directory, file | when `data/catalogs/<id>/` exists |
+| unit tests | `src/tests.rs` | file | optional |
+| lexer corpus | `tests/lexer_corpus.rs` | file | always |
+| parser corpus | `tests/parser_corpus.rs` | file | always |
+| conformance | `tests/ast_conformance.rs` | file | with a `.ungram` |
+| depth | `tests/parser_depth.rs` | file | always |
+| growth | `tests/long_runs.rs` | file | always |
+| keywords | `tests/keywords.rs` | file | always |
+| trees | `tests/trees.rs` | file | always (`tests/snapshots/`) |
+
+Domain modules (KQL's `tables.rs`, SPL's `cim.rs`, the `ecs.rs` readers) and further tests (a
+`*_stack.rs`, a reference's verdicts as `reference.rs`) sit beside these under their own names;
+no canonical role lives in one of them, and none walks the tree a second time.
+
 ## Rules
 
 - **One tree.** One parser, one rowan tree per query, read by the checks, the highlight and the

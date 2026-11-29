@@ -45,6 +45,7 @@ highlighter is not a language, and a platform whose language is unspecified gets
 | The depth contract: `Grammar::max_depth` (one `TooDeep`, the rest in one error node), `MAX_TREE_DEPTH` and `TreeTooDeep`; a new language's nesting floor is `NESTING_CEILING` (1 000 levels); every token class safe at 1 000 000 characters on a 1 MB stack; linear on broken input; recovery that never makes broken input noisier | ADR 0012 decision 4, [`parser`](../parser/SKILL.md) "Rules" |
 | Catalogs: generated TOML in ADR 0013's form, built and indexed once in a `OnceLock`, read item by item through `opentide_core::catalog` (`array_items`, `preamble`, `compiled_in`), never `toml::from_str` on a whole file; included with `concat!(env!("OPENTIDE_ASSETS"), ...)`, which the crate's `build.rs` sets | [ADR 0013](../../../docs/internal/adr/0013-language-catalogs.md), [`catalogs`](../catalogs/SKILL.md) |
 | Analysis: nothing shared copied per call (`HighlightSpec::shared()`, not `load()`); indexes and prepared suggestions built once per catalog; memos keyed by what they read and bounded; a cheap bound before an expensive measure; walk once, from where the answer is; measured with callgrind; held by work counts | [ADR 0014](../../../docs/internal/adr/0014-analysis-performance.md) §1 to §7 |
+| One layout: each part of the crate in the file [ADR 0017](../../../docs/internal/adr/0017-language-crate-layout.md) names for it (step 2); a canonical file may become a directory, and domain modules sit beside them, listed in the crate's `AGENTS.md` | [ADR 0017](../../../docs/internal/adr/0017-language-crate-layout.md), [`parser`](../parser/SKILL.md) "The crate layout" |
 | One walk: the checks, the highlight and the assists in one preorder walk over every element of the one tree, held by a count of element visits equal to the tree's element count. There is no shared walk in `opentide-parse` yet: write the crate's own on Lucene's `tree::walk_once` | ADR 0014 §5a (#1588) |
 | Highlighting: HighlightSpec captures from the tree; a capture is appended, never renamed (a minor bump of `highlights/spec.toml`'s `[meta].version`); the TextMate grammar's keywords come from the `KEYWORDS` table, the Monaco and Helix themes from the spec's captures | [`parser`](../parser/SKILL.md) "Highlighting", [`crates/opentide-highlight/AGENTS.md`](../../../crates/opentide-highlight/AGENTS.md) |
 | I/O and concurrency: no `std::fs` in an engine's `src/`; no `async` or tokio in the engine; CPU work on rayon, network I/O only on the one process runtime (#1558) | [`crates/AGENTS.md`](../../../crates/AGENTS.md) "Hard rules", [`rust-engine`](../rust-engine/SKILL.md) |
@@ -121,6 +122,27 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 - [ ] `scripts/engine/check-names.sh` passes (`opentide`, never `otide`; no `opentide-sql`).
 
 ### 2. The crate and the parser (`crates/opentide-<id>`)
+
+- [ ] The files in [ADR 0017](../../../docs/internal/adr/0017-language-crate-layout.md)'s layout.
+  Each one has one role, and a file may become a directory (`parser.rs` to `parser/mod.rs`).
+  `cargo xtask check-languages` holds the paths, and the [`parser`](../parser/SKILL.md) skill's
+  "The crate layout" says when each is required:
+
+  ```
+  AGENTS.md
+  src/lib.rs           API, dispatch, debug_* hooks; no logic
+  src/syntax.rs        SyntaxKind, Lang, SyntaxNode, SyntaxToken
+  src/lexer.rs         the lexer
+  src/parser.rs        the grammar (or parser/)
+  src/<id>.ungram      and src/generated/ast.rs (cargo xtask codegen)
+  src/ast_ext.rs       helpers on the typed AST (optional)
+  src/check.rs         the one walk: diagnostics, each token handed to the highlight
+  src/highlight.rs     a token's capture
+  src/assist.rs        hover, completion, signature help
+  src/catalog.rs       and src/catalog_model.rs, when data/catalogs/<id>/ exists
+  tests/lexer_corpus.rs  tests/parser_corpus.rs  tests/ast_conformance.rs  tests/parser_depth.rs
+  tests/long_runs.rs     tests/keywords.rs       tests/trees.rs
+  ```
 
 - [ ] The crate: a member and a `[workspace.dependencies]` entry (`version = "=<workspace
   version>"`) in the root `Cargo.toml`; `readme = "../COMPONENT.md"`; Falco's `build.rs`
