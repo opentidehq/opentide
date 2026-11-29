@@ -31,15 +31,56 @@ Read `crates/opentide-parse/AGENTS.md` before changing a parser: the toolkit's i
 | `src/<lang>.ungram`, and `src/generated/ast.rs` that `cargo xtask codegen` writes from it (`codegen --check` in CI) | KQL, SPL, ES\|QL, EQL, CQL, YARA-L, Datadog, Falco; kuery, Lucene and Exabeam have none (small trees, or highlighting only) |
 | `KEYWORDS`: the keywords and punctuation the TextMate grammar lists, each with its HighlightSpec capture | `crates/opentide-highlight/src/keywords/<lang>.rs`, every query language |
 
-Exabeam keeps a hand-written verdict parser (the port of the specification's reference
-checker): its CST (`src/cst.rs`) is for highlighting and fields, and recovers rather than
-reports. Falco's checks read its tree (#1612): `src/lower.rs` reads libsinsp's AST off it through
-the typed AST, and the port of libsinsp's parser (`src/parser.rs`) runs only where the tree cannot
-stand for it (a syntax error, whose message is libsinsp's; a text list expansion rewrote; a
-lexing difference `lower.rs` lists). `tests/lowering.rs` holds the two to the same AST.
+A language has one tree per query: the checks, the highlight and the assists read the same rowan
+tree, in one walk (ADR 0014 §5a). Exabeam, which keeps a hand-written verdict parser (the port of
+the specification's reference checker) beside a CST (`src/cst.rs`) for highlighting and fields,
+is an exception (#1612), not a model. So is Falco's port of libsinsp's parser: one parse serves
+Falco's highlighting and checks, which read libsinsp's AST off the tree's typed AST
+(`src/lower.rs`), but the port still reads a syntax error (whose message is libsinsp's), a text
+list expansion rewrote and the lexing differences `lower.rs` lists. The
+[`add-language`](../add-language/SKILL.md) skill lists every exception once.
+
+## The crate layout (ADR 0017)
+
+Every query-language crate puts each part in one place
+([ADR 0017](../../../docs/internal/adr/0017-language-crate-layout.md), #2239); the table above
+is where each crate's parts are today, until its rename pull request. `cargo xtask
+check-languages` reads the same roles (`LAYOUT` in `xtask/src/languages.rs`) and lists each
+crate's deviations in its exceptions table, which only shrinks; YARA keeps ADR 0012's subset (no
+syntax, lexer, parser, `.ungram` or their tests: they are YARA-X's). "File or directory" accepts
+`<name>.rs` or `<name>/mod.rs`.
+
+| Role | Path | Shape | Required |
+|---|---|---|---|
+| guide | `AGENTS.md` | file | always; lists the crate's domain modules |
+| API | `src/lib.rs` | file | always: `Engine`, `analyze*`, `parses`, the `debug_*` hooks; dispatch, no logic |
+| syntax | `src/syntax.rs` | file or directory | always: `SyntaxKind`, `Lang`, `SyntaxNode`, `SyntaxToken` |
+| lexer | `src/lexer.rs` | file or directory | always |
+| grammar | `src/parser.rs` | file or directory | always |
+| shape | `src/<id>.ungram` | file | always |
+| typed AST | `src/generated/ast.rs` | file | with a `.ungram` (`cargo xtask codegen`) |
+| AST helpers | `src/ast_ext.rs` | file | optional |
+| checks | `src/check.rs` | file or directory | always: the one walk, each token handed to the highlight |
+| highlight | `src/highlight.rs` | file or directory | always: a token's capture from its kind and parent |
+| assists | `src/assist.rs` | file or directory | always: hover, completion, signature help |
+| catalog | `src/catalog.rs`, `src/catalog_model.rs` | file or directory, file | when `data/catalogs/<id>/` exists |
+| unit tests | `src/tests.rs` | file | optional |
+| lexer corpus | `tests/lexer_corpus.rs` | file | always |
+| parser corpus | `tests/parser_corpus.rs` | file | always |
+| conformance | `tests/ast_conformance.rs` | file | with a `.ungram` |
+| depth | `tests/parser_depth.rs` | file | always |
+| growth | `tests/long_runs.rs` | file | always |
+| keywords | `tests/keywords.rs` | file | always |
+| trees | `tests/trees.rs` | file | always (`tests/snapshots/`) |
+
+Domain modules (KQL's `tables.rs`, SPL's `cim.rs`, the `ecs.rs` readers) and further tests (a
+`*_stack.rs`, a reference's verdicts as `reference.rs`) sit beside these under their own names;
+no canonical role lives in one of them, and none walks the tree a second time.
 
 ## Rules
 
+- **One tree.** One parser, one rowan tree per query, read by the checks, the highlight and the
+  assists. No second parser for the verdicts, and no tree that only highlights.
 - **Lossless.** The tree's text is the source, on every input. A corpus test asserts it per file.
 - **Depth.** Every recursive rule calls `enter` (and stops when it returns `false`); chains are
   flat n-ary nodes (`a or b or c` is one node). `max_depth` is at or above the language's floor
@@ -65,14 +106,18 @@ lexing difference `lower.rs` lists). `tests/lowering.rs` holds the two to the sa
 
 ## Typed AST (`.ungram`)
 
-Navigate the tree through the generated accessors (`WhereOp::predicate()`), not by walking
-children by kind. `crates/opentide-parse/AGENTS.md` ("The typed AST") has the generator's rules:
-label a node type that repeats in one rule, label tokens you need apart. Each of the six
-languages with a `.ungram` checks every corpus tree that parses without an error against it
-(`opentide_parse::conformance::check` or `assert_conforms` with the generated `RULES`: the
-`tests/ast_conformance.rs` of CQL, ES|QL and EQL, SPL's `tests/conformance.rs`, the corpus tests
-of KQL and YARA-L), so a parser
-change that breaks the documented shape fails.
+Every new language has a `.ungram` and the typed AST `cargo xtask codegen` generates from it,
+with no exemption for a tree that only highlights. The analysis navigates the tree through the
+generated accessors (`WhereOp::predicate()`), not by walking children by kind: `opentide-eql`
+(`src/semantics.rs`) and `opentide-yaral` (`src/analysis/`) are the precedent. A generated AST
+that only the conformance hooks (`ast::RULES`, `ast::exercise`) read is dead code: `cargo xtask
+check-languages` fails a crate that uses no generated node outside `generated/`.
+`crates/opentide-parse/AGENTS.md` ("The typed AST") has the generator's rules: label a node type
+that repeats in one rule, label tokens you need apart. Each language with a `.ungram` checks every
+corpus tree that parses without an error against it (`opentide_parse::conformance::check` or
+`assert_conforms` with the generated `RULES`: the `tests/ast_conformance.rs` of CQL, Datadog,
+ES|QL, EQL and Falco, SPL's `tests/conformance.rs`, the `tests/ast_accessors.rs` of KQL and YARA-L), so a
+parser change that breaks the documented shape fails.
 
 ## Corpus gate
 
@@ -110,6 +155,7 @@ cargo run -p opentide-lsp -- generate-highlights --check  # CI: the committed fi
 cargo nextest run --profile fast -p opentide-<lang>
 cargo test -p opentide-analysis --test corpus_gate --test parser_baseline --test deep_queries
 cargo xtask codegen --check
+cargo xtask check-languages
 cargo test -p opentide-highlight
 ```
 

@@ -17,15 +17,17 @@ why a box does not apply.
 
 - `opentide-esql` and `opentide-eql`: the most complete languages, with a `.ungram`, an AST
   conformance test, catalogs, hover, completion and signature help.
+- `opentide-eql` and `opentide-yaral`: analysis that reads the tree through the generated
+  accessors of its `.ungram` (`src/semantics.rs`, `src/analysis/`), never children by kind.
 - `opentide-falco`: the smallest complete crate (`build.rs`, catalogs from a generator, block
-  context from Tide). Its checks read its tree through a `.ungram`'s typed AST (`src/lower.rs`);
-  the port of libsinsp's parser still reports the syntax errors (#1612): do not copy that part.
+  context from Tide). Its port of libsinsp's parser, which still reads what its tree cannot
+  stand for (`src/lower.rs`), is an exception (#1612): do not copy it.
 - `opentide-lucene`: the single walk for the checks and the highlight (ADR 0014 §5a,
   `src/tree.rs`).
-- `opentide-exabeam`: a language whose specification ships a reference checker. Port the checker
-  as the verdict parser, record its verdicts as a conformance corpus
-  (`scripts/engine/sync_exabeam_conformance.py`), and give it a recovering tree on
-  `opentide-parse` for highlighting (`src/cst.rs`).
+- `opentide-exabeam`: a language whose specification ships a reference checker. Record the
+  checker's verdicts as a conformance corpus (`scripts/engine/sync_exabeam_conformance.py`) and
+  hold the one tree to them. Its port of the checker as a second, verdict parser beside a tree for
+  highlighting is an exception (#1612): do not copy it.
 
 Detection-authoring skills live in `opentidehq/skills`; they are not an engine.
 
@@ -37,28 +39,50 @@ highlighter is not a language, and a platform whose language is unspecified gets
 
 | Rule | Where it is written |
 |------|---------------------|
-| Pure Rust: a logos lexer (or one by hand where the language lexes by context), a hand-written recursive-descent or Pratt grammar on `opentide-parse`, a lossless rowan tree. No C, no `cc` or `*-sys` crate, no `unsafe`, no generated parser. A new language has a `.ungram` and `cargo xtask codegen`, unless its tree only highlights (Exabeam's, beside its verdict parser); kuery and Lucene, whose trees have a few kinds, predate the rule | [ADR 0012](../../../docs/internal/adr/0012-pure-rust-parsing.md), [`parser`](../parser/SKILL.md), [`crates/opentide-parse/AGENTS.md`](../../../crates/opentide-parse/AGENTS.md) |
+| Pure Rust: a logos lexer (or one by hand where the language lexes by context), a hand-written recursive-descent or Pratt grammar on `opentide-parse`, a lossless rowan tree. No C, no `cc` or `*-sys` crate, no `unsafe`, no generated parser | [ADR 0012](../../../docs/internal/adr/0012-pure-rust-parsing.md), [`parser`](../parser/SKILL.md), [`crates/opentide-parse/AGENTS.md`](../../../crates/opentide-parse/AGENTS.md) |
+| One tree per query: the parser builds one rowan tree, and the checks, the highlight and the assists all read it. No second parser for the verdicts, no tree that only highlights | [`parser`](../parser/SKILL.md) "Rules", ADR 0014 §5a |
+| A typed AST: every new language has `src/<id>.ungram` and the `src/generated/ast.rs` that `cargo xtask codegen` writes from it, with **no** exemption for a tree that only highlights. The analysis navigates the generated accessors (`WhereOp::predicate()`), not children by kind: `opentide-eql` and `opentide-yaral` are the precedent | [`parser`](../parser/SKILL.md) "Typed AST", [`crates/opentide-parse/AGENTS.md`](../../../crates/opentide-parse/AGENTS.md) |
 | The depth contract: `Grammar::max_depth` (one `TooDeep`, the rest in one error node), `MAX_TREE_DEPTH` and `TreeTooDeep`; a new language's nesting floor is `NESTING_CEILING` (1 000 levels); every token class safe at 1 000 000 characters on a 1 MB stack; linear on broken input; recovery that never makes broken input noisier | ADR 0012 decision 4, [`parser`](../parser/SKILL.md) "Rules" |
 | Catalogs: generated TOML in ADR 0013's form, built and indexed once in a `OnceLock`, read item by item through `opentide_core::catalog` (`array_items`, `preamble`, `compiled_in`), never `toml::from_str` on a whole file; included with `concat!(env!("OPENTIDE_ASSETS"), ...)`, which the crate's `build.rs` sets | [ADR 0013](../../../docs/internal/adr/0013-language-catalogs.md), [`catalogs`](../catalogs/SKILL.md) |
 | Analysis: nothing shared copied per call (`HighlightSpec::shared()`, not `load()`); indexes and prepared suggestions built once per catalog; memos keyed by what they read and bounded; a cheap bound before an expensive measure; walk once, from where the answer is; measured with callgrind; held by work counts | [ADR 0014](../../../docs/internal/adr/0014-analysis-performance.md) §1 to §7 |
-| One walk for the checks and the highlight: one preorder walk over every element, held by a count of element visits equal to the tree's element count. There is no shared walk in `opentide-parse` yet: write the crate's own on Lucene's `tree::walk_once` | ADR 0014 §5a (#1588) |
+| One layout: each part of the crate in the file [ADR 0017](../../../docs/internal/adr/0017-language-crate-layout.md) names for it (step 2); a canonical file may become a directory, and domain modules sit beside them, listed in the crate's `AGENTS.md` | [ADR 0017](../../../docs/internal/adr/0017-language-crate-layout.md), [`parser`](../parser/SKILL.md) "The crate layout" |
+| One walk: the checks, the highlight and the assists in one preorder walk over every element of the one tree, held by a count of element visits equal to the tree's element count. There is no shared walk in `opentide-parse` yet: write the crate's own on Lucene's `tree::walk_once` | ADR 0014 §5a (#1588) |
 | Highlighting: HighlightSpec captures from the tree; a capture is appended, never renamed (a minor bump of `highlights/spec.toml`'s `[meta].version`); the TextMate grammar's keywords come from the `KEYWORDS` table, the Monaco and Helix themes from the spec's captures | [`parser`](../parser/SKILL.md) "Highlighting", [`crates/opentide-highlight/AGENTS.md`](../../../crates/opentide-highlight/AGENTS.md) |
 | I/O and concurrency: no `std::fs` in an engine's `src/`; no `async` or tokio in the engine; CPU work on rayon, network I/O only on the one process runtime (#1558) | [`crates/AGENTS.md`](../../../crates/AGENTS.md) "Hard rules", [`rust-engine`](../rust-engine/SKILL.md) |
 | Errors, panics and lints: no panic on user input, `thiserror` in the engine, `#[expect(..., reason)]` on the narrowest item, `missing_docs` for every new crate | [`rust-engine`](../rust-engine/SKILL.md), [`crates/AGENTS.md`](../../../crates/AGENTS.md) "Lints", [`rust`](../rust/SKILL.md) |
 | The facade's semver: platforms and query languages are open sets by policy: adding one is always a minor release, never a major. `LanguageId`, re-exported by `opentide` (its `analysis` feature), is `#[non_exhaustive]` and `QUERY_LANGUAGES` a slice from 1.2.0 ([ADR 0015](../../../docs/internal/adr/0015-languages-and-dialects.md) §6, option B as amended; [#1911](https://github.com/opentidehq/opentide/issues/1911)), so a new variant is an **Added** entry, not a **Breaking** one | [`crates/opentide/AGENTS.md`](../../../crates/opentide/AGENTS.md) |
 
+**The existing exceptions**, each with what owns it, listed here once; `EXCEPTIONS` in
+[`xtask/src/languages.rs`](../../../xtask/src/languages.rs) holds the same gaps for
+`cargo xtask check-languages`. A change that closes one removes its entry (the check fails on an
+entry that waives nothing); a new language adds none.
+
+- Exabeam: two parsers, a hand-written verdict parser beside a CST that only highlights, and
+  no `.ungram` (#1612).
+- Falco: one parse, read by the highlight and the checks through its typed AST (`src/lower.rs`),
+  but a port of libsinsp's parser beside it for syntax errors, texts list expansion rewrote and
+  lexing differences (#1612).
+- Datadog, CQL and SPL generate a typed AST that no analysis reads; KQL's is read only by its
+  conformance hooks (`src/inspect.rs`) (#2236).
+- kuery and Lucene, whose trees have a few kinds, and YARA, which reads `yara-x-parser`'s tree,
+  have no `.ungram` ([ADR 0012](../../../docs/internal/adr/0012-pure-rust-parsing.md)).
+
 ## Checklist
 
 `<id>` is the public language id (`kql`, `yaral`), `<Id>` its `LanguageId` variant.
-`cargo test -p xtask --test language_wiring` lists, with its file, every table a query language
-is missing from: its crate, codes, `ENGINE_REFERENCES`, the registry (its offline languages and
-suffixes, and MCP's manifest lists), the output schema, `PARSER_CRATES`, `check-io-free.sh`, the
-corpus directory, the `KEYWORDS` file, the throughput row and budgets, the fuzz target, matrix and
-script, the WASM smoke sample, the npm client, the editors and the Python stub; MCP's
+`cargo xtask check-languages` (also run by `cargo test -p xtask --test language_wiring`, which
+adds MCP's manifest lists) lists, with its file, every artefact a query language is missing:
+its crate, `AGENTS.md`, workspace entry and layer, `PARSER_CRATES`, `check-io-free.sh`, the
+`.ungram`, its generated AST, a use of that AST outside `generated/` and its conformance test,
+codes, `ENGINE_REFERENCES`, the analysis dispatch, the `KEYWORDS` file and TextMate grammar, the
+registry's offline languages and suffixes, the output schema, the Python stub, the npm client,
+the WASM smoke sample, the editors, the corpus and its `LANGUAGE.md` section, the corpus gate's
+arm, the depth floors, a 1 MB-stack test, the parser baseline, the external test or oracles
+README row, the throughput rows and budgets, and the fuzz target, matrix, script and seeds; MCP's
 `default_language` has its own test. Run it after step 1 and again at the end. It does not see
-the depth floors, the corpus gate's arms and lists, the external and oracle tests, the Tide and
-highlight injection tables, `analyze_query`, the docs and changelogs, or the companions: read
-those boxes with care. Steps 1 to 5
+the corpus gate's tags and lists, `tests/long_runs.rs`, the keyword test, the goldens, the Tide
+and highlight injection tables, which arms of the dispatch (`analyze_query`, `hover`, ...), the
+docs and changelogs, or the companions: read those boxes with care. Steps 1 to 5
 add arms to `match`es across the workspace. Outside `opentide-core` those `match`es have a
 wildcard arm (`LanguageId` is non-exhaustive), so the compiler does not point at them: the
 wiring test and `default_language` do, and the language works only at the end of step 5. Work
@@ -102,6 +126,27 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 
 ### 2. The crate and the parser (`crates/opentide-<id>`)
 
+- [ ] The files in [ADR 0017](../../../docs/internal/adr/0017-language-crate-layout.md)'s layout.
+  Each one has one role, and a file may become a directory (`parser.rs` to `parser/mod.rs`).
+  `cargo xtask check-languages` holds the paths, and the [`parser`](../parser/SKILL.md) skill's
+  "The crate layout" says when each is required:
+
+  ```
+  AGENTS.md
+  src/lib.rs           API, dispatch, debug_* hooks; no logic
+  src/syntax.rs        SyntaxKind, Lang, SyntaxNode, SyntaxToken
+  src/lexer.rs         the lexer
+  src/parser.rs        the grammar (or parser/)
+  src/<id>.ungram      and src/generated/ast.rs (cargo xtask codegen)
+  src/ast_ext.rs       helpers on the typed AST (optional)
+  src/check.rs         the one walk: diagnostics, each token handed to the highlight
+  src/highlight.rs     a token's capture
+  src/assist.rs        hover, completion, signature help
+  src/catalog.rs       and src/catalog_model.rs, when data/catalogs/<id>/ exists
+  tests/lexer_corpus.rs  tests/parser_corpus.rs  tests/ast_conformance.rs  tests/parser_depth.rs
+  tests/long_runs.rs     tests/keywords.rs       tests/trees.rs
+  ```
+
 - [ ] The crate: a member and a `[workspace.dependencies]` entry (`version = "=<workspace
   version>"`) in the root `Cargo.toml`; `readme = "../COMPONENT.md"`; Falco's `build.rs`
   (`OPENTIDE_ASSETS`); an `AGENTS.md`; crate docs (`missing_docs` holds).
@@ -111,9 +156,10 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 - [ ] Its name in `scripts/engine/check-io-free.sh` and in `scripts/ci/changes.py`'s
   `PARSER_CRATES` (without it, its pull requests never run the WASM job, where 1 MB-stack failures
   show).
-- [ ] `SyntaxKind`, the lexer, the grammar, and (rules table) `src/<id>.ungram` with
+- [ ] `SyntaxKind`, the lexer, the grammar into the one tree, and `src/<id>.ungram` with
   `src/generated/ast.rs` from `cargo xtask codegen`, as [`parser`](../parser/SKILL.md) lays them
-  out. A plain `parses(text)` that builds the tree and nothing else (the bench's parse mode).
+  out: no second parser and no highlight-only tree. A plain `parses(text)` that builds the tree
+  and nothing else (the bench's parse mode).
 - [ ] The hidden hooks the corpus gate reads: `debug_kinds`, `debug_node_kinds` and
   `debug_error_kinds` (`opentide-kuery` has the shortest set).
 
@@ -133,8 +179,9 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   shared data borrowed, indexes and suggestion candidates prepared in the catalog's build, memos
   keyed by what they read (the catalog's identity among it) and bounded, cheap bounds before edit
   distances.
-- [ ] The checks and the highlight in one walk (§5a), unless the highlight reads another text; say
-  why in the crate's `AGENTS.md` if so.
+- [ ] The checks, the highlight and the assists read the one tree, in one walk (§5a), and the
+  checks reach nodes through the generated accessors (`opentide-eql`'s `src/semantics.rs`,
+  `opentide-yaral`'s `src/analysis/`), not by matching `SyntaxKind` over `children()`.
 - [ ] HighlightSpec captures (the crate's `highlight`); new captures appended to
   `highlights/spec.toml`'s `legend`, with a minor bump of its `[meta].version`.
 - [ ] `crates/opentide-highlight/src/keywords/<id>.rs` (`KEYWORDS`), wired in `keywords.rs`
@@ -257,7 +304,8 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 
 - Every box above is ticked, or the pull request says why one does not apply.
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo xtask check-layers`, `cargo xtask codegen --check`,
+  `cargo xtask check-layers`, `cargo xtask check-languages` (with no new `EXCEPTIONS` entry),
+  `cargo xtask codegen --check`,
   `bash scripts/engine/check-io-free.sh`, `bash scripts/engine/check-names.sh`,
   `bash scripts/engine/validate-skills.sh` and
   `cargo run -p opentide-lsp -- generate-highlights --check` pass.
