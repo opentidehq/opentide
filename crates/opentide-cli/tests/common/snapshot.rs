@@ -638,6 +638,7 @@ fn normaliser(
             },
             known_uuids,
             git_version: git_version(),
+            engine_version: Some(opentide_analysis::VERSION.to_owned()),
         },
         &case.normalise,
         fixture_text.iter().map(String::as_str),

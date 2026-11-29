@@ -398,8 +398,7 @@ impl CatalogSightings {
         installed: Option<&Arc<opentide_analysis::Catalog>>,
     ) -> Sighting {
         let same = |known: &Arc<opentide_analysis::Catalog>| {
-            Arc::ptr_eq(known, catalog)
-                || (known.fields == catalog.fields && known.deprecations == catalog.deprecations)
+            Arc::ptr_eq(known, catalog) || known.fields == catalog.fields
         };
         match self.0.get(&root) {
             Some(known) if same(known) => Sighting::Same,
@@ -1321,7 +1320,7 @@ impl Session {
             if Arc::ptr_eq(known, &catalog) {
                 return;
             }
-            if known.fields == catalog.fields && known.deprecations == catalog.deprecations {
+            if known.fields == catalog.fields {
                 *installed = Some(catalog);
                 return;
             }

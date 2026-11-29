@@ -3,8 +3,9 @@
 //! `opentide_parse::conformance`.
 
 use crate::{Lang, SyntaxKind, SyntaxNode, SyntaxToken, T};
+use opentide_parse::Grammar;
 use opentide_parse::ast::{AstChildren, AstNode, support};
-use opentide_parse::conformance::{NodeRule, Rule};
+use opentide_parse::conformance::{NodeRule, Probe, Rule, Visits};
 
 /// `Root = Expr*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +27,19 @@ impl AstNode for Root {
 }
 
 impl Root {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::CALL as u16,
+                SyntaxKind::BINARY as u16,
+                SyntaxKind::PAREN as u16,
+                SyntaxKind::NAME as u16,
+                SyntaxKind::LITERAL as u16,
+            ],
+        );
+    }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
@@ -128,6 +142,12 @@ impl AstNode for Call {
 }
 
 impl Call {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node("callee", self.callee(), &[SyntaxKind::NAME as u16]);
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.node("args", self.args(), &[SyntaxKind::ARGS as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
     /// The `Name` child.
     pub fn callee(&self) -> Option<Name> {
         support::child(&self.syntax)
@@ -166,6 +186,31 @@ impl AstNode for Binary {
 }
 
 impl Binary {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "lhs",
+            self.lhs(),
+            &[
+                SyntaxKind::CALL as u16,
+                SyntaxKind::BINARY as u16,
+                SyntaxKind::PAREN as u16,
+                SyntaxKind::NAME as u16,
+                SyntaxKind::LITERAL as u16,
+            ],
+        );
+        probe.token("op", self.op(), &[T![+] as u16, T![-] as u16]);
+        probe.node(
+            "rhs",
+            self.rhs(),
+            &[
+                SyntaxKind::CALL as u16,
+                SyntaxKind::BINARY as u16,
+                SyntaxKind::PAREN as u16,
+                SyntaxKind::NAME as u16,
+                SyntaxKind::LITERAL as u16,
+            ],
+        );
+    }
     /// The `Expr` child.
     pub fn lhs(&self) -> Option<Expr> {
         support::child(&self.syntax)
@@ -200,6 +245,21 @@ impl AstNode for Paren {
 }
 
 impl Paren {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::CALL as u16,
+                SyntaxKind::BINARY as u16,
+                SyntaxKind::PAREN as u16,
+                SyntaxKind::NAME as u16,
+                SyntaxKind::LITERAL as u16,
+            ],
+        );
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
@@ -234,6 +294,9 @@ impl AstNode for Name {
 }
 
 impl Name {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
+    }
     /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![ident])
@@ -260,6 +323,9 @@ impl AstNode for Literal {
 }
 
 impl Literal {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+    }
     /// The token child.
     pub fn number_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![number])
@@ -286,6 +352,20 @@ impl AstNode for Args {
 }
 
 impl Args {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::CALL as u16,
+                SyntaxKind::BINARY as u16,
+                SyntaxKind::PAREN as u16,
+                SyntaxKind::NAME as u16,
+                SyntaxKind::LITERAL as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
@@ -294,6 +374,101 @@ impl Args {
     pub fn comma_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![,])
     }
+}
+
+impl Root {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Root", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Call {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Call", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Binary {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Binary", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Paren {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Paren", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Name {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Name", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Literal {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Literal", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Args {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Args", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+/// Every node kind's reader for [`exercise`].
+static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
+    Root::exercise_node,
+    Call::exercise_node,
+    Binary::exercise_node,
+    Paren::exercise_node,
+    Name::exercise_node,
+    Literal::exercise_node,
+    Args::exercise_node,
+];
+
+/// Reads every accessor of every typed node in `root`'s tree, checks each
+/// result against the grammar and the tree, and returns the visits per node
+/// kind: test support for `opentide_parse::conformance::assert_accessors`.
+#[doc(hidden)]
+pub fn exercise(root: &SyntaxNode, grammar: Grammar) -> Visits {
+    let mut visits = Visits::default();
+    for node in root.descendants() {
+        for read in EXERCISE {
+            read(&node, grammar, &mut visits);
+        }
+    }
+    visits
 }
 
 /// What the children of each node kind must match.

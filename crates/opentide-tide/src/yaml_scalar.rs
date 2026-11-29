@@ -18,6 +18,7 @@
 //! character that produced it.
 
 use crate::yaml_path::mapping_key;
+use opentide_core::ByteSpan;
 
 /// A mapping key, its path from the document root, and where its scalar
 /// value starts.
@@ -61,6 +62,22 @@ pub(crate) struct Scalar {
     /// Where the scalar ends in the source: after the line break of a block
     /// scalar's last line, else after its last character.
     pub end: usize,
+    /// The source text of each escape the value decodes, in source order:
+    /// `map` puts the bytes of a decoded character on the escape's first
+    /// bytes, so where the escape stops is only here ([`escape_end`]).
+    pub escapes: Vec<ByteSpan>,
+}
+
+/// The source byte right after what produced the text byte read from `at`:
+/// the end of the escape `at` is in, else the one byte `at` is. `escapes` is
+/// sorted by start.
+pub(crate) fn escape_end(escapes: &[ByteSpan], at: usize) -> usize {
+    let before = escapes.partition_point(|e| e.start <= at);
+    before
+        .checked_sub(1)
+        .map(|i| escapes[i])
+        .filter(|e| at < e.end)
+        .map_or(at + 1, |e| e.end)
 }
 
 impl Scalar {
@@ -69,7 +86,13 @@ impl Scalar {
             text: String::new(),
             map: Vec::new(),
             end: 0,
+            escapes: Vec::new(),
         }
+    }
+
+    /// The source byte right after what produced byte `i` of `text`.
+    pub(crate) fn host_end(&self, i: usize) -> Option<usize> {
+        Some(escape_end(&self.escapes, *self.map.get(i)?))
     }
 
     fn push(&mut self, c: char, at: usize) {
@@ -82,11 +105,13 @@ impl Scalar {
     /// A decoded escape `len` bytes long at `at`: each byte of `c` maps onto
     /// the escape, the bytes past its end onto its last byte (`\L` decodes
     /// to three bytes from two), so no byte maps onto the next character.
+    /// The escape's span is kept in `escapes`.
     fn push_escape(&mut self, c: char, at: usize, len: usize) {
         self.text.push(c);
         for k in 0..c.len_utf8() {
             self.map.push(at + k.min(len.saturating_sub(1)));
         }
+        self.escapes.push(ByteSpan::new(at, at + len));
     }
 
     fn push_str(&mut self, s: &str, at: usize) {

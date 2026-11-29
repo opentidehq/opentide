@@ -778,14 +778,13 @@ fn visibility(workspace: &Workspace, root: &Path) -> Visibility {
         .unwrap_or_default()
 }
 
-/// The field catalog the models generate for the workspace (`fields.json`
-/// and `deprecations.json`, as `generate schemas` writes them), and its
-/// fields by revision.
+/// The field catalog the models generate for the workspace (`fields.json`,
+/// as `generate schemas` writes it), and its fields by revision.
 fn field_nodes(
     workspace: &Workspace,
     version: &str,
 ) -> (opentide_analysis::Catalog, Arc<FieldNodes>) {
-    use opentide_schema::generate::catalog::{deprecations_catalog, dump, fields_catalog};
+    use opentide_schema::generate::catalog::{dump, fields_catalog};
     let sources = crate::commands::generate::schema_sources(workspace);
     let fields = fields_catalog(version, &sources);
     let text = dump(&fields);
@@ -794,7 +793,6 @@ fn field_nodes(
         .unwrap_or_default();
     let catalog = opentide_analysis::Catalog {
         fields: Some(text),
-        deprecations: Some(dump(&deprecations_catalog(version))),
         visibility: None,
     };
     (catalog, Arc::new(nodes))

@@ -28,7 +28,6 @@ fn supply_the_host_catalogs() {
     SUPPLIED.call_once(|| {
         set_default_catalog(&Catalog {
             fields: Some(FIELDS.to_owned()),
-            deprecations: None,
             visibility: None,
         })
         .expect("the host's catalog installs");

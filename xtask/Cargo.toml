@@ -8,6 +8,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
+# `cargo xtask` runs this one; `bench-measure` (src/bin) is the benchmarks' small measuring process.
+default-run = "xtask"
 description = "The repository's Rust tooling: cargo xtask check-layers, codegen, corpus, conformance, bench and the rest (cargo xtask help)"
 
 [lints]
