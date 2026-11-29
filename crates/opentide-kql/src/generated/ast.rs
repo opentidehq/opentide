@@ -9078,6 +9078,7 @@ impl Literal {
                 T![typed_literal] as u16,
             ],
         );
+        probe.token("more", self.more(), &[T![string] as u16]);
     }
     /// The token child.
     pub fn value(&self) -> Option<SyntaxToken> {
