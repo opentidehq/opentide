@@ -20,8 +20,8 @@ parse_external = 16050818
 parse_external_allocations = 10316
 
 [datadog]
-analyze_corpus = 1638428
-analyze_corpus_allocations = 5516
+analyze_corpus = 1750143
+analyze_corpus_allocations = 5826
 analyze_external = 72489271
 analyze_external_allocations = 227936
 parse_corpus = 1006769
@@ -115,7 +115,7 @@ parse_external_allocations = 12922
 analyze_corpus = 12444972
 analyze_corpus_allocations = 29898
 analyze_external = 35371295
-analyze_external_allocations = 77977
+analyze_external_allocations = 78103
 parse_corpus = 2900759
 parse_corpus_allocations = 5463
 parse_external = 9609221
