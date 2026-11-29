@@ -53,7 +53,7 @@ pub fn http_defaults() -> HttpSettings {
     }
 }
 
-/// A request that failed for this rule only (`SysdigApiError`); a refused
+/// A request that failed for this rule only; a refused
 /// token or a tenant that cannot be reached is a [`ConnectorError`] and
 /// stops the tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,7 +113,7 @@ fn http_failure(action: &str, answer: &Answer) -> ApiError {
     }
 }
 
-/// One tenant's client (`SysdigClient`).
+/// One tenant's client.
 #[derive(Debug, Clone, Copy)]
 pub struct Client<'a> {
     cx: TenantContext<'a>,
@@ -130,7 +130,7 @@ impl<'a> Client<'a> {
     }
 
     /// Sends *method* to *path* with *body*; a 401 or 403 refuses the
-    /// tenant (`_send`).
+    /// tenant.
     async fn send(
         &self,
         method: crate::transport::Method,
@@ -197,7 +197,7 @@ impl<'a> Client<'a> {
         Answer::fetch(self.cx.http, request, self.cx.cancel).await
     }
 
-    /// The answer's JSON, or the rule's failure (`_json`).
+    /// The answer's JSON, or the rule's failure.
     fn json(answer: &Answer, action: &str) -> Result<Json, ApiError> {
         if answer.status >= 300 {
             return Err(http_failure(action, answer));
@@ -329,7 +329,7 @@ impl<'a> Client<'a> {
     }
 }
 
-/// What a deploy does to the rule on the tenant (`ExternalIdAction`).
+/// What a deploy does to the rule on the tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// No id is recorded: create the rule.
@@ -357,7 +357,7 @@ pub struct RuleDeploy {
     /// The policies the block names, else the tenant's (`policies`).
     pub policies: Vec<String>,
     /// Why deployment state cannot take a rule created again, when it
-    /// cannot (`deployment_state_ignore`, `unpersisted_error`): a recorded
+    /// cannot: a recorded
     /// rule the tenant lost is then not created again.
     pub recreate_refusal: Option<String>,
 }
@@ -373,7 +373,7 @@ pub enum StateChange {
     Forget,
 }
 
-/// A warning a deploy raises (`DEPLOYMENT_WARNING_RAISED`).
+/// A warning a deploy raises.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
     /// The event (`sysdig_rule_recreated`, `sysdig_rule_missing`).
@@ -390,11 +390,11 @@ pub struct RuleOutcome {
     pub state: StateChange,
     /// Warnings raised.
     pub warnings: Vec<Warning>,
-    /// The rule's failure (`sysdig_request_failed`, `DEPLOYMENT_ERROR_RAISED`).
+    /// The rule's failure (`sysdig_request_failed`).
     pub failure: Option<ApiError>,
 }
 
-/// Deploys one rule (`SysdigDeploy.deploy_api`). A rule's failure is in the
+/// Deploys one rule. A rule's failure is in the
 /// outcome; an `Err` is the tenant's (a refused token, an unreachable
 /// tenant), which stops the tenant.
 pub async fn deploy_rule(
@@ -495,7 +495,7 @@ async fn create(
 }
 
 /// The recorded rule is gone from Sysdig (404): create it again, as a
-/// create would; one to disable is forgotten (`_recreate`).
+/// create would; one to disable is forgotten.
 async fn recreate(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -522,8 +522,7 @@ async fn recreate(
     create(client, rule, outcome).await
 }
 
-/// The named policies, or `sysdig_policy_missing` for those Sysdig lacks
-/// (`_named`).
+/// The named policies, or `sysdig_policy_missing` for those Sysdig lacks.
 async fn named(client: &Client<'_>, names: &[String]) -> Result<Vec<Object>, Failure> {
     let listed = client.list_policies().await??;
     let by_name = |name: &str| {
@@ -554,7 +553,7 @@ async fn named(client: &Client<'_>, names: &[String]) -> Result<Vec<Object>, Fai
         .collect())
 }
 
-/// A policy's rule names (`policy.get("ruleNames") or []`).
+/// A policy's rule names; none when it has no `ruleNames`.
 fn rule_names(policy: &Object) -> Vec<Json> {
     match policy.get("ruleNames") {
         Some(Json::Array(names)) => names.clone(),

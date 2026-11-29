@@ -16,12 +16,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Environment, HttpClient, HttpSettings, TenantLabel};
 
-/// `REQUEST_TIMEOUT_SECONDS`.
+/// How long a request to the MISP instance may take.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// The events one search page asks for (`limit`); a shorter page is the last
-/// (`SEARCH_PAGE_SIZE`).
+/// The events one search page asks for (`limit`); a shorter page is the last.
 pub const SEARCH_PAGE_SIZE: i64 = 100;
-/// The pages a search reads at most (`_PAGE_CAP`).
+/// The pages a search reads at most.
 const PAGE_CAP: i64 = 1000;
 /// The `opentide` object template's UUID.
 pub const OPENTIDE_TEMPLATE_UUID: &str = "892fd46a-f69e-455c-8c4f-843a4b8f4295";
@@ -214,7 +213,7 @@ pub trait Misp: Sync {
     fn galaxy_clusters(&self, galaxy: &str) -> Result<Vec<GalaxyCluster>, MispCallError>;
 }
 
-/// The REST client of one `[[misp]]` block (`PyMispClient`).
+/// The REST client of one `[[misp]]` block.
 pub struct MispClient {
     http: HttpClient,
     root: String,
@@ -276,7 +275,7 @@ impl MispClient {
         })
     }
 
-    /// One request; the decoded answer (`_request`, `_decode`).
+    /// One request; the decoded answer.
     fn request(
         &self,
         method: crate::transport::Method,
@@ -292,8 +291,8 @@ impl MispClient {
             .header(http::header::USER_AGENT, &self.user_agent)
             .header(http::header::ACCEPT, "application/json")
             .header(http::header::CONTENT_TYPE, "application/json");
-        // PyMISP drops the top level's `None` values; an empty mapping is
-        // no data at all (`dict(data) if data else None`).
+        // The top level's `null` values are dropped; an empty mapping is no
+        // data at all.
         if let Some(Json::Object(object)) = data
             && !object.is_empty()
         {
@@ -521,7 +520,7 @@ impl Misp for MispClient {
     }
 }
 
-/// An answer classified as `_decode` classifies it.
+/// An answer classified by its status and body.
 ///
 /// # Errors
 ///
@@ -602,7 +601,7 @@ fn json_text(value: &Json) -> String {
     value.to_compact()
 }
 
-/// Whether an error text says an attribute was too long (`_too_large`).
+/// Whether an error text says an attribute was too long.
 fn too_large(text: &str) -> bool {
     let folded = text.to_lowercase();
     folded.contains("too long") || folded.contains("too large") || folded.contains("maximum length")
@@ -622,7 +621,7 @@ fn organisation_uuid(payload: &Json) -> Option<String> {
     }
 }
 
-/// The event nodes of a search answer (`_event_nodes`).
+/// The event nodes of a search answer.
 fn event_nodes(payload: &Json) -> Vec<Json> {
     match payload {
         Json::Array(items) => items.clone(),
@@ -650,7 +649,7 @@ fn event_nodes(payload: &Json) -> Vec<Json> {
     }
 }
 
-/// An event from an answer (`_remote_event`).
+/// An event from an answer.
 pub fn remote_event(payload: &Json) -> Option<RemoteEvent> {
     let Json::Object(outer) = payload else {
         return None;
@@ -831,7 +830,7 @@ fn strings(value: Option<&Json>) -> Vec<String> {
     }
 }
 
-/// The last segment of a URL's path (`_ref_tail`).
+/// The last segment of a URL's path.
 fn ref_tail(reference: &str) -> String {
     let path = match url::Url::parse(reference) {
         Ok(parsed) => parsed.path().to_owned(),

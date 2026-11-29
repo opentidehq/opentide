@@ -77,13 +77,12 @@ pub enum DefenderError {
         /// What Entra ID answered.
         detail: String,
     },
-    /// Graph refused a rule call (`DetectionRuleCreationFailed`,
-    /// `DetectionRuleUpdateFailed`, `DetectionRuleDeletionFailed`).
+    /// Graph refused a rule call (create, update or delete).
     #[error("{message}")]
     Refused {
         /// The call and the tenant.
         message: String,
-        /// Graph's answer (`str(_error_body(response))`).
+        /// Graph's answer, as text.
         context: Option<String>,
     },
     /// The tenant could not be reached, or the run was cancelled.
@@ -245,8 +244,8 @@ impl MicrosoftDefender {
         Ok(rules)
     }
 
-    /// Runs an advanced hunting query over the request's window
-    /// (`DefenderQueryRunner.run`). *now* is the moment the 30-day retention
+    /// Runs an advanced hunting query over the request's window.
+    /// *now* is the moment the 30-day retention
     /// is counted from.
     #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub async fn run(
@@ -400,7 +399,7 @@ fn json_body(cx: TenantContext<'_>, body: &Json) -> Result<Vec<u8>, ConnectorErr
     })
 }
 
-/// `_error_body`: the JSON of an error answer, else its text, else a note.
+/// The JSON of an error answer, else its text, else a note.
 fn error_body_value(answer: &Answer) -> Json {
     answer.quotable_json().unwrap_or_else(|| {
         let text = answer.text();
@@ -412,12 +411,12 @@ fn error_body_value(answer: &Answer) -> Json {
     })
 }
 
-/// `str(_error_body(response))`.
+/// The error answer's body as text.
 fn error_body(answer: &Answer) -> String {
     Json::to_text(&error_body_value(answer))
 }
 
-/// `str(_error_message(response))`: Graph's `error.message`, or the body.
+/// Graph's `error.message` as text, or the body.
 fn error_message(answer: &Answer) -> String {
     let body = error_body_value(answer);
     let message = body
@@ -428,7 +427,7 @@ fn error_message(answer: &Answer) -> String {
     Json::to_text(message.unwrap_or(&body))
 }
 
-/// `body.get(a, body.get(b, None))`.
+/// *body*'s `first` key if present, else its `second`.
 fn first_present<'j>(body: &'j Json, first: &str, second: &str) -> Option<&'j Json> {
     body.get(first).or_else(|| body.get(second))
 }

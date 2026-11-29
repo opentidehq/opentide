@@ -2,12 +2,10 @@
 //!
 //! With verification on, a tenant trusts the system's certificates
 //! (rustls-native-certs), the CA bundles the environment names
-//! (`SSL_CERT_FILE`, which Python's `urllib` reads, and `REQUESTS_CA_BUNDLE`
-//! and `CURL_CA_BUNDLE`, which `requests` reads: a corporate proxy's CA, as
-//! in the agent proxy), and its own CA bundle when its settings name one.
-//! With verification off (`ssl = false`), any certificate is accepted, as
-//! `requests` does with `verify=False`, and an exported bundle does not turn
-//! it back on (psf/requests#3829, the reason `TenantSession` exists).
+//! (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`: a corporate
+//! proxy's CA, as in the agent proxy), and its own CA bundle when its
+//! settings name one. With verification off (`ssl = false`), any certificate
+//! is accepted, and an exported bundle variable does not turn it back on.
 
 #[cfg(not(target_os = "wasi"))]
 use std::path::Path;

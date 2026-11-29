@@ -2,8 +2,7 @@
 //! (`/api/events/definitions`), the query check (`/api/search/validate`) and
 //! the message search (`/api/search/messages`).
 //!
-//! A port of `platforms/graylog/{client,deployer,runner,validator}.py`,
-//! request for request. Every call goes to `<url>/api/...` with `Accept:
+//! Every call goes to `<url>/api/...` with `Accept:
 //! application/json`, `X-Requested-By: opentide` and HTTP Basic
 //! `<token>:token`. A 401 refuses the whole tenant; any other answer that is
 //! not 2xx is this rule's failure.
@@ -88,7 +87,7 @@ fn definition_id_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| Regex::new(r"^[0-9a-fA-F]{24}$").expect("a valid pattern"))
 }
 
-/// A request that failed for this rule only (`GraylogApiError`): its method,
+/// A request that failed for this rule only: its method,
 /// path and status, and Graylog's own message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApiError {
@@ -152,7 +151,7 @@ impl ApiError {
         self.status == 400 && !self.errors.is_empty()
     }
 
-    /// The code the spec's failure table gives this answer (`_api_failure`).
+    /// The code the spec's failure table gives this answer.
     pub fn code(&self) -> &'static str {
         if self.immutable() {
             "graylog_definition_immutable"
@@ -167,7 +166,7 @@ impl ApiError {
         }
     }
 
-    /// What the rule's failure says (`_api_failure`'s `error`).
+    /// What the rule's failure says.
     pub fn reason(&self) -> String {
         match self.code() {
             "graylog_definition_immutable" => format!(
@@ -232,7 +231,7 @@ impl From<ApiError> for Failure {
     }
 }
 
-/// Graylog's `errors` of an answer (`_errors`): each field's messages, by
+/// Graylog's `errors` of an answer: each field's messages, by
 /// field name.
 fn errors_of(body: Option<&Json>) -> Vec<(String, Vec<String>)> {
     let Some(Json::Object(errors)) = body.and_then(|body| body.get("errors")) else {
@@ -253,7 +252,7 @@ fn errors_of(body: Option<&Json>) -> Vec<(String, Vec<String>)> {
 }
 
 /// Graylog's `message` and `errors` of an answer; a body that is not JSON is
-/// described instead (`_message`).
+/// described instead.
 fn message_of(answer: &Answer) -> (String, Vec<(String, Vec<String>)>) {
     let Some(body) = answer.quotable_json() else {
         let described = answer
@@ -366,7 +365,7 @@ pub fn returned_id(payload: Option<&Json>) -> Option<String> {
         .then(|| id.to_lowercase())
 }
 
-/// One tenant's client (`GraylogClient`).
+/// One tenant's client.
 #[derive(Debug, Clone, Copy)]
 pub struct Client<'a> {
     cx: TenantContext<'a>,
@@ -458,7 +457,7 @@ impl<'a> Client<'a> {
         Ok(Ok(answer))
     }
 
-    /// The answer's JSON, or the rule's failure (`_json`).
+    /// The answer's JSON, or the rule's failure.
     fn json(
         answer: &Answer,
         method: &crate::transport::Method,
@@ -619,7 +618,7 @@ impl<'a> Client<'a> {
     }
 }
 
-/// What a deploy does to the definition on the tenant (`ExternalIdAction`).
+/// What a deploy does to the definition on the tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// No id is recorded: create the definition.
@@ -642,7 +641,7 @@ pub struct RuleDeploy {
     /// stays disableable after Graylog starts refusing its query.
     pub disable: bool,
     /// Why deployment state cannot take a definition created again, when it
-    /// cannot (`deployment_state_ignore`, `unpersisted_error`): a recorded
+    /// cannot: a recorded
     /// definition the tenant lost is then not created again.
     pub recreate_refusal: Option<String>,
 }
@@ -658,7 +657,7 @@ pub enum StateChange {
     Forget,
 }
 
-/// A warning a deploy raises (`DEPLOYMENT_WARNING_RAISED`).
+/// A warning a deploy raises.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warning {
     /// The event (`graylog_definition_recreated`, `graylog_query_warning`).
@@ -770,7 +769,7 @@ async fn run(
 }
 
 /// Graylog's verdict on the query, before anything is saved: `false` on
-/// `ERROR` (`_query_accepted`).
+/// `ERROR`.
 async fn query_accepted(
     client: &Client<'_>,
     compiled: &CompiledDefinition,
@@ -845,7 +844,7 @@ async fn create(
 }
 
 /// The bound definition is gone (404): create it again, or forget it under a
-/// DISABLEMENT (`_recreate`).
+/// DISABLEMENT.
 async fn recreate(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -906,7 +905,7 @@ pub fn create_unconfirmed(compiled: &CompiledDefinition, detail: &str) -> RuleFa
 // --- queries ---------------------------------------------------------------------
 
 /// Fields every search asks for before 7.2, where Graylog returns only the
-/// fields it is asked for (`_BASE_FIELDS`).
+/// fields it is asked for.
 pub const BASE_FIELDS: [&str; 3] = ["timestamp", "source", "message"];
 /// Graylog's placeholder for a field a message does not have.
 pub const MISSING: &str = "-";
@@ -1001,7 +1000,7 @@ pub fn resolve_streams(
         .collect())
 }
 
-/// The columns and rows of a `/api/search/messages` answer (`_rows`): a value
+/// The columns and rows of a `/api/search/messages` answer: a value
 /// Graylog left out (`-`) or null is not in its row.
 pub fn read_rows(payload: &Json) -> (Vec<QueryColumn>, Vec<Row>) {
     let schema = match payload.get("schema") {
@@ -1350,8 +1349,8 @@ fn deploy_warnings(version: Version, raised: Vec<Warning>) -> Vec<DeployWarning>
 
 impl LiveValidator for Graylog {
     /// `POST /api/search/validate` over the request's window: the query is
-    /// parsed against the streams' field mappings and no search runs
-    /// (`GraylogQueryRunner.check`). `ERROR` explanations refuse the query;
+    /// parsed against the streams' field mappings and no search runs.
+    /// `ERROR` explanations refuse the query;
     /// `WARNING` and `INFO` ones are the check's warnings, each with
     /// Graylog's line and column.
     fn validate<'a>(
@@ -1402,9 +1401,8 @@ impl LiveValidator for Graylog {
 }
 
 impl QueryRunner for Graylog {
-    /// `POST /api/search/messages`, which reads messages and saves nothing
-    /// (`GraylogQueryRunner.run`): the newest rows first, one more than the
-    /// limit to tell a cut, and `--index` as stream aliases.
+    /// `POST /api/search/messages`, which reads messages and saves nothing: the
+    /// newest rows first, one more than the limit to tell a cut, and `--index` as stream aliases.
     fn run<'a>(
         &'a self,
         cx: TenantContext<'a>,

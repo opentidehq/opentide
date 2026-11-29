@@ -52,7 +52,7 @@ pub const METADATA_HOST: &str = "metadata.google.internal";
 /// `REFRESH_THRESHOLD`).
 pub const REFRESH_THRESHOLD: Duration = Duration::from_secs(225);
 
-/// A signed assertion's lifetime (google-auth's `_DEFAULT_TOKEN_LIFETIME_SECS`).
+/// A signed assertion's lifetime, in seconds.
 pub const ASSERTION_LIFETIME: i64 = 3600;
 
 /// The code of credentials that are missing or cannot be read.
@@ -211,8 +211,7 @@ fn read_file(path: &Path, what: &str) -> Result<String, LoadError> {
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 
-/// A path as `Path.expanduser()` reads it: a leading `~` is the home
-/// directory.
+/// A path with a leading `~` expanded to the home directory.
 fn expand_user(value: &str, env: &Environment) -> PathBuf {
     if let Some(rest) = value.strip_prefix('~')
         && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\'))

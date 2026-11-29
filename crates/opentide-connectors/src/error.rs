@@ -201,8 +201,7 @@ impl ConnectorError {
         }
     }
 
-    /// A refusal and the vendor's own message as one line
-    /// (`live_validation.refusal_text`); any other failure as it displays.
+    /// A refusal and the vendor's own message as one line; any other failure as it displays.
     pub fn text(&self) -> String {
         match self {
             Self::Refused {

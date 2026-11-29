@@ -281,7 +281,7 @@ const CROWDSTRIKE_HOST: &str = "https://api.crowdstrike.com";
 const LOG_ANALYTICS_HOST: &str = "https://api.loganalytics.io";
 
 /// The address a transport failure is reported at for a tenant of *platform*
-/// configured without a URL (`_DEFAULT_HOSTS`), or `None` for a platform
+/// configured without a URL, or `None` for a platform
 /// whose tenants name their own.
 pub const fn default_host(platform: PlatformId) -> Option<&'static str> {
     match platform {

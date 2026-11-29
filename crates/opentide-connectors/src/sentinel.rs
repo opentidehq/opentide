@@ -47,7 +47,7 @@ pub const LOGS_SCOPE: &str = "https://api.loganalytics.io/.default";
 /// The `alertRules` API version (`ALERT_RULES_API_VERSION`): NRT rules exist
 /// only in the preview versions.
 pub const ALERT_RULES_API_VERSION: &str = "2025-10-01-preview";
-/// The longest a Log Analytics query may run on the server (`server_timeout`).
+/// The longest a Log Analytics query may run on the server.
 pub const MAX_SERVER_TIMEOUT: Duration = Duration::from_secs(600);
 /// The shortest read timeout of a query: azure-core reads for 300 s, and
 /// the server holds a query up to its own timeout (`Prefer: wait`).
@@ -331,9 +331,9 @@ impl Sentinel {
         Ok(Ok(rules))
     }
 
-    /// Runs *request* on the tenant's Log Analytics workspace
-    /// (`SentinelQueryRunner.run`): the query with `| take limit+1`, over the
-    /// window, waiting on the server at most the request's timeout (600 s).
+    /// Runs *request* on the tenant's Log Analytics workspace: the query
+    /// with `| take limit+1`, over the window, waiting on the server at most the
+    /// request's timeout (600 s).
     pub async fn run(
         &self,
         cx: TenantContext<'_>,
@@ -429,7 +429,7 @@ impl Sentinel {
     }
 
     /// `validate query --live`'s check: a search for one row over the
-    /// request's window (`QueryRunner.check`).
+    /// request's window.
     pub async fn check(
         &self,
         cx: TenantContext<'_>,
@@ -600,7 +600,7 @@ fn partial_message(answer: &Answer, body: &Json) -> String {
         )
 }
 
-/// ARM's `error.code` and `error.message` (`_arm_error`), else the text.
+/// ARM's `error.code` and `error.message`, else the text.
 fn arm_error(answer: &Answer) -> (String, String) {
     let head = || answer.text().trim().chars().take(500).collect::<String>();
     match answer.quotable_json() {
@@ -676,7 +676,7 @@ fn inner_message(answer: &Answer) -> String {
 
 /// A Log Analytics table: its columns and its rows, each value as
 /// azure-monitor-query reads it and opentide writes it (a `datetime` as
-/// `format_utc_z`; `timespan` and `guid` as text).
+/// [`TimeWindow::utc_z`]; `timespan` and `guid` as text).
 fn table(table: &Json) -> (Vec<QueryColumn>, Vec<Row>) {
     let columns: Vec<(String, Option<String>)> = match table.get("columns") {
         Some(Json::Array(columns)) => columns
@@ -714,7 +714,7 @@ fn table(table: &Json) -> (Vec<QueryColumn>, Vec<Row>) {
     (columns, rows)
 }
 
-/// A value of a column of type *kind* (`native_col_type`, then `json_safe`).
+/// A value of a column of type *kind*, in a JSON-safe form.
 fn native(kind: Option<&str>, value: &Json) -> Json {
     match (kind, value) {
         (Some("datetime"), Json::Str(text)) => {

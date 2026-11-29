@@ -97,7 +97,6 @@ LINEAGE='\[Errno|requests\.[A-Za-z]*(Error|Exception)|Python'"'"'s|([Ff]rozen|[E
 LINEAGE_PENDING=(
   crates/opentide-cli/src/app.rs
   crates/opentide-cli/src/commands/deploy_send.rs
-  crates/opentide-connectors/src/tls.rs
 )
 # Files whose match is a true statement about the SDK, with the reason.
 LINEAGE_KEPT=(

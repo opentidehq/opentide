@@ -148,8 +148,7 @@ pub fn resolve(
 }
 
 /// The credentials a built-in platform's runner reads from a tenant's setup:
-/// the client a refusal names and the setup keys it checks, in order
-/// (`reject_unsubstituted_placeholders`).
+/// the client a refusal names and the setup keys it checks, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keys {
     /// The client a refusal names when the credentials are unset

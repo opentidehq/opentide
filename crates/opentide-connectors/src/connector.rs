@@ -274,8 +274,8 @@ pub struct DeployWarning {
     pub code: String,
     /// What happened.
     pub message: String,
-    /// Whether it raises the run's warnings (`DEPLOYMENT_WARNING_RAISED`:
-    /// `opentide deploy` ends with its warnings exit code). A warning that
+    /// Whether it raises the run's warnings (`opentide deploy` ends with its
+    /// warnings exit code). A warning that
     /// only says what was done (`splunk_alert_deleted`) is logged as one
     /// without raising them.
     pub raised: bool,
@@ -668,7 +668,7 @@ pub struct TimeWindow {
 }
 
 impl TimeWindow {
-    /// *at* as `format_utc_z` writes it: UTC, milliseconds (truncated), `Z`
+    /// *at* as UTC with milliseconds (truncated) and a `Z`
     /// (`2026-10-26T08:00:00.000Z`).
     pub fn utc_z(at: jiff::Timestamp) -> String {
         let civil = jiff::tz::Offset::UTC.to_datetime(at);
@@ -688,7 +688,7 @@ impl TimeWindow {
     pub fn seconds(&self) -> i64 {
         let span = self.end.as_second() - self.start.as_second();
         let nanos = self.end.subsec_nanosecond() - self.start.subsec_nanosecond();
-        // `int(total_seconds())` truncates toward zero.
+        // Whole seconds, truncated toward zero.
         let whole = if nanos < 0 && span > 0 {
             span - 1
         } else if nanos > 0 && span < 0 {
@@ -708,7 +708,7 @@ impl TimeWindow {
     }
 }
 
-/// *at* as `format_utc_z` writes it ([`TimeWindow::utc_z`]).
+/// *at* as [`TimeWindow::utc_z`] writes it.
 pub fn utc_z(at: jiff::Timestamp) -> String {
     TimeWindow::utc_z(at)
 }
@@ -749,7 +749,7 @@ impl QueryRequest {
         }
     }
 
-    /// The same request for one row: a live check's (`QueryRunner.check`).
+    /// The same request for one row: a live check's.
     #[must_use]
     pub fn for_check(&self) -> Self {
         Self {
@@ -984,8 +984,7 @@ pub fn probe_verdict(
 
 /// Checks queries on the tenant (`validate query --live`).
 pub trait LiveValidator: Send + Sync {
-    /// Checks *request* (`QueryRunner.check`, then the validator's
-    /// `inspect`): by default a search for one row over its window, which
+    /// Checks *request*: by default a search for one row over its window, which
     /// the caller sets to the minute before now ([`TimeWindow::check`]).
     fn validate<'a>(
         &'a self,
@@ -1074,7 +1073,7 @@ pub trait Platform: Send + Sync {
         None
     }
     /// Its live validator; `None` where the API cannot check a query
-    /// (`supported: False`, never a faked validation).
+    /// (`supported: false`, never a faked validation).
     fn live_validator(&self) -> Option<&dyn LiveValidator> {
         None
     }
