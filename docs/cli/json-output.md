@@ -78,7 +78,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `doctor_checks_failed` | 1 | `doctor`: at least one check failed. Read `checks` for which |
 | `issues_found` | 1 | The command failed on what it found: `validate` errors (or warnings under `--strict`), `validate query` errors (or warnings under `--strict`), `lint --strict` findings, `info --strict` load errors. The findings are in the document |
 | `engine_unavailable` | 1 | The analysis engine compiled into opentide does not load: `validate query` offline, `lint` (its `queries` check). In `validate`, an `engine_unavailable` issue instead. `advice` names the reinstall command |
-| `config_parse` | 1 | A configuration TOML file does not parse. `diagnostics` holds the file, line and column |
+| `config_parse` | 1 | A configuration TOML file does not parse. `diagnostics` holds the file, line and column; the text modes draw it as a code frame above the `✗` line |
 | `yaml_parse` | 1 | `deploy` read a rule file whose YAML is not one mapping. `diagnostics` holds the file and line |
 | `not_run` | non-zero | The command was skipped and says why in `message` |
 | `command_failed` | 1 | Any other failure |

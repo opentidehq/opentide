@@ -37,7 +37,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "new",
             "rules",
         ],
-        27,
+        29,
     ),
     ("explain", &["explain"], 7),
     ("validate", &["validate"], 76),

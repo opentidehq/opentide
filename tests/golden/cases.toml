@@ -405,6 +405,20 @@ args = ["validate"]
 fixtures = ["none"]
 env = { OPENTIDE_REPO_ROOT = "<TMP>/no-such-folder" }
 
+# --data and OPENTIDE_DATA_ROOT naming no folder are held to --repo's test (#1659).
+[[case]]
+command = ""
+variant = "data-missing"
+args = ["--data", "does-not-exist", "validate"]
+fixtures = ["none"]
+
+[[case]]
+command = ""
+variant = "data-root-env-missing"
+args = ["validate"]
+fixtures = ["none"]
+env = { OPENTIDE_DATA_ROOT = "<TMP>/no-such-folder" }
+
 # --debug: logs on stderr.
 [[case]]
 command = ""

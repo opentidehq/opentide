@@ -552,7 +552,7 @@ impl Run<'_> {
         // failed `workspace` check, which exists to diagnose it. An empty
         // value names no folder. A typed `--repo` replaces both.
         let first = words.first().map(String::as_str);
-        let named: Vec<(&str, String)> = match &self.globals.repo {
+        let mut named: Vec<(&str, String)> = match &self.globals.repo {
             Some(repo) if first != Some("setup") => vec![("--repo", repo.clone())],
             Some(_) => Vec::new(),
             None if matches!(first, Some("setup" | "mcp" | "lsp" | "serve" | "doctor")) => {
@@ -568,6 +568,19 @@ impl Run<'_> {
                 })
                 .collect(),
         };
+        // The data root (A9) is held to the same test by every command: it
+        // changes only `--technique` completion, so a path that names no
+        // folder was accepted and ignored. A typed `--data` replaces the
+        // variable.
+        match &self.globals.data {
+            Some(data) => named.push(("--data", data.clone())),
+            None => named.extend(
+                self.env
+                    .get("OPENTIDE_DATA_ROOT")
+                    .filter(|value| !value.is_empty())
+                    .map(|value| ("OPENTIDE_DATA_ROOT", value.to_owned())),
+            ),
+        }
         if let Some((named, repo)) = named
             .into_iter()
             .find(|(_, repo)| !self.resolve(repo).is_dir())
@@ -577,8 +590,8 @@ impl Run<'_> {
             } else {
                 "does not exist"
             };
-            let message = if named == "--repo" {
-                format!("--repo {repo} {problem}")
+            let message = if named.starts_with("--") {
+                format!("{named} {repo} {problem}")
             } else {
                 format!("{named}={repo} {problem}")
             };
@@ -589,6 +602,11 @@ impl Run<'_> {
                 "--repo" => "--repo takes the folder with .opentide/ in it",
                 "OPENTIDE_REPO_ROOT" => {
                     "OPENTIDE_REPO_ROOT names the folder with .opentide/ in it, as --repo does"
+                }
+                "--data" => "--data takes a folder; only --technique completion reads it",
+                "OPENTIDE_DATA_ROOT" => {
+                    "OPENTIDE_DATA_ROOT names a folder, as --data does; only --technique \
+                     completion reads it"
                 }
                 _ => "OPENTIDE_TIDE_WORKSPACE names the folder whose objects are read",
             };
@@ -1594,14 +1612,7 @@ impl Run<'_> {
         }
         if !run.diagnostics.is_empty() {
             // Errors print under --quiet too: the tally that follows counts them.
-            let frames = crate::render::codeframe::Frames {
-                colour: stderr.colour,
-                links: self.mode == Mode::Human && self.host.stderr_tty,
-                columns: stderr.width,
-                highlight: self.mode == Mode::Human,
-                cwd: self.cwd.clone(),
-                env: self.env.clone(),
-            };
+            let frames = self.frames(stderr);
             let mut sources = crate::render::diagnostic::SourceFiles::default();
             err.write_all(
                 frames
@@ -1610,6 +1621,7 @@ impl Run<'_> {
             )?;
             err.flush()?;
         }
+        self.config_parse_frames(outcome, err)?;
         if !run.refused && outcome.exit_code != ExitCode::Usage {
             let markdown = summary::fit(
                 &summary::deploy_summary(&run.result, None, Some(true)),
@@ -1847,6 +1859,7 @@ impl Run<'_> {
             err.flush()?;
             return Ok(outcome.exit_code.code());
         }
+        self.config_parse_frames(outcome, err)?;
         let view = ResultView {
             message: outcome.message.clone(),
             outcome: report.outcome_line.clone(),
@@ -1879,6 +1892,47 @@ impl Run<'_> {
         out.flush()?;
         err.flush()?;
         Ok(outcome.exit_code.code())
+    }
+
+    /// The code frames of this run, drawn for `stderr`.
+    fn frames(&self, stderr: Console) -> crate::render::codeframe::Frames {
+        crate::render::codeframe::Frames {
+            colour: stderr.colour,
+            links: self.mode == Mode::Human && self.host.stderr_tty,
+            columns: stderr.width,
+            highlight: self.mode == Mode::Human,
+            cwd: self.cwd.clone(),
+            env: self.env.clone(),
+        }
+    }
+
+    /// A configuration file that does not parse, framed like any other
+    /// finding (B10): the source line with the position marked, above the
+    /// `✗` line that repeats `path:line:column`. The outcome's `diagnostics`
+    /// (`commands::open_for`) hold the finding; the text modes only.
+    fn config_parse_frames(&self, outcome: &Outcome, err: &mut dyn Write) -> std::io::Result<()> {
+        if matches!(self.mode, Mode::Json | Mode::Mcp)
+            || outcome
+                .failure
+                .as_ref()
+                .is_none_or(|failure| failure.code != crate::commands::CONFIG_PARSE)
+        {
+            return Ok(());
+        }
+        let Some(crate::json::Json::Array(items)) = outcome.data.get("diagnostics") else {
+            return Ok(());
+        };
+        let found: Vec<crate::render::diagnostic::Diagnostic> = items
+            .iter()
+            .filter_map(|item| serde_json::from_str(&item.to_compact()).ok())
+            .collect();
+        if found.is_empty() {
+            return Ok(());
+        }
+        let frames = self.frames(self.console(self.host.stderr_tty));
+        let mut sources = crate::render::diagnostic::SourceFiles::default();
+        err.write_all(frames.render(&found, &mut sources, false).as_bytes())?;
+        err.flush()
     }
 
     fn resolve(&self, path: &str) -> PathBuf {
@@ -4484,6 +4538,161 @@ mod tests {
             doctor.stdout,
             doctor.stderr
         );
+    }
+
+    #[test]
+    fn a_data_root_naming_no_folder_is_a_usage_error() {
+        // A9 (smoke test): `--data /definitely/missing validate` passed, and
+        // so did `OPENTIDE_DATA_ROOT=/nonexist`. The data root changes only
+        // `--technique` completion, so a path that names no folder was
+        // accepted and ignored: held to the same test as `--repo`.
+        fn failure(stdout: &str) -> (String, String, String) {
+            let value: serde_json::Value =
+                serde_json::from_str(stdout).unwrap_or_else(|err| panic!("{err}: {stdout}"));
+            let text = |key: &str| {
+                value["failure"][key]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            (text("code"), text("message"), text("argument"))
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let missing = scratch
+            .path()
+            .join("missing")
+            .to_string_lossy()
+            .into_owned();
+        let file = scratch.path().join("data.txt");
+        std::fs::write(&file, "x").unwrap();
+        let file = file.to_string_lossy().into_owned();
+        let here = scratch.path().to_string_lossy().into_owned();
+        for command in ["validate", "info", "mcp start", "serve"] {
+            let line = format!("--json --data {missing} {command}");
+            let ran = dispatched(&line, &[], false);
+            assert_eq!(
+                ran.code, USAGE_EXIT_CODE,
+                "{line}: {}{}",
+                ran.stdout, ran.stderr
+            );
+            // The servers' protocol is stdout's: their usage error is text on
+            // stderr.
+            if ran.stdout.is_empty() {
+                assert!(
+                    ran.stderr
+                        .contains(&format!("error: --data {missing} does not exist")),
+                    "{line}: {}",
+                    ran.stderr
+                );
+                continue;
+            }
+            let (code, message, argument) = failure(&ran.stdout);
+            assert_eq!(code, "usage_invalid_value", "{line}");
+            assert_eq!(
+                message,
+                format!("--data {missing} does not exist"),
+                "{line}"
+            );
+            assert_eq!(argument, "--data", "{line}");
+        }
+        // The variable is held to the same test, and says it is the variable.
+        for (value, problem) in [(&missing, "does not exist"), (&file, "is not a directory")] {
+            let ran = dispatched("--json validate", &[("OPENTIDE_DATA_ROOT", value)], false);
+            assert_eq!(ran.code, USAGE_EXIT_CODE, "{}{}", ran.stdout, ran.stderr);
+            let (code, message, argument) = failure(&ran.stdout);
+            assert_eq!(code, "usage_invalid_value");
+            assert_eq!(message, format!("OPENTIDE_DATA_ROOT={value} {problem}"));
+            assert_eq!(argument, "OPENTIDE_DATA_ROOT");
+        }
+        // A typed `--data` replaces the variable; an empty variable names no
+        // folder; a folder passes.
+        let with_folder = format!("--data {here} --json commands");
+        assert_eq!(
+            dispatched(&with_folder, &[("OPENTIDE_DATA_ROOT", &missing)], false).code,
+            0
+        );
+        assert_eq!(
+            dispatched("--json commands", &[("OPENTIDE_DATA_ROOT", "")], false).code,
+            0
+        );
+        assert_eq!(
+            dispatched("--json commands", &[("OPENTIDE_DATA_ROOT", &here)], false).code,
+            0
+        );
+        // The text modes print it as the other usage errors of the root.
+        let plain = dispatched("validate", &[("OPENTIDE_DATA_ROOT", &missing)], false);
+        assert_eq!(plain.code, USAGE_EXIT_CODE);
+        assert!(
+            plain
+                .stderr
+                .contains(&format!("OPENTIDE_DATA_ROOT={missing} does not exist")),
+            "{}{}",
+            plain.stdout,
+            plain.stderr
+        );
+    }
+
+    #[test]
+    fn a_configuration_file_that_does_not_parse_is_framed_in_the_text_modes() {
+        // B10 (smoke test): the failure was one `path:line:column: problem`
+        // line, where every finding of `validate` has a code frame. The
+        // source line and the place are drawn above the `✗` line, by every
+        // command that opens the workspace.
+        let dir = tempfile::tempdir().unwrap();
+        let platforms = dir.path().join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::create_dir_all(dir.path().join("objects")).unwrap();
+        std::fs::write(
+            platforms.join("sentinel.toml"),
+            "enabled = true\n[platform\n",
+        )
+        .unwrap();
+        let repo = dir.path().display().to_string();
+        for command in [
+            "validate",
+            "lint",
+            "info",
+            "deploy --dry-run --all",
+            "generate docs",
+        ] {
+            let line = format!("--repo {repo} {command}");
+            let ran = dispatched(&line, &[], false);
+            assert_eq!(ran.code, 1, "{command}: {}{}", ran.stdout, ran.stderr);
+            let frame = [
+                "error[config_parse]: Could not parse configuration TOML: invalid table header",
+                "╭─▶ .opentide/configurations/platforms/sentinel.toml:2:10",
+                "2 │ [platform",
+                "help: fix the TOML syntax at this position, then run the command again",
+            ];
+            for part in frame {
+                assert!(
+                    ran.stderr.contains(part),
+                    "{command}: {part}\n{}",
+                    ran.stderr
+                );
+            }
+            // The frame comes first; the `✗` line still names the place.
+            let frame_at = ran.stderr.find("error[config_parse]").unwrap();
+            assert!(
+                Some(frame_at) < ran.stderr.rfind("✗"),
+                "{command}: {}",
+                ran.stderr
+            );
+            assert!(
+                ran.stderr
+                    .contains("sentinel.toml:2:10: invalid table header"),
+                "{command}: {}",
+                ran.stderr
+            );
+            // `--json` stays one document, without frames.
+            let json = dispatched(&format!("{line} --json"), &[], false);
+            assert_eq!(json.code, 1, "{command}");
+            assert!(
+                !json.stderr.contains("error[config_parse]"),
+                "{}",
+                json.stderr
+            );
+        }
     }
 
     #[test]
