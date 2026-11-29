@@ -169,6 +169,63 @@ pub(crate) fn literal_kind(node: &SyntaxNode) -> Option<K> {
         .flatten()
 }
 
+/// The value of a string `LITERAL`: every string token of the run
+/// (`"a" @'b' h"c"` is `abc`) with its quotes and prefixes removed and its
+/// escapes read. `None` for any other literal.
+pub(crate) fn string_value(node: &SyntaxNode) -> Option<String> {
+    if literal_kind(node)? != K::STRING {
+        return None;
+    }
+    Some(
+        tokens(node)
+            .filter(|t| t.kind() == K::STRING)
+            .map(|t| string_token_value(t.text()))
+            .collect(),
+    )
+}
+
+/// One string token's value: `h`/`H` and `@` prefixes, the quotes or fences,
+/// the doubled quote of a verbatim string and the backslash escapes of a
+/// plain one.
+fn string_token_value(text: &str) -> String {
+    let text = text.strip_prefix(['h', 'H']).unwrap_or(text);
+    for fence in ["```", "~~~"] {
+        if let Some(inner) = text.strip_prefix(fence).and_then(|t| t.strip_suffix(fence)) {
+            return inner.to_owned();
+        }
+    }
+    let (verbatim, text) = match text.strip_prefix('@') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let Some(quote) = text.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+        return text.to_owned();
+    };
+    let inner = text
+        .strip_prefix(quote)
+        .and_then(|t| t.strip_suffix(quote))
+        .unwrap_or(text);
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            c if verbatim && c == quote && chars.peek() == Some(&quote) => {
+                chars.next();
+                out.push(c);
+            }
+            '\\' if !verbatim => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some(other) => out.push(other),
+                None => out.push('\\'),
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The node name tree-sitter gave an operator kind (`where_operator`): the
 /// HIR and the column pass's messages name operators by it.
 pub(crate) fn legacy_kind(kind: K) -> &'static str {

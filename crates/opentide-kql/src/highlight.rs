@@ -276,6 +276,18 @@ mod tests {
             .collect()
     }
 
+    /// #1374: every literal of a run of adjacent strings is a string.
+    #[test]
+    fn every_string_of_a_run_is_coloured_as_a_string() {
+        let got = captures("print x = \"é\" @'b' h\"c\"");
+        let strings: Vec<&str> = got
+            .iter()
+            .filter(|(_, c)| *c == "string")
+            .map(|(t, _)| *t)
+            .collect();
+        assert_eq!(strings, ["\"é\"", "@'b'", "h\"c\""]);
+    }
+
     #[test]
     fn a_keyword_is_coloured_where_its_parent_takes_it() {
         let got = captures("T | where count > 1 | count | project-away User*");

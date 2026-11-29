@@ -138,6 +138,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-kql`
 
 - **The column pass follows a `project`, `extend` or `summarize` list of several items** ([opentide#1386](https://github.com/opentidehq/opentide/issues/1386)). `analyze` left the schema open after such a list (it counted the commas as items it could not name), so no `kql_unknown_column` followed it. It now keeps exactly the columns the list names, as `output` already did; a column the list dropped is reported.
+- **A run of adjacent string literals is one `Literal`** ([opentide#1374](https://github.com/opentidehq/opentide/issues/1374)). The parser took a single `string` token, so `"a" 'b'` was a syntax error where Kusto reads one string. `primary` now bumps every string token of the run into one `LITERAL` node (lossless, trivia between the tokens kept); the `.ungram` rule is `Literal = value:(...) more:'string'*`, so `Literal::more()` yields the tokens after `value()`. `table("a" 'b')` reads the concatenated name. An unterminated literal after the run is an error token as before.
 
 #### `opentide-workspace`
 

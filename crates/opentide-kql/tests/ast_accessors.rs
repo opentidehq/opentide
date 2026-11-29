@@ -275,7 +275,7 @@ accessors! {
         IndexExpr => [object, dot_token, l_brack_token, index, r_brack_token],
         ToscalarExpr => [toscalar_token, l_paren_token, body, r_paren_token],
         ParenExpr => [l_paren_token, expr, r_paren_token],
-        Literal => [value],
+        Literal => [value, more],
         DynamicLiteral => [dynamic_token, l_paren_token, json_value, r_paren_token],
         StarExpr => [star_token],
         ExpressionList => [l_paren_token, exprs, comma_token, tabular_expression, r_paren_token],
