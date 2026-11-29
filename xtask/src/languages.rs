@@ -509,7 +509,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("esql", "check", "src/gates.rs, src/lib.rs"),
     layout("esql", "highlight", "src/lib.rs"),
     layout("esql", "assist", "src/lib.rs"),
-    layout("esql", "long runs", "none"),
     layout("esql", "keywords", "none"),
     layout("esql", "trees", "tests/parser_snapshots.rs"),
     layout("eql", "check", "src/semantics.rs"),
