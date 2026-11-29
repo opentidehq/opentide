@@ -148,6 +148,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a call on a member: `T | extend y = a.b()`
 - **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
 
+#### `opentide-spl`
+
+- **`analyze` no longer overflows the stack on a deeply grouped `tstats ... where`** ([opentide#2255](https://github.com/opentidehq/opentide/pull/2255)). A `| tstats count where` clause nested about 950 parentheses deep aborted the process on a 1 MB stack, the browser (WASM) module's. It takes the 1,000 levels the parser accepts, and deeper nesting is one syntax error.
+
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.

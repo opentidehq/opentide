@@ -8,11 +8,11 @@
 //! error (recovery leaves fragments a hint would misread).
 //!
 //! A check reads a node's children through the typed AST of `spl.ungram`
-//! ([`crate::ast`]). What stays on the rowan tree reads tokens and ancestors
-//! of any node, which the typed AST does not model: the error regions and
-//! unclosed brackets, a command's first token, the trailing `|` (the order
-//! of a pipeline's `|` tokens and stages), and the search for a `tstats`
-//! clause's comparisons under any node but a subsearch.
+//! ([`crate::ast`]). What stays on the rowan tree is what the typed AST does
+//! not model: the error regions, unclosed brackets and broken pipelines
+//! (`ERROR` nodes are outside the grammar), the trailing `|` (the order of a
+//! pipeline's `|` tokens and stages), and the highlight's reads of a token's
+//! ancestors.
 
 use super::kind::SyntaxKind as K;
 use super::{Lang, SyntaxNode, SyntaxToken, parse};
@@ -372,18 +372,9 @@ fn has_error(node: &SyntaxNode, errors: &[SyntaxError]) -> bool {
 
 // ---------------------------------------------------------------- commands
 
-/// The first token of `node` that is not trivia: a command's name. Its
-/// text is borrowed from it; a caller copies it only to keep it (ADR 0014
-/// §1: every command's name was copied to be compared).
-fn first_token(node: &SyntaxNode) -> Option<SyntaxToken> {
-    node.children_with_tokens().find_map(|e| match e {
-        NodeOrToken::Token(t) if !trivia(t.kind()) => Some(t),
-        NodeOrToken::Node(n) => n.first_token(),
-        NodeOrToken::Token(_) => None,
-    })
-}
-
-/// [`first_token`]'s text, or `""`.
+/// A token's text, or `""`. It is borrowed from the token; a caller copies it
+/// only to keep it (ADR 0014 §1: every command's name was copied to be
+/// compared).
 fn token_text(token: Option<&SyntaxToken>) -> &str {
     token.map_or("", SyntaxToken::text)
 }
@@ -434,32 +425,40 @@ fn with_ast<N: AstNode<Language = Lang>, T>(
 /// What an argumentless command does, or `None` when it has arguments or
 /// none are needed.
 fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
-    let token = first_token(node);
-    let name = token_text(token.as_ref());
-    let empty = match node.kind() {
-        K::WHERE_COMMAND => with_ast(node, |c: ast::WhereCommand| c.predicate().is_none()),
+    // The command's keyword, and whether it has no arguments.
+    let (token, empty) = match node.kind() {
+        K::WHERE_COMMAND => with_ast(node, |c: ast::WhereCommand| {
+            (c.where_token(), c.predicate().is_none())
+        }),
         K::SEARCH_COMMAND => with_ast(node, |c: ast::SearchCommand| {
-            c.search_expression().is_none()
+            (c.search_token(), c.search_expression().is_none())
         }),
         K::FIELDS_COMMAND => with_ast(node, |c: ast::FieldsCommand| {
-            c.field_names().next().is_none()
+            (c.fields_token(), c.field_names().next().is_none())
         }),
         K::LOOKUP_COMMAND => with_ast(node, |c: ast::LookupCommand| {
-            c.lookup_words().next().is_none()
+            (c.lookup_token(), c.lookup_words().next().is_none())
         }),
         K::INPUTLOOKUP_COMMAND => with_ast(node, |c: ast::InputlookupCommand| {
-            c.lookup_words().next().is_none()
+            (c.inputlookup_token(), c.lookup_words().next().is_none())
         }),
+        // `stats_token` is every `stats`-like keyword; `chart` and
+        // `geostats` have tokens of their own and need no argument here.
         K::STATS_COMMAND => with_ast(node, |c: ast::StatsCommand| {
-            c.stats_items().next().is_none()
-                && matches!(name, "stats" | "eventstats" | "streamstats" | "sistats")
+            let token = c.stats_token();
+            let empty = c.stats_items().next().is_none()
+                && matches!(
+                    token_text(token.as_ref()),
+                    "stats" | "eventstats" | "streamstats" | "sistats"
+                );
+            (token, empty)
         }),
         _ => None,
-    }
-    .unwrap_or(false);
+    }?;
     if !empty {
         return None;
     }
+    let name = token_text(token.as_ref());
     let (what, error) = match name {
         "stats" => ("returns no results", true),
         "inputlookup" => ("fails at run time: Splunk needs a lookup table", true),
@@ -497,8 +496,8 @@ fn stages(
     let Some(pipeline) = ast::SourceFile::cast(root.clone()).and_then(|f| f.pipeline()) else {
         return;
     };
+    command_without_pipe(&pipeline, source, errors, catalog, lines, out);
     let pipeline = pipeline.syntax();
-    command_without_pipe(pipeline, source, errors, catalog, lines, out);
     // `has_error` of the root, from the index: its error nodes are all of the
     // tree's, and a walk of every node found none in a query without one.
     let root_range = root.text_range();
@@ -547,22 +546,26 @@ fn empty_stage(pipeline: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagn
 /// `tstats count where index=a by sourcetype`: with no `|`, Splunk runs
 /// `search tstats count ...` and returns nothing.
 fn command_without_pipe(
-    pipeline: &SyntaxNode,
+    pipeline: &ast::Pipeline,
     source: &str,
     errors: &[SyntaxError],
     catalog: &Catalog,
     lines: &LineIndex<'_>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let Some(NodeOrToken::Node(search)) =
-        pipeline.children_with_tokens().find(|e| !trivia(e.kind()))
-    else {
+    // The query opens with a bare search: its first stage, with no `|`
+    // before it (`pipe_token` is the pipeline's first `|`).
+    let Some(ast::Stage::BareSearch(search)) = pipeline.stages().next() else {
         return;
     };
-    let Some(search) = ast::BareSearch::cast(search).filter(|s| !has_error(s.syntax(), errors))
-    else {
+    let start = search.syntax().text_range().start();
+    if pipeline
+        .pipe_token()
+        .is_some_and(|pipe| pipe.text_range().start() < start)
+        || has_error(search.syntax(), errors)
+    {
         return;
-    };
+    }
     // The first term must be a word: a leading `NOT` is no command.
     let Some(first) = search.search_items().next() else {
         return;
@@ -574,10 +577,10 @@ fn command_without_pipe(
     let ast::SearchItem::Identifier(first) = first else {
         return;
     };
-    let first = first.syntax();
-    if first.first_token().as_ref().map(SyntaxToken::kind) != Some(K::IDENT) {
+    if first.ident_token().is_none() {
         return;
     }
+    let first = first.syntax();
     let range = span(first.text_range());
     // A node's range is on the char boundaries of the text it was parsed from.
     let name = source.get(range.start..range.end);
@@ -614,13 +617,15 @@ fn rejects(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) 
             && let Some(clause) =
                 with_ast(node, |c: ast::TstatsCommand| c.search_expression()).flatten()
         {
-            loose_operators(clause.syntax(), lines, out);
+            loose_operators(&clause, lines, out);
         }
-        if node.kind() == K::STATS_COMMAND && token_text(first_token(node).as_ref()) == "geostats" {
-            let first = with_ast(node, |c: ast::StatsCommand| c.stats_items().next()).flatten();
-            if let Some(first) = first.as_ref().map(AstNode::syntax)
-                && first.text().to_string().eq_ignore_ascii_case("by")
-            {
+        if let Some(first) = with_ast(node, |c: ast::StatsCommand| {
+            c.geostats_token().and_then(|_| c.stats_items().next())
+        })
+        .flatten()
+        {
+            let first = first.syntax();
+            if first.text().to_string().eq_ignore_ascii_case("by") {
                 out.push(Diagnostic::error(
                     codes::SPL_PARSE_ERROR,
                     "SPL syntax error: `geostats ... by` needs an aggregate before `by` (`geostats count by x`)",
@@ -631,13 +636,25 @@ fn rejects(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) 
     }
 }
 
-fn loose_operators(node: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    for element in node.children_with_tokens() {
-        match element {
-            NodeOrToken::Node(n) if n.kind() == K::SUBSEARCH => {}
-            NodeOrToken::Node(n) => {
-                if let Some(op) = with_ast(&n, |v: ast::FieldValue| v.operator())
-                    .flatten()
+/// The loose comparisons of a `tstats ... where` clause: its terms and those
+/// of its groups, at any depth, but not of a subsearch (a query of its own).
+/// A worklist, not recursion: the groups nest as deep as the parser allows,
+/// and a frame per group overflowed 1 MB (the browser's stack) below that.
+fn loose_operators(
+    clause: &ast::SearchExpression,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let mut open = vec![clause.search_items()];
+    while let Some(items) = open.last_mut() {
+        let Some(item) = items.next() else {
+            open.pop();
+            continue;
+        };
+        match item {
+            ast::SearchItem::FieldValue(value) => {
+                if let Some(op) = value
+                    .operator()
                     .filter(|t| LOOSE_OPERATORS.contains(&t.kind()))
                 {
                     out.push(Diagnostic::error(
@@ -649,9 +666,13 @@ fn loose_operators(node: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagn
                         lines.range(shown(op.text_range())),
                     ));
                 }
-                loose_operators(&n, lines, out);
             }
-            NodeOrToken::Token(_) => {}
+            ast::SearchItem::SearchGroup(group) => {
+                if let Some(inner) = group.search_expression() {
+                    open.push(inner.search_items());
+                }
+            }
+            _ => {}
         }
     }
 }
