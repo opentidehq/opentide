@@ -304,12 +304,6 @@ pub struct Exception {
 /// new language gets none.
 pub const EXCEPTIONS: &[Exception] = &[
     Exception {
-        language: "falco",
-        artefact: Artefact::AstUsed,
-        owner: "#1612",
-        why: "the typed AST's reader, src/lower.rs, comes in the next step of #1612",
-    },
-    Exception {
         language: "exabeam",
         artefact: Artefact::Ungram,
         owner: "#1612",
