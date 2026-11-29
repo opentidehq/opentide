@@ -22,7 +22,7 @@ language-server merges into this repository ([ADR 0004](./0004-merge-language-se
 
 ## Consequences
 
-- **The coupling becomes one version number.** The extension pins one `@opentide/opentide` version ([ADR 0006](./0006-npm-packages.md)), and `@opentide/wasm` (UC-6.1).
+- **The coupling becomes one version number.** The extension was to pin one `@opentide/opentide` version ([ADR 0006](./0006-npm-packages.md); UC-6.1). Superseded: the extension is WASI-native and pins the `opentide-wasm32-wasip1.wasm` release asset with `@opentide/wasi-host` (see the amendment below).
 - **The cross-repository contracts stay.** Invariant 4 of plan §3 holds: `opentide serve`, `info catalog`, the tenants in `info` and the progress events, as the extension's `docs/CONTRACTS.md` defines them, and the LSP custom requests.
 - **The extension moves when the SDK is proven.** It moves when `@opentide/opentide` passes the cross-SDK conformance suite (plan §7, step 5; UC-5.4).
 - **UC-6.1 removes the CPython bundle.** The target is packages without CPython of about 12 MiB (15 MiB at most, plan §11). It is filed in the extension's repository as #75.

@@ -35,7 +35,7 @@ line's `ring`). CI's `engine-lint` job runs it, and the `wasm` job builds the ar
 
 ## Work items that change this crate
 
-- UC-5.3 (#838): `@opentide/wasm`; the crate becomes `bindings/wasm` over the facade (D-5, UC-5.1 #836).
+- UC-5.3 (#838): `@opentide/wasm` is dropped (ADR 0006's 2026-11-29 amendment); the crate stays as it is and ships as the `opentide-wasm-web` zip.
 
 ## Every engine crate
 
