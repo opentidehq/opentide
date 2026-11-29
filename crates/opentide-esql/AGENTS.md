@@ -9,6 +9,20 @@ highlighting, hover, completion and signature help.
 
 foundation, tier 4: depends on opentide-core, -ecs, -lucene, -highlight, -parse. Used by opentide-tide and -analysis.
 
+## Layout
+
+ADR 0017's layout (`docs/internal/adr/0017-language-crate-layout.md`): `src/lib.rs` (the API and
+`Engine`), `src/check/mod.rs` (the one walk and its checks), `src/highlight.rs` (a leaf's capture
+and the leaves' highlight), `src/assist.rs` (hover, completion, signature help), `src/tests.rs`
+(the unit tests). Domain modules:
+
+- `src/check/gates.rs`: the syntax forms only some release lines accept, and the child readers the
+  checks share (`parts`, `tree_children`, `span_of`).
+- `src/tree.rs`: the parse memo and the tree-sitter names the analysis reads the tree by.
+- `src/version.rs`: the stack versions and release lines.
+- `src/columns.rs`: the output columns.
+- `src/ecs.rs`: the indices `FROM` reads and their ECS checks.
+
 ## Invariants
 
 - Analysis runs on the pure-Rust parser (`src/lexer.rs`, `src/parser/`, read as a rowan tree through the typed AST of `src/generated/ast.rs` and the parse memo of `src/tree.rs`).
@@ -24,6 +38,7 @@ cargo nextest run --profile fast -p opentide-esql
 ```
 
 `tests/entry_points.rs` runs every public entry point on a 1 MB stack over million-character tokens and deep input.
+`tests/trees.rs` snapshots the tree of each corpus query (`tests/snapshots/`).
 
 The engine's ES|QL corpus tests are in `opentide-analysis` (`elastic_corpus`, `external_elastic`,
 `live_elasticsearch_probes`).
