@@ -535,3 +535,91 @@ fn a_tenant_refusing_the_token_on_a_rule_stops_and_is_not_deployed() {
         Some("not attempted: tenant secops-eu failed")
     );
 }
+
+/// A workspace whose Application Default Credentials name a token endpoint
+/// nothing listens on (the discard port): the tenant's instance is the
+/// stand-in, but the sign-in never reaches Google.
+fn workspace_with_unreachable_token_endpoint(endpoint: &str) -> (tempfile::TempDir, Env) {
+    let (ws, _) = workspace(endpoint, "STAGING");
+    let adc = ws.path().join("adc.json");
+    std::fs::write(
+        &adc,
+        r#"{"type": "authorized_user", "client_id": "cid", "client_secret": "cs",
+            "refresh_token": "rt", "token_uri": "http://127.0.0.1:9/token"}"#,
+    )
+    .unwrap();
+    let env = Env::from_pairs([(
+        "GOOGLE_APPLICATION_CREDENTIALS".to_owned(),
+        adc.to_str().unwrap().to_owned(),
+    )]);
+    (ws, env)
+}
+
+/// A token endpoint that cannot be reached is the network's failure, not
+/// the credentials': the live check names the tenant unreachable
+/// (`tenant_unreachable`, "Cannot reach ..."), never `unauthorized` or a
+/// refused credential (#1658, D5).
+#[test]
+fn the_live_check_reports_an_unreachable_token_endpoint_as_unreachable() {
+    let runtime = runtime();
+    let server = runtime.block_on(MockServer::start());
+    let (ws, env) = workspace_with_unreachable_token_endpoint(&server.uri());
+    let found = live(ws.path(), &env);
+    assert_eq!(found.result.status, Status::Failed, "{:?}", found.result);
+    assert_eq!(
+        found.result.failure.code.as_deref(),
+        Some("tenant_unreachable"),
+        "{:?}",
+        found.result
+    );
+    let message = found.result_json().get("message").cloned();
+    let Some(Json::Str(message)) = message else {
+        panic!("no message in {:?}", found.result_json())
+    };
+    assert!(
+        message.starts_with("Cannot reach google_secops tenant 'secops-eu' at http://127.0.0.1:9"),
+        "{message}"
+    );
+    // The instance itself was never asked.
+    assert!(
+        runtime
+            .block_on(server.received_requests())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// The same for `deploy`: the tenant is unreachable, its rule is not
+/// attempted, and the failure is the network's, not "unauthorized".
+#[test]
+fn deploy_reports_an_unreachable_token_endpoint_as_unreachable() {
+    let runtime = runtime();
+    let server = runtime.block_on(MockServer::start());
+    let (ws, env) = workspace_with_unreachable_token_endpoint(&server.uri());
+    let (sent, stderr) = deploy(ws.path(), &env);
+    assert_eq!(sent.result.status, Status::Failed, "{stderr}");
+    assert_eq!(sent.result.exit, ExitCode::Failure, "{stderr}");
+    let Json::Array(failures) = value(&sent.result.data, "failures") else {
+        panic!("no failures")
+    };
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    let error = failures[0].get("error").and_then(Json::as_str).unwrap();
+    assert!(
+        error.starts_with("Cannot reach google_secops tenant 'secops-eu' at http://127.0.0.1:9"),
+        "{error}"
+    );
+    assert_eq!(
+        rows(&sent)
+            .into_iter()
+            .map(|(status, _)| status)
+            .collect::<Vec<_>>(),
+        ["not_attempted"],
+        "{stderr}"
+    );
+    assert!(
+        runtime
+            .block_on(server.received_requests())
+            .unwrap()
+            .is_empty()
+    );
+}
