@@ -332,7 +332,7 @@ impl Context {
                 let id = entry
                     .extra
                     .get("id")
-                    .and_then(toml::Value::as_str)
+                    .and_then(opentide_core::json::Json::as_str)
                     .unwrap_or(entry.key.as_str());
                 is_technique(id).then_some((id, entry.name.as_str()))
             })

@@ -129,6 +129,11 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
 - [ ] **Dependencies point down the layer table.** `cargo xtask check-layers` passes. A new crate
       is placed in `xtask/layers.toml` in the same change, with its reason. Moving a crate between
       layers to get green is a design change, not a fix.
+- [ ] **One value type per job (#1967).** `opentide_core::json::Json` for what opentide owns or
+      writes; `serde_json::Value` only to read JSON someone else wrote, inside the code that parses
+      it; `toml` types only where TOML text is read or written. A crate-local converter between
+      `Json`, `serde_json::Value` and `toml` is a finding: conversions live in
+      `opentide-core/src/json.rs` ([`crates/AGENTS.md`](../../../crates/AGENTS.md)).
 - [ ] **Engines stay I/O-free.** No `std::fs`, environment or network in the engine crates'
       `src/`; the host passes text in (`scripts/engine/check-io-free.sh`).
 - [ ] **`Cargo.lock` changes only with a dependency change.** CI builds with `--locked`.

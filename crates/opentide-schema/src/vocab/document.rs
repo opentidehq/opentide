@@ -4,7 +4,8 @@
 use std::sync::OnceLock;
 
 use indexmap::IndexMap;
-use toml::{Table, Value};
+use opentide_core::json::{Json, Object, TOML_DATETIME_KEY, TomlTable, TomlValue};
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 
 use super::{Version, VocabError};
 
@@ -49,7 +50,7 @@ pub struct Metadata {
     pub stages: Vec<Stage>,
     /// Every other top-level key (`source_version`, `reference`,
     /// `vocab.search_hints`, …).
-    pub extra: Table,
+    pub extra: Object,
 }
 
 /// The line of a bundled entry that holds its description.
@@ -127,8 +128,8 @@ impl Description {
             } => read.get_or_init(|| {
                 Some(descriptions.line(*index))
                     .filter(|line| line.starts_with(DESCRIPTION_LINE))
-                    .and_then(|line| line.trim_end().parse::<Table>().ok())
-                    .and_then(|line| line.get("description").and_then(text_of))
+                    .and_then(|line| toml::from_str::<TomlTable>(line.trim_end()).ok())
+                    .and_then(|TomlTable(line)| line.get("description").and_then(text_of))
                     .unwrap_or_default()
             }),
         }
@@ -206,7 +207,7 @@ pub struct Entry {
     /// The stages it belongs to (`tide.vocab.stages`), in order.
     pub stages: Vec<String>,
     /// Every other key of the entry (`id`, `alias`, `misp`, …).
-    pub extra: Table,
+    pub extra: Object,
 }
 
 impl Entry {
@@ -245,7 +246,7 @@ impl Vocabulary {
     pub fn search_hints(&self) -> bool {
         !matches!(
             self.metadata.extra.get("vocab.search_hints"),
-            Some(Value::Boolean(false))
+            Some(Json::Bool(false))
         )
     }
 
@@ -274,24 +275,23 @@ impl Vocabulary {
             file: file_name.to_owned(),
             message: error.to_string(),
         };
-        let mut table: Table = preamble(text).map_err(toml_error)?;
+        let TomlTable(mut table) = preamble(text).map_err(toml_error)?;
         // Most documents have no `[[stages]]` (theirs, if any, is a preamble
         // list): no pass over the whole text to find none.
         if !table.contains_key("stages")
             && (text.starts_with("[[stages]]") || text.contains("\n[[stages]]"))
         {
-            let stages: Vec<Value> = array_items(text, "stages").map_err(toml_error)?;
-            table.insert("stages".to_owned(), Value::Array(stages));
+            let stages = toml_items(text, "stages").map_err(toml_error)?;
+            table.insert("stages".to_owned(), Json::Array(stages));
         }
         // The entries, in the document `text` that has no descriptions: those
         // are `descriptions`' lines, read when one is asked for ([`Description`]).
-        if !table.contains_key("keys") {
-            let values: Vec<Value> = array_items(text, "keys").map_err(toml_error)?;
-            if !values.is_empty() {
-                table.insert("keys".to_owned(), Value::Array(values));
-            }
-        }
-        let vocabulary = Self::from_table_with(table, file_name, Some(descriptions))?;
+        let keys = if table.contains_key("keys") {
+            Keys::Value(table.shift_remove("keys"))
+        } else {
+            Keys::Read(array_items(text, "keys").map_err(toml_error)?)
+        };
+        let vocabulary = Self::from_parts(table, keys, file_name, Some(descriptions))?;
         Self::named(file_name, vocabulary)
     }
 
@@ -312,22 +312,27 @@ impl Vocabulary {
 
     /// Reads a vocabulary document; `source` names it in errors.
     pub fn parse(text: &str, source: &str) -> Result<Self, VocabError> {
-        let table: Table = toml::from_str(text).map_err(|error| VocabError::Toml {
+        let TomlTable(table) = toml::from_str(text).map_err(|error| VocabError::Toml {
             file: source.to_owned(),
             message: error.to_string(),
         })?;
-        Self::from_table(table, source)
+        Self::from_object(table, source)
     }
 
-    /// Reads a vocabulary document already parsed as TOML.
-    pub fn from_table(table: Table, source: &str) -> Result<Self, VocabError> {
-        Self::from_table_with(table, source, None)
+    /// Reads a vocabulary document held as a value: the document's top-level
+    /// keys (`name`, `field`, `keys`, ...), whether it came from TOML text or
+    /// a workspace made it.
+    pub fn from_object(mut object: Object, source: &str) -> Result<Self, VocabError> {
+        let keys = Keys::Value(object.shift_remove("keys"));
+        Self::from_parts(object, keys, source, None)
     }
 
-    /// [`Vocabulary::from_table`]; with `descriptions`, those of a bundled
-    /// document, a line for each entry of `keys`.
-    fn from_table_with(
-        mut table: Table,
+    /// [`Vocabulary::from_object`] for a document `table` without its `keys`,
+    /// which are `keys`; with `descriptions`, those of a bundled document, a
+    /// line for each entry.
+    fn from_parts(
+        mut table: Object,
+        keys: Keys,
         source: &str,
         descriptions: Option<&'static Descriptions>,
     ) -> Result<Self, VocabError> {
@@ -340,31 +345,34 @@ impl Vocabulary {
             key: key.to_owned(),
             why: why.to_owned(),
         };
-        let name = table.remove("name").ok_or_else(|| missing("name"))?;
+        let name = table.shift_remove("name").ok_or_else(|| missing("name"))?;
         let name = text_of(&name).ok_or_else(|| invalid("name", "not a string"))?;
-        let field = table.remove("field").ok_or_else(|| missing("field"))?;
-        let Value::String(field) = field else {
+        let field = table
+            .shift_remove("field")
+            .ok_or_else(|| missing("field"))?;
+        let Json::Str(field) = field else {
             return Err(invalid("field", "not a string"));
         };
         if field.is_empty() {
             return Err(invalid("field", "empty"));
         }
-        let key = match (table.remove("key"), table.remove("model")) {
-            (Some(Value::String(key)), _) if key == "name" => KeyKind::Name,
-            (Some(Value::String(key)), _) if key == "id" => KeyKind::Id,
+        let key = match (table.shift_remove("key"), table.shift_remove("model")) {
+            (Some(Json::Str(key)), _) if key == "name" => KeyKind::Name,
+            (Some(Json::Str(key)), _) if key == "id" => KeyKind::Id,
             (Some(_), _) => return Err(invalid("key", "neither `name` nor `id`")),
-            (None, Some(Value::Boolean(true))) => KeyKind::Id,
-            (None, Some(Value::Boolean(false)) | None) => KeyKind::Name,
+            (None, Some(Json::Bool(true))) => KeyKind::Id,
+            (None, Some(Json::Bool(false)) | None) => KeyKind::Name,
             (None, Some(_)) => return Err(invalid("model", "not a boolean")),
         };
-        let entries_raw = match table.remove("keys") {
-            None => Vec::new(),
-            Some(Value::Array(entries)) => entries,
-            Some(_) => return Err(invalid("keys", "not a list")),
+        let entries_raw = match keys {
+            Keys::Read(items) => Entries::Read(items),
+            Keys::Value(None) => Entries::Read(Vec::new()),
+            Keys::Value(Some(Json::Array(entries))) => Entries::Value(entries),
+            Keys::Value(Some(_)) => return Err(invalid("keys", "not a list")),
         };
-        let stages = match table.remove("stages") {
+        let stages = match table.shift_remove("stages") {
             None => Vec::new(),
-            Some(Value::Array(stages)) => stages
+            Some(Json::Array(stages)) => stages
                 .iter()
                 .map(|stage| {
                     stage_of(stage)
@@ -377,30 +385,7 @@ impl Vocabulary {
             .map_err(|()| invalid("description", "not a string"))?;
         let icon = take_text(&mut table, "icon").map_err(|()| invalid("icon", "not a string"))?;
 
-        let mut entries = IndexMap::with_capacity(entries_raw.len());
-        let mut skipped = Vec::new();
-        for (index, raw) in entries_raw.into_iter().enumerate() {
-            match entry_of(raw, key) {
-                Ok(mut entry) => {
-                    // Only a description the read left out: one written
-                    // otherwise was parsed, and keeps its text.
-                    if entry.description.is_empty()
-                        && let Some(descriptions) = descriptions
-                    {
-                        entry.description = Description::bundled(descriptions, index);
-                    }
-                    if entries.contains_key(&entry.key) {
-                        return Err(VocabError::DuplicateKey {
-                            file: source.to_owned(),
-                            key: entry.key,
-                            index,
-                        });
-                    }
-                    entries.insert(entry.key.clone(), entry);
-                }
-                Err(why) => skipped.push(format!("entry {index}: {why}")),
-            }
-        }
+        let (entries, skipped) = build_entries(entries_raw, key, source, descriptions)?;
         Ok(Self {
             metadata: Metadata {
                 name,
@@ -417,52 +402,222 @@ impl Vocabulary {
     }
 }
 
+/// The entries of a document, and what was skipped of them, each by why.
+fn build_entries(
+    entries_raw: Entries,
+    key: KeyKind,
+    source: &str,
+    descriptions: Option<&'static Descriptions>,
+) -> Result<(IndexMap<String, Entry>, Vec<String>), VocabError> {
+    let mut entries = IndexMap::with_capacity(match &entries_raw {
+        Entries::Read(items) => items.len(),
+        Entries::Value(values) => values.len(),
+    });
+    let mut skipped = Vec::new();
+    let mut add = |index: usize, raw: Option<Raw>| -> Result<(), VocabError> {
+        match raw
+            .ok_or_else(|| "not a table".to_owned())
+            .and_then(|raw| entry_of(raw, key))
+        {
+            Ok(mut entry) => {
+                // Only a description the read left out: one written
+                // otherwise was parsed, and keeps its text.
+                if entry.description.is_empty()
+                    && let Some(descriptions) = descriptions
+                {
+                    entry.description = Description::bundled(descriptions, index);
+                }
+                if entries.contains_key(&entry.key) {
+                    return Err(VocabError::DuplicateKey {
+                        file: source.to_owned(),
+                        key: entry.key,
+                        index,
+                    });
+                }
+                entries.insert(entry.key.clone(), entry);
+            }
+            Err(why) => skipped.push(format!("entry {index}: {why}")),
+        }
+        Ok(())
+    };
+    match entries_raw {
+        Entries::Read(items) => {
+            for (index, raw) in items.into_iter().enumerate() {
+                add(index, Some(raw))?;
+            }
+        }
+        Entries::Value(values) => {
+            for (index, value) in values.into_iter().enumerate() {
+                add(index, Raw::of(value))?;
+            }
+        }
+    }
+    Ok((entries, skipped))
+}
+
+/// The entries a document holds, as they are passed on to be built.
+enum Keys {
+    /// Read from TOML items.
+    Read(Vec<Raw>),
+    /// A document's own `keys` value, if it has one.
+    Value(Option<Json>),
+}
+
+/// [`Keys`], checked to be a list.
+enum Entries {
+    Read(Vec<Raw>),
+    Value(Vec<Json>),
+}
+
+/// One entry of `keys`, its known keys apart from the rest: what the reader
+/// takes of it, and `extra`, the other keys in the order a `toml::Table` held
+/// them (sorted) when it was read from TOML.
+#[derive(Default)]
+struct Raw {
+    name: Option<Json>,
+    version: Option<Json>,
+    removed: Option<Json>,
+    stages: Option<Json>,
+    description: Option<Json>,
+    icon: Option<Json>,
+    link: Option<Json>,
+    extra: Object,
+}
+
+impl Raw {
+    /// The entry a value is; `None` when it is not a table.
+    fn of(value: Json) -> Option<Self> {
+        let Json::Object(mut table) = value else {
+            return None;
+        };
+        Some(Self {
+            name: table.shift_remove("name"),
+            version: table.shift_remove("version"),
+            removed: table.shift_remove("removed"),
+            stages: table.shift_remove("tide.vocab.stages"),
+            description: table.shift_remove("description"),
+            icon: table.shift_remove("icon"),
+            link: table.shift_remove("link"),
+            extra: table,
+        })
+    }
+
+    /// Holds `key`'s `value`.
+    fn put(&mut self, key: String, value: Json) {
+        let known = match key.as_str() {
+            "name" => &mut self.name,
+            "version" => &mut self.version,
+            "removed" => &mut self.removed,
+            "tide.vocab.stages" => &mut self.stages,
+            "description" => &mut self.description,
+            "icon" => &mut self.icon,
+            "link" => &mut self.link,
+            _ => {
+                self.extra.insert(key, value);
+                return;
+            }
+        };
+        *known = Some(value);
+    }
+}
+
+/// A `[[keys]]` table straight from TOML text, with no `toml::Value` of it:
+/// each key goes to its place as it is read.
+impl<'de> Deserialize<'de> for Raw {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RawVisitor;
+
+        impl<'de> Visitor<'de> for RawVisitor {
+            type Value = Raw;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a TOML table")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Raw, A::Error> {
+                let mut raw = Raw::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == TOML_DATETIME_KEY {
+                        return Err(serde::de::Error::invalid_type(
+                            serde::de::Unexpected::Other("a date"),
+                            &self,
+                        ));
+                    }
+                    let TomlValue(value) = map.next_value()?;
+                    raw.put(key, value);
+                }
+                if !raw.extra.keys().is_sorted() {
+                    raw.extra.sort_unstable_keys();
+                }
+                Ok(raw)
+            }
+        }
+
+        deserializer.deserialize_any(RawVisitor)
+    }
+}
+
 /// A scalar's text: a string as written, a number or a boolean in decimal
 /// or `true`/`false`. Arrays, tables and dates are not text.
-fn text_of(value: &Value) -> Option<String> {
+fn text_of(value: &Json) -> Option<String> {
     match value {
-        Value::String(text) => Some(text.clone()),
-        Value::Integer(number) => Some(number.to_string()),
-        Value::Float(number) if number.fract() == 0.0 && number.is_finite() => {
+        Json::Str(text) => Some(text.clone()),
+        Json::Int(number) => Some(number.to_string()),
+        Json::UInt(number) => Some(number.to_string()),
+        Json::Float(number) if number.fract() == 0.0 && number.is_finite() => {
             Some(format!("{number:.1}"))
         }
-        Value::Float(number) => Some(number.to_string()),
-        Value::Boolean(flag) => Some(flag.to_string()),
-        Value::Datetime(_) | Value::Array(_) | Value::Table(_) => None,
+        Json::Float(number) => Some(number.to_string()),
+        Json::Bool(flag) => Some(flag.to_string()),
+        Json::Null | Json::Array(_) | Json::Object(_) => None,
     }
+}
+
+/// [`text_of`] for a value that is not wanted after: a string is its own text.
+fn text_owned(value: Json) -> Option<String> {
+    match value {
+        Json::Str(text) => Some(text),
+        value => text_of(&value),
+    }
+}
+
+/// The items of `[[key]]` in a bundled document's `text`, read as TOML.
+fn toml_items(text: &str, key: &str) -> Result<Vec<Json>, opentide_core::catalog::CatalogError> {
+    let items: Vec<TomlValue> = opentide_core::catalog::array_items(text, key)?;
+    Ok(items.into_iter().map(|TomlValue(item)| item).collect())
 }
 
 /// An entry's `version` or `removed`: `M.m`, written as a string. A TOML
 /// float is refused, since it keeps no trailing zero (`1.10` reads as `1.1`,
 /// another version).
-fn version_of(key: &str, value: &Value) -> Result<Version, String> {
+fn version_of(key: &str, value: &Json) -> Result<Version, String> {
     match value {
-        Value::Float(number) => Err(format!(
+        Json::Float(number) => Err(format!(
             "`{key}` {number} is a number, which drops trailing zeros (1.10 reads as 1.1): \
              write it as a string, \"M.m\""
         )),
         value => text_of(value)
             .and_then(|text| text.parse().ok())
-            .ok_or_else(|| format!("`{key}` {value} is not M.m")),
+            .ok_or_else(|| format!("`{key}` {} is not M.m", value.to_compact())),
     }
 }
 
-fn take_text(table: &mut Table, key: &str) -> Result<String, ()> {
-    match table.remove(key) {
+fn take_text(table: &mut Object, key: &str) -> Result<String, ()> {
+    match table.shift_remove(key) {
         None => Ok(String::new()),
-        Some(Value::String(text)) => Ok(text),
+        Some(Json::Str(text)) => Ok(text),
         Some(_) => Err(()),
     }
 }
 
-fn stage_of(value: &Value) -> Option<Stage> {
+fn stage_of(value: &Json) -> Option<Stage> {
     match value {
-        Value::String(name) => Some(Stage {
+        Json::Str(name) => Some(Stage {
             id: None,
             name: Some(name.clone()),
             description: None,
         }),
-        Value::Table(table) => {
+        Json::Object(table) => {
             let text = |key: &str| table.get(key).and_then(text_of);
             Some(Stage {
                 id: text("id"),
@@ -474,15 +629,22 @@ fn stage_of(value: &Value) -> Option<Stage> {
     }
 }
 
-fn entry_of(raw: Value, key: KeyKind) -> Result<Entry, String> {
-    let Value::Table(mut table) = raw else {
-        return Err("not a table".to_owned());
-    };
-    let name = table.remove("name").ok_or_else(|| "no `name`".to_owned())?;
-    let name = text_of(&name).ok_or_else(|| "`name` is not text".to_owned())?;
+fn entry_of(raw: Raw, key: KeyKind) -> Result<Entry, String> {
+    let Raw {
+        name,
+        version,
+        removed,
+        stages: stages_raw,
+        description,
+        icon,
+        link,
+        extra,
+    } = raw;
+    let name = name.ok_or_else(|| "no `name`".to_owned())?;
+    let name = text_owned(name).ok_or_else(|| "`name` is not text".to_owned())?;
     let key_text = match key {
         KeyKind::Name => name.clone(),
-        KeyKind::Id => table
+        KeyKind::Id => extra
             .get("id")
             .ok_or_else(|| "no `id`".to_owned())
             .and_then(|id| text_of(id).ok_or_else(|| "`id` is not text".to_owned()))?,
@@ -490,13 +652,13 @@ fn entry_of(raw: Value, key: KeyKind) -> Result<Entry, String> {
     if key_text.is_empty() {
         return Err("an empty key".to_owned());
     }
-    let version = match table.remove("version") {
+    let version = match version {
         None => Version::new(1, 0),
         Some(value) => version_of("version", &value)?,
     };
-    let removed = match table.remove("removed") {
-        None | Some(Value::Boolean(false)) => None,
-        Some(Value::String(text)) if text.is_empty() => None,
+    let removed = match removed {
+        None | Some(Json::Bool(false)) => None,
+        Some(Json::Str(text)) if text.is_empty() => None,
         Some(value) => Some(version_of("removed", &value)?),
     };
     if let Some(removed) = removed.filter(|removed| *removed <= version) {
@@ -504,35 +666,39 @@ fn entry_of(raw: Value, key: KeyKind) -> Result<Entry, String> {
             "`removed` {removed} is not later than `version` {version}: the entry is never active"
         ));
     }
-    let mut stages_raw = table.remove("tide.vocab.stages");
-    if stages_raw.is_none() {
-        stages_raw = table
+    let stages_raw = stages_raw.or_else(|| {
+        extra
             .get("tide")
             .and_then(|tide| tide.get("vocab"))
             .and_then(|vocab| vocab.get("stages"))
-            .cloned();
-    }
+            .cloned()
+    });
     let stages = match stages_raw {
         None => Vec::new(),
-        Some(Value::String(stage)) => vec![stage],
-        Some(Value::Array(stages)) => stages
+        Some(Json::Str(stage)) => vec![stage],
+        Some(Json::Array(stages)) => stages
             .into_iter()
             .map(|stage| match stage {
-                Value::String(stage) => Ok(stage),
-                other => Err(format!("stage {other} is not a string")),
+                Json::Str(stage) => Ok(stage),
+                other => Err(format!("stage {} is not a string", other.to_compact())),
             })
             .collect::<Result<_, _>>()?,
-        Some(other) => return Err(format!("`tide.vocab.stages` {other} is not a list")),
-    };
-    let mut text = |key: &str| -> Result<String, String> {
-        match table.remove(key) {
-            None => Ok(String::new()),
-            Some(value) => text_of(&value).ok_or_else(|| format!("`{key}` is not text")),
+        Some(other) => {
+            return Err(format!(
+                "`tide.vocab.stages` {} is not a list",
+                other.to_compact()
+            ));
         }
     };
-    let description = Description::from(text("description")?);
-    let icon = text("icon")?;
-    let link = text("link")?;
+    let text = |key: &str, value: Option<Json>| -> Result<String, String> {
+        match value {
+            None => Ok(String::new()),
+            Some(value) => text_owned(value).ok_or_else(|| format!("`{key}` is not text")),
+        }
+    };
+    let description = Description::from(text("description", description)?);
+    let icon = text("icon", icon)?;
+    let link = text("link", link)?;
     Ok(Entry {
         key: key_text,
         name,
@@ -542,7 +708,7 @@ fn entry_of(raw: Value, key: KeyKind) -> Result<Entry, String> {
         icon,
         link,
         stages,
-        extra: table,
+        extra,
     })
 }
 
@@ -744,12 +910,87 @@ tide = { vocab = { stages = ["OS"] } }
         );
     }
 
+    /// What a vocabulary's other keys hold reaches a reader as the document
+    /// wrote it (#1967): a nested table, non-ASCII text, an integer at the `i64`
+    /// bounds, a float, a date as its text, and a list, at the top level and in
+    /// an entry; the same document read whole and item by item.
+    #[test]
+    fn extra_keys_keep_their_values() {
+        const TEXT: &str = r#"
+name = "Edge"
+field = "edge"
+key = "name"
+released = 2024-05-06
+"vocab.search_hints" = false
+[reference]
+title = "日本語 é 😀"
+pages = [1, 2]
+[reference.nested]
+deep = { x = 9223372036854775807, y = -9223372036854775808 }
+[[keys]]
+name = "ünï"
+ratio = 1.0
+alias = ["Ä", 2, true]
+seen = 2023-01-02T03:04:05Z
+[keys.more]
+"dotted.key" = "日本"
+"#;
+        let vocabulary = Vocabulary::from_file("edge.vocab.toml", TEXT).unwrap();
+        assert!(vocabulary.skipped.is_empty(), "{:?}", vocabulary.skipped);
+        assert!(!vocabulary.search_hints());
+        let extra = &vocabulary.metadata.extra;
+        assert_eq!(extra["released"], Json::str("2024-05-06"));
+        assert_eq!(
+            extra["reference"].to_compact(),
+            r#"{"nested":{"deep":{"x":9223372036854775807,"y":-9223372036854775808}},"pages":[1,2],"title":"日本語 é 😀"}"#
+        );
+        let entry = &vocabulary.entries["ünï"];
+        assert_eq!(entry.extra["ratio"], Json::Float(1.0));
+        assert_eq!(entry.extra["alias"].to_compact(), r#"["Ä",2,true]"#);
+        assert_eq!(entry.extra["seen"], Json::str("2023-01-02T03:04:05Z"));
+        assert_eq!(entry.extra["more"].to_compact(), r#"{"dotted.key":"日本"}"#);
+        // Everything read goes out of `extra`; what is left is only the rest.
+        assert!(!entry.extra.contains_key("name"));
+    }
+
+    /// A vocabulary a workspace builds in memory holds a `null` and an integer
+    /// past `i64` as they are: a `toml::Table` could hold neither.
+    #[test]
+    fn an_object_vocabulary_keeps_a_null_and_an_integer_past_i64() {
+        let document = Object::from([
+            ("name".to_owned(), Json::str("Built")),
+            ("field".to_owned(), Json::str("built")),
+            ("key".to_owned(), Json::str("id")),
+            ("nothing".to_owned(), Json::Null),
+            ("big".to_owned(), Json::UInt(u64::MAX)),
+            (
+                "keys".to_owned(),
+                Json::Array(vec![Json::object([
+                    ("id", Json::str("1")),
+                    ("name", Json::str("one")),
+                    ("past", Json::Int(9_007_199_254_740_993)),
+                    ("none", Json::Null),
+                    ("tree", Json::object([("k", Json::Array(vec![Json::Null]))])),
+                ])]),
+            ),
+        ]);
+        let vocabulary = Vocabulary::from_object(document, "built").unwrap();
+        assert_eq!(vocabulary.metadata.extra["nothing"], Json::Null);
+        assert_eq!(vocabulary.metadata.extra["big"], Json::UInt(u64::MAX));
+        let extra = &vocabulary.entries["1"].extra;
+        assert_eq!(extra["past"], Json::Int(9_007_199_254_740_993));
+        assert_eq!(extra["none"], Json::Null);
+        assert_eq!(extra["tree"].to_compact(), r#"{"k":[null]}"#);
+        // The id is the key and also an extra key, as it was.
+        assert_eq!(extra["id"], Json::str("1"));
+    }
+
     #[test]
     fn scalar_text() {
-        assert_eq!(text_of(&Value::Float(1.0)).as_deref(), Some("1.0"));
-        assert_eq!(text_of(&Value::Float(1.5)).as_deref(), Some("1.5"));
-        assert_eq!(text_of(&Value::Integer(7)).as_deref(), Some("7"));
-        assert_eq!(text_of(&Value::Boolean(true)).as_deref(), Some("true"));
-        assert_eq!(text_of(&Value::Array(Vec::new())), None);
+        assert_eq!(text_of(&Json::Float(1.0)).as_deref(), Some("1.0"));
+        assert_eq!(text_of(&Json::Float(1.5)).as_deref(), Some("1.5"));
+        assert_eq!(text_of(&Json::Int(7)).as_deref(), Some("7"));
+        assert_eq!(text_of(&Json::Bool(true)).as_deref(), Some("true"));
+        assert_eq!(text_of(&Json::Array(Vec::new())), None);
     }
 }

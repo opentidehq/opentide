@@ -17,7 +17,7 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 
 use indexmap::IndexMap;
-use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::ser::PrettyFormatter;
 
@@ -435,6 +435,126 @@ impl From<&serde_json::Value> for Json {
     }
 }
 
+/// The key under which TOML's deserializer hands a date or time, as a
+/// one-member table whose value is the date's text (`toml_datetime`'s private
+/// field name; a test reads a date through [`TomlValue`] to hold it).
+pub const TOML_DATETIME_KEY: &str = "$__toml_private_datetime";
+
+/// A value read from TOML text, straight into [`Json`] with no `toml::Value`
+/// between: keys in the order a `toml::Table` holds them (sorted), a date or
+/// time, which JSON has no value for, as its text. TOML has no `null`, and no
+/// integer past `i64`, so neither arrives.
+///
+/// A vocabulary's other keys are read this way (#1967): `toml::from_str` and
+/// the catalog readers take it as their `T`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TomlValue(pub Json);
+
+/// A TOML table read as an [`Object`], as [`TomlValue`] reads a value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TomlTable(pub Object);
+
+impl<'de> Deserialize<'de> for TomlValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<TomlValue, D::Error> {
+        deserializer.deserialize_any(TomlVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for TomlTable {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<TomlTable, D::Error> {
+        struct TableVisitor;
+
+        impl<'de> Visitor<'de> for TableVisitor {
+            type Value = TomlTable;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a TOML table")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<TomlTable, A::Error> {
+                match read_table(map)? {
+                    Table::Members(members) => Ok(TomlTable(members)),
+                    Table::Date(text) => Err(A::Error::invalid_type(Unexpected::Str(&text), &self)),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(TableVisitor)
+    }
+}
+
+/// What TOML's deserializer hands as a map: a table, or a date's text.
+enum Table {
+    Members(Object),
+    Date(String),
+}
+
+/// A table as TOML's deserializer gives it, in document order: its members,
+/// sorted by key as a `toml::Table` holds them, or the text of a date.
+fn read_table<'de, A: MapAccess<'de>>(mut map: A) -> Result<Table, A::Error> {
+    let mut members = Object::new();
+    while let Some(key) = map.next_key::<String>()? {
+        if members.is_empty() && key == TOML_DATETIME_KEY {
+            return Ok(Table::Date(map.next_value()?));
+        }
+        let TomlValue(value) = map.next_value()?;
+        members.insert(key, value);
+    }
+    if !members.keys().is_sorted() {
+        members.sort_unstable_keys();
+    }
+    Ok(Table::Members(members))
+}
+
+struct TomlVisitor;
+
+impl<'de> Visitor<'de> for TomlVisitor {
+    type Value = TomlValue;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a TOML value")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<TomlValue, E> {
+        Ok(TomlValue(Json::Bool(value)))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<TomlValue, E> {
+        Ok(TomlValue(Json::Int(value)))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<TomlValue, E> {
+        Ok(TomlValue(Json::from(value)))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<TomlValue, E> {
+        Ok(TomlValue(Json::Float(value)))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<TomlValue, E> {
+        Ok(TomlValue(Json::Str(value.to_owned())))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<TomlValue, E> {
+        Ok(TomlValue(Json::Str(value)))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<TomlValue, A::Error> {
+        let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+        while let Some(TomlValue(item)) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(TomlValue(Json::Array(items)))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<TomlValue, A::Error> {
+        Ok(TomlValue(match read_table(map)? {
+            Table::Members(members) => Json::Object(members),
+            Table::Date(text) => Json::Str(text),
+        }))
+    }
+}
+
 impl From<&serde_json::Number> for Json {
     fn from(number: &serde_json::Number) -> Json {
         if let Some(value) = number.as_i64() {
@@ -831,5 +951,102 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(refused.contains("a JSON object"), "{refused}");
+    }
+
+    /// A value read from TOML text keeps every scalar as written: integers to
+    /// the `i64` bounds, floats (the infinities and NaN included), non-ASCII
+    /// text, a date as its text, and tables and arrays nested, in the table's
+    /// key order.
+    #[test]
+    fn a_toml_value_reads_scalar_for_scalar() {
+        let TomlTable(object) = toml::from_str(
+            r#"
+big = 9223372036854775807
+small = -9223372036854775808
+float = 1.0
+huge = 1e300
+nan = nan
+inf = -inf
+yes = true
+text = "日本 é 😀 \"quoted\""
+when = 2024-05-06T07:08:09Z
+day = 2024-05-06
+list = [1, "é", [2.5], { k = "v" }]
+[nested.deeper]
+"dotted.key" = "x"
+"#,
+        )
+        .unwrap();
+        let keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        assert_eq!(keys, sorted, "a TOML table is read in its key order");
+        assert_eq!(object["big"], Json::Int(i64::MAX));
+        assert_eq!(object["small"], Json::Int(i64::MIN));
+        assert_eq!(object["float"], Json::Float(1.0));
+        assert_eq!(object["huge"], Json::Float(1e300));
+        assert!(matches!(object["nan"], Json::Float(value) if value.is_nan()));
+        assert_eq!(object["inf"], Json::Float(f64::NEG_INFINITY));
+        assert_eq!(object["yes"], Json::Bool(true));
+        assert_eq!(object["text"], Json::str("日本 é 😀 \"quoted\""));
+        assert_eq!(object["when"], Json::str("2024-05-06T07:08:09Z"));
+        assert_eq!(object["day"], Json::str("2024-05-06"));
+        assert_eq!(object["list"].to_compact(), r#"[1,"é",[2.5],{"k":"v"}]"#);
+        assert_eq!(
+            object["nested"]
+                .get("deeper")
+                .and_then(|deeper| deeper.get("dotted.key")),
+            Some(&Json::str("x"))
+        );
+    }
+
+    /// What `toml::Value` held, converted by hand: the reading this one
+    /// replaced, which every document must still read as.
+    fn through_toml_value(value: toml::Value) -> Json {
+        match value {
+            toml::Value::String(text) => Json::Str(text),
+            toml::Value::Integer(number) => Json::Int(number),
+            toml::Value::Float(number) => Json::Float(number),
+            toml::Value::Boolean(flag) => Json::Bool(flag),
+            toml::Value::Datetime(datetime) => Json::Str(datetime.to_string()),
+            toml::Value::Array(items) => {
+                Json::Array(items.into_iter().map(through_toml_value).collect())
+            }
+            toml::Value::Table(table) => Json::Object(
+                table
+                    .into_iter()
+                    .map(|(key, value)| (key, through_toml_value(value)))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Read straight into `Json`, a document is what it was read as through a
+    /// `toml::Table`: values, and the order of every table's keys, nested
+    /// ones, tables of an array, inline tables and dates in arrays included.
+    #[test]
+    fn a_toml_table_reads_as_it_did_through_toml_value() {
+        let text = r#"
+zeta = 1
+alpha = [ { y = 1, x = [2024-05-06, 07:08:09, 2024-05-06T07:08:09.123456+02:00] }, 2 ]
+"quoted key" = { b = { d = 1, c = 2 }, a = 3 }
+beta = "x"
+[[tables]]
+n = 2
+m = { q = 1, p = 2 }
+[[tables]]
+[tables.sub]
+two = 2
+one = 1
+[later]
+b = 1
+a = 2
+"#;
+        let table: toml::Table = toml::from_str(text).unwrap();
+        let TomlTable(read) = toml::from_str(text).unwrap();
+        assert_eq!(
+            Json::Object(read).to_compact(),
+            through_toml_value(toml::Value::Table(table)).to_compact()
+        );
     }
 }
