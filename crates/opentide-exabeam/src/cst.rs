@@ -2,7 +2,7 @@
 //! [`opentide_parse`] that accepts what `grammars/tree-sitter-opentide-exabeam`
 //! accepts, and the highlight captures read from the tree.
 //!
-//! Diagnostics do not come from here: [`crate::check`] is the port of the
+//! Diagnostics do not come from here: [`crate::check`] follows the
 //! specification's reference checker, and its verdicts decide what is an
 //! error. The tree is for highlighting, so it recovers rather than reports.
 //!

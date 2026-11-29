@@ -23,7 +23,7 @@ use crate::rule::Rule;
 use crate::strategy::StatusStrategy;
 use crate::{Context, Owned};
 
-/// The strategies whose rules a deploy compiles (`_COMPILED_STRATEGIES`): an
+/// The strategies whose rules a deploy compiles: an
 /// inert rule is never sent, and a deleted one is removed by its vendor id.
 const COMPILED: [StatusStrategy; 4] = [
     StatusStrategy::Preview,

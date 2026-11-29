@@ -5,8 +5,8 @@
 //!
 //! The contract is specifications `specs/languages/exabeam-1.0.md`. Exabeam
 //! publishes no grammar and no parser, so the verdicts come from [`check`](mod@check), a
-//! port of the specification's reference checker
-//! (`scripts/exabeam_language.py`), and the field catalogue from Exabeam's
+//! recursive-descent parser that follows the specification's reference
+//! checker, and the field catalogue from Exabeam's
 //! Common Information Model ([`catalog`]). A parser on `opentide-parse`
 //! (`cst`), which accepts what `grammars/tree-sitter-opentide-exabeam` accepts,
 //! drives highlighting. See `docs/engine/EXABEAM.md`.

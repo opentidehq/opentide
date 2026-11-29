@@ -63,7 +63,7 @@ impl PhaseError {
         }
     }
 
-    /// A failure while rendering the object `uuid` (`ObjectGenerationError`).
+    /// A failure while rendering the object `uuid`.
     pub fn rendering(uuid: &str, cause: &Cause) -> Self {
         Self::new(format!("{cause} while rendering {uuid}"))
     }

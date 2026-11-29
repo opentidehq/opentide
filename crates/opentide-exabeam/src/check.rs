@@ -1,7 +1,7 @@
 //! The verdict parser: the Exabeam Query Language as exabeam-1.0 defines it,
 //! a recursive-descent parser that follows the reference checker of
-//! opentidehq/specifications (`scripts/exabeam_language.py`) step for step, so
-//! the two agree on every conformance query (`docs/engine/EXABEAM.md`).
+//! opentidehq/specifications step for step, so the two agree on every
+//! conformance query (`docs/engine/EXABEAM.md`).
 //!
 //! It reports every language code of the spec, and the catalogue codes the
 //! reference checker cannot (`exabeam_unknown_field`,
@@ -9,8 +9,9 @@
 //! spec's highlight table; the tree's highlighting ([`crate::highlight`]) is checked
 //! against them.
 //!
-//! Offsets are bytes into the query. Python's checker counts characters; the
-//! two agree on every ASCII query, and here a range never splits a character.
+//! Offsets are bytes into the query. The reference checker counts characters;
+//! the two agree on every ASCII query, and here a range never splits a
+//! character.
 
 use crate::catalog::{Catalog, FieldKind, ValueField};
 use crate::codes;
@@ -128,8 +129,8 @@ pub const MAX_PIPES: usize = 5;
 pub const MAX_RGX_EXTRACT: usize = 3;
 pub const MAX_CONTEXT_TABLES: usize = 2;
 /// Nested groups and `NOT`s deeper than this are a parse error, so a query
-/// cannot exhaust the stack. The reference checker runs out of Python's
-/// recursion limit near 200 levels.
+/// cannot exhaust the stack. The reference checker's own recursion limit
+/// falls near 200 levels.
 const MAX_DEPTH: usize = 200;
 
 /// The Search guide's reserved words (exabeam-1.0, "Reserved words"): none

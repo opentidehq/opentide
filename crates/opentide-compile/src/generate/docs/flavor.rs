@@ -6,7 +6,7 @@
 use super::mermaid::Dialect;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
-/// A Markdown flavour (`DocumentFlavor`).
+/// A Markdown flavour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Flavor {
     /// GitHub.

@@ -98,12 +98,6 @@ LINEAGE_PENDING=(
   crates/opentide-cli/src/app.rs
   crates/opentide-cli/src/commands/deploy_send.rs
   crates/opentide-connectors/src/tls.rs
-  crates/opentide-core/src/duration.rs
-  crates/opentide-core/src/falco.rs
-  crates/opentide-core/src/ids.rs
-  crates/opentide-core/src/text.rs
-  crates/opentide-exabeam/src/check.rs
-  crates/opentide-schema-derive/src/lib.rs
 )
 # Files whose match is a true statement about the SDK, with the reason.
 LINEAGE_KEPT=(

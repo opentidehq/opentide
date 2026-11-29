@@ -59,7 +59,7 @@ use self::render::{FOLDER_TITLES, Pages};
 use super::{Cause, Output, PhaseError};
 
 /// What a run reads from `documentation.toml`, the command line and the
-/// environment (`DocumentationSettings`).
+/// environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -279,7 +279,7 @@ impl Counts {
 }
 
 /// A page's text as it is written: without trailing blanks, one newline at
-/// the end (`write_page`).
+/// the end.
 fn page(text: &str) -> String {
     let mut text = text.trim_end().to_owned();
     text.push('\n');
@@ -373,7 +373,7 @@ pub fn cve_details_needed(
 }
 
 /// The folders' index pages, GitLab's `.order` files and the root README,
-/// when `folder_index_pages` is on (`write_index`).
+/// when `folder_index_pages` is on.
 ///
 /// # Errors
 ///
@@ -416,7 +416,7 @@ pub fn is_generated_page(text: &str) -> bool {
 
 /// The pages in the folders of `scopes` no object writes any more: `*.md`
 /// files directly in the folder, not `README.md`, that read as generated
-/// pages (`prune_stale_pages`), sorted.
+/// pages, sorted.
 pub fn stale_pages(pages: &Pages<'_, '_>, scopes: &[Scope]) -> Vec<PathBuf> {
     let mut stale = Vec::new();
     for scope in Scope::ALL {

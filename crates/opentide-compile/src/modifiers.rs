@@ -53,7 +53,7 @@ fn strings(value: Option<&Json>) -> Vec<String> {
 }
 
 /// Whether a modifier with `conditions` applies to a rule of `status` and
-/// `flags` deployed to `tenant` (`modifier_applies`): every condition it
+/// `flags` deployed to `tenant`: every condition it
 /// sets holds; one that sets none applies only with `default = true`.
 pub fn applies(conditions: Option<&Json>, status: &str, tenant: &str, flags: &[String]) -> bool {
     let statuses = strings(conditions.and_then(|c| c.get("status")));
@@ -116,7 +116,7 @@ pub fn flatten_mapping(data: &Object) -> Vec<(String, Json)> {
     flat
 }
 
-/// `{"a.b": value}` as `{"a": {"b": value}}` (`unroll_dot_dict`), with its
+/// `{"a.b": value}` as `{"a": {"b": value}}`, with its
 /// quirk kept: a segment equal to the last one holds the value itself.
 fn unroll(key: &str, value: Json) -> Object {
     let mut parts: Vec<&str> = key.split('.').collect();
@@ -165,7 +165,7 @@ fn flattened<'b>(block: &'b Object, key: &str) -> Option<&'b Json> {
 }
 
 /// The platform block *block* of a rule with the modifiers of `modifiers`
-/// (the platform's `[[modifiers]]`) applied for `tenant` (`modifiers_resolver`).
+/// (the platform's `[[modifiers]]`) applied for `tenant`.
 pub fn apply(modifiers: &[Json], platform: &PlatformKey, block: &Json, tenant: &str) -> Json {
     let Json::Object(original) = block else {
         return block.clone();

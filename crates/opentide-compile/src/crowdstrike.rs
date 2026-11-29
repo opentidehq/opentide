@@ -26,7 +26,7 @@ pub fn base_api(domain: &str) -> Result<&'static str, CompileError> {
     })
 }
 
-/// CrowdStrike's severity of an opentide severity (`map_severity`).
+/// CrowdStrike's severity of an opentide severity.
 fn severity(name: &str) -> Result<i64, CompileError> {
     Ok(match name {
         "Informational" => 10,

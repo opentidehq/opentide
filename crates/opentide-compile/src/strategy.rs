@@ -125,7 +125,7 @@ impl Statuses {
         Self(statuses, invalid)
     }
 
-    /// The strategy `status` maps to (`check_status`), or the error naming the
+    /// The strategy `status` maps to, or the error naming the
     /// statuses there are.
     pub fn strategy(&self, status: &str) -> Result<StatusStrategy, StatusError> {
         if let Some(invalid) = &self.1 {
@@ -145,8 +145,7 @@ impl Statuses {
             })
     }
 
-    /// The status names, in order, whose strategy one of `runs` deploys
-    /// (`statuses_deployed_by`).
+    /// The status names, in order, whose strategy one of `runs` deploys.
     pub fn deployed_by(&self, runs: &[StatusStrategy]) -> Vec<&str> {
         self.0
             .iter()

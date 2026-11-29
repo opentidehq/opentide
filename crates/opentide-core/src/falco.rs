@@ -53,7 +53,7 @@ pub const OPERATORS: [&str; 20] = [
 /// Operators whose right-hand side is a value list.
 pub const LIST_OPERATORS: [&str; 3] = ["intersects", "in", "pmatch"];
 
-/// `cmpop_supports_modifier`: the operators a [`MODIFIERS`] word may follow.
+/// The operators a [`MODIFIERS`] word may follow.
 pub const MODIFIABLE_OPERATORS: [&str; 12] = [
     "=",
     "==",
@@ -311,8 +311,8 @@ mod tests {
 
     /// The expected texts are the expansion Falco's `resolve_list` performs
     /// (each list name between delimiters replaced by its items, quoted where
-    /// they hold a blank), as the earlier Python port of it produced them;
-    /// they were not recorded by running Falco.
+    /// they hold a blank); they follow that description and were not
+    /// recorded by running Falco.
     #[test]
     fn resolve_list_follows_falco() {
         assert_eq!(

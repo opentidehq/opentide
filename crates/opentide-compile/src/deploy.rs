@@ -27,7 +27,7 @@ pub const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROL
     .add(b'/')
     .add(b'%');
 
-/// One request a deploy sends: its method, its URL (or, for an SDK that
+/// One request a deploy sends: its method, its URL (or, for a vendor SDK that
 /// builds the URL itself, the REST path), and its body (`null` for none).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Write {
@@ -89,8 +89,7 @@ pub fn is_tenant_value(text: &str) -> bool {
         .is_some_and(|key| !key.is_empty() && !key.contains(['<', '>']))
 }
 
-/// What a deployer does for a rule on a tenant that records ids
-/// (`ExternalIdAction`).
+/// What a deployer does for a rule on a tenant that records ids.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// No id is recorded: the rule is created.

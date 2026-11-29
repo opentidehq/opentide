@@ -200,7 +200,7 @@ impl Pages<'_, '_> {
     }
 
     /// A link to `uuid`'s page, or to its signal's heading on its objective's
-    /// page; with `with_uuid`, the UUID after it (`object_link`).
+    /// page; with `with_uuid`, the UUID after it.
     fn link_to(&self, uuid: &str, from: &str, with_uuid: bool) -> String {
         let suffix = if with_uuid {
             format!(" (`{uuid}`)")
@@ -672,7 +672,7 @@ impl Pages<'_, '_> {
     }
 
     /// The team that handles the rule's alerts: its own, else
-    /// `[deployment] default_responders` (`resolve_responders`).
+    /// `[deployment] default_responders`.
     fn responders(&self, response: &opentide_schema::objects::RuleResponse) -> String {
         response
             .responders
@@ -1699,7 +1699,7 @@ impl Pages<'_, '_> {
         format!("```json:table\n{}\n```\n", payload.to_compact())
     }
 
-    /// The index page of a folder (`render_index`): an introduction, then a
+    /// The index page of a folder: an introduction, then a
     /// table of its objects. The rules index opens with rules per platform
     /// and status; the threats index groups its table by kill-chain phase,
     /// in kill-chain order.
@@ -1993,7 +1993,7 @@ impl Pages<'_, '_> {
         sections
     }
 
-    /// The root README, the catalogue overview (`render_root_index`): the
+    /// The root README, the catalogue overview: the
     /// folders, the threat landscape, the platform blocks by status, and the
     /// coverage, by kill-chain phase and by ATT&CK tactic.
     ///

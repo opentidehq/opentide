@@ -99,7 +99,7 @@ const ELASTIC_UNITS: [(char, u128); 4] = [
     ('s', 1),
 ];
 
-/// Total seconds in the largest exact unit (`format_duration`): `0s` for zero.
+/// Total seconds in the largest exact unit: `0s` for zero.
 pub fn elastic_format(total: u128) -> String {
     if total == 0 {
         return "0s".to_owned();
@@ -112,8 +112,7 @@ pub fn elastic_format(total: u128) -> String {
     format!("{total}s")
 }
 
-/// A duration as `(amount, unit)` in the largest exact unit of `units`
-/// (`elastic_duration`).
+/// A duration as `(amount, unit)` in the largest exact unit of `units`.
 pub fn elastic_amount(value: &str, units: &str) -> Result<(u128, char), String> {
     let total = elastic_seconds(value, false)?;
     for unit in units.chars() {
@@ -128,7 +127,7 @@ pub fn elastic_amount(value: &str, units: &str) -> Result<(u128, char), String> 
     ))
 }
 
-/// A duration as Elastic date math (`date_math`): `5m`, `1h`.
+/// A duration as Elastic date math: `5m`, `1h`.
 pub fn elastic_date_math(value: &str) -> Result<String, String> {
     let (amount, unit) = elastic_amount(value, "dhms")?;
     Ok(format!("{amount}{unit}"))

@@ -888,7 +888,7 @@ pub fn rule_techniques(cx: &Context<'_>, rule: &Rule) -> Vec<String> {
     text::unique(raw)
 }
 
-/// The `threat` array (`resolve_elastic_threat`): tactics in matrix order,
+/// The `threat` array: tactics in matrix order,
 /// each with its parent techniques sorted and their sub-techniques.
 pub fn threat(cx: &Context<'_>, rule: &Rule) -> Vec<Json> {
     let techniques = rule_techniques(cx, rule);

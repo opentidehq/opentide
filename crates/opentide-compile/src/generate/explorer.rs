@@ -59,7 +59,7 @@ fn models(index: &Index) -> IndexMap<&'static str, Object> {
     models
 }
 
-/// `body.get(key) or {}` as an object: anything else is empty.
+/// The object at *key* of *body*; anything else is no section.
 fn section<'j>(body: &'j Json, key: &str) -> Option<&'j Object> {
     body.get(key).and_then(Json::as_object)
 }
@@ -193,8 +193,7 @@ fn related_count(uuid: &str, flat: &Object) -> i64 {
     count
 }
 
-/// The deployment status of every rule on every platform
-/// (`build_staging_index`).
+/// The deployment status of every rule on every platform.
 fn staging_index(rules: &Object) -> Json {
     let mut deployments = Object::new();
     let mut summary: IndexMap<String, [i64; 3]> = IndexMap::new();
@@ -245,7 +244,7 @@ fn staging_index(rules: &Object) -> Json {
 }
 
 /// `{threat: {relation: [vector, ...]}}` from each threat's
-/// `threat.chaining` (`build_chaining_index`), keyed by its
+/// `threat.chaining`, keyed by its
 /// `metadata.uuid`.
 fn chaining(threats: &Object) -> Json {
     let mut chains: IndexMap<String, IndexMap<String, Vec<Json>>> = IndexMap::new();
@@ -418,7 +417,7 @@ pub fn bundle(index: &Index, generated_at: &str) -> Result<Json, PhaseError> {
     Ok(Json::Object(document))
 }
 
-/// The search documents of a bundle (`build_search_documents`): each
+/// The search documents of a bundle: each
 /// summary's fields and the first 4000 characters of its object's JSON.
 pub fn search(bundle: &Json) -> Json {
     let empty = Object::new();

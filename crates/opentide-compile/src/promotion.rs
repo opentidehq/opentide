@@ -91,8 +91,8 @@ impl Settings {
 /// Why a rule file was not promoted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// The promotion cannot rewrite it without changing what else it says
-    /// (`PromotionRefused`): the file is left as it is, with a warning.
+    /// The promotion cannot rewrite it without changing what else it says: the file is left as it
+    /// is, with a warning.
     Refused(String),
     /// The target, or the promoted text, does not read as YAML: the run
     /// fails, with the loader's words and where.
@@ -136,7 +136,7 @@ pub fn name_error(root: Option<&Node>) -> Result<(), String> {
     }
 }
 
-/// The platform blocks a promotion moves in a rule (`system_promotion`):
+/// The platform blocks a promotion moves in a rule:
 /// each platform whose block's `status` is a string that is not one of
 /// `non_promotable`, with that status, in the file's order.
 pub fn promotable(root: &Node, non_promotable: &[String]) -> Vec<(String, String)> {

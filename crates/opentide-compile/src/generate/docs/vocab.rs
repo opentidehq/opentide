@@ -154,8 +154,7 @@ impl<'v> Vocab<'v> {
             .unwrap_or_default()
     }
 
-    /// The name and description of the stage `id` of `field`
-    /// (`get_vocab_stage_details`).
+    /// The name and description of the stage `id` of `field`.
     pub fn stage(&self, field: &str, id: &str) -> Option<(String, String)> {
         let vocabulary = self.vocabularies.get(field)?;
         vocabulary
@@ -171,8 +170,7 @@ impl<'v> Vocab<'v> {
             })
     }
 
-    /// The entry keys of `field`, in the vocabulary's order
-    /// (`vocabulary_order`).
+    /// The entry keys of `field`, in the vocabulary's order.
     pub fn order(&self, field: &str) -> Vec<String> {
         self.vocabularies
             .get(field)

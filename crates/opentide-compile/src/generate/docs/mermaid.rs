@@ -1,5 +1,5 @@
 //! Diagrams as a flavour-neutral model, written as Mermaid within what each
-//! flavour's Mermaid renders (`documentation/diagram/{model,mermaid,sanitize}.py`).
+//! flavour's Mermaid renders.
 //!
 //! A builder ([`super::diagrams`]) says *what* a diagram shows: typed nodes,
 //! typed links, ordered lanes. [`render`] decides *how*, from the flavour's

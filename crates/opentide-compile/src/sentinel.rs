@@ -64,7 +64,7 @@ fn title(text: &str) -> String {
     out
 }
 
-/// The Sentinel tactic of an `att&ck` stage (`sentinel_tactic`): ATT&CK v19's
+/// The Sentinel tactic of an `att&ck` stage: ATT&CK v19's
 /// Stealth and Defense Impairment, and ICS's Evasion, are `DefenseEvasion`.
 pub fn tactic(stage: &str) -> Option<&'static str> {
     let name = title(stage).replace(' ', "");

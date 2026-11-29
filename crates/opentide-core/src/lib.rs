@@ -618,7 +618,7 @@ impl Severity {
     }
 }
 
-/// Machine-stable diagnostic. CLI Pydantic issues map onto `{code, field_path, severity}`.
+/// Machine-stable diagnostic: a model-validation issue maps onto `{code, field_path, severity}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub code: String,

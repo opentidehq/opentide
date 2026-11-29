@@ -202,7 +202,7 @@ impl Weakness {
 }
 
 /// FIRST's Exploit Prediction Scoring System: the chance of exploitation in
-/// the next 30 days (`EpssScore`).
+/// the next 30 days.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Epss {
     /// The probability, 0 to 1.
@@ -406,7 +406,7 @@ impl CveFindings {
     }
 
     /// `2 CVEs (highest CVSS 10.0, 1 known exploited)` for the overview
-    /// table (`cve_overview`); empty without identifiers.
+    /// table; empty without identifiers.
     pub fn overview(&self) -> String {
         if self.identifiers.is_empty() {
             return String::new();
@@ -431,8 +431,7 @@ impl CveFindings {
         }
     }
 
-    /// The warning naming the CVEs exploited in the wild
-    /// (`exploited_banner`), without its callout; `None` when none is.
+    /// The warning naming the CVEs exploited in the wild, without its callout; `None` when none is.
     pub fn exploited_warning(&self) -> Option<String> {
         let exploited = self.exploited();
         if exploited.is_empty() {

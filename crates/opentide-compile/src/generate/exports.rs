@@ -281,7 +281,8 @@ fn required<'n>(node: &'n Node, key: &str) -> Result<&'n Node, Cause> {
         .ok_or_else(|| Cause::MissingKey(key.to_owned()))
 }
 
-/// `body.get(section, {}).get("description", "")` as text.
+/// The `description` of the *section* of the document (the root when none),
+/// as text; empty when there is none.
 fn description(root: &Node, section: Option<&str>) -> String {
     let holder = match section {
         Some(section) => root.get(section).map(AsRef::as_ref),
@@ -292,8 +293,7 @@ fn description(root: &Node, section: Option<&str>) -> String {
         .map_or_else(String::new, |value| node_text(value))
 }
 
-/// A vocabulary entry by key, after its stage prefix, or by `legacy`
-/// (`get_vocab_entry`).
+/// A vocabulary entry by key, after its stage prefix, or by `legacy`.
 fn vocab_entry(vocabularies: &Vocabularies, field: &str, id: &str) -> Option<Entry> {
     let vocabulary = vocabularies.get(field)?;
     let key = vocabularies.identifier(field, id);

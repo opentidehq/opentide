@@ -25,7 +25,7 @@
 //!
 //! An alias shares its anchor's node ([`Arc`]), so a tree of aliases costs one
 //! node per anchor however many times it is used. A reader that copies the
-//! tree out (JSON, a model, a Python value) copies every alias in full, so
+//! tree out (JSON, a model, a host-language value) copies every alias in full, so
 //! the loader bounds that copy (#1927).
 //!
 //! What this reads differently from PyYAML's YAML 1.1 loader (the one

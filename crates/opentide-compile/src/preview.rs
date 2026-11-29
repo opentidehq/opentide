@@ -41,7 +41,7 @@ macro_rules! deployer {
 }
 
 /// The platforms whose request body opentide builds from the rule alone,
-/// with no tenant (`OFFLINE_COMPILERS`), that this crate compiles: those
+/// with no tenant, that this crate compiles: those
 /// [`compile_offline`] compiles.
 pub fn offline() -> Vec<PlatformId> {
     PlatformId::ALL
@@ -494,7 +494,7 @@ fn model_config_dump(platform: PlatformId, block: &Json) -> Option<Json> {
     }
 }
 
-/// The entry of a rule shown as its block's dump (`_config_preview`).
+/// The entry of a rule shown as its block's dump.
 fn dump_entry(platform: &str, rule: &Rule) -> Json {
     let mut entry = Object::new();
     entry.insert("uuid".into(), rule.uuid.clone().into());
@@ -518,7 +518,7 @@ fn compiled(rule: &Rule, body: Json) -> Json {
     Json::Object(entry)
 }
 
-/// The entry of a rule that would fail to deploy (`_compile_failure`).
+/// The entry of a rule that would fail to deploy.
 pub fn failure(rule: &Rule, error: &CompileError) -> Json {
     let mut entry = Object::new();
     entry.insert("uuid".into(), rule.uuid.clone().into());
@@ -539,7 +539,7 @@ pub fn failure(rule: &Rule, error: &CompileError) -> Json {
 }
 
 /// The preview of `rule` on `platform` for a run that sends it to the
-/// tenants named `tenants` (`preview_rule_deployment`): most platforms
+/// tenants named `tenants`: most platforms
 /// compile it for each tenant and show the first; Elastic, Exabeam and
 /// Sysdig compile it for the first. Each tenant's compile takes the rule as
 /// the deploy sends it there, the tenant's `[[modifiers]]` applied
@@ -689,8 +689,8 @@ fn sentinel_entry(cx: &Context<'_>, rule: &Rule, tenant: &str, shown: Option<&st
     }
 }
 
-/// The `createCustomRule` request the deploy would send
-/// (`_bitdefender_compile_preview`): compiled for each tenant the run sends
+/// The `createCustomRule` request the deploy would send: compiled for each
+/// tenant the run sends
 /// the rule to, as a deploy would, so a tenant that cannot resolve the
 /// block's targets fails the dry run, naming that tenant. The request shown
 /// is the first tenant's. With no tenant, it leaves targets, tenant tags and
@@ -750,7 +750,7 @@ fn bitdefender_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Jso
 }
 
 /// The `POST /correlation-rules/v2/rules` request an Exabeam deploy would
-/// send (`_exabeam_compile_preview`). The body depends on the tenant only
+/// send. The body depends on the tenant only
 /// through its `test_mode`: the request shown is the first tenant's, and with
 /// no tenant `testMode` is the block's, else `false`. A dry run makes no
 /// call, so the name check a create starts with is not made.
@@ -859,7 +859,7 @@ fn datadog_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
     Json::Object(entry)
 }
 
-/// The preview of `rule` on `platform` (`preview_rule_deployment`), the
+/// The preview of `rule` on `platform`, the
 /// entry the dry run's `payloads` lists. Every platform but Elastic reports
 /// a rule it cannot compile as a failure; Elastic shows its deploy body
 /// ([`crate::elastic::deploy_body`]) or falls back to the block's dump, and the
@@ -879,9 +879,8 @@ pub fn preview(cx: &Context<'_>, platform: &PlatformKey, rule: &Rule) -> Json {
         PlatformId::Sysdig => sysdig_preview(cx, rule, &[]),
         PlatformId::Exabeam => exabeam_preview(cx, rule, &[]),
         PlatformId::Datadog => datadog_preview(cx, rule, &[]),
-        // `_google_secops_compile_preview`: the `rules.create` body with what
-        // the deploy reads beside it, compiled as the deploy compiles it
-        // (`compiler::GoogleSecops`), or the failure, named for Google SecOps.
+        // The `rules.create` body with what the deploy reads beside it,
+        // compiled as the deploy compiles it (`compiler::GoogleSecops`), or the failure, named for Google SecOps.
         PlatformId::GoogleSecops => match GoogleSecops::compile(cx, rule, ()) {
             Ok(payload) => compiled(rule, GoogleSecops::body(&payload)),
             Err(error) => failure(rule, &error),
@@ -920,7 +919,7 @@ fn elastic_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
     }
 }
 
-/// Graylog's preview (`_graylog_compile_preview`): the create request for
+/// Graylog's preview: the create request for
 /// [`graylog::PREVIEW_VERSION`], compiled for every tenant the run sends the
 /// rule to, so one whose tables miss an alias fails the dry run and is
 /// named. The request shown is the first tenant's; with no tenant, stream

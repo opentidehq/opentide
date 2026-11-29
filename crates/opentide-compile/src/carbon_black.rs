@@ -1,12 +1,11 @@
 //! Carbon Black Cloud: the watchlist report a deploy creates on one tenant
-//! for a rule, the body the Carbon Black SDK's
-//! `Report.create(...).build().save_watchlist()` sends.
+//! for a rule: the body of the watchlist report request.
 //!
 //! What else a deploy does depends on what the org already holds (a report
 //! of the same title is updated in place, its IOCs replaced or removed), so
 //! the body compiled is the one sent when the report does not exist yet: the
-//! rule's IOC in a new report, or nothing for a rule to retire. The SDK
-//! stamps the report with the time it is built; `timestamp` is that time.
+//! rule's IOC in a new report, or nothing for a rule to retire. The
+//! report is stamped with the time it is built; `timestamp` is that time.
 
 use crate::Context;
 use crate::deploy::{self, Write};
@@ -32,9 +31,9 @@ fn severity(name: &str) -> Result<i64, CompileError> {
     })
 }
 
-/// What a deploy does with a rule's report on one tenant (`_deploy_to_org`'s
-/// inputs): its IOC's query, the report's fields, the watchlist, and whether
-/// the status deploys or retires it.
+/// What a deploy does with a rule's report on one tenant: its IOC's query,
+/// the report's fields, the watchlist, and whether the status deploys or
+/// retires it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     /// The rule's UUID, its IOC's id.
@@ -58,7 +57,7 @@ pub struct Report {
 }
 
 /// The report `rule` deploys on `tenant`, or `None` for a block with no
-/// query (the Python deployer's `rule_skipped`).
+/// query: such a rule is skipped.
 pub fn report(
     cx: &Context<'_>,
     rule: &Rule,

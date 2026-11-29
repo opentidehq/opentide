@@ -509,7 +509,7 @@ impl<'i> Catalog<'i> {
     }
 
     /// The rules of `rules` none of whose platform blocks has a status
-    /// deploying to remove or disable it (`keep_active_rules`).
+    /// deploying to remove or disable it.
     fn active_rules(&self, rules: &[String]) -> Result<Vec<String>, Cause> {
         let mut active = Vec::new();
         for uuid in rules {
@@ -559,7 +559,7 @@ impl<'i> Catalog<'i> {
     }
 
     /// The related objects of `uuid`, upstream then downstream, each type's
-    /// sorted by UUID (`related_entries`). A walk that fails shows nothing.
+    /// sorted by UUID. A walk that fails shows nothing.
     pub fn related(&self, uuid: &str, direction: Direction) -> Vec<Related> {
         let walks: &[Direction] = match direction {
             Direction::Both => &[Direction::Upstream, Direction::Downstream],
@@ -592,7 +592,7 @@ impl<'i> Catalog<'i> {
         out
     }
 
-    /// How many objects `uuid` relates to, for the index (`relations_list`).
+    /// How many objects `uuid` relates to, for the index.
     ///
     /// # Errors
     ///
@@ -875,7 +875,7 @@ pub fn rule_detection_model(model: &Model) -> Option<&str> {
     }
 }
 
-/// `chain_resolver`: every chain reachable from `entry`, depth first.
+/// Every chain reachable from `entry`, depth first.
 fn resolve_chain(
     index: &IndexMap<String, IndexMap<String, Vec<String>>>,
     entry: &str,
@@ -930,7 +930,7 @@ const RESERVED_SLUGS: [&str; 1] = ["readme"];
 
 /// Records sorted by name (case-insensitive, stable), each with a slug no
 /// other record of the folder shares: the lowest UUID keeps the plain slug,
-/// the others get the first 8 characters of their UUID (`unique_slugs`).
+/// the others get the first 8 characters of their UUID.
 fn records(scope: Scope, mut objects: Vec<(String, String, Model)>) -> Vec<Record> {
     objects.sort_by_cached_key(|(_, name, _)| name.to_lowercase());
     let mut groups: IndexMap<String, Vec<usize>> = IndexMap::new();
