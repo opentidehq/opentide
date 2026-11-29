@@ -777,10 +777,9 @@ impl HarfangLabAdvisories {
     }
 }
 
-/// The 0-based file line of each byte offset into a signature's `value`
-/// (`SignatureSite.line_of`): a literal block maps the value's lines one to
-/// one onto the lines after its indicator; any other style places every
-/// offset on the scalar's first line.
+/// The 0-based file line of each byte offset into a signature's `value`: a
+/// literal block maps the value's lines one to one onto the lines after its
+/// indicator; any other style places every offset on the scalar's first line.
 fn signature_lines<'v>(
     text: &str,
     node: &opentide_schema::node::Node,

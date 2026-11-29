@@ -2908,8 +2908,8 @@ const STATE_PROBES: [&str; 4] = [
 ];
 
 /// The ignore rule that hides `.opentide/states/deployment/` of the
-/// workspace at `workspace` from git, with git's own ignore semantics
-/// (`deployment_state_ignore`): the `.gitignore` files of the work tree, the
+/// workspace at `workspace` from git, with git's own ignore semantics:
+/// the `.gitignore` files of the work tree, the
 /// repository's `info/exclude` and `core.excludesFile`; a folder ignored
 /// above the shards hides them too. `None` when git keeps them. Outside a
 /// checkout, the workspace's `.gitignore` files alone are read.

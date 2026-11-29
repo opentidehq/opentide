@@ -296,7 +296,7 @@ impl Workspace {
     /// Assembles the index from the last listing and the parses.
     fn assemble_index(&mut self) {
         // Messages show paths from the working directory, both resolved, as
-        // `_shown_path` compares them (links, `\\?\` on Windows, `/private`).
+        // `shown_path` compares them (links, `\\?\` on Windows, `/private`).
         let display_base = self.fs.resolve(&self.options.roots.cwd);
         self.index = Arc::new(index::assemble(
             &self.config.families,

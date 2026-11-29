@@ -232,7 +232,7 @@ impl Row<'_> {
     }
 }
 
-/// The report (`collect_visibility`, `VisibilityReport.to_dict`).
+/// The visibility report.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn report(index: &Index, inputs: &Inputs) -> Json {
     let empty = Vec::new();

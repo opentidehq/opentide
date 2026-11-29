@@ -84,7 +84,7 @@ fn with_tabstops(lines: &[&str]) -> Vec<String> {
     body
 }
 
-/// One snippet from a template's text (`vs_code_snippet_generator`):
+/// One snippet from a template's text:
 /// `blanks` empty lines first, then the template's lines with tabstops.
 pub fn snippet(template: &str, prefix: &str, blanks: usize, description: Option<&str>) -> Json {
     let lines: Vec<&str> = template.lines().collect();

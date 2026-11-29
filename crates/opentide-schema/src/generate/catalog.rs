@@ -47,8 +47,7 @@ const ENUM_DOC_MAX: usize = 40;
 /// The longest enum doc, in characters, the ellipsis included.
 const DOC_CAP: usize = 160;
 
-/// A reference field's name and the family whose objects it names
-/// (`_REF_LEAF_TO_TYPE`).
+/// A reference field's name and the family whose objects it names.
 pub const REF_LEAVES: [(&str, &str); 3] = [
     ("threats", "threat"),
     ("detection_model", "objective"),

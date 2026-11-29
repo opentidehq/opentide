@@ -135,8 +135,7 @@ impl Sentinel {
             .await
     }
 
-    /// The `alertRules` collection of the tenant's workspace, or one rule
-    /// (`AlertRules._url`).
+    /// The `alertRules` collection of the tenant's workspace, or one rule.
     fn rules_url(cx: TenantContext<'_>, rule_id: Option<&str>) -> Result<String, ConnectorError> {
         let subscription = cx.tenant.secret("azure_subscription_id")?.expose();
         let group = cx.tenant.secret("resource_group")?.expose();
@@ -154,7 +153,7 @@ impl Sentinel {
         Ok(url)
     }
 
-    /// One ARM call (`AlertRules._request`): the token, `api-version` unless
+    /// One ARM call: the token, `api-version` unless
     /// the URL has one, and an error status as [`ArmError`].
     async fn arm(
         &self,
@@ -207,8 +206,8 @@ impl Sentinel {
         }))
     }
 
-    /// Creates or replaces the analytics rule *rule_id* with *rule*
-    /// (`AlertRules.create_or_update`): ARM's answer, `{}` for none.
+    /// Creates or replaces the analytics rule *rule_id* with *rule*: ARM's
+    /// answer, `{}` for none.
     pub async fn create_or_update(
         &self,
         cx: TenantContext<'_>,
@@ -257,7 +256,7 @@ impl Sentinel {
         }
     }
 
-    /// Deletes the analytics rule *rule_id* (`AlertRules.delete`).
+    /// Deletes the analytics rule *rule_id*.
     pub async fn delete(
         &self,
         cx: TenantContext<'_>,
@@ -271,7 +270,7 @@ impl Sentinel {
     }
 
     /// Every analytics rule of the workspace, following `nextLink`
-    /// (`AlertRules.list`) on ARM's origin only, each once, and for at most
+    /// on ARM's origin only, each once, and for at most
     /// [`crate::paging::MAX_PAGES`] pages ([`crate::paging::NextLinks`]): a
     /// link elsewhere, a repeated one or one past the cap is
     /// [`ConnectorError::Answer`], and the token is never sent there.

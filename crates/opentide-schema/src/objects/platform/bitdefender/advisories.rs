@@ -165,8 +165,8 @@ fn criteria_advisories(detection: &Node) -> Vec<Advisory> {
     found
 }
 
-/// Every advisory the rule's `bitdefender` block, as authored, earns
-/// (`bitdefender_advisories`), on the rule's document.
+/// Every advisory the rule's `bitdefender` block, as authored, earns,
+/// on the rule's document.
 pub fn advisories(rule: &Node) -> Vec<Advisory> {
     let Some(block) = get(rule, "configurations").and_then(|configurations| {
         get(configurations, "bitdefender").filter(|block| matches!(block.value, Value::Map(_)))

@@ -714,7 +714,7 @@ fn failed(error: &ApiError) -> RuleFailure {
     }
 }
 
-/// Deploys one rule (`GraylogDeploy.deploy_rule`). A rule's failure is in the
+/// Deploys one rule. A rule's failure is in the
 /// outcome; an `Err` is the tenant's (a refused token, an unsupported
 /// version, an unreachable tenant), which stops the tenant.
 pub async fn deploy_rule(

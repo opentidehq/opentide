@@ -29,9 +29,10 @@
 //!   type; a key that is not a string is written as YAML writes it (`true`,
 //!   `12`).
 //!
-//! The messages are the ones the CLI prints (pydantic-core's wording, which
-//! says what is wrong plainly). Constraints (garde, with the [`crate::Pins`] context) run after a
-//! successful conversion: [`validate`].
+//! The messages are the ones the CLI prints and the SDK's
+//! `ValidationError.errors()` reports as `msg`, in pydantic-core's wording
+//! (the SDK documents that vocabulary). Constraints (garde, with the
+//! [`crate::Pins`] context) run after a successful conversion: [`validate`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

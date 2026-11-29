@@ -247,7 +247,7 @@ revisions! {
     }
 }
 
-/// The rule fields `DetectionRule._harfanglab_yara_rule_name` reads.
+/// The rule fields the HarfangLab YARA rule-name check reads.
 trait NamedRule {
     fn name(&self) -> &str;
     fn harfanglab(&self) -> Option<&HarfangLabConfig>;
@@ -271,8 +271,7 @@ impl NamedRule for RuleV1_1 {
     }
 }
 
-/// `DetectionRule._harfanglab_yara_rule_name` (after): the decomposed
-/// HarfangLab YARA form's rule name must be one libyara takes
+/// The decomposed HarfangLab YARA form's rule name must be one libyara takes
 /// ([`crate::objects::platform::harfanglab::rule_name`]).
 fn harfanglab_yara_rule_name<R: NamedRule>(
     rule: &R,
@@ -288,7 +287,7 @@ fn harfanglab_yara_rule_name<R: NamedRule>(
     }
 }
 
-/// garde: `DetectionRule._harfanglab_yara_rule_name` on a rule built in memory.
+/// garde: the HarfangLab YARA rule-name check on a rule built in memory.
 fn garde_harfanglab_yara_rule_name<R: NamedRule>(rule: &R, _pins: &Pins) -> garde::Result {
     match crate::objects::platform::harfanglab::rule_name(rule.name(), rule.harfanglab()) {
         Some(message) => Err(crate::objects::checks::Violation::value_error(message).into_garde()),

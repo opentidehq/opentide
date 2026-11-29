@@ -320,8 +320,7 @@ mod tests {
 
     #[test]
     fn an_exit_code_outside_the_set_is_not_an_exit_code() {
-        // The reader of `_exit_code` fell back to 1 for a code outside the
-        // set; a typed `ExitCode` cannot hold one.
+        // A typed `ExitCode` cannot hold a code outside the set.
         assert_eq!(ExitCode::from_code(4), None);
         assert_eq!(ExitCode::from_code(-1), None);
         assert_eq!(ExitCode::from_code(130), Some(ExitCode::Interrupted));

@@ -953,7 +953,7 @@ fn failed(error: &ApiError) -> Event {
     }
 }
 
-/// Deploys one rule (`ExabeamDeploy.deploy_rule`). A rule's failure is in
+/// Deploys one rule. A rule's failure is in
 /// the outcome; an `Err` stops the tenant: a refused key, no licence, no
 /// token, or a request other than a create that got no answer.
 pub async fn deploy_rule(

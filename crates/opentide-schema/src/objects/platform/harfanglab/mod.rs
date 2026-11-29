@@ -339,10 +339,9 @@ fn garde_block(block: &HarfangLabConfig, _pins: &Pins) -> garde::Result {
     crate::objects::platform::garde_named("HarfangLabConfig", block)
 }
 
-/// `DetectionRule._harfanglab_yara_rule_name` (after): the decomposed
-/// HarfangLab YARA form names its YARA rule after the Tide rule `name`, and
-/// libyara refuses a keyword, a non-ASCII letter or more than 128 characters.
-/// `None` when the rule has no decomposed HarfangLab YARA block.
+/// The decomposed HarfangLab YARA form names its YARA rule after the Tide
+/// rule `name`, and libyara refuses a keyword, a non-ASCII letter or more than
+/// 128 characters. `None` when the rule has no decomposed HarfangLab YARA block.
 #[must_use]
 pub fn rule_name(name: &str, block: Option<&HarfangLabConfig>) -> Option<String> {
     let yara = block?.yara.as_ref()?;

@@ -596,7 +596,7 @@ impl Splunk {
     }
 
     /// The saved search *name*, or `None` when the tenant answers 404 or no
-    /// entry (`saved_searches[name]` raising `KeyError`).
+    /// entry.
     pub async fn saved_search(
         &self,
         cx: TenantContext<'_>,
@@ -662,7 +662,7 @@ impl Splunk {
         }
     }
 
-    /// Sets *settings* on *saved* (`SavedSearch.update`): its `search` first
+    /// Sets *settings* on *saved*: its `search` first
     /// (the one given, else the one the tenant answered), then the others in
     /// order.
     pub async fn update_saved_search(

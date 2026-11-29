@@ -1393,8 +1393,7 @@ pub(crate) fn phase_outputs(
             Ok(vec![Output::text(at(&snippet.path), snippet.text)])
         }
         // The object vocabularies are built from the index whenever a
-        // schema or a check needs them; the phase writes nothing
-        // (`object_vocab.run`).
+        // schema or a check needs them; the phase writes nothing.
         "vocabs" => Ok(Vec::new()),
         other => Err(format!("Unknown generation phase: {other}")),
     }

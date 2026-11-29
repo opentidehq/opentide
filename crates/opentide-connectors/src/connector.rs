@@ -868,7 +868,7 @@ pub struct LiveCheck {
     /// columns are read from its columns).
     pub result: Option<QueryOutcome>,
     /// Why validation fails the query although the tenant accepted it
-    /// (`LiveQueryValidator.inspect`: Defender's custom-detection columns).
+    /// (Defender's custom-detection columns).
     pub errors: Vec<String>,
     /// The tenant's reservations about the verdict.
     pub warnings: Vec<String>,

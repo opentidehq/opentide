@@ -187,7 +187,7 @@ impl MicrosoftDefender {
     }
 
     /// Every custom detection rule of the tenant, across Graph's pages
-    /// (`MicrosoftDefenderImporter.list_rules`, UC-4.4b): `@odata.nextLink`
+    /// (UC-4.4b): `@odata.nextLink`
     /// is followed on Graph's origin only, each once, and for at most
     /// [`crate::paging::MAX_PAGES`] pages ([`crate::paging::NextLinks`]: a
     /// link elsewhere never receives the token), and an error answer is an
@@ -367,8 +367,7 @@ impl MicrosoftDefender {
     }
 
     /// `validate query --live`'s check of one rule query: a search for one
-    /// row, then the columns a custom detection needs
-    /// (`MicrosoftDefenderQueryValidator.inspect`).
+    /// row, then the columns a custom detection needs.
     pub async fn check(
         &self,
         cx: TenantContext<'_>,

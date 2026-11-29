@@ -206,7 +206,7 @@ fn health(rule: &Json, deployment: &Json, outcome: &mut RuleOutcome) {
     }
 }
 
-/// Deploys one rule (`GoogleSecopsDeploy.deploy_rule`). A rule's failure is
+/// Deploys one rule. A rule's failure is
 /// in the outcome; an `Err` is the tenant's (refused credentials, an
 /// instance that cannot be reached), which stops the tenant.
 ///

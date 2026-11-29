@@ -449,7 +449,7 @@ impl Authorizer {
     }
 
     /// The headers a request carries: `Authorization` and, with a quota
-    /// project, `x-goog-user-project` (`Credentials.apply`).
+    /// project, `x-goog-user-project`.
     ///
     /// # Errors
     ///

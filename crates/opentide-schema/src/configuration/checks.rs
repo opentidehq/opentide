@@ -67,8 +67,8 @@ pub(crate) fn is_toml(name: &str) -> bool {
     name.ends_with(".toml")
 }
 
-/// The parts of a path, `/` or `\` separated, as `PurePosixPath.parts`: a
-/// leading `/` is a part, empty and `.` segments are dropped.
+/// The parts of a path, `/` or `\` separated: a leading `/` is a part, empty
+/// and `.` segments are dropped.
 fn parts(path: &str) -> Vec<String> {
     let path = path.replace('\\', "/");
     let mut out = Vec::new();
@@ -91,7 +91,7 @@ fn stem(name: &str) -> &str {
 }
 
 /// The router key of a configuration file path, or `None` when it is not
-/// one (`configuration_file_key`). `path` may be absolute or relative to
+/// one. `path` may be absolute or relative to
 /// `.opentide/configurations/`; only the file name, and the `platforms`
 /// folder for a platform file, are read.
 pub fn file_key(path: &str) -> Option<String> {
@@ -190,7 +190,7 @@ pub fn bundled_status_names() -> Vec<String> {
     status_names(&bundled::layer("deployment.toml"))
 }
 
-/// The findings of a configuration text (`configuration_text_issues`).
+/// The findings of a configuration text.
 pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> {
     match toml::parse(text) {
         Ok(document) => file_issues(path, &document, layers),
@@ -208,7 +208,7 @@ pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> 
     }
 }
 
-/// The findings of a parsed configuration file (`configuration_file_issues`).
+/// The findings of a parsed configuration file.
 pub fn file_issues(path: &str, document: &Node, layers: &Layers<'_>) -> Vec<Finding> {
     let parts = parts(path);
     let count = parts.len();
@@ -564,7 +564,7 @@ pub fn configurations_directory(path: &str) -> Option<(String, String)> {
 }
 
 /// The findings an editor shows for a buffer under
-/// `.opentide/configurations/` (`configuration_buffer_issues`): the buffer
+/// `.opentide/configurations/`: the buffer
 /// merged onto the bundled file, then the parent instance's file of the same
 /// name, as [`super::resolve`] merges them. A file with no model gets
 /// nothing (`not_a_configuration_file` is for the command line).
@@ -594,8 +594,8 @@ pub fn buffer_issues(path: &str, text: &str, context: &BufferContext) -> Vec<Fin
 }
 
 /// Every merged configuration document of a resolved workspace, checked as
-/// `validate --check configuration` reports them
-/// (`workspace_configuration_issues`): each finding's message names the file
+/// `validate --check configuration` reports them:
+/// each finding's message names the file
 /// and key, its context the file. Sharing has its own check; a platform
 /// plugin's file is its own.
 pub fn workspace_issues(resolved: &Node) -> Vec<Finding> {
@@ -669,7 +669,7 @@ fn named(issue: Finding, file_key: &str) -> Finding {
 }
 
 /// The findings of `sharing.toml` across the configuration layers, as
-/// `validate --check sharing-config` reports them (`load_sharing`). Each
+/// `validate --check sharing-config` reports them. Each
 /// layer is `(folder, sharing.toml text if the file exists, whether
 /// sharing/ exists)`, bundled first; the file path of every finding is the
 /// last `sharing.toml` that exists.

@@ -598,8 +598,8 @@ fn path(parts: &[PathSegment], last: &str) -> Vec<PathSegment> {
     out
 }
 
-/// A mapping's value at `name`, a null left out (`as_authored`: a key whose
-/// value is null is the key not written).
+/// A mapping's value at `name`, a null left out: a key whose value
+/// is null is the key not written.
 fn field<'n>(node: &'n Node, name: &str) -> Option<&'n Node> {
     node.get(name)
         .map(AsRef::as_ref)
@@ -1295,8 +1295,7 @@ fn name_steps() -> usize {
 /// `in_scope`, among `rules` (UUID and document): two enabled blocks that
 /// resolve to one name, compared under full Unicode case folding as the
 /// connector matches names on deploy (`ﬁle` and `FILE`, `ß` and `ss`, are one
-/// name); a block with no `name` whose rule name is longer than 128 characters
-/// (`exabeam_name_issues`).
+/// name); a block with no `name` whose rule name is longer than 128 characters.
 pub fn name_findings<'r>(
     rules: &[(&'r str, &'r Node)],
     in_scope: impl IntoIterator<Item = &'r str>,
@@ -1424,8 +1423,8 @@ pub fn ordered_minutes(sequences: &[std::sync::Arc<Node>]) -> Option<u64> {
     Some(needed)
 }
 
-/// Every advisory a rule's `exabeam` block, as authored, earns
-/// (`exabeam_advisories`), each one of [`ADVISORY_CODES`].
+/// Every advisory a rule's `exabeam` block, as authored, earns,
+/// each one of [`ADVISORY_CODES`].
 pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
     let Some(block) = rule_block(rule) else {
         return Vec::new();

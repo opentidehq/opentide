@@ -483,8 +483,8 @@ const LOGO: [&str; 20] = [
 /// Terminal columns the logo needs, with its two-column indent.
 const LOGO_MIN_WIDTH: usize = 82;
 
-/// The logo's rows, two pixel rows to a line in upper half-blocks
-/// (`brand.render`), two columns in.
+/// The logo's rows, two pixel rows to a line in upper half-blocks, two
+/// columns in.
 fn logo(colour: Colour) -> Vec<Text> {
     crate::render::brand::grid(&LOGO, colour)
         .into_iter()

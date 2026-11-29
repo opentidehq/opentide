@@ -277,7 +277,7 @@ pub enum FindError {
 }
 
 impl Elastic {
-    /// One page of the space's rules (`ElasticClient.find_rules`):
+    /// One page of the space's rules:
     /// `GET <kibana>[/s/<space>]/api/detection_engine/rules/_find`.
     ///
     /// # Errors
@@ -312,7 +312,7 @@ impl Elastic {
     }
 }
 
-/// The tenant's addresses and key (`ElasticClient.__init__`).
+/// The tenant's addresses and key.
 struct Client {
     kibana_base: String,
     elasticsearch: String,

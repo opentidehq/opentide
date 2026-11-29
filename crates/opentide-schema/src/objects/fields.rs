@@ -37,8 +37,7 @@ pub fn model_schema(identifier: &str) -> Option<&'static Value> {
         .map(|(_, schema)| schema)
 }
 
-/// The schema of the newest object revision of `family` that has a model
-/// (`latest_model_for_family`).
+/// The schema of the newest object revision of `family` that has a model.
 pub fn newest_model_schema(family: &str) -> Option<&'static Value> {
     models()
         .iter()

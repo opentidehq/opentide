@@ -68,11 +68,11 @@ impl RootOptions {
 /// Where a run's workspace is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roots {
-    /// The repository root (`get_repo_root`): `--repo` or
+    /// The repository root: `--repo` or
     /// `OPENTIDE_REPO_ROOT` as given (made absolute), else the nearest
     /// workspace root.
     pub repo: PathBuf,
-    /// The detection workspace (`discover_workspace`), resolved.
+    /// The detection workspace, resolved.
     pub workspace: PathBuf,
     /// Whether `OPENTIDE_TIDE_WORKSPACE` placed it.
     pub tide_workspace: bool,

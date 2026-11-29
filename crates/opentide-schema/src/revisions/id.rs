@@ -58,8 +58,7 @@ impl SchemaId {
         Self::from_version_string(family, version)
     }
 
-    /// An identifier from a family and a version text, `1.0` or `1`
-    /// (`SchemaVersion.from_version_string`).
+    /// An identifier from a family and a version text, `1.0` or `1`.
     pub fn from_version_string(family: &str, version: &str) -> Result<Self, SchemaIdError> {
         let (major, minor) = match version.split_once('.') {
             Some((major, minor)) => (number(major, version)?, number(minor, version)?),
@@ -83,7 +82,7 @@ impl SchemaId {
         self.minor
     }
 
-    /// `family::major.minor` (`SchemaVersion.as_identifier`).
+    /// `family::major.minor`.
     pub fn as_identifier(&self) -> String {
         self.to_string()
     }

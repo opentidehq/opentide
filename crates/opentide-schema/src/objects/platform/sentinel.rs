@@ -83,8 +83,8 @@ pub struct SentinelTrigger {
 }
 
 /// A Sentinel duration (`frequency`, `lookback`, `grouping_lookback`, a
-/// string `suppression`): what deploy converts to ISO 8601
-/// (`iso_duration_timedelta`). ISO 8601 with weeks, days and a time part, any
+/// string `suppression`): what deploy converts to ISO 8601.
+/// ISO 8601 with weeks, days and a time part, any
 /// case (`PT1H`, `P1D`, `p1w`), or the shorthand `<n>d<n>h<n>m<n>s` (`30m`,
 /// `1h10m`), around blanks; empty is left to deploy, which asks for the
 /// value where it needs one. Validation refuses what deploy cannot convert:

@@ -209,7 +209,7 @@ pub enum PlanError {
     Failed(String),
 }
 
-/// The rules a run deploys, per platform (`make_deploy_plan`).
+/// The rules a run deploys, per platform.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Selection {
     /// Rule UUIDs per platform, platforms in the order rules name them.
@@ -541,7 +541,7 @@ pub fn tenant_skip_reason(name: &str, manual: bool, listed: &[String]) -> Option
     manual.then_some("manual tenant: only rules that list it under tenants reach it")
 }
 
-/// The tenants a rule's block reaches (`tenants_resolver`): those listed by
+/// The tenants a rule's block reaches: those listed by
 /// the block when it lists any, else every tenant that is not `manual`, each
 /// when it accepts a run strategy that deploys the block's status.
 pub fn rule_tenants<'t>(
@@ -781,7 +781,7 @@ pub fn tally(changes: &[Change]) -> IndexMap<&'static str, usize> {
         .collect()
 }
 
-/// `Plan: 1 to create, 0 to update, 0 to disable, 0 to delete` (`plan_message`).
+/// `Plan: 1 to create, 0 to update, 0 to disable, 0 to delete`.
 pub fn message(changes: &[Change]) -> String {
     let counts = tally(changes);
     let mut parts: Vec<String> = ACTIONS

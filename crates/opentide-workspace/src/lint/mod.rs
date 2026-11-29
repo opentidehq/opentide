@@ -1275,7 +1275,7 @@ fn lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A trimmed string with something in it (`_as_str`).
+/// A trimmed string with something in it.
 fn as_str(node: Option<&Node>) -> Option<String> {
     node.and_then(|node| node.value.as_str())
         .map(str::trim)
@@ -1820,7 +1820,7 @@ fn reviewed_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Draft
 }
 
 /// The mapping at the dotted `path` under `root` (`""` is `root`), or
-/// `None` when there is none (`_mapping_at`).
+/// `None` when there is none.
 fn mapping_at<'n>(root: &'n Node, path: &str) -> Option<&'n Node> {
     let mut current = root;
     for part in path.split('.').filter(|_| !path.is_empty()) {
@@ -1829,8 +1829,8 @@ fn mapping_at<'n>(root: &'n Node, path: &str) -> Option<&'n Node> {
     matches!(current.value, Value::Map(_)).then_some(current)
 }
 
-/// One note per field the templates ask for and validation does not require
-/// (`_recommended_findings`). The fields are the catalog's
+/// One note per field the templates ask for and validation does not require.
+/// The fields are the catalog's
 /// ([`opentide_schema::generate::catalog::recommended_fields`]), so lint
 /// reports what the editor reports, with no engine. A field counts as missing
 /// only inside a mapping the object has; an unknown schema is validate's.
