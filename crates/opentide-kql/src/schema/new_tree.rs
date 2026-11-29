@@ -13,7 +13,7 @@ use crate::Catalog;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{
     child as child_of, ident, legacy_kind, literal_kind, name, simple_call, simple_ident,
-    simple_primary, span, text, token_span, tokens,
+    simple_primary, span, string_value, text, token_span, tokens,
 };
 use foldhash::{HashMap, HashMapExt, HashSet};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
@@ -515,11 +515,12 @@ impl<'a> Pass<'a> {
             if let Some(arg) = args.first().and_then(simple_primary)
                 && literal_kind(&arg) == Some(K::STRING)
             {
-                let text = self.text(&arg);
-                // An obfuscated name (`table(h"SigninLogs")`) names the table too.
-                let text = text.strip_prefix(['h', 'H']).unwrap_or(text);
-                let table = text.trim_matches(|c| c == '"' || c == '\'' || c == '@');
-                return self.named_source(table, scope).unwrap_or_else(Schema::open);
+                // An obfuscated name (`table(h"SigninLogs")`) or a run of
+                // literals (`table("Signin" 'Logs')`) names the table too.
+                let table = string_value(&arg).unwrap_or_default();
+                return self
+                    .named_source(&table, scope)
+                    .unwrap_or_else(Schema::open);
             }
             return Schema::open();
         }

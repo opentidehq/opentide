@@ -837,3 +837,44 @@ fn graph_operators_parse_as_kusto_parses_them_and_their_broken_twins_do_not() {
         assert!(!errors(source).is_empty(), "{source} parses");
     }
 }
+
+/// #1374: a run of adjacent string literals is one `LITERAL` holding every
+/// string token, in function arguments and `in (...)` too; the tree stays
+/// lossless and an unterminated literal in the run recovers.
+#[test]
+fn adjacent_string_literals_are_one_literal_node() {
+    let literals = |source: &str| -> Vec<Vec<String>> {
+        assert!(errors(source).is_empty(), "{source}: {:?}", errors(source));
+        let tree = SyntaxNode::new_root(parse(source).green);
+        assert_eq!(tree.to_string(), source);
+        tree.descendants()
+            .filter(|n| n.kind() == K::LITERAL)
+            .map(|n| {
+                n.children_with_tokens()
+                    .filter_map(rowan::NodeOrToken::into_token)
+                    .filter(|t| t.kind() == K::STRING)
+                    .map(|t| t.text().to_owned())
+                    .collect()
+            })
+            .collect()
+    };
+    assert_eq!(
+        literals("print x = \"a\" 'b' @\"c\" h\"d\""),
+        [["\"a\"", "'b'", "@\"c\"", "h\"d\""]]
+    );
+    assert_eq!(literals("print x = \"é\"\n'😀'"), [["\"é\"", "'😀'"]]);
+    assert_eq!(
+        literals("T | where a in (\"x\" 'y', \"z\") | extend b = f(\"p\" 'q', 1)"),
+        [
+            vec!["\"x\"", "'y'"],
+            vec!["\"z\""],
+            vec!["\"p\"", "'q'"],
+            vec![],
+        ]
+    );
+    // An unterminated second literal is an error token, not part of the run.
+    let source = "print x = \"a\" \"b";
+    let parsed = parse(source);
+    assert_eq!(SyntaxNode::new_root(parsed.green).to_string(), source);
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+}

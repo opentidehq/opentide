@@ -415,7 +415,9 @@ StarExpr = '*'
 ToscalarExpr = 'toscalar' '(' body:TabularExpression ')'
 ParenExpr = '(' Expr ')'
 NameRef = name:('ident' | 'quoted_ident')
-Literal = value:('string' | 'number' | 'boolean' | 'null' | 'timespan' | 'typed_literal')
+// A run of adjacent strings (`"a" 'b'`) is one constant: `value` is the first
+// token and `more` the rest.
+Literal = value:('string' | 'number' | 'boolean' | 'null' | 'timespan' | 'typed_literal') more:'string'*
 
 // `dynamic([1, "a"])`, `dynamic({"k": null})`, `dynamic(null)`.
 DynamicLiteral = 'dynamic' '(' JsonValue? ')'

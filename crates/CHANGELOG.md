@@ -125,6 +125,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ### Fixed
 
+#### `opentide-kql`
+
+- **A run of adjacent string literals is one `Literal`** ([opentide#1374](https://github.com/opentidehq/opentide/issues/1374)). The parser took a single `string` token, so `"a" 'b'` was a syntax error where Kusto reads one string. `primary` now bumps every string token of the run into one `LITERAL` node (lossless, trivia between the tokens kept); the `.ungram` rule is `Literal = value:(...) more:'string'*`, so `Literal::more()` yields the tokens after `value()`. `table("a" 'b')` reads the concatenated name. An unterminated literal after the run is an error token as before.
+
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.

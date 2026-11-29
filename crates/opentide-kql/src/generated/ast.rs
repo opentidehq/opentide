@@ -5959,7 +5959,7 @@ impl ParenExpr {
     }
 }
 
-/// `Literal = value:('string' | 'number' | 'boolean' | 'null' | 'timespan' | 'typed_literal')`
+/// `Literal = value:('string' | 'number' | 'boolean' | 'null' | 'timespan' | 'typed_literal') more:'string'*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Literal {
     syntax: SyntaxNode,
@@ -5992,6 +5992,10 @@ impl Literal {
                 T![typed_literal],
             ],
         )
+    }
+    /// The token child.
+    pub fn more(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
     }
 }
 
@@ -10282,14 +10286,17 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::LITERAL as u16,
         name: "Literal",
-        text: "value:('string' | 'number' | 'boolean' | 'null' | 'timespan' | 'typed_literal')",
-        rule: Rule::Alt(&[
-            Rule::Kind(T![string] as u16),
-            Rule::Kind(T![number] as u16),
-            Rule::Kind(T![boolean] as u16),
-            Rule::Kind(T![null] as u16),
-            Rule::Kind(T![timespan] as u16),
-            Rule::Kind(T![typed_literal] as u16),
+        text: "value:('string' | 'number' | 'boolean' | 'null' | 'timespan' | 'typed_literal') more:'string'*",
+        rule: Rule::Seq(&[
+            Rule::Alt(&[
+                Rule::Kind(T![string] as u16),
+                Rule::Kind(T![number] as u16),
+                Rule::Kind(T![boolean] as u16),
+                Rule::Kind(T![null] as u16),
+                Rule::Kind(T![timespan] as u16),
+                Rule::Kind(T![typed_literal] as u16),
+            ]),
+            Rule::Rep(&Rule::Kind(T![string] as u16)),
         ]),
     },
     NodeRule {
