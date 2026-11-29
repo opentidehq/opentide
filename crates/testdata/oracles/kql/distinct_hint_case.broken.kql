@@ -1,0 +1,1 @@
+SigninLogs | distinct hint.Strategy=shuffle UserPrincipalName

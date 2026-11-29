@@ -151,3 +151,5 @@ wiremock.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 # `connectors`: the platform registry a connection's settings are held to.
 opentide-schema.workspace = true
+# `queries`: several validate and lint runs on one thread pool (tests/shared_pool.rs).
+rayon.workspace = true

@@ -661,6 +661,7 @@ fn kql_named_rules_are_known() {
         "top_nested_others",
         "top_nested_by",
         "star_arg",
+        "argument_list",
         "json_array",
         "json_object",
         "json_property",

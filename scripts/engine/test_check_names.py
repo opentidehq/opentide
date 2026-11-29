@@ -1,7 +1,7 @@
 """Tests for the lineage guard of scripts/engine/check-names.sh (#2197): a
-comment in a crate's sources that cites the retired Python CLI as the reason
-for a behaviour fails, except in the files LINEAGE_PENDING lists, and a listed
-file that no longer matches must come off the list.
+comment in a crate's or xtask's sources that cites the retired Python CLI as
+the reason for a behaviour fails, except in the files LINEAGE_PENDING lists,
+and a listed file that no longer matches must come off the list.
 
     python3 -m unittest discover -s scripts/engine -p 'test_check_names.py'
 """
@@ -91,6 +91,9 @@ class LineageGuardTest(unittest.TestCase):
             "// match Python.",
             "// Python's `int()` takes it",
             "// the frozen Python models",
+            "//! ported from the Python package's `sync_upstream`",
+            "// The Python check read the docstrings",
+            "// copied from Python",
         ):
             with self.subTest(phrase=phrase):
                 self.write("crates/a/src/lib.rs", f"{phrase}\nfn f() {{}}\n")
@@ -116,6 +119,27 @@ class LineageGuardTest(unittest.TestCase):
     def test_only_sources_are_scanned(self) -> None:
         self.write("crates/a/tests/it.rs", "// match Python.\n")
         self.assertEqual(self.run_check().returncode, 0)
+
+    def test_xtask_sources_are_scanned(self) -> None:
+        self.write("xtask/src/vocab.rs", "//! ported from the Python package.\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("xtask/src/vocab.rs:1:", result.stdout)
+
+    def test_xtask_live_python_baseline_is_not_scanned(self) -> None:
+        # The benchmarks and the fault corpus run a pinned Python CLI release.
+        for path in ("xtask/src/bench/mod.rs", "xtask/src/corpus/cli.rs"):
+            self.write(path, "/// The baseline: the Python CLI at the frozen tag.\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_word_ending_in_ported_passes(self) -> None:
+        self.write(
+            "crates/a/src/lib.rs",
+            '#![expect(missing_docs, reason = "imported from language-server")]\n',
+        )
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_pending_file_may_keep_its_phrase_until_swept(self) -> None:
         result = self.run_check()

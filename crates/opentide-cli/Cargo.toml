@@ -156,7 +156,7 @@ tracing-subscriber.workspace = true
 # `mcp start` (UC-3.7, #829): the official Rust MCP SDK serves the protocol on
 # stdio, on a current-thread tokio runtime (stdin, and the duplicate of stdout
 # the frames go to).
-rmcp = { version = "3.9", default-features = false, features = ["server"] }
+rmcp = { version = "3.12", default-features = false, features = ["server"] }
 # Only the features tokio builds on wasm32 here; `fs` and `io-std`, which
 # `mcp start`'s native transport needs, are added off WASI below.
 tokio = { workspace = true, features = ["rt", "io-util", "sync", "time", "macros"] }

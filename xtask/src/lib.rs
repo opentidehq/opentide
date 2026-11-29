@@ -12,6 +12,7 @@ pub mod conformance;
 pub mod corpus;
 pub mod coverage;
 pub mod files;
+pub mod languages;
 pub mod layers;
 pub mod lsp;
 pub mod parallel;

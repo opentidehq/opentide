@@ -1,0 +1,27 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T | take -1 | limit + 2\")"
+---
+SOURCE_FILE@0..23
+  QUERY@0..23
+    TABULAR_EXPRESSION@0..23
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      TAKE_OPERATOR@4..11
+        TAKE_KW@4..8 "take"
+        WHITESPACE@8..9 " "
+        MINUS@9..10 "-"
+        NUMBER@10..11 "1"
+      WHITESPACE@11..12 " "
+      PIPE@12..13 "|"
+      WHITESPACE@13..14 " "
+      LIMIT_OPERATOR@14..23
+        LIMIT_KW@14..19 "limit"
+        WHITESPACE@19..20 " "
+        PLUS@20..21 "+"
+        WHITESPACE@21..22 " "
+        NUMBER@22..23 "2"
