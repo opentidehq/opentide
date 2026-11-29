@@ -272,7 +272,7 @@ fn check_languages() -> Result<bool> {
             "check-languages: {} query languages, {} artefacts each; {} found, {} grandfathered \
              (xtask/src/languages.rs EXCEPTIONS)",
             report.languages,
-            languages::Artefact::ALL.len(),
+            languages::Artefact::every().len(),
             report.found,
             report.waived
         );
