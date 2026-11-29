@@ -19,7 +19,6 @@ fn a_reference_is_not_checked_against_a_snapshot_of_uuids() {
             ]}"#
             .into(),
         ),
-        deprecations: None,
         visibility: None,
     })
     .expect("install");

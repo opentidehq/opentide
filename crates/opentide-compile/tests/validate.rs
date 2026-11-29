@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use opentide_compile::validate::Compilers;
 use opentide_workspace::diagnostic::ContextValue;
-use opentide_workspace::validate::{Check, Options as ValidateOptions, Validation};
+use opentide_workspace::validate::{
+    Check, CompileCheck, CompileFailure, CompileRule, Options as ValidateOptions, Validation,
+};
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
 const SENTINEL_RULE: &str = "/ws/objects/rules/rule-0001-sentinel-kql.yaml";
@@ -132,13 +134,93 @@ fn a_rule_sentinel_cannot_compile_fails_validate() {
     // The deepest key the file has: `grouping`, line 37 (36 from 0).
     assert_eq!(issue.yaml_line, Some(36));
     assert_eq!((issue.line, issue.column), (Some(37), Some(5)));
-    // Opentide 0.23.0's checks: the compile codes are no check's own.
-    assert!(
-        validation
-            .checks
+    // The compile check is the `schema` check's, so a compile code fails it
+    // and no other (#1909; 0.23.0 reported it `passed`).
+    assert_eq!(statuses(&validation), schema_failed());
+}
+
+/// `checks`, as (check, status) pairs.
+fn statuses(validation: &Validation) -> Vec<(Check, &'static str)> {
+    validation.checks.clone()
+}
+
+/// The default checks' statuses of a run only `schema` fails.
+fn schema_failed() -> Vec<(Check, &'static str)> {
+    Check::DEFAULT
+        .into_iter()
+        .map(|check| {
+            (
+                check,
+                if check == Check::Schema {
+                    "failed"
+                } else {
+                    "passed"
+                },
+            )
+        })
+        .collect()
+}
+
+/// A stand-in compiler that refuses every rule once under each code the
+/// compilers have.
+struct EveryCode;
+
+impl CompileCheck for EveryCode {
+    fn check(
+        &self,
+        _ws: &Workspace,
+        rules: &[CompileRule<'_>],
+        _enabled: &std::collections::BTreeSet<String>,
+    ) -> Vec<Vec<CompileFailure>> {
+        rules
             .iter()
-            .all(|(_, status)| *status == "passed")
-    );
+            .map(|_| {
+                opentide_compile::rule::codes::ALL
+                    .iter()
+                    .map(|code| CompileFailure {
+                        platform: "sentinel".to_owned(),
+                        code: (*code).to_owned(),
+                        message: format!("{code} here"),
+                        hint: None,
+                        field_path: Vec::new(),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+/// Each code of the compilers' list fails the `schema` check, not only the
+/// three the corpus edits reach (#1909).
+#[test]
+fn every_compile_code_fails_the_schema_check() {
+    for code in opentide_compile::rule::codes::ALL {
+        struct One(&'static str);
+        impl CompileCheck for One {
+            fn check(
+                &self,
+                ws: &Workspace,
+                rules: &[CompileRule<'_>],
+                enabled: &std::collections::BTreeSet<String>,
+            ) -> Vec<Vec<CompileFailure>> {
+                let mut found = EveryCode.check(ws, rules, enabled);
+                for failures in &mut found {
+                    failures.retain(|failure| failure.code == self.0);
+                }
+                found
+            }
+        }
+        let validation = corpus(&[]).validate(&ValidateOptions {
+            compile_check: Some(&One(code)),
+            ..ValidateOptions::default()
+        });
+        assert!(
+            codes(&validation).iter().all(|found| *found == code) && !codes(&validation).is_empty(),
+            "{code}: {:?}",
+            codes(&validation)
+        );
+        assert_eq!(statuses(&validation), schema_failed(), "{code}");
+    }
 }
 
 #[test]

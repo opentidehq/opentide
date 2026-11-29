@@ -305,6 +305,15 @@ pub mod parse_facts {
             .map(ToString::to_string)
             .collect()
     }
+
+    /// What reading every accessor of the typed AST over the tree of
+    /// `source` found (the generated `exercise`,
+    /// `opentide_parse::conformance::Visits`).
+    #[must_use]
+    pub fn accessor_visits(source: &str) -> opentide_parse::conformance::Visits {
+        let root = SyntaxNode::new_root(crate::parser::parse(source).green);
+        crate::ast::exercise(&root, crate::parser::GRAMMAR)
+    }
 }
 
 /// Whether `source` parses without an error: the parse alone, with no

@@ -1467,6 +1467,16 @@ fn sysdig_records_a_rule_created_before_its_policies_failed() {
             .contains("HTTP 500"),
         "{rows:?}"
     );
+    // The code leads the row's error, as every other platform's does
+    // (#1909).
+    assert!(
+        rows[0]
+            .1
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("sysdig_request_failed: "),
+        "{rows:?}"
+    );
     let state = std::fs::read_to_string(
         ws.path()
             .join(format!(".opentide/states/deployment/{uuid}.json")),
@@ -3134,12 +3144,35 @@ fn a_datadog_deploy_sends_the_body_its_dry_run_shows() {
     assert_eq!(&request.get("body").unwrap().to_compact(), body);
 }
 
+/// `lab`'s `[[modifiers]]` for [`a_sysdig_deploy_sends_the_body_its_dry_run_shows`]:
+/// one on each of `macros`, `lists` and `exceptions`, in non-ASCII text.
+const SYSDIG_MODIFIERS: &str = "[[modifiers]]\nname = \"lab\"\n[modifiers.conditions]\ntenants = \
+     [\"lab\"]\n[modifiers.modifications]\nmacros = [{ name = \"m\", condition = \
+     \"proc.exe = \\\"/ü/😀\\\"\" }]\nlists = [{ name = \"l\", items = [\"é😀\", \"ünï\"] }]\n\
+     exceptions = [{ name = \"e\", fields = \"proc.name\", values = [\"ß😀\"] }]\n";
+
+/// The body carries the values [`SYSDIG_MODIFIERS`] set, not the file's.
+fn assert_sysdig_modifiers_applied(body: &str) {
+    for part in [
+        "proc.exe = \\\"/ü/😀\\\"",
+        "proc.pname in ( é😀, ünï )",
+        "\"values\":[\"ß😀\"]",
+    ] {
+        assert!(body.contains(part), "{part} not in {body}");
+    }
+    for part in ["base", "bash", "\"sh\""] {
+        assert!(!body.contains(part), "{part} in {body}");
+    }
+}
+
 /// The rule body a Sysdig deploy sends is, byte for byte, the `api_request`
 /// the dry run shows for that tenant (#1952: both compile through
 /// `compiler::Sysdig`), and the policy the rule is added to is the one the
 /// dry run shows beside it. The dry run compiles for the run's first tenant,
 /// so the body carries the tenant's tags; it used to compile for no tenant
-/// and leave them out. The rule's non-ASCII text goes through as written.
+/// and leave them out. The rule's non-ASCII text goes through as written, and
+/// so does the tenant's `[[modifiers]]` on `macros`, `lists` and `exceptions`
+/// (#2196), which the compile reads from the rule's node.
 #[test]
 fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
     use wiremock::matchers::{method, path};
@@ -3167,14 +3200,16 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
             .await;
     });
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
-                 spawned_process and proc.name = \"é😀\"\n    tags: [container]\n    \
-                 policies: [\"Blöck 😀\"]\n";
+                 spawned_process and proc.name = \"é😀\" and m and proc.pname in (l)\n    \
+                 tags: [container]\n    policies: [\"Blöck 😀\"]\n    macros:\n      - name: m\n        \
+                 condition: proc.exe = base\n    lists:\n      - name: l\n        items: [bash]\n    \
+                 exceptions:\n      - name: e\n        fields: proc.name\n        values: [sh]\n";
     let ws = workspace(
         "sysdig",
         "lab",
         &format!(
             "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n\
-             tags = [\"team:é😀\"]\n",
+             tags = [\"team:é😀\"]\n\n{SYSDIG_MODIFIERS}",
             server.uri()
         ),
         &[(
@@ -3233,6 +3268,7 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
     assert_eq!(created.len(), 1, "{err}");
     let body = &created[0];
     assert!(body.contains("team:é😀") && body.contains("é😀"), "{body}");
+    assert_sysdig_modifiers_applied(body);
     assert_eq!(&entry.get("api_request").unwrap().to_compact(), body);
     assert_eq!(entry.get("tenant").and_then(Json::as_str), Some("lab"));
     assert_eq!(
@@ -4086,6 +4122,233 @@ fn exabeam_stops_a_tenant_refusing_the_token_on_a_rule() {
     rt.block_on(server.verify());
     assert_failed_before_any_rule(&sent, "exabeam", "lab", "");
     assert_tenant_stopped(&sent, "lab");
+}
+
+/// An Exabeam tenant that signs in and then never answers the first rule's
+/// first request (the connection closes once it is read) fails with
+/// `exabeam_tenant_unreachable`, and the code leads the tenant's error, as a
+/// rule's failure's does (#1909). The connector's text carries no code of
+/// its own for a request that got no answer.
+#[test]
+fn exabeam_names_the_code_of_a_tenant_that_never_answers() {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        // The sign-in is answered; every later request is read, then dropped.
+        let mut answered = false;
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buffer = vec![0_u8; 65536];
+            let _ = stream.read(&mut buffer);
+            if !answered {
+                answered = true;
+                let body = r#"{"access_token": "t1", "token_type": "Bearer", "expires_in": 14400}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: \
+                     {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        }
+    });
+    let setup = format!(
+        "region = \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\nclient_secret = \
+         \"$EXABEAM_CLIENT_SECRET\"\napi_url = \"http://{address}/\"\n"
+    );
+    let env = Env::from_pairs([
+        ("EXABEAM_CLIENT_ID".to_owned(), "id".to_owned()),
+        ("EXABEAM_CLIENT_SECRET".to_owned(), "secret".to_owned()),
+    ]);
+    let ws = workspace(
+        "exabeam",
+        "lab",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "First rule",
+                "00000000-0000-4000-8099-000000000213",
+                "A.",
+                EXABEAM_BLOCK,
+            ),
+        )],
+    );
+    let (sent, text) = deploy(
+        ws.path(),
+        "exabeam",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_failed_before_any_rule(&sent, "exabeam", "lab", "exabeam_tenant_unreachable: ");
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    let error = failures[0].get("error").and_then(Json::as_str).unwrap();
+    assert_eq!(
+        error.matches("exabeam_tenant_unreachable").count(),
+        1,
+        "{text}"
+    );
+}
+
+/// A Datadog tenant that never answers (the connection closes once the
+/// request is read) fails with `datadog_tenant_unreachable`, and the code
+/// leads the tenant's error, as a rule's failure's does (#1909). The
+/// connector's text carries no code of its own for a request that got no
+/// answer.
+#[test]
+fn datadog_names_the_code_of_a_tenant_that_never_answers() {
+    use std::io::Read as _;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buffer = vec![0_u8; 65536];
+            let _ = stream.read(&mut buffer);
+        }
+    });
+    let setup = format!(
+        "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\napi_url = \
+         \"http://{address}/\"\n[tenants.setup.notifications]\nsoc = \"@slack-soc\"\n"
+    );
+    let env = Env::from_pairs([
+        ("DD_API_KEY".to_owned(), "api".to_owned()),
+        ("DD_APP_KEY".to_owned(), "app".to_owned()),
+    ]);
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "Failed logins",
+                "00000000-0000-4000-8099-0000000000d2",
+                "Failed logins.",
+                DATADOG_BLOCK,
+            ),
+        )],
+    );
+    let (sent, text) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_failed_before_any_rule(&sent, "datadog", "eu", "datadog_tenant_unreachable: ");
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    let error = failures[0].get("error").and_then(Json::as_str).unwrap();
+    assert_eq!(
+        error.matches("datadog_tenant_unreachable").count(),
+        1,
+        "{text}"
+    );
+}
+
+/// An Elastic rule Kibana refuses (a create that answers `500`) fails with
+/// the code of its step, which leads the row's error before the status, as a
+/// rule's failure's does on the other platforms (#1909).
+#[test]
+fn elastic_names_the_code_of_a_rule_kibana_refuses() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let broken = "00000000-0000-4000-8099-000000000146";
+    {
+        use wiremock::matchers::{method, path, path_regex};
+        rt.block_on(async {
+            wiremock::Mock::given(method("GET"))
+                .and(path_regex("/_field_caps$"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"indices": ["logs-1"], "fields": {}})),
+                )
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/detection_engine/rules"))
+                .respond_with(wiremock::ResponseTemplate::new(404))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/detection_engine/rules"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(500)
+                        .set_body_json(serde_json::json!({"message": "storage down"})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+        });
+    }
+    let ws = elastic_workspace(
+        &server.uri(),
+        &[(
+            "a.yaml",
+            "Broken rule",
+            broken,
+            elastic_block("STAGING", ""),
+        )],
+    );
+    let env = Env::from_pairs([("ELASTIC_API_KEY".to_owned(), "key".to_owned())]);
+    let (sent, text) = deploy(
+        ws.path(),
+        "elastic",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert_eq!(
+        rows(&sent),
+        [(
+            "failed".to_owned(),
+            Some("create_elastic_rule_failed: HTTP 500: storage down".to_owned())
+        )],
+        "{text}"
+    );
+}
+
+/// A Graylog rule Graylog refuses (an update that answers `500`) fails with
+/// `graylog_request_failed`, and the code leads the row's error (#1909).
+#[test]
+fn graylog_names_the_code_of_a_rule_graylog_refuses() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = graylog_stand(&rt, "7.2.1");
+    let ws = stated(
+        "graylog",
+        &format!("url = \"{}\"\ntoken = \"$GRAYLOG_TOKEN\"\n", server.uri()),
+        &[(
+            "a.yaml",
+            "00000000-0000-4000-8099-000000000127",
+            graylog_block("STAGING", "EventID:1"),
+            GRAYLOG_BROKEN,
+        )],
+    );
+    let env = Env::from_pairs([("GRAYLOG_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, text) = deploy(
+        ws.path(),
+        "graylog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed", "{text}");
+    assert!(
+        rows[0]
+            .1
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("graylog_request_failed: "),
+        "{rows:?}"
+    );
 }
 
 /// A push's environment in GitHub Actions for `ws`.
@@ -7576,7 +7839,7 @@ fn tenants_deploying_at_once_report_and_record_in_the_plans_order() {
     assert_eq!(
         value(&sent, "error"),
         &Json::str(
-            "Deployment to sysdig failed on First: create rule: HTTP 500: {\"id\": 10} (and 3 \
+            "Deployment to sysdig failed on First: sysdig_request_failed: create rule: HTTP 500: {\"id\": 10} (and 3 \
              more failures)"
         )
     );

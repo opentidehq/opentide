@@ -93,7 +93,7 @@ const CASES: &[Case] = &[
         name: "tide-field-catalog",
         run: || {
             use opentide_schema::configuration::resolve::{Instance, resolve};
-            use opentide_schema::generate::catalog::{deprecations_catalog, dump, fields_catalog};
+            use opentide_schema::generate::catalog::{dump, fields_catalog};
             use opentide_schema::generate::schema::Sources;
             let config = resolve(&Instance {
                 skip_parent: true,
@@ -106,7 +106,6 @@ const CASES: &[Case] = &[
                 vocabularies: std::sync::Arc::new(opentide_schema::vocab::Vocabularies::bundled()),
             };
             std::hint::black_box(dump(&fields_catalog("0.0.0", &sources)));
-            std::hint::black_box(dump(&deprecations_catalog("0.0.0")));
         },
     },
     Case {

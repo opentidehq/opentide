@@ -407,7 +407,7 @@ pub fn run(
     let mut selection = match selection {
         Ok(selection) => selection,
         Err(PlanError::ObjectFile { path, problem }) => {
-            return Outcome::failed(format!("{}: {problem}", path.display()), 1);
+            return object_file_failed(workspace, &path, &problem);
         }
         Err(PlanError::Failed(message)) => {
             let mut outcome = Outcome::failed(message, 1);
@@ -952,6 +952,48 @@ fn route(
 pub const SPLUNK_RENAMED_NOTE: &str = "splunk: once a rule's saved search is written or deleted, \
     any other saved search in the tenant's app whose description ends with the line `opentide \
     rule <uuid>` for the rule (one an earlier name of the rule left) is deleted";
+
+/// A rule file that is not one mapping stops the run (D9): the message names
+/// the file, line and column (`objects/rules/a.yaml:2:1: problem`), and the
+/// finding is the `yaml_parse` diagnostic `validate` reports for the file,
+/// whose `code` a command takes for the failure's. Without a finding (the file
+/// cannot be read again) the message is the file and the `problem`.
+pub fn object_file_refusal(
+    workspace: &Workspace,
+    path: &Path,
+    problem: &str,
+) -> (String, Option<Json>) {
+    let found = opentide_workspace::validate::annotate::object_file_diagnostic(
+        workspace.fs().as_ref(),
+        workspace.root(),
+        path,
+    );
+    let Some((diagnostic, problem)) = found else {
+        return (format!("{}: {problem}", path.display()), None);
+    };
+    let shown = diagnostic
+        .path
+        .clone()
+        .unwrap_or_else(|| path.display().to_string());
+    let place = match (diagnostic.line, diagnostic.column) {
+        (Some(line), Some(column)) => format!("{shown}:{line}:{column}"),
+        (Some(line), None) => format!("{shown}:{line}"),
+        _ => shown,
+    };
+    let found = Json::from_serialize(&diagnostic).ok();
+    (format!("{place}: {problem}"), found)
+}
+
+fn object_file_failed(workspace: &Workspace, path: &Path, problem: &str) -> Outcome {
+    let (message, diagnostic) = object_file_refusal(workspace, path, problem);
+    let mut outcome = Outcome::failed(message, 1);
+    if let Some(diagnostic) = diagnostic {
+        outcome
+            .payload
+            .insert("diagnostics".into(), Json::Array(vec![diagnostic]));
+    }
+    outcome
+}
 
 /// A compile failure as the plan's diagnostic.
 fn diagnostic(platform: &str, entry: &Json, root: &Path) -> Json {

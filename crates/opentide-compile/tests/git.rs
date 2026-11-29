@@ -1779,7 +1779,7 @@ fn docs_changes_in_a_shallow_single_branch_clone_say_to_fetch_history() {
 #[test]
 fn a_commits_changes_under_a_folder_carry_both_sides() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     git_cmd(&root, &["init", "-q"]);
     write(&root, "w/états/kept.json", "1");
     write(&root, "w/états/gone.json", "2");
@@ -1829,7 +1829,7 @@ fn a_commits_changes_under_a_folder_carry_both_sides() {
 #[test]
 fn configuration_and_branches_are_read_as_git_reads_them() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     let included = root.join("inclus é.gitconfig");
     std::fs::write(&included, "[init]\n\tdefaultBranch = included\n").unwrap();
     let global = root.join("global.gitconfig");
@@ -1837,7 +1837,9 @@ fn configuration_and_branches_are_read_as_git_reads_them() {
         &global,
         format!(
             "[init]\n\tdefaultBranch = first\n[include]\n\tpath = {}\n",
-            included.display()
+            // A backslash in a config value escapes the next character: the
+            // path is spelled with `/`, as git for Windows reads it.
+            included.to_string_lossy().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -2124,7 +2126,7 @@ fn sides(root: &Path, rev: &str) -> Result<(String, String), GitError> {
 /// is `première étape 😀`.
 fn three_steps() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     git_cmd(&root, &["init", "-q", "-b", "main"]);
     for (text, message) in [("0", "base"), ("1", "première étape 😀"), ("2", "seconde")] {
         write(&root, "w/a.json", text);

@@ -8,7 +8,7 @@ use opentide_connectors::connector::{
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
-    UNCHANGED, operation_of, raised,
+    UNCHANGED, coded_text, operation_of, raised,
 };
 use crate::commands::deploy_state::{ExternalId, StateError};
 
@@ -234,12 +234,14 @@ impl Sender<'_, '_> {
             critical = true,
             "datadog_tenant_deployment_failed"
         );
+        // The code leads the row's error, as a rule's failure's does (#1909).
+        let text = coded_text(&error.failure);
         if self.before_any_rule(connection, platform, tenant, log) {
-            self.unused(platform, tenant, log, &error.failure.message);
+            self.unused(platform, tenant, log, &text);
             return Ok(true);
         }
         self.failed = true;
-        result.fail(&error.failure.message);
+        result.fail(&text);
         log.finished(result);
         if self.interrupted() {
             return Err(Raised::new("interrupted").stopping(Stops::Run));

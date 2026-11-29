@@ -132,7 +132,9 @@ pub struct FalcoRule {
 /// The rule's Sysdig block as Falco reads its definitions and exceptions:
 /// in `macros`, `lists` and `exceptions`, a scalar that is not a string is
 /// its text as written in the file (`1.50`, `True`), which is what Falco's
-/// YAML loader makes of a list item or an exception value.
+/// YAML loader makes of a list item or an exception value. A tenant's
+/// `[[modifiers]]` reach the node too ([`crate::modifiers::rule_for_tenant`]),
+/// so a key one sets is read as set.
 fn falco_block(rule: &Rule) -> Result<Json, CompileError> {
     let json = block_of(rule)?;
     let node = rule

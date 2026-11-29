@@ -71,7 +71,8 @@ mod sysdig;
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
-    Raised, Stops, Unusable, coded_failure, failures, more_failures, raised, scoped, unset_variable,
+    Raised, Stops, Unusable, coded_failure, coded_rule_text, coded_text, failures, more_failures,
+    raised, scoped, unset_variable,
 };
 
 /// The command path.
@@ -663,7 +664,18 @@ fn deploy(
     let selection = match selection {
         Ok(selection) => selection,
         Err(plan::PlanError::ObjectFile { path, problem }) => {
-            return failed(&format!("{}: {problem}", path.display()));
+            // The `yaml_parse` finding `validate` reports for the file, with
+            // its place (D9: `command_failed`, an absolute path, no place).
+            let (message, diagnostic) =
+                opentide_compile::dry_run::object_file_refusal(workspace, &path, &problem);
+            return match diagnostic {
+                Some(found) => refusal(
+                    super::YAML_PARSE.to_owned(),
+                    &message,
+                    Some(Json::Array(vec![found])),
+                ),
+                None => failed(&message),
+            };
         }
         Err(plan::PlanError::Failed(message)) => {
             if !scope.nested.is_empty() {

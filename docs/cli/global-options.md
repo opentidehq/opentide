@@ -20,7 +20,7 @@ A word that starts with `-` is an option, never the value of the option before i
 | Flag | Environment variable | Default | Description |
 |------|---------------------|---------|-------------|
 | `--repo` | `OPENTIDE_REPO_ROOT` | Discovered from the current directory | Detection workspace root |
-| `--data` | `OPENTIDE_DATA_ROOT` | Package bundled data | Changes only [`--technique` completion](#shell-completion), which reads `<data>/vocabulary/att&ck.vocab.toml` when it is there: the commands read the vocabularies and default configurations compiled into opentide |
+| `--data` | `OPENTIDE_DATA_ROOT` | Package bundled data | Changes only [`--technique` completion](#shell-completion), which reads `<data>/vocabulary/att&ck.vocab.toml` when it is there; it must name an existing directory, else the run exits `2`. The commands read the vocabularies and default configurations compiled into opentide |
 | `--debug` | `OPENTIDE_DEBUG`, or `DEBUG` when it is a boolean | off | Enable debug logging, with timestamps |
 | `--quiet` | — | off | Print only the outcome line and errors |
 | `--verbose` | — | off | Also print notes: findings worth knowing that are not wrong, such as a missing optional field. `validate`, `lint` and `validate query` hide them by default and say how many. Cannot be combined with `--quiet` (exit `2`). `--json` and reports always include notes |
@@ -67,6 +67,8 @@ Setup commands honour `--repo` when `--path` is `.` (default).
 
 A `--repo` typed on the command line must name an existing directory: anything else exits `2` with `usage_invalid_value` (`--repo ../detections does not exist`, then `→ opentide --help`), so a typo cannot read as an empty catalogue that passes. `OPENTIDE_REPO_ROOT` and `OPENTIDE_TIDE_WORKSPACE` are held to the same test when no `--repo` is typed (`OPENTIDE_REPO_ROOT=/srv/detections does not exist`, `argument` the variable's name), as the MCP server holds them. `setup` is the exception, since it may name the folder it is about to create; the servers a host starts (`mcp start`, `lsp start`, `serve`) start anyway, and the MCP server's catalogue tools refuse with `workspace_not_found`; [`doctor`](./doctor.md) runs and reports the variable's folder as its failed `workspace` check (`Workspace /srv/detections does not exist` for `OPENTIDE_REPO_ROOT`, `OPENTIDE_TIDE_WORKSPACE=/srv/detections does not exist` for the Tide workspace).
 
+A `--data` typed on the command line, or `OPENTIDE_DATA_ROOT` when none is typed, must name an existing directory too, in every command, the servers included: anything else exits `2` with `usage_invalid_value` (`--data ./vocab does not exist`, `OPENTIDE_DATA_ROOT=/srv/data is not a directory`, `argument` the option's or the variable's name). The data root changes only [`--technique` completion](#shell-completion), so a path that names no folder used to be accepted and ignored.
+
 ## Proxy
 
 `--proxy http://[user:pass@]host:port`, or `OPENTIDE_PROXY` when the flag is omitted, sets `HTTP_PROXY`, `HTTPS_PROXY` and their lowercase spellings for the `opentide` process only, overriding any value it inherited. Platform clients, the CVE lookup and [`doctor --live`](./doctor.md#connectivity)'s tenant requests then use the proxy. Without either, opentide uses whatever `HTTP_PROXY` and `HTTPS_PROXY` (or their lowercase spellings) the environment already holds.
@@ -101,7 +103,7 @@ When opentide stops on an unexpected error, `--debug` also prints the traceback,
 | `CLICOLOR_FORCE` | Any non-blank value but `0` forces colour, like `FORCE_COLOR=1`: only `0` counts as off, so `false` and `no` force colour too; `FORCE_COLOR` wins over it, so `FORCE_COLOR=0` beats `CLICOLOR_FORCE=1` |
 | `OPENTIDE_JSON_INDENT` | `0` prints every `--json` document on one line, `2` indents it; default: indented at a terminal, one line otherwise |
 | `OPENTIDE_REPO_ROOT` | Repository root, like `--repo` |
-| `OPENTIDE_DATA_ROOT` | Like `--data`: changes only `--technique` completion |
+| `OPENTIDE_DATA_ROOT` | Like `--data`: changes only `--technique` completion; a path that is not a directory exits `2` |
 | `OPENTIDE_PROXY` | HTTP(S) proxy, like `--proxy` |
 | `OPENTIDE_TIDE_WORKSPACE` | Folder whose objects are read, when it is not the repository root; see [Repository root resolution](#repository-root-resolution) |
 | `OPENTIDE_LINKS` | Link scheme of code-frame paths: `file`, `vscode`, `cursor` or `none`; default `vscode` inside VS Code, else `file` |

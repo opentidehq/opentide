@@ -494,15 +494,13 @@ pub fn analyze_query_at(request: &QueryRequest, position: QueryPosition) -> Vec<
     .diagnostics
 }
 
-/// Workspace catalogs that replace the bundled ones, as `opentide generate
-/// schemas` writes them under `.opentide/lsp/catalogs/generated/`.
+/// Workspace catalogs that replace the bundled ones: the Tide field catalog
+/// as `opentide generate schemas` writes it under
+/// `.opentide/lsp/catalogs/generated/`, and the declared datasets.
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     /// `fields.json`: the Tide field catalog (hover, completion, enum checks).
     pub fields: Option<String>,
-    /// `deprecations.json`: checked to parse, and otherwise unused since
-    /// `deprecated_field` is `validate`'s finding (UC-2.6, #821).
-    pub deprecations: Option<String>,
     /// The text of the workspace's `visibility.toml`: the table, index,
     /// sourcetype, macro, index pattern or data view each of its log sources
     /// declares (`table = "X"`, one per `[[logsources]]` entry), and the
@@ -667,7 +665,6 @@ pub struct DatasetsScope {
 /// to the bundled catalog. A part that does not parse is an error and changes
 /// nothing.
 pub fn install_catalog(catalog: &Catalog) -> Result<(), String> {
-    check_deprecations(catalog)?;
     let datasets = parse_visibility(catalog.visibility.as_deref())?;
     opentide_highlight::install_tide_fields(catalog.fields.as_deref())
         .map_err(|err| format!("fields.json: {err}"))?;
@@ -684,7 +681,6 @@ pub fn install_catalog(catalog: &Catalog) -> Result<(), String> {
 ///
 /// A part of the catalog does not parse.
 pub fn enter_catalog(catalog: &Catalog) -> Result<CatalogScope, String> {
-    check_deprecations(catalog)?;
     let datasets = Datasets::of_workspace(catalog.visibility.as_deref())?;
     let fields = opentide_highlight::scope_tide_fields(catalog.fields.as_deref())
         .map_err(|err| format!("fields.json: {err}"))?;
@@ -709,23 +705,11 @@ pub struct CatalogScope {
 /// finds no workspace catalog. A `None` part goes back to the bundled one. A
 /// part that does not parse is an error and changes nothing.
 pub fn set_default_catalog(catalog: &Catalog) -> Result<(), String> {
-    check_deprecations(catalog)?;
     let datasets = parse_visibility(catalog.visibility.as_deref())?;
     opentide_highlight::set_default_tide_fields(catalog.fields.as_deref())
         .map_err(|err| format!("fields.json: {err}"))?;
     set_dataset_layer(false, datasets);
     Ok(())
-}
-
-/// A catalog's `deprecations.json` must parse, as it always had to.
-fn check_deprecations(catalog: &Catalog) -> Result<(), String> {
-    catalog
-        .deprecations
-        .as_deref()
-        .map(opentide_tide::parse_deprecation_overlay)
-        .transpose()
-        .map(|_| ())
-        .map_err(|err| format!("deprecations.json: {err}"))
 }
 
 /// The declared datasets the query checks use: the workspace's
@@ -743,7 +727,6 @@ pub fn declared_datasets() -> std::sync::Arc<DeclaredDatasets> {
 pub fn bundled_catalog() -> Catalog {
     Catalog {
         fields: Some(opentide_highlight::tide_fields_json().to_string()),
-        deprecations: Some(opentide_tide::deprecations_json().to_string()),
         visibility: None,
     }
 }
@@ -870,8 +853,8 @@ pub fn completions(
                     // they tell completion a new word starts.
                     let mut query = inj.inner.clone();
                     if inner >= inj.inner.len()
-                        && let Some(&last) = inj.host_map.last()
-                        && let Some(gap) = text.get(last + 1..offset)
+                        && let Some(end) = inj.host_end(inj.inner.len().saturating_sub(1))
+                        && let Some(gap) = text.get(end..offset)
                     {
                         query.push_str(gap);
                     }

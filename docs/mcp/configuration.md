@@ -128,7 +128,7 @@ Set in the MCP host's server environment block when the catalogue is not discove
 | Variable | Required | Purpose |
 |----------|----------|---------|
 | `OPENTIDE_REPO_ROOT` | When cwd is not the detection repo | Detection content repository root |
-| `OPENTIDE_DATA_ROOT` | No | Accepted, and changes nothing in this release: the vocabularies are compiled in |
+| `OPENTIDE_DATA_ROOT` | No | Changes nothing in this release: the vocabularies are compiled in. It must still name a folder: the server refuses to start otherwise (exit `2`, `usage_invalid_value`) |
 | `DEBUG` | No | Verbose logging |
 | `OPENTIDE_FETCH` | No | `stdio` makes the WASI build's server ask its client to make each tenant request; the native server ignores it ([`opentide mcp`](../cli/mcp.md#tenant-requests-over-stdio-opentide_fetch)) |
 
