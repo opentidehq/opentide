@@ -71,7 +71,8 @@ mod sysdig;
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
-    Raised, Stops, Unusable, coded_failure, failures, more_failures, raised, scoped, unset_variable,
+    Raised, Stops, Unusable, coded_failure, coded_text, failures, more_failures, raised, scoped,
+    unset_variable,
 };
 
 /// The command path.

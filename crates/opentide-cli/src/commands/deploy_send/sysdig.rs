@@ -9,7 +9,7 @@ use opentide_connectors::connector::{
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE, coded_text,
     operation_of,
 };
 use crate::commands::deploy_state::ExternalId;
@@ -131,7 +131,7 @@ impl Sender<'_, '_> {
                             error = error.failure.message.as_str(),
                             "sysdig_request_failed"
                         );
-                        self.rule_error(&mut result, &error.failure.message);
+                        self.rule_error(&mut result, &coded_text(&error.failure));
                     }
                 }
                 log.finished(result);
