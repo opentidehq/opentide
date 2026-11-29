@@ -1,4 +1,4 @@
-//! Sysdig Secure's sender (`SysdigDeploy`): the [`Sender`] methods that
+//! Sysdig Secure's sender: the [`Sender`] methods that
 //! deploy the rules of `--platform sysdig`.
 
 use opentide_compile::Json as CJson;
@@ -17,8 +17,7 @@ use crate::json::Json;
 
 impl Sender<'_, '_> {
     /// Sysdig: each rule planned from deployment state, then created and
-    /// added to its runtime policies, updated, disabled or deleted
-    /// (`SysdigDeploy`).
+    /// added to its runtime policies, updated, disabled or deleted.
     pub(super) fn sysdig(
         &mut self,
         batches: &[Batch],

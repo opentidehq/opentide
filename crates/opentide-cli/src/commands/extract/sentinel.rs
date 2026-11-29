@@ -49,7 +49,7 @@ const BLOCK: &str = "\n  schema: platform::sentinel::1.0\n  status: {status}\n  
 
 // ------------------------------------------------- the listed rule's data
 
-/// Keys whose values are maps of user-chosen keys (`_MAP_FIELDS`): their
+/// Keys whose values are maps of user-chosen keys: their
 /// keys are data and keep their case.
 const MAP_FIELDS: [&str; 2] = ["customDetails", "custom_details"];
 
@@ -68,7 +68,7 @@ fn snake_case(name: &str) -> String {
 
 /// Every key of every object in snake case, but those of a
 /// map field's value. Two keys that meet keep the first one's place and the
-/// last one's value, as a dict built key by key does.
+/// last one's value, as an object built key by key does.
 fn snake_keys(value: &CJson) -> CJson {
     match value {
         CJson::Array(items) => CJson::Array(items.iter().map(snake_keys).collect()),
@@ -88,7 +88,7 @@ fn snake_keys(value: &CJson) -> CJson {
     }
 }
 
-/// `alert_rule_as_flat_dict`: ARM nests a rule under `properties`; they are
+/// ARM nests a rule under `properties`; they are
 /// merged up (a property replaces a top-level key of its name) and the keys
 /// converted, so `properties.displayName` reads as `display_name`.
 pub(crate) fn flat_rule(rule: &CJson) -> CJson {
@@ -332,7 +332,8 @@ fn key_columns(value: &CJson, key: &str) -> Result<String, FieldError> {
         .join("\n"))
 }
 
-/// `"\n<indent>".join(text.split("\n"))`.
+/// `text` with `indent` added after each newline, so every line but the first
+/// is indented.
 fn indent_lines(text: &str, indent: &str) -> String {
     text.split('\n')
         .collect::<Vec<_>>()
@@ -657,7 +658,7 @@ pub(crate) fn render(
 
 // ------------------------------------------------------------------ the run
 
-/// `opentide generate extract sentinel` (`sentinel_importer.run`).
+/// `opentide generate extract sentinel`.
 pub fn sentinel(cx: &Context<'_>) -> super::Report {
     sentinel_with(cx, &Sentinel::new())
 }

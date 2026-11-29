@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use opentide_compile::json::{Json, Object};
 
-/// The ledger of `workspace` (`ledger_path`).
+/// The ledger of `workspace`.
 pub fn path(workspace: &Path) -> PathBuf {
     workspace
         .join(".opentide")
@@ -25,7 +25,7 @@ enum Line {
     Opaque(String),
 }
 
-/// The ledger in memory (`ShareLedger`); [`Ledger::save`] rewrites the file.
+/// The ledger in memory; [`Ledger::save`] rewrites the file.
 #[derive(Clone, Debug)]
 pub struct Ledger {
     path: PathBuf,

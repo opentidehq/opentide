@@ -173,7 +173,7 @@ fn names(runs: &[StatusStrategy]) -> Json {
     Json::Array(runs.iter().map(|run| Json::str(run.name())).collect())
 }
 
-/// The skip message when no rule is checked, by scope label (`_NO_RULES_MESSAGES`).
+/// The skip message when no rule is checked, by scope label.
 fn no_rules_message(label: Option<&str>) -> &'static str {
     match label {
         Some("changed") => {
@@ -340,7 +340,7 @@ pub(crate) struct Sent {
     pub(crate) rule: opentide_compile::Rule,
 }
 
-/// The rules of one tenant (`DeploymentBatch`).
+/// The rules of one tenant.
 #[derive(Debug)]
 pub(crate) struct Batch {
     pub(crate) tenant: Configured,
@@ -1076,8 +1076,8 @@ pub(crate) fn block_strategy(
 }
 
 /// The tenants' batches: each rule, in plan order, added to every tenant it
-/// reaches, the platform's modifiers applied for that tenant
-/// (`TideDeployment.deployment_resolver`). Tenants come in the order a rule
+/// reaches, the platform's modifiers applied for that tenant.
+/// Tenants come in the order a rule
 /// first reaches them.
 pub(crate) fn batches(
     platform: &str,
@@ -1262,7 +1262,7 @@ impl RuleCheck {
     }
 }
 
-/// Every check one platform's live validation ran (`LiveCheckReport`).
+/// Every check one platform's live validation ran.
 #[derive(Debug, Default)]
 struct CheckReport {
     checks: Vec<RuleCheck>,
@@ -1271,7 +1271,7 @@ struct CheckReport {
     refused: Vec<Refused>,
 }
 
-/// A tenant reported unreachable (`TenantUnreachableError`).
+/// A tenant reported unreachable.
 #[derive(Debug)]
 struct Unreachable {
     tenant: String,
@@ -1353,8 +1353,8 @@ impl Refused {
 /// Why the check stopped before it finished.
 #[derive(Debug)]
 enum Early {
-    /// Credentials still `$NAME`, a setup that cannot be used (a
-    /// `ValueError`), with the `failure.code` that names the cause, if any.
+    /// Credentials still `$NAME`, a setup that cannot be used, with the
+    /// `failure.code` that names the cause, if any.
     Failed(String, Option<&'static str>),
     /// A tenant that cannot be reached.
     Unreachable(Unreachable),
@@ -1365,7 +1365,7 @@ enum Early {
     Crashed(String),
 }
 
-/// The queries in a row that got no answer on one tenant (`TimeoutStreak`).
+/// The queries in a row that got no answer on one tenant.
 #[derive(Debug)]
 struct Streak {
     platform: String,
@@ -1483,7 +1483,7 @@ fn timeout_text(reason: &str, timeout: f64) -> String {
     )
 }
 
-/// The address an unreachable tenant is reported at (`LiveQueryValidator.host`).
+/// The address an unreachable tenant is reported at.
 fn tenant_host(platform: &str, tenant: &Configured) -> String {
     let text = |key: &str| tenant.setup.get(key).map(Json::to_text);
     if platform == "splunk" {
@@ -1554,7 +1554,7 @@ impl From<Unusable> for Early {
     }
 }
 
-/// The tenant's connection, or why it cannot be made (`ValueError`).
+/// The tenant's connection, or why it cannot be made.
 fn connect(
     platform: &str,
     configured: &Configured,
@@ -1782,7 +1782,7 @@ impl Asking<'_> {
     }
 }
 
-/// `LiveQueryValidator.validate`: each rule's queries on each tenant, the
+/// Each rule's queries on each tenant, the
 /// tenants [`TENANTS_AT_ONCE`] at a time (#1941). What each tenant met is
 /// then logged and reported tenant by tenant, in the configuration's order,
 /// as a serial run does: the same checks, log lines, refusals and failure,
@@ -1963,8 +1963,7 @@ async fn in_order<T, F: std::future::Future<Output = T>>(
 }
 
 /// The window a rule's query is checked over: Exabeam searches the 15
-/// minutes before its end, the console's "Test Last 15 mins"
-/// (`ExabeamQueryValidator.check_rule`).
+/// minutes before its end, the console's "Test Last 15 mins".
 fn check_window(platform: &str, now: jiff::Timestamp) -> TimeWindow {
     let window = TimeWindow::check(now);
     if platform == opentide_compile::exabeam::PLATFORM {
@@ -2085,7 +2084,7 @@ fn answered(
     }
 }
 
-/// `GoogleSecopsValidator.validate`: each rule's assembled YARA-L text,
+/// Each rule's assembled YARA-L text,
 /// compiled by `verifyRuleText` on every instance deploy would send it to.
 /// Google's `ERROR` diagnostics fail the rule (`google_secops_compile_error`)
 /// and its `WARNING` ones are warnings, each placed on the section key and
@@ -2416,8 +2415,7 @@ async fn datadog(
     Ok(())
 }
 
-/// A failure that stops the check (`reaching_tenant`, then the service's
-/// handlers).
+/// A failure that stops the check.
 fn early(platform: &str, tenant: &str, host: &str, error: &ConnectorError) -> Early {
     match error {
         ConnectorError::Unreachable {
@@ -2635,17 +2633,17 @@ fn log_advisory(code: &str, rule: &str, block: &CJson, tenant: &str, uuid: &str,
 
 /// Why an Elastic rule's check failed.
 enum RuleFailure {
-    /// The tenant refused the rule (`ElasticRuleCheckError`).
+    /// The tenant refused the rule.
     Rule(String),
-    /// The tenant cannot check any rule (`ElasticTenantError`).
+    /// The tenant cannot check any rule.
     Tenant(String),
     /// The tenant could not be reached, or did not answer in time.
     Connector(ConnectorError),
-    /// Anything else (a `ValueError`, a rule that does not compile).
+    /// Anything else (a setup that cannot be used, a rule that does not compile).
     Other(Early),
 }
 
-/// `ElasticValidator._validate_rule`: the advisories, the Elasticsearch
+/// One Elastic rule: the advisories, the Elasticsearch
 /// checks, then a preview of the rule deploy would create.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 async fn elastic_rule(
@@ -2765,7 +2763,7 @@ async fn elastic_rule(
     Ok(())
 }
 
-/// `ElasticValidator.validate`: each rule checked as a whole on each tenant.
+/// Each rule checked as a whole on each tenant.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 async fn elastic(
     batches: &[Batch],

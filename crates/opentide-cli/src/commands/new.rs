@@ -230,7 +230,7 @@ fn stopped(command: &str, stop: Stop, cx: &Context<'_>) -> Report {
     }
 }
 
-/// `family` with its first letter in upper case (`str.capitalize`).
+/// `family` with its first letter in upper case.
 fn capitalised(family: &str) -> String {
     let mut chars = family.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -256,7 +256,7 @@ struct Artifacts {
 }
 
 /// The template and schema of `family`'s latest revision, and its object
-/// folder (`workspace_artifacts`). The configured `artifacts` names are the
+/// folder. The configured `artifacts` names are the
 /// editor's default revision, which can be older: a new object starts on the
 /// latest one.
 fn artifacts(workspace: &Workspace, root: &Path, family: &str) -> Artifacts {

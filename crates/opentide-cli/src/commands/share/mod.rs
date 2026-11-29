@@ -212,7 +212,7 @@ const NO_CHANGED_OBJECTS: &str = "No changed objects to share";
 const ADD_TARGET: &str =
     "add a [[misp]] block to .opentide/configurations/sharing.toml (see docs/cli/share.md)";
 
-/// A preflight's message (`_PREFLIGHT`).
+/// A preflight's message.
 fn preflight_message(code: &str) -> &str {
     match code {
         "scope_no_match" => "No sharing target matched the request",
@@ -230,9 +230,9 @@ fn preflight_message(code: &str) -> &str {
     }
 }
 
-/// The payload a run builds (`run_share`'s dict): the message, status and
-/// exit code, the command's own keys in order, and the parts the envelope
-/// takes from it (`_failure_code`, `_summary`, `_outcome_kind`, ...).
+/// The payload a run builds: the message, status and exit code, the
+/// command's own keys in order, and the parts the envelope takes from it
+/// (the failure code, the summary, the kind of outcome, ...).
 #[derive(Clone, Debug, Default)]
 struct Payload {
     message: String,
@@ -373,7 +373,7 @@ fn records_json(records: &[Record]) -> Json {
     Json::Array(records.iter().map(Record::to_json).collect())
 }
 
-/// Runs one share command (`run_share`).
+/// Runs one share command.
 pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     payload(args, cx).report(cx.command)
 }
@@ -636,7 +636,7 @@ fn changed_files(
     .map_err(|error| {
         let exit_code = error.exit_code();
         let text = match error {
-            // `MissingGitCheckout`'s own words, not deploy's advice.
+            // Its own words, not deploy's advice.
             opentide_compile::git::GitError::MissingCheckout(searched) => format!(
                 "no .git was found from {}",
                 document::resolve(&searched).display()
@@ -843,7 +843,7 @@ fn targets_payload(sharing: &Sharing) -> Payload {
     payload
 }
 
-/// The word a record's action counts under (`_ACTION_WORDS`).
+/// The word a record's action counts under.
 fn action_word(action: &str) -> &str {
     match action {
         "created" => "new",
@@ -996,7 +996,7 @@ fn from_run(
     payload
 }
 
-/// A record's glyph, labels and style (`_SHARE_ROWS`).
+/// A record's glyph, labels and style.
 fn row_style(action: &str) -> (&'static str, &str, &str, Style) {
     match action {
         "created" => (
@@ -1036,7 +1036,7 @@ fn row_style(action: &str) -> (&'static str, &str, &str, Style) {
     }
 }
 
-/// Why an object was skipped, in words (`_SKIP_REASONS`).
+/// Why an object was skipped, in words.
 fn skip_reason(reason: &str) -> String {
     match reason {
         "max_tlp" => "TLP above max_tlp".to_owned(),
@@ -1059,7 +1059,7 @@ enum Rows {
     Status,
 }
 
-/// The records as plan rows, by destination (`render_share`).
+/// The records as plan rows, by destination.
 fn rows(records: &[Record], words: Rows, names: &BTreeMap<String, String>) -> Vec<BodyBlock> {
     let planned_words = words != Rows::Done;
     let mut targets: Vec<(&str, Vec<&Record>)> = Vec::new();

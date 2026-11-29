@@ -26,7 +26,7 @@ use super::stage::Stage;
 use crate::commands::skills::{self as catalogue, Manifest, Network};
 use crate::json::Json;
 
-/// The skills installed when none is named (`_STARTER_SKILLS`).
+/// The skills installed when none is named.
 pub const STARTER_SKILLS: [&str; 2] = ["opentide-detection-rule", "detection-engineering"];
 
 /// A skill's files: each one's path in the skill and its bytes.
@@ -90,7 +90,7 @@ fn copilot_template() -> &'static str {
     opentide_dataset::text!("src/opentide/data/setup/skills/copilot-instructions.md")
 }
 
-/// The preview deploy the templates name (`render_agent_entrypoint`).
+/// The preview deploy the templates name.
 const DEPLOY: &str = "opentide deploy --dry-run --strategy PREVIEW --all";
 
 /// The marketplace and plugin name in opentidehq/skills' `.claude-plugin/`.
@@ -113,7 +113,7 @@ const OTHER_HOSTS: [(&str, &str); 3] = [
     ),
 ];
 
-/// A harness skills install for (`SkillTarget`).
+/// The harness a skills install is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     /// `.cursor/skills/`.
@@ -139,7 +139,7 @@ impl Target {
     }
 }
 
-/// What to install (`SkillsSetupOptions`).
+/// What to install.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     /// The harnesses, in the order given.
@@ -158,14 +158,12 @@ pub struct Options {
     pub plugin: bool,
 }
 
-/// Why an install stopped. What it wrote before stopping stays staged: the
-/// oracle wrote it before it failed.
+/// Why an install stopped. What it wrote before stopping stays staged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// A usage error (`typer.BadParameter`): an unknown `--install` slug.
+    /// A usage error: an unknown `--install` slug.
     Usage(String),
-    /// The catalogue or a skill could not be read (`SkillsManifestError`,
-    /// `SkillsDownloadError`).
+    /// The catalogue or a skill could not be read.
     Failed(String),
 }
 
@@ -205,7 +203,7 @@ impl<'a> Catalogue<'a> {
         }
     }
 
-    /// The live catalogue (`load_manifest`).
+    /// The live catalogue.
     ///
     /// # Errors
     ///
@@ -225,7 +223,7 @@ impl<'a> Catalogue<'a> {
     }
 
     /// The files under `folder/`, sorted, or `None` when the list cannot be
-    /// read or names a path that would leave the folder (`list_github_paths`).
+    /// read or names a path that would leave the folder.
     fn files_under(&self, folder: &str, git_ref: &str) -> Option<Vec<String>> {
         let blobs = self.tree(git_ref)?;
         let prefix = format!("{folder}/");
@@ -295,7 +293,7 @@ fn resolve_slugs(options: &Options, catalogue: &Catalogue<'_>) -> Result<Vec<Str
 }
 
 /// The skills of `options` that cannot be fetched, checked before anything
-/// is written (`unavailable_skills`): the wizards' preflight.
+/// is written: the wizards' preflight.
 ///
 /// # Errors
 ///
@@ -454,7 +452,7 @@ fn contained(root: &Path, relative: &str) -> Result<PathBuf, Error> {
 }
 
 /// Every file under `dir`, relative to it with `/`, sorted; links to
-/// folders are not followed (`Path.rglob`).
+/// folders are not followed.
 fn files_below(stage: &Stage, dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut pending = vec![(dir.to_path_buf(), String::new())];
@@ -533,7 +531,7 @@ fn unlink_below(stage: &mut Stage, dir: &Path) {
     }
 }
 
-/// `path` as `Path.resolve()` gives it.
+/// `path` with its links resolved.
 fn resolved(path: &Path) -> PathBuf {
     super::real(path)
 }
@@ -623,7 +621,7 @@ fn copy_skill(
     }
 }
 
-/// The entrypoint files a run left alone, and why (`_Entrypoints`).
+/// The entrypoint files a run left alone, and why.
 #[derive(Default)]
 struct Entrypoints {
     skipped: Vec<String>,
@@ -660,7 +658,7 @@ impl Entrypoints {
     }
 }
 
-/// A template with the run's values and `{deploy}` (`render_agent_entrypoint`),
+/// A template with the run's values and `{deploy}`,
 /// in one pass: a value that holds `{org}` is written as it is.
 fn render(template: &str, context: &[(&str, String)]) -> String {
     let values: Vec<(&str, &str)> = std::iter::once(("deploy", DEPLOY))
@@ -692,8 +690,8 @@ fn plugin_settings() -> Json {
     ])
 }
 
-/// Adds the opentide marketplace and plugin to `root`'s Claude Code settings
-/// (`register_claude_code_plugin`), every other setting kept, on the file's
+/// Adds the opentide marketplace and plugin to `root`'s Claude Code settings,
+/// every other setting kept, on the file's
 /// syntax tree: its comments, layout, line endings and byte-order mark stay.
 ///
 /// # Errors
@@ -726,8 +724,8 @@ fn register_plugin(stage: &mut Stage, root: &Path) -> Result<String, String> {
     Ok(CLAUDE_SETTINGS.to_owned())
 }
 
-/// Installs the skills of `options` into `root` through `stage`
-/// (`run_skills_setup`): the step's result.
+/// Installs the skills of `options` into `root` through `stage`:
+/// the step's result.
 ///
 /// # Errors
 ///

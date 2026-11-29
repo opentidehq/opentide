@@ -402,7 +402,7 @@ fn expected_schemas(options: &RootOptions, version: &str) -> Result<Expected, St
     Ok(Expected { root, outputs })
 }
 
-/// `check_latest_version`: whether PyPI has a newer opentide.
+/// Whether PyPI has a newer opentide.
 fn latest_version(offline: bool, cx: &Context<'_>) -> Check {
     if offline {
         return Check::new("opentide_latest", "skip", "Not checked: --offline");
@@ -1429,7 +1429,7 @@ impl Doctor<'_> {
         }
     }
 
-    /// `check_proxy`: whether the proxy the connectors' requests go through
+    /// Whether the proxy the connectors' requests go through
     /// accepts a TCP connection.
     fn proxy(&self, offline: bool) -> Check {
         let environment = opentide_connectors::Environment::from_pairs(self.cx.env.iter());

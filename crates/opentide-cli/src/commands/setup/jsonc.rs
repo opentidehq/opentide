@@ -296,7 +296,7 @@ fn node_json(node: &jsonc_parser::cst::CstNode) -> Option<Json> {
     None
 }
 
-/// Whether `text` has a comment outside its strings (`JsoncText.has_comments`).
+/// Whether `text` has a comment outside its strings.
 pub fn has_comments(text: &str) -> bool {
     let mut chars = text.chars().peekable();
     let mut in_string = false;

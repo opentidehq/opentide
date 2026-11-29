@@ -32,7 +32,7 @@ use crate::render::outcome::OutcomeKind;
 pub const COMMAND: &str = "validate query";
 
 /// The platforms the engine checks offline, in the platform table's order, each with the
-/// languages it parses for it (`OFFLINE_QUERY_LANGUAGES`).
+/// languages it parses for it.
 pub fn offline_query_languages() -> Vec<(&'static str, &'static [&'static str])> {
     use opentide_schema::platforms::select;
     select(|_| true)
@@ -41,7 +41,7 @@ pub fn offline_query_languages() -> Vec<(&'static str, &'static [&'static str])>
         .collect()
 }
 
-/// The platforms whose queries a tenant checks (`QUERY_VALIDATION_PLATFORMS`),
+/// The platforms whose queries a tenant checks,
 /// by name.
 pub fn live_query_platforms() -> Vec<&'static str> {
     use opentide_schema::platforms::ids_where;
@@ -89,7 +89,7 @@ pub struct Args {
 }
 
 /// Why `validate <options> query` is refused, if it is: an option of
-/// `validate` that `query` does not take (`refuse_dropped`), or one both
+/// `validate` that `query` does not take, or one both
 /// take typed on both sides. `validate`'s options are read off its struct:
 /// one that differs from its default was typed before `query` (a
 /// `--format text`, the default, asks for nothing and is let through).
@@ -179,7 +179,7 @@ impl Typed {
 
 impl Args {
     /// `validate query`'s run: a shared option typed on `validate`, before
-    /// `query`, is `query`'s (`hand_down`). [`refusal`] has refused one typed
+    /// `query`, is `query`'s. [`refusal`] has refused one typed
     /// on both sides, so each comes from the one side that holds it.
     pub fn from_cli(
         validate: &crate::tree::ValidateArgs,
@@ -239,7 +239,7 @@ pub struct Context<'a> {
 }
 
 /// Seconds a live check waits on each query when neither `--check-timeout`
-/// nor [`CHECK_TIMEOUT_ENV`] sets it (`CHECK_TIMEOUT`).
+/// nor [`CHECK_TIMEOUT_ENV`] sets it.
 pub const CHECK_TIMEOUT_SECONDS: f64 = 120.0;
 
 /// `validate query --live` on a platform plugin (UC-4.5, #835): the usage
@@ -408,8 +408,8 @@ pub fn unsupported(args: &Args) -> Option<Report> {
     Some(report)
 }
 
-/// The usage errors of a `--live` run (`validate_query_cmd`'s `--live`
-/// branch), before anything runs; `None` when the options are usable.
+/// The usage errors of a `--live` run, before anything runs; `None` when the
+/// options are usable.
 pub fn live_usage(args: &Args, env: &Env) -> Option<Report> {
     if let Some(plan) = &args.plan {
         return Some(usage(
@@ -527,7 +527,7 @@ fn log_load_errors(ws: &Workspace, cwd: &Path) {
     }
 }
 
-/// The changed rule files (`changed_rule_scope`), with the warning a
+/// The changed rule files, with the warning a
 /// checkout without commits, a push that read only its last commit, or
 /// uncommitted rules the scope leaves out give; `Err` with the run's message
 /// and exit code.
@@ -615,7 +615,7 @@ fn os_problem(error: &std::io::Error) -> String {
     }
 }
 
-/// An engine finding as a diagnostic (`diagnostic_from_engine`), reported
+/// An engine finding as a diagnostic, reported
 /// as `--queries` says: an error, or a warning with a note.
 fn engine_diagnostic(
     finding: &Finding,

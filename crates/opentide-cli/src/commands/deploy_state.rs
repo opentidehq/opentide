@@ -24,8 +24,8 @@ const ROOT_KEYS: [&str; 3] = ["object_uuid", "platforms", "schema"];
 /// deployment state should use instead.
 pub const SHARING_IGNORE: &str = ".opentide/states/sharing.jsonl";
 
-/// A shard, or the rule it belongs to, that cannot be used
-/// (`DeploymentStateError`): `code` names the failure.
+/// A shard, or the rule it belongs to, that cannot be used:
+/// `code` names the failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StateError {
     /// `deployment_state_shape`, `deployment_state_uuid_mismatch`, ...
@@ -64,7 +64,7 @@ pub fn state_dir(workspace: &Path) -> PathBuf {
         .join("deployment")
 }
 
-/// *value* as `uuid.UUID(value.strip())` reads it, in lowercase canonical
+/// *value* with surrounding white space ignored, in lowercase canonical
 /// form; `None` when it is not a UUID ([`opentide_core::ids::canonical`]).
 pub fn canonical(value: &str) -> Option<String> {
     opentide_core::ids::canonical(value)
@@ -172,7 +172,7 @@ fn json_kind(value: &serde_json::Value) -> &'static str {
     }
 }
 
-/// One rule's shard (`DeploymentState`). A rule with no stored id has no
+/// One rule's shard. A rule with no stored id has no
 /// platforms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shard {
@@ -236,7 +236,7 @@ fn json_stem(name: &str) -> &str {
 }
 
 impl Shard {
-    /// Reads and checks the shard of *object_uuid* (`DeploymentState.load`).
+    /// Reads and checks the shard of *object_uuid*.
     /// A missing file is an empty state. Another file in the folder that
     /// names the same rule is `deployment_state_uuid_mismatch`.
     pub fn load(workspace: &Path, object_uuid: &str) -> Result<Self, StateError> {
@@ -276,7 +276,7 @@ impl Shard {
         Self::from_file(&path, Some(&canonical))
     }
 
-    /// Parses one shard file (`DeploymentState.from_file`).
+    /// Parses one shard file.
     #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub fn from_file(path: &Path, expected: Option<&str>) -> Result<Self, StateError> {
         let name = path
@@ -337,7 +337,7 @@ impl Shard {
         let Some(serde_json::Value::Object(raw)) = payload.get("platforms") else {
             return Err(StateError::shape(path, "has no platforms object"));
         };
-        // The file's order, as `json.loads` keeps it.
+        // The file's order is kept.
         let ordered: IndexMap<String, IndexMap<String, serde_json::Value>> =
             ordered_platforms(path).unwrap_or_default();
         let mut platforms: IndexMap<String, IndexMap<String, String>> = IndexMap::new();

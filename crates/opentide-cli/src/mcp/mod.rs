@@ -101,7 +101,7 @@ pub struct Launch {
 
 impl Launch {
     /// The variables the command line's root exports for these
-    /// options (`CliContext.apply_environment`), which the tools and the
+    /// options, which the tools and the
     /// commands they run read the workspace, the data and the proxy from:
     /// only what an option names, the rest is the process's own.
     pub fn environment(&self) -> Vec<(String, String)> {

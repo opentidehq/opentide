@@ -21,7 +21,7 @@ use super::ledger::Ledger;
 use super::{Mode, TLP_ORDER};
 use crate::json::Json as OutJson;
 
-/// The run's filters (`ShareFilters`); `None` when the flag was not given.
+/// The run's filters; `None` when the flag was not given.
 #[derive(Clone, Debug, Default)]
 pub struct Filters {
     /// `--uuid`.
@@ -32,7 +32,7 @@ pub struct Filters {
     pub files: Option<Vec<PathBuf>>,
 }
 
-/// One object on one destination (`ShareRecord`).
+/// One object on one destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     /// The UUID of the object shared.
@@ -294,7 +294,7 @@ impl Validator {
     }
 }
 
-/// What a run does (`run_misp`'s keywords).
+/// What a run does.
 pub struct Options<'a> {
     /// `push`, `preview`, `status` or `retract`.
     pub mode: Mode,
@@ -317,7 +317,7 @@ pub struct Options<'a> {
 /// Makes the client of a destination.
 pub type Factory<'a> = dyn Fn(&Block) -> Result<Box<dyn Misp>, MispCallError> + 'a;
 
-/// Runs one share command across `blocks` (`run_misp`).
+/// Runs one share command across `blocks`.
 pub fn run(
     documents: &[TideDocument],
     blocks: &[Block],
@@ -399,7 +399,7 @@ pub fn run(
     }
 }
 
-/// A destination probed before any object (`_Probe`).
+/// A destination probed before any object.
 struct Probe {
     block: Block,
     client: Option<Box<dyn Misp>>,

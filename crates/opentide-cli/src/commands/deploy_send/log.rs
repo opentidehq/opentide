@@ -73,7 +73,7 @@ impl RuleResult {
         }
     }
 
-    /// The row `results` carries (`to_dict`).
+    /// The row `results` carries.
     pub(super) fn to_json(&self) -> Json {
         let text = |value: &Option<String>| value.as_ref().map_or(Json::Null, Json::str);
         let mut members = vec![
@@ -107,7 +107,7 @@ impl RuleResult {
     }
 }
 
-/// *text* on one line, cut at [`MAX_ERROR_LENGTH`] (`_bounded`).
+/// *text* on one line, cut at [`MAX_ERROR_LENGTH`].
 pub(super) fn bounded(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() > MAX_ERROR_LENGTH {
@@ -316,7 +316,7 @@ impl<'l> DeployLog<'l> {
         }
     }
 
-    /// A rule ended (`rule_finished`).
+    /// A rule ended.
     pub(super) fn finished(&mut self, mut result: RuleResult) {
         if result.seconds.is_none() {
             result.seconds = Some(result.started.elapsed().as_secs_f64());

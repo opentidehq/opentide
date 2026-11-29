@@ -30,10 +30,10 @@ pub enum Stop {
 /// An answer, or why there is none.
 pub type Answer<T> = Result<T, Stop>;
 
-/// Asks the questions (`ask_text`, `ask_confirm`, `ask_select`, `ask_checkbox`).
+/// Asks the questions.
 pub trait Prompter {
     /// Free text, `default` already filled in; with `required` an empty
-    /// answer is refused, naming what is missing (`require_text`).
+    /// answer is refused, naming what is missing.
     fn text(&mut self, message: &str, default: &str, required: Option<&str>) -> Answer<String>;
     /// Yes or no.
     fn confirm(&mut self, message: &str, default: bool) -> Answer<bool>;
@@ -49,7 +49,7 @@ pub trait Prompter {
         required: bool,
     ) -> Answer<Vec<usize>>;
     /// [`Prompter::checkbox`], with `hint` in place of the prompt's own
-    /// key help (`ask_checkbox`'s `instruction`).
+    /// key help.
     fn checkbox_hinted(
         &mut self,
         message: &str,
@@ -66,7 +66,7 @@ pub trait Prompter {
 // ---------------------------------------------------------------- the choices
 
 /// The detection platforms, as `--platform` names them and the wizard shows
-/// them (`DetectionPlatform`, `platform_label`), in their order.
+/// them, in their order.
 pub fn platforms() -> Vec<(&'static str, &'static str)> {
     opentide_schema::platforms::select(|_| true)
         .into_iter()
@@ -74,14 +74,14 @@ pub fn platforms() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// The CI choices (`CI_LABELS`), after "Configure later".
+/// The CI choices, after "Configure later".
 pub const CI: [(Ci, &str); 3] = [
     (Ci::Github, "GitHub Actions"),
     (Ci::Gitlab, "GitLab CI"),
     (Ci::Azure, "Azure Pipelines"),
 ];
 
-/// The MCP hosts (`MCP_LABELS`).
+/// The MCP hosts.
 pub const MCP: [(&str, &str); 5] = [
     ("vscode", "VS Code"),
     ("cursor", "Cursor"),
@@ -90,7 +90,7 @@ pub const MCP: [(&str, &str); 5] = [
     ("generic", "Generic (opentide.mcp.json)"),
 ];
 
-/// The agent environments skills install for (`SKILL_LABELS`).
+/// The agent environments skills install for.
 pub const SKILLS: [(&str, &str); 4] = [
     ("cursor", "Cursor"),
     ("claude-code", "Claude Code"),
@@ -129,7 +129,7 @@ fn shown_labels(choices: &[(&str, &str)], keys: &[String]) -> Vec<String> {
 
 // ---------------------------------------------------------------- what is gathered
 
-/// The `setup` wizard's answers: what `run_setup` is given.
+/// The `setup` wizard's answers: what the run is given.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -202,13 +202,13 @@ impl Screen<'_> {
 }
 
 /// Checks the skills for the agent environments chosen before anything is
-/// written (`unavailable_skills`): the slugs that cannot be fetched, or why
+/// written: the slugs that cannot be fetched, or why
 /// the catalogue cannot be read.
 pub type Preflight<'a> = dyn FnMut(&[String]) -> Result<Vec<String>, String> + 'a;
 
-/// The `setup` wizard (`run_interactive_setup`). `shown` is the target as
+/// The `setup` wizard. `shown` is the target as
 /// given, `root` the same made absolute; `promoting` is whether the
-/// repository promotes statuses now (`effective_promotion`); `preflight`
+/// repository promotes statuses now; `preflight`
 /// checks the skills chosen.
 ///
 /// # Errors
@@ -325,7 +325,7 @@ fn repo_questions(prompter: &mut dyn Prompter, root: &Path) -> Answer<RepoOption
     })
 }
 
-/// The `setup repo` wizard (`run_interactive_repo_setup`); `None` when the
+/// The `setup repo` wizard; `None` when the
 /// scaffold is declined.
 ///
 /// # Errors
@@ -345,7 +345,7 @@ pub fn repo(
         .then_some(options))
 }
 
-/// The `setup mcp` wizard (`run_interactive_mcp_setup`): the hosts, or
+/// The `setup mcp` wizard: the hosts, or
 /// `None` when the write is declined.
 ///
 /// # Errors
@@ -367,7 +367,7 @@ pub fn mcp(
         .then_some(hosts))
 }
 
-/// The `setup skills` wizard's question (`run_interactive_skills_setup`):
+/// The `setup skills` wizard's question:
 /// the agent environments.
 ///
 /// # Errors
@@ -539,7 +539,7 @@ pub fn welcome(console: Console, mode: Mode, version: &str) -> String {
 
 /// The questions at a terminal, on inquire: drawn on stderr, a question
 /// mark in the brand (`≋` on Reflex Blue), answers in bold, a refused
-/// answer's reason under the field (`PROMPT_STYLE`).
+/// answer's reason under the field.
 #[cfg(feature = "terminal")]
 pub struct Inquire {
     config: inquire::ui::RenderConfig<'static>,

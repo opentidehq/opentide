@@ -128,8 +128,8 @@ fn rounded(seconds: f64) -> f64 {
     (seconds * 1000.0).round() / 1000.0
 }
 
-/// `Generated 3 files in 0.1s · exports`, the steps and the summary
-/// (`generation_result`), after the command's own keys.
+/// `Generated 3 files in 0.1s · exports`, the steps and the summary,
+/// after the command's own keys.
 fn generated(command: &str, leading: Object, steps: Vec<Step>) -> Report {
     let written: usize = steps
         .iter()
@@ -181,7 +181,7 @@ fn count_json(count: usize) -> Json {
     Json::Int(i64::try_from(count).unwrap_or(i64::MAX))
 }
 
-/// A phase that failed (`phase_failure`): exit 1, the phase named in
+/// A phase that failed: exit 1, the phase named in
 /// `phase` and leading the message.
 pub(crate) fn phase_failed(
     command: &str,
@@ -480,7 +480,7 @@ struct DocsRun {
 /// The CVE details `generate docs` writes with `[cve] retrieve_details` on
 /// (UC-4.4, #834; 0.26.0): each identifier asked of Vulnerability-Lookup with
 /// its linked records, then the EPSS score of its CVE, each once per run,
-/// through the run's proxy (`lookup_cves`).
+/// through the run's proxy.
 fn cve_source(
     resolved: &opentide_schema::configuration::resolve::Resolved,
     cx: &Context<'_>,
@@ -534,7 +534,7 @@ fn publish(changes: &mut Changes, outputs: &[Output], stale: &[PathBuf]) -> Resu
         .map_err(|(path, error)| format!("{}: {error}", path.display()))
 }
 
-/// The nested-file warning (`with_nested_object_warning`): files in
+/// The nested-file warning: files in
 /// subfolders of an object folder are not objects and get no page.
 pub(crate) fn nested_warning(workspace: &Workspace) -> Option<String> {
     let index = workspace.index();
@@ -559,7 +559,7 @@ pub(crate) fn nested_warning(workspace: &Workspace) -> Option<String> {
     ))
 }
 
-/// `opentide generate docs` (`run_generate_docs`, `run_document`).
+/// `opentide generate docs`.
 pub fn docs(args: &DocsArgs, cx: &Context<'_>) -> Report {
     let command = match args.scope {
         Some(scope) => format!("generate docs {}", scope.name()),
@@ -661,7 +661,7 @@ fn docs_phase(
         settings.cve_source = cve_source(resolved, cx)?;
     }
     // Documentation previews open pull requests: their inflight shards are
-    // overlaid on the index for the run (`inflight_preview`).
+    // overlaid on the index for the run.
     // A preview that does not hold up is left out with a warning, never
     // failing the run: one pull request's typo must not stop everyone's docs.
     let (overlaid, skipped) =
@@ -947,7 +947,7 @@ fn dataset_reads(
     reads
 }
 
-/// The visibility report of the (overlaid) `index` (`load_visibility`):
+/// The visibility report of the (overlaid) `index`:
 /// the declared log sources, read through their model, and the datasets the
 /// rules' files read.
 pub fn visibility_report(
@@ -1065,7 +1065,7 @@ fn explorer_phase(
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-    // Open pull requests' objects, previewed (`inflight_preview`); one that
+    // Open pull requests' objects, previewed; one that
     // does not hold up is left out with a warning.
     let shards = inflight::load(&root.join(".opentide").join("inflight"));
     let (index, skipped) = inflight::overlay(workspace.index(), &shards);
@@ -1091,7 +1091,7 @@ fn explorer_phase(
     Ok(())
 }
 
-/// The object files the change set touches (`changed_object_yaml_paths`):
+/// The object files the change set touches:
 /// `INFLIGHT_PATHS` when set, else, outside CI, the work tree against the
 /// default branch, and in CI the pull or merge request's diff (the work tree
 /// again when that cannot be read).
@@ -1456,9 +1456,9 @@ pub const PIPELINE: [&str; 6] = [
     "snippets",
 ];
 
-/// `opentide generate` with no phase (`run_generate_all`): every phase of
+/// `opentide generate` with no phase: every phase of
 /// [`PIPELINE`] as one checklist step each, on the workspace opened once,
-/// until one fails; then the nested-file warning (`report_nested_object_files`).
+/// until one fails; then the nested-file warning.
 fn pipeline(cx: &Context<'_>, version: &str) -> Report {
     let command = "generate";
     let leading = || {
@@ -1524,7 +1524,7 @@ fn pipeline(cx: &Context<'_>, version: &str) -> Report {
     report
 }
 
-/// `opentide generate <phase>...` (`run_generate` with named phases): the
+/// `opentide generate <phase>...`: the
 /// `schemas`, `templates`, `vocabs` and `snippets` phases; with none, the full
 /// pipeline (`pipeline`). Each finished phase writes its
 /// `OPENTIDE_PROGRESS=json` event, out of the phases the run names.

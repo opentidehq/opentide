@@ -28,7 +28,7 @@ pub const DEFAULT_SOURCE: &str = "opentidehq/skills";
 pub const DEFAULT_REF: &str = "main";
 /// Where its files are read.
 pub const RAW_HOST: &str = "raw.githubusercontent.com";
-/// `urllib.request.urlopen(..., timeout=15)`.
+/// How long a read of the skills repository waits.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// Characters of a description `discover` shows; `show` prints all of it.
 const DESCRIPTION_WIDTH: usize = 80;
@@ -67,7 +67,7 @@ impl Entry {
 
 /// The authoring skills that ship inside the package
 /// (`data/setup/skills/authoring/<slug>/`), nameable and listed whatever
-/// the remote catalogue lists (`BUNDLED_AUTHORING_ENTRIES`).
+/// the remote catalogue lists.
 pub fn bundled() -> Vec<Entry> {
     vec![
         Entry::new(
@@ -251,7 +251,7 @@ pub fn unavailable() -> String {
     )
 }
 
-/// Where the skills repository's file list is read (`_API_HOST`).
+/// Where the skills repository's file list is read.
 pub const API_HOST: &str = "api.github.com";
 
 /// `path` when it is a plain relative path in the repository: no leading
@@ -308,7 +308,7 @@ fn get(url: &str, accept: Option<&str>, network: Network<'_>) -> Option<Vec<u8>>
 
 /// The bytes of `path` in the skills repository at `git_ref`, or `None`
 /// when they cannot be read: any transport failure or an answer that is not
-/// 2xx (`fetch_github_bytes`).
+/// 2xx.
 pub fn fetch_file(path: &str, git_ref: &str, network: Network<'_>) -> Option<Vec<u8>> {
     let Some(path) = repo_file_path(path).filter(|_| ref_is_contained(git_ref)) else {
         tracing::warn!(
@@ -357,7 +357,7 @@ pub fn fetch_tree(git_ref: &str, network: Network<'_>) -> Option<Vec<String>> {
     )
 }
 
-/// The live catalogue (`load_manifest`); never a packaged copy.
+/// The live catalogue; never a packaged copy.
 pub fn load(refresh: bool, network: Network<'_>) -> Result<Manifest, String> {
     let parsed = fetch_file("manifest.json", DEFAULT_REF, network)
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -575,7 +575,7 @@ pub fn show(name: &str, repo: &Path, refresh: bool, network: Network<'_>, json: 
     );
     let mut title = Text::styled(&entry.slug, &Style::new().bold());
     if entry.name != entry.slug {
-        // Rich lays the title's bold under the appended dim.
+        // The title's bold sits under the appended dim.
         title.append(&format!("  {}", entry.name), &Style::new().bold().dimmed());
     }
     let lines = vec![
@@ -598,7 +598,7 @@ pub fn show(name: &str, repo: &Path, refresh: bool, network: Network<'_>, json: 
     ];
     report.body.push(Block::Lines(lines));
     if !is_installed {
-        // `render_next_actions`: printed whole, wrapped only at a terminal.
+        // The next action is printed whole, wrapped only at a terminal.
         report.body.push(Block::Hanging(vec![(
             crate::render::outcome::next_action_text(&NextAction::new(&hint, "install it")),
             2,

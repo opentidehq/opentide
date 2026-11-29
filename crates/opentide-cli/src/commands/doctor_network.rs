@@ -50,7 +50,7 @@ pub fn version_of(status: u16, body: &[u8]) -> Result<String, Failed> {
     }
 }
 
-/// The newest opentide release on PyPI (`fetch_latest_version`), through
+/// The newest opentide release on PyPI, through
 /// the proxy and CA bundles the environment names.
 pub fn fetch_latest(env: &Environment, proxy: Option<&str>) -> Result<String, Failed> {
     let settings = HttpSettings {
@@ -86,9 +86,8 @@ pub fn fetch_latest(env: &Environment, proxy: Option<&str>) -> Result<String, Fa
     .unwrap_or_else(|_| Err(stopped()))
 }
 
-/// Whether `latest` is a newer release than `installed` (PEP 440, as
-/// `packaging.version.Version` orders them; a version PEP 440 cannot read
-/// compares by its first three dotted numbers).
+/// Whether `latest` is a newer release than `installed` (PEP 440 ordering; a
+/// version PEP 440 cannot read compares by its first three dotted numbers).
 pub fn newer(latest: &str, installed: &str) -> bool {
     use std::str::FromStr as _;
     match (

@@ -276,7 +276,7 @@ fn workspace_dir(workspace: &Workspace, relative: &str) -> PathBuf {
     workspace.roots().workspace.join(relative)
 }
 
-/// `rule.1.0.schema.json` as `rule::1.0` (`parse_schema_artifact_name`).
+/// `rule.1.0.schema.json` as `rule::1.0`.
 fn schema_artifact_identifier(name: &str) -> Option<String> {
     let stem = name.strip_suffix(".schema.json")?;
     let mut parts = stem.split('.');
@@ -355,7 +355,7 @@ fn schema(workspace: &Workspace, object_type: &str) -> Json {
     }
 }
 
-/// The templates (`Templates.Index`): the workspace's generated object
+/// The templates: the workspace's generated object
 /// templates by family, and every configured platform's block template
 /// under `systems`.
 fn templates(workspace: &Workspace) -> Object {
@@ -456,8 +456,7 @@ fn template(workspace: &Workspace, object_type: &str) -> Json {
     }
 }
 
-/// A bundled vocabulary as the registry's index holds it
-/// (`VocabularyDefinition.to_index_dict`).
+/// A bundled vocabulary as the registry's index holds it.
 fn index_vocabulary(vocabulary: &Vocabulary) -> Json {
     let metadata = &vocabulary.metadata;
     let id = metadata.key == KeyKind::Id;
@@ -533,8 +532,8 @@ fn text_of(node: Option<&Node>) -> Option<Json> {
     }
 }
 
-/// The workspace's object vocabularies as the registry's index holds them
-/// (`build_object_vocabularies`), in the families' order.
+/// The workspace's object vocabularies as the registry's index holds them,
+/// in the families' order.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn object_vocabularies(workspace: &Workspace) -> Object {
     let config = &workspace.configuration().resolved.tree;
@@ -707,9 +706,8 @@ fn text_member(members: &Object, key: &str) -> String {
     }
 }
 
-/// An index-form vocabulary as the registry's typed definition dumps it
-/// (`VocabularyLoader.load`, then `model_dump`): the metadata's and each
-/// entry's other keys under `extra`.
+/// An index-form vocabulary as the registry's typed definition dumps it: the
+/// metadata's and each entry's other keys under `extra`.
 fn definition(vocabulary: &Json) -> Json {
     let members = |key: &str| match vocabulary.get(key) {
         Some(Json::Object(members)) => members.clone(),
@@ -881,7 +879,7 @@ fn path_json(path: &Path) -> Json {
     Json::Str(path.to_string_lossy().into_owned())
 }
 
-/// `opentide://index`: the registry's index (`Opentide.Index`) as far as it
+/// `opentide://index`: the registry's index as far as it
 /// is the workspace's: its paths, configuration, vocabularies, generated
 /// schemas and templates, objects and the files they came from.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]

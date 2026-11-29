@@ -91,13 +91,11 @@ done
 # host, the SDK, `_native` and the `#[pyclass]` bindings are true and stay: say
 # them without those phrases, or put the file in LINEAGE_KEPT with the reason.
 LINEAGE='\[Errno|requests\.[A-Za-z]*(Error|Exception)|Python'"'"'s|([Ff]rozen|[Ee]arlier|[Rr]etired|[Ff]ormer|[Oo]ld) Python|Python (CLI|port|implementation|original|keyword|private)|([Mm]atch(es)?|[Mm]irror(s|ed)?|[Ss]ame as|[Ll]ike|[Aa]s) (the )?Python\b( does| did| has| had| reads| prints|\)|,|\.|$)|the Python names'
-# Files that still hold such a phrase and are not swept yet (#2197: one crate a
-# change). Only ever shrink this list: a file that no longer matches must come
-# off it, and a new hit anywhere else fails.
-LINEAGE_PENDING=(
-  crates/opentide-cli/src/app.rs
-  crates/opentide-cli/src/commands/deploy_send.rs
-)
+# Files that still hold such a phrase and are not swept yet. Empty since the
+# last crate was swept (#2197); the mechanism stays for a file that must be
+# swept later. Only ever shrink this list: a file that no longer matches must
+# come off it, and a new hit anywhere else fails.
+LINEAGE_PENDING=()
 # Files whose match is a true statement about the SDK, with the reason.
 LINEAGE_KEPT=(
   crates/opentide/src/connectors.rs # the SDK's async surfaces: Node's promises, Python's awaitables
@@ -110,7 +108,7 @@ while IFS= read -r hit; do
   [[ -n "$hit" ]] || continue
   file="${hit%%:*}"
   allowed=0
-  for known in "${LINEAGE_PENDING[@]}" "${LINEAGE_KEPT[@]}"; do
+  for known in ${LINEAGE_PENDING[@]+"${LINEAGE_PENDING[@]}"} "${LINEAGE_KEPT[@]}"; do
     if [[ "$known" == "$file" ]]; then allowed=1; break; fi
   done
   if ((!allowed)); then
@@ -123,7 +121,7 @@ if ((lineage_failed)); then
   echo "  State the behaviour and the contract instead (#2197)."
   failed=1
 fi
-for known in "${LINEAGE_PENDING[@]}"; do
+for known in ${LINEAGE_PENDING[@]+"${LINEAGE_PENDING[@]}"}; do
   if ! grep -qE "$LINEAGE" "$root/$known" 2>/dev/null; then
     echo "$known: no longer cites the retired Python CLI; remove it from LINEAGE_PENDING in scripts/engine/check-names.sh"
     failed=1

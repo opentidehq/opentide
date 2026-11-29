@@ -37,12 +37,12 @@ use anstyle::{AnsiColor, Style};
 pub const COMMAND: &str = "query";
 
 /// The platforms whose queries run here: those with a connector and a query
-/// runner (`opentide.cli.engines.RUST_QUERY_PLATFORMS`), in the platform table's order.
+/// runner, in the platform table's order.
 pub fn platforms() -> Vec<&'static str> {
     query_platforms()
 }
 
-/// Every platform with a query runner (`QUERY_PLATFORMS`), in the platform table's order.
+/// Every platform with a query runner, in the platform table's order.
 pub fn query_platforms() -> Vec<&'static str> {
     use opentide_schema::platforms::ids_where;
     ids_where(|platform| platform.query_runner)
@@ -61,8 +61,7 @@ pub const TABLE_COLUMNS: usize = 8;
 /// Characters a table cell shows before it is cut (`CELL_WIDTH`).
 pub const CELL_WIDTH: usize = 60;
 
-/// The languages each platform's runner takes; the first is the default
-/// (`PLATFORM_LANGUAGES`).
+/// The languages each platform's runner takes; the first is the default.
 pub fn languages(platform: &str) -> &'static [&'static str] {
     opentide_schema::platforms::get(platform).map_or(&[], |platform| platform.runner_languages)
 }
@@ -348,7 +347,7 @@ fn resolve_window(
     })
 }
 
-/// A tenant's outcome for the query (`TenantOutcome`).
+/// A tenant's outcome for the query.
 #[derive(Clone, Debug)]
 struct TenantResult {
     tenant: String,
@@ -367,7 +366,7 @@ impl TenantResult {
         self.result.is_some()
     }
 
-    /// The entry of the payload's `results` (`TenantOutcome.to_dict`).
+    /// The entry of the payload's `results`.
     fn to_json(&self) -> Json {
         let mut members = Object::from([
             ("tenant".into(), Json::str(&self.tenant)),
@@ -463,10 +462,10 @@ fn configured(cx: &Context<'_>, platform: &str) -> (Vec<Configured>, String) {
 }
 
 /// Why `--tenant` selects nothing: the message, the value at fault and the
-/// configured names (`TenantSelectionError`).
+/// configured names.
 type Refusal = (String, Option<String>, Vec<String>);
 
-/// The tenants *names* select, in configuration order (`select_tenants`),
+/// The tenants *names* select, in configuration order,
 /// or the refusal with its value and choices.
 fn select<'t>(
     platform: &str,
@@ -545,9 +544,9 @@ fn reference(value: &opentide_compile::Json) -> Option<&str> {
 }
 
 /// Logs each tenant's unset `$NAME` credentials once, in file order, as the
-/// configuration loader does (`fetch_config_envvar`:
-/// `environment_variable_missing`, critical), the advice naming what the
-/// command is about to do (`before`: "a live check", "a deploy").
+/// configuration loader does (`environment_variable_missing`, critical), the
+/// advice naming what the command is about to do (`before`: "a live check",
+/// "a deploy").
 pub(crate) fn log_unset(tenants: &[Configured], env: &Env, before: &str) {
     let mut reported: Vec<String> = Vec::new();
     for tenant in tenants {
@@ -575,8 +574,8 @@ pub(crate) fn log_unset(tenants: &[Configured], env: &Env, before: &str) {
     }
 }
 
-/// The runner's refusal of credentials still `$NAME` placeholders
-/// (`reject_unsubstituted_placeholders`), or `None`: a plugin platform's are
+/// The runner's refusal of credentials still `$NAME` placeholders,
+/// or `None`: a plugin platform's are
 /// its plugin's to check.
 pub(crate) fn unset_credentials(platform: &str, tenant: &Configured, env: &Env) -> Option<String> {
     let PlatformKey::BuiltIn(platform) = PlatformKey::new(platform) else {
@@ -1024,7 +1023,7 @@ fn rule_queries(
         .collect())
 }
 
-/// The run's report (`run_payload`).
+/// The run's report.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn payload(
     platform: &str,
@@ -1185,7 +1184,7 @@ fn labelled(outcome: &TenantResult, row: &Json) -> Object {
     members
 }
 
-/// A CSV field as `csv.writer` quotes it (`QUOTE_MINIMAL`).
+/// A CSV field, quoted only when it holds a comma, a quote or a line break.
 fn csv_field(text: &str) -> String {
     if text.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", text.replace('"', "\"\""))
@@ -1204,7 +1203,7 @@ fn csv_value(value: Option<&Json>) -> String {
 }
 
 /// What the text modes print: rows as `--format` asks, the failures and
-/// warnings on stderr (`query_cmd` after the payload).
+/// warnings on stderr.
 fn body(
     args: &Args,
     outcomes: &[TenantResult],
@@ -1676,7 +1675,7 @@ mod tests {
             compact_of(&failed("lab", "refused", Some("bad field")).to_json()),
             r#"{"tenant":"lab","status":"failed","error":"refused","detail":"bad field","warnings":[],"elapsed_ms":3}"#
         );
-        // An empty detail is left out, as `TenantOutcome.to_dict` leaves it.
+        // An empty detail is left out.
         assert_eq!(
             compact_of(&failed("lab", "refused", Some("")).to_json()),
             r#"{"tenant":"lab","status":"failed","error":"refused","warnings":[],"elapsed_ms":3}"#

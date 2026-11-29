@@ -35,7 +35,7 @@ pub fn mark_style(colour: Colour) -> Style {
 }
 
 /// `rows` (pixels: `B` blue, `W` white, `.` none) as lines, two pixel rows to
-/// a line (`brand.render`): in colour each cell takes the top pixel as its
+/// a line: in colour each cell takes the top pixel as its
 /// foreground and the bottom one as its background.
 pub fn grid(rows: &[&str], colour: Colour) -> Vec<Text> {
     rows.chunks(2)
@@ -78,7 +78,7 @@ pub fn grid(rows: &[&str], colour: Colour) -> Vec<Text> {
         .collect()
 }
 
-/// `▐ ≋ opentide ▌`, the one-line mark (`brand.pill`): white on a Reflex
+/// `▐ ≋ opentide ▌`, the one-line mark: white on a Reflex
 /// Blue pill, in reverse video without colour.
 pub fn pill(colour: Colour) -> Text {
     let edge = if colour == Colour::Full {
@@ -92,7 +92,7 @@ pub fn pill(colour: Colour) -> Text {
     text
 }
 
-/// A section header (`brand.header`): ` ≋ ` on a blue square, then `label`
+/// A section header: ` ≋ ` on a blue square, then `label`
 /// in bold.
 pub fn header(label: &str, colour: Colour) -> Text {
     let mut text = Text::styled(" ≋ ", &mark_style(colour));

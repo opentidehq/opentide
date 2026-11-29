@@ -138,7 +138,7 @@ fn structural(code: &'static str, message: String) -> SharingIssue {
     }
 }
 
-/// Loads the workspace's sharing configuration (`load_sharing`).
+/// Loads the workspace's sharing configuration.
 pub fn load(workspace: &Workspace, env: &Env) -> Sharing {
     let fs = workspace.fs().as_ref();
     let mut issues = Vec::new();

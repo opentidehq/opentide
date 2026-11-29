@@ -196,15 +196,15 @@ pub fn run(
 fn templates_ready(stage: &Stage, root: &Path) -> bool {
     let dir = root.join(OPENTIDE_DIR).join("templates");
     stage.entries(&dir).iter().any(|name| {
-        // `glob("*.yaml")`: as written, as on a case-sensitive file system.
+        // The extension is matched as written, as on a case-sensitive file system.
         Path::new(name)
             .extension()
             .is_some_and(|extension| extension == "yaml" || extension == "yml")
     })
 }
 
-/// Writes the snippets from the templates as they stand
-/// (`run_vscode_snippets`); their path, or `None` with a log line when
+/// Writes the snippets from the templates as they stand;
+/// their path, or `None` with a log line when
 /// there are no templates to read.
 fn write_snippets(stage: &mut Stage, root: &Path, workspace: &Workspace) -> Option<String> {
     if !templates_ready(stage, root) {
@@ -333,8 +333,8 @@ fn with_member(mut members: Object, key: &str, value: Json) -> Json {
     Json::Object(members)
 }
 
-/// Writes or merges `.vscode/extensions.json` recommending the extension
-/// (`write_vscode_extensions`); its path when written.
+/// Writes or merges `.vscode/extensions.json` recommending the extension;
+/// its path when written.
 fn write_extensions(
     stage: &mut Stage,
     root: &Path,
@@ -413,7 +413,7 @@ fn write_extensions(
 }
 
 /// Removes the `yaml.schemas` entries opentide wrote from
-/// `.vscode/settings.json` (`write_vscode_settings`): the user's own entries
+/// `.vscode/settings.json`: the user's own entries
 /// and their globs in the router's mapping are kept, an emptied
 /// `yaml.schemas` is removed, and the file is never created. Its path when
 /// rewritten.

@@ -35,7 +35,7 @@ pub struct Promotion<'a> {
     pub settings: &'a Settings,
     /// The rule files the push changed.
     pub changed: &'a [PathBuf],
-    /// Every rule file directly in the rules folder (`local_rule_files`),
+    /// Every rule file directly in the rules folder,
     /// promoted instead in debug mode.
     pub local: &'a [PathBuf],
     /// Debug mode: `--debug` or `OPENTIDE_DEBUG`

@@ -27,12 +27,19 @@ GIT_ENV = {
 }
 
 
-def pending() -> list[str]:
-    """The files LINEAGE_PENDING lists, read from the script."""
+# The script's list is empty once every crate is swept; the mechanism is tested
+# on a copy of the script that lists this file.
+PENDING = "crates/pending/src/lib.rs"
+
+
+def with_pending(files: list[str]) -> str:
+    """The script with LINEAGE_PENDING set to `files`."""
     text = SCRIPT.read_text(encoding="utf-8")
-    block = re.search(r"LINEAGE_PENDING=\(\n(.*?)\n\)", text, re.DOTALL)
-    assert block, "LINEAGE_PENDING not found"
-    return block.group(1).split()
+    listed = "".join(f"\n  {name}" for name in files)
+    body = f"LINEAGE_PENDING=({listed}\n)" if files else "LINEAGE_PENDING=()"
+    text, count = re.subn(r"LINEAGE_PENDING=\((?:[^)]*)\)", body, text, count=1)
+    assert count == 1, "LINEAGE_PENDING not found"
+    return text
 
 
 class LineageGuardTest(unittest.TestCase):
@@ -40,7 +47,7 @@ class LineageGuardTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         (self.root / "scripts/engine").mkdir(parents=True)
-        shutil.copy(SCRIPT, self.root / "scripts/engine/check-names.sh")
+        self.install([PENDING])
         subprocess.run(
             ["git", "init", "-q", str(self.root)],
             check=True,
@@ -49,8 +56,13 @@ class LineageGuardTest(unittest.TestCase):
         # What the script also reads, and every pending file as it stands.
         (self.root / "xtask").mkdir()
         self.write("crates/AGENTS.md", "")
-        for known in pending():
-            self.write(known, "// as the Python does\n")
+        self.write(PENDING, "// as the Python does\n")
+
+    def install(self, pending_files: list[str]) -> None:
+        """Put the script in the scratch repository with its pending list."""
+        (self.root / "scripts/engine/check-names.sh").write_text(
+            with_pending(pending_files), encoding="utf-8"
+        )
 
     def write(self, relative: str, text: str) -> None:
         path = self.root / relative
@@ -110,11 +122,26 @@ class LineageGuardTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_swept_pending_file_must_leave_the_list(self) -> None:
-        swept = pending()[0]
-        self.write(swept, "// States the behaviour.\n")
+        self.write(PENDING, "// States the behaviour.\n")
         result = self.run_check()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"{swept}: no longer cites", result.stdout)
+        self.assertIn(f"{PENDING}: no longer cites", result.stdout)
+
+    def test_an_empty_list_passes_clean_sources_and_still_fails_a_hit(self) -> None:
+        # The list is empty once every crate is swept: it must still work
+        # under `set -u` (an empty array is unbound before bash 4.4).
+        self.install([])
+        self.write(PENDING, "//! States its own contract.\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("names ok", result.stdout)
+        self.write(PENDING, "// as the Python does\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"{PENDING}:1:", result.stdout)
+
+    def test_the_scripts_own_list_is_empty(self) -> None:
+        self.assertIn("LINEAGE_PENDING=()", SCRIPT.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

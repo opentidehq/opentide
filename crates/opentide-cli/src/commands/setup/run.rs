@@ -214,8 +214,7 @@ fn empty_repo_option(command: &str, name: Option<&str>, org: Option<&str>) -> Op
     empty_option(command, "--name", name).or_else(|| empty_option(command, "--org", org))
 }
 
-/// The reason a prompt cannot be shown here, if one cannot
-/// (`require_interactive`).
+/// The reason a prompt cannot be shown here, if one cannot.
 pub(crate) fn cannot_prompt(cx: &Context<'_>) -> Option<String> {
     if cx.mode == Mode::Agent {
         let reader = crate::mode::detect_agent(cx.env).map_or_else(
@@ -385,7 +384,7 @@ fn interactive(
 }
 
 /// Whether the repository at `root` promotes statuses now: its
-/// `[promotion] enabled` over the bundled default (`effective_promotion`).
+/// `[promotion] enabled` over the bundled default.
 fn promotion_enabled(root: &Path, cx: &Context<'_>) -> bool {
     let fs = opentide_workspace::OsFs;
     let roots = opentide_workspace::root::resolve(&fs, &super::root_options(root, cx));
@@ -509,8 +508,8 @@ pub struct SkillsArgs {
     pub plan: bool,
 }
 
-/// What an install that stopped reports: a usage error for an unknown slug
-/// (`typer.BadParameter`), else a failure.
+/// What an install that stopped reports: a usage error for an unknown slug,
+/// else a failure.
 fn install_error(command: &str, error: &install::Error) -> Report {
     match error {
         install::Error::Usage(message) => {
@@ -522,7 +521,7 @@ fn install_error(command: &str, error: &install::Error) -> Report {
     }
 }
 
-/// `opentide setup skills` (`setup_skills_install_cmd`): a scripted
+/// `opentide setup skills`: a scripted
 /// install, its plan, or at a terminal the wizard.
 pub fn skills(args: &SkillsArgs, paths: &Paths, cx: &Context<'_>) -> Report {
     const COMMAND: &str = "setup skills";
@@ -590,7 +589,7 @@ fn install_now(
     }
 }
 
-/// The `setup skills` wizard (`run_interactive_skills_setup`): the agent
+/// The `setup skills` wizard: the agent
 /// environments, the skills checked, then the confirmation. `given` carries
 /// the other flags typed with the command.
 fn skills_wizard(given: &install::Options, root: &Path, cx: &Context<'_>) -> Report {
@@ -775,7 +774,7 @@ pub struct Planned {
 /// What the step that just ran wrote, and the files it reported left alone.
 fn planned(stage: &mut Stage, root: &Path, name: &str, result: &StepResult) -> Planned {
     let mut changes = stage.step();
-    // The files written, by path, then the files removed (`Sandbox.step`).
+    // The files written, by path, then the files removed.
     changes.sort_by_key(|change| {
         (
             change.action == "delete",
@@ -1016,7 +1015,7 @@ fn display_path(path: &Path, cwd: &Path) -> String {
     shown
 }
 
-/// The outcome line and next steps of a finished setup (`setup_outcome`).
+/// The outcome line and next steps of a finished setup.
 fn outcome(
     result: &StepResult,
     name: Option<&str>,
@@ -1080,7 +1079,7 @@ fn outcome(
     }
 }
 
-/// The files written, one row each, for the text modes (`render_summary`).
+/// The files written, one row each, for the text modes.
 fn summary(result: &StepResult) -> Vec<Text> {
     let mut rows: Vec<(String, &str)> = Vec::new();
     if steps_of(result)
@@ -1140,7 +1139,7 @@ fn finish(
         Json::Str(text) => Some(text),
         _ => None,
     });
-    // A failed or skipped run keeps its own message (`setup_outcome`).
+    // A failed or skipped run keeps its own message.
     let (message, actions) = match status.as_deref() {
         Some("failed" | "skipped") => (None, Vec::new()),
         _ => outcome(&result, name, root, cx),
@@ -1392,7 +1391,7 @@ pub(crate) fn with_catalogue<T>(cx: &Context<'_>, f: impl FnOnce(&Catalogue<'_>)
     f(&Catalogue::new(network))
 }
 
-/// Runs the group's steps on `root` (`run_setup`), or plans them; `name` is
+/// Runs the group's steps on `root`, or plans them; `name` is
 /// the `--name` the outcome line takes first.
 #[expect(
     clippy::too_many_arguments,
@@ -1624,7 +1623,7 @@ fn base_ci_args(args: &GroupArgs, provider: Provider) -> CiArgs {
     }
 }
 
-/// `setup ci` as a step of the group (`run_ci_setup`), into `stage`.
+/// `setup ci` as a step of the group, into `stage`.
 fn ci_step(
     stage: &mut Stage,
     args: &CiArgs,

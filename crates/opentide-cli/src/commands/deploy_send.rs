@@ -89,7 +89,7 @@ const MIN_ERROR_WIDTH: usize = 30;
 const MAX_ERROR_LINES: usize = 4;
 /// Set by `--persist-state-externally` for the run (`PERSIST_EXTERNALLY_ENV`).
 pub const PERSIST_EXTERNALLY_ENV: &str = "OPENTIDE_PERSIST_STATE_EXTERNALLY";
-/// The actions in tally order, with what each reads as once done (`_DONE`).
+/// The actions in tally order, with what each reads as once done.
 /// `unchanged`: the tenant already held the rule as the run would write it,
 /// so nothing was written (#1711).
 const DONE: [(&str, &str); 6] = [
@@ -100,7 +100,7 @@ const DONE: [(&str, &str); 6] = [
     ("delete", "deleted"),
     ("unchanged", "unchanged"),
 ];
-/// What a sent rule is called by planned action (`_VERBS`).
+/// What a sent rule is called by planned action.
 const VERBS: [(&str, &str); 6] = [
     ("create", "created"),
     ("update", "updated"),
@@ -150,7 +150,7 @@ pub struct Args {
 }
 
 /// Where the run's lines go while it runs: the checklist's lines and steps
-/// (`Checklist.line`, `_finished`) and the progress events, on the stream
+/// and the progress events, on the stream
 /// log lines go to, so they keep their order.
 #[derive(Clone)]
 #[expect(
@@ -194,7 +194,7 @@ impl Lines {
         let _ = sink.flush();
     }
 
-    /// One line above the running step (`Checklist.line`): none in JSON or
+    /// One line above the running step: none in JSON or
     /// MCP mode; none under `--quiet` unless *always* (a failure).
     fn line(&self, text: &Text, always: bool) {
         if self.silent || (self.quiet && !always) {
@@ -216,7 +216,7 @@ impl Lines {
         self.write(&self.console.line(&crate::render::progress::step_line(step)));
     }
 
-    /// The finished steps as the live display leaves them (`_final`).
+    /// The finished steps as the live display leaves them.
     pub(crate) fn checklist(&self, steps: &[Step]) {
         let Some(width) = self.live else {
             return;
@@ -396,8 +396,8 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Sent {
     }
 }
 
-/// A skipped deploy, in the same envelope as one that planned rules
-/// (`_nothing_to_deploy`); a run whose planning refused a rule failed.
+/// A skipped deploy, in the same envelope as one that planned rules;
+/// a run whose planning refused a rule failed.
 fn nothing(message: &str, refused: bool, field: (&str, Json)) -> CommandResult {
     let (status, message, exit) = if refused {
         (
@@ -732,7 +732,7 @@ fn deploy(
     }
     let run_names = names(&runs);
     if deployment.is_empty() && !retiring {
-        // A run without --platform: the command writes `emit_warning`'s CI
+        // A run without --platform: the command writes the CI
         // annotation (`no_rules_warning`); with one, the platform's absence
         // returned above.
         return nothing(
@@ -1234,8 +1234,8 @@ impl Ran {
             result.failure.code = Some(super::ISSUES_FOUND.to_owned());
         }
         if let Some((first, _)) = ending.failures.first() {
-            // The run's error names its first failure, as the Python
-            // deployer's did when that failure stopped it.
+            // The run's error names its first failure, the one that stopped
+            // the run when one did.
             let more = more_failures(ending.failures.len());
             result
                 .data
@@ -1616,7 +1616,7 @@ impl Sender<'_, '_> {
         Ok(Connection::new(tenant, http))
     }
 
-    /// The tenants' batches of *uuids* (`TideDeployment`).
+    /// The tenants' batches of *uuids*.
     fn batches(&self, platform: &str, uuids: &[String]) -> Result<Vec<Batch>, Raised> {
         let tables = plan::tenants(&self.compile.config.clone(), &PlatformKey::new(platform))
             .into_iter()
@@ -1635,7 +1635,7 @@ impl Sender<'_, '_> {
         .map_err(Raised::new)
     }
 
-    /// One platform's deploy (`deployer.deploy(mdr_deployment=uuids, strategies=run)`).
+    /// One platform's deploy of the rules in *uuids*, by the run's strategies.
     fn platform(
         &mut self,
         platform: &str,
@@ -1928,7 +1928,7 @@ impl Sender<'_, '_> {
         Ok(Some(connection))
     }
 
-    /// `_deployment_error`: the run fails, the rule says why.
+    /// The run fails, and the rule says why.
     fn rule_error(&mut self, result: &mut RuleResult, message: &str) {
         self.failed = true;
         result.fail(message);
@@ -1990,7 +1990,7 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// `unpersisted_error`: a create in CI whose id nobody would commit.
+    /// A create in CI whose id nobody would commit.
     fn unpersisted(&self, uuid: &str, platform: &str, tenant: &str) -> Option<StateError> {
         if self.persist {
             return None;
@@ -2085,7 +2085,7 @@ impl Sender<'_, '_> {
         Ok(Planned::Create)
     }
 
-    /// `screen_tenant`: every rule planned before the client is built.
+    /// Every rule planned, checked before the client is built.
     fn screen<'b>(
         &mut self,
         platform: &str,

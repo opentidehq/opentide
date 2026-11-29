@@ -117,7 +117,7 @@ pub struct Report {
 /// A log line written after the checklist's rows ([`Report::after_steps`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AfterSteps {
-    /// `report_nested_object_files`: the object files in subfolders of an
+    /// The object files in subfolders of an
     /// object folder, skipped (#584).
     NestedObjectFiles {
         /// The warning's text.
@@ -167,7 +167,7 @@ pub enum Block {
 }
 
 /// Root flags a suggested re-run leaves out: they change how output looks,
-/// not what runs (`_PRESENTATION_FLAGS`).
+/// not what runs.
 const PRESENTATION_FLAGS: [&str; 5] = ["--json", "--no-color", "--debug", "--quiet", "--verbose"];
 
 /// The streams a command lays its text out for.
@@ -216,7 +216,7 @@ impl Terminal {
     }
 
     /// This invocation as one shell command with `added` at the end, for a
-    /// next step (`rerun_command`): the arguments as typed (`--file`,
+    /// next step: the arguments as typed (`--file`,
     /// `--changed`, `--check`, `--repo` kept), less the flags that only
     /// change how output looks.
     pub fn rerun(&self, added: &[&str]) -> String {
@@ -233,7 +233,7 @@ impl Terminal {
     }
 
     /// `next` with the step that shows the `hidden` notes the code frames
-    /// left out (`with_hidden_notes_step`): the command as typed, with
+    /// left out: the command as typed, with
     /// `--verbose`. Nothing changes when no note was hidden.
     pub fn hidden_notes_step(&self, next: &mut Vec<crate::envelope::NextAction>, hidden: usize) {
         // MCP never prints frames, so it hides nothing.

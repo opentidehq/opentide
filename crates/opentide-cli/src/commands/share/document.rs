@@ -76,7 +76,7 @@ impl TideDocument {
     }
 }
 
-/// Parses `raw` without changing the text kept (`load_document`).
+/// Parses `raw` without changing the text kept.
 pub fn load(raw: &[u8], path: Option<PathBuf>) -> TideDocument {
     let Ok(text) = std::str::from_utf8(raw) else {
         return TideDocument::failed(String::new(), path, "encoding");
@@ -96,7 +96,7 @@ pub fn load(raw: &[u8], path: Option<PathBuf>) -> TideDocument {
     }
 }
 
-/// `path` resolved as `Path.resolve()` does: through its links where it
+/// `path` resolved through its links where it
 /// exists, as written where it does not.
 pub fn resolve(path: &Path) -> PathBuf {
     soft_canonicalize::soft_canonicalize(path).unwrap_or_else(|_| path.to_path_buf())

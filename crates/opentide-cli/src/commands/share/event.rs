@@ -32,7 +32,7 @@ pub const REQUIRED_RELATIONS: [&str; 6] = [
 const INFO_LIMIT: usize = 255;
 
 /// Whether `text` is a UUID in its canonical form, lower case
-/// (`CANONICAL_UUID_PATTERN`, [`opentide_core::ids::is_canonical`]): what an
+/// ([`opentide_core::ids::is_canonical`]): what an
 /// event carries as it is written, so an upper-case relation is refused
 /// rather than sent.
 pub fn is_canonical_uuid(text: &str) -> bool {
@@ -69,7 +69,7 @@ fn vocab_misp(field: &str) -> &'static BTreeMap<String, String> {
     })
 }
 
-/// An event, or the field that kept it from being built (`BuiltEvent`).
+/// An event, or the field that kept it from being built.
 #[derive(Clone, Debug, Default)]
 pub struct Built {
     /// `{"Event": ...}`.
@@ -91,7 +91,7 @@ impl Built {
     }
 }
 
-/// MISP's distribution for a TLP (`distribution_for`).
+/// MISP's distribution for a TLP.
 fn distribution(tlp: &str) -> i64 {
     i64::from(matches!(tlp, "clear" | "green"))
 }
@@ -117,8 +117,7 @@ fn attribute(relation: &str, value: &str, correlate: bool) -> Json {
     ])
 }
 
-/// The event of `document`, with `cluster_tags` after the TLP and PAP tags
-/// (`build_event`).
+/// The event of `document`, with `cluster_tags` after the TLP and PAP tags.
 pub fn build(document: &TideDocument, cluster_tags: &[String]) -> Built {
     let Some(family) = document.family().filter(|_| document.parse_error.is_none()) else {
         return Built::failed("invalid_document");
@@ -221,7 +220,7 @@ fn created(value: Option<&Json>) -> Option<String> {
     let text = value?.as_str()?.trim();
     let head = text.get(..10)?;
     let date: jiff::civil::Date = head.parse().ok()?;
-    // `date.fromisoformat` takes `YYYY-MM-DD` only.
+    // Only `YYYY-MM-DD` is a date here.
     let bytes = head.as_bytes();
     (bytes.get(4) == Some(&b'-') && bytes.get(7) == Some(&b'-')).then(|| date.to_string())
 }
@@ -381,7 +380,7 @@ fn threat_level(family: &str, document: &TideDocument) -> i64 {
     4
 }
 
-/// Tags to emit and notes (`GalaxyResolution`).
+/// Tags to emit and notes.
 #[derive(Clone, Debug, Default)]
 pub struct Resolution {
     /// The tags, actors then techniques, each sorted.

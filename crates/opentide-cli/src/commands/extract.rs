@@ -178,7 +178,7 @@ fn report(platform: &str, started: Instant, written: usize, outcome: Outcome) ->
     }
 }
 
-/// Whether `path` is under `root` (`WrittenFiles` watches the repository).
+/// Whether `path` is under `root`.
 fn under(path: &Path, root: &Path) -> bool {
     let resolve = |path: &Path| {
         soft_canonicalize::soft_canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
@@ -1294,7 +1294,7 @@ const ELASTIC: &str = "elastic";
 /// may take.
 const ELASTIC_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The field types RFC 0007's `FieldType` takes (`_VALID_FIELD_TYPES`).
+/// The field types RFC 0007's `FieldType` takes.
 const VALID_FIELD_TYPES: [&str; 25] = [
     "keyword",
     "constant_keyword",
@@ -1323,8 +1323,7 @@ const VALID_FIELD_TYPES: [&str; 25] = [
     "nested",
 ];
 
-/// The namespace of the UUIDs derived from prebuilt rules' ids
-/// (`OPENTIDE_MIGRATION_NS`).
+/// The namespace of the UUIDs derived from prebuilt rules' ids.
 fn migration_namespace() -> uuid::Uuid {
     uuid::Uuid::new_v5(
         &uuid::Uuid::NAMESPACE_URL,
@@ -2268,7 +2267,7 @@ fn elastic_filename(name: &str) -> String {
         .join(" ")
 }
 
-/// `opentide generate extract elastic` (`elastic_importer.run`).
+/// `opentide generate extract elastic`.
 pub fn elastic(cx: &Context<'_>, space: &str, include_prebuilt: bool) -> Report {
     if let Some(refused) = config_refusal(ELASTIC, cx) {
         return refused;
@@ -2539,9 +2538,9 @@ mod elastic_tests {
     }
 
     /// The derived ids are version-5 UUIDs (SHA-1, RFC 9562) of the
-    /// migration namespace. The expected values are the ids the Python
-    /// importer produced (`uuid.uuid5`), so a re-import keeps the ids earlier
-    /// imports created: the test checks against that outside source.
+    /// migration namespace. The expected values are the ids earlier imports
+    /// created, so a re-import keeps them: the test checks against that
+    /// outside source.
     #[test]
     fn prebuilt_rule_ids_match_python_uuid5() {
         assert_eq!(

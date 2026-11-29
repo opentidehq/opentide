@@ -71,8 +71,7 @@ pub fn open(context: &Context<'_>) -> Result<Workspace, OpenError> {
     })
 }
 
-/// [`workspace`], refused with the reason when the launch found none
-/// (`require_workspace`).
+/// [`workspace`], refused with the reason when the launch found none.
 pub fn require(context: &Context<'_>) -> Result<Workspace, String> {
     if let Some(problem) = &context.workspace_problem {
         return Err(problem.clone());
@@ -771,7 +770,7 @@ pub fn deployment_status(workspace: &Workspace, uuid: &str) -> Json {
     Json::Object(payload)
 }
 
-/// The platforms opentide knows (`Opentide.Platforms`), in the platform table's order.
+/// The platforms opentide knows, in the platform table's order.
 pub const PLATFORMS: [&str; opentide_schema::platforms::COUNT] = opentide_schema::platforms::IDS;
 
 /// Whether `platform` is one opentide deploys to: built in, or an installed
@@ -805,7 +804,7 @@ fn run_strategies(workspace: &Workspace, body: &Node, platform: &str) -> Vec<&'s
     }
 }
 
-/// An issue as `ValidationIssue.to_legacy_string` writes it, from its JSON.
+/// An issue as one line of text (location, then message), from its JSON.
 fn legacy(entry: &Json) -> String {
     let location = match entry.get("field_path") {
         Some(Json::Array(parts)) => parts

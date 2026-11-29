@@ -752,7 +752,7 @@ pub fn short_uuid(uuid: &str) -> String {
     format!("…{tail}")
 }
 
-/// A row's glyph, label and style by action (`_ROWS`); an unknown action is
+/// A row's glyph, label and style by action; an unknown action is
 /// a create or update.
 fn row_style(action: &str) -> (&'static str, &'static str, Style) {
     match action {
