@@ -228,8 +228,13 @@ error[yaml_parse]: Could not parse object YAML: '2026-02-30' is not a valid date
   │             ━━━━━━━━━━
 
 error[yaml_parse]: Could not parse object YAML: did not find expected ',' or ']'
-  ╭─▶ objects/rules/encoded-spray-rule-0023.yaml:53:1
-  ╰─ note: while parsing a flow sequence that starts at line 52, column 9
+   ╭─▶ objects/rules/encoded-spray-rule-0023.yaml:53:1
+   │
+51 │       selection: All
+52 │ broken: [unclosed
+   │                  ━
+   │
+   ╰─ note: while parsing a flow sequence that starts at line 52, column 9
 
 warning[falco_unknown_list]: `nope_list` is not a list of this block or of the Falco default rules: it is compared as the single value 'nope_list'
    ╭─▶ objects/rules/hidden-downgrade-rule-0234.yaml:45:40
@@ -545,8 +550,13 @@ warning[lookback_zero]: scheduling.lookback is zero: the next run starts as this
    ╰─ help: opentide explain lookback_zero describes it
 
 error[yaml_parse]: Could not parse object YAML: did not find expected ',' or ']'
-  ╭─▶ objects/rules/rogue-relay-rule-0035.yaml:59:1
-  ╰─ note: while parsing a flow sequence that starts at line 58, column 9
+   ╭─▶ objects/rules/rogue-relay-rule-0035.yaml:59:1
+   │
+57 │     query: process_name:mshta.exe AND process_cmdline:*encoded*
+58 │ broken: [unclosed
+   │                  ━
+   │
+   ╰─ note: while parsing a flow sequence that starts at line 58, column 9
 
 warning[lookback_long]: scheduling.lookback exceeds 1h: in Elastic it is overlap added to interval, not the whole query window as in Sentinel
    ╭─▶ objects/rules/rogue-tunnel-rule-0278.yaml:52:7

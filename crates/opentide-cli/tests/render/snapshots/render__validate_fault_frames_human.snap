@@ -256,10 +256,15 @@ source: crates/opentide-cli/tests/render.rs
    [34m╰─[0m [1m[36mhelp:[0m try: EventID
 
 [1m[31merror[yaml_parse][0m[1m: Could not parse object YAML: did not find expected ',' or ']'[0m
-  [34m╭─▶[0m ]8;;file://<WS>/objects/rules/encoded-spray-rule-0023.yaml\objects/rules/encoded-spray-rule-0023.yaml:53:1]8;;\
-  [34m├─[0m [1m[34mnote:[0m while parsing a flow sequence that starts at line 52, column 9
-  [34m╰─[0m [1m[36mhelp:[0m look at the indentation, a missing ':' or an unclosed quote at or just before this
-  [34m [0m        position
+   [34m╭─▶[0m ]8;;file://<WS>/objects/rules/encoded-spray-rule-0023.yaml\objects/rules/encoded-spray-rule-0023.yaml:53:1]8;;\
+[34m   │[0m
+[34m51 │[0m       selection: All
+[34m52 │[0m broken: [unclosed
+[34m   │[0m                  [1m[31m━[0m
+[34m   │[0m
+   [34m├─[0m [1m[34mnote:[0m while parsing a flow sequence that starts at line 52, column 9
+   [34m╰─[0m [1m[36mhelp:[0m look at the indentation, a missing ':' or an unclosed quote at or just before this
+   [34m [0m        position
 
 [1m[31merror[vocab_unknown][0m[1m: 'clearr' is not a TLP value[0m
   [34m╭─▶[0m ]8;;file://<WS>/objects/rules/encoded-tunnel-rule-0011.yaml\objects/rules/encoded-tunnel-rule-0011.yaml:9:8]8;;\
@@ -640,10 +645,15 @@ source: crates/opentide-cli/tests/render.rs
    [34m╰─[0m [1m[36mhelp:[0m the Falco condition reference: https://falco.org/docs/concepts/rules/conditions/
 
 [1m[31merror[yaml_parse][0m[1m: Could not parse object YAML: did not find expected ',' or ']'[0m
-  [34m╭─▶[0m ]8;;file://<WS>/objects/rules/rogue-relay-rule-0035.yaml\objects/rules/rogue-relay-rule-0035.yaml:59:1]8;;\
-  [34m├─[0m [1m[34mnote:[0m while parsing a flow sequence that starts at line 58, column 9
-  [34m╰─[0m [1m[36mhelp:[0m look at the indentation, a missing ':' or an unclosed quote at or just before this
-  [34m [0m        position
+   [34m╭─▶[0m ]8;;file://<WS>/objects/rules/rogue-relay-rule-0035.yaml\objects/rules/rogue-relay-rule-0035.yaml:59:1]8;;\
+[34m   │[0m
+[34m57 │[0m     query: process_name:mshta.exe AND process_cmdline:*encoded*
+[34m58 │[0m broken: [unclosed
+[34m   │[0m                  [1m[31m━[0m
+[34m   │[0m
+   [34m├─[0m [1m[34mnote:[0m while parsing a flow sequence that starts at line 58, column 9
+   [34m╰─[0m [1m[36mhelp:[0m look at the indentation, a missing ':' or an unclosed quote at or just before this
+   [34m [0m        position
 
 [1m[31merror[eql_argument_type][0m[1m: the first argument of `length` must be a string, found integer `1`[0m
    [34m╭─▶[0m ]8;;file://<WS>/objects/rules/scheduled-beacon-rule-0047.yaml\objects/rules/scheduled-beacon-rule-0047.yaml:76:28]8;;\
