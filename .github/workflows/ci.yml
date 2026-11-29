@@ -711,6 +711,13 @@ jobs:
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask check-toml-values
 
+      # Every query language has the artefacts of the add-language checklist,
+      # but the gaps xtask/src/languages.rs grandfathers (#2237). It reads the
+      # files only.
+      - name: Language artefacts
+        if: steps.bins.outputs.xtask == 'true'
+        run: target/debug/xtask check-languages
+
       # The deploy cassettes (tests/cassettes): one per scenario of
       # scenarios.toml, none edited by hand. It reads the files only.
       - name: Deploy cassettes
