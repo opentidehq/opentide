@@ -151,6 +151,11 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
+- **`validate::sort_errors` puts errors in the order a run reports them** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)): by file, line, field path, object, code and message, for a host that merges the errors of two runs (the language server's kept findings and an open rule's shard finding).
+
+#### `opentide-lsp`
+
+- **An open rule's shard finding is among its errors** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). Read from the kept findings of every object, an open rule's `deployment_state_*` finding was appended after its warnings; a run narrowed to the rule lists it among the errors, in `validate`'s order. It is now inserted there.
 
 ## [1.1.0] - 2026-11-26
 
