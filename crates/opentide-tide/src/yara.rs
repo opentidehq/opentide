@@ -50,6 +50,9 @@ pub(crate) struct Builder {
     pub(crate) text: String,
     pub(crate) map: Vec<usize>,
     pub(crate) parts: Vec<InjectionPart>,
+    /// Where the sequence items written into the text start in the source,
+    /// for the escapes they decode ([`escapes_of`]).
+    pub(crate) items: Vec<usize>,
 }
 
 impl Builder {
@@ -463,6 +466,20 @@ fn block_items(source: &str, from: usize, end: usize) -> Vec<(String, Vec<usize>
     out
 }
 
+/// The source text of the escapes decoded by the double-quoted scalars that
+/// start at `starts` (a scalar of another style decodes none), sorted by
+/// start: what a span's end needs to cover a whole escape.
+fn escapes_of(source: &str, starts: impl Iterator<Item = usize>) -> Vec<ByteSpan> {
+    let mut escapes: Vec<ByteSpan> = starts
+        .filter(|&at| source.as_bytes().get(at) == Some(&b'"'))
+        .filter_map(|at| scalar_at(source, at, 0))
+        .flat_map(|scalar| scalar.escapes)
+        .collect();
+    escapes.sort_by_key(|e| e.start);
+    escapes.dedup();
+    escapes
+}
+
 /// A body without its leading and trailing white space, with its map.
 fn stripped(text: &str, map: &[usize]) -> (String, Vec<usize>) {
     let body = text.trim();
@@ -586,6 +603,7 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         text: String::new(),
         map: Vec::new(),
         parts: Vec::new(),
+        items: Vec::new(),
     };
 
     let doc = document(source);
@@ -599,6 +617,7 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         // The generated `import "…"` is the item's: a finding the engine
         // reports in it (an empty module name) lands on the item.
         for item in &imports {
+            b.items.push(item.start);
             b.synthetic("import \"", item.start, &item.path);
             b.push(&item.text, &item.map, &item.path, false);
             b.synthetic("\"\n", item.start, &item.path);
@@ -708,6 +727,7 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         let at = host_of(p);
         b.synthetic(&format!("        {key} = \""), at, &field);
         for (i, item) in values.iter().enumerate() {
+            b.items.push(item.start);
             if i > 0 {
                 b.synthetic(sep, at, &field);
             }
@@ -848,12 +868,19 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     }
     let start = real.iter().copied().min()?;
     let end = real.iter().copied().max()? + 1;
+    let decoded = escapes_of(
+        source,
+        keys.iter()
+            .filter_map(|k| k.scalar)
+            .chain(b.items.iter().copied()),
+    );
     Some(InjectedQuery {
         language: LanguageId::Yara,
         platform: "harfanglab".into(),
         field_path: yara_path,
         inner: b.text,
         host_map: b.map,
+        escapes: decoded,
         host_span: ByteSpan::new(start, end),
         parts: b.parts,
     })

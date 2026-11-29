@@ -167,8 +167,15 @@ pub struct InjectedQuery {
     /// `["response", "procedure", "searches", "0", "query"]`.
     pub field_path: Vec<String>,
     pub inner: String,
-    /// Maps inner byte offset → host byte offset.
+    /// Maps inner byte offset → host byte offset: where the byte starts.
+    /// A decoded escape (`\u00e9`) maps the bytes of its character onto
+    /// the escape's first source bytes, one each; [`Self::host_end`] says
+    /// where it stops.
     pub host_map: Vec<usize>,
+    /// The source text of each escape a scalar the query reads decodes
+    /// (`\u00e9`, `\x41`), sorted by start: what `host_map` cannot say,
+    /// since it maps the escape's decoded bytes onto its first bytes alone.
+    pub escapes: Vec<ByteSpan>,
     pub host_span: ByteSpan,
     /// For text assembled from several fields (HarfangLab's decomposed YARA
     /// rule): which field each region of `inner` comes from, and which
@@ -190,6 +197,17 @@ pub struct InjectionPart {
 }
 
 impl InjectedQuery {
+    /// The host byte right after what produced inner byte `inner`: the end
+    /// of the whole escape for a decoded one (`\u00e9` is six bytes, though
+    /// `é` maps onto its first two), else one past [`Self::host_map`]'s byte. `None` past the text's end.
+    #[must_use]
+    pub fn host_end(&self, inner: usize) -> Option<usize> {
+        Some(yaml_scalar::escape_end(
+            &self.escapes,
+            *self.host_map.get(inner)?,
+        ))
+    }
+
     /// The part holding inner byte `offset`, if the injection has parts.
     #[must_use]
     pub fn part_at(&self, offset: usize) -> Option<&InjectionPart> {
@@ -215,7 +233,12 @@ impl InjectedQuery {
         self.parts
             .iter()
             .filter(|p| !p.synthetic && p.end > p.start)
-            .map(|p| ByteSpan::new(self.host_map[p.start], self.host_map[p.end - 1] + 1))
+            .map(|p| {
+                ByteSpan::new(
+                    self.host_map[p.start],
+                    self.host_end(p.end - 1).unwrap_or(self.host_span.end),
+                )
+            })
             .collect()
     }
 }
@@ -225,12 +248,16 @@ impl InjectedQuery {
 /// Offsets are in the text after a leading byte-order mark
 /// ([`opentide_core::strip_bom`]); `offset` may count the mark.
 ///
-/// The inner offset is always on a character boundary of the query: a
-/// decoded escape (`\u00e9` in a double-quoted scalar) maps every byte of
-/// its character onto the escape's source (the bytes past a short escape's
-/// end, as `\L`'s, onto its last byte), so a cursor inside the escape
-/// lands on a character boundary (before the character on `\` and `u`,
-/// after it on the hex digits).
+/// The inner offset is always on a character boundary of the query. A
+/// decoded escape (`\u00e9` in a double-quoted scalar) is one character
+/// whose bytes map onto the escape's first source bytes, one each
+/// ([`InjectedQuery::host_map`]; the bytes past a short escape's end, as
+/// `\L`'s, onto its last byte): a cursor on those bytes (`\` and `u` for
+/// `é`) lands before the character, and one on the rest of the escape
+/// (the hex digits) after it, as if the escape were typed through. Where a
+/// span covers the escape, it covers all of it ([`remap_span`]). A cursor
+/// right after the query's last character, or inside a last escape past
+/// those bytes, is the query's end.
 pub fn injection_at_offset(source: &str, offset: usize) -> Option<(InjectedQuery, usize)> {
     injection_at(source, offset, false).map(|(inj, inner, _)| (inj, inner))
 }
@@ -282,9 +309,13 @@ fn assembled_line_end<'s>(
     let written =
         |p: &&InjectionPart| !p.synthetic && p.end > p.start && typed_as_yara(&p.field_path);
     inj.parts.iter().rev().filter(written).find_map(|p| {
-        let last = *inj.host_map.get(p.end - 1)?;
-        // Past the last character, whichever of its bytes it maps onto.
-        let after = (last + 1..=source.len()).find(|&i| source.is_char_boundary(i))?;
+        // Past the last character: all of its escape, if it is one. The
+        // hex digits of a last escape are past it too.
+        let last = inj.host_end(p.end - 1)?;
+        if *inj.host_map.get(p.end - 1)? < offset && offset < last {
+            return Some((p.end, ""));
+        }
+        let after = (last..=source.len()).find(|&i| source.is_char_boundary(i))?;
         let gap = source.get(after..offset)?;
         if gap.chars().all(|c| c == ' ' || c == '\t') {
             return Some((p.end, gap));
@@ -337,12 +368,15 @@ fn injection_at(
         // the query is typed. It belongs to the query, at its end.
         // A plain scalar drops trailing blanks, so blanks typed after it on its
         // last line count as its end too.
-        if inj.host_map.last().is_some_and(|&h| {
-            h < offset
-                && source
-                    .get(h + 1..offset)
-                    .is_some_and(|gap| gap.chars().all(|c| c == ' ' || c == '\t'))
-        }) {
+        // The cursor in the hex digits of a last escape is past it as well.
+        if let Some(&last) = inj.host_map.last()
+            && let Some(end) = inj.host_end(inj.inner.len().saturating_sub(1))
+            && last < offset
+            && (offset < end
+                || source
+                    .get(end..offset)
+                    .is_some_and(|gap| gap.chars().all(|c| c == ' ' || c == '\t')))
+        {
             let end = inj.inner.len();
             return Some((inj, end, String::new()));
         }
@@ -379,22 +413,24 @@ pub fn extract_injections(source: &str) -> Vec<InjectedQuery> {
 /// the text's end is the host offset right after its last byte, where an
 /// engine's "missing `)`" points (#1431: a span starting there landed at
 /// the query's start, and its frame took the whole query). A decoded escape
-/// maps its character onto the escape's first bytes, so after a query that
-/// ends in `\u00e9` that offset is inside the escape.
+/// maps its character onto the escape's first bytes, so a span that starts
+/// on it starts at the escape, and one that ends on it ends after the whole
+/// escape ([`InjectedQuery::host_end`]), also after a query's last one.
 pub fn remap_span(query: &InjectedQuery, inner: ByteSpan) -> ByteSpan {
-    let Some(&last) = query.host_map.last() else {
+    let Some(last) = query.inner.len().checked_sub(1) else {
         return query.host_span;
     };
-    let after_last = last + 1;
+    let Some(after_last) = query.host_end(last) else {
+        return query.host_span;
+    };
     let start = query
         .host_map
         .get(inner.start)
         .copied()
         .unwrap_or(after_last);
     let end = query
-        .host_map
-        .get(inner.end.saturating_sub(1))
-        .map_or(after_last, |b| b + 1);
+        .host_end(inner.end.saturating_sub(1))
+        .unwrap_or(after_last);
     ByteSpan::new(start, end.max(start))
 }
 
