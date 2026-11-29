@@ -152,6 +152,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
 
+#### `opentide-lsp`
+
+- **A workspace pull clears every closed file it no longer reports** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). `workspace/diagnostic` sent an empty report for a file of `previousResultIds` it had no entry for only when the file was a deployment state shard. An object file deleted, renamed, or no longer an object (no UUID, YAML that does not load) kept the findings the client held. Any such closed file now gets the empty report.
+
 ## [1.1.0] - 2026-11-26
 
 The KQL engine infers the columns a query returns, and Microsoft Defender blocks are checked against them, with quick fixes in the editor.
