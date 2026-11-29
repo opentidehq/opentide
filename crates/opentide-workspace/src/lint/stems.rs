@@ -66,7 +66,7 @@ pub fn device_safe(stem: &str) -> String {
     }
 }
 
-/// What a file name cannot hold on Windows or Unix (`safe_file_name`).
+/// What a file name cannot hold on Windows or Unix.
 const FORBIDDEN: [char; 9] = ['>', '<', ':', '"', '\\', '/', '|', '?', '*'];
 
 /// The stem `style` asks for an object called `name`: `slug` is

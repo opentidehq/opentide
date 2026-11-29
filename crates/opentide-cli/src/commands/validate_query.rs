@@ -652,7 +652,7 @@ fn engine_diagnostic(
     diagnostic
 }
 
-/// A diagnostic as the result lists it (`Diagnostic.to_dict`).
+/// A diagnostic as the result lists it.
 pub fn diagnostic_json(item: &Diagnostic) -> Json {
     let number = |value: Option<usize>| value.map_or(Json::Null, Json::from);
     let fix = item.fix.as_ref().map_or(Json::Null, |fix| {

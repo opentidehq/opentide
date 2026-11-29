@@ -92,7 +92,8 @@ fn score_of(value: &str) -> Option<&'static str> {
     SCORES.iter().find(|(k, _)| *k == value).map(|(_, v)| *v)
 }
 
-/// `HarfangLabService.map_confidence`.
+/// The HarfangLab confidence label of a confidence text: `Weak` and `Strong`
+/// map to `weak` and `strong`, anything else to `moderate`.
 fn confidence_of(value: &str) -> &'static str {
     match value {
         "Weak" => "weak",

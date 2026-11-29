@@ -215,7 +215,7 @@ pub struct Index {
     pub skipped_folders: Vec<SkippedFolder>,
     /// References, object by object in index order.
     pub references: Vec<Reference>,
-    /// `{threat: {relation: [vector, ...]}}` (`compute_chains`).
+    /// `{threat: {relation: [vector, ...]}}`.
     pub chaining: IndexMap<String, IndexMap<String, Vec<String>>>,
 }
 
@@ -236,7 +236,7 @@ fn text(node: &Node) -> String {
     node.value.to_string()
 }
 
-/// The mapping under `key`, or `None` when it is not one (`_block`).
+/// The mapping under `key`, or `None` when it is not one.
 fn block<'n>(node: &'n Node, key: &str) -> Option<&'n Node> {
     node.get(key)
         .map(AsRef::as_ref)
@@ -272,7 +272,7 @@ fn identifier(root: &Node) -> Option<&Node> {
 }
 
 /// Where the registry's messages show a path: relative to `base` when inside
-/// it, else as it is (`_shown_path`).
+/// it, else as it is.
 pub fn shown_path(path: &Path, base: &Path) -> String {
     path.strip_prefix(base)
         .map_or_else(|_| path.to_string_lossy().into_owned(), posix)
@@ -665,8 +665,8 @@ impl Index {
     }
 
     /// Indexes the signals of `objectives` again from their documents, after
-    /// their documents were replaced (`drop_objective_signals`, then
-    /// `index_objective_signals` for each, in order): a signal one of them
+    /// their documents were replaced (each objective's signals dropped, then
+    /// indexed again, in order): a signal one of them
     /// no longer defines leaves the index, and one moved between two of them
     /// lands on the objective that defines it now, whichever was replaced
     /// first.
@@ -819,7 +819,7 @@ impl Index {
     }
 
     /// The object `uuid`, looked up across the rules, threats and objectives
-    /// in that order (`Opentide.lookup`).
+    /// in that order.
     pub fn lookup(&self, uuid: &str) -> Option<&Object> {
         ["rule", "threat", "objective"]
             .iter()

@@ -700,7 +700,7 @@ pub struct CatalogScope {
 /// Use `catalog` instead of the bundled catalogs whenever no workspace catalog
 /// is installed ([`install_catalog`]), for the whole process: a host that
 /// generates the catalogs from its own models (opentide, with
-/// `opentide.generation.lsp_catalog`) is then never behind the snapshot
+/// `opentide generate schemas`) is then never behind the snapshot
 /// compiled into the engine, even after the language server's `initialize`
 /// finds no workspace catalog. A `None` part goes back to the bundled one. A
 /// part that does not parse is an error and changes nothing.
@@ -721,7 +721,7 @@ pub fn declared_datasets() -> std::sync::Arc<DeclaredDatasets> {
 /// The Tide catalogs compiled into the engine, as their files hold them.
 ///
 /// A host that generates its own catalogs (the `opentide` package, with
-/// `opentide.generation.lsp_catalog`) compares them with these to know
+/// `opentide generate schemas`) compares them with these to know
 /// whether the engine it bundles is current: labels such as the opentide
 /// version aside, the same models generate the same text.
 pub fn bundled_catalog() -> Catalog {

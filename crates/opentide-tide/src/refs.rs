@@ -17,8 +17,8 @@ pub struct ObjectRef {
     /// (a ref no object carries, as `invalid_ref` reports it).
     pub uuid: String,
     /// Where it sits in the object: mapping keys and list indexes joined
-    /// with `.` (`detection_model`, `objective.signals.0.parent`), as
-    /// opentide joins a Pydantic `loc`.
+    /// with `.` (`detection_model`, `objective.signals.0.parent`), the way a
+    /// schema error's `loc` is joined.
     pub field_path: String,
     /// The UUID's range in the indexed text (UTF-16 columns), or the start
     /// of the file when the text does not spell it out.

@@ -289,7 +289,7 @@ impl<'a> Sources<'a> {
         document
     }
 
-    /// Where a finding about `field_path` points (`SourceFiles.span`): the
+    /// Where a finding about `field_path` points: the
     /// value, its key for a block, the deepest key that exists for a
     /// missing one; `value` picks the list item when the path names a whole
     /// list, its `occurrence`-th one when it repeats.

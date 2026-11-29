@@ -301,8 +301,7 @@ pub enum CveLookup {
 /// The online CVE lookup, which the host supplies: the HTTP client sits
 /// above this crate (`opentide-connectors`' `vulnerability`, UC-4.4, #834).
 pub trait CveCheck: Sync {
-    /// `text` as a canonical identifier (`CVE-2024-3094`), empty when blank
-    /// (`canonicalize_identifier`).
+    /// `text` as a canonical identifier (`CVE-2024-3094`), empty when blank.
     fn canonical(&self, text: &str) -> String;
 
     /// Whether Vulnerability-Lookup knows `id`, which threat `threat` names.
@@ -318,7 +317,7 @@ pub struct CompileRule<'a> {
     pub root: &'a Node,
 }
 
-/// A rule a platform's offline compiler refuses (`compile_issues`): the
+/// A rule a platform's offline compiler refuses: the
 /// compiler's code, reason and hint, and the key at fault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileFailure {
@@ -759,8 +758,8 @@ fn file_name(path: &Path) -> String {
 }
 
 /// `graylog_title_duplicate`: each rule in scope whose enabled Graylog block
-/// resolves to the event definition title of another rule's
-/// (`graylog_title_issues`): Graylog's alert list cannot tell them apart.
+/// resolves to the event definition title of another rule's:
+/// Graylog's alert list cannot tell them apart.
 ///
 /// The titles are grouped once (`graylog::Titles`) and each rule found by its
 /// UUID: a scan of every rule per rule was quadratic (#1945).
@@ -880,7 +879,7 @@ fn exabeam_names(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
 
 /// `google_secops_name_duplicate`: each rule in scope whose enabled Google
 /// SecOps block resolves to the YARA-L rule name of another rule's, compared
-/// case-insensitively (`google_secops_name_issues`).
+/// case-insensitively.
 fn name_duplicates(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
     use opentide_schema::objects::platform::google_secops::advisories::{
         NAME_DUPLICATE, NameDuplicate, name_duplicates,
@@ -1002,8 +1001,7 @@ fn configuration_diagnostic(finding: Finding) -> Diagnostic {
     diagnostic
 }
 
-/// The platforms deploy sends to, and the keys that misspell `enabled`
-/// (`enabled_systems`, `misspelled_enabled_key`).
+/// The platforms deploy sends to, and the keys that misspell `enabled`.
 fn enabled_platforms(
     platforms: Option<&Node>,
 ) -> (BTreeSet<String>, std::collections::HashMap<String, String>) {
@@ -1164,7 +1162,7 @@ fn nearest_key_line(root: Option<&Node>, field_path: &[String]) -> Option<usize>
     line
 }
 
-/// The sort key of an error (`sort_issues`): its file, its line (none
+/// The sort key of an error: its file, its line (none
 /// first), its field path, object, code and message.
 fn sort_key(issue: &Diagnostic) -> (String, i64, &[String], &str, &str, &str) {
     (
@@ -1219,8 +1217,8 @@ fn cve_entries(field: Option<&Node>) -> Vec<&Node> {
     }
 }
 
-/// The identifiers of a `cve` field, canonical, each once
-/// (`normalize_identifiers`). An entry that is not a string is no
+/// The identifiers of a `cve` field, canonical, each once.
+/// An entry that is not a string is no
 /// identifier: [`cve_non_strings`] names it.
 pub fn cve_identifiers(field: Option<&Node>, canonical: &dyn Fn(&str) -> String) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
@@ -1256,7 +1254,7 @@ pub fn cve_non_strings(field: Option<&Node>) -> Vec<String> {
     found
 }
 
-/// The findings of one threat's CVE references (`check_cve_issues`): an
+/// The findings of one threat's CVE references: an
 /// error naming those Vulnerability-Lookup does not know, a warning naming
 /// those it could not be asked about.
 fn cve_findings(threat: &crate::index::Object, lookup: &dyn CveCheck) -> Vec<Diagnostic> {
@@ -1729,8 +1727,8 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
         files: files_with(Severity::Error),
         warning_files: files_with(Severity::Warning),
         queries: report.stats.queries_checked,
-        // What `--fix` would apply: the safe fixes that still fit their file
-        // (`plan_fixes`), not every finding that offers one.
+        // What `--fix` would apply: the safe fixes that still fit their file,
+        // not every finding that offers one.
         fixable: crate::fix::plan(fs, report.issues.iter().chain(&report.warnings))
             .changes
             .len(),
@@ -1975,7 +1973,7 @@ fn query_place(issue: &Diagnostic) -> (Option<PathBuf>, Vec<String>) {
     (issue.file_path.clone(), path)
 }
 
-/// The findings of `validate --check sharing-config` (`load_sharing`): the
+/// The findings of `validate --check sharing-config`: the
 /// bundled `sharing.toml`, then each configuration folder's.
 fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
     let fs = ws.fs().as_ref();

@@ -9,8 +9,8 @@ use serde_json::{Value as Json, json};
 use super::*;
 use crate::Pins;
 
-/// The block's errors, as `str(ValidationError)` would show them: each
-/// error's path and message.
+/// The block's errors, as a `ValidationError` shows them: each error's path
+/// and message.
 fn errors(platform: &str, block: &Json) -> String {
     match parse_platform_config(platform, &json_node(block)) {
         Ok(_) => String::new(),

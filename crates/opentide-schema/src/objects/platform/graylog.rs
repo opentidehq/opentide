@@ -836,7 +836,7 @@ pub fn overlapping_window(block: &Node) -> Option<Advisory> {
 }
 
 /// The tenants among `tenants` a block reaches: those its `tenants` names,
-/// else all (`targeted_tenants`).
+/// else all.
 pub fn targeted<'t, 'a>(block: &Node, tenants: &'t [TenantView<'a>]) -> Vec<&'t TenantView<'a>> {
     match get(block, "tenants").map(|node| &node.value) {
         Some(Value::Seq(names)) if !names.is_empty() => tenants
@@ -888,8 +888,8 @@ pub const ADVISORY_CODES: [&str; 2] = [
     codes::GRAYLOG_ALL_STREAMS,
 ];
 
-/// Every advisory a rule's Graylog block, as authored, earns
-/// (`graylog_advisories`); `rule` is the rule's root.
+/// Every advisory a rule's Graylog block, as authored, earns;
+/// `rule` is the rule's root.
 pub fn advisories(rule: &Node, tenants: &[TenantView<'_>]) -> Vec<Advisory> {
     let Some(block) = rule
         .get("configurations")
@@ -1005,8 +1005,8 @@ pub fn definition_title(rule: &Node) -> Option<&str> {
 }
 
 /// `graylog_title_duplicate`: the other rules whose enabled Graylog block
-/// resolves to the same event definition title, sorted
-/// (`graylog_title_issues`). Graylog allows two definitions with one title,
+/// resolves to the same event definition title, sorted.
+/// Graylog allows two definitions with one title,
 /// and its alert list cannot tell them apart.
 ///
 /// Each call scans every rule: a check over many rules builds [`Titles`]

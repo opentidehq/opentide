@@ -18,7 +18,7 @@ use super::models::{INTEGER_KEYED, Model, model_named};
 use crate::keys;
 use crate::revisions::REVISIONS;
 
-/// How deep models nest before the renderer stops (`_MAX_DEPTH`).
+/// How deep models nest before the renderer stops.
 const MAX_DEPTH: usize = 24;
 
 const MULTILINE_NAMES: &[&str] = &["description", "query", "analysis", "sighting"];

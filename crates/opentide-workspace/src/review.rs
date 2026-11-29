@@ -127,7 +127,7 @@ pub struct Findings {
     pub any_rule_files: bool,
 }
 
-/// A review instant (`parse_review_instant`): a date is midnight UTC.
+/// A review instant: a date is midnight UTC.
 ///
 /// # Errors
 ///

@@ -121,10 +121,9 @@ impl TideObject {
         }
     }
 
-    /// The object as the revision `target` names, one step at a time
-    /// (`SchemaVersionChain.migrate`). The target must be registered, of the
-    /// same family and not older; its own revision returns the object as it
-    /// is.
+    /// The object as the revision `target` names, one step at a time. The
+    /// target must be registered, of the same family and not older; its own
+    /// revision returns the object as it is.
     pub fn migrate_to(self, target: &str) -> Result<Self, MigrationError> {
         let source = self.revision();
         let target = registered(target)?;
@@ -157,7 +156,7 @@ impl TideObject {
 }
 
 /// The revisions a migration from `source` to `target` passes through, both
-/// included (`SchemaVersionChain.path`).
+/// included.
 pub fn path(source: &str, target: &str) -> Result<Vec<&'static Revision>, MigrationError> {
     let source = registered(source)?;
     let target = registered(target)?;

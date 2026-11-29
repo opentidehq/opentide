@@ -100,7 +100,7 @@ fn raw(file_key: &str) -> Option<Schema> {
     })
 }
 
-/// The JSON Schema of one configuration file (`generate_configuration_schema`),
+/// The JSON Schema of one configuration file,
 /// or `None` for a key that names no model.
 pub fn configuration_schema(file_key: &str) -> Option<Value> {
     let mut schema = raw(file_key)?;
@@ -135,8 +135,7 @@ fn router_entry(file_key: &str) -> Value {
     Value::Object(entry)
 }
 
-/// The router: each configuration file name mapped to its schema file
-/// (`build_configuration_router`).
+/// The router: each configuration file name mapped to its schema file.
 pub fn configuration_router() -> Value {
     let files: Map<String, Value> = file_keys()
         .into_iter()

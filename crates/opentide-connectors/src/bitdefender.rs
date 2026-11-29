@@ -628,7 +628,7 @@ fn tenant_error(error: CallError, tenant: &str) -> CodedError {
     }
 }
 
-/// Deploys one rule (`BitdefenderDeploy.deploy_rule`) with the process's
+/// Deploys one rule with the process's
 /// pacer. A rule's failure is in the outcome; an `Err` is the
 /// tenant's (a refused key, no Incidents API, an unreachable tenant), which
 /// stops the tenant.

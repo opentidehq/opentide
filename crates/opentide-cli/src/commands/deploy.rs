@@ -571,7 +571,7 @@ fn failed(message: String) -> DryRun {
     }
 }
 
-/// The envelope's parts of a service result (`CommandResult.from_payload`):
+/// The envelope's parts of a service result:
 /// `message`, `status` and `warnings` leave the command's keys, the usage
 /// failure or the status names `failure.code`.
 fn from_outcome(outcome: dry_run::Outcome, at_root: bool) -> DryRun {

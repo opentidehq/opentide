@@ -167,9 +167,8 @@ pub trait WriteFs: FileSystem {
 /// The suffix of the temporary name a case-only rename passes through.
 pub const CASE_RENAME_SUFFIX: &str = ".opentide-case-rename";
 
-/// Whether `dest` exists only because it is `src` under another case
-/// (`_case_only_rename`): on macOS and Windows `Phishing.yaml` and
-/// `phishing.yaml` are one file.
+/// Whether `dest` exists only because it is `src` under another case: on
+/// macOS and Windows `Phishing.yaml` and `phishing.yaml` are one file.
 pub fn case_only_rename(fs: &dyn WriteFs, src: &Path, dest: &Path) -> bool {
     let (Some(from), Some(to)) = (src.file_name(), dest.file_name()) else {
         return false;

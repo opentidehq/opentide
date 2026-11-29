@@ -29,7 +29,7 @@ pub const GALAXY_ATTACK: &str = "mitre-attack-pattern";
 /// The threat actors' galaxy.
 pub const GALAXY_ACTOR: &str = "threat-actor";
 
-/// What kind of failure a call met (`MispCallError.kind`).
+/// What kind of failure a call met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// The key was refused (401, 403).

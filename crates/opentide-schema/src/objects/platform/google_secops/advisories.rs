@@ -81,8 +81,7 @@ fn patterns() -> &'static (Regex, Regex, Regex) {
     })
 }
 
-/// Every advisory a rule's `google_secops` block, as authored, earns
-/// (`google_secops_advisories`).
+/// Every advisory a rule's `google_secops` block, as authored, earns.
 pub fn advisories(rule: &Node) -> Vec<Advisory> {
     let Some(block) = block_of(rule) else {
         return Vec::new();
@@ -267,8 +266,7 @@ impl NameDuplicate {
 }
 
 /// `google_secops_name_duplicate` for each rule of `in_scope` that shares
-/// its rule name, compared case-insensitively, with another of `rules`
-/// (`google_secops_name_issues`).
+/// its rule name, compared case-insensitively, with another of `rules`.
 pub fn name_duplicates<'a>(
     rules: impl IntoIterator<Item = (&'a str, &'a Node)>,
     in_scope: impl IntoIterator<Item = &'a str>,

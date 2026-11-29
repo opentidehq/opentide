@@ -552,7 +552,7 @@ pub fn action_allowed(action: &str, yara: bool, target: Option<&str>, fields: &[
 }
 
 /// `bitdefender_targets_shape`: exactly one list, non-empty, of non-blank
-/// aliases (`targets_codes`). A value that is not a table is left to the
+/// aliases. A value that is not a table is left to the
 /// field's type.
 pub fn targets_shape_ok(targets: &Node) -> bool {
     if !matches!(targets.value, Value::Map(_)) {

@@ -130,7 +130,7 @@ fn write_text(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// The run as a report: one checklist step, then `Imported 3 rules from
-/// defender · 1 skipped` (`run_extract`), or the failure.
+/// defender · 1 skipped`, or the failure.
 fn report(platform: &str, started: Instant, written: usize, outcome: Outcome) -> Report {
     let command = format!("generate extract {platform}");
     let mut step = Step::new(&format!("import from {platform}"));

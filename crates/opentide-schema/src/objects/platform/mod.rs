@@ -731,9 +731,9 @@ pub fn garde_optional_query_text(value: &Option<String>, pins: &crate::Pins) -> 
 /// The severities a block's own `severity` takes where deploy maps it
 /// (CrowdStrike's `details.severity`, Microsoft Defender's
 /// `alert.severity`): the `alert_severity` vocabulary's names, in this case.
-/// The compilers map these five and refuse anything else (`map_severity`,
-/// `SeverityMapping`), so a value outside them passed `validate` and failed
-/// the deploy with "Invalid Severity" (#1751).
+/// The compilers map these five and refuse anything else, so a value outside
+/// them passed `validate` and failed the deploy with "Invalid Severity"
+/// (#1751).
 pub const SEVERITIES: [&str; 5] = ["Informational", "Low", "Medium", "High", "Critical"];
 
 /// A block's `severity` is one of [`SEVERITIES`], exactly; an empty string

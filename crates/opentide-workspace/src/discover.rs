@@ -38,7 +38,7 @@ pub struct Scan {
     pub links: Vec<PathBuf>,
 }
 
-/// Why an object folder was not scanned (`could_not_find_object_folder`).
+/// Why an object folder was not scanned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderProblem {
     /// It does not exist: normal before the first `generate`.

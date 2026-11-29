@@ -20,7 +20,7 @@
 //! | struct | `model = "ThreatBody"` | the model's name in `model_type` messages (default: the Rust name) |
 //! | struct | `before = "path"` | `fn(&Node, &mut Context) -> bool`, run first on the raw value; `false` stops; not run under `Context::without_model_checks` |
 //! | struct | `after = "path"` | `fn(&Self, &Node, &mut Context) -> bool`, an after-model validator: run on the built value when the conversion reported no error; `false` drops it |
-//! | struct | `tolerate = "PATH"` | a `&[&str]` of keys a closed model does not report (the `__legacy_keys__` pre-pass) |
+//! | struct | `tolerate = "PATH"` | a `&[&str]` of keys a closed model does not report (a pre-pass before the model's own checks) |
 //! | field | `before = "path"` | the same, on the field's value |
 //! | field | `with = "path"` | `fn(&Node, &mut Context) -> Option<T>` converts the field instead of `T: FromNode` |
 //! | unit enum | `literal` | the error type `literal_error` rather than `enum` |

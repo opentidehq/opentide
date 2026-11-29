@@ -799,7 +799,7 @@ pub fn compile(
         described(&description, &crate::rule::canonical_uuid(&rule.uuid)).into(),
     );
     // Each update sends the saved search's `search` first, as Splunk's REST
-    // API takes it (`SavedSearch.update`): on a new saved search, the one
+    // API takes it: on a new saved search, the one
     // just created.
     let searched = |settings: Object| {
         let mut body = Object::new();

@@ -1,8 +1,8 @@
 //! Google Security Operations (google-secops-1.0): the YARA-L text a rule
 //! deploys (`opentide-schema`'s assembled rule, fed with the facts it derives
-//! from the rule), the run state a status strategy deploys (`run_state`,
-//! `RunState.changes`), and the Chronicle API's resource names and request
-//! bodies the connector sends.
+//! from the rule), the run state a status strategy deploys (`run_state` and
+//! its changes), and the Chronicle API's resource names and request bodies
+//! the connector sends.
 //!
 //! The text is the same on every tenant: `compile_offline` is the
 //! `rules.create` body (`{"text": ...}`), which the dry run shows.

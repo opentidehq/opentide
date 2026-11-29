@@ -151,9 +151,9 @@ fn the_advanced_query_fixture_is_the_engines() {
     assert_eq!(block_findings(&node), Vec::new());
 }
 
-/// The cases of specifications' `test_platform_exabeam.py`
-/// (`CheckerTests.test_block_codes`), without the language and unknown-key
-/// ones, which are not this module's.
+/// The cases of the Exabeam block checker's reference tests in
+/// opentidehq/specifications (the block codes), without the language and
+/// unknown-key ones, which are not this module's.
 #[test]
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn block_codes_table() {

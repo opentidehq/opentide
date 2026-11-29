@@ -113,7 +113,7 @@ fn stem_of(name: &str) -> &str {
     crate::cut(name, 0, name.len().saturating_sub(".json".len()))
 }
 
-/// The shard of rule `object_uuid`, checked (`DeploymentState.load`): `Ok`
+/// The shard of rule `object_uuid`, checked: `Ok`
 /// when it is missing or usable.
 ///
 /// # Errors
@@ -157,7 +157,7 @@ pub fn check_shard(
 }
 
 /// Every unusable file under `.opentide/states/deployment/`, orphans
-/// included (`scan_deployment_states`).
+/// included.
 pub fn scan(fs: &dyn FileSystem, workspace: &Path) -> Vec<StateError> {
     let root = deployment_state_dir(workspace);
     if !fs.is_dir(&root) {
@@ -253,7 +253,7 @@ fn shown(value: &Json) -> String {
     }
 }
 
-/// One shard file, checked (`DeploymentState.from_file`).
+/// One shard file, checked.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn read_shard(fs: &dyn FileSystem, path: &Path, expected: Option<&str>) -> Result<(), StateError> {
     let name = path

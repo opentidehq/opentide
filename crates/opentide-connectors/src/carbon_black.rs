@@ -170,7 +170,7 @@ const NO_BODY: Option<&Value> = None;
 // struct lists its keys in sorted order, the order the `serde_json::Map` they
 // replace wrote them in, so the bytes sent are unchanged.
 
-/// A new watchlist report: the rule's IOC alone (`Report.create`).
+/// A new watchlist report: the rule's IOC alone.
 #[derive(serde::Serialize)]
 struct NewReport<'a> {
     description: &'a str,

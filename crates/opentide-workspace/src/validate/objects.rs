@@ -18,23 +18,23 @@ use crate::diagnostic::Diagnostic;
 use crate::fs::FileSystem;
 use crate::index::{Index, Object, holds_name};
 
-/// The platform blocks a rule may carry (`PLATFORM_CONFIG_MODELS`).
+/// The platform blocks a rule may carry.
 pub const PLATFORMS: [&str; opentide_schema::platforms::COUNT] = opentide_schema::platforms::IDS;
 
 /// Leaf names of the fields that hold another object's UUID, and the family
-/// they name (`_REF_LEAF_TO_TYPE`).
+/// they name.
 const REFERENCE_LEAVES: [(&str, &str); 3] = [
     ("threats", "threat"),
     ("detection_model", "objective"),
     ("vector", "threat"),
 ];
 
-/// Pydantic error types about how vocabulary names are laid out: a
+/// Error types about how vocabulary names are laid out: a
 /// suggestion would recommend dropping the other names.
 const VOCAB_SHAPE_ERRORS: [&str; 2] = ["vocab_list_type", "vocab_packed_names"];
 
 /// What the per-object checks read about the whole workspace, built once
-/// per run (`PreflightGraph`).
+/// per run.
 pub struct Graph<'a> {
     /// The workspace's loaded objects.
     pub index: &'a Index,
@@ -202,8 +202,7 @@ fn responder_names(deployment: &Node) -> Vec<String> {
         .collect()
 }
 
-/// The vocabulary of a family's objects, keyed by UUID
-/// (`build_object_vocabularies`).
+/// The vocabulary of a family's objects, keyed by UUID.
 fn object_vocabulary(index: &Index, family: &str) -> Option<Vocabulary> {
     use opentide_core::json::{Json as Ordered, Object as OrderedObject};
     let objects = index.objects.get(family)?;
@@ -597,7 +596,7 @@ fn deprecated_warnings(subject: &Subject<'_>, root: &Node, schema: &Json) -> Vec
 }
 
 /// Whether a node is a version 4 UUID written `8-4-4-4-12`, hex digits in
-/// either case (`_is_uuid_v4`, [`opentide_core::ids::is_v4`]).
+/// either case ([`opentide_core::ids::is_v4`]).
 fn is_uuid_v4(node: &Node) -> bool {
     opentide_core::ids::is_v4(&node.value.to_string())
 }
@@ -636,7 +635,7 @@ fn is_superseded_extra_key(error: &SchemaError) -> bool {
         && states::is_legacy_external_id_key(&path[2])
 }
 
-/// One schema error as a finding (`issues_from_pydantic`): a dangling UUID
+/// One schema error as a finding: a dangling UUID
 /// in a reference field is `invalid_ref`, a near miss of a vocabulary named
 /// like the field is `vocab_unknown`, anything else `schema_validation`.
 fn schema_issue(error: &SchemaError, subject: &Subject<'_>, graph: &Graph<'_>) -> Diagnostic {
@@ -689,9 +688,9 @@ fn schema_issue(error: &SchemaError, subject: &Subject<'_>, graph: &Graph<'_>) -
     diagnostic
 }
 
-/// `expected` as a person writes it in YAML: the models' messages keep
-/// Pydantic's Python spelling (`False, 'Malicious' or 'Suspicious'`), which
-/// reads `false, "Malicious" or "Suspicious"` here. A double-quoted value
+/// `expected` as a person writes it in YAML: the models' messages spell
+/// values as Python literals (`False, 'Malicious' or 'Suspicious'`), which
+/// read `false, "Malicious" or "Suspicious"` here. A double-quoted value
 /// is kept as it is.
 fn yaml_spelling(expected: &str) -> String {
     let mut out = String::with_capacity(expected.len());
@@ -733,7 +732,7 @@ fn yaml_spelling(expected: &str) -> String {
     out
 }
 
-/// A schema node with its local `$ref` followed (`_deref_schema_node`).
+/// A schema node with its local `$ref` followed.
 fn deref<'s>(node: &'s Json, root: &'s Json) -> &'s Json {
     node.get("$ref")
         .and_then(Json::as_str)
@@ -743,7 +742,7 @@ fn deref<'s>(node: &'s Json, root: &'s Json) -> &'s Json {
         .unwrap_or(node)
 }
 
-/// `$ref`, `anyOf` and `oneOf` expanded (`_schema_branch_nodes`).
+/// `$ref`, `anyOf` and `oneOf` expanded.
 fn branches<'s>(node: &'s Json, root: &'s Json) -> Vec<&'s Json> {
     let resolved = deref(node, root);
     let alternatives = resolved
@@ -771,8 +770,7 @@ struct Walk<'g> {
     graph: &'g Graph<'g>,
 }
 
-/// The `tide.vocab` and configured-value fields of `payload`
-/// (`walk_vocab_fields`).
+/// The `tide.vocab` and configured-value fields of `payload`.
 fn walk_vocab(
     payload: &Node,
     schema: &Json,
@@ -861,7 +859,8 @@ fn strings(value: &Node) -> Vec<&str> {
     }
 }
 
-/// `_validate_vocab_value`.
+/// The `vocab_unknown` findings of a field the schema marks as a vocabulary
+/// (`tide.vocab`): each value the vocabulary does not hold.
 fn vocab_values(
     value: Option<&Node>,
     schema: &Json,
@@ -1020,7 +1019,7 @@ fn platform_status_issues(root: &Node, graph: &Graph<'_>) -> Vec<Located> {
 }
 
 /// One warning per known platform block whose platform the workspace has
-/// not enabled (`platform_not_enabled_warnings`).
+/// not enabled.
 fn platform_not_enabled(
     root: &Node,
     enabled: &BTreeSet<String>,

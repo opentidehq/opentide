@@ -162,7 +162,7 @@ pub struct FileChange {
     pub was_unregistered: bool,
 }
 
-/// The pass a change needs before validating (`Watcher.poll`): full when a
+/// The pass a change needs before validating: full when a
 /// file was added or removed, a UUID in a file changed, a file whose object
 /// was out of the registry changed, or the command is narrowed
 /// (`scoped_runs` false); scoped otherwise. A scoped pass may still turn
@@ -181,7 +181,7 @@ pub fn select_pass(files: &[FileChange], scoped_runs: bool) -> Pass {
     }
 }
 
-/// Whether a scoped pass's result stands (`Watcher._scoped`): every finding
+/// Whether a scoped pass's result stands: every finding
 /// is in a changed file, none keeps its object out of the registry, and it
 /// checked one object per changed file. Otherwise only a full pass can say
 /// what else changed.

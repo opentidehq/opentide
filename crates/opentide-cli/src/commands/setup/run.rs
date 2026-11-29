@@ -711,7 +711,7 @@ fn vscode(options: super::vscode::Options, shown: &Path, plan: bool, cx: &Contex
 }
 
 /// `report` as a run that failed with `message`: status `failed`, exit 1,
-/// `command_failed` (a service's `status: failed` with `_exit_code`).
+/// `command_failed`.
 fn failed(report: &mut Report, message: &str) {
     report.outcome.status = Status::Failed;
     message.clone_into(&mut report.outcome.message);

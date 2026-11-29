@@ -1594,7 +1594,7 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// The tenant's connection (`Tenant.from_setup`, one client per tenant).
+    /// The tenant's connection: one client per tenant.
     fn connect(&self, platform: &str, batch: &Batch) -> Result<Connection, Raised> {
         let settings = opentide_connectors::deploy_http_settings(platform);
         let tenant = Tenant::from_setup(

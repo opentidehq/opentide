@@ -305,7 +305,7 @@ pub const RECOMPOSITION: &str = "recomposition";
 
 /// Sets each contract a revision pins (`metadata.tlp` = `tlp::1.0`) as the
 /// `tide.vocab` of the field it names, through nested models, `$ref`s,
-/// `anyOf` branches and list items (`apply_pin_map`).
+/// `anyOf` branches and list items.
 #[derive(Debug, Clone, Copy)]
 pub struct ApplyPins<'a> {
     /// The revision's pins.
@@ -512,7 +512,7 @@ fn platform_property(
 }
 
 /// Every value a `tide.vocab` or `tide.config.*` keyword asks for, written as
-/// the field's `enum` with its editor texts (`gen_json_schema`).
+/// the field's `enum` with its editor texts.
 #[derive(Clone, Copy)]
 pub struct ResolveValues<'a> {
     /// What the values come from.
@@ -1051,8 +1051,8 @@ fn close(node: &mut Value) {
     }
 }
 
-/// `metadata.schema` accepts only the revision's identifier
-/// (`pin_schema_identifier`), on the metadata property or the definition it
+/// `metadata.schema` accepts only the revision's identifier,
+/// on the metadata property or the definition it
 /// refers to.
 #[derive(Debug, Clone, Copy)]
 pub struct PinIdentifier<'a> {

@@ -23,14 +23,14 @@ pub enum ExternalId {
     Int,
     /// Text, matching `pattern` when the platform names one.
     Text {
-        /// The shape a stored id has, if any (`_PATTERNED_IDS`): Bitdefender's,
-        /// Graylog's, Exabeam's and Google SecOps' ids have one; CrowdStrike's
-        /// are free text.
+        /// The shape a stored id has, if any: Bitdefender's, Graylog's,
+        /// Exabeam's and Google SecOps' ids have one; CrowdStrike's are free
+        /// text.
         pattern: Option<IdPattern>,
     },
 }
 
-/// The shape of a platform's text ids (`_PATTERNED_IDS`): a regular
+/// The shape of a platform's text ids: a regular
 /// expression the whole id matches, and how messages name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdPattern {

@@ -265,7 +265,7 @@ pub struct CveRecord {
 
 impl CveRecord {
     /// Whether it is known to be exploited: in CISA's KEV catalog, or SSVC
-    /// `active` (`CveFindings.exploited`).
+    /// `active`.
     pub fn exploited(&self) -> bool {
         self.kev_added.is_some()
             || self
