@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-cql/tests/parser_trees.rs
+source: crates/opentide-cql/tests/trees.rs
 expression: debug_parse(query(&file))
 input_file: crates/testdata/corpus/cql/array__valid.cql
 ---
