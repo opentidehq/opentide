@@ -1610,7 +1610,9 @@ impl Run<'_> {
             }
             out.flush()?;
         }
-        if !run.diagnostics.is_empty() {
+        if run.diagnostics.is_empty() {
+            self.unparsed_file_frames(outcome, err)?;
+        } else {
             // Errors print under --quiet too: the tally that follows counts them.
             let frames = self.frames(stderr);
             let mut sources = crate::render::diagnostic::SourceFiles::default();
@@ -1621,7 +1623,6 @@ impl Run<'_> {
             )?;
             err.flush()?;
         }
-        self.config_parse_frames(outcome, err)?;
         if !run.refused && outcome.exit_code != ExitCode::Usage {
             let markdown = summary::fit(
                 &summary::deploy_summary(&run.result, None, Some(true)),
@@ -1859,7 +1860,7 @@ impl Run<'_> {
             err.flush()?;
             return Ok(outcome.exit_code.code());
         }
-        self.config_parse_frames(outcome, err)?;
+        self.unparsed_file_frames(outcome, err)?;
         let view = ResultView {
             message: outcome.message.clone(),
             outcome: report.outcome_line.clone(),
@@ -1906,16 +1907,18 @@ impl Run<'_> {
         }
     }
 
-    /// A configuration file that does not parse, framed like any other
-    /// finding (B10): the source line with the position marked, above the
-    /// `✗` line that repeats `path:line:column`. The outcome's `diagnostics`
-    /// (`commands::open_for`) hold the finding; the text modes only.
-    fn config_parse_frames(&self, outcome: &Outcome, err: &mut dyn Write) -> std::io::Result<()> {
+    /// A file a run could not read, framed like any other finding (B10, D9):
+    /// the source line with the place marked, above the `✗` line that repeats
+    /// `path:line:column`. A configuration TOML file that does not parse
+    /// (`config_parse`, from `commands::open_for`) and a rule file that is not
+    /// one mapping (`yaml_parse`, from `deploy`) carry the finding in the
+    /// outcome's `diagnostics`; the text modes only.
+    fn unparsed_file_frames(&self, outcome: &Outcome, err: &mut dyn Write) -> std::io::Result<()> {
         if matches!(self.mode, Mode::Json | Mode::Mcp)
-            || outcome
-                .failure
-                .as_ref()
-                .is_none_or(|failure| failure.code != crate::commands::CONFIG_PARSE)
+            || outcome.failure.as_ref().is_none_or(|failure| {
+                ![crate::commands::CONFIG_PARSE, crate::commands::YAML_PARSE]
+                    .contains(&failure.code.as_str())
+            })
         {
             return Ok(());
         }
@@ -4692,6 +4695,81 @@ mod tests {
                 "{}",
                 json.stderr
             );
+        }
+    }
+
+    #[test]
+    fn deploy_reports_a_rule_file_that_is_not_one_mapping_as_yaml_parse() {
+        // D9 (smoke test): a broken rule file stopped `deploy` with
+        // `command_failed`, an absolute path and no diagnostics, where
+        // `docs/cli/json-output.md` documents `yaml_parse` with the file and
+        // line.
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations/platforms")).unwrap();
+        std::fs::write(
+            dir.path()
+                .join(".opentide/configurations/platforms/sentinel.toml"),
+            "[platform]\nenabled = true\n",
+        )
+        .unwrap();
+        let repo = dir.path().display().to_string();
+        for (name, text, place, said) in [
+            (
+                "broken.yaml",
+                "name: [\n",
+                "objects/rules/broken.yaml:2:1",
+                "while parsing a node, did not find expected node content",
+            ),
+            (
+                "list.yaml",
+                "- a\n- b\n",
+                "objects/rules/list.yaml:1:1",
+                "expected a mapping at the top of the file, found a list",
+            ),
+        ] {
+            std::fs::write(rules.join(name), text).unwrap();
+            for command in [
+                "deploy --dry-run --all --strategy PREVIEW --platform sentinel",
+                "deploy --all --strategy PREVIEW --platform sentinel",
+            ] {
+                let line = format!("--repo {repo} --json {command}");
+                let ran = dispatched(&line, &[], false);
+                assert_eq!(ran.code, 1, "{command}: {}{}", ran.stdout, ran.stderr);
+                let document: serde_json::Value = serde_json::from_str(&ran.stdout)
+                    .unwrap_or_else(|err| panic!("{command}: {err}: {}", ran.stdout));
+                assert_eq!(document["failure"]["code"], "yaml_parse", "{command}");
+                let message = document["failure"]["message"].as_str().unwrap_or_default();
+                assert!(
+                    message.starts_with(&format!("{place}: ")) && message.contains(said),
+                    "{command}: {message}"
+                );
+                let found = &document["diagnostics"][0];
+                assert_eq!(found["code"], "yaml_parse", "{command}: {document}");
+                assert_eq!(found["path"], format!("objects/rules/{name}"), "{command}");
+                assert!(found["line"].as_u64().is_some(), "{command}: {found}");
+                assert!(found["column"].as_u64().is_some(), "{command}: {found}");
+                // The text modes frame it above the `✗` line.
+                let human = dispatched(&format!("--repo {repo} {command}"), &[], false);
+                assert_eq!(human.code, 1, "{command}");
+                for part in [
+                    "error[yaml_parse]: Could not parse object YAML",
+                    &format!("╭─▶ {place}"),
+                ] {
+                    assert!(
+                        human.stderr.contains(part),
+                        "{command}: {part}\n{}",
+                        human.stderr
+                    );
+                }
+                assert!(
+                    human.stderr.contains(&format!("{place}: ")),
+                    "{command}: {}",
+                    human.stderr
+                );
+            }
+            std::fs::remove_file(rules.join(name)).unwrap();
         }
     }
 
