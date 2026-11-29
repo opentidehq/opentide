@@ -135,6 +135,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 ### Fixed
 
+#### `opentide-kql`
+
+- **The column pass follows a `project`, `extend` or `summarize` list of several items** ([opentide#1386](https://github.com/opentidehq/opentide/issues/1386)). `analyze` left the schema open after such a list (it counted the commas as items it could not name), so no `kql_unknown_column` followed it. It now keeps exactly the columns the list names, as `output` already did; a column the list dropped is reported.
+
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
