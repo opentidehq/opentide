@@ -47,9 +47,9 @@ falco_allocations = 16851
 hover-attack-technique = 28668243
 hover-attack-technique_allocations = 42770
 kql-defender = 19024338
-kql-defender_allocations = 20862
+kql-defender_allocations = 20871
 kql-sentinel = 30180035
-kql-sentinel_allocations = 55726
+kql-sentinel_allocations = 55735
 lucene-carbon-black = 2338349
 lucene-carbon-black_allocations = 2789
 spl = 5781307
@@ -112,12 +112,12 @@ parse_external = 6762484
 parse_external_allocations = 12922
 
 [kql]
-analyze_corpus = 12444972
-analyze_corpus_allocations = 30222
+analyze_corpus = 12861325
+analyze_corpus_allocations = 30813
 analyze_external = 35371295
-analyze_external_allocations = 78103
-parse_corpus = 2900759
-parse_corpus_allocations = 5536
+analyze_external_allocations = 78083
+parse_corpus = 3053802
+parse_corpus_allocations = 5669
 parse_external = 9609221
 parse_external_allocations = 4883
 
