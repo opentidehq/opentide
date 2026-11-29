@@ -74,15 +74,17 @@ pub(crate) fn parse_memo(source: &str) -> Rc<Parsed> {
     LAST.with(|last| last.get(source, parse))
 }
 
+/// The toolkit's settings for Falco's grammar.
+pub(crate) const GRAMMAR: Grammar = Grammar {
+    eof: K::Eof.raw(),
+    error: K::Error.raw(),
+    trivia: K::set(&[K::Whitespace]),
+    max_depth: MAX_DEPTH,
+};
+
 /// Parses `source`.
 pub(crate) fn parse(source: &str) -> Parsed {
-    let grammar = Grammar {
-        eof: K::Eof.raw(),
-        error: K::Error.raw(),
-        trivia: K::set(&[K::Whitespace]),
-        max_depth: MAX_DEPTH,
-    };
-    let input = Input::new(source, lex(source), grammar);
+    let input = Input::new(source, lex(source), GRAMMAR);
     let mut p = Parser::new(&input);
     source_file(&mut p);
     let parse = build(&input, p.finish());

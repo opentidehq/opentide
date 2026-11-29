@@ -28,12 +28,13 @@ Read `crates/opentide-parse/AGENTS.md` before changing a parser: the toolkit's i
 | `SyntaxKind` (token kinds first, below `TokenSet::CAPACITY`, 512, then node kinds), `Lang` (the `rowan::Language`), `SyntaxNode`/`SyntaxToken` | `src/syntax.rs`; SPL `src/syntax/kind.rs` |
 | The lexer: whitespace and comments are trivia kinds, never `skip`ped | `src/lexer.rs` (KQL, ES\|QL, EQL, CQL, YARA-L, Datadog); SPL `src/syntax/lexer.rs`; kuery, Lucene, Falco and Exabeam in `src/syntax.rs`. CQL and ES\|QL lex by context (modes), Lucene by hand without logos; Exabeam's lexer is context-free and its parser glues the pieces |
 | The grammar: one function per production, `Marker`s, `enter`/`exit` around every recursive rule | `src/parser.rs` or `src/parser/`; SPL `src/syntax/parser.rs`; Falco and Exabeam `src/cst.rs` |
-| `src/<lang>.ungram`, and `src/generated/ast.rs` that `cargo xtask codegen` writes from it (`codegen --check` in CI) | KQL, SPL, ES\|QL, EQL, CQL, YARA-L, Datadog; kuery, Lucene, Falco and Exabeam have none (small trees, or highlighting only) |
+| `src/<lang>.ungram`, and `src/generated/ast.rs` that `cargo xtask codegen` writes from it (`codegen --check` in CI) | KQL, SPL, ES\|QL, EQL, CQL, YARA-L, Datadog, Falco; kuery, Lucene and Exabeam have none (small trees, or highlighting only) |
 | `KEYWORDS`: the keywords and punctuation the TextMate grammar lists, each with its HighlightSpec capture | `crates/opentide-highlight/src/keywords/<lang>.rs`, every query language |
 
 Falco and Exabeam keep a hand-written verdict parser (the ports of libsinsp's parser and of the
 specification's reference checker): their CST (`src/cst.rs`) is for highlighting and fields, and
-recovers rather than reports.
+recovers rather than reports. Falco's tree has a `.ungram` and a typed AST, which its checks are
+moving onto (#1612).
 
 ## Rules
 
@@ -64,11 +65,11 @@ recovers rather than reports.
 
 Navigate the tree through the generated accessors (`WhereOp::predicate()`), not by walking
 children by kind. `crates/opentide-parse/AGENTS.md` ("The typed AST") has the generator's rules:
-label a node type that repeats in one rule, label tokens you need apart. Each of the six
-languages with a `.ungram` checks every corpus tree that parses without an error against it
+label a node type that repeats in one rule, label tokens you need apart. Each language
+with a `.ungram` checks every corpus tree that parses without an error against it
 (`opentide_parse::conformance::check` or `assert_conforms` with the generated `RULES`: the
-`tests/ast_conformance.rs` of CQL, ES|QL and EQL, SPL's `tests/conformance.rs`, the corpus tests
-of KQL and YARA-L), so a parser
+`tests/ast_conformance.rs` of CQL, ES|QL, EQL and Falco, SPL's `tests/conformance.rs`, the corpus
+tests of KQL and YARA-L), so a parser
 change that breaks the documented shape fails.
 
 ## Corpus gate

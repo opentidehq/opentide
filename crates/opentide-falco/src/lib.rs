@@ -37,6 +37,15 @@ use std::collections::BTreeMap;
 mod cst;
 mod syntax;
 
+/// The typed AST `cargo xtask codegen` writes from `falco.ungram`. Public but
+/// hidden, for the crate's conformance tests (`tests/ast_conformance.rs`).
+/// Not an API.
+#[doc(hidden)]
+#[path = "generated/ast.rs"]
+pub mod ast;
+#[doc(hidden)]
+pub use syntax::{Falco as Lang, SyntaxKind, SyntaxNode, SyntaxToken};
+
 pub mod catalog;
 mod catalog_model;
 pub mod compile;
@@ -1863,6 +1872,26 @@ pub const CODES: &[(&str, Severity)] = &[
 #[must_use]
 pub fn parses(source: &str) -> bool {
     cst::parse(source).1.errors.is_empty()
+}
+
+/// Where the tree of `source` departs from `falco.ungram`, one line each
+/// (`opentide_parse::conformance::check`): what `tests/ast_conformance.rs`
+/// holds empty. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_conformance(source: &str) -> Vec<String> {
+    opentide_parse::conformance::check(&cst::parse(source).0, ast::RULES, cst::GRAMMAR)
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// What reading every accessor of the typed AST over the tree of `source`
+/// found (the generated `exercise`). Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_accessor_visits(source: &str) -> opentide_parse::conformance::Visits {
+    ast::exercise(&cst::parse(source).0, cst::GRAMMAR)
 }
 
 /// Whether the grammar reports an error in `source`, and the `Debug` names of
