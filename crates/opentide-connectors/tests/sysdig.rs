@@ -38,9 +38,9 @@ api_token = "$SYSDIG_SECURE_API_TOKEN"
 /// The corpus rule, with its block's *status* and, when given, a new *name*,
 /// compiled for a tenant tagged `team-blue`.
 fn compiled(status: &str, name: Option<&str>) -> (compile::FalcoRule, Vec<u8>, StatusStrategy) {
-    let text = std::fs::read_to_string(repo().join(
-        "tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0013-sysdig-falco.yaml",
-    ))
+    let text = std::fs::read_to_string(
+        repo().join("tests/fixtures/tide_corpus/current/objects/rules/rule-0013-sysdig-falco.yaml"),
+    )
     .unwrap();
     let mut text = text.replace("    status: STAGING", &format!("    status: {status}"));
     if let Some(name) = name {

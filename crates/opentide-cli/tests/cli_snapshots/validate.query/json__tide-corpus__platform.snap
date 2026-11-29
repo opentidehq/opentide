@@ -34,7 +34,7 @@ exit: 0
       ],
       "language": "kql",
       "line": 28,
-      "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+      "path": "objects/rules/rule-0001-sentinel-kql.yaml",
       "platform": "sentinel"
     },
     {
@@ -47,7 +47,7 @@ exit: 0
       ],
       "language": "kql",
       "line": 28,
-      "path": "Objects/Detection Rules/rule-0008-staging-promote.yaml",
+      "path": "objects/rules/rule-0008-staging-promote.yaml",
       "platform": "sentinel"
     }
   ],

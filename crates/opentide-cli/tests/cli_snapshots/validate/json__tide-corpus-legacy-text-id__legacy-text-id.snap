@@ -66,14 +66,14 @@ exit: 1
           "sysdig",
           "rule_id::prod"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0013-sysdig-falco.yaml",
+        "file_path": "<WS>/objects/rules/rule-0013-sysdig-falco.yaml",
         "fix": null,
         "help": "Run 'opentide deploy migrate-state' and commit the rule together with .opentide/states/deployment/",
         "line": 25,
         "message": "Vendor rule id key \"rule_id::prod\" is not allowed on the sysdig block; external ids live in .opentide/states/deployment/<uuid>.json",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-0000005d1a90",
-        "path": "Objects/Detection Rules/rule-0013-sysdig-falco.yaml",
+        "path": "objects/rules/rule-0013-sysdig-falco.yaml",
         "severity": "error",
         "suggestion": "Run 'opentide deploy migrate-state' and commit the rule together with .opentide/states/deployment/",
         "yaml_line": 24

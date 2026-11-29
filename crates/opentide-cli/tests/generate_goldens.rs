@@ -34,7 +34,7 @@ fn exports_are_not_written_when_one_fails() {
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     fixture("tide-corpus", &ws);
-    let threat = ws.join("Objects/Threat Vectors/threat-0001-simulated-actor.yaml");
+    let threat = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
     let text = std::fs::read_to_string(&threat).unwrap();
     assert!(text.contains("  version: 1\n"));
     std::fs::write(&threat, text.replace("  version: 1\n", "")).unwrap();
@@ -137,8 +137,7 @@ fn the_explorer_publishes_only_what_this_run_chose() {
         serde_json::from_slice(&std::fs::read(&visibility).unwrap()).unwrap();
     assert_eq!(written["tlp"], "green");
     // A newer version of the rule that passes its model check.
-    let mut previewed =
-        object_json(&ws.join("Objects/Detection Rules/rule-0001-sentinel-kql.yaml"));
+    let mut previewed = object_json(&ws.join("objects/rules/rule-0001-sentinel-kql.yaml"));
     previewed["name"] = "Previewed".into();
     previewed["metadata"]["version"] = 2.into();
     previewed["configurations"]["sentinel"]["status"] = "PRODUCTION".into();
@@ -208,7 +207,7 @@ fn an_invalid_inflight_preview_is_left_out_with_a_warning() {
         serde_json::from_slice(&std::fs::read(&bundle_path).unwrap()).unwrap()
     };
     let models_before = bundle()["models"].clone();
-    let rule = object_json(&ws.join("Objects/Detection Rules/rule-0002-defender-kql.yaml"));
+    let rule = object_json(&ws.join("objects/rules/rule-0002-defender-kql.yaml"));
     let mut newer = rule.clone();
     newer["name"] = "Typo Rule".into();
     newer["metadata"]["version"] = 2.into();
@@ -279,10 +278,9 @@ fn an_invalid_inflight_preview_is_left_out_with_a_warning() {
     assert_eq!(bundle()["models"], models_before);
 }
 
-/// A case root for the `tide-corpus-folders` fixture, which holds
-/// `Objects/` and `objects/` side by side: on a case-sensitive volume
-/// (`OPENTIDE_CASE_ROOT` on macOS, whose default volume folds case and makes
-/// them one folder, as the snapshot cases need too).
+/// A case root for the `tide-corpus-folders` fixture: on a case-sensitive
+/// volume (`OPENTIDE_CASE_ROOT` on macOS, whose default volume folds case), as
+/// the snapshot cases need too.
 fn folders_root() -> tempfile::TempDir {
     let root = replay::case_root();
     replay::assert_case_sensitive(root.path());
@@ -366,7 +364,7 @@ fn a_failed_docs_run_leaves_the_previous_pages() {
         names
     };
     let around = siblings();
-    let rule = ws.join("Objects/Detection Rules/rule-0002-defender-kql.yaml");
+    let rule = ws.join("objects/rules/rule-0002-defender-kql.yaml");
     let text = std::fs::read_to_string(&rule).unwrap();
     std::fs::write(
         &rule,
@@ -374,7 +372,7 @@ fn a_failed_docs_run_leaves_the_previous_pages() {
     )
     .unwrap();
     std::fs::write(
-        ws.join("Objects/Detection Rules/rule-0099-broken.yaml"),
+        ws.join("objects/rules/rule-0099-broken.yaml"),
         "name: [unclosed\n",
     )
     .unwrap();
@@ -652,7 +650,7 @@ fn the_explorer_reports_declared_visibility() {
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     fixture("tide-corpus", &ws);
-    let rule = ws.join("Objects/Detection Rules/rule-0001-sentinel-kql.yaml");
+    let rule = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
     let text = std::fs::read_to_string(&rule).unwrap();
     assert!(text.contains("      SecurityEvent\n"));
     std::fs::write(
@@ -1187,7 +1185,7 @@ fn changed_docs_rewrite_a_renamed_rule_and_its_parents() {
     git_at(&ws, &["init", "-q", "-b", "main"]);
     git_at(&ws, &["add", "-A"]);
     git_at(&ws, &["commit", "-q", "-m", "base"]);
-    let rule = ws.join("Objects/Detection Rules/rule-0001-sentinel-kql.yaml");
+    let rule = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
     let text = std::fs::read_to_string(&rule).unwrap();
     std::fs::write(
         &rule,
@@ -1204,7 +1202,7 @@ fn changed_docs_rewrite_a_renamed_rule_and_its_parents() {
     let document: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
         document["changed_paths"],
-        serde_json::json!(["Objects/Detection Rules/rule-0001-sentinel-kql.yaml"])
+        serde_json::json!(["objects/rules/rule-0001-sentinel-kql.yaml"])
     );
     assert_eq!(
         document["changed_uuids"],
@@ -1284,8 +1282,8 @@ fn docs_preview_the_inflight_shards() {
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     fixture("tide-corpus", &ws);
-    let threat_file = ws.join("Objects/Threat Vectors/threat-0001-simulated-actor.yaml");
-    let rule_file = ws.join("Objects/Detection Rules/rule-0002-defender-kql.yaml");
+    let threat_file = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+    let rule_file = ws.join("objects/rules/rule-0002-defender-kql.yaml");
     let yaml = |path: &Path| -> serde_json::Value {
         let text = std::fs::read_to_string(path).unwrap();
         let document = opentide_schema::node::load(&text).unwrap();
@@ -1337,7 +1335,7 @@ fn changed_docs_rewrite_the_pages_below_a_renamed_objective() {
     git_at(&ws, &["init", "-q", "-b", "main"]);
     git_at(&ws, &["add", "-A"]);
     git_at(&ws, &["commit", "-q", "-m", "base"]);
-    let objective = ws.join("Objects/Detection Objectives/objective-0001-credential-access.yaml");
+    let objective = ws.join("objects/objectives/objective-0001-credential-access.yaml");
     let text = std::fs::read_to_string(&objective).unwrap();
     std::fs::write(
         &objective,
@@ -1462,8 +1460,7 @@ fn docs_preview_shards_refresh_signals_and_references() {
         let json = opentide_compile::json::Json::from_node(document.root().unwrap());
         serde_json::from_str(&json.to_compact()).unwrap()
     };
-    let mut objective =
-        yaml(&ws.join("Objects/Detection Objectives/objective-0001-credential-access.yaml"));
+    let mut objective = yaml(&ws.join("objects/objectives/objective-0001-credential-access.yaml"));
     objective["metadata"]["version"] = 2.into();
     objective["objective"]["signals"][0]["name"] = "Renamed logon signal".into();
     let mut signal = objective["objective"]["signals"][0].clone();
@@ -1473,7 +1470,7 @@ fn docs_preview_shards_refresh_signals_and_references() {
         .as_array_mut()
         .unwrap()
         .push(signal);
-    let rule = yaml(&ws.join("Objects/Detection Rules/rule-0002-defender-kql.yaml"));
+    let rule = yaml(&ws.join("objects/rules/rule-0002-defender-kql.yaml"));
     let mut on_signal = rule.clone();
     on_signal["name"] = "Signal Rule".into();
     on_signal["metadata"]["uuid"] = "00000000-0000-4000-8003-00000000aaaa".into();
@@ -1481,7 +1478,7 @@ fn docs_preview_shards_refresh_signals_and_references() {
     let mut on_objective = rule;
     on_objective["name"] = "Objective Rule".into();
     on_objective["metadata"]["uuid"] = "00000000-0000-4000-8003-00000000bbbb".into();
-    let mut chained = yaml(&ws.join("Objects/Threat Vectors/threat-0001-simulated-actor.yaml"));
+    let mut chained = yaml(&ws.join("objects/threats/threat-0001-simulated-actor.yaml"));
     chained["name"] = "Chained Actor".into();
     chained["metadata"]["uuid"] = "00000000-0000-4000-8001-00000000cccc".into();
     chained["threat"]["chaining"] = serde_json::json!([{
@@ -1602,7 +1599,7 @@ fn docs_with_cve_details_fetch_each_record() {
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     fixture("tide-corpus", &ws);
-    let threat = ws.join("Objects/Threat Vectors/threat-0001-simulated-actor.yaml");
+    let threat = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
     let mut text = std::fs::read_to_string(&threat).unwrap();
     text.push_str(
         "  cve:\n    - CVE-2023-4966\n    - CVE-2024-3094\n    - cve-2024-9999\n    - GCVE-0-2024-3094\n",
@@ -1842,9 +1839,9 @@ fn the_full_pipeline_names_the_nested_files_it_skipped() {
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
     fixture("tide-corpus", &ws);
-    let nested = ws.join("Objects/Detection Objectives/old");
+    let nested = ws.join("objects/objectives/old");
     std::fs::create_dir_all(&nested).unwrap();
-    let objective = std::fs::read_dir(ws.join("Objects/Detection Objectives"))
+    let objective = std::fs::read_dir(ws.join("objects/objectives"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .find(|path| path.extension().is_some_and(|ext| ext == "yaml"))
@@ -1872,7 +1869,7 @@ fn the_full_pipeline_names_the_nested_files_it_skipped() {
     let exit_code = run(&["generate".to_owned()], &env, &host, &mut out, &mut err);
     let stderr = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
     assert_eq!(exit_code, 0, "{stderr}");
-    let path = "Objects/Detection Objectives/old/x.yaml";
+    let path = "objects/objectives/old/x.yaml";
     let issue = "https://github.com/opentidehq/opentide/issues/584";
     assert!(
         stderr.contains(&format!(

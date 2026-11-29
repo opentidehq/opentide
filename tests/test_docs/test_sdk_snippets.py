@@ -230,7 +230,7 @@ def sdk_namespace(tide_corpus_repo: Path) -> Iterator[dict[str, Any]]:
         "threat::1.0": ThreatVector,
     }
     by_uuid: dict[str, Any] = {}
-    for path in sorted((tide_corpus_repo / "Objects").rglob("*.yaml")):
+    for path in sorted((tide_corpus_repo / "objects").rglob("*.yaml")):
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
         metadata = document.get("metadata") if isinstance(document, dict) else None
         if isinstance(metadata, dict) and metadata.get("schema") in classes:

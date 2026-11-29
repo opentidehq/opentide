@@ -33,20 +33,20 @@ fn files(dir: &Path, prefix: &Path, out: &mut Vec<(PathBuf, String)>) {
     }
 }
 
-/// The tide corpus in today's layout under `/ws`, with `edits` (a file's
+/// The tide corpus under `/ws`, with `edits` (a file's
 /// path under `/ws`, the text to find once, its replacement) applied.
 fn corpus(edits: &[(&str, &str, &str)]) -> Workspace {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
     let fs = Arc::new(MemoryFs::new());
-    for (legacy, today) in [
-        ("Configurations", ".opentide/configurations"),
-        ("Objects/Threat Vectors", "objects/threats"),
-        ("Objects/Detection Objectives", "objects/objectives"),
-        ("Objects/Detection Rules", "objects/rules"),
+    for today in [
+        ".opentide/configurations",
+        "objects/threats",
+        "objects/objectives",
+        "objects/rules",
     ] {
         let mut found = Vec::new();
-        files(&source.join(legacy), Path::new(""), &mut found);
+        files(&source.join(today), Path::new(""), &mut found);
         let base = Path::new("/ws").join(today);
         fs.create_dir(&base);
         for (relative, mut text) in found {

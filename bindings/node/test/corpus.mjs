@@ -31,20 +31,12 @@ export function tempDir() {
 
 /**
  * tests/fixtures/tide_corpus/current (one threat, one objective, ten rules on
- * the nine platforms, every platform enabled) in today's layout,
+ * the nine platforms, every platform enabled), which is in today's layout,
  * `objects/<family>/` and `.opentide/configurations/`, as the facade's tests
- * lay it out (crates/opentide/tests/common).
+ * copy it (crates/opentide/tests/common).
  */
 export function tideCorpus() {
   const dir = tempDir()
-  const source = join(REPO, 'tests/fixtures/tide_corpus/current')
-  cpSync(join(source, 'Configurations'), join(dir, '.opentide/configurations'), { recursive: true })
-  for (const [family, legacy] of [
-    ['threats', 'Objects/Threat Vectors'],
-    ['objectives', 'Objects/Detection Objectives'],
-    ['rules', 'Objects/Detection Rules'],
-  ]) {
-    cpSync(join(source, legacy), join(dir, 'objects', family), { recursive: true })
-  }
+  cpSync(join(REPO, 'tests/fixtures/tide_corpus/current'), dir, { recursive: true })
   return dir
 }

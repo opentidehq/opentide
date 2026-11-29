@@ -13,22 +13,22 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "file_path": "<WS>/Objects/Detection Rules/suspicious-lsass-access.yaml",
+  "file_path": "<WS>/objects/rules/suspicious-lsass-access.yaml",
   "generated": [
     "templates",
     "schemas"
   ],
-  "message": "Created Objects/Detection Rules/suspicious-lsass-access.yaml · 4 placeholders to replace",
+  "message": "Created objects/rules/suspicious-lsass-access.yaml · 4 placeholders to replace",
   "name": "Suspicious LSASS Access",
   "next_actions": [
     {
-      "command": "opentide --json validate --file Objects/Detection Rules/suspicious-lsass-access.yaml",
+      "command": "opentide --json validate --file objects/rules/suspicious-lsass-access.yaml",
       "reason": "check it"
     }
   ],
   "ok": true,
   "organisation": null,
-  "path": "Objects/Detection Rules/suspicious-lsass-access.yaml",
+  "path": "objects/rules/suspicious-lsass-access.yaml",
   "placeholders": [
     "description",
     "configurations.sentinel.query",
@@ -4576,7 +4576,7 @@ threat:
   #reports:
     #- 
 
-━━━ ws/Objects/Detection Rules/suspicious-lsass-access.yaml · created 0644
+━━━ ws/objects/rules/suspicious-lsass-access.yaml · created 0644
 name: Suspicious LSASS Access
 
 metadata:

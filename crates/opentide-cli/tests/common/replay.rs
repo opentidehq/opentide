@@ -40,9 +40,9 @@ pub fn generated(name: &str) -> Option<PathBuf> {
 /// root as long as the recordings' `/tmp/golden-XXXXXX`.
 ///
 /// `OPENTIDE_CASE_ROOT` names another folder to put the roots in, for a
-/// host whose `/tmp` is case-insensitive (macOS): the `tide-corpus` fixtures
-/// hold `Objects/` and `objects/` side by side, which are one folder there
-/// (the snapshot harness refuses to record on one). A short mount point
+/// host whose `/tmp` is case-insensitive (macOS), where the snapshot harness
+/// refuses to record (the `tide-corpus` fixtures held `Objects/` and
+/// `objects/` side by side, one folder there, until #744). A short mount point
 /// keeps the root's length (a long one is cut as above, to the room it
 /// leaves); see tests/golden/README.md, "Snapshots".
 pub fn case_root() -> tempfile::TempDir {
@@ -55,11 +55,10 @@ pub fn case_root() -> tempfile::TempDir {
         .unwrap()
 }
 
-/// Stops a run whose case root folds case (macOS's default volume): the
-/// `tide-corpus` fixtures hold `Objects/` and `objects/` side by side, which
-/// would be one folder there, so a snapshot recorded on it is not Linux's,
-/// and git, which records `Objects/rules/...`, and the workspace, which reads
-/// `objects/rules/...`, no longer name the same file.
+/// Stops a run whose case root folds case (macOS's default volume), so a
+/// snapshot recorded on it is not Linux's. A guard from when the `tide-corpus`
+/// fixtures held `Objects/` and `objects/` side by side, which are one folder
+/// there (#744 moved the corpus to the current layout).
 pub fn assert_case_sensitive(root: &Path) {
     let probe = root.join("Case-Probe");
     std::fs::write(&probe, "").unwrap();
@@ -67,7 +66,7 @@ pub fn assert_case_sensitive(root: &Path) {
     std::fs::remove_file(&probe).unwrap();
     assert!(
         !folds,
-        "{} is on a case-insensitive volume, where `Objects/` and `objects/` are one folder: \
+        "{} is on a case-insensitive volume: \
          set OPENTIDE_CASE_ROOT to a folder on a case-sensitive volume \
          (tests/golden/README.md, \"Snapshots\")",
         root.display()
@@ -196,23 +195,13 @@ pub fn fixture(name: &str, ws: &Path) {
             fixture("fault", ws);
             apply_edits(name, ws);
         }
-        // `objects/<family>` as real folders: a walk of `objects/` enters
-        // no link to a folder (`migrate vocab-scope`'s does not).
-        "tide-corpus-folders" => {
-            fixture("tide-corpus", ws);
-            for (family, legacy) in [
-                ("threats", "Objects/Threat Vectors"),
-                ("objectives", "Objects/Detection Objectives"),
-                ("rules", "Objects/Detection Rules"),
-            ] {
-                let folder = ws.join("objects").join(family);
-                std::fs::remove_file(&folder).unwrap();
-                copy_tree(&ws.join(legacy), &folder);
-            }
-        }
+        // `objects/<family>` as real folders, as `tide-corpus` has them now
+        // that the fixture is in the current layout; the name stays for the
+        // cases and snapshots that use it.
+        "tide-corpus-folders" => fixture("tide-corpus", ws),
         "tide-corpus-typo" => {
             fixture("tide-corpus", ws);
-            let path = ws.join("Objects/Detection Rules/rule-0001-sentinel-kql.yaml");
+            let path = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
             let text = std::fs::read_to_string(&path).unwrap();
             assert_eq!(text.matches("\nseverity: High\n").count(), 1);
             std::fs::write(
@@ -223,18 +212,6 @@ pub fn fixture(name: &str, ws: &Path) {
         }
         "tide-corpus" => {
             copy_tree(&repo().join("tests/fixtures/tide_corpus/current"), ws);
-            copy_tree(
-                &ws.join("Configurations"),
-                &ws.join(".opentide/configurations"),
-            );
-            std::fs::create_dir_all(ws.join("objects")).unwrap();
-            for (family, legacy) in [
-                ("threats", "../Objects/Threat Vectors"),
-                ("objectives", "../Objects/Detection Objectives"),
-                ("rules", "../Objects/Detection Rules"),
-            ] {
-                std::os::unix::fs::symlink(legacy, ws.join("objects").join(family)).unwrap();
-            }
             for dir in ["schemas", "templates", "exports", "inflight"] {
                 std::fs::create_dir_all(ws.join(".opentide").join(dir)).unwrap();
             }

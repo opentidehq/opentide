@@ -13,22 +13,22 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "file_path": "<WS>/Objects/Threat Vectors/credential-dumping.yaml",
+  "file_path": "<WS>/objects/threats/credential-dumping.yaml",
   "generated": [
     "templates",
     "schemas"
   ],
-  "message": "Created Objects/Threat Vectors/credential-dumping.yaml · 9 placeholders to replace",
+  "message": "Created objects/threats/credential-dumping.yaml · 9 placeholders to replace",
   "name": "Credential Dumping",
   "next_actions": [
     {
-      "command": "opentide --json validate --file Objects/Threat Vectors/credential-dumping.yaml",
+      "command": "opentide --json validate --file objects/threats/credential-dumping.yaml",
       "reason": "check it"
     }
   ],
   "ok": true,
   "organisation": null,
-  "path": "Objects/Threat Vectors/credential-dumping.yaml",
+  "path": "objects/threats/credential-dumping.yaml",
   "placeholders": [
     "criticality",
     "threat.description",
@@ -4579,7 +4579,7 @@ threat:
   #reports:
     #- 
 
-━━━ ws/Objects/Threat Vectors/credential-dumping.yaml · created 0644
+━━━ ws/objects/threats/credential-dumping.yaml · created 0644
 name: Credential Dumping
 criticality: Baseline - Negligible  # opentide:placeholder
 

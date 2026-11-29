@@ -66,14 +66,14 @@ exit: 1
         "field_path": [
           "response"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
         "fix": null,
         "help": "set response.alert_severity, or configurations.sentinel.alert.severity",
         "line": 19,
         "message": "`response` is empty, so Sentinel cannot read `alert_severity`",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000001",
-        "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
         "severity": "error",
         "suggestion": "set response.alert_severity, or configurations.sentinel.alert.severity",
         "yaml_line": 18

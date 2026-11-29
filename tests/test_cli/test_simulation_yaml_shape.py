@@ -12,7 +12,7 @@ from pathlib import Path
 from tests.test_cli.e2e.helpers import TUTORIAL, TUTORIAL_FILES, yaml_fence_after
 
 ROOT = Path(__file__).resolve().parents[2]
-CORPUS_OBJECTS = ROOT / "tests" / "fixtures" / "tide_corpus" / "current" / "Objects"
+CORPUS_OBJECTS = ROOT / "tests" / "fixtures" / "tide_corpus" / "current" / "objects"
 QUOTED_DATE = re.compile(r"^[ \t]*(created|modified): \"\d{4}-\d{2}-\d{2}\"", re.MULTILINE)
 
 

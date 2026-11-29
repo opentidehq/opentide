@@ -6,7 +6,6 @@ exercise the real corpus instead of mocking the registry.
 
 from __future__ import annotations
 
-import os
 import shutil
 import sys
 from collections.abc import Iterator
@@ -49,82 +48,15 @@ CORPUS_TECHNIQUE = "T1059"
 CORPUS_ACTOR = "att&ck::G0006"
 
 
-def _symlink_dir(link: Path, target: Path) -> None:
-    """Point ``link`` at directory ``target``, copying when symlinks are unavailable."""
-    if link.exists() or link.is_symlink():
-        return
-    link.parent.mkdir(parents=True, exist_ok=True)
-    rel = Path(os.path.relpath(target.resolve(), link.parent.resolve()))
-    try:
-        link.symlink_to(rel, target_is_directory=True)
-    except OSError:
-        # Windows rejects symlink creation without Developer Mode or elevation.
-        shutil.copytree(target, link)
-
-
-def migrate_tide_corpus_layout(dest: Path) -> None:
-    """Adapt legacy tide_corpus fixture to greenfield ``.opentide/`` layout."""
-    opentide = dest / ".opentide"
-    opentide.mkdir(exist_ok=True)
-
-    legacy_configs = dest / "Configurations"
-    if legacy_configs.is_dir():
-        shutil.copytree(legacy_configs, opentide / "configurations", dirs_exist_ok=True)
-
-    object_links = {
-        "objects/threats": "Objects/Threat Vectors",
-        "objects/objectives": "Objects/Detection Objectives",
-        "objects/rules": "Objects/Detection Rules",
-    }
-    for link_rel, target_rel in object_links.items():
-        _symlink_dir(dest / link_rel, dest / target_rel)
-
-    opentide.joinpath("schemas").mkdir(exist_ok=True)
-    opentide.joinpath("templates").mkdir(exist_ok=True)
-    opentide.joinpath("exports").mkdir(exist_ok=True)
-    opentide.joinpath("inflight").mkdir(exist_ok=True)
-
-
 def materialise_corpus(dest: Path) -> Path:
-    """Copy tide_corpus into *dest* and migrate it to the current layout."""
+    """Copy tide_corpus (already in the current layout) into *dest*."""
     shutil.copytree(TIDE_CORPUS_ROOT, dest)
-    migrate_tide_corpus_layout(dest)
     return dest
-
-
-def real_rules_folder(repo: Path) -> Path:
-    """Replace the ``objects/rules`` symlink with the folder ``opentide setup`` creates."""
-    link = repo / "objects" / "rules"
-    if link.is_symlink():
-        target = link.resolve()
-        link.unlink()
-        target.rename(link)
-    return link
-
-
-def drop_legacy_objects(repo: Path) -> Path:
-    """Leave only the current ``objects/`` folders, as real folders; return ``objects/``.
-
-    The corpus keeps its legacy ``Objects/`` tree. A case-insensitive file
-    system (macOS, Windows) makes it the same folder as ``objects/``, so git
-    records the rules under ``Objects/`` and no diff path matches a configured
-    object folder. Commit the corpus only after this.
-    """
-    staged = repo / ".objects-current"
-    staged.mkdir()
-    for family in ("threats", "objectives", "rules"):
-        (repo / "objects" / family).resolve().rename(staged / family)
-    # On a case-insensitive file system this also removes ``objects/``.
-    shutil.rmtree(repo / "Objects")
-    if (repo / "objects").exists():
-        shutil.rmtree(repo / "objects")
-    staged.rename(repo / "objects")
-    return repo / "objects"
 
 
 def write_rule_variant(rules: Path, relative: str, uuid: str, *, status: str = "STAGING") -> Path:
     """Write the corpus Sentinel rule to *rules*/*relative* under a new identity."""
-    source = TIDE_CORPUS_ROOT / "Objects/Detection Rules/rule-0001-sentinel-kql.yaml"
+    source = TIDE_CORPUS_ROOT / "objects/rules/rule-0001-sentinel-kql.yaml"
     text = (
         source.read_text(encoding="utf-8")
         .replace(CORPUS_RULE_UUIDS["sentinel"], uuid)

@@ -9,16 +9,16 @@ exit: 2
 {
   "command": "new rule",
   "duration_ms": 0,
-  "error": "No objective or signal in Objects/Detection Objectives has uuid 00000000-0000-4000-8000-000000000000",
+  "error": "No objective or signal in objects/objectives has uuid 00000000-0000-4000-8000-000000000000",
   "exit_code": 2,
   "failure": {
     "argument": "--objective",
     "code": "reference_not_found",
     "crash_log": null,
-    "message": "No objective or signal in Objects/Detection Objectives has uuid 00000000-0000-4000-8000-000000000000",
+    "message": "No objective or signal in objects/objectives has uuid 00000000-0000-4000-8000-000000000000",
     "suggestion": null
   },
-  "message": "No objective or signal in Objects/Detection Objectives has uuid 00000000-0000-4000-8000-000000000000",
+  "message": "No objective or signal in objects/objectives has uuid 00000000-0000-4000-8000-000000000000",
   "next_actions": [],
   "ok": false,
   "schema_version": 1,

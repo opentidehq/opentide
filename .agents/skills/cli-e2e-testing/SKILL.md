@@ -96,7 +96,7 @@ vacuously, because object parsing never engages.
 
 ## tide_corpus extension
 
-1. Add YAML under `tests/fixtures/tide_corpus/current/Objects/…`
+1. Add YAML under `tests/fixtures/tide_corpus/current/objects/{threats,objectives,rules}/`; the fixture is in the current workspace layout (`.opentide/configurations/` and `objects/`), so every harness copies it as it is
 2. Use deterministic UUIDs (`00000000-0000-4000-8xxx-…`)
 3. Include platform `configurations.*` blocks for deploy payload tests
 4. Register new forward slices in `manifest.toml` (`status = "reserved"` → `"active"`)

@@ -45,9 +45,9 @@ from typing import Any
 CORPUS = Path("tests/fixtures/tide_corpus/current").resolve()
 RULE_FILE = "rule-0005-carbon-black-lucene.yaml"
 ROOT = Path(tempfile.mkdtemp(prefix="cbc-cassette-"))
-shutil.copytree(CORPUS / "Configurations", ROOT / ".opentide" / "configurations")
+shutil.copytree(CORPUS / ".opentide" / "configurations", ROOT / ".opentide" / "configurations")
 (ROOT / "objects" / "rules").mkdir(parents=True)
-shutil.copy(CORPUS / "Objects" / "Detection Rules" / RULE_FILE, ROOT / "objects" / "rules")
+shutil.copy(CORPUS / "objects" / "rules" / RULE_FILE, ROOT / "objects" / "rules")
 os.environ["OPENTIDE_REPO_ROOT"] = str(ROOT)
 os.environ["OPENTIDE_TIDE_WORKSPACE"] = str(ROOT)
 os.chdir(ROOT)

@@ -68,7 +68,7 @@ exit: 1
           "metadata",
           "tlp"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0002-defender-kql.yaml",
+        "file_path": "<WS>/objects/rules/rule-0002-defender-kql.yaml",
         "fix": {
           "edits": [
             {
@@ -86,7 +86,7 @@ exit: 1
         "message": "Value \"clearr\" is not a valid \"tlp::1.0\" vocabulary entry",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000002",
-        "path": "Objects/Detection Rules/rule-0002-defender-kql.yaml",
+        "path": "objects/rules/rule-0002-defender-kql.yaml",
         "severity": "error",
         "suggestion": "clear",
         "yaml_line": 8

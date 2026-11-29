@@ -49,15 +49,12 @@ from opentide.validation.errors import _find_line, load_yaml_with_lines
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 FAMILY_FOLDERS = {
-    "Detection Rules": "rule",
-    "Threat Vectors": "threat",
-    "Detection Objectives": "objective",
     "rules": "rule",
     "threats": "threat",
     "objectives": "objective",
 }
 FILE_SOURCES = [
-    "tests/fixtures/tide_corpus/current/Objects",
+    "tests/fixtures/tide_corpus/current/objects",
     "tests/golden/fixtures/vscode-workspace/objects",
 ]
 

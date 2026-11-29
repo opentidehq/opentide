@@ -31,7 +31,7 @@ fn workspace() -> (tempfile::TempDir, PathBuf) {
     let platforms = ws.join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
     std::fs::copy(sample.join("acme.toml"), platforms.join("acme.toml")).unwrap();
-    let rules = ws.join("Objects/Detection Rules");
+    let rules = ws.join("objects/rules");
     std::fs::copy(
         sample.join("rule-acme-process.yaml"),
         rules.join("rule-acme-process.yaml"),

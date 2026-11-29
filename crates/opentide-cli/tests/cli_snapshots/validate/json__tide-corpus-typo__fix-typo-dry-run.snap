@@ -30,7 +30,7 @@ exit: 1
     }
   },
   "command": "validate",
-  "diff": "--- a/Objects/Detection Rules/rule-0001-sentinel-kql.yaml\n+++ b/Objects/Detection Rules/rule-0001-sentinel-kql.yaml\n@@ -11,7 +11,7 @@\n description: |\n   Simulated Sentinel rule for CLI E2E corpus.\n status: STAGING\n-severity: high\n+severity: High\n techniques:\n   - T1059\n detection_model: 00000000-0000-4000-8002-000000000001\n",
+  "diff": "--- a/objects/rules/rule-0001-sentinel-kql.yaml\n+++ b/objects/rules/rule-0001-sentinel-kql.yaml\n@@ -11,7 +11,7 @@\n description: |\n   Simulated Sentinel rule for CLI E2E corpus.\n status: STAGING\n-severity: high\n+severity: High\n techniques:\n   - T1059\n detection_model: 00000000-0000-4000-8002-000000000001\n",
   "duration_ms": 0,
   "error": "Validation failed",
   "exit_code": 1,
@@ -64,7 +64,7 @@ exit: 1
         "field_path": [
           "severity"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
         "fix": {
           "edits": [
             {
@@ -82,7 +82,7 @@ exit: 1
         "message": "Value \"high\" is not a valid \"alert_severity::1.0\" vocabulary entry",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000001",
-        "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
         "severity": "error",
         "suggestion": "High",
         "yaml_line": 13
@@ -118,7 +118,7 @@ exit: 1
       "before": "high",
       "code": "vocab_unknown",
       "line": 14,
-      "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml"
+      "path": "objects/rules/rule-0001-sentinel-kql.yaml"
     }
   ]
 }

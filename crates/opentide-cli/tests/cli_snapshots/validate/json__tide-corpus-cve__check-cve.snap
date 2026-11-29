@@ -50,14 +50,14 @@ exit: 0
           "threat",
           "cve"
         ],
-        "file_path": "<WS>/Objects/Threat Vectors/threat-0001-simulated-actor.yaml",
+        "file_path": "<WS>/objects/threats/threat-0001-simulated-actor.yaml",
         "fix": null,
         "help": "Run `opentide validate --check cve` again once it is reachable.",
         "line": 14,
         "message": "Could not check CVE references on Vulnerability-Lookup: CVE-2024-3094, GHSA-rxwq-x6h5-qc8m (Vulnerability-Lookup request failed for GHSA-rxwq-x6h5-qc8m)",
         "object_type": "threat",
         "object_uuid": "00000000-0000-4000-8001-000000000001",
-        "path": "Objects/Threat Vectors/threat-0001-simulated-actor.yaml",
+        "path": "objects/threats/threat-0001-simulated-actor.yaml",
         "severity": "warning",
         "suggestion": "Run `opentide validate --check cve` again once it is reachable.",
         "yaml_line": null

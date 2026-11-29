@@ -124,7 +124,7 @@ const CORRELATE_AGGREGATE: (&str, &str) = (
     "correlate(A: { #event_simpleName=UserLogon }, B: { #event_simpleName=ProcessRollup2 | aid <=> A.aid }, within=10m) | groupBy(aid)",
 );
 
-const CROWDSTRIKE_RULE: &str = "Objects/Detection Rules/rule-0006-crowdstrike-deploy-only.yaml";
+const CROWDSTRIKE_RULE: &str = "objects/rules/rule-0006-crowdstrike-deploy-only.yaml";
 
 /// The corpus's CrowdStrike rule with `lines` as its query.
 fn crowdstrike_query(ws: &Path, lines: &[&str]) {

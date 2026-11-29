@@ -1087,20 +1087,7 @@ mod tests {
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/tide_corpus/current");
         let dir = tempfile::tempdir().unwrap();
-        copy_tree(
-            &source.join("Configurations"),
-            &dir.path().join(".opentide/configurations"),
-        );
-        for (family, legacy) in [
-            ("threats", "Objects/Threat Vectors"),
-            ("objectives", "Objects/Detection Objectives"),
-            ("rules", "Objects/Detection Rules"),
-        ] {
-            copy_tree(
-                &source.join(legacy),
-                &dir.path().join("objects").join(family),
-            );
-        }
+        copy_tree(&source, dir.path());
         let ws = open_workspace(dir.path().to_path_buf(), None).unwrap();
         let plan = ws.plan(None).unwrap();
         assert!(plan.ok, "{}", plan.document);

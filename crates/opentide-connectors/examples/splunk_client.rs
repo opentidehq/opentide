@@ -39,8 +39,7 @@ use tokio_util::sync::CancellationToken;
 type Failed = Box<dyn Error>;
 
 /// The tide corpus's Splunk rule.
-const RULE: &str =
-    "tests/fixtures/tide_corpus/current/Objects/Detection Rules/rule-0003-splunk-spl.yaml";
+const RULE: &str = "tests/fixtures/tide_corpus/current/objects/rules/rule-0003-splunk-spl.yaml";
 const UUID: &str = "00000000-0000-4000-8003-000000000003";
 /// The fixture this writes and reads.
 const FIXTURE: &str = "crates/opentide-connectors/tests/fixtures/splunk.json";

@@ -21,7 +21,7 @@ use opentide_cli::logging::Sink;
 use opentide_cli::{Host, run};
 use serde_json::Value;
 
-const SENTINEL_RULE: &str = "Objects/Detection Rules/rule-0001-sentinel-kql.yaml";
+const SENTINEL_RULE: &str = "objects/rules/rule-0001-sentinel-kql.yaml";
 const SENTINEL_UUID: &str = "00000000-0000-4000-8003-000000000001";
 
 /// A copy of the tide corpus; the directory that holds it and the workspace.
@@ -250,7 +250,7 @@ fn rule_files_are_selected_by_file_and_uuid() {
     );
     assert_eq!(
         document["message"],
-        "No rule file directly in Objects/Detection Rules matched: nothing.yaml, abc"
+        "No rule file directly in objects/rules matched: nothing.yaml, abc"
     );
     // A rule with no query of the platform asked for: nothing is checked.
     let skipped = opentide(
@@ -393,17 +393,14 @@ fn queries_warn_reports_rejections_as_warnings_and_strict_fails_on_them() {
 #[test]
 fn an_unreadable_rule_file_is_a_yaml_parse_finding_and_a_log_line() {
     let (_scratch, ws) = corpus();
-    let rules = ws.join("Objects/Detection Rules");
+    let rules = ws.join("objects/rules");
     std::fs::write(rules.join("rule-0099-broken.yaml"), "name: [unclosed\n").unwrap();
     let ran = opentide(&ws, &["--json", "validate", "query"], &[]);
     let document = ran.json();
     assert_eq!(ran.code, 1, "{}", ran.stdout);
     let first = &document["diagnostics"][0];
     assert_eq!(first["code"], "yaml_parse");
-    assert_eq!(
-        first["path"],
-        "Objects/Detection Rules/rule-0099-broken.yaml"
-    );
+    assert_eq!(first["path"], "objects/rules/rule-0099-broken.yaml");
     assert!(
         first["message"]
             .as_str()
@@ -419,10 +416,7 @@ fn an_unreadable_rule_file_is_a_yaml_parse_finding_and_a_log_line() {
     let line: Value = serde_json::from_str(ran.stderr.lines().next().unwrap()).unwrap();
     assert_eq!(line["event"], "malformed_object_yaml");
     assert_eq!(line["level"], "error");
-    assert_eq!(
-        line["path"],
-        "Objects/Detection Rules/rule-0099-broken.yaml"
-    );
+    assert_eq!(line["path"], "objects/rules/rule-0099-broken.yaml");
 }
 
 #[test]

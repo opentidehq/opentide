@@ -1568,15 +1568,7 @@ test("mcp (wasi): with OPENTIDE_FETCH=stdio, a call whose request goes unanswere
 async function inCorpusWorkspace(body: (ws: string) => Promise<void>): Promise<void> {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "wasi-mcp-corpus-")));
   const ws = join(scratch, "ws");
-  const source = join(root, "tests/fixtures/tide_corpus/current");
-  cpSync(join(source, "Configurations"), join(ws, ".opentide/configurations"), { recursive: true });
-  for (const [family, folder] of [
-    ["threats", "Threat Vectors"],
-    ["objectives", "Detection Objectives"],
-    ["rules", "Detection Rules"],
-  ]) {
-    cpSync(join(source, "Objects", folder), join(ws, "objects", family), { recursive: true });
-  }
+  cpSync(join(root, "tests/fixtures/tide_corpus/current"), ws, { recursive: true });
   const config = join(ws, ".opentide/configurations/platforms/sentinel.toml");
   appendFileSync(
     config,

@@ -19,11 +19,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests/fixtures/tide_corpus/current"
 
-LAYOUT = {
-    "objects/threats": "Objects/Threat Vectors",
-    "objects/objectives": "Objects/Detection Objectives",
-    "objects/rules": "Objects/Detection Rules",
-}
 UUID_LINE = re.compile(r"^(  uuid: )[0-9a-f-]{36}$", re.MULTILINE)
 NAME_LINE = re.compile(r"^name: (.*)$", re.MULTILINE)
 
@@ -38,10 +33,7 @@ def main() -> None:
     dest: Path = args.dest
     if dest.exists():
         shutil.rmtree(dest)
-    (dest / ".opentide").mkdir(parents=True)
-    shutil.copytree(CORPUS / "Configurations", dest / ".opentide/configurations")
-    for rel, src in LAYOUT.items():
-        shutil.copytree(CORPUS / src, dest / rel)
+    shutil.copytree(CORPUS, dest)
     rules = sorted((dest / "objects/rules").glob("*.yaml"))
     have = sum(1 for _ in (dest / "objects").rglob("*.yaml"))
     n = 0

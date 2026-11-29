@@ -69,14 +69,14 @@ exit: 1
           "alert",
           "suppression"
         ],
-        "file_path": "<WS>/Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
         "fix": null,
         "help": "set it to false or a duration such as PT1H",
         "line": 36,
         "message": "configurations.sentinel.alert.suppression is true",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000001",
-        "path": "Objects/Detection Rules/rule-0001-sentinel-kql.yaml",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
         "severity": "error",
         "suggestion": "set it to false or a duration such as PT1H",
         "yaml_line": 35

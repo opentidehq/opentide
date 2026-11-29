@@ -31,25 +31,14 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// `tests/fixtures/tide_corpus/current` (one threat, one objective, ten
-/// rules on the nine platforms, every platform enabled) in today's layout:
+/// rules on the nine platforms, every platform enabled), which holds
 /// `objects/<family>/` and `.opentide/configurations/`.
 pub fn tide_corpus() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let source = repo().join("tests/fixtures/tide_corpus/current");
     copy_tree(
-        &source.join("Configurations"),
-        &dir.path().join(".opentide/configurations"),
+        &repo().join("tests/fixtures/tide_corpus/current"),
+        dir.path(),
     );
-    for (family, legacy) in [
-        ("threats", "Objects/Threat Vectors"),
-        ("objectives", "Objects/Detection Objectives"),
-        ("rules", "Objects/Detection Rules"),
-    ] {
-        copy_tree(
-            &source.join(legacy),
-            &dir.path().join("objects").join(family),
-        );
-    }
     dir
 }
 

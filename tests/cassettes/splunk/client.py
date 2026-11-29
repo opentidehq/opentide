@@ -49,9 +49,9 @@ CORPUS = Path("tests/fixtures/tide_corpus/current").resolve()
 RULE_FILE = "rule-0003-splunk-spl.yaml"
 UUID = "00000000-0000-4000-8003-000000000003"
 ROOT = Path(tempfile.mkdtemp(prefix="splunk-cassette-"))
-shutil.copytree(CORPUS / "Configurations", ROOT / ".opentide" / "configurations")
+shutil.copytree(CORPUS / ".opentide" / "configurations", ROOT / ".opentide" / "configurations")
 (ROOT / "objects" / "rules").mkdir(parents=True)
-shutil.copy(CORPUS / "Objects" / "Detection Rules" / RULE_FILE, ROOT / "objects" / "rules")
+shutil.copy(CORPUS / "objects" / "rules" / RULE_FILE, ROOT / "objects" / "rules")
 os.environ["OPENTIDE_REPO_ROOT"] = str(ROOT)
 os.environ["OPENTIDE_TIDE_WORKSPACE"] = str(ROOT)
 os.chdir(ROOT)

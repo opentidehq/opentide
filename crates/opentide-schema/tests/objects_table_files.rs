@@ -59,7 +59,7 @@ fn every_object_file_of_the_corpora_is_in_the_table() {
     let root = repo();
     let mut found = BTreeSet::new();
     for source in [
-        "tests/fixtures/tide_corpus/current/Objects",
+        "tests/fixtures/tide_corpus/current/objects",
         "tests/golden/fixtures/vscode-workspace/objects",
     ] {
         let mut stack = vec![root.join(source)];
