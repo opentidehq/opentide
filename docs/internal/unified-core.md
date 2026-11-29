@@ -25,7 +25,7 @@ What remains is tracked in open issues, not in this plan:
 | Issue | What |
 |-------|------|
 | [#1511](https://github.com/opentidehq/opentide/issues/1511) | Land `integration/unified-core` in `development` and cut 1.0.0-rc.1 |
-| [#838](https://github.com/opentidehq/opentide/issues/838) | UC-5.3: the npm packages (`@opentide/opentide`, `@opentide/wasm`) and their trusted publishers |
+| [#838](https://github.com/opentidehq/opentide/issues/838) | UC-5.3: the npm packages (`@opentide/opentide`; `@opentide/wasm` is dropped, ADR 0006) and their trusted publishers |
 | [opentidehq/vscode-extension#75](https://github.com/opentidehq/vscode-extension/issues/75) | UC-6.1: the VS Code extension without its CPython bundle |
 | [#842](https://github.com/opentidehq/opentide/issues/842) | UC-6.3: archive language-server and publish the migration guide |
 | [#1513](https://github.com/opentidehq/opentide/issues/1513) | Supply chain: replace or drop `chrono` and `humantime` |
@@ -308,7 +308,7 @@ Work items are numbered `UC-<phase>.<n>` and filed as sub-issues of the epic, on
 |----|------|------|
 | UC-5.1 | Facade API, features, docs (docs.rs and a Rust page in `docs/sdk`), examples, semver checks | docs.rs builds; semver checks in CI |
 | UC-5.2 | Python SDK: `Workspace` API, async, compatibility shims, `docs/sdk` | SDK docs examples run as tests |
-| UC-5.3 | `@opentide/opentide` (napi-rs 3), platform packages, `bin`, `.d.ts`, alias; `@opentide/wasm`; the fate of `@opentide/lsp-client` and `@opentide/lsp-worker`; TypeScript docs | `npx @opentide/opentide --json commands` byte-identical to PyPI's |
+| UC-5.3 | `@opentide/opentide` (napi-rs 3), platform packages, `bin`, `.d.ts`, alias; `@opentide/wasm` dropped, `@opentide/lsp-client`, `@opentide/lsp-worker` and `@opentide/wasi-host` kept (ADR 0006); TypeScript docs | `npx @opentide/opentide --json commands` byte-identical to PyPI's |
 | UC-5.4 | Cross-SDK conformance suite | Identical documents across Rust, Python and Node |
 | UC-5.5 | Release train: lockstep versions, wheels (abi3; manylinux, musllinux, macOS, Windows x64 and arm64) and the sdist, npm, binaries (cargo-dist), the engine assets the extension pins (highlights zip, WebAssembly zip, licences, `SHA256SUMS`), SBOMs, attestations | One tag publishes everything |
 
@@ -342,7 +342,7 @@ Work items are numbered `UC-<phase>.<n>` and filed as sub-issues of the epic, on
 |---------|---------|----------|
 | PyPI | `opentide` | abi3 wheel (CPython 3.10+): `opentide._native` (SDK + `main`), a thin Python layer, `.pyi` |
 | crates.io | `opentide` and internal crates | Lockstep versions; internal crates documented as internal |
-| npm | `@opentide/opentide`, `@opentide/opentide-<platform>`, `@opentide/wasm`, `opentide` | napi-rs 3 SDK + CLI (Node.js), native binaries, browser subset, alias |
+| npm | `@opentide/opentide`, `@opentide/opentide-<platform>`, `opentide` | napi-rs 3 SDK + CLI (Node.js), native binaries, alias |
 | GitHub Releases | `opentide`, `opentide-lsp` binaries | cargo-dist installers, checksums, attestations |
 | Editors | `opentide-lsp` | Neovim, Helix and Zed configurations under `editors/` |
 
