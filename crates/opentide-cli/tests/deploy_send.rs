@@ -3134,12 +3134,35 @@ fn a_datadog_deploy_sends_the_body_its_dry_run_shows() {
     assert_eq!(&request.get("body").unwrap().to_compact(), body);
 }
 
+/// `lab`'s `[[modifiers]]` for [`a_sysdig_deploy_sends_the_body_its_dry_run_shows`]:
+/// one on each of `macros`, `lists` and `exceptions`, in non-ASCII text.
+const SYSDIG_MODIFIERS: &str = "[[modifiers]]\nname = \"lab\"\n[modifiers.conditions]\ntenants = \
+     [\"lab\"]\n[modifiers.modifications]\nmacros = [{ name = \"m\", condition = \
+     \"proc.exe = \\\"/ü/😀\\\"\" }]\nlists = [{ name = \"l\", items = [\"é😀\", \"ünï\"] }]\n\
+     exceptions = [{ name = \"e\", fields = \"proc.name\", values = [\"ß😀\"] }]\n";
+
+/// The body carries the values [`SYSDIG_MODIFIERS`] set, not the file's.
+fn assert_sysdig_modifiers_applied(body: &str) {
+    for part in [
+        "proc.exe = \\\"/ü/😀\\\"",
+        "proc.pname in ( é😀, ünï )",
+        "\"values\":[\"ß😀\"]",
+    ] {
+        assert!(body.contains(part), "{part} not in {body}");
+    }
+    for part in ["base", "bash", "\"sh\""] {
+        assert!(!body.contains(part), "{part} in {body}");
+    }
+}
+
 /// The rule body a Sysdig deploy sends is, byte for byte, the `api_request`
 /// the dry run shows for that tenant (#1952: both compile through
 /// `compiler::Sysdig`), and the policy the rule is added to is the one the
 /// dry run shows beside it. The dry run compiles for the run's first tenant,
 /// so the body carries the tenant's tags; it used to compile for no tenant
-/// and leave them out. The rule's non-ASCII text goes through as written.
+/// and leave them out. The rule's non-ASCII text goes through as written, and
+/// so does the tenant's `[[modifiers]]` on `macros`, `lists` and `exceptions`
+/// (#2196), which the compile reads from the rule's node.
 #[test]
 fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
     use wiremock::matchers::{method, path};
@@ -3167,14 +3190,16 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
             .await;
     });
     let block = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
-                 spawned_process and proc.name = \"é😀\"\n    tags: [container]\n    \
-                 policies: [\"Blöck 😀\"]\n";
+                 spawned_process and proc.name = \"é😀\" and m and proc.pname in (l)\n    \
+                 tags: [container]\n    policies: [\"Blöck 😀\"]\n    macros:\n      - name: m\n        \
+                 condition: proc.exe = base\n    lists:\n      - name: l\n        items: [bash]\n    \
+                 exceptions:\n      - name: e\n        fields: proc.name\n        values: [sh]\n";
     let ws = workspace(
         "sysdig",
         "lab",
         &format!(
             "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\npolicies = [\"managed\"]\n\
-             tags = [\"team:é😀\"]\n",
+             tags = [\"team:é😀\"]\n\n{SYSDIG_MODIFIERS}",
             server.uri()
         ),
         &[(
@@ -3233,6 +3258,7 @@ fn a_sysdig_deploy_sends_the_body_its_dry_run_shows() {
     assert_eq!(created.len(), 1, "{err}");
     let body = &created[0];
     assert!(body.contains("team:é😀") && body.contains("é😀"), "{body}");
+    assert_sysdig_modifiers_applied(body);
     assert_eq!(&entry.get("api_request").unwrap().to_compact(), body);
     assert_eq!(entry.get("tenant").and_then(Json::as_str), Some("lab"));
     assert_eq!(

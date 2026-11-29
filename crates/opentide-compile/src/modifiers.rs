@@ -3,7 +3,10 @@
 //! before the rule is sent there. `validate query --live` checks the queries
 //! a deploy sends, so it reads the block as modified.
 
+use std::sync::Arc;
+
 use opentide_schema::from_node::Model;
+use opentide_schema::node::{Entry, Node, Value};
 use opentide_schema::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
     ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, MicrosoftDefenderConfig,
@@ -12,6 +15,7 @@ use opentide_schema::objects::platform::{
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
 use crate::json::{Json, Object};
+use crate::typed;
 
 /// The top-level keys of `platform`'s block model, attribute and serialised
 /// names. A plugin's platform has no model
@@ -251,12 +255,68 @@ pub fn rule_for_tenant(
     let block = rule.block(platform.as_str()).cloned().unwrap_or(Json::Null);
     let modified = apply(modifiers, platform, &block, tenant);
     let mut sent = rule.clone();
+    sync_node(&mut sent.node, platform.as_str(), &block, &modified);
     if let Json::Object(document) = &mut sent.data
         && let Some(Json::Object(configurations)) = document.get_mut("configurations")
     {
         configurations.insert(platform.as_str().to_owned(), modified);
     }
     sent
+}
+
+/// Makes the rule's node (`Rule::node`) say what its JSON now says: each key
+/// of the platform block that `after` changed from `before` takes the
+/// modifier's value as a node.
+///
+/// A compiler that reads a scalar as written (Sysdig's `macros`, `lists` and
+/// `exceptions`: Falco gets `1.50`, not `1.5`) reads the node, so without
+/// this a modifier on such a key would change the JSON and never reach it.
+/// A key no modifier changed keeps the file's own nodes, text as written; a
+/// value a modifier sets comes from the configuration (TOML), which keeps no
+/// scalar's text, so it is the text of the value it holds.
+fn sync_node(node: &mut Arc<Node>, platform: &str, before: &Json, after: &Json) {
+    let (Json::Object(before), Json::Object(after)) = (before, after) else {
+        return;
+    };
+    let changed: Vec<(&String, &Json)> = after
+        .iter()
+        .filter(|(key, value)| before.get(key.as_str()) != Some(*value))
+        .collect();
+    if changed.is_empty() {
+        return;
+    }
+    fn entry<'n>(value: &'n mut Value, key: &str) -> Option<&'n mut Arc<Node>> {
+        let Value::Map(entries) = value else {
+            return None;
+        };
+        entries
+            .iter_mut()
+            .find(|entry| entry.key.value.as_str() == Some(key))
+            .map(|entry| &mut entry.value)
+    }
+    let root = Arc::make_mut(node);
+    let Some(configurations) = entry(&mut root.value, "configurations") else {
+        return;
+    };
+    let Some(block) = entry(&mut Arc::make_mut(configurations).value, platform) else {
+        return;
+    };
+    let Value::Map(fields) = &mut Arc::make_mut(block).value else {
+        return;
+    };
+    for (key, value) in changed {
+        let child = Arc::new(typed::json_node(value));
+        match fields
+            .iter_mut()
+            .find(|field| field.key.value.as_str() == Some(key.as_str()))
+        {
+            Some(field) => field.value = child,
+            None => fields.push(Entry {
+                key: Arc::new(typed::json_node(&Json::Str(key.clone()))),
+                value: child,
+            }),
+        }
+    }
 }
 
 #[cfg(test)]
