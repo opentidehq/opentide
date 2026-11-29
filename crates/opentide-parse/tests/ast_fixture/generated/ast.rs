@@ -26,6 +26,11 @@ impl AstNode for Root {
 }
 
 impl Root {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.exprs().count();
+        found
+    }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
@@ -128,6 +133,14 @@ impl AstNode for Call {
 }
 
 impl Call {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.callee().is_some());
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.args().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The `Name` child.
     pub fn callee(&self) -> Option<Name> {
         support::child(&self.syntax)
@@ -166,6 +179,13 @@ impl AstNode for Binary {
 }
 
 impl Binary {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.lhs().is_some());
+        found += usize::from(self.op().is_some());
+        found += usize::from(self.rhs().is_some());
+        found
+    }
     /// The `Expr` child.
     pub fn lhs(&self) -> Option<Expr> {
         support::child(&self.syntax)
@@ -200,6 +220,13 @@ impl AstNode for Paren {
 }
 
 impl Paren {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.expr().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
@@ -234,6 +261,11 @@ impl AstNode for Name {
 }
 
 impl Name {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.ident_token().is_some());
+        found
+    }
     /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![ident])
@@ -260,6 +292,11 @@ impl AstNode for Literal {
 }
 
 impl Literal {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.number_token().is_some());
+        found
+    }
     /// The token child.
     pub fn number_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![number])
@@ -286,6 +323,12 @@ impl AstNode for Args {
 }
 
 impl Args {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.exprs().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
@@ -294,6 +337,40 @@ impl Args {
     pub fn comma_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![,])
     }
+}
+
+/// Reads every accessor of every typed node in `root`'s tree and returns how
+/// much they found: the conformance tests' proof that each is reachable.
+#[doc(hidden)]
+pub fn exercise(root: &SyntaxNode) -> usize {
+    let mut found = 0;
+    for node in root.descendants() {
+        if let Some(it) = Root::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Expr::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = Call::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Binary::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Paren::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Name::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Literal::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Args::cast(node.clone()) {
+            found += it.exercise();
+        }
+    }
+    found
 }
 
 /// What the children of each node kind must match.

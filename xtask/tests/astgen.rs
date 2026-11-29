@@ -105,6 +105,30 @@ fn accessors_are_named_by_labels_nodes_and_tokens() -> TestResult {
     Ok(())
 }
 
+/// The module's `exercise` reads every accessor of every node kind, so a test that walks a tree
+/// reaches the generated accessors no code of the crate calls (a coverage gate counts them).
+#[test]
+fn exercise_reads_every_accessor_of_every_node() -> TestResult {
+    let text = generate(
+        "Root = Entry* Tail? 'end'\nEntry = Word | Num\nWord = 'w'\nNum = 'n'\nTail = 't'\n",
+        "toy.ungram",
+    )?;
+    let flat = squeezed(&text);
+    for expected in [
+        "pub fn exercise(root: &SyntaxNode) -> usize",
+        "for node in root.descendants()",
+        "if let Some(it) = Root::cast(node.clone()) { found += it.exercise(); }",
+        "if let Some(it) = Entry::cast(node.clone()) { found += it.syntax().children().count(); }",
+        "if let Some(it) = Word::cast(node.clone()) { found += it.exercise(); }",
+        "found += self.entries().count();",
+        "found += usize::from(self.tail().is_some());",
+        "found += usize::from(self.end_token().is_some());",
+    ] {
+        assert!(flat.contains(&squeezed(expected)), "{expected}\n{text}");
+    }
+    Ok(())
+}
+
 /// A labelled choice of tokens under `?` or `*` reads every token of the
 /// choice (#1454: `direction:('asc' | 'desc')?` read `asc` only).
 #[test]

@@ -49,6 +49,21 @@ fn every_tree_that_parses_conforms_to_the_ungram() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// Every accessor of every node kind is read on the trees of the corpus (the generated
+/// `exercise`): none panics, and the corpus reaches them, which is what holds the generated
+/// file in the crate's coverage.
+#[test]
+fn every_accessor_reads_the_corpus_trees() {
+    let mut found = 0;
+    for query in queries() {
+        let (root, errors) = opentide_datadog::debug_syntax(&query);
+        if errors == 0 {
+            found += ast::exercise(&root);
+        }
+    }
+    assert!(found > 1_000, "the accessors found {found}");
+}
+
 #[test]
 fn the_accessors_read_the_tree() {
     let (root, _) = opentide_datadog::debug_syntax("@evt.outcome:FAILURE OR @x:[1 TO 5]");

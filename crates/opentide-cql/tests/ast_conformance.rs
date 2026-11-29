@@ -73,6 +73,22 @@ fn the_accessors_reach_a_filter_and_a_call() {
     assert_eq!(pipeline.syntax().children().count(), 2);
 }
 
+/// Every accessor of every node kind is read on the trees of the corpus (the generated
+/// `exercise`): none panics, and the corpus reaches them, which is what holds the generated
+/// file in the crate's coverage.
+#[test]
+fn every_accessor_reads_the_corpus_trees() {
+    let mut found = 0;
+    for path in corpus() {
+        let file = std::fs::read_to_string(&path).unwrap_or_default();
+        let (root, parse) = parser::parse(query(&file));
+        if parse.errors.is_empty() {
+            found += ast::exercise(&root);
+        }
+    }
+    assert!(found > 1_000, "the accessors found {found}");
+}
+
 /// Trees of generated valid queries (corpus files joined by a pipe, and every prefix of a
 /// line that parses) conform too, not only the files themselves.
 #[test]

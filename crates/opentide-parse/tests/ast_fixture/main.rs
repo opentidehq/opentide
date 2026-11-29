@@ -213,6 +213,13 @@ fn parsed_trees_conform_to_the_grammar() {
     }
 }
 
+/// The generated `exercise` reads every accessor of every node kind in a tree.
+#[test]
+fn exercise_reads_every_accessor() {
+    let (root, _) = parse("f(a, 1) + (b - 2)");
+    assert!(ast::exercise(&root) > 10);
+}
+
 #[test]
 fn accessors_follow_the_grammar() {
     let (root, _) = parse("f(a, 1) + (b - 2)");

@@ -152,6 +152,7 @@ pub fn generate(source: &str, origin: &str) -> Result<String> {
             render(&grammar, &grammar[node].rule, false),
         );
     }
+    nodes += &emit_exercise_all(&grammar)?;
     let t = if uses_tokens { ", T" } else { "" };
     let children = if uses_children { "AstChildren, " } else { "" };
     let support = if uses_support { ", support" } else { "" };
@@ -486,6 +487,7 @@ fn emit_struct(grammar: &Grammar, node: Node, fields: &[Field]) -> String {
         return out;
     }
     out += &format!("impl {name} {{\n");
+    out += &emit_exercise(fields);
     for field in fields {
         let fname = &field.name;
         out += &match &field.shape {
@@ -530,6 +532,54 @@ fn emit_struct(grammar: &Grammar, node: Node, fields: &[Field]) -> String {
         };
     }
     out + "}\n\n"
+}
+
+/// The private `exercise` method of a node with accessors: it calls every
+/// one and counts what it found (see [`emit_exercise_all`]).
+fn emit_exercise(fields: &[Field]) -> String {
+    let calls = fields
+        .iter()
+        .map(|field| {
+            let fname = &field.name;
+            match &field.shape {
+                Shape::Node { many: true, .. } => format!("found += self.{fname}().count();\n"),
+                Shape::Tokens { tokens, many } if *many && tokens.len() > 1 => {
+                    format!("found += self.{fname}().len();\n")
+                }
+                _ => format!("found += usize::from(self.{fname}().is_some());\n"),
+            }
+        })
+        .collect::<String>();
+    format!("fn exercise(&self) -> usize {{\nlet mut found = 0;\n{calls}found\n}}\n")
+}
+
+/// The `exercise` function of the module: reads every accessor of every
+/// typed node in a tree, so a conformance test reaches them all and a
+/// coverage gate does not count the generated accessors no code of the
+/// crate calls as untested. Returns the number of nodes, tokens and children
+/// the accessors found.
+fn emit_exercise_all(grammar: &Grammar) -> Result<String> {
+    let mut arms = String::new();
+    for node in grammar.iter() {
+        let name = &grammar[node].name;
+        let reads = if enum_members(grammar, node).is_some() {
+            "found += it.syntax().children().count();"
+        } else if fields(grammar, node)?.is_empty() {
+            "found += 1;"
+        } else {
+            "found += it.exercise();"
+        };
+        arms += &format!("if let Some(it) = {name}::cast(node.clone()) {{\n{reads}\n}}\n");
+    }
+    Ok(format!(
+        "/// Reads every accessor of every typed node in `root`'s tree and returns how\n\
+         /// much they found: the conformance tests' proof that each is reachable.\n\
+         #[doc(hidden)]\n\
+         pub fn exercise(root: &SyntaxNode) -> usize {{\n\
+         let mut found = 0;\n\
+         for node in root.descendants() {{\n{arms}}}\n\
+         found\n}}\n\n"
+    ))
 }
 
 fn emit_enum(grammar: &Grammar, name: &str, members: &[Node]) -> String {

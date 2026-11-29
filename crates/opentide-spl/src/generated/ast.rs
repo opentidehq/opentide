@@ -26,6 +26,11 @@ impl AstNode for SourceFile {
 }
 
 impl SourceFile {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.pipeline().is_some());
+        found
+    }
     /// The `Pipeline` child.
     pub fn pipeline(&self) -> Option<Pipeline> {
         support::child(&self.syntax)
@@ -52,6 +57,12 @@ impl AstNode for Pipeline {
 }
 
 impl Pipeline {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.stages().count();
+        found += usize::from(self.pipe_token().is_some());
+        found
+    }
     /// The `Stage` children.
     pub fn stages(&self) -> AstChildren<Stage> {
         support::children(&self.syntax)
@@ -404,6 +415,11 @@ impl AstNode for BareSearch {
 }
 
 impl BareSearch {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.search_items().count();
+        found
+    }
     /// The `SearchItem` children.
     pub fn search_items(&self) -> AstChildren<SearchItem> {
         support::children(&self.syntax)
@@ -430,6 +446,12 @@ impl AstNode for SearchCommand {
 }
 
 impl SearchCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.search_token().is_some());
+        found += usize::from(self.search_expression().is_some());
+        found
+    }
     /// The token child.
     pub fn search_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![search])
@@ -460,6 +482,12 @@ impl AstNode for WhereCommand {
 }
 
 impl WhereCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.where_token().is_some());
+        found += usize::from(self.predicate().is_some());
+        found
+    }
     /// The token child.
     pub fn where_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![where])
@@ -490,6 +518,13 @@ impl AstNode for EvalCommand {
 }
 
 impl EvalCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.eval_token().is_some());
+        found += self.assignments().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The token child.
     pub fn eval_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![eval])
@@ -524,6 +559,20 @@ impl AstNode for StatsCommand {
 }
 
 impl StatsCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.stats_token().is_some());
+        found += usize::from(self.chart_token().is_some());
+        found += usize::from(self.geostats_token().is_some());
+        found += self.command_options().count();
+        found += self.aggregate_items().count();
+        found += self.macro_calls().count();
+        found += usize::from(self.comma_token().is_some());
+        found += usize::from(self.over_clause().is_some());
+        found += usize::from(self.by_clause().is_some());
+        found += usize::from(self.chart_where().is_some());
+        found
+    }
     /// The token child.
     pub fn stats_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![stats])
@@ -586,6 +635,15 @@ impl AstNode for RexCommand {
 }
 
 impl RexCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.rex_token().is_some());
+        found += self.command_options().count();
+        found += usize::from(self.field_token().is_some());
+        found += usize::from(self.comma_token().is_some());
+        found += self.strs().count();
+        found
+    }
     /// The token child.
     pub fn rex_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![rex])
@@ -628,6 +686,13 @@ impl AstNode for TableCommand {
 }
 
 impl TableCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.table_token().is_some());
+        found += self.field_names().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The token child.
     pub fn table_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![table])
@@ -662,6 +727,13 @@ impl AstNode for RenameCommand {
 }
 
 impl RenameCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.rename_token().is_some());
+        found += self.rename_items().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The token child.
     pub fn rename_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![rename])
@@ -696,6 +768,15 @@ impl AstNode for FieldsCommand {
 }
 
 impl FieldsCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.fields_token().is_some());
+        found += usize::from(self.minus_token().is_some());
+        found += usize::from(self.plus_token().is_some());
+        found += self.field_names().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The token child.
     pub fn fields_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![fields])
@@ -738,6 +819,17 @@ impl AstNode for DedupCommand {
 }
 
 impl DedupCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.dedup_token().is_some());
+        found += usize::from(self.number().is_some());
+        found += self.dedup_options().count();
+        found += self.field_names().count();
+        found += usize::from(self.comma_token().is_some());
+        found += usize::from(self.sortby_token().is_some());
+        found += self.sort_items().count();
+        found
+    }
     /// The token child.
     pub fn dedup_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![dedup])
@@ -788,6 +880,17 @@ impl AstNode for SortCommand {
 }
 
 impl SortCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.sort_token().is_some());
+        found += usize::from(self.number().is_some());
+        found += self.command_options().count();
+        found += self.sort_items().count();
+        found += usize::from(self.comma_token().is_some());
+        found += usize::from(self.desc_token().is_some());
+        found += usize::from(self.d_token().is_some());
+        found
+    }
     /// The token child.
     pub fn sort_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![sort])
@@ -838,6 +941,13 @@ impl AstNode for HeadCommand {
 }
 
 impl HeadCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.head_token().is_some());
+        found += usize::from(self.number().is_some());
+        found += self.command_options().count();
+        found
+    }
     /// The token child.
     pub fn head_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![head])
@@ -872,6 +982,12 @@ impl AstNode for TailCommand {
 }
 
 impl TailCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.tail_token().is_some());
+        found += usize::from(self.number().is_some());
+        found
+    }
     /// The token child.
     pub fn tail_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![tail])
@@ -902,6 +1018,15 @@ impl AstNode for JoinCommand {
 }
 
 impl JoinCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.join_token().is_some());
+        found += self.command_options().count();
+        found += self.identifiers().count();
+        found += usize::from(self.comma_token().is_some());
+        found += usize::from(self.subsearch().is_some());
+        found
+    }
     /// The token child.
     pub fn join_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![join])
@@ -944,6 +1069,19 @@ impl AstNode for LookupCommand {
 }
 
 impl LookupCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.lookup_token().is_some());
+        found += self.command_options().count();
+        found += self.identifiers().count();
+        found += self.strs().count();
+        found += self.macro_calls().count();
+        found += self.lookup_fields().count();
+        found += usize::from(self.output_token().is_some());
+        found += usize::from(self.outputnew_token().is_some());
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The token child.
     pub fn lookup_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![lookup])
@@ -1002,6 +1140,16 @@ impl AstNode for MakemvCommand {
 }
 
 impl MakemvCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.makemv_token().is_some());
+        found += self.command_options().count();
+        found += usize::from(self.delim_token().is_some());
+        found += usize::from(self.eq_token().is_some());
+        found += self.strs().count();
+        found += self.identifiers().count();
+        found
+    }
     /// The token child.
     pub fn makemv_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![makemv])
@@ -1048,6 +1196,15 @@ impl AstNode for MvexpandCommand {
 }
 
 impl MvexpandCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.mvexpand_token().is_some());
+        found += self.command_options().count();
+        found += self.identifiers().count();
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The token child.
     pub fn mvexpand_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![mvexpand])
@@ -1090,6 +1247,22 @@ impl AstNode for TstatsCommand {
 }
 
 impl TstatsCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.tstats_token().is_some());
+        found += self.tstats_preambles().count();
+        found += self.aggregate_items().count();
+        found += usize::from(self.comma_token().is_some());
+        found += usize::from(self.from_token().is_some());
+        found += usize::from(self.datamodel_token().is_some());
+        found += usize::from(self.eq_token().is_some());
+        found += usize::from(self.identifier().is_some());
+        found += usize::from(self.str().is_some());
+        found += usize::from(self.where_token().is_some());
+        found += usize::from(self.search_expression().is_some());
+        found += usize::from(self.by_clause().is_some());
+        found
+    }
     /// The token child.
     pub fn tstats_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![tstats])
@@ -1160,6 +1333,14 @@ impl AstNode for FillnullCommand {
 }
 
 impl FillnullCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.fillnull_token().is_some());
+        found += self.command_options().count();
+        found += self.field_names().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The token child.
     pub fn fillnull_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![fillnull])
@@ -1198,6 +1379,15 @@ impl AstNode for ForeachCommand {
 }
 
 impl ForeachCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.foreach_token().is_some());
+        found += self.command_options().count();
+        found += self.field_names().count();
+        found += usize::from(self.comma_token().is_some());
+        found += usize::from(self.body().is_some());
+        found
+    }
     /// The token child.
     pub fn foreach_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![foreach])
@@ -1240,6 +1430,16 @@ impl AstNode for SpathCommand {
 }
 
 impl SpathCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.spath_token().is_some());
+        found += self.command_options().count();
+        found += self.identifiers().count();
+        found += self.strs().count();
+        found += self.macro_calls().count();
+        found += self.subsearches().count();
+        found
+    }
     /// The token child.
     pub fn spath_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![spath])
@@ -1286,6 +1486,15 @@ impl AstNode for TojsonCommand {
 }
 
 impl TojsonCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.tojson_token().is_some());
+        found += self.command_options().count();
+        found += self.field_names().count();
+        found += self.function_calls().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The token child.
     pub fn tojson_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![tojson])
@@ -1328,6 +1537,18 @@ impl AstNode for InputlookupCommand {
 }
 
 impl InputlookupCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.inputlookup_token().is_some());
+        found += self.command_options().count();
+        found += self.identifiers().count();
+        found += self.strs().count();
+        found += self.macro_calls().count();
+        found += self.subsearches().count();
+        found += usize::from(self.where_token().is_some());
+        found += usize::from(self.search_expression().is_some());
+        found
+    }
     /// The token child.
     pub fn inputlookup_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![inputlookup])
@@ -1382,6 +1603,15 @@ impl AstNode for OutputlookupCommand {
 }
 
 impl OutputlookupCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.outputlookup_token().is_some());
+        found += self.command_options().count();
+        found += self.identifiers().count();
+        found += self.strs().count();
+        found += self.macro_calls().count();
+        found
+    }
     /// The token child.
     pub fn outputlookup_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![outputlookup])
@@ -1424,6 +1654,12 @@ impl AstNode for CatalogCommand {
 }
 
 impl CatalogCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.catalog_command_name().is_some());
+        found += usize::from(self.argument_list().is_some());
+        found
+    }
     /// The `CatalogCommandName` child.
     pub fn catalog_command_name(&self) -> Option<CatalogCommandName> {
         support::child(&self.syntax)
@@ -1454,6 +1690,12 @@ impl AstNode for UnknownCommand {
 }
 
 impl UnknownCommand {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.name().is_some());
+        found += usize::from(self.argument_list().is_some());
+        found
+    }
     /// The `Identifier` child.
     pub fn name(&self) -> Option<Identifier> {
         support::child(&self.syntax)
@@ -1484,6 +1726,11 @@ impl AstNode for MacroCall {
 }
 
 impl MacroCall {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.macro_token().is_some());
+        found
+    }
     /// The token child.
     pub fn macro_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![macro])
@@ -1674,6 +1921,11 @@ impl AstNode for SearchExpression {
 }
 
 impl SearchExpression {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.search_items().count();
+        found
+    }
     /// The `SearchItem` children.
     pub fn search_items(&self) -> AstChildren<SearchItem> {
         support::children(&self.syntax)
@@ -1700,6 +1952,13 @@ impl AstNode for SearchBoolean {
 }
 
 impl SearchBoolean {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.and_token().is_some());
+        found += usize::from(self.or_token().is_some());
+        found += usize::from(self.not_token().is_some());
+        found
+    }
     /// The token child.
     pub fn and_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![AND])
@@ -1734,6 +1993,13 @@ impl AstNode for SearchGroup {
 }
 
 impl SearchGroup {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.search_expression().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
@@ -1768,6 +2034,13 @@ impl AstNode for InClause {
 }
 
 impl InClause {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.field().is_some());
+        found += usize::from(self.in_token().is_some());
+        found += usize::from(self.value_list().is_some());
+        found
+    }
     /// The `FieldRef` child.
     pub fn field(&self) -> Option<FieldRef> {
         support::child(&self.syntax)
@@ -1802,6 +2075,14 @@ impl AstNode for TermClause {
 }
 
 impl TermClause {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.term_token().is_some());
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.term_text().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The token child.
     pub fn term_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![TERM])
@@ -1840,6 +2121,14 @@ impl AstNode for CaseClause {
 }
 
 impl CaseClause {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.case_token().is_some());
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.term_text().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The token child.
     pub fn case_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![CASE])
@@ -1878,6 +2167,13 @@ impl AstNode for Subsearch {
 }
 
 impl Subsearch {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.l_brack_token().is_some());
+        found += usize::from(self.pipeline().is_some());
+        found += usize::from(self.r_brack_token().is_some());
+        found
+    }
     /// The token child.
     pub fn l_brack_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['['])
@@ -1912,6 +2208,13 @@ impl AstNode for FieldValue {
 }
 
 impl FieldValue {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.field().is_some());
+        found += usize::from(self.operator().is_some());
+        found += usize::from(self.value().is_some());
+        found
+    }
     /// The `FieldRef` child.
     pub fn field(&self) -> Option<FieldRef> {
         support::child(&self.syntax)
@@ -1961,6 +2264,11 @@ impl AstNode for Str {
 }
 
 impl Str {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.string_token().is_some());
+        found
+    }
     /// The token child.
     pub fn string_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![string])
@@ -1987,6 +2295,11 @@ impl AstNode for Glob {
 }
 
 impl Glob {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.glob_token().is_some());
+        found
+    }
     /// The token child.
     pub fn glob_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![glob])
@@ -2013,6 +2326,18 @@ impl AstNode for Identifier {
 }
 
 impl Identifier {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.ident_token().is_some());
+        found += usize::from(self.number_token().is_some());
+        found += usize::from(self.bool_token().is_some());
+        found += usize::from(self.field_word_token().is_some());
+        found += usize::from(self.dynamic_name_token().is_some());
+        found += usize::from(self.token_name_token().is_some());
+        found += usize::from(self.template_name_token().is_some());
+        found += usize::from(self.prefix_field_token().is_some());
+        found
+    }
     /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![ident])
@@ -2067,6 +2392,11 @@ impl AstNode for Number {
 }
 
 impl Number {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.number_token().is_some());
+        found
+    }
     /// The token child.
     pub fn number_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![number])
@@ -2093,6 +2423,13 @@ impl AstNode for SearchWord {
 }
 
 impl SearchWord {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.search_word_token().is_some());
+        found += usize::from(self.call_word_token().is_some());
+        found += usize::from(self.field_word_token().is_some());
+        found
+    }
     /// The token child.
     pub fn search_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![search_word])
@@ -2127,6 +2464,11 @@ impl AstNode for FieldRef {
 }
 
 impl FieldRef {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.field_target().is_some());
+        found
+    }
     /// The `FieldTarget` child.
     pub fn field_target(&self) -> Option<FieldTarget> {
         support::child(&self.syntax)
@@ -2153,6 +2495,14 @@ impl AstNode for ValueList {
 }
 
 impl ValueList {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.l_paren_token().is_some());
+        found += self.values().count();
+        found += usize::from(self.comma_token().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
@@ -2278,6 +2628,11 @@ impl AstNode for TermText {
 }
 
 impl TermText {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.term_text_token().is_some());
+        found
+    }
     /// The token child.
     pub fn term_text_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![term_text])
@@ -2304,6 +2659,14 @@ impl AstNode for PrefixClause {
 }
 
 impl PrefixClause {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.prefix_token().is_some());
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.term_text().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The token child.
     pub fn prefix_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![PREFIX])
@@ -2342,6 +2705,11 @@ impl AstNode for FieldValueRhs {
 }
 
 impl FieldValueRhs {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.field_value_rhs_item().is_some());
+        found
+    }
     /// The `FieldValueRhsItem` child.
     pub fn field_value_rhs_item(&self) -> Option<FieldValueRhsItem> {
         support::child(&self.syntax)
@@ -2592,6 +2960,13 @@ impl AstNode for Assignment {
 }
 
 impl Assignment {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.name().is_some());
+        found += usize::from(self.eq_token().is_some());
+        found += usize::from(self.value().is_some());
+        found
+    }
     /// The `NameOrString` child.
     pub fn name(&self) -> Option<NameOrString> {
         support::child(&self.syntax)
@@ -2668,6 +3043,13 @@ impl AstNode for CommandOption {
 }
 
 impl CommandOption {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.name().is_some());
+        found += usize::from(self.eq_token().is_some());
+        found += usize::from(self.value().is_some());
+        found
+    }
     /// The `NameOrString` child.
     pub fn name(&self) -> Option<NameOrString> {
         support::child(&self.syntax)
@@ -2702,6 +3084,15 @@ impl AstNode for AggregateItem {
 }
 
 impl AggregateItem {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.function_calls().count();
+        found += self.identifiers().count();
+        found += self.globs().count();
+        found += self.strs().count();
+        found += usize::from(self.as_token().is_some());
+        found
+    }
     /// The `FunctionCall` children.
     pub fn function_calls(&self) -> AstChildren<FunctionCall> {
         support::children(&self.syntax)
@@ -2744,6 +3135,18 @@ impl AstNode for OverClause {
 }
 
 impl OverClause {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.over_token().is_some());
+        found += usize::from(self.identifier().is_some());
+        found += usize::from(self.glob().is_some());
+        found += usize::from(self.str().is_some());
+        found += usize::from(self.prefix_clause().is_some());
+        found += usize::from(self.macro_call().is_some());
+        found += usize::from(self.subsearch().is_some());
+        found += self.command_options().count();
+        found
+    }
     /// The token child.
     pub fn over_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![over])
@@ -2798,6 +3201,19 @@ impl AstNode for ByClause {
 }
 
 impl ByClause {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.by_token().is_some());
+        found += self.identifiers().count();
+        found += self.globs().count();
+        found += self.strs().count();
+        found += self.prefix_clauses().count();
+        found += self.macro_calls().count();
+        found += self.subsearches().count();
+        found += self.command_options().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The token child.
     pub fn by_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![by])
@@ -2856,6 +3272,22 @@ impl AstNode for ChartWhere {
 }
 
 impl ChartWhere {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.where_token().is_some());
+        found += self.function_calls().count();
+        found += self.identifiers().count();
+        found += self.numbers().count();
+        found += usize::from(self.in_token().is_some());
+        found += usize::from(self.notin_token().is_some());
+        found += usize::from(self.eq_token().is_some());
+        found += usize::from(self.neq_token().is_some());
+        found += usize::from(self.l_angle_token().is_some());
+        found += usize::from(self.r_angle_token().is_some());
+        found += usize::from(self.lteq_token().is_some());
+        found += usize::from(self.gteq_token().is_some());
+        found
+    }
     /// The token child.
     pub fn where_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![where])
@@ -2926,6 +3358,16 @@ impl AstNode for FunctionCall {
 }
 
 impl FunctionCall {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.exprs().count();
+        found += self.prefix_clauses().count();
+        found += self.globs().count();
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
@@ -3173,6 +3615,16 @@ impl AstNode for RenameItem {
 }
 
 impl RenameItem {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.identifiers().count();
+        found += self.globs().count();
+        found += self.strs().count();
+        found += self.function_calls().count();
+        found += usize::from(self.comma_token().is_some());
+        found += usize::from(self.as_token().is_some());
+        found
+    }
     /// The `Identifier` children.
     pub fn identifiers(&self) -> AstChildren<Identifier> {
         support::children(&self.syntax)
@@ -3284,6 +3736,16 @@ impl AstNode for DedupOption {
 }
 
 impl DedupOption {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.keepevents_token().is_some());
+        found += usize::from(self.keepempty_token().is_some());
+        found += usize::from(self.consecutive_token().is_some());
+        found += usize::from(self.eq_token().is_some());
+        found += usize::from(self.boolean().is_some());
+        found += usize::from(self.identifier().is_some());
+        found
+    }
     /// The token child.
     pub fn keepevents_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![keepevents])
@@ -3330,6 +3792,14 @@ impl AstNode for SortItem {
 }
 
 impl SortItem {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.plus_token().is_some());
+        found += usize::from(self.minus_token().is_some());
+        found += usize::from(self.identifier().is_some());
+        found += usize::from(self.function_call().is_some());
+        found
+    }
     /// The token child.
     pub fn plus_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![+])
@@ -3368,6 +3838,11 @@ impl AstNode for Boolean {
 }
 
 impl Boolean {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.bool_token().is_some());
+        found
+    }
     /// The token child.
     pub fn bool_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![bool])
@@ -3394,6 +3869,12 @@ impl AstNode for LookupField {
 }
 
 impl LookupField {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.field().is_some());
+        found += usize::from(self.lookup_alias().is_some());
+        found
+    }
     /// The `NameOrString` child.
     pub fn field(&self) -> Option<NameOrString> {
         support::child(&self.syntax)
@@ -3424,6 +3905,12 @@ impl AstNode for LookupAlias {
 }
 
 impl LookupAlias {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.as_token().is_some());
+        found += usize::from(self.name_or_string().is_some());
+        found
+    }
     /// The token child.
     pub fn as_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![as])
@@ -3506,6 +3993,13 @@ impl AstNode for TstatsOption {
 }
 
 impl TstatsOption {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.name().is_some());
+        found += usize::from(self.eq_token().is_some());
+        found += usize::from(self.value().is_some());
+        found
+    }
     /// The token child.
     pub fn name(&self) -> Option<SyntaxToken> {
         support::token_in(
@@ -3668,6 +4162,11 @@ impl AstNode for CatalogCommandName {
 }
 
 impl CatalogCommandName {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.catalog_command_word_token().is_some());
+        found
+    }
     /// The token child.
     pub fn catalog_command_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![catalog_command_word])
@@ -3694,6 +4193,22 @@ impl AstNode for ArgumentList {
 }
 
 impl ArgumentList {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.macro_calls().count();
+        found += self.subsearches().count();
+        found += self.search_booleans().count();
+        found += self.command_options().count();
+        found += self.comparisons().count();
+        found += self.function_calls().count();
+        found += self.strs().count();
+        found += self.identifiers().count();
+        found += self.numbers().count();
+        found += self.globs().count();
+        found += self.search_words().count();
+        found += usize::from(self.comma_token().is_some());
+        found
+    }
     /// The `MacroCall` children.
     pub fn macro_calls(&self) -> AstChildren<MacroCall> {
         support::children(&self.syntax)
@@ -3764,6 +4279,13 @@ impl AstNode for Comparison {
 }
 
 impl Comparison {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.field().is_some());
+        found += usize::from(self.operator().is_some());
+        found += usize::from(self.value().is_some());
+        found
+    }
     /// The `Identifier` child.
     pub fn field(&self) -> Option<Identifier> {
         support::child(&self.syntax)
@@ -3798,6 +4320,29 @@ impl AstNode for BinExpr {
 }
 
 impl BinExpr {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += self.exprs().count();
+        found += self.value_lists().count();
+        found += usize::from(self.or_token().is_some());
+        found += usize::from(self.and_token().is_some());
+        found += usize::from(self.eqeq_token().is_some());
+        found += usize::from(self.neq_token().is_some());
+        found += usize::from(self.l_angle_token().is_some());
+        found += usize::from(self.r_angle_token().is_some());
+        found += usize::from(self.lteq_token().is_some());
+        found += usize::from(self.gteq_token().is_some());
+        found += usize::from(self.eq_token().is_some());
+        found += self.like_token().len();
+        found += usize::from(self.in_token().is_some());
+        found += usize::from(self.plus_token().is_some());
+        found += usize::from(self.minus_token().is_some());
+        found += usize::from(self.dot_token().is_some());
+        found += usize::from(self.star_token().is_some());
+        found += usize::from(self.slash_token().is_some());
+        found += usize::from(self.percent_token().is_some());
+        found
+    }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
@@ -3896,6 +4441,12 @@ impl AstNode for UnaryExpr {
 }
 
 impl UnaryExpr {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.operator().is_some());
+        found += usize::from(self.expr().is_some());
+        found
+    }
     /// The token child.
     pub fn operator(&self) -> Option<SyntaxToken> {
         support::token_in(&self.syntax, &[T![NOT], T![not], T![!], T![-], T![+]])
@@ -3926,6 +4477,13 @@ impl AstNode for ParenExpr {
 }
 
 impl ParenExpr {
+    fn exercise(&self) -> usize {
+        let mut found = 0;
+        found += usize::from(self.l_paren_token().is_some());
+        found += usize::from(self.expr().is_some());
+        found += usize::from(self.r_paren_token().is_some());
+        found
+    }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
@@ -3938,6 +4496,259 @@ impl ParenExpr {
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
     }
+}
+
+/// Reads every accessor of every typed node in `root`'s tree and returns how
+/// much they found: the conformance tests' proof that each is reachable.
+#[doc(hidden)]
+pub fn exercise(root: &SyntaxNode) -> usize {
+    let mut found = 0;
+    for node in root.descendants() {
+        if let Some(it) = SourceFile::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Pipeline::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Stage::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = BareSearch::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = SearchCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = WhereCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = EvalCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = StatsCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = RexCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = TableCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = RenameCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = FieldsCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = DedupCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = SortCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = HeadCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = TailCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = JoinCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = LookupCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = MakemvCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = MvexpandCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = TstatsCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = FillnullCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = ForeachCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = SpathCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = TojsonCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = InputlookupCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = OutputlookupCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = CatalogCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = UnknownCommand::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = MacroCall::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = SearchItem::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = SearchExpression::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = SearchBoolean::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = SearchGroup::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = InClause::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = TermClause::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = CaseClause::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Subsearch::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = FieldValue::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Str::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Glob::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Identifier::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Number::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = SearchWord::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = FieldRef::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = ValueList::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Value::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = TermText::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = PrefixClause::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = FieldValueRhs::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = FieldTarget::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = FieldValueRhsItem::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = Expr::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = Assignment::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = NameOrString::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = CommandOption::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = AggregateItem::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = OverClause::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = ByClause::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = ChartWhere::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = FunctionCall::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = ChartValue::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = AggFunction::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = AliasName::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = FieldName::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = RenameItem::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = RenameOld::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = DedupOption::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = SortItem::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Boolean::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = LookupField::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = LookupAlias::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = TstatsPreamble::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = TstatsOption::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = OptionValue::cast(node.clone()) {
+            found += it.syntax().children().count();
+        }
+        if let Some(it) = CatalogCommandName::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = ArgumentList::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = Comparison::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = BinExpr::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = UnaryExpr::cast(node.clone()) {
+            found += it.exercise();
+        }
+        if let Some(it) = ParenExpr::cast(node.clone()) {
+            found += it.exercise();
+        }
+    }
+    found
 }
 
 /// What the children of each node kind must match.
