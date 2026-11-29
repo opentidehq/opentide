@@ -313,8 +313,14 @@ impl Sender<'_, '_> {
         }
         let message = match status {
             Some(status) => format!("HTTP {status}: {error}"),
-            None if event == "refusing_to_modify_prebuilt_rule" => event.replace('_', " "),
             None => error.to_owned(),
+        };
+        // The code leads the row's error, as a rule's failure's does
+        // (#1909); the prebuilt rule's refusal is its code in words.
+        let message = if event == "refusing_to_modify_prebuilt_rule" && status.is_none() {
+            event.replace('_', " ")
+        } else {
+            format!("{event}: {message}")
         };
         self.rule_error(result, &message);
     }

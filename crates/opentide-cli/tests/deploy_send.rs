@@ -4194,6 +4194,163 @@ fn exabeam_names_the_code_of_a_tenant_that_never_answers() {
     );
 }
 
+/// A Datadog tenant that never answers (the connection closes once the
+/// request is read) fails with `datadog_tenant_unreachable`, and the code
+/// leads the tenant's error, as a rule's failure's does (#1909). The
+/// connector's text carries no code of its own for a request that got no
+/// answer.
+#[test]
+fn datadog_names_the_code_of_a_tenant_that_never_answers() {
+    use std::io::Read as _;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buffer = vec![0_u8; 65536];
+            let _ = stream.read(&mut buffer);
+        }
+    });
+    let setup = format!(
+        "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\napi_url = \
+         \"http://{address}/\"\n[tenants.setup.notifications]\nsoc = \"@slack-soc\"\n"
+    );
+    let env = Env::from_pairs([
+        ("DD_API_KEY".to_owned(), "api".to_owned()),
+        ("DD_APP_KEY".to_owned(), "app".to_owned()),
+    ]);
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "Failed logins",
+                "00000000-0000-4000-8099-0000000000d2",
+                "Failed logins.",
+                DATADOG_BLOCK,
+            ),
+        )],
+    );
+    let (sent, text) = deploy(
+        ws.path(),
+        "datadog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_failed_before_any_rule(&sent, "datadog", "eu", "datadog_tenant_unreachable: ");
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures")
+    };
+    let error = failures[0].get("error").and_then(Json::as_str).unwrap();
+    assert_eq!(
+        error.matches("datadog_tenant_unreachable").count(),
+        1,
+        "{text}"
+    );
+}
+
+/// An Elastic rule Kibana refuses (a create that answers `500`) fails with
+/// the code of its step, which leads the row's error before the status, as a
+/// rule's failure's does on the other platforms (#1909).
+#[test]
+fn elastic_names_the_code_of_a_rule_kibana_refuses() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let broken = "00000000-0000-4000-8099-000000000146";
+    {
+        use wiremock::matchers::{method, path, path_regex};
+        rt.block_on(async {
+            wiremock::Mock::given(method("GET"))
+                .and(path_regex("/_field_caps$"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"indices": ["logs-1"], "fields": {}})),
+                )
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/detection_engine/rules"))
+                .respond_with(wiremock::ResponseTemplate::new(404))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .and(path("/api/detection_engine/rules"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(500)
+                        .set_body_json(serde_json::json!({"message": "storage down"})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+        });
+    }
+    let ws = elastic_workspace(
+        &server.uri(),
+        &[(
+            "a.yaml",
+            "Broken rule",
+            broken,
+            elastic_block("STAGING", ""),
+        )],
+    );
+    let env = Env::from_pairs([("ELASTIC_API_KEY".to_owned(), "key".to_owned())]);
+    let (sent, text) = deploy(
+        ws.path(),
+        "elastic",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    assert_eq!(
+        rows(&sent),
+        [(
+            "failed".to_owned(),
+            Some("create_elastic_rule_failed: HTTP 500: storage down".to_owned())
+        )],
+        "{text}"
+    );
+}
+
+/// A Graylog rule Graylog refuses (an update that answers `500`) fails with
+/// `graylog_request_failed`, and the code leads the row's error (#1909).
+#[test]
+fn graylog_names_the_code_of_a_rule_graylog_refuses() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = graylog_stand(&rt, "7.2.1");
+    let ws = stated(
+        "graylog",
+        &format!("url = \"{}\"\ntoken = \"$GRAYLOG_TOKEN\"\n", server.uri()),
+        &[(
+            "a.yaml",
+            "00000000-0000-4000-8099-000000000127",
+            graylog_block("STAGING", "EventID:1"),
+            GRAYLOG_BROKEN,
+        )],
+    );
+    let env = Env::from_pairs([("GRAYLOG_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, text) = deploy(
+        ws.path(),
+        "graylog",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let rows = rows(&sent);
+    assert_eq!(rows[0].0, "failed", "{text}");
+    assert!(
+        rows[0]
+            .1
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("graylog_request_failed: "),
+        "{rows:?}"
+    );
+}
+
 /// A push's environment in GitHub Actions for `ws`.
 fn github_push(ws: &Path) -> Vec<(&'static str, String)> {
     vec![
