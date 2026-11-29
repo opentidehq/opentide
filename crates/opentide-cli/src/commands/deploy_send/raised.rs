@@ -196,13 +196,25 @@ pub(super) fn coded_failure(failed: DeployError) -> Raised {
 /// A failure's words with its code first (`code: message`), as the row of a
 /// rule or tenant a platform's own sender reports shows it (#1909). A message
 /// that already starts with the code (an Exabeam tenant error's own text)
-/// is not given it twice.
+/// is not given it twice, and nor is one that is the code alone (an
+/// interrupt's `interrupted`).
 pub(super) fn coded_text(failure: &DeployFailure) -> String {
     let prefix = format!("{}:", failure.code);
-    if failure.message.starts_with(&prefix) {
+    if failure.message.starts_with(&prefix) || failure.message == failure.code {
         failure.message.clone()
     } else {
         format!("{} {}", prefix, failure.message)
+    }
+}
+
+/// [`coded_text`] for a rule's failure the way [`coded_failure`] reads one: a
+/// failure a connector error made, or the generic `tenant_refused`, has no code
+/// of its own to show and reads as its message (#1909).
+pub(super) fn coded_rule_text(error: &DeployError) -> String {
+    if error.connector.is_none() && error.failure.code != "tenant_refused" {
+        coded_text(&error.failure)
+    } else {
+        error.failure.message.clone()
     }
 }
 

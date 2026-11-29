@@ -11,6 +11,7 @@ use opentide_schema::platforms::PlatformId;
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
+    coded_rule_text,
 };
 use crate::commands::deploy_state::{ExternalId, StateError};
 
@@ -129,7 +130,8 @@ impl Sender<'_, '_> {
         let failure = &error.failure;
         // The state's refusal is logged as the request it
         // stopped, as before.
-        let code = if recreate_refusal.is_some_and(|refusal| refusal.code == failure.code) {
+        let refused = recreate_refusal.is_some_and(|refusal| refusal.code == failure.code);
+        let code = if refused {
             tenant_codes::GRAYLOG.request_failed
         } else {
             failure.code
@@ -154,7 +156,15 @@ impl Sender<'_, '_> {
                 code
             ),
         }
-        self.rule_error(result, &failure.message);
+        // The code leads the row's error, as a rule's failure's does (#1909);
+        // a refused re-creation reads as its own message, as it does on the
+        // other platforms.
+        let text = if refused {
+            failure.message.clone()
+        } else {
+            coded_rule_text(error)
+        };
+        self.rule_error(result, &text);
     }
 
     /// The request a Graylog rule sends: a delete names the recorded id
