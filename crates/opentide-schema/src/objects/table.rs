@@ -3,10 +3,10 @@
 //! `tests/fixtures/tide_corpus` and of the VS Code fixture workspace, read by
 //! `node::load` and dispatched by the revision registry
 //! ([`crate::revisions::read`]) into the revision `metadata.schema` names.
-//! `tests/oracle/objects_table.json` holds each case's input and the
-//! recorded result of the frozen Python models (`objects_table.py`): each
-//! error's type, path, message, input, context, span and `yaml_line`, or the
-//! validated value.
+//! `tests/oracle/objects_table.json` holds each case's input and the result
+//! recorded before the models moved to Rust (written by
+//! `tests/oracle/objects_table.py`): each error's type, path, message, input,
+//! context, span and `yaml_line`, or the validated value.
 //!
 //! A case whose result differs from the recorded one names a `[[difference]]`
 //! of the cases file (its reason and the bold lead of its CHANGELOG.md

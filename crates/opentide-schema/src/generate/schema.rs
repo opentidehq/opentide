@@ -4,17 +4,17 @@
 //!
 //! The base of every document is the model's derived schema (schemars,
 //! draft 2020-12). opentide's own additions are schemars [`Transform`]s
-//! applied to it in order, never a port of Pydantic's schema pipeline:
+//! applied to it in order:
 //!
 //! 1. [`RootExtras`]: the family's title, description, required keys and
-//!    closure (`_CORE_ROOT_EXTRAS_BASE`), and the property hints a family
+//!    closure, and the property hints a family
 //!    adds (`detection_model` draws from the workspace's objectives,
 //!    `configurations` is recomposed from the enabled platforms);
 //! 2. [`ApplyPins`]: each vocabulary contract the revision pins
 //!    (`metadata.tlp` = `tlp::1.0`), set as the field's `tide.vocab`;
 //! 3. [`Recompose`]: `configurations` gets one property per enabled
 //!    platform, the block's schema with its status, tenants and `schema`
-//!    choices (`recomposition_handler`, `platform_root_extras`);
+//!    choices;
 //! 4. [`ResolveValues`]: every `tide.vocab` becomes an `enum` with its
 //!    Markdown dropdowns, plain descriptions and search hints, and every
 //!    `tide.config.*` key a model carries the configured values (statuses,
@@ -30,8 +30,8 @@
 //!
 //! then [`super::annotate::annotate_editor_schema`] adds the hover texts.
 //!
-//! The text (titles, descriptions, key order, `type` arrays where Pydantic
-//! writes `anyOf` with `null`) is schemars'.
+//! The text (titles, descriptions, key order, `type` arrays where a field
+//! could be written `anyOf` with `null`) is schemars'.
 
 use std::sync::Arc;
 
@@ -203,7 +203,7 @@ impl Transform for InlineRoot {
     }
 }
 
-/// Removes every `tide.*` keyword, at any depth (`strip_framework_keywords`).
+/// Removes every `tide.*` keyword, at any depth.
 #[derive(Debug, Clone, Copy)]
 pub struct StripFrameworkKeywords;
 
@@ -230,7 +230,7 @@ fn strip_except(value: &mut Value, kept: &[&str]) {
 }
 
 /// A family's title, description, required keys, closure and property
-/// hints (`_CORE_ROOT_EXTRAS_BASE`). A required key the family adds comes
+/// hints. A required key the family adds comes
 /// first; the model's required keys are all kept.
 #[derive(Debug, Clone, Copy)]
 pub struct RootExtras<'a> {
@@ -414,9 +414,8 @@ fn has_type(kind: &Value, name: &str) -> bool {
 
 /// `configurations`' properties: one per platform the configuration
 /// enables, its block's schema with the block's title, description,
-/// required keys, status, tenants and `schema` choices
-/// (`recomposition_handler`). A platform opentide has no rule block for adds
-/// nothing.
+/// required keys, status, tenants and `schema` choices. A platform opentide
+/// has no rule block for adds nothing.
 #[derive(Debug, Clone, Copy)]
 pub struct Recompose<'a> {
     /// The resolved configuration.

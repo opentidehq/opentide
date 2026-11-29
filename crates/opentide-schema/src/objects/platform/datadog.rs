@@ -524,7 +524,7 @@ impl Finding {
         }
     }
 
-    /// The path as the CLI's `field_path` tuple: keys and indexes as strings.
+    /// The path as the findings' `field_path`: keys and indexes as strings.
     pub fn field_path(&self) -> Vec<String> {
         self.path.iter().map(ToString::to_string).collect()
     }

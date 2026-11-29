@@ -5,7 +5,7 @@
 //!
 //! - `serde::{Deserialize, Serialize}`: the shape, the field order (which is
 //!   also the template and serialisation order) and `deny_unknown_fields`
-//!   where Pydantic has `extra="forbid"`;
+//!   where a model is closed (`extra="forbid"`);
 //! - `garde::Validate`, with the [`Pins`] context: constraints and custom
 //!   validators;
 //! - `schemars::JsonSchema` (JSON Schema 2020-12): the schema, with the

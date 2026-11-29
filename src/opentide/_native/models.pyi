@@ -7700,8 +7700,8 @@ class ExabeamEmail:
 @final
 class ExabeamRecurrence:
     """
-    When the rule is active (`ExabeamRecurrence`). The YAML key is `from`,
-    a Python keyword: `from_` is an unknown key.
+    When the rule is active (`ExabeamRecurrence`). The YAML key is `from`
+    (the Rust field is `from_`): `from_` as a key is an unknown key.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7903,7 +7903,7 @@ class ExabeamSequence:
 class ExabeamSuppression:
     """
     Repeated triggers suppressed (`ExabeamSuppression`). The YAML key is
-    `for`, a Python keyword: `for_` is an unknown key.
+    `for` (the Rust field is `for_`): `for_` as a key is an unknown key.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """

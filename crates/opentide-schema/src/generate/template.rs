@@ -472,7 +472,7 @@ impl<'s> Walker<'s> {
     }
 }
 
-/// Whether a schema is a `Literal`'s as Pydantic writes it in place: `type`
+/// Whether a schema is a `Literal`'s, written in place: `type`
 /// with `enum` or `const` (`literal_schema`), beside the field's own
 /// annotations. A string type that documents its values
 /// (`SentinelTechnique`'s `markdownEnumDescriptions`) is an annotated `str`,
@@ -501,8 +501,8 @@ fn dict_sample_key(model: &str, field: &str) -> &'static str {
     }
 }
 
-/// A field's default, unless it is `null` or an empty list or map (what
-/// Pydantic's `default_factory` gives: no default in its schema).
+/// A field's default, unless it is `null` or an empty list or map (a field
+/// built by a default factory has no default in its schema).
 fn concrete_default(property: &Value) -> Option<&Value> {
     match property.get("default") {
         None | Some(Value::Null) => None,

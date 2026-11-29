@@ -357,7 +357,7 @@ pub fn garde_true(value: &Option<bool>, _pins: &Pins) -> garde::Result {
     }
 }
 
-/// `Literal[True] | BitdefenderProcessScope | None`: Pydantic's smart union,
+/// `Literal[True] | BitdefenderProcessScope | None`: a smart union,
 /// each member's error under its tag when neither takes the value.
 pub fn process_action(node: &Node, cx: &mut Context) -> Option<Option<ProcessAction>> {
     match &node.value {
@@ -388,12 +388,12 @@ pub fn garde_process_action(value: &Option<ProcessAction>, _pins: &Pins) -> gard
     }
 }
 
-/// Pydantic's schema of `Literal[True] | None`.
+/// The schema of `Literal[True] | None`.
 fn optional_true(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"anyOf": [{"const": true, "type": "boolean"}, {"type": "null"}]})
 }
 
-/// Pydantic's schema of `Literal[True] | BitdefenderProcessScope | None`.
+/// The schema of `Literal[True] | BitdefenderProcessScope | None`.
 fn optional_process_action(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     let scope = generator.subschema_for::<BitdefenderProcessScope>();
     schemars::json_schema!({

@@ -1230,7 +1230,7 @@ fn a_block_larger_than_the_budget_is_left_to_the_conversion() {
     assert!(!errors.is_empty());
 }
 
-/// An optional `Literal` is Pydantic's `anyOf [literal, null]`: its `enum`
+/// An optional `Literal` is `anyOf [literal, null]`: its `enum`
 /// holds the literal's values only, never a `null`.
 #[test]
 fn an_optional_literal_keeps_null_out_of_its_enum() {

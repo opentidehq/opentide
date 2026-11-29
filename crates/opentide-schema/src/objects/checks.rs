@@ -1,7 +1,7 @@
 //! The object models' validators (ADR 0001, "Validators"), each written
 //! once and run by both hosts: the structural conversion
 //! ([`crate::from_node`]), which reports a violation at its path among the
-//! other errors in Pydantic's order, and garde ([`garde::Validate`] with the
+//! other errors in the order the fields declare them, and garde ([`garde::Validate`] with the
 //! [`Pins`] context), which checks a value built in memory.
 //!
 //! | Check | Here |
@@ -34,21 +34,20 @@ pub const REGISTERED: &[&str] = &[
     "visibility::1.0",
 ];
 
-/// What a validator refused: Pydantic's error type, its message and its
-/// `ctx`.
+/// What a validator refused: the error `type`, its message and its `ctx`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Violation {
-    /// Pydantic's error type: `value_error`, `vocab_packed_names`, `too_short`.
+    /// The error `type`: `value_error`, `vocab_packed_names`, `too_short`.
     pub kind: &'static str,
     /// The message the CLI prints.
     pub message: String,
-    /// Pydantic's `ctx`, each value as `str()` gives it.
+    /// The error `ctx`, each value as text.
     pub context: Vec<(&'static str, String)>,
 }
 
 impl Violation {
-    /// A `ValueError` raised in a validator: Pydantic prefixes ""
-    /// and keeps the text as `ctx.error`.
+    /// A validator's refusal in free text: the message is prefixed `Value error, `
+    /// and the text stays as `ctx.error`.
     pub(crate) fn value_error(text: impl Into<String>) -> Self {
         let text = text.into();
         Self {
@@ -378,7 +377,7 @@ pub fn vocab_names(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
 /// sign, within i64). Any other key is `int_parsing` (a string: a word,
 /// whitespace, `_`, other digits, a number wider than i64) or `int_type` (a
 /// float, never truncated; a boolean; an integer wider than i64), at the
-/// key's `[key]`, as Pydantic reports a dictionary key (`public-reference-keys` in
+/// key's `[key]` (`public-reference-keys` in
 /// tests/oracle/objects_cases.toml).
 pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMap<i64, String>>> {
     let entries = match &node.value {

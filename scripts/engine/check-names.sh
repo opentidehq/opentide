@@ -83,6 +83,59 @@ for dir in "${scan_paths[@]}"; do
     failed=1
   fi
 done
+
+# The crates' sources say what the code does and the contract it keeps, not
+# that a behaviour was copied from the retired Python CLI (#2197, after #1958):
+# no `[Errno 2]`, no `requests.HTTPError`, no "match Python", no "Python's
+# <behaviour>", no "the frozen Python models". Statements about the plugin
+# host, the SDK, `_native` and the `#[pyclass]` bindings are true and stay: say
+# them without those phrases, or put the file in LINEAGE_KEPT with the reason.
+LINEAGE='\[Errno|requests\.[A-Za-z]*(Error|Exception)|Python'"'"'s|([Ff]rozen|[Ee]arlier|[Rr]etired|[Ff]ormer|[Oo]ld) Python|Python (CLI|port|implementation|original|keyword|private)|([Mm]atch(es)?|[Mm]irror(s|ed)?|[Ss]ame as|[Ll]ike|[Aa]s) (the )?Python\b( does| did| has| had| reads| prints|\)|,|\.|$)|the Python names'
+# Files that still hold such a phrase and are not swept yet (#2197: one crate a
+# change). Only ever shrink this list: a file that no longer matches must come
+# off it, and a new hit anywhere else fails.
+LINEAGE_PENDING=(
+  crates/opentide-cli/src/app.rs
+  crates/opentide-cli/src/commands/deploy_send.rs
+  crates/opentide-connectors/src/tls.rs
+  crates/opentide-core/src/duration.rs
+  crates/opentide-core/src/falco.rs
+  crates/opentide-core/src/ids.rs
+  crates/opentide-core/src/text.rs
+  crates/opentide-exabeam/src/check.rs
+  crates/opentide-schema-derive/src/lib.rs
+)
+# Files whose match is a true statement about the SDK, with the reason.
+LINEAGE_KEPT=(
+  crates/opentide/src/connectors.rs # the SDK's async surfaces: Node's promises, Python's awaitables
+)
+lineage_hits="$(
+  { grep -RHInE "$LINEAGE" "$root"/crates/*/src || true; } | sed "s|^$root/||"
+)"
+lineage_failed=0
+while IFS= read -r hit; do
+  [[ -n "$hit" ]] || continue
+  file="${hit%%:*}"
+  allowed=0
+  for known in "${LINEAGE_PENDING[@]}" "${LINEAGE_KEPT[@]}"; do
+    if [[ "$known" == "$file" ]]; then allowed=1; break; fi
+  done
+  if ((!allowed)); then
+    echo "$hit"
+    lineage_failed=1
+  fi
+done <<<"$lineage_hits"
+if ((lineage_failed)); then
+  echo "A comment cites the retired Python CLI as the reason for a behaviour (\`[Errno\`, requests errors, \"match Python\", \"Python's ...\")."
+  echo "  State the behaviour and the contract instead (#2197)."
+  failed=1
+fi
+for known in "${LINEAGE_PENDING[@]}"; do
+  if ! grep -qE "$LINEAGE" "$root/$known" 2>/dev/null; then
+    echo "$known: no longer cites the retired Python CLI; remove it from LINEAGE_PENDING in scripts/engine/check-names.sh"
+    failed=1
+  fi
+done
 if ((failed)); then
   exit 1
 fi

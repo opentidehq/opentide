@@ -5,8 +5,8 @@
 //!   same node tree an object file is read into ([`crate::node`]), every node
 //!   with its position;
 //! - [`models`]: one model per file, converted with `#[derive(FromNode)]` so
-//!   every error of a file is reported at once, with Pydantic's error type
-//!   and message;
+//!   every error of a file is reported at once, with its error `type` and
+//!   message;
 //! - [`resolve`]: the layering of the files (bundled defaults, then the
 //!   workspace, then the parent instance; tables merge, every other value
 //!   replaces), done once per run;

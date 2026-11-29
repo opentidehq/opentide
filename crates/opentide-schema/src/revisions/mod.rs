@@ -51,7 +51,7 @@ pub struct Revision {
     /// What it describes.
     pub kind: Kind,
     /// The model's class name (`DetectionRule_v1_1`): the JSON Schema's
-    /// title, and the Python class the package exposes.
+    /// title, and the Python class the SDK exposes.
     pub model: &'static str,
 }
 

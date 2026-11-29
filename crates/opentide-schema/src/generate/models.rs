@@ -3,8 +3,8 @@
 //!
 //! The workspace's `serde_json` keeps object keys sorted (ADR 0001, "Do
 //! not" turn on `preserve_order`), so a schema schemars derives has lost the
-//! order the struct declares its fields in, which is the order Pydantic
-//! writes them in and templates render them in. serde keeps it: a derived
+//! order the struct declares its fields in, which is the order the published
+//! schemas and the templates list them in. serde keeps it: a derived
 //! `Deserialize` hands the field names, in declaration order and as
 //! serialised, to `Deserializer::deserialize_struct`. [`field_order`] reads
 //! them there with a deserializer that stops at that call.
