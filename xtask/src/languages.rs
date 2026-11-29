@@ -334,12 +334,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         why: "reads yara-x-parser's CST and AST: YARA-X is the language (#1225, decision 7.3)",
     },
     Exception {
-        language: "datadog",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "checks and assists match SyntaxKind and walk children by hand",
-    },
-    Exception {
         language: "cql",
         artefact: Artefact::AstUsed,
         owner: "#2236",
