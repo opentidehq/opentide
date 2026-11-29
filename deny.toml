@@ -137,17 +137,14 @@ skip = [
   # uses getrandom 0.2 and, on Windows, windows-sys 0.52.
   { crate = "getrandom@0.2.17", reason = "ring 0.17 (rustls's provider for the connectors, UC-4.1) uses getrandom 0.2; gix uses 0.4" },
   { crate = "windows-sys@0.52.0", reason = "ring 0.17 (rustls's provider for the connectors, UC-4.1) uses windows-sys 0.52 on Windows" },
-  # wiremock 0.6 (the recorded-HTTP harness) and jsonwebtoken 9 (the test that
-  # cross-checks opentide-connectors' RS256 signer, #1966) are on base64 0.22,
-  # both only for tests; our crates and reqwest's hyper-util are on 0.23.
+  # wiremock 0.6 (the recorded-HTTP harness) is on base64 0.22, only for
+  # tests; our crates, reqwest's hyper-util and jsonwebtoken 12 (the test that
+  # cross-checks opentide-connectors' RS256 signer, #1966) are on 0.23.
   # wiremock 0.6.5 is its latest release; the bump to base64 0.23 is an open
   # pull request (https://github.com/LukeMathWalker/wiremock-rs/pull/179).
-  # jsonwebtoken 12 would drop pem 3 and its base64 0.22 from the test, but its
-  # RustCrypto backend adds dozens of crates (rsa, p256, p384, ed25519-dalek)
-  # to the lock for one dev-dependency, and wiremock keeps base64 0.22 anyway.
-  # pem 3 is jsonwebtoken's alone, so cargo-deny, which leaves dev-dependencies
-  # out, sees one pem and needs no skip for pem 4.
-  { crate = "base64@0.22.1", reason = "wiremock 0.6.5 (the latest; bump to base64 0.23 open at https://github.com/LukeMathWalker/wiremock-rs/pull/179) and jsonwebtoken 9.3 (dev-dependencies only: test tooling, never shipped) use base64 0.22; opentide's crates and reqwest's hyper-util use 0.23" },
+  # jsonwebtoken 12 has no built-in backend here: the test installs ring's
+  # RS256 as its CryptoProvider, so no RustCrypto RSA or aws-lc comes in.
+  { crate = "base64@0.22.1", reason = "wiremock 0.6.5 (the latest; bump to base64 0.23 open at https://github.com/LukeMathWalker/wiremock-rs/pull/179), a dev-dependency only (test tooling, never shipped), uses base64 0.22; opentide's crates and reqwest's hyper-util use 0.23" },
   # Two proc macros convert identifiers' case at compile time: crossterm's
   # derive_more-impl (opentide-cli's setup wizard) with convert_case 0.10, and
   # napi-derive (the Node binding, UC-5.3) with 0.12.
