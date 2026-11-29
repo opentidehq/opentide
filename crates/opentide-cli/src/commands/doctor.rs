@@ -2787,7 +2787,8 @@ mod tests {
     fn claude_desktop_counts_only_for_this_workspace() {
         use crate::commands::setup::desktop::{Os, config_path};
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        // Without Windows' verbatim prefix, which spells no `/` as a separator.
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let workspace = root.join("é😀 ws");
         std::fs::create_dir_all(workspace.join(".opentide")).unwrap();
         let home = root.join("home");
@@ -2795,8 +2796,14 @@ mod tests {
         let env = Env::from_pairs([
             ("HOME", home_text.clone()),
             ("USERPROFILE", home_text.clone()),
-            ("APPDATA", format!("{home_text}/AppData/Roaming")),
-            ("XDG_CONFIG_HOME", format!("{home_text}/.config")),
+            (
+                "APPDATA",
+                home.join("AppData").join("Roaming").display().to_string(),
+            ),
+            (
+                "XDG_CONFIG_HOME",
+                home.join(".config").display().to_string(),
+            ),
             ("PATH", "/nonexistent".to_owned()),
         ]);
         let config = config_path(Os::current(), &env, Some(&home)).unwrap();
