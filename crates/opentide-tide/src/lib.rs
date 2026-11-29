@@ -50,7 +50,6 @@ use opentide_highlight::{
 };
 use opentide_schema::platforms::PlatformId;
 use regex::Regex;
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use yaml::YamlNode;
@@ -1458,51 +1457,6 @@ fn tide_key_capture_at_or(field: Option<&TideField>) -> &'static str {
     }
 }
 
-/// The bundled `deprecations.json`, as compiled into the engine.
-pub fn deprecations_json() -> &'static str {
-    opentide_dataset::text!("data/catalogs/tide/generated/deprecations.json")
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct FieldDeprecation {
-    pub schema: String,
-    pub path: String,
-    pub message: String,
-}
-
-#[derive(Deserialize)]
-struct DeprecationFile {
-    fields: Vec<DeprecationRow>,
-}
-
-#[derive(Deserialize)]
-struct DeprecationRow {
-    schema: String,
-    path: String,
-    message: Option<String>,
-    deprecated: Option<String>,
-}
-
-/// Parse `deprecations.json` or a `fields.json` that carries `deprecated` messages.
-pub fn parse_deprecation_overlay(json: &str) -> Result<Vec<FieldDeprecation>, String> {
-    let file: DeprecationFile = serde_json::from_str(json).map_err(|err| err.to_string())?;
-    Ok(file
-        .fields
-        .into_iter()
-        .filter_map(|row| {
-            let message = row.message.or(row.deprecated)?;
-            if message.is_empty() {
-                return None;
-            }
-            Some(FieldDeprecation {
-                schema: row.schema,
-                path: row.path,
-                message,
-            })
-        })
-        .collect())
-}
-
 fn object_schema_id(object: &TideObject) -> String {
     if let Some(schema) = object
         .metadata
@@ -1867,25 +1821,6 @@ configurations:
             assert!(at.starts_with("wher"), "{prefix}: {at:?}");
             assert_eq!(d.range.start.line, d.range.end.line, "{prefix}");
         }
-    }
-
-    #[test]
-    fn parse_deprecation_overlay_accepts_alias_and_drops_empty() {
-        let parsed = parse_deprecation_overlay(
-            r#"{"fields":[
-                {"schema":"rule","path":"old","deprecated":"use new"},
-                {"schema":"rule","path":"both","message":"from message","deprecated":"ignored"},
-                {"schema":"rule","path":"blank","message":""},
-                {"schema":"rule","path":"neither"}
-            ]}"#,
-        )
-        .expect("overlay");
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].path, "old");
-        assert_eq!(parsed[0].message, "use new");
-        assert_eq!(parsed[1].path, "both");
-        assert_eq!(parsed[1].message, "from message");
-        assert!(parse_deprecation_overlay("{").is_err());
     }
 
     fn threat_src(threat_body: &str) -> String {

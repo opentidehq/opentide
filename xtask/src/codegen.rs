@@ -16,8 +16,9 @@
 //!   `data/catalogs/tide/schemas/`, generated from the bundled configuration
 //!   with no workspace objects, vocabulary essays shortened.
 //!
-//! - **Language-server catalogs** (UC-3.5d, #933): the `fields.json` and
-//!   `deprecations.json` the `schemas` phase writes, from
+//! - **Language-server catalog** (UC-3.5d, #933): the `fields.json` the
+//!   `schemas` phase writes (the editor reads no `deprecations.json`: the
+//!   engine does not compile one in, #926), from
 //!   `opentide_schema::generate::catalog`: the committed copy in
 //!   `data/catalogs/tide/generated/` (`--check`).
 //!
@@ -301,10 +302,13 @@ pub const ENGINE_ROUTER: &str = "data/catalogs/tide/schemas/opentide.schema.json
 /// with the bundled configuration. Checked with that label left out; written
 /// with `version` as the label.
 pub fn engine_catalog_artifacts(version: &str) -> Result<Vec<(String, String)>> {
-    use opentide_schema::generate::catalog::catalog_texts;
+    use opentide_schema::generate::catalog::{FIELDS_FILE, catalog_texts};
     let sources = bundled_sources()?;
     let mut out = Vec::new();
     for (name, text) in catalog_texts(version, &sources) {
+        if name != FIELDS_FILE {
+            continue;
+        }
         out.push((format!("{COMMITTED_CATALOGS}/{name}"), text));
     }
     let identifiers = identifiers_for_families(&CORE_OBJECT_TYPES);
@@ -478,11 +482,14 @@ fn unlabelled(path: &str, text: &str) -> Result<Value> {
 /// generator writes for the bundled configuration, labels aside: the files
 /// that match and the problems.
 fn catalog_drift(root: &Path) -> Result<(usize, Vec<String>)> {
-    use opentide_schema::generate::catalog::catalog_texts;
+    use opentide_schema::generate::catalog::{FIELDS_FILE, catalog_texts};
     let mut drift = Vec::new();
     let mut compared = 0;
     let sources = bundled_sources()?;
     for (name, text) in catalog_texts("", &sources) {
+        if name != FIELDS_FILE {
+            continue;
+        }
         let path = format!("{COMMITTED_CATALOGS}/{name}");
         match std::fs::read_to_string(root.join(&path)) {
             Ok(current) if unlabelled(&path, &current)? == unlabelled(&path, &text)? => {
@@ -700,7 +707,6 @@ mod tests {
             paths,
             [
                 format!("{COMMITTED_CATALOGS}/fields.json").as_str(),
-                format!("{COMMITTED_CATALOGS}/deprecations.json").as_str(),
                 ENGINE_ROUTER,
             ]
         );

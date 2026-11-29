@@ -20,11 +20,8 @@ fn workspace_catalogs_replace_the_bundled_ones() {
         {"schema": "rule", "path": "metadata", "name": "metadata", "type": "object"},
         {"schema": "rule", "path": "metadata.tlp", "name": "tlp", "type": "string",
          "enum": ["clear", "house"]}]}"#;
-    let deprecations = r#"{"fields": [
-        {"schema": "rule", "path": "metadata.legacy", "message": "gone in 2.0"}]}"#;
     install_catalog(&Catalog {
         fields: Some(fields.into()),
-        deprecations: Some(deprecations.into()),
         visibility: None,
     })
     .expect("install");
@@ -35,7 +32,6 @@ fn workspace_catalogs_replace_the_bundled_ones() {
     // A part that does not parse changes nothing.
     let err = install_catalog(&Catalog {
         fields: Some("{".into()),
-        deprecations: None,
         visibility: None,
     })
     .unwrap_err();

@@ -32,10 +32,6 @@ fn a_default_catalog_stands_in_for_the_bundled_one_under_workspace_catalogs() {
 
     let host = Catalog {
         fields: Some(catalog("host", &["clear", "house"])),
-        deprecations: Some(
-            r#"{"opentide": "host", "fields": [{"schema": "rule", "path": "metadata.tlp", "message": "use labels"}]}"#
-                .into(),
-        ),
         visibility: None,
     };
     set_default_catalog(&host).expect("default");
@@ -47,7 +43,6 @@ fn a_default_catalog_stands_in_for_the_bundled_one_under_workspace_catalogs() {
     // workspace has no catalog.
     let workspace = Catalog {
         fields: Some(catalog("workspace", &["clear"])),
-        deprecations: None,
         visibility: None,
     };
     install_catalog(&workspace).expect("workspace");
@@ -60,7 +55,6 @@ fn a_default_catalog_stands_in_for_the_bundled_one_under_workspace_catalogs() {
     assert!(
         set_default_catalog(&Catalog {
             fields: Some("{".into()),
-            deprecations: None,
             visibility: None,
         })
         .is_err()
