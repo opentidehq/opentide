@@ -554,6 +554,10 @@ pub fn refusal_parts(report: &Report) -> (String, String, Option<Json>) {
 /// `failure.code` of a configuration TOML file that does not parse.
 pub const CONFIG_PARSE: &str = "config_parse";
 
+/// `failure.code` of a rule file that a run reads itself (`deploy`) and that
+/// is not one mapping.
+pub const YAML_PARSE: &str = "yaml_parse";
+
 /// Opens the workspace `options` place, on disk.
 ///
 /// # Errors

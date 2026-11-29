@@ -610,9 +610,18 @@ fn from_outcome(outcome: dry_run::Outcome, at_root: bool) -> DryRun {
         failure.suggestion.clone_from(&usage.suggestion);
         Some(failure)
     } else if !ok || exit_code != 0 {
+        // A rule file that is not one mapping carries its `yaml_parse`
+        // finding (D9); a rule that does not compile carries its own codes in
+        // the same list, and the run's code stays `command_failed`.
+        let unreadable = matches!(
+            result.get("diagnostics"),
+            Some(Json::Array(items)) if !items.is_empty()
+                && items.iter().all(|item| item.get("code").and_then(Json::as_str) == Some(super::YAML_PARSE))
+        );
         let failure_code = match status.as_str() {
             "issues" => ISSUES_FOUND,
             "skipped" => NOT_RUN,
+            _ if unreadable => super::YAML_PARSE,
             _ => COMMAND_FAILED,
         };
         let error = data
@@ -718,6 +727,16 @@ fn plan_diagnostic(item: &Json) -> Diagnostic {
     }
     diagnostic.path = path;
     diagnostic.file_path = source.map(Into::into);
+    // A finding with a place (`yaml_parse`) is framed at it.
+    let number = |key: &str| {
+        item.get(key)
+            .and_then(Json::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+    };
+    diagnostic.line = number("line");
+    diagnostic.column = number("column");
+    diagnostic.end_line = number("end_line");
+    diagnostic.end_column = number("end_column");
     diagnostic.help = text("help").map(|help| quoted(&help));
     diagnostic.object_uuid = text("uuid");
     diagnostic
