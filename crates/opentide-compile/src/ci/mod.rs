@@ -108,7 +108,7 @@ pub const REPORTS_DIR: &str = "opentide-reports";
 /// The rules folder when the workspace names none (`DEFAULT_RULES_FOLDER`).
 pub const DEFAULT_RULES_FOLDER: &str = "objects/rules";
 
-/// What a pipeline is rendered from (`CiRenderOptions`).
+/// What a pipeline is rendered from.
 #[derive(Debug, Clone)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -308,15 +308,14 @@ fn scalar(text: String, indent: usize) -> String {
 const PIP_INSTALL: &str = "pip install \"opentide==$OPENTIDE_VERSION\"";
 
 /// `[skip deploy]` or the `skip-deploy` label leaves out the jobs that reach
-/// a tenant, on GitHub (`github_not_skipped`).
+/// a tenant, on GitHub.
 const GITHUB_NOT_SKIPPED: &str = "!contains(github.event.head_commit.message, '[skip deploy]') && !contains(github.event.pull_request.title, '[skip deploy]') && !contains(github.event.pull_request.labels.*.name, 'skip-deploy')";
 
-/// Exits a job's script when its commit asks to skip deploys, on Azure
-/// (`azure_skip_guard`).
+/// Exits a job's script when its commit asks to skip deploys, on Azure.
 const AZURE_SKIP_GUARD: &str = "commit=\"${SYSTEM_PULLREQUEST_SOURCECOMMITID:-${BUILD_SOURCEVERSION:-}}\"; if [ -n \"$commit\" ] && git log -1 --format=%B \"$commit\" 2>/dev/null | grep -qF '[skip deploy]'; then echo \"[skip deploy] or the skip-deploy label: no live query check, deploy or share in this pipeline.\"; exit 0; fi";
 
 /// Replace the workspace's configuration with the default branch's, before
-/// anything sends a credential (`trusted_platform_config_commands`).
+/// anything sends a credential.
 fn trusted_config(branch: &str) -> Vec<String> {
     vec![
         "rm -rf -- .opentide/configurations".to_owned(),
@@ -329,7 +328,7 @@ fn trusted_config(branch: &str) -> Vec<String> {
 }
 
 /// The live check of the rules a run changed, skipped (exit 2) when a
-/// variable the tenants name is unset (`query_validation_command`).
+/// variable the tenants name is unset.
 fn query_check(platform: &str, variables: &[String]) -> String {
     let live = format!("opentide validate query --platform {platform} --live --changed");
     if variables.is_empty() {
@@ -347,7 +346,7 @@ fn query_check(platform: &str, variables: &[String]) -> String {
 }
 
 /// [`query_check`] when the default branch's platform file declares a
-/// tenant, else a note (`reviewed_query_validation_command`).
+/// tenant, else a note.
 fn reviewed_query_check(platform: &str, variables: &[String]) -> String {
     let config = shell_word(&format!(
         ".opentide/configurations/platforms/{platform}.toml"
@@ -359,8 +358,7 @@ fn reviewed_query_check(platform: &str, variables: &[String]) -> String {
     )
 }
 
-/// The catalogue gate, each command writing its report in `format`
-/// (`object_validate_commands`).
+/// The catalogue gate, each command writing its report in `format`.
 fn gate(format: &str, lint_changed: bool) -> Vec<String> {
     GATE_COMMANDS
         .iter()
@@ -594,8 +592,8 @@ pub fn has_tenants(text: &str) -> bool {
     !tenants_of(text).is_empty()
 }
 
-/// The variables a platform file's tenants name in their `setup` values
-/// (`workspace_credential_names`): each value that is `$NAME` or `${NAME}`
+/// The variables a platform file's tenants name in their `setup` values: each value that is
+/// `$NAME` or `${NAME}`
 /// as a whole, sorted. A file that is not TOML names none.
 pub fn tenant_variables(text: &str) -> Vec<String> {
     let mut names: Vec<String> = tenants_of(text)
@@ -610,7 +608,7 @@ pub fn tenant_variables(text: &str) -> Vec<String> {
     names
 }
 
-/// Whether a platform file enables its platform (`discover_enabled_platforms`):
+/// Whether a platform file enables its platform:
 /// a `[platform]` table and an `enabled = true` line.
 pub fn enables(text: &str) -> bool {
     let section = text.lines().any(|line| line.trim_end() == "[platform]");

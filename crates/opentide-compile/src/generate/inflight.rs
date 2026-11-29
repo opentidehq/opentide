@@ -42,7 +42,7 @@ impl Shard {
             .filter(|root| matches!(root.value, Value::Map(_)))
     }
 
-    /// Whether it is an envelope (`is_wrapped_shard`).
+    /// Whether it is an envelope.
     pub fn is_wrapped(&self) -> bool {
         self.root()
             .and_then(|root| root.get("schema"))
@@ -129,7 +129,7 @@ pub fn object_family(body: &Node) -> Option<String> {
 }
 
 /// The shard files of `dir` that parse, by the UUID of the object each
-/// carries, in file name order (`load_inflight_shards`): a later file with
+/// carries, in file name order: a later file with
 /// the same UUID replaces an earlier one. A file that is not JSON is
 /// skipped.
 pub fn load(dir: &Path) -> IndexMap<String, Shard> {
@@ -168,13 +168,13 @@ fn parse(text: &str) -> Option<Document> {
     opentide_schema::node::load(text).ok()
 }
 
-/// Whether `shard` replaces `existing` (`should_replace_object`).
+/// Whether `shard` replaces `existing`.
 fn replaces(existing: &Node, shard: &Shard, object: &Node) -> bool {
     let (current, candidate) = (object_version(existing), object_version(object));
     candidate > current || (candidate == current && shard.is_wrapped())
 }
 
-/// `index` with `shards` laid over it (`apply_inflight_overlay`): a shard of
+/// `index` with `shards` laid over it: a shard of
 /// a family the index has replaces the committed object or adds one; the
 /// signals of every objective a shard replaced are indexed again once all are
 /// in place. A preview that fails its model check, or whose references do not
@@ -496,8 +496,7 @@ fn var_or(env: Env<'_>, name: &str, fallback: Option<&Json>) -> Json {
     }
 }
 
-/// A number when the value is all digits, else the value (`int(x) if
-/// x.isdigit() else x`).
+/// A number when the value is all digits, else the value.
 fn number(value: Option<String>) -> Json {
     match value {
         Some(text) if !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) => {
@@ -509,7 +508,7 @@ fn number(value: Option<String>) -> Json {
 }
 
 /// The pull or merge request a shard comes from, as the CI platform
-/// describes it (`collect_change_metadata`): `INFLIGHT_CHANGE_JSON` when it
+/// describes it: `INFLIGHT_CHANGE_JSON` when it
 /// holds a JSON object, else the platform's variables (GitHub's event file
 /// for the number, link and title). `source_path` is the object file from the
 /// workspace; `event` the GitHub event file's text, when there is one.
@@ -615,7 +614,7 @@ pub fn change(
     Json::Object(meta)
 }
 
-/// The shard of `object` (`build_shard_payload`).
+/// The shard of `object`.
 pub fn shard(object: &Node, written_at: &str, change: Json) -> Json {
     let mut shard = crate::json::Object::new();
     shard.insert("schema".into(), Json::from(SHARD_SCHEMA));
@@ -625,8 +624,8 @@ pub fn shard(object: &Node, written_at: &str, change: Json) -> Json {
     Json::Object(shard)
 }
 
-/// The shard files of `dir` the default branch has caught up with
-/// (`prune_inflight_shards`): its object's committed version (in `index`)
+/// The shard files of `dir` the default branch has caught up with: its object's committed version
+/// (in `index`)
 /// is at least the shard's. In file name order.
 pub fn superseded(dir: &Path, index: &Index) -> Vec<(String, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(dir) else {

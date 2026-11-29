@@ -53,7 +53,7 @@ pub struct Request {
 }
 
 /// The rule files the run changed, when it reads neither `--all` nor a
-/// selection: the git baseline's answer (`modified_rule_scope`), with the
+/// selection: the git baseline's answer, with the
 /// warning a checkout without commits gives. `rules` is the rules folder,
 /// `folder` as the workspace spells it.
 pub type ChangedScope<'a> = &'a dyn Fn(&Path, &str) -> Result<(Scope, Option<String>), ScopeError>;
@@ -159,9 +159,9 @@ pub struct Outcome {
     pub exit_code: i32,
     /// The counts behind the outcome.
     pub summary: Option<Json>,
-    /// `_outcome_kind`: `plan` for a plan.
+    /// The outcome's kind: `plan` for a plan.
     pub outcome_kind: Option<&'static str>,
-    /// `_outcome`: the outcome line, when the run sets it.
+    /// The outcome line, when the run sets it.
     pub outcome_line: Option<String>,
     /// A usage failure (exit 2).
     pub usage: Option<Usage>,
@@ -219,7 +219,7 @@ pub fn strategy_suggestion(values: &[String]) -> Option<String> {
     None
 }
 
-/// The rules folder, and as the workspace spells it (`rules_folder_in_repo`).
+/// The rules folder, and as the workspace spells it.
 pub fn rules_folder(workspace: &Workspace) -> (PathBuf, String) {
     let folder = workspace
         .configuration()
@@ -336,7 +336,7 @@ pub fn selected_scope(
     (selected, unmatched)
 }
 
-/// A platform's configuration path, as the advice names it (`platform_config_path`).
+/// A platform's configuration path, as the advice names it.
 fn config_path(fs: &dyn FileSystem, workspace: &Workspace, platform: &str) -> String {
     let candidate = workspace
         .root()
@@ -995,7 +995,7 @@ fn object_file_failed(workspace: &Workspace, path: &Path, problem: &str) -> Outc
     outcome
 }
 
-/// A compile failure as the plan's diagnostic (`compile_diagnostics`).
+/// A compile failure as the plan's diagnostic.
 fn diagnostic(platform: &str, entry: &Json, root: &Path) -> Json {
     let file = entry.get("file").cloned().unwrap_or(Json::Null);
     let path = file

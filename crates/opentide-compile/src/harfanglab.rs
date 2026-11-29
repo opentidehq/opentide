@@ -11,7 +11,7 @@ use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
-// A string inside a YARA `meta` value (`escape_yara_string`).
+// A string inside a YARA `meta` value.
 use opentide_core::yara::escape_string as escape;
 
 /// The platform's key under `configurations`.
@@ -20,7 +20,7 @@ pub const PLATFORM: &str = "harfanglab";
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "HarfangLab";
 
-/// `global_state` of an opentide `action` (`map_action_to_global_state`).
+/// `global_state` of an opentide `action`.
 fn global_state(action: &str) -> &'static str {
     match action {
         "Alert & Block" => "block",
@@ -29,7 +29,7 @@ fn global_state(action: &str) -> &'static str {
     }
 }
 
-/// `hl_status` of an opentide `maturity` (`map_maturity_to_hl_status`).
+/// `hl_status` of an opentide `maturity`.
 fn hl_status(maturity: &str) -> &'static str {
     match maturity {
         "Stable" => "stable",
@@ -38,7 +38,7 @@ fn hl_status(maturity: &str) -> &'static str {
     }
 }
 
-/// `rule_confidence_override` of an opentide `confidence` (`map_confidence`).
+/// `rule_confidence_override` of an opentide `confidence`.
 fn confidence(confidence: &str) -> &'static str {
     match confidence {
         "Weak" => "weak",
@@ -47,7 +47,7 @@ fn confidence(confidence: &str) -> &'static str {
     }
 }
 
-/// `rule_level_override` of an alert severity (`map_level`).
+/// `rule_level_override` of an alert severity.
 fn level(severity: &str) -> &'static str {
     match severity {
         "Informational" => "informational",
@@ -58,7 +58,7 @@ fn level(severity: &str) -> &'static str {
     }
 }
 
-/// The YARA score of a severity (`SEVERITY_TO_SCORE`, `SCORE_OVERRIDE_MAP`).
+/// The YARA score of a severity.
 fn score(severity: &str) -> Option<i64> {
     Some(match severity {
         "Informational" => 10,

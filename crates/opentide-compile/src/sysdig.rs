@@ -43,7 +43,7 @@ pub const DEFAULT_SOURCE: &str = "syscall";
 /// preview.
 pub const SANDBOX_TAG: &str = "maturity_sandbox";
 
-/// `response.alert_severity` -> Falco priority (`SEVERITY_PRIORITY`).
+/// `response.alert_severity` -> Falco priority.
 fn severity_priority(severity: &str) -> Option<&'static str> {
     Some(match severity {
         "critical" => "CRITICAL",
@@ -55,7 +55,7 @@ fn severity_priority(severity: &str) -> Option<&'static str> {
     })
 }
 
-/// Falco priority -> the API's `priority` value (`API_PRIORITY`).
+/// Falco priority -> the API's `priority` value.
 fn api_priority(priority: &str) -> Option<&'static str> {
     Some(match priority {
         "EMERGENCY" => "emergency",
@@ -70,8 +70,7 @@ fn api_priority(priority: &str) -> Option<&'static str> {
     })
 }
 
-/// The fields written after the rule name when `output` is omitted
-/// (`DEFAULT_OUTPUT_FIELDS`).
+/// The fields written after the rule name when `output` is omitted.
 fn default_output_fields(source: &str) -> &'static str {
     match source {
         "syscall" => {
@@ -92,7 +91,7 @@ fn default_output_fields(source: &str) -> &'static str {
     }
 }
 
-/// The Falco maturity tag of a status strategy (`MATURITY_TAG`).
+/// The Falco maturity tag of a status strategy.
 pub fn maturity_tag(strategy: StatusStrategy) -> &'static str {
     match strategy {
         StatusStrategy::Release | StatusStrategy::Universal => "maturity_stable",
@@ -182,8 +181,8 @@ fn null_value(place: &str) -> CompileError {
     ))
 }
 
-/// Why a block's definitions cannot be expanded (`ExpansionError`): opentide
-/// 0.23.0 reported it as any other failure, `str(exc)` being the message.
+/// Why a block's definitions cannot be expanded: it is
+/// reported as any other failure, its text being the message.
 fn expansion_error(message: String) -> CompileError {
     CompileError::failed(DISPLAY, &message)
 }
@@ -276,13 +275,13 @@ impl Expander {
             .map(|(_, items)| items.as_slice())
     }
 
-    /// `_list_in`: a block list whose name occurs inside a value, not as all
+    /// A block list whose name occurs inside a value, not as all
     /// of it.
     fn list_in(&self, value: &Json) -> Option<&str> {
         list_inside(&self.lists, &Json::to_text(value))
     }
 
-    /// `_passes`: a member equal to a list's name becomes its items, one pass
+    /// A member equal to a list's name becomes its items, one pass
     /// per list in block order.
     fn passes(&self, values: Vec<Json>) -> Vec<Json> {
         let mut out = values;
@@ -302,7 +301,7 @@ impl Expander {
         out
     }
 
-    /// `_members`: a value list with block list names expanded.
+    /// A value list with block list names expanded.
     fn members(&self, values: Vec<Json>, place: &str) -> Result<Json, CompileError> {
         if values.iter().any(Json::is_null) {
             return Err(null_value(place));

@@ -67,7 +67,7 @@ pub fn rule_minute_and_hour(uuid: &str) -> (u32, u32) {
     (minute_of_day % 60, minute_of_day / 60)
 }
 
-/// The frequency mode (`correct_timerange_mode`): unset is `random`, an
+/// The frequency mode: unset is `random`, an
 /// unknown value `current`.
 fn timerange_mode(value: Option<&Json>) -> &str {
     match value.filter(|value| value.is_filled()) {
@@ -206,7 +206,7 @@ pub fn splunk_timerange(time: &str, skew: f64, offset: i64) -> Result<String, Co
     Ok(format!("-{total}m@m"))
 }
 
-/// The tenant's settings (`use_tenant`).
+/// The tenant's settings.
 struct Settings {
     actions: Vec<String>,
     default_actions: Vec<String>,

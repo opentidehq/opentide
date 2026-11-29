@@ -45,7 +45,7 @@ pub fn minutes(timespan: &str) -> Result<i64, CompileError> {
         .ok_or_else(refused)
 }
 
-/// SentinelOne's severity of an opentide severity (`SeverityMapping`):
+/// SentinelOne's severity of an opentide severity:
 /// Informational is `Low`.
 fn severity(name: &str) -> Result<&'static str, CompileError> {
     Ok(match name {

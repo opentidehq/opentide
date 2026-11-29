@@ -127,7 +127,7 @@ impl Attack {
         }
     }
 
-    /// The entry `id` names (`get_vocab_entry`): by key after the stage prefix
+    /// The entry `id` names: by key after the stage prefix
     /// is resolved, else the entry whose `legacy` is `id`.
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         let vocabulary = self.vocabulary.as_deref()?;
@@ -183,7 +183,7 @@ pub const TACTIC_ORDER: [(&str, &str); 15] = [
     ("Impact", "TA0040"),
 ];
 
-/// The tactic a vocabulary stage maps to (`TACTIC_MAP`): its name in any case,
+/// The tactic a vocabulary stage maps to: its name in any case,
 /// the misspelt `priviledge escalation`, and `defense evasion` as `Stealth`.
 pub fn tactic(stage: &str) -> Option<(&'static str, &'static str)> {
     let key = stage.trim().to_lowercase();

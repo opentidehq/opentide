@@ -87,7 +87,7 @@ pub struct GravityZoneRule {
     pub company_id: Option<String>,
 }
 
-/// A `targets` the tenant cannot resolve (`BitdefenderTargetError`): an
+/// A `targets` the tenant cannot resolve: an
 /// unknown alias, or no alias at all. A deploy reports it, and a dry run's
 /// compile diagnostic reads it, under the same code.
 pub fn target_error(code: &'static str, reason: &str, tenant: Option<&str>) -> CompileError {

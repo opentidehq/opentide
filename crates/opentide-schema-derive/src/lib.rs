@@ -19,7 +19,7 @@
 //! |-------|-----------|--------|
 //! | struct | `model = "ThreatBody"` | the model's name in `model_type` messages (default: the Rust name) |
 //! | struct | `before = "path"` | `fn(&Node, &mut Context) -> bool`, run first on the raw value; `false` stops; not run under `Context::without_model_checks` |
-//! | struct | `after = "path"` | `fn(&Self, &Node, &mut Context) -> bool`, a `mode="after"` model validator: run on the built value when the conversion reported no error; `false` drops it |
+//! | struct | `after = "path"` | `fn(&Self, &Node, &mut Context) -> bool`, an after-model validator: run on the built value when the conversion reported no error; `false` drops it |
 //! | struct | `tolerate = "PATH"` | a `&[&str]` of keys a closed model does not report (the `__legacy_keys__` pre-pass) |
 //! | field | `before = "path"` | the same, on the field's value |
 //! | field | `with = "path"` | `fn(&Node, &mut Context) -> Option<T>` converts the field instead of `T: FromNode` |
@@ -27,7 +27,7 @@
 //! | enum | `union` | a union of its one-field variants: the first that takes the value, each member's `FromNode::shape` telling which one a value was meant for |
 //!
 //! A struct also gets `opentide_schema::from_node::Model`: its class name and
-//! each field's attribute and serialised names, in order, which the Python
+//! each field's attribute and serialised names, in order, which the SDK's Python
 //! classes read (UC-1.9, #815).
 //!
 //! serde attributes that change what is read and that the conversion does not
@@ -341,8 +341,8 @@ fn expand_struct(
         }
     });
     let built = match after {
-        // Pydantic runs a `mode="after"` validator only on a model whose
-        // fields all validated, extra keys included.
+        // An `after` validator runs only on a model whose fields all
+        // validated, extra keys included.
         Some(path) => quote! {
             let __value = Self { #(#bindings),* };
             if __cx.error_count() > __errors_before || !#path(&__value, __node, __cx) {
@@ -614,7 +614,8 @@ mod tests {
         );
         assert!(code.contains("finish (__cx , true , LEGACY)"), "{code}");
         assert!(code.contains("& [\"type\"]"), "{code}");
-        // The fields as Python reads them: the attribute, then the key.
+        // The fields as the SDK's Python classes read them: the attribute, then
+        // the key.
         assert!(
             code.contains("impl :: opentide_schema :: from_node :: Model for Body"),
             "{code}"

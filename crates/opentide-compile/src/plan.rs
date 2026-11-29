@@ -41,7 +41,7 @@ pub struct Scope {
 }
 
 /// Every `.yaml` and `.yml` file under `rules`, sorted component by
-/// component, split by depth (`local_rule_scope`). `folder`
+/// component, split by depth. `folder`
 /// is the rules folder as the workspace spells it (`objects/rules`).
 pub fn local_scope(fs: &dyn FileSystem, rules: &Path, folder: &str) -> Scope {
     let mut found: Vec<(Vec<String>, PathBuf)> = Vec::new();
@@ -128,8 +128,7 @@ pub fn platform_enabled(config: &Json, platform: &str) -> bool {
     )
 }
 
-/// The platforms the configuration enables, in [`PLATFORMS`] order
-/// (`enabled_systems`).
+/// The platforms the configuration enables, in [`PLATFORMS`] order.
 pub fn enabled(config: &Json) -> Vec<String> {
     PLATFORMS
         .iter()
@@ -797,7 +796,7 @@ pub fn message(changes: &[Change]) -> String {
     format!("Plan: {}", parts.join(", "))
 }
 
-/// The plan's JSON `summary` (`plan_summary`).
+/// The plan's JSON `summary`.
 pub fn summary(changes: &[Change], platforms: usize, tenants: usize) -> Json {
     let mut out = Object::new();
     for (action, count) in tally(changes) {

@@ -45,7 +45,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// `text` with `\r\n` and a lone `\r` read as `\n`, as a text-mode read
-/// reads a file (Python's universal newlines). Borrowed when `text` has no
+/// reads a file (universal newlines). Borrowed when `text` has no
 /// `\r`.
 #[must_use]
 pub fn universal_newlines(text: &str) -> Cow<'_, str> {

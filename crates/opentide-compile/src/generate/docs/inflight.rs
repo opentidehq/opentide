@@ -73,7 +73,7 @@ fn object_family(object: &JsonValue) -> Option<String> {
     }
 }
 
-/// `int()` of a version, 0 when it is not one.
+/// A version as an integer, 0 when it is not one.
 fn version_number(text: &str) -> i64 {
     text.trim().replace('_', "").parse().unwrap_or(0)
 }
@@ -111,8 +111,8 @@ fn node_version(root: &Node) -> i64 {
     }
 }
 
-/// The shards of `folder` by object UUID, a later file winning
-/// (`load_inflight_shards`): files that are not JSON objects are skipped.
+/// The shards of `folder` by object UUID, a later file winning: files that are not JSON objects
+/// are skipped.
 fn shards(folder: &Path) -> IndexMap<String, (std::path::PathBuf, JsonValue)> {
     let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(folder)
         .into_iter()

@@ -131,10 +131,9 @@ pub enum Iso8601Error {
     TooLong,
 }
 
-/// The most days a Sentinel duration holds: 999,999,999, Python's
-/// `timedelta.max.days`, the bound rules were accepted under before the
-/// port to Rust, kept so that none that passed then fails now. It is
-/// opentide's own limit, not Microsoft's: Microsoft's documentation of
+/// The most days a Sentinel duration holds: 999,999,999, the bound rules
+/// have always been accepted under, kept so that no rule that passes fails
+/// now. It is opentide's own limit, not Microsoft's: Microsoft's documentation of
 /// scheduled analytics rules bounds `queryFrequency` and `queryPeriod` to
 /// 14 days, which the tenant checks at deploy. Past this bound
 /// [`Iso8601::seconds`] returns [`Iso8601Error::TooLong`], so `validate`

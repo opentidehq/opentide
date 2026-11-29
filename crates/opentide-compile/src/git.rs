@@ -179,7 +179,7 @@ pub fn platform_default_branch(ci: Ci, env: Env<'_>) -> Option<String> {
     }
 }
 
-/// The run's diff source (`run_diff_source`).
+/// The run's diff source.
 pub fn diff_source(env: Env<'_>) -> DiffSource {
     let ci = ci(env);
     if ci == Ci::Local {
@@ -203,7 +203,7 @@ pub enum GitError {
 }
 
 impl GitError {
-    /// The message the run reports (`missing_checkout_message`).
+    /// The message the run reports.
     pub fn message(&self) -> String {
         match self {
             Self::MissingCheckout(searched) => format!(
@@ -1398,7 +1398,7 @@ fn head_commit(repo: &Repo) -> Option<ObjectId> {
     repo.reference("HEAD")
 }
 
-/// The files the run's commits changed (`diff_calculation`), from the git
+/// The files the run's commits changed, from the git
 /// top level. `workspace` is the detection workspace; `cwd` the working
 /// directory a CI run without its checkout variable searches from.
 pub fn changed_paths(
@@ -2404,7 +2404,7 @@ fn candidate_refs(repo: &Repo, git_dir: &Path) -> (Vec<String>, Option<String>) 
     (ordered, last_resort)
 }
 
-/// The commit the work is compared with (`resolve_baseline`): HEAD's merge
+/// The commit the work is compared with: HEAD's merge
 /// base with the first candidate ref that has one, else HEAD itself.
 ///
 /// A merge base the walk cannot finish (a commit it needs is not in the

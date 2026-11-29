@@ -531,7 +531,7 @@ mod tests {
     }
 
     /// A source only a signal names, with no rule implementing it, is used
-    /// through its objective (`used = bool(rules or objectives)`).
+    /// through its objective: a source is used when a rule or an objective names it.
     #[test]
     fn a_source_named_only_by_an_objective_is_used() {
         let index = index_of(&[(
