@@ -7,7 +7,7 @@ description: "Every opentide-<id> crate puts each part of the shared architectur
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (maintainer, 2026-11-30) |
 | Date | 2026-11-30 |
 | Decision | [#2239](https://github.com/opentidehq/opentide/issues/2239), with the refinements of §3 |
 | Issues | [#2239](https://github.com/opentidehq/opentide/issues/2239); the check is `cargo xtask check-languages` ([#2237](https://github.com/opentidehq/opentide/issues/2237)); the crates with work in flight are Falco and Exabeam ([#1612](https://github.com/opentidehq/opentide/issues/1612)) and Datadog, CQL and SPL ([#2236](https://github.com/opentidehq/opentide/issues/2236)) |
