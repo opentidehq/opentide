@@ -32,13 +32,9 @@ unmaintained = "all"
 unsound = "all"
 # An exception is an entry here with its reason and its follow-up issue
 # (docs/internal/supply-chain.md). RUSTSEC-2024-0449 (unsafe-libyaml,
-# through serde_yaml) went with serde_yaml (#850).
-ignore = [
-    # humantime is unmaintained; it comes only through trycmd 1.2.1 (latest,
-    # hard dependency), a dev-dependency. Dropping it means replacing trycmd
-    # with a snapbox runner for 9 .trycmd files plus toml cases. #1513 stays open.
-    { id = "RUSTSEC-2026-0542", reason = "humantime unmaintained; dev-only through trycmd 1.2.1, no upstream fix; #1513" },
-]
+# through serde_yaml) went with serde_yaml (#850); RUSTSEC-2026-0542
+# (humantime, through the dev-dependency trycmd) went with trycmd (#1513).
+ignore = []
 
 # Licences of what we distribute. opentide is EUPL-1.2; every crate compiled
 # into the wheel, the npm packages or the binaries must be under a licence
