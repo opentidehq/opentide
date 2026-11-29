@@ -617,7 +617,18 @@ fn select_rules(
     .map_err(|error| {
         let message = match error {
             opentide_compile::plan::PlanError::ObjectFile { path, problem } => {
-                format!("{}: {problem}", path.display())
+                // The `yaml_parse` finding `validate` reports for the file,
+                // with its place, as `deploy` reports it (#1659).
+                let (message, diagnostic) =
+                    opentide_compile::dry_run::object_file_refusal(workspace, &path, &problem);
+                let mut result = failed(Some(platform), &message, ExitCode::Failure);
+                if let Some(found) = diagnostic {
+                    result = result.with_code(super::YAML_PARSE);
+                    result
+                        .data
+                        .insert("diagnostics".into(), Json::Array(vec![found]));
+                }
+                return Box::new(result);
             }
             opentide_compile::plan::PlanError::Failed(message) => message,
         };
