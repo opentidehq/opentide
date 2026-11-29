@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use opentide_schema::configuration::resolve::{Instance, resolve};
-use opentide_schema::generate::catalog::{DEPRECATIONS_FILE, FIELDS_FILE, catalog_texts};
+use opentide_schema::generate::catalog::{FIELDS_FILE, catalog_texts};
 use opentide_schema::generate::schema::Sources;
 use opentide_schema::vocab::Vocabularies;
 use serde_json::Value;
@@ -62,13 +62,11 @@ fn rows(document: &Value) -> Vec<(String, Value)> {
 #[test]
 fn the_bundled_catalog_is_checked_out_with_lf() {
     let dir = repo().join("data/catalogs/tide/generated");
-    for name in [FIELDS_FILE, DEPRECATIONS_FILE] {
-        let bytes = std::fs::read(dir.join(name)).unwrap();
-        assert!(
-            !bytes.contains(&b'\r'),
-            "{name} was checked out with CRLF: .gitattributes pins data/catalogs/tide/generated/*.json to LF"
-        );
-    }
+    let bytes = std::fs::read(dir.join(FIELDS_FILE)).unwrap();
+    assert!(
+        !bytes.contains(&b'\r'),
+        "{FIELDS_FILE} was checked out with CRLF: .gitattributes pins data/catalogs/tide/generated/*.json to LF"
+    );
 }
 
 #[test]
@@ -80,6 +78,11 @@ fn the_catalog_is_the_models() {
     let texts = catalog_texts(version, &bundled_sources());
     let mut problems = Vec::new();
     for (name, text) in &texts {
+        // The engine compiles in the field catalog alone: the editor reads
+        // no `deprecations.json` (#926).
+        if *name != FIELDS_FILE {
+            continue;
+        }
         let expected = std::fs::read_to_string(dir.join(name)).unwrap();
         if *text == expected {
             continue;
@@ -133,13 +136,12 @@ fn the_catalog_is_the_models() {
                     problems.push(format!("{key}: ours {} theirs {}", ours[key], theirs[key]));
                 }
             }
-        } else if ours != theirs {
-            problems.push(format!("{DEPRECATIONS_FILE}: ours {ours} theirs {theirs}"));
         }
     }
     if problems.is_empty()
         && texts
             .iter()
+            .filter(|(name, _)| *name == FIELDS_FILE)
             .any(|(name, text)| std::fs::read_to_string(dir.join(name)).unwrap() != *text)
     {
         problems.push("the documents agree but their bytes differ".to_owned());

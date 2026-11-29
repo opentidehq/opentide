@@ -209,10 +209,6 @@ fn the_bundled_catalogs_are_the_files_compiled_in() {
         bundled.fields.as_deref(),
         Some(read("fields.json").as_str())
     );
-    assert_eq!(
-        bundled.deprecations.as_deref(),
-        Some(read("deprecations.json").as_str())
-    );
     let fields: serde_json::Value =
         serde_json::from_str(bundled.fields.as_deref().unwrap_or_default()).expect("fields.json");
     assert_eq!(

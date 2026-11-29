@@ -5,14 +5,14 @@
 //! - the configuration schemas hover and completion walk in a file under
 //!   `.opentide/configurations/` ([`configuration_schemas`]), the documents
 //!   `opentide generate schemas` writes for them (UC-1.8b);
-//! - each root's Tide field and deprecation catalogs ([`FieldCatalog`]),
-//!   which hover, completion and highlighting read: what `opentide generate
-//!   schemas` writes to `.opentide/lsp/catalogs/generated/`, built from the
+//! - each root's Tide field catalog ([`FieldCatalog`]), which hover,
+//!   completion and highlighting read: what `opentide generate schemas`
+//!   writes to `.opentide/lsp/catalogs/generated/fields.json`, built from the
 //!   models and the root's resolved configuration, and handed to the engine
 //!   (`opentide_analysis::install_catalog`).
 
 use opentide_analysis::{Catalog, ConfigurationSchemas};
-use opentide_schema::generate::catalog::{deprecations_catalog, dump, fields_catalog};
+use opentide_schema::generate::catalog::{dump, fields_catalog};
 use opentide_schema::generate::schema::Sources;
 use opentide_schema::node::Node;
 use opentide_schema::vocab::Vocabularies;
@@ -111,23 +111,15 @@ pub(crate) fn is_compiled_in(catalog: &Arc<Catalog>) -> bool {
     holds_compiled_in(catalog)
 }
 
-/// [`is_compiled_in`], compared part by part as JSON without the keys that
-/// say where a catalog came from (`LABEL_KEYS`).
+/// [`is_compiled_in`], compared as JSON without the keys that say where a
+/// catalog came from (`LABEL_KEYS`).
 fn holds_compiled_in(catalog: &Catalog) -> bool {
-    static COMPILED: OnceLock<(Option<serde_json::Value>, Option<serde_json::Value>)> =
-        OnceLock::new();
-    let (fields, deprecations) = COMPILED.get_or_init(|| {
-        let bundled = opentide_analysis::bundled_catalog();
-        (
-            unlabelled(bundled.fields.as_deref()),
-            unlabelled(bundled.deprecations.as_deref()),
-        )
-    });
+    static COMPILED: OnceLock<Option<serde_json::Value>> = OnceLock::new();
+    let fields =
+        COMPILED.get_or_init(|| unlabelled(opentide_analysis::bundled_catalog().fields.as_deref()));
     catalog.visibility.is_none()
         && fields.is_some()
-        && deprecations.is_some()
         && unlabelled(catalog.fields.as_deref()) == *fields
-        && unlabelled(catalog.deprecations.as_deref()) == *deprecations
 }
 
 /// A catalog part's JSON without its label; `None` for a part that is
@@ -142,7 +134,7 @@ fn unlabelled(text: Option<&str>) -> Option<serde_json::Value> {
     Some(value)
 }
 
-/// A root's Tide field and deprecation catalogs, generated from the models
+/// A root's Tide field catalog, generated from the models
 /// for its configuration, again only when the configuration changes, and on
 /// a thread of their own where there are threads, so no request waits for
 /// them: until they are ready the root uses the ones it had.
@@ -263,13 +255,8 @@ fn generate(sources: &Sources) -> Catalog {
         let _span = crate::timing::Span::new("catalog: dump fields");
         dump(&fields)
     };
-    let deprecations = {
-        let _span = crate::timing::Span::new("catalog: deprecations");
-        dump(&deprecations_catalog(crate::VERSION))
-    };
     Catalog {
         fields: Some(fields),
-        deprecations: Some(deprecations),
         // visibility.toml is installed on its own, so edits apply live.
         visibility: None,
     }
@@ -332,14 +319,9 @@ mod tests {
     fn the_default_catalogs_are_the_bundled_ones() {
         let generated = default_catalog();
         let bundled = opentide_analysis::bundled_catalog();
-        for (ours, theirs) in [
-            (&generated.fields, &bundled.fields),
-            (&generated.deprecations, &bundled.deprecations),
-        ] {
-            let ours = unlabelled(ours.as_deref());
-            assert!(ours.is_some(), "generated");
-            assert_eq!(ours, unlabelled(theirs.as_deref()));
-        }
+        let ours = unlabelled(generated.fields.as_deref());
+        assert!(ours.is_some(), "generated");
+        assert_eq!(ours, unlabelled(bundled.fields.as_deref()));
         assert!(is_compiled_in(&generated));
     }
 
@@ -356,7 +338,6 @@ mod tests {
         };
         let catalog = Arc::new(Catalog {
             fields: relabelled(bundled.fields.as_ref()),
-            deprecations: relabelled(bundled.deprecations.as_ref()),
             visibility: None,
         });
         assert!(is_compiled_in(&catalog));
@@ -368,7 +349,6 @@ mod tests {
             .push(serde_json::json!({"schema": "rule", "path": "é😀", "name": "é😀"}));
         let other = Arc::new(Catalog {
             fields: Some(fields.to_string()),
-            deprecations: catalog.deprecations.clone(),
             visibility: None,
         });
         assert!(!is_compiled_in(&other));
