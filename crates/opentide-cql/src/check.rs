@@ -2,13 +2,16 @@
 //! their arguments against the catalog, regex flags, string escapes, where free
 //! text and `<=>` may appear, Falcon event names, and the Next-Gen SIEM
 //! correlation-rule rules. Every check reads the tree only; none guesses at a
-//! tenant's fields, saved searches, lookup files or repositories.
+//! tenant's fields, saved searches, lookup files or repositories. A node's
+//! children are read through the typed AST of `cql.ungram` ([`crate::ast`]).
 
+use crate::ast;
 use crate::catalog::{Catalog, Function, Parameter};
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
-use crate::{Profile, child, nth, range, text};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::{Profile, range, text};
 use opentide_core::{Diagnostic, codes};
 use opentide_parse::SyntaxError;
+use opentide_parse::ast::AstNode;
 use rowan::WalkEvent;
 
 /// Regex flags CQL accepts (`d` dot-all, `g`, `i`, `m`, `F` regex engine v2).
@@ -63,12 +66,14 @@ pub(crate) fn diagnostics_with(
             return;
         }
         match node.kind() {
-            K::FUNCTION_CALL => function_call(node, ancestors, above, source, catalog, &mut out),
-            K::REGEX => regex(node, source, &mut out),
+            K::FUNCTION_CALL => with_ast(node, |call| {
+                function_call(&call, ancestors, above, source, catalog, &mut out);
+            }),
+            K::REGEX => with_ast(node, |n| regex(&n, source, &mut out)),
             K::STRING => string(node, ancestors, source, &mut out),
             K::LINK_CONSTRAINT => link_constraint(node, above, source, &mut out),
-            K::FIELD_FILTER => event_name(node, source, catalog, &mut out),
-            K::OR_FILTER => regex_group_under_or(node, source, &mut out),
+            K::FIELD_FILTER => with_ast(node, |n| event_name(&n, source, catalog, &mut out)),
+            K::OR_FILTER => with_ast(node, |n| regex_group_under_or(&n, source, &mut out)),
             _ => {}
         }
     };
@@ -82,6 +87,13 @@ pub(crate) fn diagnostics_with(
         correlation.report(source, &mut out);
     }
     out
+}
+
+/// Runs `check` on `node` as the typed node `N`.
+fn with_ast<N: AstNode<Language = Lang>>(node: &SyntaxNode, check: impl FnOnce(N)) {
+    if let Some(n) = N::cast(node.clone()) {
+        check(n);
+    }
 }
 
 /// Where the parse errors are, to find the nodes they break. tree-sitter wrapped a broken
@@ -161,15 +173,16 @@ fn walk_with_above(
                 let prev = summary.last().copied().unwrap_or_default();
                 f(&node, &ancestors, prev);
                 let i = ancestors.len();
-                let is_call = node.kind() == K::FUNCTION_CALL;
-                let correlate = is_call && is_correlate(&node, source);
-                let aggregate = is_call
-                    && catalog
-                        .function(call_name(&node, source))
-                        .is_some_and(|f| f.aggregate);
+                let call = ast::FunctionCall::cast(node.clone());
+                let correlate = call.as_ref().is_some_and(|c| is_correlate(c, source));
+                let aggregate = call.as_ref().is_some_and(|c| {
+                    catalog
+                        .function(call_name(c, source))
+                        .is_some_and(|f| f.aggregate)
+                });
                 summary.push(Above {
                     error: prev.error || node.kind() == K::ERROR,
-                    call: if is_call { Some(i) } else { prev.call },
+                    call: if call.is_some() { Some(i) } else { prev.call },
                     correlate: if correlate { Some(i) } else { prev.correlate },
                     correlate_or_aggregate: prev.correlate_or_aggregate || correlate || aggregate,
                 });
@@ -184,21 +197,25 @@ fn walk_with_above(
 }
 
 /// The name a call is written with (`groupBy`, `array:filter`).
-pub(crate) fn call_name<'s>(call: &SyntaxNode, source: &'s str) -> &'s str {
-    child(call, K::FUNCTION_NAME).map_or("", |n| text(&n, source))
+pub(crate) fn call_name<'s>(call: &ast::FunctionCall, source: &'s str) -> &'s str {
+    call.name().map_or("", |n| text(n.syntax(), source))
 }
 
 /// The arguments of a call: `(name node, value node)`, the name absent when
 /// the argument has none.
-pub(crate) fn call_arguments(call: &SyntaxNode) -> Vec<(Option<SyntaxNode>, Option<SyntaxNode>)> {
-    let Some(list) = child(call, K::ARGUMENT_LIST) else {
+pub(crate) fn call_arguments(
+    call: &ast::FunctionCall,
+) -> Vec<(Option<SyntaxNode>, Option<SyntaxNode>)> {
+    let Some(list) = call.arguments() else {
         return Vec::new();
     };
-    list.children()
-        .filter_map(|arg| match arg.kind() {
-            K::NAMED_ARGUMENT => Some((nth(&arg, 0), nth(&arg, 1))),
-            K::ARGUMENT => Some((None, nth(&arg, 0))),
-            _ => None,
+    list.call_arguments()
+        .map(|arg| match arg {
+            ast::CallArgument::NamedArgument(arg) => (
+                arg.name().map(|n| n.syntax().clone()),
+                arg.value().map(|v| v.syntax().clone()),
+            ),
+            ast::CallArgument::Argument(arg) => (None, arg.value().map(|v| v.syntax().clone())),
         })
         .collect()
 }
@@ -215,24 +232,27 @@ pub(crate) fn unquote(s: &str) -> &str {
 }
 
 /// The range of a call's name, or of the call when it has none.
-fn name_range(call: &SyntaxNode, source: &str) -> opentide_core::Range {
-    child(call, K::FUNCTION_NAME).map_or_else(|| range(source, call), |n| range(source, &n))
+fn name_range(call: &ast::FunctionCall, source: &str) -> opentide_core::Range {
+    call.name().map_or_else(
+        || range(source, call.syntax()),
+        |n| range(source, n.syntax()),
+    )
 }
 
 fn function_call(
-    call: &SyntaxNode,
+    call: &ast::FunctionCall,
     ancestors: &[SyntaxNode],
     above: Above,
     source: &str,
     catalog: &Catalog,
     out: &mut Vec<Diagnostic>,
 ) {
-    let Some(name_node) = child(call, K::FUNCTION_NAME) else {
+    let Some(name_node) = call.name() else {
         return;
     };
-    let name = text(&name_node, source);
+    let name = text(name_node.syntax(), source);
     // Computed only for a finding: a range counts lines from the start.
-    let name_range = || range(source, &name_node);
+    let name_range = || range(source, name_node.syntax());
     let Some(function) = catalog.function(name) else {
         let mut d = Diagnostic::error(
             codes::CQL_UNKNOWN_FUNCTION,
@@ -282,7 +302,7 @@ fn function_call(
 /// aggregate in correlate()'s queries (its `aggregation=` takes them), and no
 /// aggregate as a `match` guard, which must be a filter.
 fn placement(
-    call: &SyntaxNode,
+    call: &ast::FunctionCall,
     function: &Function,
     ancestors: &[SyntaxNode],
     above: Above,
@@ -290,9 +310,12 @@ fn placement(
     out: &mut Vec<Diagnostic>,
 ) {
     if function.name == "correlate"
-        && let Some(outer) = above.call.and_then(|i| ancestors.get(i))
+        && let Some(outer) = above
+            .call
+            .and_then(|i| ancestors.get(i))
+            .and_then(|n| ast::FunctionCall::cast(n.clone()))
     {
-        let outer_name = call_name(outer, source);
+        let outer_name = call_name(&outer, source);
         if !outer_name.eq_ignore_ascii_case("defineTable") {
             out.push(Diagnostic::error(
                 codes::CQL_CORRELATE_PLACEMENT,
@@ -304,11 +327,11 @@ fn placement(
     if function.aggregate {
         // The nearest enclosing correlate(), and the argument of it we are in.
         if let Some(i) = above.correlate {
-            let in_aggregation = ancestors.get(i + 2).is_some_and(|arg| {
-                arg.kind() == K::NAMED_ARGUMENT
-                    && nth(arg, 0)
-                        .is_some_and(|n| name_text(&n, source).eq_ignore_ascii_case("aggregation"))
-            });
+            let in_aggregation = ancestors
+                .get(i + 2)
+                .and_then(|arg| ast::NamedArgument::cast(arg.clone()))
+                .and_then(|arg| arg.name())
+                .is_some_and(|n| name_text(n.syntax(), source).eq_ignore_ascii_case("aggregation"));
             if !in_aggregation {
                 out.push(Diagnostic::error(
                     codes::CQL_CORRELATE_PLACEMENT,
@@ -322,7 +345,9 @@ fn placement(
         }
         let guard = ancestors
             .last()
-            .is_some_and(|p| p.kind() == K::MATCH_BRANCH && nth(p, 0).as_ref() == Some(call));
+            .and_then(|p| ast::MatchBranch::cast(p.clone()))
+            .and_then(|branch| branch.guard())
+            .is_some_and(|guard| guard.syntax() == call.syntax());
         if guard {
             out.push(Diagnostic::error(
                 codes::CQL_MATCH_GUARD,
@@ -338,7 +363,7 @@ fn placement(
 
 /// What the call's position supplies without an argument: `x =~ f()` gives
 /// `field`, `x := f()` gives `as`, and a `match` guard gives `field`.
-fn implied_parameters(call: &SyntaxNode, ancestors: &[SyntaxNode]) -> (bool, bool) {
+fn implied_parameters(call: &ast::FunctionCall, ancestors: &[SyntaxNode]) -> (bool, bool) {
     let mut up = ancestors.iter().rev();
     let mut parent = up.next();
     if parent.is_some_and(|p| p.kind() == K::NEGATED_FUNCTION_CALL) {
@@ -348,12 +373,14 @@ fn implied_parameters(call: &SyntaxNode, ancestors: &[SyntaxNode]) -> (bool, boo
         return (false, false);
     };
     let field = matches!(parent.kind(), K::FIELD_SHORTHAND | K::MATCH_BRANCH);
-    let assigned = parent.kind() == K::ASSIGNMENT && nth(parent, 1).as_ref() == Some(call);
+    let assigned = ast::Assignment::cast(parent.clone())
+        .and_then(|assignment| assignment.value())
+        .is_some_and(|value| value.syntax() == call.syntax());
     (field, assigned)
 }
 
 fn arguments(
-    call: &SyntaxNode,
+    call: &ast::FunctionCall,
     function: &Function,
     (implied_field, assigned): (bool, bool),
     source: &str,
@@ -411,7 +438,7 @@ fn arguments(
                 let at = || {
                     value
                         .as_ref()
-                        .map_or_else(|| range(source, call), |v| range(source, v))
+                        .map_or_else(|| range(source, call.syntax()), |v| range(source, v))
                 };
                 match function.unnamed_parameter() {
                     None => {
@@ -455,7 +482,7 @@ fn arguments(
             let at = name_node
                 .as_ref()
                 .or(value.as_ref())
-                .map_or_else(|| range(source, call), |n| range(source, n));
+                .map_or_else(|| range(source, call.syntax()), |n| range(source, n));
             out.push(Diagnostic::error(
                 codes::CQL_DUPLICATE_PARAMETER,
                 format!(
@@ -499,9 +526,11 @@ fn arguments(
 
 /// `Name: { ... }`, possibly followed by attributes (`include: [a, b]`).
 fn is_named_subquery(value: &SyntaxNode) -> bool {
-    match value.kind() {
-        K::NAMED_SUBQUERY => true,
-        K::ATTRIBUTED_EXPRESSION => nth(value, 0).is_some_and(|e| e.kind() == K::NAMED_SUBQUERY),
+    match ast::AttributedExpr::cast(value.clone()) {
+        Some(ast::AttributedExpr::Expr(ast::Expr::NamedSubquery(_))) => true,
+        Some(ast::AttributedExpr::AttributedExpression(e)) => {
+            matches!(e.expression(), Some(ast::Expr::NamedSubquery(_)))
+        }
         _ => false,
     }
 }
@@ -509,11 +538,13 @@ fn is_named_subquery(value: &SyntaxNode) -> bool {
 /// A literal value: a bare word or number, or a quoted string. Anything else
 /// (a field reference in an expression, a call, a `?param`) is not checked.
 fn literal<'s>(node: &SyntaxNode, source: &'s str) -> Option<&'s str> {
-    match node.kind() {
-        K::UNQUOTED_PATTERN | K::FIELD_NAME | K::NUMBER | K::BOOLEAN | K::TAG => {
-            Some(text(node, source))
-        }
-        K::STRING => Some(unquote(text(node, source))),
+    match ast::Expr::cast(node.clone())? {
+        ast::Expr::UnquotedPattern(_)
+        | ast::Expr::FieldName(_)
+        | ast::Expr::Number(_)
+        | ast::Expr::Boolean(_)
+        | ast::Expr::Tag(_) => Some(text(node, source)),
+        ast::Expr::String(_) => Some(unquote(text(node, source))),
         _ => None,
     }
 }
@@ -533,11 +564,11 @@ fn parameter_value(
         return;
     }
     let mut values: Vec<SyntaxNode> = Vec::new();
-    if value.kind() == K::ARRAY {
+    if let Some(array) = ast::Array::cast(value.clone()) {
         if !parameter.multi {
             return;
         }
-        values.extend(value.children().filter(|c| c.kind() != K::ERROR));
+        values.extend(array.array_elements().map(|e| e.syntax().clone()));
     } else {
         values.push(value.clone());
     }
@@ -615,11 +646,12 @@ fn value_problem(parameter: &Parameter, lit: &str) -> Option<String> {
     Some(format!("is one of {choices}{numbers}, not `{lit}`"))
 }
 
-fn regex(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
-    let Some(flags) = child(node, K::REGEX_FLAGS) else {
+fn regex(node: &ast::Regex, source: &str, out: &mut Vec<Diagnostic>) {
+    let Some(flags) = node.flags() else {
         return;
     };
-    let bad: String = text(&flags, source)
+    let flags = flags.syntax();
+    let bad: String = text(flags, source)
         .chars()
         .filter(|c| !REGEX_FLAGS.contains(*c))
         .collect();
@@ -627,7 +659,7 @@ fn regex(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
         out.push(Diagnostic::error(
             codes::CQL_REGEX_FLAG,
             format!("unknown regex flag `{bad}`: CQL takes d, g, i, m and F"),
-            range(source, &flags),
+            range(source, flags),
         ));
     }
 }
@@ -639,16 +671,18 @@ fn regex_argument(ancestors: &[SyntaxNode], source: &str) -> bool {
     let [.., call, _list, arg] = ancestors else {
         return false;
     };
-    if call.kind() != K::FUNCTION_CALL {
+    let Some(call) = ast::FunctionCall::cast(call.clone()) else {
         return false;
-    }
-    let Some(function) = Catalog::cached().function(call_name(call, source)) else {
+    };
+    let Some(function) = Catalog::cached().function(call_name(&call, source)) else {
         return true;
     };
-    let parameter = match arg.kind() {
-        K::ARGUMENT => function.unnamed_parameter(),
-        K::NAMED_ARGUMENT => nth(arg, 0).and_then(|n| function.parameter(name_text(&n, source))),
-        _ => None,
+    let parameter = match ast::CallArgument::cast(arg.clone()) {
+        Some(ast::CallArgument::Argument(_)) => function.unnamed_parameter(),
+        Some(ast::CallArgument::NamedArgument(arg)) => arg
+            .name()
+            .and_then(|n| function.parameter(name_text(n.syntax(), source))),
+        None => None,
     };
     parameter.is_some_and(|p| p.ty == "regex")
         || function.category.iter().any(|c| c == "regular-expression")
@@ -686,26 +720,22 @@ fn string(node: &SyntaxNode, ancestors: &[SyntaxNode], source: &str, out: &mut V
     }
 }
 
-/// The call a negated call, or a shorthand's function, makes.
-fn negated_inner(call: SyntaxNode) -> SyntaxNode {
-    if call.kind() == K::NEGATED_FUNCTION_CALL {
-        child(&call, K::FUNCTION_CALL).unwrap_or(call)
-    } else {
-        call
-    }
-}
-
 /// Whether a step aggregates: an aggregate function, possibly negated or
 /// assigned, or a `[...]` stats shorthand.
-fn aggregates(step: &SyntaxNode, source: &str, catalog: &Catalog) -> bool {
-    let call = match step.kind() {
-        K::STATS_SHORTHAND => return true,
-        K::FUNCTION_CALL => Some(step.clone()),
-        K::NEGATED_FUNCTION_CALL => child(step, K::FUNCTION_CALL),
-        K::ASSIGNMENT => nth(step, 1).filter(|v| v.kind() == K::FUNCTION_CALL),
-        K::FIELD_SHORTHAND => nth(step, 1)
-            .filter(|f| matches!(f.kind(), K::FUNCTION_CALL | K::NEGATED_FUNCTION_CALL))
-            .map(negated_inner),
+fn aggregates(step: &ast::Step, source: &str, catalog: &Catalog) -> bool {
+    let call = match step {
+        ast::Step::StatsShorthand(_) => return true,
+        ast::Step::FunctionCall(call) => Some(call.clone()),
+        ast::Step::NegatedFunctionCall(negated) => negated.function(),
+        ast::Step::Assignment(assignment) => match assignment.value() {
+            Some(ast::Expr::FunctionCall(call)) => Some(call),
+            _ => None,
+        },
+        ast::Step::FieldShorthand(shorthand) => match shorthand.function() {
+            Some(ast::CallStep::FunctionCall(call)) => Some(call),
+            Some(ast::CallStep::NegatedFunctionCall(negated)) => negated.function(),
+            None => None,
+        },
         _ => None,
     };
     call.and_then(|c| catalog.function(call_name(&c, source)))
@@ -727,33 +757,34 @@ fn free_text_after_aggregate(
     catalog: &Catalog,
     out: &mut Vec<Diagnostic>,
 ) {
-    let mut queue: Vec<(SyntaxNode, bool)> = root
-        .children()
-        .filter(|n| n.kind() == K::PIPELINE)
-        .map(|n| (n, false))
-        .collect();
+    let mut queue: Vec<(ast::Pipeline, bool)> = Vec::new();
+    if let Some(pipeline) = ast::SourceFile::cast(root.clone()).and_then(|f| f.pipeline()) {
+        queue.push((pipeline, false));
+    }
     while let Some((pipeline, inherited)) = queue.pop() {
         let mut aggregated = inherited;
         let mut after_source = false;
-        for step in pipeline.children() {
-            let mut walk = step.preorder();
+        for step in pipeline.steps() {
+            let mut walk = step.syntax().preorder();
             while let Some(event) = walk.next() {
                 let WalkEvent::Enter(n) = event else {
                     continue;
                 };
                 if n.kind() == K::ERROR {
                     walk.skip_subtree();
-                } else if n.kind() == K::PIPELINE {
+                } else if let Some(nested) = ast::Pipeline::cast(n.clone()) {
                     let body = n
                         .parent()
                         .is_some_and(|p| matches!(p.kind(), K::CASE_BRANCH | K::MATCH_BRANCH));
-                    queue.push((n, aggregated && body));
+                    queue.push((nested, aggregated && body));
                     walk.skip_subtree();
-                } else if aggregated && n.kind() == K::FREE_TEXT {
+                } else if aggregated && let Some(free_text) = ast::FreeText::cast(n.clone()) {
                     // A bare regex is free text too ("Regex literals that are not
                     // particular to a field ... are also free-text-searches"); `*`
                     // (a `case` branch that takes every event) is no search.
-                    let everything = nth(&n, 0).is_some_and(|v| text(&v, source) == "*");
+                    let everything = free_text
+                        .value()
+                        .is_some_and(|v| text(v.syntax(), source) == "*");
                     if !everything {
                         out.push(Diagnostic::error(
                             codes::CQL_FREE_TEXT_AFTER_AGGREGATE,
@@ -781,10 +812,10 @@ fn free_text_after_aggregate(
 }
 
 /// The call a step makes, negated or not.
-fn step_call(step: &SyntaxNode) -> Option<SyntaxNode> {
-    match step.kind() {
-        K::FUNCTION_CALL => Some(step.clone()),
-        K::NEGATED_FUNCTION_CALL => child(step, K::FUNCTION_CALL),
+fn step_call(step: &ast::Step) -> Option<ast::FunctionCall> {
+    match step {
+        ast::Step::FunctionCall(call) => Some(call.clone()),
+        ast::Step::NegatedFunctionCall(negated) => negated.function(),
         _ => None,
     }
 }
@@ -792,7 +823,7 @@ fn step_call(step: &SyntaxNode) -> Option<SyntaxNode> {
 /// What a call may not do after an aggregate or a source function, as the
 /// 1.188/1.190 release notes and the correlate() page say.
 fn order_checks(
-    call: &SyntaxNode,
+    call: &ast::FunctionCall,
     name: &str,
     aggregated: bool,
     after_source: bool,
@@ -836,7 +867,7 @@ fn order_checks(
 }
 
 /// Whether `call` names `parameter` among its arguments.
-fn call_has_parameter(call: &SyntaxNode, parameter: &str, source: &str) -> bool {
+fn call_has_parameter(call: &ast::FunctionCall, parameter: &str, source: &str) -> bool {
     call_arguments(call)
         .into_iter()
         .any(|(n, _)| n.is_some_and(|n| name_text(&n, source).eq_ignore_ascii_case(parameter)))
@@ -851,25 +882,22 @@ fn call_has_parameter(call: &SyntaxNode, parameter: &str, source: &str) -> bool 
 /// the left-nested binary tree that tree-sitter built (`((a or b) or c) or d`,
 /// each node visited before its left side): the last operand first, down to the
 /// third, then the first and the second.
-fn regex_group_under_or(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
-    let operands: Vec<SyntaxNode> = node
-        .children()
-        .filter(|c| !matches!(c.kind(), K::OR | K::ERROR))
-        .collect();
+fn regex_group_under_or(node: &ast::OrFilter, source: &str, out: &mut Vec<Diagnostic>) {
+    let operands: Vec<ast::Filter> = node.filters().collect();
     let order = operands.iter().skip(2).rev().chain(operands.iter().take(2));
     for side in order {
-        if side.kind() != K::FREE_TEXT {
-            continue;
-        }
-        let Some(regex) = nth(side, 0).filter(|v| v.kind() == K::REGEX) else {
+        let ast::Filter::FreeText(side) = side else {
             continue;
         };
-        let pattern = child(&regex, K::REGEX_PATTERN).map_or("", |p| text(&p, source));
+        let Some(ast::FreeTextValue::Regex(regex)) = side.value() else {
+            continue;
+        };
+        let pattern = regex.pattern().map_or("", |p| text(p.syntax(), source));
         if pattern.contains("(?<") || pattern.contains("(?P<") {
             out.push(Diagnostic::warning(
                 codes::CQL_REGEX_GROUP_UNDER_OR,
                 "a regex under `or` extracts no fields: its named groups are ignored; run it as its own step",
-                range(source, &regex),
+                range(source, regex.syntax()),
             ));
         }
     }
@@ -888,29 +916,28 @@ fn link_constraint(node: &SyntaxNode, above: Above, source: &str, out: &mut Vec<
 }
 
 /// `#event_simpleName=Name` where no Falcon event has that name.
-fn event_name(node: &SyntaxNode, source: &str, catalog: &Catalog, out: &mut Vec<Diagnostic>) {
-    let (Some(field), Some(value)) = (nth(node, 0), nth(node, 1)) else {
+fn event_name(node: &ast::FieldFilter, source: &str, catalog: &Catalog, out: &mut Vec<Diagnostic>) {
+    let (Some(field), Some(value)) = (node.field(), node.value()) else {
         return;
     };
-    let field = unquote(text(&field, source));
+    let field = unquote(text(field.syntax(), source));
     if field != "#event_simpleName" && field != "event_simpleName" {
         return;
     }
-    let operator = node
-        .children_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .find(|t| !matches!(t.kind(), K::WHITESPACE | K::LINE_COMMENT | K::BLOCK_COMMENT))
-        .map_or(K::ERROR, |t| t.kind());
+    let operator = node.operator().map_or(K::ERROR, |t| t.kind());
     if !matches!(operator, K::EQ | K::NOT_EQ) {
         return;
     }
     if !matches!(
-        value.kind(),
-        K::UNQUOTED_PATTERN | K::STRING | K::FIELD_NAME
+        value,
+        ast::FilterOperand::UnquotedPattern(_)
+            | ast::FilterOperand::String(_)
+            | ast::FilterOperand::FieldName(_)
     ) {
         return;
     }
-    let name = unquote(text(&value, source));
+    let value = value.syntax();
+    let name = unquote(text(value, source));
     if name.is_empty() || name.contains('*') || catalog.event(name).is_some() {
         return;
     }
@@ -919,7 +946,7 @@ fn event_name(node: &SyntaxNode, source: &str, catalog: &Catalog, out: &mut Vec<
         format!(
             "`{name}` is not a Falcon event the engine knows (names are case-sensitive; a newer sensor may send events the catalog lacks)"
         ),
-        range(source, &value),
+        range(source, value),
     );
     if let Some(s) = catalog.suggest_event(name) {
         d = d.with_suggestion(s);
@@ -927,8 +954,8 @@ fn event_name(node: &SyntaxNode, source: &str, catalog: &Catalog, out: &mut Vec<
     out.push(d);
 }
 
-fn is_correlate(node: &SyntaxNode, source: &str) -> bool {
-    node.kind() == K::FUNCTION_CALL && call_name(node, source).eq_ignore_ascii_case("correlate")
+fn is_correlate(call: &ast::FunctionCall, source: &str) -> bool {
+    call_name(call, source).eq_ignore_ascii_case("correlate")
 }
 
 /// Next-Gen SIEM: `correlate()` takes no other aggregate in the same query.
@@ -936,15 +963,15 @@ fn is_correlate(node: &SyntaxNode, source: &str) -> bool {
 #[derive(Default)]
 struct Correlation {
     has_correlate: bool,
-    outside: Vec<(SyntaxNode, String)>,
+    outside: Vec<(ast::FunctionCall, String)>,
 }
 
 impl Correlation {
     fn see(&mut self, n: &SyntaxNode, above: Above, source: &str, catalog: &Catalog) {
-        if n.kind() != K::FUNCTION_CALL {
+        let Some(n) = ast::FunctionCall::cast(n.clone()) else {
             return;
-        }
-        if is_correlate(n, source) {
+        };
+        if is_correlate(&n, source) {
             self.has_correlate = true;
             return;
         }
@@ -955,10 +982,10 @@ impl Correlation {
             return;
         }
         if let Some(function) = catalog
-            .function(call_name(n, source))
+            .function(call_name(&n, source))
             .filter(|f| f.aggregate)
         {
-            self.outside.push((n.clone(), function.name.clone()));
+            self.outside.push((n, function.name.clone()));
         }
     }
 
@@ -1108,16 +1135,16 @@ mod walk_tests {
     fn correlation_rule_walk(root: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
         let catalog = Catalog::cached();
         let mut has_correlate = false;
-        let mut outside: Vec<(SyntaxNode, &str)> = Vec::new();
+        let mut outside: Vec<(ast::FunctionCall, &str)> = Vec::new();
         walk_with_above(
             root,
             source,
             catalog,
             |n, _, above| {
-                if n.kind() != K::FUNCTION_CALL {
+                let Some(n) = ast::FunctionCall::cast(n.clone()) else {
                     return;
-                }
-                if is_correlate(n, source) {
+                };
+                if is_correlate(&n, source) {
                     has_correlate = true;
                     return;
                 }
@@ -1125,10 +1152,10 @@ mod walk_tests {
                     return;
                 }
                 if let Some(function) = catalog
-                    .function(call_name(n, source))
+                    .function(call_name(&n, source))
                     .filter(|f| f.aggregate)
                 {
-                    outside.push((n.clone(), function.name.as_str()));
+                    outside.push((n, function.name.as_str()));
                 }
             },
             |_| {},
