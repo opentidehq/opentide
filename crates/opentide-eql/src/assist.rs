@@ -1,3 +1,11 @@
+//! Hover, completion and signature help.
+
+use crate::catalog::Catalog;
+use crate::catalog_model::{FunctionRow, ParamRow};
+use crate::syntax::SyntaxKind as K;
+use crate::{MAXSPAN_UNITS, cut, nav, parse_prepared};
+use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+
 const SYNTAX_DOCS: &str = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax";
 
 /// Keywords and operators with a syntax-reference anchor, for hover.

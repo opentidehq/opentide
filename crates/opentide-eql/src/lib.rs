@@ -5,7 +5,7 @@
 //! Builder checks follow `x-pack/plugin/eql/.../parser/LogicalPlanBuilder.java`
 //! and `AbstractBuilder.java`: `maxspan` units, `runs`, sequence and sample
 //! sizes, missing events, pipes, and Endgame syntax Elasticsearch rejects.
-//! `semantics` adds the Verifier's literal type checks and the planner's
+//! `check::semantics` adds the Verifier's literal type checks and the planner's
 //! field-versus-field rule; `lexical` follows the lexer where the grammar
 //! cannot (nested block comments, the expression-depth pre-scan).
 //!
@@ -20,6 +20,7 @@
     clippy::too_many_lines,
     reason = "engine dispatchers match every node kind in one function"
 )]
+mod assist;
 /// The typed AST `cargo xtask codegen` writes from `eql.ungram`. Public but hidden, as SPL's
 /// and KQL's, so that the accessors no check reads yet are not dead code.
 #[doc(hidden)]
@@ -27,6 +28,9 @@
 pub mod ast;
 mod ast_ext;
 mod builder;
+mod catalog;
+mod catalog_model;
+mod check;
 mod ecs;
 mod highlight;
 // The lexer, the comment pre-scan, the parser and the kinds: public but hidden, as the typed
@@ -40,21 +44,17 @@ mod parsed;
 #[doc(hidden)]
 pub mod parser;
 mod regex;
-mod semantics;
 #[doc(hidden)]
 pub mod syntax;
 
+pub use assist::{completions, hover, signature_help};
+pub use catalog::Catalog;
+pub use catalog_model::{FunctionRow, ParamRow, PipeRow};
 pub use ecs::ecs_diagnostics;
 
-use opentide_core::{
-    ByteSpan, CompletionItem, Diagnostic, ParameterInformation, Range, SignatureHelp,
-    SignatureInformation, codes, span_to_range,
-};
-use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
+use opentide_core::{ByteSpan, Diagnostic};
+use opentide_highlight::HighlightToken;
 use opentide_parse::ast::AstNode;
-use serde::Deserialize;
-use std::sync::OnceLock;
-use syntax::SyntaxKind as K;
 
 /// `text[start..end]`, a range this crate computes: a token's bounds, a
 /// character's, or an ASCII byte's, so its ends are char boundaries. A range
@@ -92,7 +92,7 @@ pub struct AnalyzeResult {
 
 /// Parses `source` as Elasticsearch reads it (the lexer ends a block comment where its lexer
 /// does, nested ones too), with what `lexical` finds about its comments.
-fn parse_prepared(source: &str) -> Option<(parsed::Parsed, lexical::Prepared)> {
+pub(crate) fn parse_prepared(source: &str) -> Option<(parsed::Parsed, lexical::Prepared)> {
     let prepared = lexical::prepare(source);
     Some((parsed::parse(source), prepared))
 }
@@ -131,14 +131,14 @@ pub(crate) fn count_visit() {
 
 /// How many elements the analysis's walk visited on this thread.
 #[cfg(test)]
-fn visits() -> usize {
+pub(crate) fn visits() -> usize {
     VISITS.get()
 }
 
 /// Analyze an EQL query: its diagnostics and highlight tokens. The findings'
 /// ranges come from one line table ([`opentide_core::with_line_index`]).
 pub fn analyze(source: &str) -> AnalyzeResult {
-    opentide_core::with_line_index(source, || analyze_lines(source))
+    opentide_core::with_line_index(source, || check::analyze_lines(source))
 }
 
 /// The EQL [`QueryEngine`](opentide_highlight::QueryEngine) (#1953):
@@ -293,3 +293,6 @@ pub fn debug_error_kinds(source: &str) -> Vec<Vec<String>> {
 pub fn debug_node_kinds() -> Vec<String> {
     syntax::node_kinds()
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,9 +2,13 @@
 //! in, by the patterns of the old `highlights.scm` in their order (the first that matches
 //! wins), and the expression-depth pre-scan Elasticsearch runs over the same tokens.
 
+use crate::catalog::Catalog;
 use crate::lexical;
+#[cfg(test)]
+use crate::syntax;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::ByteSpan;
+use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
 use rowan::NodeOrToken;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -230,12 +234,16 @@ fn depth_walk(root: &SyntaxNode) -> Option<ByteSpan> {
 
 /// Each token's capture (`highlight::captures`), a known function's as `function.builtin`.
 #[cfg(test)]
-fn highlight(spec: &HighlightSpec, source: &str, root: &syntax::SyntaxNode) -> Vec<HighlightToken> {
-    highlight_spans(spec, source, highlight::captures(root))
+pub(crate) fn highlight(
+    spec: &HighlightSpec,
+    source: &str,
+    root: &syntax::SyntaxNode,
+) -> Vec<HighlightToken> {
+    highlight_spans(spec, source, captures(root))
 }
 
 /// The semantic tokens of `spans`, with a catalog function's call marked a builtin.
-fn highlight_spans(
+pub(crate) fn highlight_spans(
     spec: &HighlightSpec,
     source: &str,
     mut spans: Vec<(ByteSpan, &'static str)>,

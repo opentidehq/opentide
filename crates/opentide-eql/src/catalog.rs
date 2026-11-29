@@ -1,7 +1,13 @@
-fn functions_toml() -> &'static str {
+//! The function and pipe catalog (`data/catalogs/eql/`), compiled in and
+//! read once.
+
+use crate::catalog_model::{FunctionRow, FunctionsFile, PipeRow, PipesFile};
+use std::sync::OnceLock;
+
+pub(crate) fn functions_toml() -> &'static str {
     opentide_dataset::text!("data/catalogs/eql/functions.toml")
 }
-fn pipes_toml() -> &'static str {
+pub(crate) fn pipes_toml() -> &'static str {
     opentide_dataset::text!("data/catalogs/eql/pipes.toml")
 }
 
@@ -12,7 +18,7 @@ pub struct Catalog {
 }
 
 /// Reads the compiled-in files item by item ([`opentide_core::catalog`]).
-fn files() -> (FunctionsFile, PipesFile) {
+pub(crate) fn files() -> (FunctionsFile, PipesFile) {
     use opentide_core::catalog::{array_items, compiled_in};
     let functions = FunctionsFile {
         functions: compiled_in(

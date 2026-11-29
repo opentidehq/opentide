@@ -1,8 +1,25 @@
+//! The one walk over an EQL tree (ADR 0014 §5a): each node's checks, the
+//! builder's ([`crate::builder`]) and the Verifier's ([`semantics`]), and
+//! each token's capture handed to the highlight ([`crate::highlight`]).
+
+pub(crate) mod semantics;
+
+use crate::catalog::Catalog;
+use crate::highlight::{self, highlight_spans};
+use crate::syntax::SyntaxKind as K;
+use crate::{
+    AnalyzeResult, KEYWORD_WORDS, Lang, SyntaxNode, ast, builder, count_visit, lexical, nav,
+    parse_prepared, parsed, regex,
+};
+use opentide_core::{ByteSpan, Diagnostic, Range, codes, span_to_range};
+use opentide_highlight::HighlightSpec;
+use opentide_parse::ast::AstNode;
+
 #[expect(
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
-fn analyze_lines(source: &str) -> AnalyzeResult {
+pub(crate) fn analyze_lines(source: &str) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     let catalog = Catalog::cached();
     let Some((parsed, prepared)) = parse_prepared(source) else {
@@ -203,6 +220,6 @@ fn check_node(
     }
 }
 
-fn range(source: &str, span: ByteSpan) -> Range {
+pub(crate) fn range(source: &str, span: ByteSpan) -> Range {
     span_to_range(source, span)
 }

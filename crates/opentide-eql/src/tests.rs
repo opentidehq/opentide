@@ -1,6 +1,10 @@
 use super::*;
 
-use opentide_core::Severity;
+use crate::catalog::{files, functions_toml, pipes_toml};
+use crate::catalog_model::{FunctionsFile, PipesFile};
+use crate::highlight::highlight;
+use opentide_core::{Severity, codes};
+use opentide_highlight::HighlightSpec;
 
 /// The item-by-item read is field for field the whole-file parse (ADR 0013).
 #[test]
@@ -146,8 +150,7 @@ fn maxspan_units_follow_the_builder() {
     let c = codes_of("sequence with maxspan=5 [process where true] [file where true]");
     assert!(c.contains(&codes::EQL_MAXSPAN_UNIT.to_string()), "{c:?}");
     assert!(
-        codes_of("sequence with maxspan=500ms [process where true] [file where true]")
-            .is_empty()
+        codes_of("sequence with maxspan=500ms [process where true] [file where true]").is_empty()
     );
 }
 
@@ -217,9 +220,7 @@ fn sequence_shape_checks() {
         codes_of("process where true | head 2147483648")
             .contains(&codes::EQL_PARSE_ERROR.to_string())
     );
-    assert!(
-        codes_of("process where true | head").contains(&codes::EQL_PARSE_ERROR.to_string())
-    );
+    assert!(codes_of("process where true | head").contains(&codes::EQL_PARSE_ERROR.to_string()));
 }
 
 #[test]
@@ -229,8 +230,7 @@ fn elasticsearch_builder_and_lexer_rules() {
         "names resolve case-insensitively"
     );
     assert!(
-        codes_of("process where length(a, b) > 1")
-            .contains(&codes::EQL_FUNCTION_ARITY.to_string())
+        codes_of("process where length(a, b) > 1").contains(&codes::EQL_FUNCTION_ARITY.to_string())
     );
     assert!(
         codes_of("process where between(a, \"x\") == \"\"")
@@ -247,9 +247,7 @@ fn elasticsearch_builder_and_lexer_rules() {
             .contains(&codes::EQL_UNSUPPORTED.to_string())
     );
     assert!(codes_of("PROCESS where true").contains(&codes::EQL_CASE_SENSITIVE.to_string()));
-    assert!(
-        codes_of("process where x == TRUE").contains(&codes::EQL_CASE_SENSITIVE.to_string())
-    );
+    assert!(codes_of("process where x == TRUE").contains(&codes::EQL_CASE_SENSITIVE.to_string()));
     assert!(
         codes_of("process where process.name == \"*.exe\"")
             .contains(&codes::EQL_LITERAL_WILDCARD.to_string())
@@ -424,14 +422,12 @@ fn literal_argument_types_follow_the_verifier() {
     let d = analyze("any where cs-method:\"GET\"").diagnostics;
     assert!(
         d.iter()
-            .any(|d| d.code == codes::EQL_ARGUMENT_TYPE
-                && d.message.contains("`` `cs-method` ``")),
+            .any(|d| d.code == codes::EQL_ARGUMENT_TYPE && d.message.contains("`` `cs-method` ``")),
         "{d:?}"
     );
     // An arity error is reported alone.
     assert!(
-        !codes_of("process where length(1, 2) > 0")
-            .contains(&codes::EQL_ARGUMENT_TYPE.to_string())
+        !codes_of("process where length(1, 2) > 0").contains(&codes::EQL_ARGUMENT_TYPE.to_string())
     );
 }
 
@@ -549,9 +545,7 @@ fn sequences_report_maxspan_for_tide() {
     assert!(found[0].maxspan.is_none());
     let found = sequences("sequence with maxspan=5w [a where true] [b where true]");
     assert_eq!(found[0].maxspan.as_ref().map(|m| m.millis), Some(None));
-    assert!(
-        sequence_maxspans("sequence with maxspan=5w [a where true] [b where true]").is_empty()
-    );
+    assert!(sequence_maxspans("sequence with maxspan=5w [a where true] [b where true]").is_empty());
     assert!(sequences("process where true").is_empty());
     // Without maxspan: a hint, not a warning.
     assert!(has(

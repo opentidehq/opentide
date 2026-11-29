@@ -1,7 +1,11 @@
+//! The serde model of the catalog files (`data/catalogs/eql/`).
+
+use serde::Deserialize;
+
 #[derive(Debug)]
 #[cfg_attr(test, derive(Deserialize), serde(deny_unknown_fields))]
-struct FunctionsFile {
-    functions: Vec<FunctionRow>,
+pub(crate) struct FunctionsFile {
+    pub(crate) functions: Vec<FunctionRow>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -38,8 +42,8 @@ pub struct ParamRow {
 
 #[derive(Debug)]
 #[cfg_attr(test, derive(Deserialize), serde(deny_unknown_fields))]
-struct PipesFile {
-    pipes: Vec<PipeRow>,
+pub(crate) struct PipesFile {
+    pub(crate) pipes: Vec<PipeRow>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
