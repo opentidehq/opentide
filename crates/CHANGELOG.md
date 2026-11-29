@@ -151,6 +151,11 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
+- **`Workspace::invalidate` follows a file that became, stopped being or retargeted a symbolic link** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). An edit of a file the index held took the in-place path even when the file had become a link, or now pointed elsewhere, so the workspace kept the old link record: a later change reported through the new target did not read the link again. Such a change now lists the folders again, which records the link, and sets `identity_changed`.
+
+#### `opentide-lsp`
+
+- **A watcher's change to a symbolic link reaches the workspace as the link** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). `RootChecks::changed` resolved each path through its links before handing it to `Workspace::invalidate`, so a file replaced by a link (or a retargeted link) was named by a file the workspace never read, and its old text stayed. It now resolves the folder only, and the workspace matches the link and what it points at itself.
 
 ## [1.1.0] - 2026-11-26
 
