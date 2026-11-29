@@ -138,6 +138,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-compile`
 
 - **A compile failure's code is a `CompileCode`, and a dry run's usage failure's a `dry_run::UsageCode`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)). `CompileError.code`, `CompileError::new` and `bitdefender::target_error` take a `CompileCode` (`MissingField`, `Failed`, `DatadogTag`, ...) where they took a `&'static str`, and `dry_run::Usage.code` is a `UsageCode`; `as_str()` gives the code as before. The codes reports carry are unchanged. The `opentide` facade re-exports neither.
+- **Deploy compile's helpers return `thiserror` errors, not `String`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)): `duration::{sentinel_seconds, sentinel, elastic_seconds, elastic_amount, elastic_date_math}` return a `duration::DurationError`, `deploy::setup_switch` a `deploy::SwitchError`, `strategy::parse_strategies` a `strategy::StrategyError`, `rule_query::rule_queries` a `rule_query::RuleQueryError`, `promotion::name_error` a `promotion::NameError` and `ci::user_region` a `ci::RegionError`. Each error's text is the message it returned before; call `to_string()` where you need it.
 
 ### Fixed
 
