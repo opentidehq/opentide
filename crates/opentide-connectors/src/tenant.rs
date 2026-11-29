@@ -274,7 +274,7 @@ fn ssl(value: &Json, env: &Environment, mode: Mode) -> Result<bool, String> {
 }
 
 /// Microsoft Graph, which Microsoft Defender's tenants are reached through.
-const GRAPH_HOST: &str = "https://graph.microsoft.com";
+pub(crate) const GRAPH_HOST: &str = "https://graph.microsoft.com";
 /// CrowdStrike's API in its default cloud (US-1).
 const CROWDSTRIKE_HOST: &str = "https://api.crowdstrike.com";
 /// The Log Analytics API, which Microsoft Sentinel's queries run on.
