@@ -17,6 +17,9 @@
 )]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -2052,7 +2055,11 @@ fn cli(ws: &Path, argv: &[&str], env: &[(&str, String)]) -> (i32, String, String
     let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
     let mut out = Vec::new();
     let mut err = stderr.clone();
-    let env = Env::from_pairs(env.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain(env.iter().map(|(k, v)| ((*k).to_owned(), v.clone()))),
+    );
     let code = run_cli(&argv, &env, &host, &mut out, &mut err);
     (code, String::from_utf8(out).unwrap(), stderr.text())
 }
@@ -2114,7 +2121,7 @@ fn pushed(ws: &Path, file: &str) {
 /// `ws` as a repository whose last commit changed each of `files`.
 fn pushed_files(ws: &Path, files: &[&str]) {
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = isolate::command(&mut std::process::Command::new("git"))
             .args([
                 "-c",
                 "init.defaultBranch=main",
@@ -2123,8 +2130,6 @@ fn pushed_files(ws: &Path, files: &[&str]) {
             ])
             .args(args)
             .current_dir(ws)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs([
                 ("GIT_AUTHOR_NAME", "t"),
                 ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),

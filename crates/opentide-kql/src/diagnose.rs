@@ -6,15 +6,16 @@
 
 use crate::highlight::highlight_span;
 use crate::parser::parse_once;
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{is_operator, legacy_kind, span, text, token_at};
 use crate::{
-    Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, check_table_named,
+    Catalog, CatalogRef, Hir, HirOp, TYPED_LITERAL_TYPES, ast, check_table_named,
     overlay_catalog_captures, perf, schema,
 };
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 use opentide_parse::SyntaxError;
+use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -285,15 +286,15 @@ fn same_catalog(a: &CatalogRef, b: &CatalogRef) -> bool {
 fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
     nodes
         .iter()
-        .filter(|n| clean && n.kind() == K::TABULAR_EXPRESSION)
+        .filter(|_| clean)
+        .filter_map(|n| ast::TabularExpression::cast(n.clone()))
         .map(|expr| perf::Pipeline {
-            span: span(expr),
+            span: span(expr.syntax()),
             ops: expr
-                .children()
-                .filter(|op| is_operator(op.kind()))
+                .tabular_operators()
                 .map(|op| perf::Op {
-                    kind: legacy_kind(op.kind()),
-                    span: span(&op),
+                    kind: legacy_kind(op.syntax().kind()),
+                    span: span(op.syntax()),
                 })
                 .collect(),
         })
@@ -319,9 +320,15 @@ fn lower_nodes<N: std::borrow::Borrow<SyntaxNode>>(
         let node = node.borrow();
         match node.kind() {
             K::LET_STATEMENT => {
-                let name = name_of(node)
+                let Some(statement) = ast::LetStatement::cast(node.clone()) else {
+                    continue;
+                };
+                let name = statement
+                    .name()
                     .map(|t| t.text().to_owned())
                     .unwrap_or_default();
+                // The value is the statement's one child node (`LetStatement` in
+                // `kql.ungram`); recovery can put an error node there instead.
                 let value = node
                     .first_child()
                     .map(|v| text(source, &v).to_owned())
@@ -329,7 +336,8 @@ fn lower_nodes<N: std::borrow::Borrow<SyntaxNode>>(
                 lets.push((name, value));
             }
             K::CONTROL_COMMAND => {
-                let name = name_of(node)
+                let name = with_ast(node, |c: ast::ControlCommand| c.name())
+                    .flatten()
                     .map(|t| t.text().to_owned())
                     .unwrap_or_default();
                 return Hir::ControlCommand { name };
@@ -339,6 +347,7 @@ fn lower_nodes<N: std::borrow::Borrow<SyntaxNode>>(
             }
             kind if is_operator(kind) => {
                 let name = if kind == K::KEYWORD_OPERATOR {
+                    // Its first token is its name (`KeywordOperator` in `kql.ungram`).
                     crate::syntax_util::tokens(node)
                         .next()
                         .map_or_else(|| "unknown".to_owned(), |t| t.text().to_owned())
@@ -375,12 +384,12 @@ fn range_of(lines: &LineIndex, range: rowan::TextRange) -> Range {
     ))
 }
 
-/// The first identifier token directly under `node`: the name of a call, a
-/// `let`, a parameter, an unknown operator.
-fn name_of(node: &SyntaxNode) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .find(|t| t.kind() == K::IDENT)
+/// Runs `read` on `node` as the typed node `N`; `None` when it is not one.
+fn with_ast<N: AstNode<Language = Lang>, T>(
+    node: &SyntaxNode,
+    read: impl FnOnce(N) -> T,
+) -> Option<T> {
+    N::cast(node.clone()).map(read)
 }
 
 /// `expected a, b, or c` of a set of kinds.
@@ -445,12 +454,18 @@ fn syntax_error(lines: &LineIndex, tokens: &ErrorTokens, error: &SyntaxError) ->
 
 /// `.show tables`: reported once.
 fn control_commands(nodes: &[SyntaxNode], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
-    if let Some(node) = nodes.iter().find(|n| n.kind() == K::CONTROL_COMMAND) {
-        let name = name_of(node).map_or_else(|| ".".into(), |t| t.text().to_owned());
+    if let Some(command) = nodes
+        .iter()
+        .find(|n| ast::ControlCommand::can_cast(n.kind()))
+        .and_then(|n| ast::ControlCommand::cast(n.clone()))
+    {
+        let name = command
+            .name()
+            .map_or_else(|| ".".into(), |t| t.text().to_owned());
         out.push(Diagnostic::error(
             codes::KQL_CONTROL_COMMAND_UNSUPPORTED,
             format!("KQL control command '.{name}' is not valid in detections"),
-            range_of(lines, node.text_range()),
+            range_of(lines, command.syntax().text_range()),
         ));
     }
 }
@@ -465,7 +480,8 @@ fn operators(
     for node in nodes {
         match node.kind() {
             K::UNKNOWN_OPERATOR => {
-                let name = name_of(node)
+                let name = with_ast(node, |o: ast::UnknownOperator| o.name())
+                    .flatten()
                     .map(|t| t.text().to_owned())
                     .unwrap_or_default();
                 if catalog.operator(&name).is_none() {
@@ -495,8 +511,8 @@ fn operators(
 /// Names bound by `let` or `declare query_parameters` anywhere in the query.
 fn let_names(nodes: &[SyntaxNode]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    let mut add = |node: &SyntaxNode| {
-        if let Some(name) = name_of(node) {
+    let mut add = |name: Option<SyntaxToken>| {
+        if let Some(name) = name {
             names.insert(name.text().to_owned());
         }
     };
@@ -504,11 +520,12 @@ fn let_names(nodes: &[SyntaxNode]) -> BTreeSet<String> {
     // every query (#1646).
     for node in nodes {
         match node.kind() {
-            K::LET_STATEMENT => add(node),
-            K::QUERY_PARAMETERS_STATEMENT => node
-                .children()
-                .filter(|c| c.kind() == K::PARAMETER)
-                .for_each(|c| add(&c)),
+            K::LET_STATEMENT => add(with_ast(node, |s: ast::LetStatement| s.name()).flatten()),
+            K::QUERY_PARAMETERS_STATEMENT => {
+                if let Some(statement) = ast::QueryParametersStatement::cast(node.clone()) {
+                    statement.parameters().for_each(|p| add(p.name()));
+                }
+            }
             _ => {}
         }
     }
@@ -524,16 +541,27 @@ fn functions(
     lets: &BTreeSet<String>,
     out: &mut Vec<Diagnostic>,
 ) {
-    for node in nodes.iter().filter(|n| n.kind() == K::FUNCTION_CALL) {
-        let Some(name_token) = name_of(node) else {
+    for call in nodes
+        .iter()
+        .filter(|n| ast::FunctionCall::can_cast(n.kind()))
+        .filter_map(|n| ast::FunctionCall::cast(n.clone()))
+    {
+        let node = call.syntax();
+        let Some(name_token) = call.name() else {
             continue;
         };
         let name = name_token.text().to_owned();
         let name_range = range_of(lines, name_token.text_range());
-        let parent = node.parent().map(|p| p.kind());
-        let is_plugin = parent == Some(K::EVALUATE_OPERATOR);
+        let parent = node.parent();
+        // `evaluate plugin(...)`: the call is the operator's `plugin`.
+        let is_plugin = parent
+            .as_ref()
+            .is_some_and(|p| ast::EvaluateOperator::can_cast(p.kind()));
         let function = catalog.function(&name);
-        if parent == Some(K::QUALIFIED_TABLE) {
+        if parent
+            .as_ref()
+            .is_some_and(|p| ast::QualifiedTable::can_cast(p.kind()))
+        {
             // A scope of a table in another database (`cluster("c")`,
             // `database("d")`, `workspace("w")`, `app("a")`), not a function.
         } else if lets.contains(&name) {
@@ -654,36 +682,23 @@ fn scalar_operators(
 
 /// Parameters of a function definition that take a table, `(T:(x:string))`
 /// or `(T:(*))`: inside the body their names are tables.
-fn tabular_parameters(definition: &SyntaxNode) -> Vec<String> {
+fn tabular_parameters(definition: &ast::FunctionDefinition) -> Vec<String> {
     definition
-        .children()
-        .filter(|p| p.kind() == K::PARAMETER)
-        .filter(|p| {
-            p.children()
-                .find(|c| c.kind() == K::TYPE)
-                .and_then(|t| t.first_child())
-                .is_some_and(|first| first.kind() == K::TABLE_TYPE)
-        })
-        .filter_map(|p| name_of(&p).map(|t| t.text().to_owned()))
+        .parameters()
+        .filter(|p| p.r#type().and_then(|t| t.table_type()).is_some())
+        .filter_map(|p| p.name().map(|t| t.text().to_owned()))
         .collect()
 }
 
 /// Whether a `union` has `isfuzzy=true`.
-fn is_fuzzy_union(node: &SyntaxNode) -> bool {
-    node.children()
-        .filter(|c| c.kind() == K::OPERATOR_OPTION)
-        .any(|option| {
-            let name = option
-                .children_with_tokens()
-                .filter_map(NodeOrToken::into_token)
-                .find(|t| !matches!(t.kind(), K::WHITESPACE | K::COMMENT))
-                .map(|t| t.text().to_ascii_lowercase());
-            let value = option
-                .children()
-                .find(|c| c.kind() == K::OPTION_VALUE)
-                .map(|v| v.text().to_string().to_ascii_lowercase());
-            name.as_deref() == Some("isfuzzy") && value.as_deref() == Some("true")
-        })
+fn is_fuzzy_union(union: &ast::UnionOperator) -> bool {
+    union.operator_options().any(|option| {
+        let name = option.name().map(|t| t.text().to_ascii_lowercase());
+        let value = option
+            .value()
+            .map(|v| v.syntax().text().to_string().to_ascii_lowercase());
+        name.as_deref() == Some("isfuzzy") && value.as_deref() == Some("true")
+    })
 }
 
 /// The tables a query reads: a source, a join or lookup side, a union leg.
@@ -732,7 +747,7 @@ fn tables(
         let scope = open.last().map_or(0, |&(_, layer)| layer);
         match node.kind() {
             K::FUNCTION_DEFINITION => {
-                let params = tabular_parameters(node);
+                let params = with_ast(node, |d| tabular_parameters(&d)).unwrap_or_default();
                 if !params.is_empty() {
                     scopes.push((scope, params.into_iter().collect()));
                     open.push((depth, scopes.len() - 1));
@@ -743,14 +758,15 @@ fn tables(
                     .checked_sub(1)
                     .and_then(|d| path.get(d))
                     .map(|&i| &nodes[i]);
-                let fuzzy =
-                    parent.is_some_and(|p| p.kind() == K::UNION_OPERATOR && is_fuzzy_union(p));
+                let fuzzy = parent
+                    .and_then(|p| with_ast(p, |u: ast::UnionOperator| is_fuzzy_union(&u)))
+                    .unwrap_or(false);
                 // Another database's table (`database("d").T`) is not this
                 // workspace's to check.
-                let elsewhere = parent.is_some_and(|p| p.kind() == K::QUALIFIED_TABLE);
+                let elsewhere = parent.is_some_and(|p| ast::QualifiedTable::can_cast(p.kind()));
                 if !fuzzy
                     && !elsewhere
-                    && let Some(name) = crate::syntax_util::table_token(node)
+                    && let Some(name) = with_ast(node, |t: ast::TableRef| t.table()).flatten()
                 {
                     check_table_named(
                         crate::schema::unquote_name(name.text()),

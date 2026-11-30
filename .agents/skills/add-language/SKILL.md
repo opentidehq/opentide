@@ -20,10 +20,10 @@ why a box does not apply.
 - `opentide-eql` and `opentide-yaral`: analysis that reads the tree through the generated
   accessors of its `.ungram` (`src/semantics.rs`, `src/analysis/`), never children by kind.
 - `opentide-falco`: the smallest complete crate (`build.rs`, catalogs from a generator, block
-  context from Tide). Its two parsers, a libsinsp port for the verdicts beside a tree that only
-  highlights and has no `.ungram`, are an exception (#1612): do not copy them.
+  context from Tide). Its port of libsinsp's parser, which still reads what its tree cannot
+  stand for (`src/lower.rs` and `src/lib.rs` say what), is an exception (#1612): do not copy it.
 - `opentide-lucene`: the single walk for the checks and the highlight (ADR 0014 §5a,
-  `src/tree.rs`).
+  `src/check.rs` on `src/tree.rs`'s `walk_once`).
 - `opentide-exabeam`: a language whose specification ships a reference checker. Record the
   checker's verdicts as a conformance corpus (`scripts/engine/sync_exabeam_conformance.py`) and
   hold the one tree to them. Its port of the checker as a second, verdict parser beside a tree for
@@ -54,11 +54,16 @@ highlighter is not a language, and a platform whose language is unspecified gets
 
 **The existing exceptions**, each with what owns it, listed here once; `EXCEPTIONS` in
 [`xtask/src/languages.rs`](../../../xtask/src/languages.rs) holds the same gaps for
-`cargo xtask check-languages`. A change that closes one removes its entry (the check fails on an
-entry that waives nothing); a new language adds none.
+`cargo xtask check-languages`, but for Falco's, which no artefact stands for. A change that
+closes one removes its entry (the check fails on an entry that waives nothing); a new language
+adds none.
 
-- Falco and Exabeam: two parsers, a hand-written verdict parser beside a CST that only
-  highlights, and no `.ungram` (#1612).
+- Exabeam: two parsers, a hand-written verdict parser beside a CST that only highlights, and
+  no `.ungram` (#1612).
+- Falco: one parse. The highlight reads the tree's kinds and the checks read libsinsp's AST off
+  its typed AST (`src/lower.rs`), but a port of libsinsp's parser beside it reads syntax errors,
+  texts list expansion rewrote, tunings and the lexing differences `lower.rs` lists (#1612). It
+  has no `EXCEPTIONS` entry.
 - Datadog, CQL and SPL generate a typed AST that no analysis reads; KQL's is read only by its
   conformance hooks (`src/inspect.rs`) (#2236).
 - kuery and Lucene, whose trees have a few kinds, and YARA, which reads `yara-x-parser`'s tree,

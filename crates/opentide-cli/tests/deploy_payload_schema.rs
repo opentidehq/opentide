@@ -17,6 +17,8 @@
     reason = "a test: a fixture, a run or a schema that fails is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
 
@@ -57,6 +59,7 @@ fn document(cwd: &Path, args: &[&str]) -> Value {
     for name in ["CI", "GITHUB_ACTIONS", "TF_BUILD", "DEPLOYMENT_PLAN"] {
         command.env_remove(name);
     }
+    isolate::command(&mut command);
     let output = command.output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str(stdout.trim()).unwrap_or_else(|error| {
