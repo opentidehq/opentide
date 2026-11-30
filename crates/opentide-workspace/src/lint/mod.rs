@@ -2333,9 +2333,17 @@ impl crate::Workspace {
         let selected = files.map(|files| {
             let mut named: Vec<PathBuf> = Vec::with_capacity(files.len());
             for file in files {
-                let found = self.index().sources.iter().find(|source| {
-                    source.path == *file || self.links().get(&source.path) == Some(file)
-                });
+                // The file's own name before a link's: the findings are the
+                // file's once (#2315).
+                let sources = &self.index().sources;
+                let found = sources
+                    .iter()
+                    .find(|source| source.path == *file)
+                    .or_else(|| {
+                        sources
+                            .iter()
+                            .find(|source| self.links().get(&source.path) == Some(file))
+                    });
                 // A file the workspace holds no object of (an unsaved buffer)
                 // is left as asked: the run refuses it, as before.
                 named.push(found.map_or_else(|| file.clone(), |source| source.path.clone()));

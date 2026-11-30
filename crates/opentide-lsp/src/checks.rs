@@ -15,7 +15,7 @@ use opentide_workspace::validate::{
 use opentide_workspace::{
     Change, Diagnostic, FileSystem, MemoryFs, OpenError, Options, OsFs, RootOptions, Workspace,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -1055,19 +1055,38 @@ fn by_file(
     // and `metadata_recommended` (#926), `reviewed_before_modified`, and
     // `recommended_field_missing`
     // as a note (opentide 0.28.1, language-server #250).
-    let lint = workspace.editor_lint(files).into_iter().map(|finding| {
-        let mut diagnostic = finding.diagnostic;
-        if diagnostic.code == lint::codes::FILENAME {
-            // The rename quick fix's suggestion: the file name the object
-            // should have, beside the file.
-            diagnostic.suggestion = finding
-                .entry
-                .expected
-                .as_deref()
-                .and_then(|expected| Path::new(expected).file_name())
-                .map(|name| name.to_string_lossy().into_owned());
-        }
-        diagnostic
+    let lint: Vec<Diagnostic> = workspace
+        .editor_lint(files)
+        .into_iter()
+        .map(|finding| {
+            let mut diagnostic = finding.diagnostic;
+            if diagnostic.code == lint::codes::FILENAME {
+                // The rename quick fix's suggestion: the file name the object
+                // should have, beside the file.
+                diagnostic.suggestion = finding
+                    .entry
+                    .expected
+                    .as_deref()
+                    .and_then(|expected| Path::new(expected).file_name())
+                    .map(|name| name.to_string_lossy().into_owned());
+            }
+            diagnostic
+        })
+        .collect();
+    // A link to an object file and the file it names are two entries of one
+    // file (#2267): lint reads each under its own name, and the findings are
+    // placed by the file, so the file's own name stands for it (#2315).
+    let own: HashSet<PathBuf> = lint
+        .iter()
+        .filter_map(|finding| finding.file_path.as_deref())
+        .filter(|file| !names_a_link(fs.as_ref(), file))
+        .map(|file| fs.resolve(file))
+        .collect();
+    let lint = lint.into_iter().filter(|finding| {
+        finding
+            .file_path
+            .as_deref()
+            .is_none_or(|file| !names_a_link(fs.as_ref(), file) || !own.contains(&fs.resolve(file)))
     });
     for finding in run
         .report
@@ -1082,6 +1101,16 @@ fn by_file(
         by_file.entry(fs.resolve(file)).or_default().push(finding);
     }
     by_file
+}
+
+/// Whether `file`, a path as the workspace names an object file, is a
+/// symbolic link to another file: its own folder resolved, it leads
+/// elsewhere.
+fn names_a_link(fs: &dyn FileSystem, file: &Path) -> bool {
+    match (file.parent(), file.file_name()) {
+        (Some(folder), Some(name)) => fs.resolve(file) != fs.resolve(folder).join(name),
+        _ => false,
+    }
 }
 
 /// `validate`'s findings on `files`, as `opentide validate --file` reports
