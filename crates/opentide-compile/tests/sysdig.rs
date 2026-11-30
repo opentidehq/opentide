@@ -66,7 +66,7 @@ fn body_with(top: &str, block: &str) -> Result<String, (String, String)> {
     let rule = Rule::new(object.root().unwrap(), None);
     sysdig::compile_body(&cx, &rule, None)
         .map(|body| body.to_compact())
-        .map_err(|error| (error.code.to_owned(), error.reason))
+        .map_err(|error| (error.code.as_str().to_owned(), error.reason))
 }
 
 fn details(block: &str) -> Json {
@@ -495,7 +495,11 @@ fn a_block_the_model_refuses_fails_at_its_field() {
             .into_iter()
             .chain(field.split('.'))
             .collect();
-        assert_eq!(error.code, "compile_failed", "{field}: {error}");
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::Failed,
+            "{field}: {error}"
+        );
         assert_eq!(error.field, at, "{field}: {error}");
         assert!(
             error

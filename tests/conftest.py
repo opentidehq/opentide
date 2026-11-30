@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
@@ -57,14 +58,27 @@ _GIT_LOCATION_ENV = (
 
 
 @pytest.fixture(autouse=True)
-def _isolate_git_location_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate_git_location_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
     """Remove the repository-location ``GIT_*`` family for every test.
 
     Applies to all tests, not only the git ones: any test that shells out to a
     tool which itself invokes git inherits the same hazard.
+
+    Then stop git's search, and opentide's, at the temporary folders: with
+    ``TMPDIR`` (or ``--basetemp``) inside a checkout, a test folder with no
+    repository of its own would find that checkout, and ``opentide setup
+    hooks`` install a hook into the ``.git/hooks`` every worktree of the
+    clone shares. A ceiling not above a test's working directory (the
+    checkout itself) changes nothing.
     """
     for name in _GIT_LOCATION_ENV:
         monkeypatch.delenv(name, raising=False)
+    ceilings = dict.fromkeys(
+        os.path.realpath(path) for path in (tempfile.gettempdir(), tmp_path_factory.getbasetemp())
+    )
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", os.pathsep.join(ceilings))
 
 
 #: The variables that make a CI run a pull or merge request run. A GitHub

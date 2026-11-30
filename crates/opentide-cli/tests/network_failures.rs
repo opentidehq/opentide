@@ -26,6 +26,9 @@
     reason = "a test helper: a broken stand-in is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -103,8 +106,12 @@ fn run_at(ws: &Path, words: &[&str], env: &[(&str, &str)], interrupt: &Interrupt
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
     let env = Env::from_pairs(
-        env.iter()
-            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        isolate::env()
+            .into_iter()
+            .chain(
+                env.iter()
+                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
+            )
             .chain([("HOME".to_owned(), home.display().to_string())]),
     );
     let mut out = Vec::new();

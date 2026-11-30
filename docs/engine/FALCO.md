@@ -26,6 +26,8 @@ Pinned revisions: libs `f13bc241815d463be433e947b90f42713df1abf9`, falco `b3c37f
 | Falco default rules (`falcosecurity/rules`, plugin rules) | 241 conditions across six sources, unmodified | 241 / 241 clean (no finding), every broken twin a parse error | `crates/opentide-analysis/tests/external_falco.rs` |
 | Public rules converted to opentide (`crates/testdata/workspaces/falco/`) | 9 rules (syscall, k8s_audit, aws_cloudtrail, a tuning) | clean end to end, every injected fault reported where it is written | `crates/opentide-analysis/tests/falco_rules.rs` |
 | the tree (highlighting, `src/cst.rs`) | the 376 accepted libs inputs | 375 / 376 (`test.op existsand macro`, below) | `tests/tree_agreement.rs` |
+| libsinsp's AST read off the tree (`src/lower.rs`, #1612) | libs' parser and compiler inputs, the corpus and the default rules, each with every prefix and every one-character deletion and insertion | the parser's AST, spans and values included, wherever the tree stands for the text; every default rule read off the tree | `tests/lowering.rs` |
+| the tree against `src/falco.ungram` | every tree without an error of libs' inputs, the corpus and the default rules | conforms; every accessor returns what the grammar declares | `tests/ast_conformance.rs` |
 
 Both harnesses were checked to fail when the engine is wrong (a reordered list-operator table, a numeric operator table that allows everything).
 
