@@ -809,11 +809,14 @@ impl delegate::Revision for Resolve<'_> {
             .ok_or_else(|| self.refuse("@{upstream} needs a branch".to_owned()))?;
         let upstream = upstream_ref(&self.repo.git_dir, &branch)
             .ok_or_else(|| self.refuse(format!("branch {branch} has no upstream")))?;
-        let upstream = upstream.map_err(|merge| {
-            self.refuse(format!(
-                "the upstream of {branch}, {merge}, is fetched by none of its remote's refspecs"
-            ))
-        })?;
+        let upstream = match upstream {
+            Upstream::Mapped(reference) => reference,
+            Upstream::Unfetched { merge } => {
+                return Err(self.refuse(format!(
+                    "the upstream of {branch}, {merge}, is fetched by none of its remote's refspecs"
+                )));
+            }
+        };
         self.find_ref(upstream.as_bytes().as_bstr()).map_err(|_| {
             self.refuse(format!(
                 "the upstream of {branch}, {upstream}, is not in the checkout"
@@ -2398,19 +2401,30 @@ fn upstream(git_dir: &Path, branch: &str) -> Option<(String, bool)> {
     }
 }
 
+/// What `<branch>@{upstream}` names.
+enum Upstream {
+    /// The reference it maps to.
+    Mapped(String),
+    /// The merge reference, which none of the remote's refspecs fetches.
+    Unfetched {
+        /// `branch.<b>.merge`.
+        merge: String,
+    },
+}
+
 /// The reference `<branch>@{upstream}` names, as git maps it: with
 /// `branch.<b>.remote = .` the merge reference itself; otherwise the merge
 /// reference mapped through the first of the remote's fetch refspecs that
-/// matches it. `None` when the branch has no upstream; `Err(merge)` when no
-/// refspec fetches it.
-fn upstream_ref(git_dir: &Path, branch: &str) -> Option<Result<String, String>> {
+/// matches it. `None` when the branch has no upstream; [`Upstream::Unfetched`]
+/// when no refspec fetches it.
+fn upstream_ref(git_dir: &Path, branch: &str) -> Option<Upstream> {
     let config = config(git_dir)?;
     let remote = config.string(format!("branch.{branch}.remote").as_str())?;
     let merge = config.string(format!("branch.{branch}.merge").as_str())?;
     let remote = remote.to_str().ok()?;
     let merge = merge.to_str().ok()?.to_owned();
     if remote == "." {
-        return Some(Ok(merge));
+        return Some(Upstream::Mapped(merge));
     }
     let specs = config
         .strings(format!("remote.{remote}.fetch").as_str())
@@ -2432,7 +2446,7 @@ fn upstream_ref(git_dir: &Path, branch: &str) -> Option<Result<String, String>> 
             _ => None,
         }
     });
-    Some(mapped.ok_or(merge))
+    Some(mapped.map_or(Upstream::Unfetched { merge }, Upstream::Mapped))
 }
 
 /// The baseline refs to try, most specific first (`candidate_refs`), and
