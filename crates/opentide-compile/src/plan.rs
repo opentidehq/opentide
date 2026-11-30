@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
+use opentide_schema::configuration::models::DEFAULT_MAX_CHANGED_RULES;
 use opentide_schema::node::{Node, Value};
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::FileSystem;
@@ -764,6 +765,113 @@ pub fn action(
     }
 }
 
+/// The environment variable that lets a deploy change more rules on one
+/// tenant than `max_changed_rules` allows, as `--allow-bulk` does.
+pub const ALLOW_BULK_ENV: &str = "OPENTIDE_ALLOW_BULK";
+
+/// The most rules a deploy may change on one tenant without being asked:
+/// `deployment.max_changed_rules` of the configuration, or the default when it
+/// sets none (or something that is not a whole number from 0). `0` is no
+/// limit.
+pub fn max_changed_rules(config: &Json) -> usize {
+    let default = usize::try_from(DEFAULT_MAX_CHANGED_RULES).unwrap_or_default();
+    // `deployment.toml`'s `[deployment]` table: the file's key, then the table's.
+    config
+        .get("deployment")
+        .and_then(|file| file.get("deployment"))
+        .and_then(|settings| settings.get("max_changed_rules"))
+        .and_then(Json::as_i64)
+        .map_or(default, |limit| usize::try_from(limit).unwrap_or(default))
+}
+
+/// A tenant a deploy would change more rules on than `max_changed_rules`
+/// allows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bulk {
+    /// The platform.
+    pub platform: String,
+    /// The tenant.
+    pub tenant: String,
+    /// The rules the run would create, update, disable or delete there.
+    pub changes: usize,
+}
+
+impl Bulk {
+    /// `{platform, tenant, changes}`.
+    pub fn to_json(&self) -> Json {
+        let mut row = Object::new();
+        row.insert("platform".into(), self.platform.clone().into());
+        row.insert("tenant".into(), self.tenant.clone().into());
+        row.insert(
+            "changes".into(),
+            Json::Int(i64::try_from(self.changes).unwrap_or(i64::MAX)),
+        );
+        Json::Object(row)
+    }
+}
+
+/// The tenants `changes` changes more than `limit` rules on, in the order the
+/// plan reaches them. A change that would fail is not made; a platform with no
+/// tenant has none to name. `limit` 0 allows any number.
+pub fn bulk(changes: &[Change], limit: usize) -> Vec<Bulk> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut counts: IndexMap<(&str, &str), usize> = IndexMap::new();
+    for change in changes.iter().filter(|change| !change.fails) {
+        if let Some(tenant) = &change.tenant {
+            *counts
+                .entry((change.platform.as_str(), tenant.as_str()))
+                .or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count > limit)
+        .map(|((platform, tenant), changes)| Bulk {
+            platform: platform.to_owned(),
+            tenant: tenant.to_owned(),
+            changes,
+        })
+        .collect()
+}
+
+/// The `bulk` of a result: the `limit` and each tenant over it.
+pub fn bulk_json(over: &[Bulk], limit: usize) -> Json {
+    let mut found = Object::new();
+    found.insert(
+        "limit".into(),
+        Json::Int(i64::try_from(limit).unwrap_or(i64::MAX)),
+    );
+    found.insert(
+        "tenants".into(),
+        Json::Array(over.iter().map(Bulk::to_json).collect()),
+    );
+    Json::Object(found)
+}
+
+/// What a deploy that would change more than `limit` rules on the tenants
+/// `over` says: each tenant with its count, and how to go on.
+pub fn bulk_message(over: &[Bulk], limit: usize) -> String {
+    let tenants = over
+        .iter()
+        .map(|found| {
+            format!(
+                "{} tenant '{}' would change {} (the limit is {limit})",
+                found.platform,
+                found.tenant,
+                plural(found.changes, "rule"),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    format!(
+        "{tenants}. A change this wide is usually a migration, rename or reformat: check the diff, \
+         then pass --allow-bulk (or set {ALLOW_BULK_ENV}=1 in CI), or raise max_changed_rules under \
+         [deployment] in deployment.toml"
+    )
+}
+
 /// Changes per action, every action present; a change that would fail counts
 /// under none.
 pub fn tally(changes: &[Change]) -> IndexMap<&'static str, usize> {
@@ -906,6 +1014,116 @@ mod tests {
 
     fn json(yaml: &str) -> Json {
         Json::from_node(opentide_schema::node::load(yaml).unwrap().root().unwrap())
+    }
+
+    fn change_on(platform: &str, tenant: Option<&str>, uuid: &str, fails: bool) -> Change {
+        Change {
+            platform: platform.to_owned(),
+            tenant: tenant.map(str::to_owned),
+            uuid: uuid.to_owned(),
+            name: uuid.to_owned(),
+            status: "STAGING".to_owned(),
+            action: "upsert",
+            fails,
+            retired: false,
+        }
+    }
+
+    /// The limit is the configuration's, 50 when it names none, and an unusable
+    /// value is not read as "no limit".
+    #[test]
+    fn the_bulk_limit_is_the_configurations_and_fifty_without_one() {
+        assert_eq!(max_changed_rules(&json("statuses: []\n")), 50);
+        assert_eq!(
+            max_changed_rules(&json("deployment: {deployment: {max_changed_rules: 7}}\n")),
+            7
+        );
+        assert_eq!(
+            max_changed_rules(&json("deployment: {deployment: {max_changed_rules: 0}}\n")),
+            0
+        );
+        assert_eq!(
+            max_changed_rules(&json("deployment: {deployment: {}}\n")),
+            50
+        );
+        assert_eq!(
+            max_changed_rules(&json("deployment: {deployment: {max_changed_rules: -3}}\n")),
+            50
+        );
+        assert_eq!(
+            max_changed_rules(&json(
+                "deployment: {deployment: {max_changed_rules: many}}\n"
+            )),
+            50
+        );
+    }
+
+    /// The count is per platform and tenant: the same tenant name on two
+    /// platforms is two tenants; a change over the limit is the one more than
+    /// it; a change that would fail, and one with no tenant, is not counted.
+    #[test]
+    fn the_bulk_guard_counts_the_changes_of_each_tenant() {
+        let mut changes = Vec::new();
+        for n in 0..3 {
+            changes.push(change_on("splunk", Some("lab"), &format!("s{n}"), false));
+            changes.push(change_on("sentinel", Some("lab"), &format!("e{n}"), false));
+        }
+        changes.push(change_on("splunk", Some("prod"), "p0", false));
+        changes.push(change_on("splunk", None, "none", false));
+        // At the limit is allowed; one more is not.
+        assert_eq!(bulk(&changes, 3), Vec::new());
+        let over = bulk(&changes, 2);
+        assert_eq!(
+            over,
+            vec![
+                Bulk {
+                    platform: "splunk".to_owned(),
+                    tenant: "lab".to_owned(),
+                    changes: 3,
+                },
+                Bulk {
+                    platform: "sentinel".to_owned(),
+                    tenant: "lab".to_owned(),
+                    changes: 3,
+                },
+            ]
+        );
+        // A rule that would fail is not a change; 0 is no limit.
+        changes.push(change_on("splunk", Some("lab"), "s3", true));
+        assert_eq!(bulk(&changes, 3), Vec::new());
+        assert_eq!(bulk(&changes, 0), Vec::new());
+        assert_eq!(
+            bulk_json(&over, 2).to_compact(),
+            r#"{"limit":2,"tenants":[{"platform":"splunk","tenant":"lab","changes":3},{"platform":"sentinel","tenant":"lab","changes":3}]}"#
+        );
+    }
+
+    /// The message names each tenant, its count and the limit, and every way
+    /// on.
+    #[test]
+    fn the_bulk_message_names_the_tenants_and_the_way_on() {
+        let over = [
+            Bulk {
+                platform: "splunk".to_owned(),
+                tenant: "lab".to_owned(),
+                changes: 1,
+            },
+            Bulk {
+                platform: "sentinel".to_owned(),
+                tenant: "prod".to_owned(),
+                changes: 120,
+            },
+        ];
+        let message = bulk_message(&over, 0);
+        for part in [
+            "splunk tenant 'lab' would change 1 rule (the limit is 0)",
+            "sentinel tenant 'prod' would change 120 rules (the limit is 0)",
+            "--allow-bulk",
+            "OPENTIDE_ALLOW_BULK=1",
+            "max_changed_rules",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
     }
 
     /// A rule file without a name or a uuid fails the plan, naming the file

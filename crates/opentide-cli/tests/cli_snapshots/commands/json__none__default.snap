@@ -12763,6 +12763,21 @@ exit: 0
           "default": false,
           "envvars": [],
           "flags": [
+            "--allow-bulk"
+          ],
+          "help": "Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt",
+          "is_flag": true,
+          "multiple": false,
+          "name": "allow_bulk",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
             "--prune"
           ],
           "help": "With --strategy RELEASE: retire (delete) the rules deployed earlier whose rule file is gone: those the run's diff deleted, or with --all those deployment state records and no file holds. Without it, deploy only warns about them",

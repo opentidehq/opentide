@@ -72,6 +72,8 @@ pub struct Args {
     /// `--prune`: the plan shows the rules whose file is gone, retired
     /// (#1713).
     pub prune: bool,
+    /// `--allow-bulk`.
+    pub allow_bulk: bool,
 }
 
 impl From<&crate::tree::DeployArgs> for Args {
@@ -85,10 +87,18 @@ impl From<&crate::tree::DeployArgs> for Args {
             plan: args.plan.clone(),
             skip_promotion: args.skip_promotion,
             prune: args.prune,
+            allow_bulk: args.allow_bulk,
             wide: args.wide,
             keep_deprecated: args.keep_deprecated.get(),
         }
     }
+}
+
+/// Whether the run may change more rules on a tenant than `max_changed_rules`
+/// allows: `--allow-bulk`, `OPENTIDE_ALLOW_BULK` read as a boolean, or `--all`,
+/// which asks for every rule file by itself.
+pub fn bulk_allowed(allow_bulk: bool, all: bool, env: &Env) -> bool {
+    allow_bulk || all || env.boolean(opentide_compile::plan::ALLOW_BULK_ENV) == Some(true)
 }
 
 /// What the run knows about where it is.
@@ -314,9 +324,38 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         }
     }
     with_retirements(&mut result, args, cx, &workspace, &owned);
+    with_bulk(&mut result, args, cx, &owned);
     // The index is large on a heavy workspace (see `app::release`).
     crate::app::release(workspace);
     result
+}
+
+/// The tenants the plan changes more rules on than `max_changed_rules`
+/// allows: a real deploy would stop at them (`deploy_bulk_refused`), so the
+/// dry run says so, as a warning and under `bulk`, and still plans. Nothing
+/// when the run is allowed to (`--allow-bulk`, `OPENTIDE_ALLOW_BULK`, `--all`).
+fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
+    if bulk_allowed(args.allow_bulk, args.all, cx.env) {
+        return;
+    }
+    let planned: Vec<opentide_compile::plan::Change> = match dry.result.get("changes") {
+        Some(Json::Array(rows)) => rows.iter().filter_map(change_of).collect(),
+        _ => return,
+    };
+    let limit = opentide_compile::plan::max_changed_rules(&owned.config);
+    let over = opentide_compile::plan::bulk(&planned, limit);
+    if over.is_empty() {
+        return;
+    }
+    dry.warnings.push(format!(
+        "a real deploy would stop: {}",
+        opentide_compile::plan::bulk_message(&over, limit)
+    ));
+    let found = opentide_compile::plan::bulk_json(&over, limit);
+    dry.outcome.data.insert("bulk".to_owned(), found.clone());
+    if let Json::Object(members) = &mut dry.result {
+        members.insert("bulk".to_owned(), found);
+    }
 }
 
 /// `--prune` needs a RELEASE run and no selection; an unknown strategy is
