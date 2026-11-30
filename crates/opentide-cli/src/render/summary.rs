@@ -290,26 +290,39 @@ fn rule_line(uuid: &str, entry: Option<&Json>) -> String {
     line
 }
 
-/// Whether a tenant's dry-run body is no request at all: `null` (a rule to
+/// Whether a tenant's dry-run body is no body at all: `null` (a rule to
 /// delete, or to disable with no recorded id) or an empty list of writes.
 fn sends_nothing(body: &Json) -> bool {
     body.is_null() || body.as_array().is_some_and(Vec::is_empty)
 }
 
+/// What a tenant's body is made of, for comparing tenants: the body of each
+/// request, not its URL, which holds the tenant's own host.
+fn compared(body: &Json) -> Json {
+    match body {
+        Json::Array(requests) => Json::Array(requests.iter().map(compared).collect()),
+        Json::Object(members) => members.get("body").cloned().unwrap_or_else(|| body.clone()),
+        other => other.clone(),
+    }
+}
+
 /// What the tenants of a rule's `bodies` do not share: the tenants grouped by
 /// the body each receives, when more than one body is sent, and the tenants
-/// that are sent nothing. None when every tenant receives the same.
+/// that are sent none. Nothing when every tenant receives the same.
 fn tenant_notes(entry: &Json) -> Vec<String> {
     let bodies = members(entry, "bodies");
-    let mut groups: Vec<(&Json, Vec<&str>)> = Vec::new();
+    let mut groups: Vec<(Json, Vec<&str>)> = Vec::new();
     let mut nothing: Vec<&str> = Vec::new();
     for (tenant, body) in bodies {
         if sends_nothing(body) {
             nothing.push(tenant);
-        } else if let Some((_, tenants)) = groups.iter_mut().find(|(shown, _)| *shown == body) {
+            continue;
+        }
+        let shown = compared(body);
+        if let Some((_, tenants)) = groups.iter_mut().find(|(seen, _)| *seen == shown) {
             tenants.push(tenant);
         } else {
-            groups.push((body, vec![tenant]));
+            groups.push((shown, vec![tenant]));
         }
     }
     let list = |tenants: &[&str]| {
@@ -325,7 +338,7 @@ fn tenant_notes(entry: &Json) -> Vec<String> {
         notes.push(format!("body differs by tenant: {}", groups.join(" | ")));
     }
     if !nothing.is_empty() {
-        notes.push(format!("nothing is sent to {}", list(&nothing)));
+        notes.push(format!("no body is sent to {}", list(&nothing)));
     }
     notes
 }
@@ -658,7 +671,7 @@ mod tests {
             r#"{
               "dry_run": true, "status": "completed", "ok": true,
               "message": "Plan: 3 to create",
-              "plan": {"datadog": ["u1", "u2", "u3"]},
+              "plan": {"datadog": ["u1", "u2", "u3", "u4"]},
               "tenants": {"datadog": {"eu": ["u1", "u2", "u3"], "us": ["u1", "u2", "u3"],
                                       "ap": ["u1", "u2", "u3"]}},
               "payloads": {"datadog": [
@@ -667,7 +680,10 @@ mod tests {
                 {"uuid": "u2", "name": "Same", "api_request": {"b": 1}, "tenant": "eu",
                  "bodies": {"eu": {"b": 1}, "us": {"b": 1}, "ap": {"b": 1}}},
                 {"uuid": "u3", "name": "Partly", "api_request": {"b": 1}, "tenant": "eu",
-                 "bodies": {"eu": {"b": 1}, "us": null, "ap": []}}
+                 "bodies": {"eu": {"b": 1}, "us": null, "ap": []}},
+                {"uuid": "u4", "name": "Hosts", "tenant": "eu",
+                 "bodies": {"eu": [{"method": "POST", "url": "https://eu/x", "body": {"b": 1}}],
+                            "us": [{"method": "POST", "url": "https://us/x", "body": {"b": 1}}]}}
               ]}
             }"#,
         )
@@ -679,9 +695,11 @@ mod tests {
         );
         assert!(summary.contains("- Same (`u2`)\n"), "{summary}");
         assert!(
-            summary.contains("- Partly (`u3`) — nothing is sent to `us`, `ap`\n"),
+            summary.contains("- Partly (`u3`) — no body is sent to `us`, `ap`\n"),
             "{summary}"
         );
+        // Tenants that differ only in the host a request goes to share a body.
+        assert!(summary.contains("- Hosts (`u4`)\n"), "{summary}");
     }
 
     #[test]

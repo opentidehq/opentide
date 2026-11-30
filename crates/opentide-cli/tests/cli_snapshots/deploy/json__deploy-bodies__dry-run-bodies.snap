@@ -211,13 +211,21 @@ exit: 0
       },
       {
         "api_request": {
-          "isEnabled": false,
-          "version": "<tenant-read:version>"
+          "body": {
+            "isEnabled": false,
+            "version": "<tenant-read:version>"
+          },
+          "method": "PUT",
+          "path": "/api/v2/security_monitoring/rules/abc-123-eu"
         },
         "bodies": {
           "eu": {
-            "isEnabled": false,
-            "version": "<tenant-read:version>"
+            "body": {
+              "isEnabled": false,
+              "version": "<tenant-read:version>"
+            },
+            "method": "PUT",
+            "path": "/api/v2/security_monitoring/rules/abc-123-eu"
           },
           "us": null
         },

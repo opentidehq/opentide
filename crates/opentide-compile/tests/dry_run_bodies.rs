@@ -138,7 +138,7 @@ fn a_rule_to_disable_is_shown_as_the_disable_alone() {
     let bodies = bodies(&shown);
     assert_eq!(
         bodies["eu"].to_compact(),
-        r#"{"isEnabled":false,"version":"<tenant-read:version>"}"#
+        r#"{"method":"PUT","path":"/api/v2/security_monitoring/rules/abc-123","body":{"isEnabled":false,"version":"<tenant-read:version>"}}"#
     );
     assert_eq!(bodies["us"], Json::Null);
     assert_eq!(shown.get("api_request"), Some(&bodies["eu"]));
@@ -153,6 +153,19 @@ fn a_rule_to_delete_is_sent_no_body() {
     assert_eq!(bodies["eu"], Json::Null);
     assert_eq!(bodies["us"], Json::Null);
     assert_eq!(shown.get("api_request"), Some(&Json::Null));
+}
+
+/// A deploy compiles nothing for a rule to delete, or to disable with no id
+/// recorded, so a tenant that could not take the rule does not fail it: `bare`
+/// lacks the `soc` alias the rule notifies.
+#[test]
+fn a_rule_a_deploy_compiles_nothing_for_does_not_fail_on_a_tenant_that_cannot_take_it() {
+    for (status, ids) in [("REMOVED", vec![("bare", "x")]), ("DISABLED", vec![])] {
+        let ws = workspace("datadog", DATADOG_TENANTS, &datadog_rule(status));
+        let shown = entry(&ws, "datadog", &["eu", "bare"], &ids);
+        assert_eq!(shown.get("status"), None, "{status}: {shown:?}");
+        assert_eq!(bodies(&shown)["bare"], Json::Null, "{status}");
+    }
 }
 
 #[test]

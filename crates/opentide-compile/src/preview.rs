@@ -631,17 +631,47 @@ fn sent_to(cx: &Context<'_>, platform: PlatformId, rule: &Rule, tenant: &str) ->
 /// A compile failure on the tenant named `tenant`: its reason names it, as a
 /// deploy's failure on that tenant does.
 fn on_tenant(mut error: CompileError, tenant: &str) -> CompileError {
-    error.reason = format!("{} (tenant '{tenant}')", error.reason);
+    // Some compilers name the tenant themselves (`tenant "name": …`).
+    if !error.reason.contains(&format!("tenant \"{tenant}\"")) {
+        error.reason = format!("{} (tenant '{tenant}')", error.reason);
+    }
     error
+}
+
+/// Whether a deploy sends a tenant no body for `rule` (as it is sent there),
+/// and compiles nothing for it: a rule to delete (a `DELETE` has no body), or
+/// one to disable on a platform that records its ids when `known`, the id the
+/// deployment state records for it on that tenant, is none
+/// (`external_id_missing`: nothing is sent).
+fn no_body(cx: &Context<'_>, platform: PlatformId, rule: &Rule, known: Option<&str>) -> bool {
+    match strategy_of(cx, platform, rule) {
+        Some(StatusStrategy::Deletion) => true,
+        Some(StatusStrategy::Disablement) => {
+            platform.spec().external_id.is_stored() && known.is_none()
+        }
+        _ => false,
+    }
+}
+
+/// The strategy of the status `rule`'s block for `platform` has.
+fn strategy_of(cx: &Context<'_>, platform: PlatformId, rule: &Rule) -> Option<StatusStrategy> {
+    let status = rule
+        .block(platform.as_str())
+        .and_then(|block| block.get("status"))
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    cx.statuses.strategy(status).ok()
 }
 
 /// What `platform`'s deploy sends a tenant for `rule` (as it is sent there),
 /// given `body`, the request the rule compiles to, and `known`, the id the
-/// deployment state records for it on that tenant. A deploy that deletes
-/// sends no body, and one that disables a rule it holds no id for sends
-/// nothing (`external_id_missing`): `null`. Datadog's disable turns the rule
-/// off and nothing else, the `version` read from the tenant as it sends. Every
-/// other body is the compiled one: its `enabled` already follows the status.
+/// deployment state records for it on that tenant: `null` when it sends no
+/// body ([`no_body`]). Datadog's disable turns the rule off and nothing else,
+/// the `version` read from the tenant as it sends. Every other body is the
+/// compiled one, which follows the status where the platform's body does
+/// (`enabled`, `isEnabled`): a Graylog disable is an update with
+/// `schedule=false` and a Sysdig one also takes the rule out of its policies,
+/// which the body does not show.
 fn sent_body(
     cx: &Context<'_>,
     platform: PlatformId,
@@ -649,24 +679,12 @@ fn sent_body(
     known: Option<&str>,
     body: Json,
 ) -> Json {
-    let status = rule
-        .block(platform.as_str())
-        .and_then(|block| block.get("status"))
-        .and_then(Json::as_str)
-        .unwrap_or_default();
-    match cx.statuses.strategy(status) {
-        Ok(StatusStrategy::Deletion) => Json::Null,
-        Ok(StatusStrategy::Disablement) => {
-            if platform.spec().external_id.is_stored() && known.is_none() {
-                Json::Null
-            } else if platform == PlatformId::Datadog {
-                let mut disable = Object::new();
-                disable.insert("isEnabled".into(), Json::Bool(false));
-                disable.insert("version".into(), deploy::tenant_read("version").into());
-                Json::Object(disable)
-            } else {
-                body
-            }
+    if no_body(cx, platform, rule, known) {
+        return Json::Null;
+    }
+    match (strategy_of(cx, platform, rule), known) {
+        (Some(StatusStrategy::Disablement), Some(id)) if platform == PlatformId::Datadog => {
+            datadog::disable_request(id, deploy::tenant_read("version").into())
         }
         _ => body,
     }
@@ -720,6 +738,10 @@ fn google_secops_preview(
     let mut bodies = Vec::new();
     for name in reached {
         let sent = sent_to(cx, PlatformId::GoogleSecops, rule, name);
+        if no_body(cx, PlatformId::GoogleSecops, &sent, known(name).as_deref()) {
+            bodies.push((name.to_owned(), Json::Null));
+            continue;
+        }
         match GoogleSecops::compile(cx, &sent, ()) {
             Ok(payload) => {
                 let id = known(name);
@@ -758,6 +780,10 @@ fn sentinel_preview(
     let mut warnings = Vec::new();
     for name in reached {
         let sent = sent_to(cx, PlatformId::Sentinel, rule, name);
+        if no_body(cx, PlatformId::Sentinel, &sent, known(name).as_deref()) {
+            bodies.push((name.to_owned(), Json::Null));
+            continue;
+        }
         match Sentinel::compile(cx, &sent, name) {
             Ok(compiled) => {
                 let id = known(name);
@@ -858,6 +884,10 @@ fn bitdefender_preview(
     for table in configured {
         let name = deploy::tenant_name(table);
         let sent = sent_to(cx, PlatformId::Bitdefender, rule, name);
+        if no_body(cx, PlatformId::Bitdefender, &sent, known(name).as_deref()) {
+            bodies.push((name.to_owned(), Json::Null));
+            continue;
+        }
         match bitdefender_request(cx, &sent, Some(table)) {
             Ok(body) => {
                 let id = known(name);
@@ -899,6 +929,10 @@ fn exabeam_preview(
     let mut bodies = Vec::new();
     for (name, table) in reached {
         let sent = sent_to(cx, PlatformId::Exabeam, rule, name);
+        if no_body(cx, PlatformId::Exabeam, &sent, known(name).as_deref()) {
+            bodies.push((name.to_owned(), Json::Null));
+            continue;
+        }
         match Exabeam::compile(cx, &sent, Some(table)) {
             Ok(compiled) => {
                 let id = known(name);
@@ -947,6 +981,10 @@ fn sysdig_preview(
     let mut policies = None;
     for (name, table) in reached {
         let sent = sent_to(cx, PlatformId::Sysdig, rule, name);
+        if no_body(cx, PlatformId::Sysdig, &sent, known(name).as_deref()) {
+            bodies.push((name.to_owned(), Json::Null));
+            continue;
+        }
         match Sysdig::compile(cx, &sent, Some(table)) {
             Ok(compiled) => {
                 let id = known(name);
@@ -1014,6 +1052,10 @@ fn datadog_preview(
     let mut bodies = Vec::new();
     for (name, table) in reached {
         let sent = sent_to(cx, PlatformId::Datadog, rule, name);
+        if no_body(cx, PlatformId::Datadog, &sent, known(name).as_deref()) {
+            bodies.push((name.to_owned(), Json::Null));
+            continue;
+        }
         match Datadog::compile(cx, &sent, Some(table)) {
             Ok(compiled) => {
                 let id = known(name);
@@ -1095,6 +1137,10 @@ fn elastic_preview(
         // The rule as the deploy sends it to that tenant: its modifiers
         // applied.
         let sent = sent_to(cx, PlatformId::Elastic, rule, name);
+        if no_body(cx, PlatformId::Elastic, &sent, known(name).as_deref()) {
+            bodies.push((name.to_owned(), Json::Null));
+            continue;
+        }
         match Elastic::compile(cx, &sent, Some(table)) {
             Ok(compiled) => {
                 let id = known(name);
@@ -1159,6 +1205,10 @@ fn graylog_preview(
     for table in found {
         let name = deploy::tenant_name(table);
         let sent = sent_to(cx, PlatformId::Graylog, rule, name);
+        if no_body(cx, PlatformId::Graylog, &sent, known(name).as_deref()) {
+            bodies.push((name.to_owned(), Json::Null));
+            continue;
+        }
         match Graylog::compile(cx, &sent, preview_target(Some(table))) {
             Ok(definition) => {
                 let id = known(name);
