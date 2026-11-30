@@ -1,8 +1,8 @@
-//! The parser over every YARA-L file of the corpora: the tree is lossless and
-//! a valid file's tree conforms to `yaral.ungram` (`opentide-analysis`'s
-//! `parser_baseline` keeps each file's verdict).
+//! The parser over every YARA-L file of the corpora: the tree is lossless
+//! (`opentide-analysis`'s `parser_baseline` keeps each file's verdict). That a
+//! valid file's tree conforms to `yaral.ungram` is `ast_conformance.rs`'s.
 
-use opentide_yaral::parse_facts::{conformance, parse_error_count, parse_is_lossless};
+use opentide_yaral::parse_facts::{parse_error_count, parse_is_lossless};
 use std::path::{Path, PathBuf};
 
 /// Every `.yaral` file under `crates/testdata`.
@@ -30,19 +30,19 @@ fn corpus() -> Vec<PathBuf> {
 }
 
 #[test]
-fn every_corpus_file_parses_losslessly_and_a_valid_one_conforms() {
+fn every_corpus_file_parses_losslessly() {
     let files = corpus();
     assert!(files.len() > 200, "{} files", files.len());
     let (mut valid, mut broken) = (0, 0);
     for path in files {
         let source = std::fs::read_to_string(&path).unwrap_or_default();
-        let name = path.display();
-        assert!(parse_is_lossless(&source), "{name} is not lossless");
-        let errors = parse_error_count(&source);
-        if errors == 0 {
+        assert!(
+            parse_is_lossless(&source),
+            "{} is not lossless",
+            path.display()
+        );
+        if parse_error_count(&source) == 0 {
             valid += 1;
-            let misfits = conformance(&source);
-            assert!(misfits.is_empty(), "{name} does not conform: {misfits:?}");
         } else {
             broken += 1;
         }

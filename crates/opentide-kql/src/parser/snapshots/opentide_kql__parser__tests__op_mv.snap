@@ -95,5 +95,6 @@ SOURCE_FILE@0..115
           TAKE_OPERATOR@108..114
             TAKE_KW@108..112 "take"
             WHITESPACE@112..113 " "
-            NUMBER@113..114 "2"
+            LITERAL@113..114
+              NUMBER@113..114 "2"
         R_PAREN@114..115 ")"

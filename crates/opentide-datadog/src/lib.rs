@@ -326,6 +326,25 @@ pub fn debug_roundtrip(source: &str) -> (String, usize) {
     (root.to_string(), parse.errors.len())
 }
 
+/// The lexemes of `source`, each its kind and byte range: what the lexer corpus test reads. Not
+/// part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_lex(source: &str) -> Vec<(SyntaxKind, std::ops::Range<usize>)> {
+    lexer::lex(source)
+        .into_iter()
+        .map(|l| (SyntaxKind::from_raw(l.kind), l.range.into()))
+        .collect()
+}
+
+/// The syntax errors of `source`: what the parser corpus test reads to tell the grammar's
+/// errors from a toolkit guard's. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_errors(source: &str) -> Vec<SyntaxError> {
+    parser::parse(source).1.errors
+}
+
 /// The tree of `source` and its errors, as text, for snapshots. Not part of the API.
 #[doc(hidden)]
 #[must_use]

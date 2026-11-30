@@ -1,0 +1,1 @@
+find in (SigninLogs) where UserPrincipalName == "a" project kind

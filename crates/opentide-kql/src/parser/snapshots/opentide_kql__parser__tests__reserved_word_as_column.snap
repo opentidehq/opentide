@@ -1,0 +1,24 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T | project a, long\")"
+---
+SOURCE_FILE@0..19
+  QUERY@0..14
+    TABULAR_EXPRESSION@0..14
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      PROJECT_OPERATOR@4..14
+        PROJECT_KW@4..11 "project"
+        WHITESPACE@11..12 " "
+        NAME_REF@12..13
+          IDENT@12..13 "a"
+        COMMA@13..14 ","
+  WHITESPACE@14..15 " "
+  ERROR@15..19
+    IDENT@15..19 "long"
+errors:
+14..15: `long` is a keyword; to use it as a name, bracket it as ['long']

@@ -1,0 +1,1 @@
+print t = typeof(long), d = typeof(dynamic), u = typeof(foo)
