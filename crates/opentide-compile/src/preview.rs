@@ -524,7 +524,7 @@ pub fn failure(rule: &Rule, error: &CompileError) -> Json {
     entry.insert("uuid".into(), rule.uuid.clone().into());
     entry.insert("name".into(), rule.name.clone().into());
     entry.insert("status".into(), "failed".into());
-    entry.insert("code".into(), error.code.into());
+    entry.insert("code".into(), error.code.as_str().into());
     entry.insert("error".into(), error.reason.clone().into());
     entry.insert(
         "help".into(),
