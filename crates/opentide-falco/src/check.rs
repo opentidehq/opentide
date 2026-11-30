@@ -1,0 +1,469 @@
+//! The checks of a condition and of an output template: the diagnostics, and
+//! the highlight tokens handed back with them, from the one parse (#1612).
+//! The rules are libsinsp's (`compile`, `parser`) and Falco's rule loader's
+//! (`loader`, `event_types`); this file runs them in order and turns what they
+//! find into diagnostics.
+
+use crate::catalog::Lookup;
+use crate::event_types::EventCodes;
+use crate::highlight::highlight;
+use crate::loader::{
+    TUNED, collect_identifiers, collect_list_identifiers, expand_lists, leading_bool_op,
+    misplaced_lists,
+};
+use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, lower, parser};
+use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
+use opentide_highlight::{HighlightSpec, tokens_from_spans};
+
+#[expect(
+    clippy::expect_used,
+    reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
+)]
+pub(crate) fn analyze_lines(text: &str, ctx: &Context) -> AnalyzeResult {
+    let spec = HighlightSpec::shared().expect("highlight spec");
+    // One parse serves the highlighting and the checks (#1612).
+    let tree = cst::parse_memo(text);
+    AnalyzeResult {
+        diagnostics: condition_diagnostics(text, ctx, &tree),
+        tokens: highlight(spec, text, ctx, &tree),
+    }
+}
+
+fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    if text.trim().is_empty() {
+        // Falco's rules schema: "Value must be non-empty".
+        out.push(Diagnostic::error(
+            codes::FALCO_PARSE_ERROR,
+            "the condition is empty: Falco requires a non-empty condition (Value must be non-empty)",
+            range(text, ByteSpan::new(0, text.len())),
+        ));
+        return out;
+    }
+    let lead = leading_bool_op(text);
+    match (ctx.append, lead) {
+        (Some(true), None) => out.push(Diagnostic::error(
+            codes::FALCO_APPEND_CONDITION,
+            "the condition of a tuning (`append_to_rule`) is appended to the tuned rule's condition: start it with `and` or `or`",
+            range(text, ByteSpan::new(text.len() - text.trim_start().len(), text.trim_end().len())),
+        )),
+        (Some(false), Some((s, e))) => {
+            out.push(Diagnostic::error(
+                codes::FALCO_APPEND_CONDITION,
+                "a condition that starts with `and` or `or` only extends another rule's: set `append_to_rule`, or remove the leading operator",
+                range(text, ByteSpan::new(s, e)),
+            ));
+            return out;
+        }
+        _ => {}
+    }
+    // Falco appends a tuning's condition to the tuned rule's: `<rule> <text>`.
+    let prefix = if lead.is_some() {
+        format!("{TUNED} ")
+    } else {
+        String::new()
+    };
+    let full = format!("{prefix}{text}");
+    let to_text = |(s, e): (usize, usize)| {
+        let p = prefix.len();
+        ByteSpan::new(
+            s.saturating_sub(p).min(text.len()),
+            e.saturating_sub(p).min(text.len()),
+        )
+    };
+
+    // libsinsp's AST of the text before list expansion: read off the tree
+    // where it can be, parsed otherwise (`lower`).
+    let original = match prefix
+        .is_empty()
+        .then(|| lower::lower(tree, text))
+        .flatten()
+    {
+        Some(ast) => Ok(ast),
+        None => parser::parse(&full),
+    };
+    if let Some(misplaced) = original
+        .as_ref()
+        .ok()
+        .and_then(|ast| misplaced_lists(ast, ctx))
+    {
+        for (span, message) in misplaced {
+            out.push(Diagnostic::error(
+                codes::FALCO_MISPLACED_LIST,
+                message,
+                range(text, to_text((span.start, span.end))),
+            ));
+        }
+        return out;
+    }
+
+    let expanded = expand_lists(&full, ctx);
+    // Falco parses the text after expansion; when no list expanded, that is
+    // the text already read.
+    let after = (expanded.text != full).then(|| parser::parse(&expanded.text));
+    let ast = match after.as_ref().unwrap_or(&original) {
+        Ok(ast) => ast,
+        Err(e) => {
+            let at = expanded.original(parser::Span {
+                start: e.offset,
+                end: e.offset + 1,
+            });
+            let span = to_text(at);
+            let span = if span.start == span.end && span.start > 0 && span.start >= text.len() {
+                ByteSpan::new(text.len().saturating_sub(1), text.len())
+            } else {
+                span
+            };
+            out.push(Diagnostic::error(
+                codes::FALCO_PARSE_ERROR,
+                format!("{} (libsinsp)", e.message),
+                range(text, span),
+            ));
+            return out;
+        }
+    };
+
+    let catalog = Catalog::cached();
+    let mut compiler = compile::Compiler::new(catalog, ctx.source());
+    compiler.condition(ast);
+    for f in compiler.findings {
+        let mut d = match f.level {
+            compile::Level::Error => Diagnostic::error(f.code, f.message, Range::point(0, 0)),
+            compile::Level::Warning => Diagnostic::warning(f.code, f.message, Range::point(0, 0)),
+        };
+        d.range = range(text, to_text(expanded.original(f.span)));
+        if let Some(s) = f.suggestion {
+            d = d.with_suggestion(s);
+        }
+        out.push(d);
+    }
+
+    let mut identifiers = Vec::new();
+    collect_identifiers(ast, &mut identifiers);
+    for (name, span) in identifiers {
+        if name == TUNED && lead.is_some() {
+            continue;
+        }
+        if !ctx.is_macro(&name) {
+            let mut d = Diagnostic::warning(
+                codes::FALCO_UNKNOWN_MACRO,
+                format!(
+                    "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
+                ),
+                range(text, to_text(expanded.original(span))),
+            );
+            let names = ctx
+                .macros
+                .keys()
+                .map(String::as_str)
+                .chain(catalog.macros.keys().map(String::as_str));
+            if let Some(near) = near_miss(&name, names) {
+                d = d.with_suggestion(near);
+            }
+            out.push(d);
+        }
+    }
+
+    // Judged on the text before expansion: after it, a known list is gone.
+    let mut list_values = Vec::new();
+    if let Ok(original) = &original {
+        collect_list_identifiers(original, &mut list_values);
+    }
+    for (name, span) in list_values {
+        if ctx.is_list(&name) {
+            continue;
+        }
+        out.push(Diagnostic::warning(
+            codes::FALCO_UNKNOWN_LIST,
+            format!(
+                "`{name}` is not a list of this block or of the Falco default rules: it is compared as the single value '{name}'"
+            ),
+            range(text, to_text((span.start, span.end))),
+        ));
+    }
+
+    let mut newer = Vec::new();
+    compile::newer_syntax(ast, &mut newer);
+    for (span, message) in newer {
+        out.push(Diagnostic::warning(
+            codes::FALCO_NEWER_SYNTAX,
+            message,
+            range(text, to_text(expanded.original(span))),
+        ));
+    }
+
+    let mut na = Vec::new();
+    compile::unsafe_na_checks(ast, &mut na);
+    for span in na {
+        out.push(Diagnostic::warning(
+            codes::FALCO_UNSAFE_NA_CHECK,
+            "comparing a `ka.` or `jevt.` field with `<NA>`: such a field may hold the string `<NA>`, so the check does not tell a missing value apart",
+            range(text, to_text(expanded.original(span))),
+        ));
+    }
+
+    // Falco judges a tuning's event types on the tuned rule's condition with
+    // the tuning's text appended (`<rule condition> <text>`).
+    let tuned = if lead.is_some() {
+        ctx.tuned_rule
+            .as_deref()
+            .and_then(|name| catalog.rules.get(name))
+            .filter(|rule| rule.source == ctx.source())
+            .and_then(|rule| {
+                let combined = format!("{} {text}", rule.condition);
+                parser::parse(&expand_lists(&combined, ctx).text).ok()
+            })
+    } else {
+        None
+    };
+    let judged = if lead.is_none() {
+        Some(ast)
+    } else {
+        tuned.as_ref()
+    };
+    if ctx.source() == "syscall"
+        && !ctx.macro_condition
+        && let Some(judged) = judged
+        && !out.iter().any(|d| d.severity == Severity::Error)
+    {
+        let mut resolver = EventCodes::new(ctx);
+        if let Some(codes_) = resolver.codes(judged, false, 0)
+            && codes_.len() > 100
+        {
+            out.push(Diagnostic::warning(
+                codes::FALCO_NO_EVTTYPE,
+                format!(
+                    "the rule matches {} event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty",
+                    codes_.len()
+                ),
+                range(text, ByteSpan::new(0, text.trim_end().len().min(text.len()))),
+            ));
+        }
+    }
+    out
+}
+
+/// A field the catalogue does not know for *source*, with a near miss.
+pub(crate) fn unknown_field_finding(
+    name: &str,
+    source: &str,
+    span: parser::Span,
+) -> compile::Finding {
+    let catalog = Catalog::cached();
+    let message = match catalog.lookup(name, source) {
+        Lookup::OtherSource(field) => format!(
+            "`{name}` is a field of the {} source, not of `{source}`",
+            field
+                .sources
+                .iter()
+                .map(|s| format!("`{s}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => format!("`{name}` is not a Falco field of the `{source}` source"),
+    };
+    compile::Finding {
+        code: codes::FALCO_UNKNOWN_FIELD,
+        level: compile::Level::Error,
+        message,
+        span,
+        suggestion: field_near_miss(catalog, name, source),
+    }
+}
+
+/// A source's field names, prepared once for suggestions ([`near_miss`]).
+struct SourceFields {
+    names: Vec<&'static str>,
+    prepared: opentide_core::suggest::Candidates,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Candidate sets prepared for a suggestion on this thread: a source's
+    /// field names, or any set `near_miss` prepares.
+    pub(crate) static FIELD_SETS_PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The field of `source` that `name` most likely means: [`near_miss`] over
+/// [`Catalog::field_names_for`]. A source the catalog lists has its names
+/// prepared once, on first use; each unknown field prepared all of them, most
+/// of the analysis of a rule with one (ADR 0014, rule 2). Another source
+/// keeps the call, so the table is bounded by the catalog.
+pub(crate) fn field_near_miss(
+    catalog: &'static Catalog,
+    name: &str,
+    source: &str,
+) -> Option<String> {
+    type Table = std::collections::HashMap<&'static str, std::sync::OnceLock<SourceFields>>;
+    static TABLE: std::sync::OnceLock<Table> = std::sync::OnceLock::new();
+    let unprepared = || near_miss(name, catalog.field_names_for(source).into_iter());
+    if !std::ptr::eq(catalog, Catalog::cached()) {
+        return unprepared();
+    }
+    let table = TABLE.get_or_init(|| compile::source_slots(catalog));
+    let Some(slot) = table.get(source) else {
+        return unprepared();
+    };
+    let fields = slot.get_or_init(|| {
+        #[cfg(test)]
+        FIELD_SETS_PREPARED.set(FIELD_SETS_PREPARED.get() + 1);
+        let names: Vec<&'static str> = catalog.field_names_for(source).into_iter().collect();
+        SourceFields {
+            prepared: opentide_core::suggest::Candidates::new(names.iter().copied()),
+            names,
+        }
+    });
+    // `closest` over the names is `Candidates::closest` over them prepared.
+    fields
+        .prepared
+        .closest(name)
+        .and_then(|i| fields.names.get(i))
+        .map(|s| (*s).to_owned())
+}
+
+/// The candidate `name` most likely means ([`opentide_core::suggest`]): a
+/// field, an event, a macro or a rule of the Falco default rules.
+pub fn near_miss<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<String> {
+    #[cfg(test)]
+    FIELD_SETS_PREPARED.set(FIELD_SETS_PREPARED.get() + 1);
+    opentide_core::suggest::closest(name, candidates).map(str::to_string)
+}
+
+fn range(text: &str, span: ByteSpan) -> Range {
+    span_to_range(text, span)
+}
+
+// ---------------------------------------------------------------------------
+// Output templates
+
+/// Output-only placeholders Falco expands itself.
+const OUTPUT_PLACEHOLDERS: &[&str] = &["container.info"];
+
+#[expect(
+    clippy::expect_used,
+    reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
+)]
+pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
+    let spec = HighlightSpec::shared().expect("highlight spec");
+    let catalog = Catalog::cached();
+    let mut diagnostics = Vec::new();
+    let mut spans: Vec<(ByteSpan, &str)> = Vec::new();
+    let start = usize::from(text.starts_with('*'));
+    let bytes = text.as_bytes();
+    let mut j = start;
+    while j < bytes.len() {
+        if bytes[j] != b'%' {
+            j += 1;
+            continue;
+        }
+        let pct = j;
+        if j == bytes.len() - 1 {
+            diagnostics.push(Diagnostic::error(
+                codes::FALCO_OUTPUT_SYNTAX,
+                "invalid formatting syntax: formatting cannot end with a % (libsinsp)",
+                range(text, ByteSpan::new(pct, pct + 1)),
+            ));
+            break;
+        }
+        let mut k = j + 1;
+        while k < bytes.len() && bytes[k].is_ascii_digit() {
+            k += 1;
+        }
+        if k == bytes.len() {
+            diagnostics.push(Diagnostic::error(
+                codes::FALCO_OUTPUT_SYNTAX,
+                "invalid formatting syntax: formatting cannot end with a number (libsinsp)",
+                range(text, ByteSpan::new(pct, k)),
+            ));
+            break;
+        }
+        // Past `%` and ASCII digits.
+        let rest = cut(text, k, text.len());
+        if let Some(p) = OUTPUT_PLACEHOLDERS.iter().find(|p| rest.starts_with(**p)) {
+            diagnostics.push(Diagnostic::warning(
+                codes::FALCO_DEPRECATED_FIELD,
+                "%container.info is deprecated and no more useful, and will be dropped by Falco 1.0.0: the container plugin adds the container fields to the output itself",
+                range(text, ByteSpan::new(pct, k + p.len())),
+            ));
+            spans.push((ByteSpan::new(pct, k + p.len()), "property"));
+            j = k + p.len();
+            continue;
+        }
+        // Shrink from the end until a prefix parses and compiles.
+        let mut chosen: Option<usize> = None;
+        let mut first_failure: Option<(parser::Expr, Vec<compile::Finding>)> = None;
+        for (expr, consumed) in compile::output_prefixes(rest) {
+            let mut compiler = compile::Compiler::new(catalog, ctx.source());
+            let ok = compiler.output_token(&expr);
+            if ok {
+                for f in compiler
+                    .findings
+                    .into_iter()
+                    .filter(|f| f.level == compile::Level::Warning)
+                {
+                    diagnostics.push(Diagnostic::warning(
+                        f.code,
+                        f.message,
+                        range(text, ByteSpan::new(k + f.span.start, k + f.span.end)),
+                    ));
+                }
+                chosen = Some(consumed);
+                break;
+            }
+            if first_failure.is_none() {
+                first_failure = Some((expr, compiler.findings));
+            }
+        }
+        match chosen {
+            Some(consumed) => {
+                spans.push((ByteSpan::new(pct, k + consumed), "property"));
+                j = k + consumed;
+            }
+            None => {
+                let (code, message, span, suggestion) = match first_failure {
+                    Some((_, findings)) if !findings.is_empty() => {
+                        let f = findings
+                            .iter()
+                            .find(|f| f.level == compile::Level::Error)
+                            .unwrap_or(&findings[0])
+                            .clone();
+                        (
+                            f.code,
+                            f.message,
+                            ByteSpan::new(k + f.span.start, k + f.span.end),
+                            f.suggestion,
+                        )
+                    }
+                    _ => (
+                        codes::FALCO_OUTPUT_SYNTAX,
+                        format!(
+                            "unknown filter: `%{}` is not a field or a transformer (libsinsp)",
+                            rest.split_whitespace().next().unwrap_or("")
+                        ),
+                        ByteSpan::new(
+                            pct,
+                            (k + rest.find(char::is_whitespace).unwrap_or(rest.len())).max(pct + 1),
+                        ),
+                        None,
+                    ),
+                };
+                let mut d = if ctx.known_source() {
+                    Diagnostic::error(code, message, range(text, span))
+                } else {
+                    Diagnostic::warning(code, message, range(text, span))
+                };
+                if let Some(s) = suggestion {
+                    d = d.with_suggestion(s);
+                }
+                if ctx.known_source() || code == codes::FALCO_OUTPUT_SYNTAX {
+                    diagnostics.push(d);
+                }
+                j = k + 1;
+            }
+        }
+    }
+    AnalyzeResult {
+        diagnostics,
+        tokens: tokens_from_spans(spec, text, &spans).unwrap_or_default(),
+    }
+}

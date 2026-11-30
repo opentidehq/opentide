@@ -114,6 +114,16 @@ def test_each_missing_piece_of_the_notes_pr_is_named(repo: Path) -> None:
     ]
 
 
+def test_a_release_refuses_changelog_fragments_not_yet_folded(repo: Path) -> None:
+    for name in ("changelog.d/1-a.added.md", "crates/changelog.d/2-b.fixed.md"):
+        _write(repo / name, "- **An entry.** e.\n")
+    _write(repo / "changelog.d/README.md", "Not a fragment.\n")
+    (problem,) = _script().problems(repo, "v1.2.0")
+    assert "2 changelog fragment(s) are not folded into CHANGELOG.md" in problem
+    assert "changelog.d/1-a.added.md" in problem
+    assert "scripts/build/changelog.py fold" in problem
+
+
 def test_a_release_needs_the_language_servers_changelog_cut(repo: Path) -> None:
     # 1.0.0 shipped with crates/CHANGELOG.md still at 0.16.1 under [Unreleased],
     # so opentide.org's language-server page showed 0.16.1.
@@ -203,7 +213,16 @@ def test_the_script_runs_with_the_standard_library_only() -> None:
         for line in source.splitlines()
         if line.startswith(("import ", "from "))
     }
-    assert imports <= {"__future__", "argparse", "re", "sys", "pathlib"}
+    assert imports <= {
+        "__future__",
+        "argparse",
+        "functools",
+        "importlib",
+        "pathlib",
+        "re",
+        "sys",
+        "types",
+    }
 
 
 # --- Release candidates and Release bodies (the release train, #840) ----------
@@ -255,6 +274,14 @@ def test_a_candidates_notes_quote_unreleased(repo: Path) -> None:
     assert "- **A fix.**" in notes
     # Nothing of the released version leaks in.
     assert "Minor." not in notes
+
+
+def test_a_candidates_notes_hold_the_fragments_not_yet_folded(repo: Path) -> None:
+    _write(repo / "changelog.d/1-a.added.md", "- **A new thing.** n.\n")
+    notes = _script().notes(repo, "v1.3.0-rc.2")
+    assert "### Added\n\n- **A new thing.** n." in notes
+    # The quote is a preview: the fragment stays for the notes PR to fold.
+    assert (repo / "changelog.d/1-a.added.md").is_file()
 
 
 def test_a_candidates_own_notes_file_replaces_the_unreleased_quote(repo: Path) -> None:

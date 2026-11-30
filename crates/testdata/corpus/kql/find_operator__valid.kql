@@ -1,0 +1,2 @@
+// prod:find_operator valid
+SecurityEvent | find in (SigninLogs, database("d").AuditLogs) where Account == "a" project Account, TimeGenerated:datetime

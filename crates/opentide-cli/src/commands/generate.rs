@@ -972,7 +972,7 @@ pub fn visibility_report(
             .map(visibility::declared)
         {
             Some(Ok(declared)) => inputs.declared = Some(declared),
-            Some(Err(problem)) => inputs.problem = Some(problem),
+            Some(Err(problem)) => inputs.problem = Some(problem.to_string()),
             None => inputs.declared = Some(Vec::new()),
         }
     }
@@ -1237,7 +1237,7 @@ pub fn inflight_shards(cx: &Context<'_>) -> Report {
                 tracing::error!(
                     path = %path.display(),
                     uuid = uuid.as_str(),
-                    error = error.as_str(),
+                    error = error.detail.as_str(),
                     "inflight_object_invalid"
                 );
                 invalid.push(format!("{} ({uuid}): {error}", source_path(&root, &path)));

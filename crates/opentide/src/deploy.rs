@@ -234,7 +234,7 @@ impl Workspace {
         };
         if let Some(usage) = &outcome.usage {
             return Err(Error::Usage {
-                code: usage.code,
+                code: usage.code.as_str(),
                 message: message(),
             });
         }

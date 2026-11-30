@@ -12,7 +12,7 @@ use crate::Context;
 use crate::attack::{TACTIC_ORDER, non_enterprise, tactic, techniques};
 use crate::duration;
 use crate::json::{Json, Object};
-use crate::rule::{CompileError, Rule, codes};
+use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use opentide_core::duration::{ELASTIC_MAX_SECONDS, duration_seconds};
 use opentide_core::text;
@@ -169,7 +169,7 @@ fn text_of<'j>(value: &'j Json, field: &str) -> Result<&'j str, CompileError> {
         let mut path = vec!["configurations", "elastic"];
         path.extend(field.split('.'));
         CompileError::new(
-            codes::COMPILE_INVALID_VALUE,
+            CompileCode::InvalidValue,
             format!("configurations.elastic.{field} must be a duration string, got {kind}"),
             None,
         )
@@ -192,15 +192,15 @@ fn missing(field: &str) -> CompileError {
     let mut path = vec!["configurations", "elastic"];
     path.extend(field.split('.'));
     CompileError::new(
-        codes::COMPILE_MISSING_FIELD,
+        CompileCode::MissingField,
         format!("configurations.elastic.{field} is missing"),
         None,
     )
     .at(&path)
 }
 
-fn failed(message: String) -> CompileError {
-    CompileError::failed(DISPLAY, &message)
+fn failed(message: impl std::fmt::Display) -> CompileError {
+    CompileError::failed(DISPLAY, &message.to_string())
 }
 
 /// The phrase filter of the `field`/`value` shorthand.
@@ -995,7 +995,7 @@ mod tests {
     #[test]
     fn missing_and_mistyped_fields_are_named() {
         let error = missing("new_terms.history_window_start");
-        assert_eq!(error.code, codes::COMPILE_MISSING_FIELD);
+        assert_eq!(error.code, CompileCode::MissingField);
         assert_eq!(
             error.reason,
             "configurations.elastic.new_terms.history_window_start is missing"
@@ -1014,7 +1014,7 @@ mod tests {
             Ok("5m")
         );
         let error = text_of(&Json::Null, "scheduling.interval").unwrap_err();
-        assert_eq!(error.code, codes::COMPILE_INVALID_VALUE);
+        assert_eq!(error.code, CompileCode::InvalidValue);
         assert_eq!(
             error.reason,
             "configurations.elastic.scheduling.interval must be a duration string, got null"

@@ -179,7 +179,10 @@ fn an_alias_the_tenant_lacks_fails_and_a_dry_run_shows_a_placeholder() {
     let error = with_rule(&text, |cx, rule| {
         compile_rule(cx, rule, StatusStrategy::Release, Some(&other)).unwrap_err()
     });
-    assert_eq!(error.code, "datadog_notification_alias");
+    assert_eq!(
+        error.code,
+        opentide_compile::CompileCode::DatadogNotificationAlias
+    );
     assert!(error.reason.contains("\"soc\""), "{}", error.reason);
     let dry = body(&text, StatusStrategy::Release, None);
     assert_eq!(
@@ -231,7 +234,10 @@ fn the_shared_compile_leaves_the_tenant_out_of_a_rule_to_disable() {
     let error = with_rule(&released, |cx, rule| {
         Datadog::compile(cx, rule, Some(&tenant())).unwrap_err()
     });
-    assert_eq!(error.code, "datadog_notification_alias");
+    assert_eq!(
+        error.code,
+        opentide_compile::CompileCode::DatadogNotificationAlias
+    );
 }
 
 #[test]
@@ -244,7 +250,7 @@ fn a_block_tag_a_modifier_could_have_written_is_checked_as_sent() {
     let error = with_rule(&text, |cx, rule| {
         compile_rule(cx, rule, StatusStrategy::Release, None).unwrap_err()
     });
-    assert_eq!(error.code, "datadog_tag");
+    assert_eq!(error.code, opentide_compile::CompileCode::DatadogTag);
 }
 
 #[test]
@@ -257,7 +263,7 @@ fn a_tenant_tag_datadog_would_rewrite_fails() {
     let error = with_rule(&text, |cx, rule| {
         compile_rule(cx, rule, StatusStrategy::Release, Some(&tenant)).unwrap_err()
     });
-    assert_eq!(error.code, "datadog_tag");
+    assert_eq!(error.code, opentide_compile::CompileCode::DatadogTag);
 }
 
 /// The minimal block (RFC §5.1): the defaults fill the rest.

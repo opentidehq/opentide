@@ -9,9 +9,10 @@
 //! unnamed expression Kibana may re-print) makes it unknown again, and the
 //! function returns `None` rather than guess.
 
-use crate::gates::{SyntaxElement, first_token, nodes_after, parts, text_of};
+use crate::SyntaxNode;
+use crate::check::gates::{SyntaxElement, first_token, nodes_after, parts, text_of};
+use crate::check::string_value;
 use crate::syntax::SyntaxKind as K;
-use crate::{SyntaxNode, string_value};
 use rowan::NodeOrToken;
 
 /// Column names a query outputs, in order, when they can be known without the

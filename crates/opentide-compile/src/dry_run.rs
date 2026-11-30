@@ -139,11 +139,41 @@ pub fn git_scope_also(
     ))
 }
 
+/// The code of a usage failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum UsageCode {
+    /// `usage_invalid_value`: the removed plan variable is set.
+    InvalidValue,
+    /// `usage_missing_option`: no `--strategy`.
+    MissingOption,
+    /// `usage_invalid_choice`: a `--strategy` that names no strategy.
+    InvalidChoice,
+}
+
+impl UsageCode {
+    /// The code as the CLI's `failure.code` carries it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidValue => "usage_invalid_value",
+            Self::MissingOption => "usage_missing_option",
+            Self::InvalidChoice => "usage_invalid_choice",
+        }
+    }
+}
+
+impl std::fmt::Display for UsageCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A failure the CLI reports with a code and an exit status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Usage {
     /// `failure.code`.
-    pub code: &'static str,
+    pub code: UsageCode,
     /// The option at fault.
     pub argument: Option<&'static str>,
     /// The closest valid value.
@@ -749,7 +779,7 @@ fn run_strategies(request: &Request, owned: &Owned) -> Result<RunStrategies, Box
         return Err(Box::new(Outcome::usage(
             strategy::removed_plan_message(Some(value), false),
             Usage {
-                code: "usage_invalid_value",
+                code: UsageCode::InvalidValue,
                 argument: None,
                 suggestion: None,
             },
@@ -759,18 +789,18 @@ fn run_strategies(request: &Request, owned: &Owned) -> Result<RunStrategies, Box
         return Err(Box::new(Outcome::usage(
             STRATEGY_REQUIRED.to_owned(),
             Usage {
-                code: "usage_missing_option",
+                code: UsageCode::MissingOption,
                 argument: Some("--strategy"),
                 suggestion: None,
             },
         )));
     }
     strategy::parse_strategies(&request.strategies, &owned.statuses, "--strategy").map_err(
-        |message| {
+        |error| {
             Box::new(Outcome::usage(
-                message,
+                error.to_string(),
                 Usage {
-                    code: "usage_invalid_choice",
+                    code: UsageCode::InvalidChoice,
                     argument: Some("--strategy"),
                     suggestion: strategy_suggestion(&request.strategies),
                 },
@@ -1014,7 +1044,7 @@ fn diagnostic(platform: &str, entry: &Json, root: &Path) -> Json {
             .get("code")
             .filter(|code| code.is_filled())
             .cloned()
-            .unwrap_or_else(|| crate::rule::codes::COMPILE_FAILED.into()),
+            .unwrap_or_else(|| crate::rule::CompileCode::Failed.as_str().into()),
     );
     out.insert("severity".into(), "error".into());
     out.insert(

@@ -741,7 +741,7 @@ fn prune(
 /// a region.
 fn user_region(before: &Result<Option<String>, String>) -> Result<Option<String>, String> {
     match before {
-        Ok(Some(old)) if generated(old) => ci::user_region(old),
+        Ok(Some(old)) if generated(old) => ci::user_region(old).map_err(|error| error.to_string()),
         _ => Ok(None),
     }
 }

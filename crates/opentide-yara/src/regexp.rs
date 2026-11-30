@@ -103,7 +103,7 @@ impl Atoms {
 #[derive(Clone, PartialEq)]
 enum Item {
     Byte(u8),
-    /// A group.
+    /// A parenthesised group, with its own alternatives.
     Group(Node),
     /// `.`
     Dot,

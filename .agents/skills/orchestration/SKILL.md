@@ -1,6 +1,6 @@
 ---
 name: orchestration
-description: Run several agent sessions on opentide at once without making them wait on each other - branches per PR rather than per session, the merge steward's loop (update, merge, notify the owner), changelog series, review tiers chosen by what a change touches, environment prerequisites set up front, how blocked sessions surface, when to re-plan, and briefs that carry their precedent. Use when starting, steering or reviewing multi-session work, or when work feels sequential.
+description: Run several agent sessions on opentide at once without making them wait on each other - branches per PR rather than per session, the merge steward's loop (update, merge, notify the owner), changelog fragments, review tiers chosen by what a change touches, environment prerequisites set up front, how blocked sessions surface, when to re-plan, and briefs that carry their precedent. Use when starting, steering or reviewing multi-session work, or when work feels sequential.
 ---
 
 # Orchestration - parallel sessions, one quality bar
@@ -10,7 +10,7 @@ test that fails without it ([`review-checklist`](../review-checklist/SKILL.md));
 still proves its output unchanged with a differential, or, when it means to change output, shows
 the reviewed snapshot changes; performance work still brings its numbers. What this skill removes
 is the waiting **between** those steps: sessions idle on merges they were not told about, fixes
-queued behind each other on one branch, every queued PR conflicting on the changelog.
+queued behind each other on one branch, every queued PR conflicting on a shared file (the changelog, once; now fragments).
 
 ## 1. Branches belong to PRs, not to sessions
 
@@ -25,6 +25,9 @@ queued behind each other on one branch, every queued PR conflicting on the chang
 One session merges; owners never wait on it silently.
 
 1. Take PRs in priority order: blockers of other PRs first, then the oldest green and reviewed PR.
+   **With the merge queue on** (`.github/AGENTS.md`, "The merge queue"), queue each with **Merge
+   when ready** in that order and skip step 2: the queue builds every PR on top of those ahead of
+   it and runs `PR gate` there, so none is updated by hand. Steps 4 to 6 still apply.
 2. When a green, reviewed PR's only gap is newer base commits with no conflict, update it with
    GitHub's "Update branch" **merge** option (never "Update with rebase", which force-pushes),
    and only when the owner's session is idle or has said it is not pushing. Tell the owner to
@@ -41,18 +44,24 @@ One session merges; owners never wait on it silently.
    merge commit and the base (on `integration/*` the fix reaches `development` later). A partial
    fix gets a progress comment and the issue stays open.
 
-## 3. Changelog series
+## 3. Changelog fragments
 
-[`release-notes`](../release-notes/SKILL.md) decides what gets an entry: refactors get none. A
-series of user-visible performance PRs that would each add an entry at the same spot in
-`CHANGELOG.md` or `crates/CHANGELOG.md` conflicts on every merge. Such a series may instead defer
-to one consolidated entry, when:
+[`release-notes`](../release-notes/SKILL.md) decides what gets an entry: refactors get none. A PR
+with a user-visible change adds its entry as a **fragment**, one file named for the change:
+`changelog.d/<issue>-<slug>.<category>.md`, and `crates/changelog.d/…` for the engine's notes
+([`changelog.d/README.md`](../../../changelog.d/README.md)). Two PRs never edit the same file, so
+the changelog never conflicts, in whatever order they merge, and no PR is updated for it. The
+release's notes PR folds the fragments into `## [Unreleased]` in the fixed order of the parts and
+deletes them ([`release-management`](../release-management/SKILL.md), Step 1;
+`scripts/build/changelog.py fold`), and the release guard refuses a release with fragments left.
 
-- a tracking issue lists the series, and each PR body says "changelog: deferred to #<issue>";
-- that issue is a sub-issue of the release's tracking issue, so the release cannot close with the
-  consolidated PR, written to `release-notes`, still open.
-
-Fixes and features that change user-visible behaviour keep their own entry in their own PR.
+- Brief every worker: "changelog: a fragment, never `CHANGELOG.md`". A PR that edits
+  `## [Unreleased]` by hand is a review finding, and is what conflicts.
+- A series that should read as **one** entry (a run of performance PRs, say) still defers: a
+  tracking issue lists the series, each PR body says "changelog: deferred to #<issue>" and adds no
+  fragment, and that issue is a sub-issue of the release's tracking issue, so the release cannot
+  close before the consolidated PR (one fragment, written to `release-notes`) has merged.
+- Fixes and features that change user-visible behaviour keep their own fragment in their own PR.
 
 ## 4. Review chosen by what a change touches
 
@@ -135,7 +144,7 @@ green.
 
 - One push branch per session, so a session's independent fixes go up one after another.
 - Owners idle after the PR they waited on has merged.
-- Every queued PR conflicting on the changelog after each merge.
+- A PR that edits `CHANGELOG.md` directly, so that every queued PR conflicts on it after each merge.
 - A full independent review on a docs fix while CI also waits; or, the other way, a small parser
   fix merged on the author's review alone.
 - Relaying vendor-oracle runs through another session because a container lacks a toolchain.

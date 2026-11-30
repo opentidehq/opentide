@@ -1,0 +1,61 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T + 1; T.a; f(1) + 1; (-1)\")"
+---
+SOURCE_FILE@0..26
+  QUERY@0..5
+    TABULAR_EXPRESSION@0..5
+      TABULAR_SOURCE@0..5
+        SCALAR_SOURCE@0..5
+          ADDITIVE_EXPR@0..5
+            NAME_REF@0..1
+              IDENT@0..1 "T"
+            WHITESPACE@1..2 " "
+            PLUS@2..3 "+"
+            WHITESPACE@3..4 " "
+            LITERAL@4..5
+              NUMBER@4..5 "1"
+  SEMICOLON@5..6 ";"
+  WHITESPACE@6..7 " "
+  QUERY@7..10
+    TABULAR_EXPRESSION@7..10
+      TABULAR_SOURCE@7..10
+        SCALAR_SOURCE@7..10
+          MEMBER_EXPR@7..10
+            NAME_REF@7..8
+              IDENT@7..8 "T"
+            DOT@8..9 "."
+            IDENT@9..10 "a"
+  SEMICOLON@10..11 ";"
+  WHITESPACE@11..12 " "
+  QUERY@12..20
+    TABULAR_EXPRESSION@12..20
+      TABULAR_SOURCE@12..20
+        SCALAR_SOURCE@12..20
+          ADDITIVE_EXPR@12..20
+            FUNCTION_CALL@12..16
+              IDENT@12..13 "f"
+              L_PAREN@13..14 "("
+              LITERAL@14..15
+                NUMBER@14..15 "1"
+              R_PAREN@15..16 ")"
+            WHITESPACE@16..17 " "
+            PLUS@17..18 "+"
+            WHITESPACE@18..19 " "
+            LITERAL@19..20
+              NUMBER@19..20 "1"
+  SEMICOLON@20..21 ";"
+  WHITESPACE@21..22 " "
+  QUERY@22..26
+    TABULAR_EXPRESSION@22..26
+      TABULAR_SOURCE@22..26
+        PAREN_TABULAR@22..26
+          L_PAREN@22..23 "("
+          TABULAR_EXPRESSION@23..25
+            TABULAR_SOURCE@23..25
+              SCALAR_SOURCE@23..25
+                UNARY_EXPR@23..25
+                  MINUS@23..24 "-"
+                  LITERAL@24..25
+                    NUMBER@24..25 "1"
+          R_PAREN@25..26 ")"

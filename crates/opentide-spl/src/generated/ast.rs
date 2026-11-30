@@ -601,7 +601,7 @@ impl EvalCommand {
     }
 }
 
-/// `StatsCommand = ('stats' | 'chart' | 'geostats') (CommandOption | AggregateItem | MacroCall | ',')* OverClause? ByClause? ChartWhere?`
+/// `StatsCommand = ('stats' | 'chart' | 'geostats') (CommandOption | StatsItem | ',')* OverClause? ByClause? ChartWhere?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StatsCommand {
     syntax: SyntaxNode,
@@ -635,14 +635,12 @@ impl StatsCommand {
             &[SyntaxKind::COMMAND_OPTION as u16],
         );
         probe.nodes(
-            "aggregate_items",
-            self.aggregate_items(),
-            &[SyntaxKind::AGGREGATE_ITEM as u16],
-        );
-        probe.nodes(
-            "macro_calls",
-            self.macro_calls(),
-            &[SyntaxKind::MACRO_CALL as u16],
+            "stats_items",
+            self.stats_items(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::AGGREGATE_ITEM as u16,
+            ],
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.node(
@@ -677,12 +675,8 @@ impl StatsCommand {
     pub fn command_options(&self) -> AstChildren<CommandOption> {
         support::children(&self.syntax)
     }
-    /// The `AggregateItem` children.
-    pub fn aggregate_items(&self) -> AstChildren<AggregateItem> {
-        support::children(&self.syntax)
-    }
-    /// The `MacroCall` children.
-    pub fn macro_calls(&self) -> AstChildren<MacroCall> {
+    /// The `StatsItem` children.
+    pub fn stats_items(&self) -> AstChildren<StatsItem> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -1186,7 +1180,7 @@ impl JoinCommand {
     }
 }
 
-/// `LookupCommand = 'lookup' (CommandOption | Identifier | Str | MacroCall | LookupField | 'output' | 'outputnew' | ',')*`
+/// `LookupCommand = 'lookup' (CommandOption | LookupWord | LookupField | 'output' | 'outputnew' | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LookupCommand {
     syntax: SyntaxNode,
@@ -1214,15 +1208,13 @@ impl LookupCommand {
             &[SyntaxKind::COMMAND_OPTION as u16],
         );
         probe.nodes(
-            "identifiers",
-            self.identifiers(),
-            &[SyntaxKind::IDENTIFIER as u16],
-        );
-        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
-        probe.nodes(
-            "macro_calls",
-            self.macro_calls(),
-            &[SyntaxKind::MACRO_CALL as u16],
+            "lookup_words",
+            self.lookup_words(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+            ],
         );
         probe.nodes(
             "lookup_fields",
@@ -1245,16 +1237,8 @@ impl LookupCommand {
     pub fn command_options(&self) -> AstChildren<CommandOption> {
         support::children(&self.syntax)
     }
-    /// The `Identifier` children.
-    pub fn identifiers(&self) -> AstChildren<Identifier> {
-        support::children(&self.syntax)
-    }
-    /// The `Str` children.
-    pub fn strs(&self) -> AstChildren<Str> {
-        support::children(&self.syntax)
-    }
-    /// The `MacroCall` children.
-    pub fn macro_calls(&self) -> AstChildren<MacroCall> {
+    /// The `LookupWord` children.
+    pub fn lookup_words(&self) -> AstChildren<LookupWord> {
         support::children(&self.syntax)
     }
     /// The `LookupField` children.
@@ -1769,7 +1753,7 @@ impl TojsonCommand {
     }
 }
 
-/// `InputlookupCommand = 'inputlookup' (CommandOption | Identifier | Str | MacroCall | Subsearch)* ('where' SearchExpression)?`
+/// `InputlookupCommand = 'inputlookup' (CommandOption | LookupWord | Subsearch)* ('where' SearchExpression)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InputlookupCommand {
     syntax: SyntaxNode,
@@ -1801,15 +1785,13 @@ impl InputlookupCommand {
             &[SyntaxKind::COMMAND_OPTION as u16],
         );
         probe.nodes(
-            "identifiers",
-            self.identifiers(),
-            &[SyntaxKind::IDENTIFIER as u16],
-        );
-        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
-        probe.nodes(
-            "macro_calls",
-            self.macro_calls(),
-            &[SyntaxKind::MACRO_CALL as u16],
+            "lookup_words",
+            self.lookup_words(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+            ],
         );
         probe.nodes(
             "subsearches",
@@ -1831,16 +1813,8 @@ impl InputlookupCommand {
     pub fn command_options(&self) -> AstChildren<CommandOption> {
         support::children(&self.syntax)
     }
-    /// The `Identifier` children.
-    pub fn identifiers(&self) -> AstChildren<Identifier> {
-        support::children(&self.syntax)
-    }
-    /// The `Str` children.
-    pub fn strs(&self) -> AstChildren<Str> {
-        support::children(&self.syntax)
-    }
-    /// The `MacroCall` children.
-    pub fn macro_calls(&self) -> AstChildren<MacroCall> {
+    /// The `LookupWord` children.
+    pub fn lookup_words(&self) -> AstChildren<LookupWord> {
         support::children(&self.syntax)
     }
     /// The `Subsearch` children.
@@ -3476,60 +3450,45 @@ impl CommandOption {
     }
 }
 
-/// `AggregateItem = (FunctionCall | Identifier | Glob | Str | 'as')*`
+/// `StatsItem = AggregateItem | MacroCall`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AggregateItem {
-    syntax: SyntaxNode,
+pub enum StatsItem {
+    /// A `AggregateItem`.
+    AggregateItem(AggregateItem),
+    /// A `MacroCall`.
+    MacroCall(MacroCall),
 }
 
-impl AstNode for AggregateItem {
+impl AstNode for StatsItem {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        kind == SyntaxKind::AGGREGATE_ITEM
+        AggregateItem::can_cast(kind) || MacroCall::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
-        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+        let node = match syntax.kind() {
+            SyntaxKind::AGGREGATE_ITEM => Self::AggregateItem(AggregateItem { syntax }),
+            SyntaxKind::MACRO_CALL => Self::MacroCall(MacroCall { syntax }),
+            _ => return None,
+        };
+        Some(node)
     }
     fn syntax(&self) -> &SyntaxNode {
-        &self.syntax
+        match self {
+            Self::AggregateItem(it) => it.syntax(),
+            Self::MacroCall(it) => it.syntax(),
+        }
     }
 }
 
-impl AggregateItem {
-    fn probe(&self, probe: &mut Probe<Lang>) {
-        probe.nodes(
-            "function_calls",
-            self.function_calls(),
-            &[SyntaxKind::FUNCTION_CALL as u16],
-        );
-        probe.nodes(
-            "identifiers",
-            self.identifiers(),
-            &[SyntaxKind::IDENTIFIER as u16],
-        );
-        probe.nodes("globs", self.globs(), &[SyntaxKind::GLOB as u16]);
-        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
-        probe.token("as_token", self.as_token(), &[T![as] as u16]);
+impl From<AggregateItem> for StatsItem {
+    fn from(node: AggregateItem) -> Self {
+        Self::AggregateItem(node)
     }
-    /// The `FunctionCall` children.
-    pub fn function_calls(&self) -> AstChildren<FunctionCall> {
-        support::children(&self.syntax)
-    }
-    /// The `Identifier` children.
-    pub fn identifiers(&self) -> AstChildren<Identifier> {
-        support::children(&self.syntax)
-    }
-    /// The `Glob` children.
-    pub fn globs(&self) -> AstChildren<Glob> {
-        support::children(&self.syntax)
-    }
-    /// The `Str` children.
-    pub fn strs(&self) -> AstChildren<Str> {
-        support::children(&self.syntax)
-    }
-    /// The token child.
-    pub fn as_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![as])
+}
+
+impl From<MacroCall> for StatsItem {
+    fn from(node: MacroCall) -> Self {
+        Self::MacroCall(node)
     }
 }
 
@@ -3795,6 +3754,63 @@ impl ChartWhere {
     /// The token child.
     pub fn gteq_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![>=])
+    }
+}
+
+/// `AggregateItem = (FunctionCall | Identifier | Glob | Str | 'as')*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AggregateItem {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for AggregateItem {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::AGGREGATE_ITEM
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl AggregateItem {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "function_calls",
+            self.function_calls(),
+            &[SyntaxKind::FUNCTION_CALL as u16],
+        );
+        probe.nodes(
+            "identifiers",
+            self.identifiers(),
+            &[SyntaxKind::IDENTIFIER as u16],
+        );
+        probe.nodes("globs", self.globs(), &[SyntaxKind::GLOB as u16]);
+        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
+        probe.token("as_token", self.as_token(), &[T![as] as u16]);
+    }
+    /// The `FunctionCall` children.
+    pub fn function_calls(&self) -> AstChildren<FunctionCall> {
+        support::children(&self.syntax)
+    }
+    /// The `Identifier` children.
+    pub fn identifiers(&self) -> AstChildren<Identifier> {
+        support::children(&self.syntax)
+    }
+    /// The `Glob` children.
+    pub fn globs(&self) -> AstChildren<Glob> {
+        support::children(&self.syntax)
+    }
+    /// The `Str` children.
+    pub fn strs(&self) -> AstChildren<Str> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn as_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![as])
     }
 }
 
@@ -4347,6 +4363,58 @@ impl Boolean {
     /// The token child.
     pub fn bool_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![bool])
+    }
+}
+
+/// `LookupWord = Identifier | Str | MacroCall`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LookupWord {
+    /// A `Identifier`.
+    Identifier(Identifier),
+    /// A `Str`.
+    Str(Str),
+    /// A `MacroCall`.
+    MacroCall(MacroCall),
+}
+
+impl AstNode for LookupWord {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        Identifier::can_cast(kind) || Str::can_cast(kind) || MacroCall::can_cast(kind)
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let node = match syntax.kind() {
+            SyntaxKind::IDENTIFIER => Self::Identifier(Identifier { syntax }),
+            SyntaxKind::STR => Self::Str(Str { syntax }),
+            SyntaxKind::MACRO_CALL => Self::MacroCall(MacroCall { syntax }),
+            _ => return None,
+        };
+        Some(node)
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            Self::Identifier(it) => it.syntax(),
+            Self::Str(it) => it.syntax(),
+            Self::MacroCall(it) => it.syntax(),
+        }
+    }
+}
+
+impl From<Identifier> for LookupWord {
+    fn from(node: Identifier) -> Self {
+        Self::Identifier(node)
+    }
+}
+
+impl From<Str> for LookupWord {
+    fn from(node: Str) -> Self {
+        Self::Str(node)
+    }
+}
+
+impl From<MacroCall> for LookupWord {
+    fn from(node: MacroCall) -> Self {
+        Self::MacroCall(node)
     }
 }
 
@@ -5629,16 +5697,6 @@ impl CommandOption {
     }
 }
 
-impl AggregateItem {
-    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
-        if let Some(it) = Self::cast(node.clone()) {
-            let mut probe = Probe::new(node, "AggregateItem", grammar);
-            it.probe(&mut probe);
-            probe.finish(visits);
-        }
-    }
-}
-
 impl OverClause {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -5663,6 +5721,16 @@ impl ChartWhere {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
             let mut probe = Probe::new(node, "ChartWhere", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl AggregateItem {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "AggregateItem", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
@@ -5860,10 +5928,10 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     FieldValueRhs::exercise_node,
     Assignment::exercise_node,
     CommandOption::exercise_node,
-    AggregateItem::exercise_node,
     OverClause::exercise_node,
     ByClause::exercise_node,
     ChartWhere::exercise_node,
+    AggregateItem::exercise_node,
     FunctionCall::exercise_node,
     RenameItem::exercise_node,
     DedupOption::exercise_node,
@@ -6003,7 +6071,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::STATS_COMMAND as u16,
         name: "StatsCommand",
-        text: "('stats' | 'chart' | 'geostats') (CommandOption | AggregateItem | MacroCall | ',')* OverClause? ByClause? ChartWhere?",
+        text: "('stats' | 'chart' | 'geostats') (CommandOption | StatsItem | ',')* OverClause? ByClause? ChartWhere?",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![stats] as u16),
@@ -6012,8 +6080,10 @@ pub static RULES: &[NodeRule] = &[
             ]),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
-                Rule::Kind(SyntaxKind::AGGREGATE_ITEM as u16),
-                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::AGGREGATE_ITEM as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                ]),
                 Rule::Kind(T![,] as u16),
             ])),
             Rule::Opt(&Rule::Kind(SyntaxKind::OVER_CLAUSE as u16)),
@@ -6165,14 +6235,16 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::LOOKUP_COMMAND as u16,
         name: "LookupCommand",
-        text: "'lookup' (CommandOption | Identifier | Str | MacroCall | LookupField | 'output' | 'outputnew' | ',')*",
+        text: "'lookup' (CommandOption | LookupWord | LookupField | 'output' | 'outputnew' | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![lookup] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
-                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-                Rule::Kind(SyntaxKind::STR as u16),
-                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                ]),
                 Rule::Kind(SyntaxKind::LOOKUP_FIELD as u16),
                 Rule::Kind(T![output] as u16),
                 Rule::Kind(T![outputnew] as u16),
@@ -6314,14 +6386,16 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::INPUTLOOKUP_COMMAND as u16,
         name: "InputlookupCommand",
-        text: "'inputlookup' (CommandOption | Identifier | Str | MacroCall | Subsearch)* ('where' SearchExpression)?",
+        text: "'inputlookup' (CommandOption | LookupWord | Subsearch)* ('where' SearchExpression)?",
         rule: Rule::Seq(&[
             Rule::Kind(T![inputlookup] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
-                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-                Rule::Kind(SyntaxKind::STR as u16),
-                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                ]),
                 Rule::Kind(SyntaxKind::SUBSEARCH as u16),
             ])),
             Rule::Opt(&Rule::Seq(&[
@@ -6626,18 +6700,6 @@ pub static RULES: &[NodeRule] = &[
         ]),
     },
     NodeRule {
-        kind: SyntaxKind::AGGREGATE_ITEM as u16,
-        name: "AggregateItem",
-        text: "(FunctionCall | Identifier | Glob | Str | 'as')*",
-        rule: Rule::Rep(&Rule::Alt(&[
-            Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-            Rule::Kind(SyntaxKind::GLOB as u16),
-            Rule::Kind(SyntaxKind::STR as u16),
-            Rule::Kind(T![as] as u16),
-        ])),
-    },
-    NodeRule {
         kind: SyntaxKind::OVER_CLAUSE as u16,
         name: "OverClause",
         text: "'over' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch) CommandOption*",
@@ -6692,6 +6754,18 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![>=] as u16),
             ])),
         ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::AGGREGATE_ITEM as u16,
+        name: "AggregateItem",
+        text: "(FunctionCall | Identifier | Glob | Str | 'as')*",
+        rule: Rule::Rep(&Rule::Alt(&[
+            Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+            Rule::Kind(SyntaxKind::GLOB as u16),
+            Rule::Kind(SyntaxKind::STR as u16),
+            Rule::Kind(T![as] as u16),
+        ])),
     },
     NodeRule {
         kind: SyntaxKind::FUNCTION_CALL as u16,

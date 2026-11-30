@@ -291,6 +291,21 @@ def test_runs_are_grouped_and_a_pull_request_cancels_its_stale_run() -> None:
     assert publish == {"group": "publish", "cancel-in-progress": False}
 
 
+def test_the_pr_gate_runs_on_the_merge_queue_without_a_run_never_cancelled_or_skipped() -> None:
+    """`PR gate` is the one required check, so a merge queue (#2028) needs it on `merge_group`:
+    ci.yml takes the event, and its `changes` job reads the group's commits."""
+    assert "merge_group" in triggers(load(CI))
+    step = next(step for step in ci_jobs()["changes"]["steps"] if step.get("id") == "plan")
+    for variable in ("BASE_SHA", "HEAD_SHA", "BASE_REF"):
+        assert "github.event.merge_group." in step["env"][variable], variable
+    # The gate is required whatever happened: it has no `if` that the event could turn off.
+    assert ci_jobs()["gate"]["if"] == "always()"
+    # No other workflow is a required check: none needs the event.
+    for path in WORKFLOWS.glob("*.yml"):
+        if path != CI:
+            assert "merge_group" not in triggers(load(path)), path.name
+
+
 def called_workflows(name: str) -> set[str]:
     """Every workflow `name` calls, and those they call in turn."""
     called: set[str] = set()

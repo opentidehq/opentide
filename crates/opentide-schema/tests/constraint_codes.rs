@@ -7,7 +7,7 @@
     reason = "test helpers outside #[test]: a source that cannot be read fails the test"
 )]
 
-use opentide_schema::objects::platform::{self, graylog, microsoft_defender, sentinel};
+use opentide_schema::objects::platform::{self, graylog, harfanglab, microsoft_defender, sentinel};
 
 /// Every source file of the crate, by its path from `src/`, with its text.
 fn sources(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
@@ -54,6 +54,7 @@ fn constraint_codes_read_every_model_that_reports_one() {
             "objects/platform/datadog.rs",
             "objects/platform/exabeam.rs",
             "objects/platform/google_secops.rs",
+            "objects/platform/harfanglab/mod.rs",
             "objects/platform/microsoft_defender.rs",
             "objects/platform/mod.rs",
             "objects/platform/sentinel.rs",
@@ -70,6 +71,7 @@ fn constraint_codes_read_every_model_that_reports_one() {
         .into_iter()
         .chain(graylog::constraint_codes())
         .chain(sentinel::CONSTRAINT_CODES)
+        .chain(harfanglab::CONSTRAINT_CODES)
     {
         assert!(unique.contains(code), "{code}");
     }

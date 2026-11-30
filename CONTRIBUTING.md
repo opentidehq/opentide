@@ -91,8 +91,10 @@ In short:
   it. Fill in [the template](.github/pull_request_template.md): what and why, how you verified it,
   and the checklist.
 - **Definition of done:** a regression test that fails without the fix; `scripts/ci-local.sh --full`
-  green; a `CHANGELOG.md` entry under `## [Unreleased]` for a user-visible change
-  ([`release-notes`](.agents/skills/release-notes/SKILL.md)); docs for a CLI, MCP or SDK change
+  green; a changelog fragment for a user-visible change, one file in `changelog.d/` (`crates/changelog.d/`
+  for the engine) rather than an edit of `CHANGELOG.md`, so that no two pull requests conflict on
+  it ([`changelog.d/README.md`](changelog.d/README.md), written to
+  [`release-notes`](.agents/skills/release-notes/SKILL.md)); docs for a CLI, MCP or SDK change
   ([`docs-maintenance`](.agents/skills/docs-maintenance/SKILL.md)). The full list is in
   `AGENTS.md`, "Definition of done".
 - **Review** against the [`review-checklist`](.agents/skills/review-checklist/SKILL.md): the
