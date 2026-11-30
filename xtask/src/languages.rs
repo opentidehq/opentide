@@ -14,6 +14,10 @@
 //! with its path, its shape (a file, or a file that may be a directory) and
 //! when it is required.
 //!
+//! A role one language keeps at another path, by decision, is in
+//! [`RELOCATED`]: the check then looks for it there and nowhere else, so the
+//! file at the canonical path (a different thing) cannot stand for it.
+//!
 //! The gaps that predate the check are in [`EXCEPTIONS`], each with the issue
 //! or ADR that owns it. An exception that no longer waives a missing artefact
 //! fails too, so the table only shrinks.
@@ -423,6 +427,25 @@ fn describe_role(role: &'static str) -> String {
             slot.path
         ),
         None => format!("the role `{role}`, which ADR 0017's LAYOUT does not name"),
+    }
+}
+
+/// A role of [`LAYOUT`] that one language keeps at another path under its
+/// crate, by decision (ADR 0017 section 4a): `(language, role, path)`. The
+/// check looks for the role at that path only. Falco's grammar is `cst.rs`;
+/// its `parser.rs` is the public port of libsinsp's parser, a different
+/// thing that the role's canonical path would otherwise accept.
+pub const RELOCATED: &[(&str, &str, &str)] = &[("falco", "parser", "src/cst.rs")];
+
+/// The path of `slot` under the crate of `language`: the role's own, or where
+/// [`RELOCATED`] puts it.
+fn slot_path(language: &str, slot: &Slot) -> &'static str {
+    match slot.artefact {
+        Artefact::Layout(role) => RELOCATED
+            .iter()
+            .find(|(l, r, _)| *l == language && *r == role)
+            .map_or(slot.path, |(_, _, path)| path),
+        _ => slot.path,
     }
 }
 
@@ -863,7 +886,7 @@ impl Files {
         let path = format!(
             "crates/opentide-{}/{}",
             language.id,
-            slot.path.replace("<id>", language.id)
+            slot_path(language.id, slot).replace("<id>", language.id)
         );
         self.is_file(&path)
             || (slot.shape == Shape::FileOrDir
