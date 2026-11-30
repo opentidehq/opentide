@@ -68,7 +68,7 @@ pub(crate) fn span(node: &SyntaxNode) -> ByteSpan {
     to_span(range(node))
 }
 
-/// A token's span.
+/// [`span`]'s counterpart for a token: its range as a [`ByteSpan`].
 pub(crate) fn token_span(token: &SyntaxToken) -> ByteSpan {
     to_span(token.text_range())
 }
