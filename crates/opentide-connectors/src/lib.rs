@@ -27,6 +27,8 @@
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead (its
 //! `connectors` feature, and `plugins` for the plugin host).
 
+use opentide_schema::platforms::PlatformId;
+
 pub mod answer;
 pub mod bitdefender;
 pub mod carbon_black;
@@ -70,8 +72,6 @@ pub use error::ConnectorError;
 pub use http::{HttpClient, HttpSettings};
 pub use plugin::{PluginError, PluginHost};
 pub use tenant::{Tenant, TenantLabel};
-
-use opentide_schema::platforms::PlatformId;
 
 /// `text[start..end]`, a range this crate computes: a match's bounds, or an
 /// ASCII byte's, so its ends are char boundaries. A range that is not fails a

@@ -1476,18 +1476,6 @@ fn deploy_body(body: &[u8], rule_id: &str) -> Result<(Json, Option<Json>), BodyE
     }
 }
 
-impl BodyError {
-    /// The tenant's refusal of the rule, in this error's words.
-    fn refusal(&self, tenant: &str) -> DeployError {
-        DeployError::from(ConnectorError::refused(
-            PLATFORM,
-            tenant,
-            self.to_string(),
-            None,
-        ))
-    }
-}
-
 /// Why a deploy request's body is not the rule it names: its text is the
 /// refusal the deploy reports.
 #[derive(Debug, thiserror::Error)]
@@ -1521,6 +1509,18 @@ enum BodyError {
         /// The request's.
         wanted: String,
     },
+}
+
+impl BodyError {
+    /// The tenant's refusal of the rule, in this error's words.
+    fn refusal(&self, tenant: &str) -> DeployError {
+        DeployError::from(ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            self.to_string(),
+            None,
+        ))
+    }
 }
 
 impl Prober for Elastic {

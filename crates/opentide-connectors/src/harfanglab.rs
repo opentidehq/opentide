@@ -417,7 +417,6 @@ pub fn parse_telemetry_query(
     Ok((source, filters))
 }
 
-/// The refusal of a query that names no source, its detail listing them.
 /// The sources a query may name, as a refusal's detail lists them.
 pub fn sources_detail() -> String {
     let names: Vec<&str> = TELEMETRY_SOURCES.iter().map(|(name, _)| *name).collect();
