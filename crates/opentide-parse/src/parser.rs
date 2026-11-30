@@ -24,7 +24,7 @@ pub enum ErrorKind {
     /// [`CompletedMarker::precede`]); the nodes past it are flattened into
     /// the node at the limit, their tokens kept.
     TreeTooDeep {
-        /// The limit.
+        /// The depth at which nodes were flattened ([`MAX_TREE_DEPTH`](crate::MAX_TREE_DEPTH)).
         limit: u32,
     },
     /// The grammar looked ahead without consuming until its fuel ran out: an
@@ -60,7 +60,7 @@ pub enum Event {
     Error {
         /// Who recorded it.
         kind: ErrorKind,
-        /// The message.
+        /// What went wrong, as the diagnostic says it.
         message: String,
         /// The kinds the parser looked for there.
         expected: TokenSet,

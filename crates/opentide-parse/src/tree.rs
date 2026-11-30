@@ -10,7 +10,7 @@ use rowan::{GreenNode, SyntaxKind, TextRange, TextSize};
 pub struct SyntaxError {
     /// Who recorded it.
     pub kind: ErrorKind,
-    /// The message.
+    /// What went wrong, as the diagnostic says it.
     pub message: String,
     /// The kinds the parser looked for.
     pub expected: TokenSet,

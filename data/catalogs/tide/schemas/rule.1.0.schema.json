@@ -3042,7 +3042,7 @@
           "type": "string"
         },
         "value": {
-          "description": "Value to match.",
+          "description": "The value the field must equal.",
           "type": "string"
         }
       },
@@ -3092,7 +3092,7 @@
       "additionalProperties": false,
       "properties": {
         "field": {
-          "description": "Event field.",
+          "description": "Field of the event that is compared with the indicator.",
           "type": "string"
         },
         "negate": {
@@ -3111,7 +3111,7 @@
           "type": "string"
         },
         "value": {
-          "description": "Indicator field.",
+          "description": "Field of the indicator index that holds the value to match.",
           "type": "string"
         }
       },
@@ -8364,7 +8364,7 @@
       "additionalProperties": false,
       "properties": {
         "column": {
-          "description": "Result column.",
+          "description": "Column of the query result that supplies its value.",
           "type": "string"
         },
         "key": {
@@ -8382,7 +8382,7 @@
       "additionalProperties": false,
       "properties": {
         "column": {
-          "description": "Result column.",
+          "description": "Column of the query result that supplies its value.",
           "type": "string"
         },
         "property": {
@@ -8483,7 +8483,7 @@
       "additionalProperties": false,
       "properties": {
         "column": {
-          "description": "Result column.",
+          "description": "Column of the query result that holds the identifier.",
           "type": "string"
         },
         "identifier": {
@@ -8803,7 +8803,7 @@
           "type": "string"
         },
         "version": {
-          "description": "Template version.",
+          "description": "Version of that template the rule follows.",
           "type": "string"
         }
       },

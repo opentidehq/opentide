@@ -6837,7 +6837,7 @@ class ElasticSeverityMapping:
     @property
     def value(self, /) -> str:
         """
-        Value to match.
+        The value the field must equal.
         """
 
 @final
@@ -6950,7 +6950,7 @@ class ElasticThreatEntry:
     @property
     def field(self, /) -> str:
         """
-        Event field.
+        Field of the event that is compared with the indicator.
         """
     @classmethod
     def model_construct(cls, /, _fields_set: Any | None = None, **values) -> ElasticThreatEntry:
@@ -7016,7 +7016,7 @@ class ElasticThreatEntry:
     @property
     def value(self, /) -> str:
         """
-        Indicator field.
+        Field of the indicator index that holds the value to match.
         """
 
 @final
@@ -11427,7 +11427,7 @@ class SentinelCustomDetails:
     @property
     def column(self, /) -> str:
         """
-        Result column.
+        Column of the query result that supplies its value.
         """
     @property
     def key(self, /) -> str:
@@ -11508,7 +11508,7 @@ class SentinelDynamicProperties:
     @property
     def column(self, /) -> str:
         """
-        Result column.
+        Column of the query result that supplies its value.
         """
     @classmethod
     def model_construct(cls, /, _fields_set: Any | None = None, **values) -> SentinelDynamicProperties:
@@ -11846,7 +11846,7 @@ class SentinelMappingEntry:
     @property
     def column(self, /) -> str:
         """
-        Result column.
+        Column of the query result that holds the identifier.
         """
     @property
     def identifier(self, /) -> str:
@@ -12719,7 +12719,7 @@ class SentinelTemplate:
     @property
     def version(self, /) -> str:
         """
-        Template version.
+        Version of that template the rule follows.
         """
 
 @final

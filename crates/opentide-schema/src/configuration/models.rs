@@ -71,7 +71,9 @@ fn production() -> NonEmptyString {
     NonEmptyString("PRODUCTION".to_owned())
 }
 
-/// `[promotion]`.
+/// `[promotion]`: on a release deploy from the default branch, changed rules
+/// whose status maps to `INERT`, `PREVIEW` or `UNIVERSAL` are rewritten to
+/// `promotion_target`.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PromotionSettings {
@@ -177,7 +179,7 @@ fn generic_flavor() -> Flavor {
     Flavor::Generic
 }
 
-/// `[flavor]`.
+/// `[flavor]`: the Markdown flavor of the generated documentation.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FlavorSettings {
@@ -203,7 +205,7 @@ fn flavor_settings() -> FlavorChoice {
     })
 }
 
-/// `[gitlab]`.
+/// `[gitlab]`: settings for the pages of the `gitlab` flavor.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitlabSettings {
@@ -229,7 +231,7 @@ fn both() -> RelationsDirection {
     RelationsDirection::Both
 }
 
-/// `[diagrams]`.
+/// `[diagrams]`: the relation diagram on each object page.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DiagramSettings {
@@ -238,7 +240,7 @@ pub struct DiagramSettings {
     pub relations_direction: RelationsDirection,
 }
 
-/// `[index]`.
+/// `[index]`: what the generated index pages show.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IndexSettings {
@@ -258,7 +260,8 @@ fn fifteen() -> PositiveFloat {
     PositiveFloat(15.0)
 }
 
-/// `[cve]`.
+/// `[cve]`: how generated pages look up the CVEs a threat names, in
+/// Vulnerability-Lookup.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CveSettings {
@@ -276,7 +279,8 @@ pub struct CveSettings {
     pub timeout: PositiveFloat,
 }
 
-/// `[object_names]`.
+/// `[object_names]`: the name each object family goes by in generated pages; a
+/// family left out keeps its default name.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectNames {
@@ -365,7 +369,8 @@ pub struct DocumentationConfiguration {
 
 // --- paths.toml ------------------------------------------------------------------------
 
-/// `[paths.opentide]`.
+/// `[paths.opentide]`: where opentide keeps its own files, the generated schemas
+/// and templates.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpentidePaths {
@@ -380,7 +385,8 @@ pub struct OpentidePaths {
     pub templates: Option<String>,
 }
 
-/// `[paths.objects]`.
+/// `[paths.objects]`: the folder of each object family's YAML files, and the
+/// generated VS Code snippet file.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectPaths {
@@ -398,7 +404,7 @@ pub struct ObjectPaths {
     pub snippet_file: Option<String>,
 }
 
-/// `[paths.exports]`.
+/// `[paths.exports]`: the folder the exports are written to.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportPaths {
@@ -407,7 +413,7 @@ pub struct ExportPaths {
     pub root: Option<String>,
 }
 
-/// `[paths.docs]`.
+/// `[paths.docs]`: the folders `opentide generate docs` writes pages to.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DocsPaths {
@@ -425,7 +431,7 @@ pub struct DocsPaths {
     pub threats: Option<String>,
 }
 
-/// `[paths]`.
+/// `[paths]`: the folders opentide reads objects from and writes files to.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspacePaths {
@@ -494,7 +500,7 @@ pub struct ExportArtifacts {
     pub attack_layer: Option<String>,
 }
 
-/// `[artifacts]`.
+/// `[artifacts]`: the names of the files opentide generates.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Artifacts {
@@ -529,7 +535,8 @@ pub struct PathsConfiguration {
 
 // --- platforms/<id>.toml ---------------------------------------------------------------
 
-/// `[platform]`.
+/// `[platform]`: whether the platform is loaded and deployed to, and what it is
+/// called.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlatformIdentity {
@@ -548,16 +555,16 @@ pub struct PlatformIdentity {
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModifierConditions {
-    /// Deployment statuses.
+    /// Rule statuses it applies to.
     #[serde(default)]
     pub status: Option<Vec<String>>,
-    /// Rule flags.
+    /// Rule flags it applies to: any one of them.
     #[serde(default)]
     pub flags: Option<Vec<String>>,
-    /// Tenants.
+    /// Names of the tenants it applies to.
     #[serde(default)]
     pub tenants: Option<Vec<String>>,
-    /// Apply to every rule.
+    /// Apply to every rule, when no other condition is set.
     #[serde(default)]
     pub default: Option<bool>,
 }
@@ -726,7 +733,7 @@ macro_rules! platform {
             /// Deploy-time rule modifiers.
             #[serde(default)]
             pub modifiers: Vec<Modifier>,
-            /// The tenants.
+            /// The platform's `[[tenants]]`: one per tenant a rule can be deployed to.
             #[serde(default)]
             pub tenants: Vec<$tenant>,
         }
@@ -1623,7 +1630,7 @@ pub struct PlatformConfiguration {
     /// Deploy-time rule modifiers.
     #[serde(default)]
     pub modifiers: Vec<Modifier>,
-    /// The tenants.
+    /// The platform's `[[tenants]]`: one per tenant a rule can be deployed to.
     #[serde(default)]
     pub tenants: Vec<GenericTenant>,
 }

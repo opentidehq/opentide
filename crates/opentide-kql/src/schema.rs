@@ -116,7 +116,7 @@ pub enum Source {
     Named(String),
     /// `datatable`, `externaldata`, `range`.
     Literal,
-    /// `print`.
+    /// `print`: a single row of computed values, from no table.
     Print,
     /// A `union` of several sources.
     Union,

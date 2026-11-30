@@ -24,9 +24,9 @@ pub struct Grammar {
 /// One token of the source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lexeme {
-    /// Its kind.
+    /// What the lexer made of it: its token kind.
     pub kind: SyntaxKind,
-    /// Where it is.
+    /// Its byte range in the source.
     pub range: TextRange,
 }
 
