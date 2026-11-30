@@ -125,6 +125,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: generate
     if: ${{ [[ premerge ]] && [[ not_skipped ]] }}
+    environment: staging
     concurrency:
       group: opentide-deploy-staging
       cancel-in-progress: false
@@ -201,6 +202,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: generate
     if: ${{ [[ production ]] && [[ not_skipped ]] }}
+    environment: production
     concurrency:
       group: opentide-deploy-production
       cancel-in-progress: false

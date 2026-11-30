@@ -43,8 +43,23 @@ fn data(text: &str) -> Json {
     Json::from_node(document.root().unwrap())
 }
 
+/// A job's steps; a deployment job's are the ones its `runOnce` deploys.
 fn steps(job: &Json) -> &[Json] {
-    job.get("steps").and_then(Json::as_array).unwrap()
+    let steps = job.get("steps").or_else(|| {
+        job.get("strategy")?
+            .get("runOnce")?
+            .get("deploy")?
+            .get("steps")
+    });
+    steps.and_then(Json::as_array).unwrap()
+}
+
+/// A job's id: `job:`, or `deployment:` for a deployment job.
+fn job_id(job: &Json) -> &str {
+    job.get("job")
+        .or_else(|| job.get("deployment"))
+        .and_then(Json::as_str)
+        .unwrap()
 }
 
 const GITHUB_JOB: &str =
@@ -275,7 +290,7 @@ fn azure_finds_the_push_base_before_opentide_runs() {
     let mut with_step = Vec::new();
     for stage in root.get("stages").and_then(Json::as_array).unwrap() {
         for job in stage.get("jobs").and_then(Json::as_array).unwrap() {
-            let name = job.get("job").and_then(Json::as_str).unwrap().to_owned();
+            let name = job_id(job).to_owned();
             let all = steps(job);
             let Some(at) = all.iter().position(|step| {
                 step.get("displayName").and_then(Json::as_str)
@@ -300,7 +315,11 @@ fn azure_finds_the_push_base_before_opentide_runs() {
             );
             // The checkout has the history, and the step runs before the
             // step that runs opentide (the last one).
-            let checkout = all[0].get("fetchDepth").and_then(|depth| depth.as_i64());
+            let checkout = all
+                .iter()
+                .find(|step| step.get("checkout").is_some())
+                .and_then(|step| step.get("fetchDepth"))
+                .and_then(|depth| depth.as_i64());
             assert_eq!(checkout, Some(0), "{name}");
             assert!(at < all.len() - 1, "{name}");
             with_step.push(name);
@@ -348,7 +367,7 @@ mod push_base_script {
         let production = stages
             .iter()
             .flat_map(|stage| stage.get("jobs").and_then(Json::as_array).unwrap())
-            .find(|job| job.get("job").and_then(Json::as_str) == Some("deploy_production"))
+            .find(|job| job_id(job) == "deploy_production")
             .unwrap();
         steps(production)
             .iter()
@@ -488,7 +507,7 @@ fn azure_write_backs_push_to_the_push_url_variable() {
     let mut pushing = Vec::new();
     for stage in root.get("stages").and_then(Json::as_array).unwrap() {
         for job in stage.get("jobs").and_then(Json::as_array).unwrap() {
-            let name = job.get("job").and_then(Json::as_str).unwrap().to_owned();
+            let name = job_id(job).to_owned();
             for step in steps(job) {
                 let Some(script) = step.get("script").and_then(Json::as_str) else {
                     continue;
@@ -541,7 +560,7 @@ mod push_url_script {
         let production = stages
             .iter()
             .flat_map(|stage| stage.get("jobs").and_then(Json::as_array).unwrap())
-            .find(|job| job.get("job").and_then(Json::as_str) == Some("deploy_production"))
+            .find(|job| job_id(job) == "deploy_production")
             .unwrap();
         let script = steps(production)
             .iter()
@@ -686,4 +705,70 @@ mod push_url_script {
         assert!(has_main(&scene.origin));
         assert_eq!(calls.trim(), "push origin HEAD:main", "{calls}");
     }
+}
+
+/// The deploy jobs record deployments (#2297): a GitHub job names its
+/// environment, an Azure one is a `deployment:` job with an `environment:`,
+/// and nothing else (the inflight jobs, the share job) is.
+#[test]
+fn the_deploy_jobs_record_deployments_in_environments() {
+    let options = options(Provider::GitHub);
+    let root = data(&render(&options).unwrap());
+    let jobs = root.get("jobs").unwrap();
+    let mut with_environment = Vec::new();
+    for (name, job) in jobs.as_object().unwrap() {
+        if let Some(environment) = job.get("environment") {
+            with_environment.push((name.clone(), environment.as_str().unwrap().to_owned()));
+        }
+    }
+    assert_eq!(
+        with_environment,
+        [
+            ("deploy_staging".to_owned(), "staging".to_owned()),
+            ("deploy_production".to_owned(), "production".to_owned()),
+        ]
+    );
+    // The queue the deploys wait in is untouched.
+    for job in ["deploy_staging", "deploy_production"] {
+        let concurrency = jobs
+            .get(job)
+            .and_then(|job| job.get("concurrency"))
+            .unwrap();
+        assert_eq!(concurrency.get("queue").and_then(Json::as_str), Some("max"));
+    }
+
+    let root = data(&render(&self::options(Provider::Azure)).unwrap());
+    let mut deployments = Vec::new();
+    for stage in root.get("stages").and_then(Json::as_array).unwrap() {
+        for job in stage.get("jobs").and_then(Json::as_array).unwrap() {
+            if let Some(environment) = job.get("environment").and_then(Json::as_str) {
+                assert!(job.get("deployment").is_some(), "{job:?}");
+                // The steps are the ones a plain job had, behind a step that
+                // downloads nothing.
+                let all = steps(job);
+                assert_eq!(all[0].get("download").and_then(Json::as_str), Some("none"));
+                assert!(all.iter().any(|step| step.get("checkout").is_some()));
+                deployments.push((job_id(job).to_owned(), environment.to_owned()));
+            } else {
+                assert!(job.get("deployment").is_none(), "{job:?}");
+            }
+        }
+    }
+    assert_eq!(
+        deployments,
+        [
+            ("deploy_staging".to_owned(), "staging".to_owned()),
+            ("deploy_production".to_owned(), "production".to_owned()),
+        ]
+    );
+    // The lock guidance stays as it was.
+    assert!(
+        render(&self::options(Provider::Azure))
+            .unwrap()
+            .contains("lockBehavior: sequential")
+    );
+
+    // GitLab already had its environments, and the others have none.
+    let gitlab = render(&self::options(Provider::GitLab)).unwrap();
+    assert!(gitlab.contains("environment:"));
 }
