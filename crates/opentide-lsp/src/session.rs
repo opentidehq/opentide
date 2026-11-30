@@ -534,14 +534,32 @@ struct DiskObjects {
     /// How many files the index parsed itself, not reading the workspace's
     /// parse (`opentide/__stats`).
     parsed_here: AtomicUsize,
+    /// The root as the walk spells it, and resolved: the files are keyed by
+    /// the first, a link's target is known by the second.
+    root: Option<(PathBuf, PathBuf)>,
 }
 
 impl DiskObjects {
+    /// The key a file of this root, named by its resolved path (a link's
+    /// target), has in `files`: the walk spells it from the root as it was
+    /// given, which may reach it through a symbolic link (macOS's `/var`) or
+    /// in another case.
+    fn walk_key(&self, resolved: &str) -> String {
+        self.root
+            .as_ref()
+            .and_then(|(walked, canonical)| {
+                let rest = Path::new(resolved).strip_prefix(canonical).ok()?;
+                Some(path_key(&walked.join(rest).to_string_lossy()))
+            })
+            .unwrap_or_else(|| resolved.to_owned())
+    }
+
     /// Read every object file again, through `fs` (the root's
     /// [`Disk`](crate::checks::Disk)); keep the index entry of those whose
     /// text did not change. The files that changed, came or went (every
     /// file on the first read).
     fn refresh(&mut self, root: &Path, fs: &dyn opentide_workspace::FileSystem) -> Vec<PathBuf> {
+        self.root = Some((root.to_path_buf(), fs.resolve(root)));
         let found: BTreeMap<String, (String, String, Option<String>)> = collect_objects(fs, root)
             .into_iter()
             .map(|file| {
@@ -620,7 +638,7 @@ impl DiskObjects {
         let target = link_target(&opentide_workspace::OsFs, Path::new(path));
         let own = path_key(path);
         if target != own
-            && let Some(file) = self.files.get(&target)
+            && let Some(file) = self.files.get(&self.walk_key(&target))
         {
             names.push(file.path.clone());
         }
@@ -3155,8 +3173,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_and_the_file_it_names_are_read_again_together() {
-        let root = std::env::temp_dir().join(format!("opentide-lsp-links-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let real = std::env::temp_dir().join(format!("opentide-lsp-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&real);
+        std::fs::create_dir_all(&real).unwrap();
+        // Reached through a symbolic link, as macOS reaches its temporary
+        // folder (`/var` is `/private/var`): the files are keyed by the walk's
+        // spelling, and a link's target is known resolved.
+        let root =
+            std::env::temp_dir().join(format!("opentide-lsp-links-via-{}", std::process::id()));
+        let _ = std::fs::remove_file(&root);
+        std::os::unix::fs::symlink(&real, &root).unwrap();
         let rules = root.join("objects").join("rules");
         let linked = root.join("objects").join("linked");
         std::fs::create_dir_all(&rules).unwrap();
@@ -3231,7 +3257,8 @@ mod tests {
                 .collect()
         };
         assert_eq!(texts(&disk), texts(&fresh));
-        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_file(&root).unwrap();
+        std::fs::remove_dir_all(&real).unwrap();
     }
 
     /// The field catalogs the warm-up thread generates arrive whenever they
