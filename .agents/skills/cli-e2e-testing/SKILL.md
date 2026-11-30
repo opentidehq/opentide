@@ -10,7 +10,7 @@ description: >-
 # CLI E2E Testing
 
 The command line is the Rust core's (UC-6.2, #841): what a command prints and writes is held by
-`crates/opentide-cli`'s tests (`tests/cmd/*.trycmd`, `cli_snapshots.rs`,
+`crates/opentide-cli`'s tests (`tests/cmd/*.toml`, `cli_snapshots.rs`,
 [golden](../golden/SKILL.md)). The binary's own
 behaviour at a terminal, on stdio and on real folders and git repositories is held by Rust tests
 that run it as a subprocess (#1139): `setup_wizard.rs` and `tui_pty.rs` (a pseudo-terminal,

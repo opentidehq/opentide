@@ -23,6 +23,8 @@
     reason = "a test helper: a broken stand-in is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
 

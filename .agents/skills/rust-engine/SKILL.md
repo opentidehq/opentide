@@ -10,7 +10,7 @@ metadata:
 
 The workspace is edition **2024**, `rust-version` **1.95** (the floor `yara-x-parser` and `yara-x-fmt` set), toolchain pinned to one exact release with `rustfmt` and `clippy` (`rust-toolchain.toml`, which says how to move it; CI installs the same file's toolchain). CI exports `RUSTFLAGS=-Dwarnings` and runs `cargo clippy --workspace --all-targets -- -D warnings`. A warning is a failed build.
 
-This skill is how engine code is written. How the workspace is built, linted and tested (the pinned toolchain, nextest profiles, insta, trycmd, `cargo xtask`, worktrees and target pools) is the `rust` skill (`.agents/skills/rust/SKILL.md`); changing what a command prints or writes is `golden`.
+This skill is how engine code is written. How the workspace is built, linted and tested (the pinned toolchain, nextest profiles, insta, the command-line cases, `cargo xtask`, worktrees and target pools) is the `rust` skill (`.agents/skills/rust/SKILL.md`); changing what a command prints or writes is `golden`.
 
 Read `references/crates.md` before adding a dependency or a new crate. Read `references/edition-2024.md` before writing `unsafe`, `extern`, or a function that returns `impl Trait`.
 

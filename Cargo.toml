@@ -180,16 +180,18 @@ syn = { version = "3", features = ["full", "extra-traits"] }
 # with `cargo insta review` and committed beside the test (tests/snapshots/);
 # without its `colors` feature, which only colours a failing diff; with `glob`,
 # for one snapshot per corpus file (`insta::glob!`, the pure-Rust parsers'
-# tree snapshots, epic #1219). trycmd:
-# command-line cases (tests/cmd/*.trycmd). Conventions: crates/AGENTS.md.
+# tree snapshots, epic #1219). snapbox: runs and compares the command-line
+# cases (tests/cmd/, crates/testdata/cmd_cases.rs; `cmd` runs a binary, `dir`
+# copies a sandbox, `diff` shows a mismatch), without its colours.
+# Conventions: crates/AGENTS.md.
 insta = { version = "1.49", default-features = false, features = ["glob"] }
-trycmd = "1.2"
+snapbox = { version = "1.2", default-features = false, features = ["cmd", "dir", "diff"] }
 # Compile-fail cases (tests/ui/*.rs with the expected .stderr beside them).
 trybuild = "1.0"
 # Property tests (opentide-schema: every valid object round-trips).
 proptest = { version = "1", default-features = false, features = ["std"] }
 # Data parallelism (opentide-workspace: each object file read and parsed on
-# its own thread). The version trycmd already locks.
+# its own thread).
 rayon = "1.12"
 # The connectors (UC-4.1, #831, plan D-8): the workspace's one HTTP client.
 # reqwest on rustls with ring (no aws-lc-rs: its C build and its OpenSSL
