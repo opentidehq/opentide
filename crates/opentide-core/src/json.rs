@@ -138,7 +138,7 @@ pub enum Json {
     Float(f64),
     /// A string.
     Str(String),
-    /// An array.
+    /// An array, its elements in order.
     Array(Vec<Json>),
     /// An object, its members in insertion order.
     Object(Object),

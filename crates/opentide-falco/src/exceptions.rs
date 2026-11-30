@@ -18,7 +18,8 @@
 //!   item the text breaks on, refuses the rule.
 
 use crate::compile::{Compiler, Level};
-use crate::{Catalog, Context, expand_lists, parser};
+use crate::loader::expand_lists;
+use crate::{Catalog, Context, parser};
 use opentide_core::codes;
 
 /// A YAML string or list of strings (`fields`, `comps`).
@@ -92,7 +93,7 @@ fn normalize(op: &str) -> String {
 }
 
 fn quote_item(item: &str) -> String {
-    crate::quote_item(item)
+    crate::loader::quote_item(item)
 }
 
 fn paren_item(item: &str) -> String {

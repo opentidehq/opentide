@@ -1169,6 +1169,14 @@ fn nearest_key_line(root: Option<&Node>, field_path: &[String]) -> Option<usize>
     line
 }
 
+/// Puts `issues` in the order a run reports its errors in
+/// ([`Report::issues`]): by file, line (none first), field path, object, code
+/// and message. A host that merges errors of two runs into one list (an
+/// editor's kept findings and a rule's shard finding) sorts them with it.
+pub fn sort_errors(issues: &mut [Diagnostic]) {
+    issues.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
+}
+
 /// The sort key of an error: its file, its line (none
 /// first), its field path, object, code and message.
 fn sort_key(issue: &Diagnostic) -> (String, i64, &[String], &str, &str, &str) {

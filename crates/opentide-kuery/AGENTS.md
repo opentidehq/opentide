@@ -29,7 +29,9 @@ module: `ecs.rs`, the ECS value checks (`ecs_diagnostics`).
 cargo nextest run --profile fast -p opentide-kuery
 ```
 
-`tests/kibana_oracle.rs` holds recorded Kibana verdicts; `tests/opensearch_dashboards_cases.rs`
+`tests/lexer_corpus.rs`, `tests/parser_corpus.rs` and `tests/parser_depth.rs` hold the lexer and
+the parser to the corpus and the nesting limit, through the `debug_lex`, `debug_roundtrip` and
+`DEBUG_MAX_DEPTH` hooks. `tests/kibana_oracle.rs` holds recorded Kibana verdicts; `tests/opensearch_dashboards_cases.rs`
 ports OpenSearch Dashboards' cases.
 
 ## Do not

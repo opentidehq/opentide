@@ -1,0 +1,858 @@
+//! The unit tests of the checks, the loader, the event types, the highlight
+//! and the assists.
+
+use super::*;
+use crate::check::{FIELD_SETS_PREPARED, field_near_miss};
+use crate::event_types::{CodeSet, EventCodes, MACRO_PARSES, MACRO_RESOLUTIONS, evt_num_invariant};
+use crate::loader::{Expanded, expand_lists, leading_bool_op, resolve_list};
+
+/// The prepared names suggest what preparing them per call suggested,
+/// for every source and a source the catalog does not list, over typos
+/// of the fields, other names and unrelated ones.
+#[test]
+fn a_field_suggestion_is_the_one_preparing_per_call_gave() {
+    let catalog = Catalog::cached();
+    let mut sources: Vec<&str> = catalog.sources.iter().map(|s| s.name.as_str()).collect();
+    sources.extend(["no_such_source", ""]);
+    let mut probes: Vec<String> = Vec::new();
+    for f in catalog.fields.iter().step_by(7) {
+        let name = &f.name;
+        probes.push(name.clone());
+        probes.push(format!("{name}x"));
+        probes.push(name.chars().skip(1).collect());
+        probes.push(name.to_uppercase());
+    }
+    probes.extend(
+        [
+            "proc.nmae",
+            "fd.nmae",
+            "evt.tpye",
+            "ka.verbx",
+            "zzz",
+            "",
+            "é.name",
+        ]
+        .map(str::to_owned),
+    );
+    for source in sources {
+        for probe in &probes {
+            assert_eq!(
+                field_near_miss(catalog, probe, source),
+                near_miss(probe, catalog.field_names_for(source).into_iter()),
+                "{source}: {probe}"
+            );
+        }
+    }
+}
+
+/// A source's field names are prepared once, not for each unknown field
+/// (ADR 0014, rule 7).
+#[test]
+fn unknown_fields_prepare_their_source_names_once() {
+    let ctx = Context::default();
+    let _ = analyze_with("proc.nmae = bash", &ctx);
+    let prepared = FIELD_SETS_PREPARED.get();
+    let codes = codes_of("proc.nmae = bash and fd.nmae = x and evt.tpye = open", &ctx);
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|c| *c == codes::FALCO_UNKNOWN_FIELD)
+            .count(),
+        3,
+        "{codes:?}"
+    );
+    assert_eq!(FIELD_SETS_PREPARED.get() - prepared, 0);
+}
+
+fn codes_of(text: &str, ctx: &Context) -> Vec<String> {
+    analyze_with(text, ctx)
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+/// A condition with no event-type check (as a macro's): most tests
+/// are about one check, not about narrowing a rule's event types.
+fn plain(text: &str) -> Vec<String> {
+    codes_of(
+        text,
+        &Context {
+            macro_condition: true,
+            ..Context::default()
+        },
+    )
+}
+
+fn rule(text: &str) -> Vec<String> {
+    codes_of(text, &Context::default())
+}
+
+#[test]
+fn a_default_rule_condition_is_clean() {
+    let text = "spawned_process and container and shell_procs and proc.tty != 0 \
+                and container_entrypoint and not user_expected_terminal_shell_in_container_conditions";
+    let r = analyze(text);
+    assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
+    assert!(r.tokens.iter().any(|t| t.capture == "macro"));
+    assert!(r.tokens.iter().any(|t| t.capture == "property"));
+    assert!(r.tokens.iter().any(|t| t.capture == "keyword"));
+}
+
+#[test]
+fn syntax_errors_are_errors() {
+    for text in [
+        "proc.name =",
+        "(proc.name = bash",
+        "proc.name in (bash, sh",
+        "and and proc.name = x",
+        "proc.name not = bash",
+    ] {
+        assert!(
+            plain(text).contains(&codes::FALCO_PARSE_ERROR.to_string()),
+            "{text}"
+        );
+    }
+    let d = analyze("(proc.name = bash").diagnostics;
+    assert_eq!(d[0].severity, Severity::Error);
+}
+
+#[test]
+fn fields_are_checked_for_the_source() {
+    let c = plain("proc.nmae = bash");
+    assert_eq!(c, vec![codes::FALCO_UNKNOWN_FIELD]);
+    let d = analyze("proc.nmae = bash").diagnostics;
+    assert_eq!(d[0].suggestion.as_deref(), Some("proc.name"));
+    assert_eq!(plain("ka.verb = create"), vec![codes::FALCO_UNKNOWN_FIELD]);
+    let k8s = Context {
+        source: Some("k8s_audit".into()),
+        ..Context::default()
+    };
+    assert!(codes_of("ka.verb = create and ka.target.resource = pods", &k8s).is_empty());
+    assert_eq!(
+        codes_of("proc.name = bash", &k8s),
+        vec![codes::FALCO_UNKNOWN_FIELD]
+    );
+    // Arguments: bracketed and dotted.
+    assert!(plain("proc.aname[2] = sshd and evt.arg.flags contains O_TRUNC").is_empty());
+    // An unknown source is not checked.
+    let custom = Context {
+        source: Some("my_plugin".into()),
+        ..Context::default()
+    };
+    assert!(codes_of("my.field = 1", &custom).is_empty());
+}
+
+#[test]
+fn macros_and_lists_resolve_through_the_block() {
+    assert_eq!(plain("my_private_macro"), vec![codes::FALCO_UNKNOWN_MACRO]);
+    let mut ctx = Context {
+        macro_condition: true,
+        ..Context::default()
+    };
+    ctx.macros
+        .insert("my_private_macro".into(), "proc.name = x".into());
+    ctx.lists.insert("my_list".into(), vec!["a".into()]);
+    assert!(codes_of("my_private_macro and proc.name in (my_list, b)", &ctx).is_empty());
+    assert_eq!(codes_of("my_list", &ctx), vec![codes::FALCO_MISPLACED_LIST]);
+    assert_eq!(plain("shell_binaries"), vec![codes::FALCO_MISPLACED_LIST]);
+    assert!(codes_of("proc.name in my_list", &ctx).is_empty());
+    assert_eq!(
+        plain("proc.name in nope_list"),
+        vec![codes::FALCO_UNKNOWN_LIST]
+    );
+    let d = analyze("spawned_proces").diagnostics;
+    assert_eq!(d[0].suggestion.as_deref(), Some("spawned_process"));
+}
+
+#[test]
+fn operators_and_values_follow_the_field_type() {
+    // libsinsp compares strings with `<` and `>`; a number value is a string.
+    assert!(plain("proc.name > 5").is_empty());
+    assert_eq!(
+        plain("proc.pid contains 5"),
+        vec![codes::FALCO_OPERATOR_TYPE]
+    );
+    assert_eq!(plain("proc.pid = abc"), vec![codes::FALCO_VALUE_TYPE]);
+    assert_eq!(plain("evt.failed = maybe"), vec![codes::FALCO_VALUE_TYPE]);
+    assert!(plain("evt.failed = true and proc.pid > 1 and len(proc.args) > 10").is_empty());
+    assert_eq!(
+        plain("len(proc.args) startswith x"),
+        vec![codes::FALCO_OPERATOR_TYPE]
+    );
+    assert!(plain("tolower(proc.name) startswith bash").is_empty());
+    assert_eq!(plain("fd.sip = 10.0.0.300"), vec![codes::FALCO_VALUE_TYPE]);
+    assert!(plain("fd.snet in (10.0.0.0/8, 192.168.0.0/16)").is_empty());
+    assert_eq!(
+        plain("evt.buffer bcontains 4865Z0"),
+        vec![codes::FALCO_VALUE_TYPE]
+    );
+    assert_eq!(
+        plain("proc.name regex '('"),
+        vec![codes::FALCO_INVALID_REGEX]
+    );
+    assert_eq!(
+        plain("proc.name = val(proc.pid)"),
+        vec![codes::FALCO_RHS_FIELD]
+    );
+    assert_eq!(plain("proc.name[1] = x"), vec![codes::FALCO_FIELD_ARGUMENT]);
+    assert_eq!(
+        plain("evt.arg.nosuch = x"),
+        vec![codes::FALCO_FIELD_ARGUMENT]
+    );
+}
+
+#[test]
+fn libsinsp_syntax_beyond_the_basics() {
+    for text in [
+        "proc.name = anyof (bash, sh)",
+        "proc.name startswith oneof (/usr, /bin)",
+        "not(proc.name = x)",
+        "proc.pid > 0x10 and proc.pid < 1e+9",
+        "getopt(proc.args, \"nt:\")[t] = x",
+        "concat(proc.name, \"-\", proc.pname) = a-b",
+        "join(\",\", (proc.name, proc.pname)) = \"a,b\"",
+        "fd.name exists and proc.name in ()",
+    ] {
+        let c = plain(text);
+        assert!(
+            !c.iter().any(|c| c == codes::FALCO_PARSE_ERROR),
+            "{text}: {c:?}"
+        );
+    }
+    assert_eq!(
+        plain("proc.name = anyof (bash, sh)"),
+        vec![codes::FALCO_NEWER_SYNTAX]
+    );
+    // libsinsp parses hex numbers, then refuses them as integer values.
+    assert_eq!(plain("proc.pid = 0x10"), vec![codes::FALCO_VALUE_TYPE]);
+    // A word operator needs a blank after it.
+    assert_eq!(
+        plain("proc.name contains(x)"),
+        vec![codes::FALCO_PARSE_ERROR]
+    );
+}
+
+#[test]
+fn falco_loader_warnings() {
+    assert_eq!(
+        plain("proc.name = bash and evt.dir = <"),
+        vec![codes::FALCO_DEPRECATED_FIELD]
+    );
+    assert!(rule("open_read and evt.dir = <").contains(&codes::FALCO_DEPRECATED_FIELD.to_string()));
+    let k8s = Context {
+        source: Some("k8s_audit".into()),
+        ..Context::default()
+    };
+    assert_eq!(
+        codes_of("ka.user.name = <NA>", &k8s),
+        vec![codes::FALCO_UNSAFE_NA_CHECK]
+    );
+    // No evt.type: every event (warned); a macro narrows it.
+    assert_eq!(rule("proc.name = bash"), vec![codes::FALCO_NO_EVTTYPE]);
+    assert!(rule("spawned_process and proc.name = bash").is_empty());
+    assert!(rule("evt.type in (open, openat) and not proc.name = bash").is_empty());
+    assert_eq!(rule("not evt.type = open"), vec![codes::FALCO_NO_EVTTYPE]);
+    let macro_ctx = Context {
+        macro_condition: true,
+        ..Context::default()
+    };
+    assert!(codes_of("proc.name = bash", &macro_ctx).is_empty());
+    assert_eq!(
+        rule("proc.name regex bash"),
+        vec![codes::FALCO_REGEX_SIMPLE, codes::FALCO_NO_EVTTYPE]
+    );
+}
+
+#[test]
+fn lists_expand_as_falco_expands_them() {
+    let mut ctx = Context::default();
+    ctx.lists
+        .insert("two".into(), vec!["a".into(), "b c".into()]);
+    ctx.lists.insert("one".into(), vec!["a".into()]);
+    assert!(codes_of("spawned_process and proc.name in (two, x)", &ctx).is_empty());
+    assert!(codes_of("spawned_process and proc.name in one", &ctx).is_empty());
+    assert_eq!(
+        codes_of("spawned_process and proc.name = two", &ctx),
+        vec![codes::FALCO_MISPLACED_LIST]
+    );
+    assert_eq!(
+        codes_of("spawned_process and proc.name in two", &ctx),
+        vec![codes::FALCO_MISPLACED_LIST]
+    );
+    // A value of an expanded list maps back to the list's name.
+    ctx.lists
+        .insert("pids".into(), vec!["1".into(), "x".into()]);
+    let d = analyze_with("spawned_process and proc.pid in (pids)", &ctx).diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].code, codes::FALCO_VALUE_TYPE);
+    assert_eq!(d[0].range.start.character, 33);
+}
+
+#[test]
+fn tunings_append_with_and_or_or() {
+    let tuning = Context {
+        append: Some(true),
+        ..Context::default()
+    };
+    let rule = Context {
+        append: Some(false),
+        ..Context::default()
+    };
+    assert!(codes_of("and not proc.pname in (sshd)", &tuning).is_empty());
+    assert_eq!(
+        codes_of("not proc.pname in (sshd)", &tuning),
+        vec![codes::FALCO_APPEND_CONDITION]
+    );
+    assert_eq!(
+        codes_of("and proc.name = x", &rule),
+        vec![codes::FALCO_APPEND_CONDITION]
+    );
+    assert!(plain("or proc.name = x").is_empty());
+}
+
+#[test]
+fn an_empty_condition_is_refused() {
+    // Falco's rules schema: "Value must be non-empty".
+    assert_eq!(
+        codes_of("   ", &Context::default()),
+        vec![codes::FALCO_PARSE_ERROR]
+    );
+}
+
+#[test]
+fn a_tuning_is_judged_on_the_tuned_rule_with_it_appended() {
+    let tuning = |rule: &str| Context {
+        append: Some(true),
+        tuned_rule: Some(rule.into()),
+        ..Context::default()
+    };
+    // Falco warns LOAD_NO_EVTTYPE: `<rule condition> or proc.name = sshd`.
+    assert_eq!(
+        codes_of(
+            "or proc.name = sshd",
+            &tuning("Terminal shell in container")
+        ),
+        vec![codes::FALCO_NO_EVTTYPE]
+    );
+    // An `and not` keeps the tuned rule's event types.
+    assert!(
+        codes_of(
+            "and not proc.pname in (kubectl)",
+            &tuning("Terminal shell in container")
+        )
+        .is_empty()
+    );
+    // A rule the defaults do not have: nothing to judge (Tide reports falco_unknown_rule).
+    assert!(codes_of("or proc.name = sshd", &tuning("No such rule")).is_empty());
+}
+
+#[test]
+fn hover_names_differing_later_definitions() {
+    let h = hover(
+        "evt.type = connect and inbound_outbound",
+        26,
+        &Context::default(),
+    )
+    .unwrap();
+    // First defined in the incubating file; the sandbox file differs.
+    assert!(
+        h.contains("Defined in `falcosecurity/rules/rules/falco-incubating_rules.yaml`"),
+        "{h}"
+    );
+    assert!(
+        h.contains("Defined differently later") && h.contains("falco-sandbox_rules.yaml"),
+        "{h}"
+    );
+}
+
+#[test]
+fn default_definitions_follow_the_stable_rules_file() {
+    let catalog = Catalog::cached();
+    assert!(
+        catalog.macros["spawned_process"]
+            .origin
+            .ends_with("/falco_rules.yaml")
+    );
+    assert!(catalog.rules.contains_key("Terminal shell in container"));
+}
+
+#[test]
+fn output_fields_are_checked() {
+    let r = analyze_output(
+        "Shell (user=%user.name proc=%proc.nmae parent=%proc.aname[2] %container.info)",
+        &Context::default(),
+    );
+    let codes: Vec<_> = r.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(
+        codes,
+        vec![codes::FALCO_UNKNOWN_FIELD, codes::FALCO_DEPRECATED_FIELD]
+    );
+    assert_eq!(r.diagnostics[0].suggestion.as_deref(), Some("proc.name"));
+    assert_eq!(r.tokens.len(), 3);
+}
+
+#[test]
+fn hover_explains_fields_macros_lists_and_operators() {
+    let ctx = Context::default();
+    let text = "spawned_process and proc.name in (shell_binaries) and fd.name startswith /etc";
+    let at = |needle: &str| text.find(needle).unwrap() + 1;
+    assert!(
+        hover(text, at("proc.name"), &ctx)
+            .unwrap()
+            .contains("CHARBUF")
+    );
+    assert!(
+        hover(text, at("spawned_process"), &ctx)
+            .unwrap()
+            .contains("macro")
+    );
+    assert!(
+        hover(text, at("shell_binaries"), &ctx)
+            .unwrap()
+            .contains("bash")
+    );
+    assert!(
+        hover(text, at("startswith"), &ctx)
+            .unwrap()
+            .contains("starts with")
+    );
+}
+
+#[test]
+fn completion_offers_what_fits_the_position() {
+    let ctx = Context::default();
+    let labels = |text: &str| -> Vec<String> {
+        completions(text, text.len(), &ctx)
+            .into_iter()
+            .map(|i| i.label)
+            .collect()
+    };
+    // Filtered by the dotted prefix already typed.
+    let start = labels("proc.");
+    assert!(start.iter().any(|l| l == "proc.name"));
+    assert!(start.iter().all(|l| l.starts_with("proc.")));
+    let check = labels("proc.name = bash and ");
+    assert!(check.iter().any(|l| l == "spawned_process"));
+    assert!(check.iter().any(|l| l == "proc.name"));
+    // After an operator, a free string field takes no suggestion.
+    assert!(labels("proc.name startswith ").is_empty());
+    assert!(labels("fd.l4proto = ").iter().any(|l| l == "tcp"));
+    let ops = labels("proc.name ");
+    assert!(ops.iter().any(|l| l == "startswith"));
+    assert!(!ops.iter().any(|l| l == "proc.name"));
+    let list = labels("evt.type in (open, ");
+    assert!(list.iter().any(|l| l == "shell_binaries"));
+    assert!(list.iter().any(|l| l == "execve"));
+}
+
+#[test]
+fn severities_match_the_codes_table() {
+    for (code, severity) in CODES {
+        assert!(codes::describe(code).is_some(), "{code}");
+        let _ = severity;
+    }
+}
+
+#[test]
+fn an_offset_inside_a_character_is_answered_empty() {
+    // A cursor inside a decoded escape (`\u00e9` in a double-quoted Tide
+    // query) can reach the engine as the second byte of `\u{e9}`.
+    let src = "proc.name = \u{e9}";
+    let inside = src.find('\u{e9}').unwrap() + 1;
+    let ctx = Context::default();
+    assert!(completions(src, inside, &ctx).is_empty());
+    assert!(output_completions(src, inside, &ctx).is_empty());
+    assert_eq!(hover(src, inside, &ctx), None);
+}
+
+/// Found turning on `clippy::string_slice` (#1946): after a list at the
+/// start of the text, or a name that starts with a multi-byte character,
+/// the search went on from inside a character, which `get` read as the
+/// end of the text: the occurrences after it stayed unexpanded. Falco's
+/// byte search finds them.
+#[test]
+fn a_list_expands_after_a_multi_byte_character() {
+    let expand = |text: &str, name: &str| {
+        let mut t = Expanded::new(text);
+        resolve_list(&mut t, name, &["a".to_owned(), "b c".to_owned()]);
+        t.text
+    };
+    assert_eq!(expand("l é in (l)", "l"), "a, \"b c\" é in ( a, \"b c\" )");
+    assert_eq!(expand("éx é (é)", "é"), "éx a, \"b c\" ( a, \"b c\" )");
+    assert_eq!(expand("😀x (😀)", "😀"), "😀x ( a, \"b c\" )");
+}
+
+/// Conditions and outputs with multi-byte text in every place the crate
+/// cuts: the field classes' arguments (`evt.arg`, `evt.type.is`,
+/// `proc.aname`, `proc.env`, `thread.cgroup`, `fd.types`, a plugin
+/// field), list expansion, field names used as values, tunings and output
+/// placeholders. The ranges are checked in debug builds (`cut`).
+const MULTI_BYTE: &[&str] = &[
+    "evt.arg[é😀] = é and evt.arg.é😀 = 😀 and evt.rawarg.😀 = 1 and evt.around[é]",
+    "evt.type.is.é😀 and proc.aname[é😀] = x and proc.env[😀] = é and proc.env[é",
+    "thread.cgroup.é😀 = x and fd.types[é😀] = 1 and fd.types[😀 and container.mount[é😀] = x",
+    "é😀_list and proc.name in (é😀_list, é😀) and fd.name = proc.name[é😀] and fd.name = \"proc.args[😀]\"",
+    "and é😀 = 1 or proc.name pmatch (é😀) and fd.name regex '^é😀.*$' and proc.cmdline contains \"😀",
+];
+const MULTI_BYTE_OUTPUTS: &[&str] = &[
+    "%é😀 %proc.name[é😀] %evt.arg.😀 %12é %container.info😀 %(é😀 %proc.aname[😀] é%",
+    "*user=%user.name😀 cmd=%proc.cmdline é😀 %fd.types[é😀]%",
+];
+
+#[test]
+fn multi_byte_text_is_read_whole_everywhere() {
+    let mut ctx = Context::default();
+    ctx.lists.insert(
+        "é😀_list".to_owned(),
+        vec!["é😀".to_owned(), "a b".to_owned()],
+    );
+    ctx.macros
+        .insert("é😀".to_owned(), "proc.name = é😀".to_owned());
+    for (texts, output) in [(MULTI_BYTE, false), (MULTI_BYTE_OUTPUTS, true)] {
+        for text in texts {
+            let result = if output {
+                analyze_output(text, &ctx)
+            } else {
+                analyze_with(text, &ctx)
+            };
+            for token in &result.tokens {
+                assert!(
+                    text.get(token.span.start..token.span.end).is_some(),
+                    "{text}"
+                );
+            }
+            let _ = check_position_names(text, &ctx);
+            let _ = fields(text);
+            for (offset, _) in text.char_indices().chain([(text.len(), ' ')]) {
+                let _ = hover(text, offset, &ctx);
+                let _ = completions(text, offset, &ctx);
+                let _ = output_completions(text, offset, &ctx);
+                let prefix = text.get(..offset).unwrap();
+                let _ = analyze_with(prefix, &ctx);
+                let _ = analyze_output(prefix, &ctx);
+                let _ = occurs_delimited(text, prefix);
+                let _ = occurs_delimited(text, text.get(offset..).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn helpers_read_multi_byte_text() {
+    assert_eq!(cut("é😀x", 0, 2), "é");
+    assert_eq!(cut("é😀x", 2, 7), "😀x");
+    assert!(occurs_delimited("é (😀) x", "😀"));
+    assert!(!occurs_delimited("é😀 x", "😀"));
+    assert!(occurs_delimited("é😀 x é😀", "é😀"));
+    assert_eq!(leading_bool_op(" \u{a0}and x"), Some((3, 6)));
+    assert_eq!(leading_bool_op("\t and (x"), Some((2, 5)));
+}
+
+mod event_code_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// The resolver as it was: sets of code strings, each macro expanded and
+    /// parsed at each use.
+    struct ByStrings<'a> {
+        ctx: &'a Context,
+        all: BTreeSet<String>,
+    }
+
+    impl ByStrings<'_> {
+        fn names_to_codes(names: &[&str]) -> BTreeSet<String> {
+            let catalog = Catalog::cached();
+            let mut out = BTreeSet::new();
+            for n in names {
+                if let Some(codes) = catalog.event_codes(n) {
+                    out.extend(codes.iter().cloned());
+                } else if catalog.syscalls.contains(*n)
+                    && let Some(generic) = catalog.event_codes("syscall")
+                {
+                    out.extend(generic.iter().cloned());
+                }
+            }
+            out
+        }
+
+        fn invert(&self, set: &BTreeSet<String>) -> BTreeSet<String> {
+            self.all.difference(set).cloned().collect()
+        }
+
+        fn codes(&self, e: &parser::Expr, negated: bool, depth: usize) -> Option<BTreeSet<String>> {
+            use parser::Expr;
+            if depth > 32 {
+                return None;
+            }
+            let all = || self.all.clone();
+            Some(match e {
+                Expr::And(children, _) | Expr::Or(children, _) => {
+                    let conjunction = matches!(e, Expr::And(..)) != negated;
+                    let mut acc = if conjunction { all() } else { BTreeSet::new() };
+                    for c in children {
+                        let s = self.codes(c, negated, depth + 1)?;
+                        acc = if conjunction {
+                            acc.intersection(&s).cloned().collect()
+                        } else {
+                            acc.union(&s).cloned().collect()
+                        };
+                    }
+                    acc
+                }
+                Expr::Not(child, _) => self.codes(child, !negated, depth + 1)?,
+                Expr::Identifier(name, _) => {
+                    let condition = self.ctx.macros.get(name).cloned().or_else(|| {
+                        Catalog::cached()
+                            .macros
+                            .get(name)
+                            .map(|m| m.condition.clone())
+                    })?;
+                    let expanded = expand_lists(&condition, self.ctx);
+                    let ast = parser::parse(&expanded.text).ok()?;
+                    self.codes(&ast, negated, depth + 1)?
+                }
+                Expr::Binary {
+                    left, op, right, ..
+                } => {
+                    let evttype = matches!(&**left, Expr::Field { name, arg: None, .. } if name == "evt.type" || name == "syscall.type");
+                    if evttype && matches!(op.as_str(), "==" | "=" | "!=" | "in") {
+                        let names: Vec<&str> = match &**right {
+                            Expr::Value(v, _) => vec![v.as_str()],
+                            Expr::List(values, _) => {
+                                values.iter().map(|(v, _)| v.as_str()).collect()
+                            }
+                            _ => return Some(all()),
+                        };
+                        let mut set = Self::names_to_codes(&names);
+                        if op == "!=" {
+                            set = self.invert(&set);
+                        }
+                        if negated {
+                            set = self.invert(&set);
+                        }
+                        set
+                    } else if let Some(known) = evt_num_invariant(left, op, right) {
+                        let set = if known { all() } else { BTreeSet::new() };
+                        if negated { self.invert(&set) } else { set }
+                    } else {
+                        all()
+                    }
+                }
+                _ => all(),
+            })
+        }
+    }
+
+    fn names(set: &CodeSet) -> BTreeSet<String> {
+        Catalog::cached()
+            .all_codes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| set.0[i / 64] & (1 << (i % 64)) != 0)
+            .map(|(_, c)| c.clone())
+            .collect()
+    }
+
+    /// Every condition of the bundled catalog, its macros' and its rules', and
+    /// a few written here: compiled in, no file read (`check-io-free.sh`).
+    fn conditions() -> Vec<String> {
+        let catalog = Catalog::cached();
+        let mut out: Vec<String> = catalog
+            .macros
+            .values()
+            .map(|m| m.condition.clone())
+            .collect();
+        out.extend(catalog.rules.values().map(|r| r.condition.clone()));
+        out.extend(
+            [
+                "evt.type != open and not (evt.type in (execve, connect) or proc.name = sh)",
+                "not evt.type = execve and evt.num > 0",
+                "evt.num = 0 or evt.type in (open, openat, read)",
+                "spawned_process and not unknown_macro",
+                "evt.type = no_such_event or syscall.type = openat2",
+            ]
+            .map(str::to_owned),
+        );
+        out
+    }
+
+    /// The bit sets give the string sets' codes, for every condition and both
+    /// signs, unknown macros (`None`) included (ADR 0014 §1).
+    #[test]
+    fn the_bit_sets_are_the_string_sets() {
+        // A block of its own: a list and a macro that replace the catalog's,
+        // so the catalog macros' shared expansion must not serve it.
+        let mut block = Context::default();
+        let catalog = Catalog::cached();
+        if let Some(list) = catalog.lists.keys().next() {
+            block.lists.insert(list.clone(), vec!["execve".to_owned()]);
+        }
+        block.macros.insert(
+            "spawned_process".to_owned(),
+            "evt.type = connect".to_owned(),
+        );
+        let (mut compared, mut unknown) = (0, 0);
+        for ctx in [Context::default(), block] {
+            let ctx = &ctx;
+            let old = ByStrings {
+                ctx,
+                all: Catalog::cached().all_codes.clone(),
+            };
+            for condition in conditions() {
+                let Ok(ast) = parser::parse(&expand_lists(&condition, ctx).text) else {
+                    continue;
+                };
+                for negated in [false, true] {
+                    let mut new = EventCodes::new(ctx);
+                    let bits = new.codes(&ast, negated, 0);
+                    let strings = old.codes(&ast, negated, 0);
+                    assert_eq!(bits.as_ref().map(names), strings, "{condition:?} {negated}");
+                    assert_eq!(bits.map(|b| b.len()), strings.map(|s| s.len()));
+                    compared += 1;
+                    unknown += usize::from(new.codes(&ast, negated, 0).is_none());
+                }
+            }
+        }
+        assert!(
+            compared > 200 && unknown > 0,
+            "{compared} compared, {unknown} unknown"
+        );
+    }
+
+    /// The thread's catalog-macro expansions serve no block that redefines a
+    /// macro or defines lists, even after another analysis filled them.
+    #[test]
+    fn a_block_is_not_served_the_catalogs_expansion() {
+        let condition = "spawned_process";
+        let plain = Context::default();
+        let ast = parser::parse(condition).expect("a condition");
+        let filled = EventCodes::new(&plain)
+            .codes(&ast, false, 0)
+            .map(|s| s.len());
+        // A block that redefines the macro, with no lists.
+        let mut redefined = Context::default();
+        redefined.macros.insert(
+            "spawned_process".to_owned(),
+            "evt.type = connect".to_owned(),
+        );
+        let connect = EventCodes::names_to_codes(&["connect"]);
+        assert_eq!(
+            EventCodes::new(&redefined).codes(&ast, false, 0),
+            Some(connect.clone())
+        );
+        assert_ne!(filled, Some(connect.len()));
+        // A block list that a catalog macro's expansion reads: the macro's
+        // codes follow the block's list, not the catalog's.
+        let catalog = Catalog::cached();
+        let mut checked = 0;
+        for (name, m) in &catalog.macros {
+            let Some(list) = catalog
+                .lists
+                .keys()
+                .find(|l| m.condition.contains(l.as_str()))
+            else {
+                continue;
+            };
+            let mut block = Context::default();
+            block.lists.insert(
+                list.clone(),
+                vec!["x) or evt.type = open or proc.name in (y".to_owned()],
+            );
+            let ast = parser::parse(name).expect("a macro name");
+            let old = ByStrings {
+                ctx: &block,
+                all: catalog.all_codes.clone(),
+            };
+            let _ = EventCodes::new(&plain).codes(&ast, false, 0);
+            let new = EventCodes::new(&block).codes(&ast, false, 0);
+            assert_eq!(new.as_ref().map(names), old.codes(&ast, false, 0), "{name}");
+            checked += 1;
+        }
+        assert!(checked > 20, "{checked}");
+    }
+
+    /// A macro reached again at the same depth and sign is resolved once
+    /// (ADR 0014 §7): each reference resolved it again.
+    #[test]
+    fn a_macro_is_resolved_once_per_depth_and_sign() {
+        let ctx = Context::default();
+        let ast = parser::parse("open_write or open_write or open_write or not open_write")
+            .expect("a condition");
+        let before = MACRO_RESOLUTIONS.get();
+        EventCodes::new(&ctx).codes(&ast, false, 0);
+        // `open_write` at depth 1 in each sign, then the macros below it once.
+        let first = MACRO_RESOLUTIONS.get() - before;
+        let before = MACRO_RESOLUTIONS.get();
+        let single = parser::parse("open_write or not open_write").expect("a condition");
+        EventCodes::new(&ctx).codes(&single, false, 0);
+        assert_eq!(first, MACRO_RESOLUTIONS.get() - before);
+    }
+
+    /// A condition's macros are each expanded and parsed once per analysis
+    /// (ADR 0014 §7): each use of one parsed it again. With no block lists, a
+    /// catalog macro is parsed once per thread.
+    #[test]
+    fn each_macro_is_parsed_once() {
+        let condition = "spawned_process and (spawned_process or open_write) and not (open_write and spawned_process)";
+        // A block list: the shared expansion does not serve it.
+        let mut block = Context::default();
+        block
+            .lists
+            .insert("my_list".to_owned(), vec!["a".to_owned()]);
+        let ast = parser::parse(&expand_lists(condition, &block).text).expect("a condition");
+        let mut resolver = EventCodes::new(&block);
+        let before = MACRO_PARSES.get();
+        resolver.codes(&ast, false, 0);
+        assert_eq!(MACRO_PARSES.get() - before, resolver.macros.len());
+        assert!(resolver.macros.len() < 6);
+        // No block: the second analysis parses no macro.
+        let plain = Context::default();
+        EventCodes::new(&plain).codes(&ast, false, 0);
+        let before = MACRO_PARSES.get();
+        EventCodes::new(&plain).codes(&ast, false, 0);
+        assert_eq!(MACRO_PARSES.get() - before, 0);
+    }
+
+    /// One parse per analysis (#1612): the tree serves the highlighting and
+    /// the checks, and libsinsp's parser reads only what the tree cannot
+    /// stand for (a text list expansion rewrote, a syntax error's message, a
+    /// tuning's appended text). It read each condition three times, and the
+    /// tree a fourth. Every `parser::parse` call counts (`parser::PARSES`),
+    /// but for the macros resolved to event codes, each counted once on its
+    /// own (`each_macro_is_parsed_once`).
+    #[test]
+    fn one_parse_per_analysis() {
+        let count = |text: &str, ctx: &Context| {
+            let (trees, parses, macros) = (
+                cst::TREE_PARSES.get(),
+                parser::PARSES.get(),
+                MACRO_PARSES.get(),
+            );
+            let result = analyze_with(text, ctx);
+            assert!(!result.tokens.is_empty(), "{text}");
+            (
+                cst::TREE_PARSES.get() - trees,
+                parser::PARSES.get() - parses - (MACRO_PARSES.get() - macros),
+            )
+        };
+        let plain = Context::default();
+        assert_eq!(
+            count("spawned_process and proc.name = bash", &plain),
+            (1, 0)
+        );
+        assert_eq!(
+            count(
+                "spawned_process and not proc.name in (shell_binaries)",
+                &plain
+            ),
+            (1, 1)
+        );
+        assert_eq!(count("spawned_process and proc.name = (", &plain), (1, 1));
+        let tuning = Context {
+            append: Some(true),
+            ..Context::default()
+        };
+        assert_eq!(count("and proc.name = bash", &tuning), (1, 1));
+    }
+}

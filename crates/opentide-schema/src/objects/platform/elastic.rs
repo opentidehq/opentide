@@ -226,7 +226,7 @@ model! {
     ElasticSeverityMapping = "ElasticSeverityMapping" {
         /// Source event field.
         pub field: String,
-        /// Value to match.
+        /// The value the field must equal.
         pub value: String,
         /// `equals` is the only operator.
         #[serde(default = "equals")]
@@ -257,9 +257,9 @@ model! {
 model! {
     /// An indicator field mapping (`ElasticThreatEntry`).
     ElasticThreatEntry = "ElasticThreatEntry" {
-        /// Event field.
+        /// Field of the event that is compared with the indicator.
         pub field: String,
-        /// Indicator field.
+        /// Field of the indicator index that holds the value to match.
         pub value: String,
         /// `mapping` is the only type.
         #[serde(default = "mapping")]

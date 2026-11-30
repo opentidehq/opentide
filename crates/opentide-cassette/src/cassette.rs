@@ -61,7 +61,7 @@ pub struct Request {
     pub url: String,
     /// `[name, value]` pairs.
     pub headers: Vec<(String, String)>,
-    /// The body.
+    /// The body as sent, text or base64 ([`Body`]).
     pub body: Body,
 }
 
@@ -88,7 +88,7 @@ pub struct Interaction {
 /// A recorded scenario.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cassette {
-    /// [`FORMAT`].
+    /// The cassette format's version, [`FORMAT`] when recorded: [`Cassette::parse`] refuses another.
     pub format: u32,
     /// The scenario's name (`skills/manifest`).
     pub scenario: String,
