@@ -1,2 +1,2 @@
 #### `opentide-lsp`
-- **A client that watches no files gets the files a link stops or starts naming** ([opentide#2316](https://github.com/opentidehq/opentide/issues/2316)). Each batch read the object files again, but handed the workspace only the files whose text changed. A file that stopped being a link, or a link pointed at another file, with the text it had read, kept the workspace's record of links and its own resolved path. Its link now counts as a change.
+- **A client with no file watcher gets links that change** ([opentide#2316](https://github.com/opentidehq/opentide/issues/2316)). A file that stopped being a link, or a link pointed elsewhere, with the same text kept its old findings. A change of link now counts as a change of the file.

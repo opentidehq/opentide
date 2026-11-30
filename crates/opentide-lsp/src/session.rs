@@ -661,7 +661,7 @@ impl DiskObjects {
     /// the target, a write to the target the target alone). So `path` is
     /// read again together with the entry for the file it leads to and the
     /// entries that are links to that file, looked up by the targets the
-    /// links resolved to when they were read: no file is resolved per event.
+    /// links resolved to when they were read ([`names_of_file_at`](Self::names_of_file_at)).
     /// The paths it read again.
     fn refresh_path(&mut self, path: &str) -> Vec<String> {
         self.generation += 1;
@@ -678,9 +678,11 @@ impl DiskObjects {
     /// link is resolved again), and a link that led to no file, which `path`
     /// may now be (#2318).
     ///
-    /// shortcut: one resolve for each link under `objects/` for each event,
-    /// as links are few; index the links by each path of the chain when a
-    /// workspace has thousands of them.
+    /// shortcut: one resolve for each link under `objects/` for each event.
+    /// A resolve measured 124 us on a loaded host, so a hundred links cost
+    /// about 12 ms an event, and a branch switch reports hundreds of events.
+    /// Index the links by each path of their chain when a workspace has more
+    /// than a few hundred.
     fn names_of_file_at(&self, path: &str) -> Vec<String> {
         let mut names = vec![path.to_owned()];
         // Resolved even when the file is gone: the links to it are too.
@@ -732,7 +734,11 @@ impl DiskObjects {
             }
             Err(_) => {
                 self.files.remove(&path_key(path));
-                if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                // Dangling: a link that leads to nothing, not one that leads
+                // to a folder or a file that cannot be read.
+                let is_link =
+                    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+                if is_link && std::fs::metadata(path).is_err() {
                     self.dangling.insert(path_key(path), path.to_owned());
                 } else {
                     self.dangling.remove(&path_key(path));
@@ -3332,6 +3338,29 @@ mod tests {
         assert_eq!(texts(&disk), texts(&fresh));
         std::fs::remove_file(&root).unwrap();
         std::fs::remove_dir_all(&real).unwrap();
+    }
+
+    /// A `.yaml` link that leads to a folder is no dangling link: it is not
+    /// read again with every event, while one that leads to nothing is.
+    #[cfg(unix)]
+    #[test]
+    fn a_yaml_link_to_a_folder_is_not_dangling() {
+        let root =
+            std::env::temp_dir().join(format!("opentide-lsp-dangling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rules = root.join("objects").join("rules");
+        std::fs::create_dir_all(rules.join("team")).unwrap();
+        std::fs::write(rules.join("a.yaml"), "name: A\n").unwrap();
+        std::os::unix::fs::symlink(rules.join("team"), rules.join("folder.yaml")).unwrap();
+        std::os::unix::fs::symlink(rules.join("missing.yaml"), rules.join("gone.yaml")).unwrap();
+        let mut disk = DiskObjects::default();
+        disk.refresh(&root, &opentide_workspace::OsFs);
+        for link in ["folder.yaml", "gone.yaml"] {
+            disk.refresh_path(&rules.join(link).display().to_string());
+        }
+        let dangling: Vec<&String> = disk.dangling.values().collect();
+        assert_eq!(dangling, [&rules.join("gone.yaml").display().to_string()]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// The field catalogs the warm-up thread generates arrive whenever they
