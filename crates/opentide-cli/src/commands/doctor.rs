@@ -1914,10 +1914,6 @@ impl Doctor<'_> {
     }
 }
 
-/// Every `*.toml` file under `dir`, at any depth, none in a folder whose
-/// name starts with `.` or `__`. A link to a folder is entered, once: a link
-/// that points back up ends. `.toml` is matched case-sensitively, on every
-/// system: `CONFIG.TOML` is not read.
 /// The `gitlab_resource_group` row for what GitLab answered (#2298): only
 /// `oldest_first` passes, and `set_it` is the call that sets it.
 fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
@@ -1978,6 +1974,10 @@ fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
     }
 }
 
+/// Every `*.toml` file under `dir`, at any depth, none in a folder whose
+/// name starts with `.` or `__`. A link to a folder is entered, once: a link
+/// that points back up ends. `.toml` is matched case-sensitively, on every
+/// system: `CONFIG.TOML` is not read.
 fn collect_toml(dir: &Path, out: &mut Vec<PathBuf>) {
     let hidden = |entry: &walkdir::DirEntry| {
         let name = entry.file_name().to_string_lossy();
