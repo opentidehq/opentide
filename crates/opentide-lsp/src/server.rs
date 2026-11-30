@@ -368,8 +368,17 @@ pub(crate) fn host_catalogs() -> bool {
 pub(crate) fn collect_objects(
     fs: &dyn opentide_workspace::FileSystem,
     root: &Path,
-) -> Vec<(String, String)> {
+) -> Vec<ObjectFile> {
     yaml_files_in(fs, &root.join("objects"))
+}
+
+/// A YAML file [`yaml_files_in`] found: where it is, its text, and whether
+/// the entry is a symbolic link (to a file: a link to a folder is not
+/// entered).
+pub(crate) struct ObjectFile {
+    pub(crate) path: String,
+    pub(crate) text: String,
+    pub(crate) symlink: bool,
 }
 
 /// Every `.yaml` and `.yml` file under `dir`, with its text (byte-order mark
@@ -415,9 +424,9 @@ pub fn yaml_files(dir: &Path) -> Vec<(String, String)> {
 pub(crate) fn yaml_files_in(
     fs: &dyn opentide_workspace::FileSystem,
     dir: &Path,
-) -> Vec<(String, String)> {
+) -> Vec<ObjectFile> {
     use opentide_workspace::fs::EntryKind;
-    fn rec(fs: &dyn opentide_workspace::FileSystem, dir: &Path, out: &mut Vec<(String, String)>) {
+    fn rec(fs: &dyn opentide_workspace::FileSystem, dir: &Path, out: &mut Vec<ObjectFile>) {
         let Ok(mut entries) = fs.read_dir(dir) else {
             return;
         };
@@ -438,7 +447,11 @@ pub(crate) fn yaml_files_in(
                         && let Ok(text) = String::from_utf8(bytes)
                     {
                         let text = opentide_core::strip_bom(&text).to_string();
-                        out.push((path.display().to_string(), text));
+                        out.push(ObjectFile {
+                            path: path.display().to_string(),
+                            text,
+                            symlink: entry.symlink,
+                        });
                     }
                 }
                 _ => {}

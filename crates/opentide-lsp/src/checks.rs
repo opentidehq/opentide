@@ -380,12 +380,15 @@ impl RootChecks {
 
     /// `paths` changed on disk (a watcher's events). What [`Disk`] kept is
     /// read again: the session forgets it before each message that may say
-    /// the disk changed, and so does any change reported here.
+    /// the disk changed, and so does any change reported here. Each is handed
+    /// to the workspace with its folder resolved but not itself: a file that
+    /// is (or was, or became) a symbolic link is the link, which the
+    /// workspace reads again under both names (#1777).
     pub(crate) fn changed(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         self.fs.base.forget();
         let changes: Vec<Change> = paths
             .into_iter()
-            .map(|path| Change::changed(self.resolve(&path)))
+            .map(|path| Change::changed(self.resolve_folder(&path)))
             .collect();
         // Nothing the workspace parses reads a shard: `validate` scans them
         // on a full run only, so the kept findings scan them again.
@@ -397,9 +400,8 @@ impl RootChecks {
         self.pending.extend(changes);
     }
 
-    /// `path` as the workspace lists it: its folder resolved, its own name
-    /// kept, so a link is named by the link and not by what it points at.
-    fn entry(&self, path: &Path) -> PathBuf {
+    /// [`resolve`](Self::resolve) for `path`'s folder, with its own name kept.
+    fn resolve_folder(&self, path: &Path) -> PathBuf {
         let path = workspace_path(&path.to_string_lossy());
         match (path.parent(), path.file_name()) {
             (Some(folder), Some(name)) => self.fs.resolve(folder).join(name),
@@ -446,7 +448,7 @@ impl RootChecks {
         let mut documents: Vec<(String, PathBuf, PathBuf, String)> = buffers
             .into_iter()
             .map(|(path, text)| {
-                let entry = self.entry(&path);
+                let entry = self.resolve_folder(&path);
                 (
                     path_key(&path.to_string_lossy()),
                     self.resolve(&path),
@@ -676,12 +678,16 @@ impl RootChecks {
                     .filter_map(|file| Some((file.clone(), kept.get(file)?.clone())))
                     .collect();
                 // `validate --file` files an open rule's shard finding on the
-                // rule; the kept findings, a full run's, have it on the shard.
+                // rule, among its errors; the kept findings, a full run's,
+                // have it on the shard.
                 if let Some(workspace) = self.workspace.as_ref() {
                     let fs = workspace.fs();
                     for finding in workspace.rule_shard_findings(&files) {
                         if let Some(file) = finding.file_path.as_deref() {
-                            found.entry(fs.resolve(file)).or_default().push(finding);
+                            let list = found.entry(fs.resolve(file)).or_default();
+                            let errors = list.iter().take_while(|d| d.is_error()).count();
+                            list.insert(errors, finding);
+                            opentide_workspace::validate::sort_errors(&mut list[..=errors]);
                         }
                     }
                 }
@@ -1969,6 +1975,111 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #1777: a file that comes below a family's folder (no object: the
+    /// workspace lists it as nested) has the finding a fresh run has on it,
+    /// and loses it when it goes, with the findings of every object kept.
+    #[test]
+    fn kept_findings_follow_a_nested_file_that_comes_and_goes() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root =
+            std::env::temp_dir().join(format!("opentide-kept-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules/team")).unwrap();
+        let text = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        std::fs::write(root.join("objects/rules/rule-1.0.yaml"), &text).unwrap();
+        let nested = root.join("objects/rules/team/nested.yaml");
+        let fresh =
+            |root: &Path| RootChecks::default().all_findings(root, Buffers::default(), 0, 0);
+        let mut kept = RootChecks::default();
+        kept.all_findings(&root, Buffers::default(), 0, 0);
+        std::fs::write(&nested, &text).unwrap();
+        kept.changed([nested.clone()]);
+        let found = kept.all_findings(&root, Buffers::default(), 1, 0);
+        assert_eq!(found, fresh(&root), "the nested file came");
+        assert!(
+            found
+                .values()
+                .flatten()
+                .any(|d| d.code == "nested_object_file"),
+            "{found:?}"
+        );
+        std::fs::remove_file(&nested).unwrap();
+        kept.changed([nested]);
+        let found = kept.all_findings(&root, Buffers::default(), 2, 0);
+        assert_eq!(found, fresh(&root), "the nested file went");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1777: an object file replaced by a symbolic link to another file is
+    /// read again under its own name: the watcher reports the link, which
+    /// resolves to a file the workspace never read.
+    #[cfg(unix)]
+    #[test]
+    fn kept_findings_follow_a_file_replaced_by_a_symbolic_link() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root =
+            std::env::temp_dir().join(format!("opentide-kept-relink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        let text = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let file = root.join("objects/rules/rule-1.0.yaml");
+        std::fs::write(&file, &text).unwrap();
+        let target = root.join("elsewhere/rule.yaml");
+        std::fs::write(&target, text.replace("severity: High", "severity: Nope")).unwrap();
+        let fresh =
+            |root: &Path| RootChecks::default().all_findings(root, Buffers::default(), 0, 0);
+        let mut kept = RootChecks::default();
+        let first = kept.all_findings(&root, Buffers::default(), 0, 0);
+        assert_eq!(first, fresh(&root));
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        kept.changed([file]);
+        let found = kept.all_findings(&root, Buffers::default(), 1, 0);
+        assert_eq!(found, fresh(&root));
+        assert_ne!(found, first, "the link's severity is a finding");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1777: an open rule's findings read from the kept findings of every
+    /// object, with its shard's finding added, are in the order a run
+    /// narrowed to the rule reports them: the shard's error among the errors.
+    #[test]
+    fn a_rules_shard_finding_is_among_its_errors_in_the_kept_findings() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-kept-shard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join(".opentide/states/deployment")).unwrap();
+        let rule = root.join("objects/rules/rule-1.0.yaml");
+        std::fs::copy(source.join("rules/rule-1.0.yaml"), &rule).unwrap();
+        let uuid = "00000000-0000-4000-8003-000000000001";
+        std::fs::write(
+            root.join(format!(".opentide/states/deployment/{uuid}.json")),
+            format!(
+                r#"{{"schema":"deployment.state::1.0","object_uuid":"{uuid}","platforms":{{"sentinel":{{"prod":"12"}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let mut kept = RootChecks::default();
+        kept.all_findings(&root, Buffers::default(), 0, 0);
+        let found = kept.findings(&root, Buffers::default(), vec![rule.clone()], 0, 0);
+        let narrowed =
+            RootChecks::default().findings(&root, Buffers::default(), vec![rule.clone()], 0, 0);
+        let codes = |found: &Findings| -> Vec<String> {
+            found.values().flatten().map(|d| d.code.clone()).collect()
+        };
+        assert!(
+            codes(&narrowed)
+                .iter()
+                .any(|code| code.starts_with("deployment_state_")),
+            "{narrowed:?}"
+        );
+        assert_eq!(codes(&found), codes(&narrowed));
+        assert_eq!(*found, *narrowed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #2267: an open document names another file than its buffer stands in
     /// place of when the disk makes its path a link, points the link
     /// elsewhere, or makes it a file again; a save changes nothing.
@@ -2060,7 +2171,7 @@ mod tests {
                 Some("name: dash\n")
             );
             for name in [&slash, &dash, &resolved] {
-                let read = kept.fs.read(&kept.entry(name)).unwrap();
+                let read = kept.fs.read(&kept.resolve_folder(name)).unwrap();
                 assert_eq!(read, b"name: dash\n", "{name:?}");
             }
         }
@@ -2072,7 +2183,7 @@ mod tests {
         );
         // A name no open document gives the file reads the disk.
         assert_eq!(
-            kept.fs.read(&kept.entry(&dash)).ok().as_deref(),
+            kept.fs.read(&kept.resolve_folder(&dash)).ok().as_deref(),
             Some(&b"name: disk\n"[..])
         );
         let _ = std::fs::remove_dir_all(&root);

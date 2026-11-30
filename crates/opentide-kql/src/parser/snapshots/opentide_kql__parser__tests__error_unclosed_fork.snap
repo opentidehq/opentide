@@ -20,6 +20,7 @@ SOURCE_FILE@0..16
             TAKE_OPERATOR@10..16
               TAKE_KW@10..14 "take"
               WHITESPACE@14..15 " "
-              NUMBER@15..16 "1"
+              LITERAL@15..16
+                NUMBER@15..16 "1"
 errors:
-16..16: expected `)` (expected `|`, `)`)
+16..16: expected `)` (expected `|`, `)`, `+`, `-`, `*`, `/`, `%`, `and`, `or`)

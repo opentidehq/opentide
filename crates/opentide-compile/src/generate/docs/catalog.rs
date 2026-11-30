@@ -994,14 +994,16 @@ fn records(scope: Scope, mut objects: Vec<(String, String, Model)>) -> Vec<Recor
 /// # Errors
 ///
 /// The first error, worded as [`Catalog::build`] words it.
-pub fn check_model(family: &str, document: &opentide_schema::node::Document) -> Result<(), String> {
-    let checked = match family {
+pub fn check_model(
+    family: &str,
+    document: &opentide_schema::node::Document,
+) -> Result<(), PhaseError> {
+    match family {
         "rule" => rule_model(document).map(drop),
         "threat" => typed::<ThreatVector>(document).map(drop),
         "objective" => typed::<ObjectiveV1_0>(document).map(drop),
         _ => Ok(()),
-    };
-    checked.map_err(|PhaseError { detail }| detail)
+    }
 }
 
 /// The rule's model, by the revision `metadata.schema` names.

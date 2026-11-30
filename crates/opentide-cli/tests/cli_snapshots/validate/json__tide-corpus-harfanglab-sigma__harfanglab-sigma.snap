@@ -1,0 +1,141 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/tide-corpus-harfanglab-sigma/harfanglab-sigma
+---
+args: opentide --json validate --strict
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "passed"
+    },
+    "id-uniqueness": {
+      "check": "id-uniqueness",
+      "status": "passed"
+    },
+    "queries": {
+      "check": "queries",
+      "status": "passed"
+    },
+    "schema": {
+      "check": "schema",
+      "status": "failed"
+    },
+    "uuid-format": {
+      "check": "uuid-format",
+      "status": "passed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "error": "Validation failed",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Validation failed",
+    "suggestion": null
+  },
+  "message": "Validation failed",
+  "next_actions": [
+    {
+      "command": "opentide --json explain harfanglab_sigma_condition",
+      "reason": "how to fix it"
+    },
+    {
+      "command": "opentide --json validate --strict",
+      "reason": "check again"
+    }
+  ],
+  "ok": false,
+  "report": {
+    "issues": [
+      {
+        "code": "harfanglab_sigma_condition",
+        "column": 18,
+        "context": {},
+        "end_column": 42,
+        "end_line": 38,
+        "explain": "opentide explain harfanglab_sigma_condition",
+        "field_path": [
+          "configurations",
+          "harfanglab",
+          "sigma",
+          "condition"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0007-harfanglab-deploy-only.yaml",
+        "fix": null,
+        "help": null,
+        "line": 38,
+        "message": "the condition names the selection \"filter\", which sigma.selections does not define (defined: \"selection\")",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000007",
+        "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 37
+      }
+    ],
+    "ok": false,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 12,
+      "parallel": "<CORES>",
+      "queries_checked": 8,
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": [
+      {
+        "code": "harfanglab_sigma_modifier",
+        "column": 15,
+        "context": {},
+        "end_column": 23,
+        "end_line": 37,
+        "explain": "opentide explain harfanglab_sigma_modifier",
+        "field_path": [
+          "configurations",
+          "harfanglab",
+          "sigma",
+          "selections",
+          "0",
+          "modifiers",
+          "0"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0007-harfanglab-deploy-only.yaml",
+        "fix": null,
+        "help": null,
+        "line": 37,
+        "message": "the modifier \"contians\" on field \"Image\" is not one the Sigma specification defines; did you mean \"contains\"?; HarfangLab may refuse the rule",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000007",
+        "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
+        "severity": "warning",
+        "suggestion": null,
+        "yaml_line": 36
+      }
+    ]
+  },
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "errors": 1,
+    "files": 1,
+    "fixable": 0,
+    "objects": 12,
+    "queries": 8,
+    "warning_files": 1,
+    "warnings": 1
+  },
+  "warnings": [
+    "Validation reported warnings"
+  ],
+  "workspace": "<WS>"
+}
+
+━━━ stderr · empty

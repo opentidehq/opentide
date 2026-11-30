@@ -164,6 +164,34 @@ fn blocks(
         .collect()
 }
 
+/// Why a page did not render.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RenderError {
+    /// The record is not of the page's kind: `a rule`, `an objective` or
+    /// `a threat`.
+    #[error("not {0}")]
+    WrongKind(&'static str),
+    /// A relation walk failed on the object `uuid` (an index page's
+    /// relation count).
+    #[error("{}", relation_failure(uuid, cause))]
+    Relation {
+        /// The object whose row was rendering; empty when none.
+        uuid: String,
+        /// What the walk stopped on.
+        cause: crate::generate::Cause,
+    },
+}
+
+/// A relation walk's failure, named by its object when there is one.
+fn relation_failure(uuid: &str, cause: &crate::generate::Cause) -> String {
+    if uuid.is_empty() {
+        cause.to_string()
+    } else {
+        format!("{cause} while rendering {uuid}")
+    }
+}
+
 impl Pages<'_, '_> {
     fn flavor(&self) -> Flavor {
         self.settings.flavor
@@ -552,9 +580,9 @@ impl Pages<'_, '_> {
     /// # Errors
     ///
     /// A diagram failed to render.
-    pub fn rule(&self, record: &Record) -> Result<String, String> {
+    pub fn rule(&self, record: &Record) -> Result<String, RenderError> {
         let Model::Rule(model) = &record.model else {
-            return Err("not a rule".to_owned());
+            return Err(RenderError::WrongKind("a rule"));
         };
         let rule = match model {
             RuleModel::V1_0(rule) => rule_view!(rule.as_ref()),
@@ -733,9 +761,9 @@ impl Pages<'_, '_> {
     /// # Errors
     ///
     /// A diagram failed to render.
-    pub fn objective(&self, record: &Record) -> Result<String, String> {
+    pub fn objective(&self, record: &Record) -> Result<String, RenderError> {
         let Model::Objective(objective) = &record.model else {
-            return Err("not an objective".to_owned());
+            return Err(RenderError::WrongKind("an objective"));
         };
         let body = &objective.objective;
         let meta = meta!(&objective.metadata);
@@ -1135,9 +1163,9 @@ impl Pages<'_, '_> {
     /// # Errors
     ///
     /// A diagram failed to render.
-    pub fn threat(&self, record: &Record) -> Result<String, String> {
+    pub fn threat(&self, record: &Record) -> Result<String, RenderError> {
         let Model::Threat(threat) = &record.model else {
-            return Err("not a threat".to_owned());
+            return Err(RenderError::WrongKind("a threat"));
         };
         let body = &threat.threat;
         let meta = meta!(&threat.metadata);
@@ -1706,8 +1734,8 @@ impl Pages<'_, '_> {
     ///
     /// # Errors
     ///
-    /// A relation walk failed: `(uuid, cause)`.
-    pub fn folder_index(&self, scope: Scope, title: &str) -> Result<String, (String, String)> {
+    /// A relation walk failed ([`RenderError::Relation`]).
+    pub fn folder_index(&self, scope: Scope, title: &str) -> Result<String, RenderError> {
         let records = self.catalog.records(scope);
         let mut headers = vec!["Name"];
         headers.extend_from_slice(match scope {
@@ -1793,7 +1821,7 @@ impl Pages<'_, '_> {
         ))
     }
 
-    fn index_row(&self, record: &Record) -> Result<Vec<String>, (String, String)> {
+    fn index_row(&self, record: &Record) -> Result<Vec<String>, RenderError> {
         let filename = self.filename(record);
         let href = Self::href(
             record.scope.folder(),
@@ -1858,7 +1886,10 @@ impl Pages<'_, '_> {
             let count = self
                 .catalog
                 .relation_count(&record.uuid, self.settings.direction)
-                .map_err(|cause| (record.uuid.clone(), cause.to_string()))?;
+                .map_err(|cause| RenderError::Relation {
+                    uuid: record.uuid.clone(),
+                    cause,
+                })?;
             row.push(count.to_string());
         }
         Ok(row)
@@ -2000,7 +2031,7 @@ impl Pages<'_, '_> {
     /// # Errors
     ///
     /// None yet: the result keeps room for a failing section.
-    pub fn root_index(&self) -> Result<String, String> {
+    pub fn root_index(&self) -> Result<String, RenderError> {
         let summaries = [
             (
                 Scope::Rules,

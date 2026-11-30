@@ -1,0 +1,75 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"search in (database(\\\"d\\\").T, cluster(\\\"c\\\").database(\\\"d\\\").U*) \\\"x\\\" | find in (workspace(\\\"w\\\").['V']) where y\")"
+---
+SOURCE_FILE@0..103
+  QUERY@0..103
+    TABULAR_EXPRESSION@0..103
+      TABULAR_SOURCE@0..62
+        SEARCH_SOURCE@0..62
+          SEARCH_KW@0..6 "search"
+          WHITESPACE@6..7 " "
+          IN_KW@7..9 "in"
+          WHITESPACE@9..10 " "
+          L_PAREN@10..11 "("
+          QUALIFIED_TABLE@11..26
+            FUNCTION_CALL@11..24
+              IDENT@11..19 "database"
+              L_PAREN@19..20 "("
+              LITERAL@20..23
+                STRING@20..23 "\"d\""
+              R_PAREN@23..24 ")"
+            DOT@24..25 "."
+            TABLE_REF@25..26
+              IDENT@25..26 "T"
+          COMMA@26..27 ","
+          WHITESPACE@27..28 " "
+          QUALIFIED_TABLE@28..57
+            FUNCTION_CALL@28..40
+              IDENT@28..35 "cluster"
+              L_PAREN@35..36 "("
+              LITERAL@36..39
+                STRING@36..39 "\"c\""
+              R_PAREN@39..40 ")"
+            DOT@40..41 "."
+            FUNCTION_CALL@41..54
+              IDENT@41..49 "database"
+              L_PAREN@49..50 "("
+              LITERAL@50..53
+                STRING@50..53 "\"d\""
+              R_PAREN@53..54 ")"
+            DOT@54..55 "."
+            TABLE_PATTERN@55..57
+              IDENT@55..56 "U"
+              STAR@56..57 "*"
+          R_PAREN@57..58 ")"
+          WHITESPACE@58..59 " "
+          LITERAL@59..62
+            STRING@59..62 "\"x\""
+      WHITESPACE@62..63 " "
+      PIPE@63..64 "|"
+      WHITESPACE@64..65 " "
+      FIND_OPERATOR@65..103
+        FIND_KW@65..69 "find"
+        WHITESPACE@69..70 " "
+        IN_KW@70..72 "in"
+        WHITESPACE@72..73 " "
+        L_PAREN@73..74 "("
+        QUALIFIED_TABLE@74..94
+          FUNCTION_CALL@74..88
+            IDENT@74..83 "workspace"
+            L_PAREN@83..84 "("
+            LITERAL@84..87
+              STRING@84..87 "\"w\""
+            R_PAREN@87..88 ")"
+          DOT@88..89 "."
+          TABLE_REF@89..94
+            L_BRACKET@89..90 "["
+            STRING@90..93 "'V'"
+            R_BRACKET@93..94 "]"
+        R_PAREN@94..95 ")"
+        WHITESPACE@95..96 " "
+        WHERE_KW@96..101 "where"
+        WHITESPACE@101..102 " "
+        NAME_REF@102..103
+          IDENT@102..103 "y"

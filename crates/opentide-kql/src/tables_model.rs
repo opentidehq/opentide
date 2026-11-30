@@ -189,7 +189,8 @@ pub struct AsimParser {
     pub unifying: bool,
 }
 
-/// An optional [`TypeName`].
+/// Reads a field that is a Kusto type name or absent (`null`), as an interned
+/// `Option<Arc<str>>`: the visitor behind [`interned_optional_type`].
 struct OptionalTypeName;
 
 impl<'de> serde::de::Visitor<'de> for OptionalTypeName {

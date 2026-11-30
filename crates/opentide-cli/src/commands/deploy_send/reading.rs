@@ -72,8 +72,12 @@ pub(super) fn strategies(
     let runs: RunStrategies =
         match strategy::parse_strategies(&args.strategies, &owned.statuses, "--strategy") {
             Ok(runs) => runs,
-            Err(message) => {
-                let mut result = usage(&message, code::USAGE_INVALID_CHOICE, Some("--strategy"));
+            Err(error) => {
+                let mut result = usage(
+                    &error.to_string(),
+                    code::USAGE_INVALID_CHOICE,
+                    Some("--strategy"),
+                );
                 result.failure.suggestion =
                     opentide_compile::dry_run::strategy_suggestion(&args.strategies);
                 return Err(Box::new(result));

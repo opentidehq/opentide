@@ -1533,16 +1533,18 @@ fn handle_workspace_diagnostics(
             }
         })
         .collect();
-    items.extend(cleared_shards(session, &previous, &entries));
+    items.extend(cleared(session, &previous, &entries));
     lsp::WorkspaceDiagnosticReportResult::Report(lsp::WorkspaceDiagnosticReport { items })
 }
 
-/// An empty report for each deployment state shard the client holds a report
-/// of (`previousResultIds`) that this pull has no entry for: its findings
-/// were fixed, or it is gone. A client keeps what a workspace pull reported
-/// on a file until a later pull reports that file again (VS Code does), so
-/// leaving the shard out would leave its findings on screen.
-fn cleared_shards(
+/// An empty report for each closed file the client holds a report of
+/// (`previousResultIds`) that this pull has no entry for: a deployment state
+/// shard whose findings were fixed, or a file that is gone, moved, or no
+/// longer an object (its UUID taken away, YAML that does not load, #1777). A
+/// client keeps what a workspace pull reported on a file until a later pull
+/// reports that file again (VS Code does), so leaving the file out would
+/// leave its findings on screen.
+fn cleared(
     session: &Session,
     previous: &HashMap<String, String>,
     entries: &[crate::session::ReportEntry],
@@ -1558,7 +1560,6 @@ fn cleared_shards(
             **id != empty
                 && !reported.contains(&key(uri))
                 && !session.docs.contains_key(uri.as_str())
-                && crate::checks::is_state_shard(&uri_to_path(uri).replace('\\', "/"))
         })
         .filter_map(|(uri, _)| {
             Some(lsp::WorkspaceDocumentDiagnosticReport::Full(

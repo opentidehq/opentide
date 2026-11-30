@@ -107,7 +107,7 @@ fn missing(field: &str, requirement: &str) -> CompileError {
 /// A duration as the API takes it; a duration it cannot read refuses the rule
 /// ([`CompileError::invalid_rule`]), quoting the duration and what is accepted.
 fn iso(value: &str) -> Result<String, CompileError> {
-    duration::sentinel(value).map_err(CompileError::invalid_rule)
+    duration::sentinel(value).map_err(|error| CompileError::invalid_rule(error.to_string()))
 }
 
 /// The code of the warning a technique newer than ATT&CK v18 earns.
