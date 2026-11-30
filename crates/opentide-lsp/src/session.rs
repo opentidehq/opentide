@@ -201,7 +201,9 @@ impl Root {
     /// A watcher reported the open document at `path`: its own entry is the
     /// buffer, but the other names of its file, links to it that no document
     /// holds (`open`), are read from the disk, which the event says
-    /// changed. Whether any of them held another text.
+    /// changed. Whether any of them held another text, or named another file
+    /// (the open file became a link, or was pointed elsewhere: the links to
+    /// it lead to the file it leads to now, #2345).
     pub(crate) fn refresh_links_to(&self, path: &str, open: &dyn Fn(&str) -> bool) -> bool {
         let own = path_key(path);
         let names: Vec<String> = self
@@ -211,16 +213,13 @@ impl Root {
             .into_iter()
             .filter(|name| path_key(name) != own && !open(name))
             .filter(|name| {
-                let now = std::fs::read_to_string(name)
-                    .ok()
-                    .map(|text| opentide_core::strip_bom(&text).to_owned());
                 let held = self
                     .disk
                     .borrow()
                     .files
                     .get(&path_key(name))
-                    .map(|file| file.text.clone());
-                now != held
+                    .map(|file| (file.text.clone(), file.link.clone()));
+                DiskObjects::on_disk(name) != held
             })
             .collect();
         for name in &names {
@@ -748,22 +747,30 @@ impl DiskObjects {
         names
     }
 
+    /// The text of the object file at `path` on disk, and the file it is a
+    /// link to (a [`path_key`]) when it is one; `None` for a file that cannot
+    /// be read.
+    fn on_disk(path: &str) -> Option<(String, Option<String>)> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let text = opentide_core::strip_bom(&text).to_string();
+        let link = std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+            .then(|| link_target(&opentide_workspace::OsFs, Path::new(path)));
+        Some((text, link))
+    }
+
     /// The text of the object file at `path` on disk, or the file forgotten
     /// when it is gone.
     fn read_again(&mut self, path: &str) {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let text = opentide_core::strip_bom(&text).to_string();
-                let link = std::fs::symlink_metadata(path)
-                    .is_ok_and(|meta| meta.file_type().is_symlink())
-                    .then(|| link_target(&opentide_workspace::OsFs, Path::new(path)));
+        match Self::on_disk(path) {
+            Some((text, link)) => {
                 self.dangling.remove(&path_key(path));
                 self.files.insert(
                     path_key(path),
                     DiskFile::new(path.to_owned(), text).linked(link),
                 );
             }
-            Err(_) => {
+            None => {
                 self.files.remove(&path_key(path));
                 // Dangling: a link that leads to nothing, not one that leads
                 // to a folder or a file that cannot be read.

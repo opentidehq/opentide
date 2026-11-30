@@ -428,6 +428,26 @@ impl RootChecks {
             .is_some_and(|file| *file != self.resolve(path))
     }
 
+    /// The open documents that name another file than the one their buffers
+    /// were last put in place of, among `path`'s, those that named the file
+    /// `path` did and those that lead to the file `path` leads to now: an open
+    /// link to an open file is another file's buffer when the file it names is
+    /// deleted, or made a link, and is the file's again when it returns,
+    /// though the event is for the file (#2345).
+    pub(crate) fn documents_naming_another_file(&self, path: &Path) -> Vec<PathBuf> {
+        let own = workspace_path(&path.to_string_lossy());
+        let file = self.named.get(&own);
+        let resolved = self.resolve(path);
+        self.named
+            .iter()
+            .filter(|(document, named)| {
+                (**document == own || file == Some(*named) || self.resolve(document) == resolved)
+                    && self.names_another_file(document)
+            })
+            .map(|(document, _)| document.clone())
+            .collect()
+    }
+
     /// The text of `path` as the workspace reads it (an open buffer, else the
     /// disk), when it is UTF-8 text: where a shard's findings are placed.
     pub(crate) fn read_text(&self, path: &Path) -> Option<String> {
