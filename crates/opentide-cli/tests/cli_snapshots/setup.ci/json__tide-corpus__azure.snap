@@ -473,6 +473,7 @@ stages:
             displayName: Install opentide
           - script: |
               set -e
+              set -- OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
               git fetch origin development
               rm -rf .opentide/inflight
               git rev-parse "origin/development" > "$(git rev-parse --git-path opentide-inflight-base)"
@@ -481,6 +482,17 @@ stages:
               opentide generate inflight
               git config user.email "azure-pipelines@opentide.local"
               git config user.name "azure-pipelines"
+              opentide_push() {
+                if [ -z "${OPENTIDE_PUSH_URL:-}" ]; then
+                  git push origin "$@"
+                  return
+                fi
+                reset_headers=()
+                while IFS= read -r header_key; do
+                  reset_headers+=(-c "$header_key=")
+                done < <(git config --name-only --get-regexp '^http\..*\.extraheader$' || true)
+                git "${reset_headers[@]}" push "$OPENTIDE_PUSH_URL" "$@"
+              }
               shards_repo="$PWD"
               shards_base="$(mktemp -d)"
               git worktree add --detach "$shards_base" "$(cat "$(git rev-parse --git-path opentide-inflight-base)")"
@@ -497,7 +509,7 @@ stages:
               fi
               git commit -m "ci: update inflight preview shards [skip ci]"
               push_attempt=1
-              until git push origin HEAD:development; do
+              until opentide_push HEAD:development; do
                 if [ "$push_attempt" -ge 5 ]; then
                   echo "Push rejected $push_attempt times; giving up." >&2
                   exit 1
@@ -506,6 +518,8 @@ stages:
                 git fetch origin development
                 git rebase FETCH_HEAD
               done
+            env:
+              OPENTIDE_PUSH_URL: $(OPENTIDE_PUSH_URL)
       - job: inflight_prune
         displayName: Prune inflight preview shards
         condition: eq(variables['Build.SourceBranch'], 'refs/heads/development')
@@ -520,10 +534,22 @@ stages:
             displayName: Install opentide
           - script: |
               set -e
+              set -- OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
               export OPENTIDE_REPO_ROOT="$BUILD_SOURCESDIRECTORY"
               opentide generate inflight prune
               git config user.email "azure-pipelines@opentide.local"
               git config user.name "azure-pipelines"
+              opentide_push() {
+                if [ -z "${OPENTIDE_PUSH_URL:-}" ]; then
+                  git push origin "$@"
+                  return
+                fi
+                reset_headers=()
+                while IFS= read -r header_key; do
+                  reset_headers+=(-c "$header_key=")
+                done < <(git config --name-only --get-regexp '^http\..*\.extraheader$' || true)
+                git "${reset_headers[@]}" push "$OPENTIDE_PUSH_URL" "$@"
+              }
               mkdir -p .opentide/inflight
               git add .opentide/inflight/
               if git diff --staged --quiet; then
@@ -532,7 +558,7 @@ stages:
               fi
               git commit -m "ci: prune inflight preview shards [skip ci]"
               push_attempt=1
-              until git push origin HEAD:development; do
+              until opentide_push HEAD:development; do
                 if [ "$push_attempt" -ge 5 ]; then
                   echo "Push rejected $push_attempt times; giving up." >&2
                   exit 1
@@ -541,6 +567,8 @@ stages:
                 git fetch origin development
                 git rebase FETCH_HEAD
               done
+            env:
+              OPENTIDE_PUSH_URL: $(OPENTIDE_PUSH_URL)
       - job: deploy_production
         displayName: Deploy Production
         condition: eq(variables['Build.SourceBranch'], 'refs/heads/development')
@@ -621,6 +649,18 @@ stages:
               SYSDIG_SECURE_API_TOKEN: $(SYSDIG_SECURE_API_TOKEN)
           - script: |
               set -e
+              set -- OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+              opentide_push() {
+                if [ -z "${OPENTIDE_PUSH_URL:-}" ]; then
+                  git push origin "$@"
+                  return
+                fi
+                reset_headers=()
+                while IFS= read -r header_key; do
+                  reset_headers+=(-c "$header_key=")
+                done < <(git config --name-only --get-regexp '^http\..*\.extraheader$' || true)
+                git "${reset_headers[@]}" push "$OPENTIDE_PUSH_URL" "$@"
+              }
               git config user.email "azure-pipelines@opentide.local"
               git config user.name "azure-pipelines"
               if [ -f "$(git rev-parse --git-path opentide-state-base)" ]; then
@@ -657,13 +697,13 @@ stages:
                 if [ "$state_published" -ne 1 ]; then
                   echo "The deployment state did not reach the default branch. The vendor ids this run recorded are printed below and pushed to refs/opentide/deployment-state/<commit>; record them before the next deploy." >&2
                   git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment >&2 || true
-                  git push origin "$state_commit:refs/opentide/deployment-state/$state_commit" >&2 || true
+                  opentide_push "$state_commit:refs/opentide/deployment-state/$state_commit" >&2 || true
                 fi
                 exit "$exit_status"
               }
               trap opentide_state_exit EXIT
               push_attempt=1
-              until git push origin HEAD:development; do
+              until opentide_push HEAD:development; do
                 if [ "$push_attempt" -ge 5 ]; then
                   echo "Push rejected $push_attempt times; giving up." >&2
                   exit 1
@@ -693,6 +733,8 @@ stages:
               done
               state_published=1
               exit "$writeback_status"
+            env:
+              OPENTIDE_PUSH_URL: $(OPENTIDE_PUSH_URL)
             displayName: Commit deployment write-backs
             condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))
 
