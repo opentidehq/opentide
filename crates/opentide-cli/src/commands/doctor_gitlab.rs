@@ -87,7 +87,22 @@ pub fn project_of(origin: Option<&str>, project: Option<&str>) -> Option<Project
     })
 }
 
-/// The API's base URL and the path of the project of an origin URL.
+/// Whether `host` (with or without a port) is this machine: the one host the
+/// token may be sent to without TLS, which is how the tests reach a listener.
+fn is_loopback(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// The API's base URL and the path of the project of an origin URL. An
+/// `http://` origin is read only on this machine: the token never travels
+/// unencrypted to another host.
 fn read_origin(url: &str) -> Option<(String, String)> {
     let url = url.trim();
     let (scheme, rest) = match url.split_once("://") {
@@ -122,6 +137,9 @@ fn read_origin(url: &str) -> Option<(String, String)> {
         .trim_end_matches(".git")
         .trim_end_matches('/');
     if host.is_empty() || path.is_empty() || path.contains(char::is_whitespace) {
+        return None;
+    }
+    if scheme == "http" && !is_loopback(host) {
         return None;
     }
     let web = if scheme == "http" { "http" } else { "https" };
@@ -169,6 +187,11 @@ pub fn fetch(
     let label = TenantLabel::new("gitlab", host);
     let client =
         HttpClient::new(&label, &settings, env, proxy).map_err(|error| error.to_string())?;
+    if group_url.starts_with("http://") && !is_loopback(host) {
+        return Err(format!(
+            "not sending the token to {host} over http: the API is read over https"
+        ));
+    }
     let stopped = || "the request stopped unexpectedly".to_owned();
     opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(async {
@@ -249,14 +272,32 @@ pub(crate) mod tests {
                 "{origin}"
             );
         }
-        // A subgroup keeps every segment; an https port stays; http stays http.
+        // A subgroup keeps every segment; an https port stays.
         assert_eq!(
-            project_of(Some("http://gitlab.local:8080/a/b/c.git"), None),
+            project_of(Some("https://gitlab.local:8443/a/b/c.git"), None),
             Some(Project {
-                api: "http://gitlab.local:8080/api/v4".to_owned(),
+                api: "https://gitlab.local:8443/api/v4".to_owned(),
                 id: "a%2Fb%2Fc".to_owned()
             })
         );
+        // The token goes over http to this machine only: any other `http://`
+        // origin names no project, with or without `OPENTIDE_GITLAB_PROJECT`.
+        for origin in [
+            "http://gitlab.example.com/a/b.git",
+            "http://gitlab.local:8080/a/b.git",
+            "http://127.0.0.1.example.com/a/b.git",
+            "http://localhost.example.com/a/b.git",
+        ] {
+            assert_eq!(project_of(Some(origin), None), None, "{origin}");
+            assert_eq!(project_of(Some(origin), Some("1234")), None, "{origin}");
+        }
+        for origin in [
+            "http://127.0.0.1:8080/a/b.git",
+            "http://localhost/a/b.git",
+            "http://[::1]:3000/a/b.git",
+        ] {
+            assert!(project_of(Some(origin), None).is_some(), "{origin}");
+        }
         // The named project replaces origin's path, not its host.
         assert_eq!(
             project_of(Some("git@gitlab.example.com:old/name.git"), Some(" 4321 ")),
@@ -338,6 +379,20 @@ pub(crate) mod tests {
             );
             assert!(request.contains("private-token: glpat-secret"), "{request}");
         }
+    }
+
+    #[test]
+    fn the_token_is_never_sent_over_http_to_another_host() {
+        let environment = Environment::from_pairs([("NO_PROXY", "*")]);
+        let error = fetch(
+            "http://gitlab.example.com/api/v4/projects/7/resource_groups/opentide-production",
+            "glpat-secret",
+            &environment,
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("over http"), "{error}");
+        assert!(!error.contains("glpat-secret"), "{error}");
     }
 
     #[test]

@@ -1481,9 +1481,9 @@ impl Doctor<'_> {
                 Check::new(
                     CODE,
                     "skip",
-                    "Not checked: the GitLab project is unknown, origin does not name one",
+                    "Not checked: the GitLab project is unknown, origin does not name one on a host the token can be sent to (https, or http on this machine only)",
                 )
-                .fix("set OPENTIDE_GITLAB_PROJECT to the project's id or path"),
+                .fix("set OPENTIDE_GITLAB_PROJECT to the project's id or path, with origin an https:// or ssh URL of the GitLab"),
             );
         };
         let url = project.url();
@@ -1492,60 +1492,10 @@ impl Doctor<'_> {
             "curl --request PUT --header \"PRIVATE-TOKEN: <token>\" \"{url}?process_mode={}\" (the token needs the api scope and Maintainer access)",
             gitlab::WANTED
         );
-        Some(
-            match gitlab::fetch(&url, token, &environment, self.cx.proxy) {
-                Ok(gitlab::Outcome::Ordered) => Check::new(
-                    CODE,
-                    "pass",
-                    format!(
-                        "Resource group {} runs production deploys {}",
-                        gitlab::GROUP,
-                        gitlab::WANTED
-                    ),
-                ),
-                Ok(gitlab::Outcome::Other(mode)) => Check::new(
-                    CODE,
-                    "warn",
-                    format!(
-                        "Resource group {} has process mode {mode}: two queued production deploys can run newest first, and GitLab then fails the older one as outdated, so its rules are not deployed",
-                        gitlab::GROUP
-                    ),
-                )
-                .fix(set_it),
-                Ok(gitlab::Outcome::Missing) => Check::new(
-                    CODE,
-                    "skip",
-                    format!(
-                        "Resource group {} does not exist yet: GitLab creates it with the first production job",
-                        gitlab::GROUP
-                    ),
-                )
-                .fix(format!("after that job has run: {set_it}")),
-                Ok(gitlab::Outcome::Refused(status)) => Check::new(
-                    CODE,
-                    "warn",
-                    format!(
-                        "GitLab refused OPENTIDE_GITLAB_TOKEN (HTTP {status}) for the resource group {}",
-                        gitlab::GROUP
-                    ),
-                )
-                .fix("use a token with the read_api scope that can read the project, or pass --offline to skip network checks"),
-                Ok(gitlab::Outcome::Unexpected(problem)) => Check::new(
-                    CODE,
-                    "warn",
-                    format!("Could not read the resource group {} ({problem})", gitlab::GROUP),
-                ),
-                Err(error) => Check::new(
-                    CODE,
-                    "warn",
-                    format!(
-                        "Could not ask GitLab for the resource group {} ({error})",
-                        gitlab::GROUP
-                    ),
-                )
-                .fix("check the network or --proxy, or pass --offline to skip network checks"),
-            },
-        )
+        Some(gitlab_row(
+            gitlab::fetch(&url, token, &environment, self.cx.proxy),
+            &set_it,
+        ))
     }
 
     /// Whether the proxy the connectors' requests go through
@@ -1967,6 +1917,66 @@ impl Doctor<'_> {
 /// name starts with `.` or `__`. A link to a folder is entered, once: a link
 /// that points back up ends. `.toml` is matched case-sensitively, on every
 /// system: `CONFIG.TOML` is not read.
+/// The `gitlab_resource_group` row for what GitLab answered (#2298): only
+/// `oldest_first` passes, and `set_it` is the call that sets it.
+fn gitlab_row(answer: Result<gitlab::Outcome, String>, set_it: &str) -> Check {
+    const CODE: &str = "gitlab_resource_group";
+    match answer {
+        Ok(gitlab::Outcome::Ordered) => Check::new(
+            CODE,
+            "pass",
+            format!(
+                "Resource group {} runs production deploys {}",
+                gitlab::GROUP,
+                gitlab::WANTED
+            ),
+        ),
+        Ok(gitlab::Outcome::Other(mode)) => Check::new(
+            CODE,
+            "warn",
+            format!(
+                "Resource group {} has process mode {mode}: two queued production deploys can run newest first, and GitLab then fails the older one as outdated, so its rules are not deployed",
+                gitlab::GROUP
+            ),
+        )
+        .fix(set_it),
+        Ok(gitlab::Outcome::Missing) => Check::new(
+            CODE,
+            "skip",
+            format!(
+                "Resource group {} not found: it does not exist yet (GitLab creates it with the first production job), or OPENTIDE_GITLAB_TOKEN cannot see the project",
+                gitlab::GROUP
+            ),
+        )
+        .fix(format!(
+            "after that job has run, with a token that can read the project: {set_it}"
+        )),
+        Ok(gitlab::Outcome::Refused(status)) => Check::new(
+            CODE,
+            "warn",
+            format!(
+                "GitLab refused OPENTIDE_GITLAB_TOKEN (HTTP {status}) for the resource group {}",
+                gitlab::GROUP
+            ),
+        )
+        .fix("use a token with the read_api scope that can read the project, or pass --offline to skip network checks"),
+        Ok(gitlab::Outcome::Unexpected(problem)) => Check::new(
+            CODE,
+            "warn",
+            format!("Could not read the resource group {} ({problem})", gitlab::GROUP),
+        ),
+        Err(error) => Check::new(
+            CODE,
+            "warn",
+            format!(
+                "Could not ask GitLab for the resource group {} ({error})",
+                gitlab::GROUP
+            ),
+        )
+        .fix("check the network or --proxy, or pass --offline to skip network checks"),
+    }
+}
+
 fn collect_toml(dir: &Path, out: &mut Vec<PathBuf>) {
     let hidden = |entry: &walkdir::DirEntry| {
         let name = entry.file_name().to_string_lossy();
@@ -2542,7 +2552,7 @@ mod tests {
                 "pass",
                 "oldest_first",
             ),
-            ("404 Not Found", "{}", "skip", "does not exist yet"),
+            ("404 Not Found", "{}", "skip", "cannot see the project"),
             (
                 "401 Unauthorized",
                 "{}",
