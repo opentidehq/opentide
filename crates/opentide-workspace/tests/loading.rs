@@ -725,6 +725,30 @@ mod loading {
         assert!(done.identity_changed && done.cross_changed, "{done:?}");
     }
 
+    /// #1777: a file below a family's folder that comes, goes or is reported
+    /// changed (it may be a link now pointing elsewhere) is in what changed,
+    /// and every object is checked again: no parse of it is kept, but
+    /// `validate` has a finding on it.
+    #[test]
+    fn a_nested_file_that_comes_changes_or_goes_is_in_what_changed() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write("/ws/objects/rules/r.yaml", object("r"));
+        let mut workspace = open(&fs);
+        let nested = PathBuf::from("/ws/objects/rules/team/n.yaml");
+        fs.write(&nested, object("n"));
+        let done = workspace.invalidate(&[Change::created(&nested)]).unwrap();
+        assert_eq!(done.changed, std::slice::from_ref(&nested), "{done:?}");
+        assert!(done.identity_changed, "{done:?}");
+        fs.write(&nested, object("m"));
+        let done = workspace.invalidate(&[Change::changed(&nested)]).unwrap();
+        assert_eq!(done.changed, std::slice::from_ref(&nested), "{done:?}");
+        assert!(done.identity_changed, "{done:?}");
+        fs.remove(&nested);
+        let done = workspace.invalidate(&[Change::deleted(&nested)]).unwrap();
+        assert_eq!(done.changed, std::slice::from_ref(&nested), "{done:?}");
+        assert!(done.identity_changed, "{done:?}");
+    }
+
     #[expect(
         clippy::unwrap_used,
         reason = "a test helper: every workspace it opens resolves"

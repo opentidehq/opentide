@@ -138,6 +138,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-compile`
 
 - **A compile failure's code is a `CompileCode`, and a dry run's usage failure's a `dry_run::UsageCode`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)). `CompileError.code`, `CompileError::new` and `bitdefender::target_error` take a `CompileCode` (`MissingField`, `Failed`, `DatadogTag`, ...) where they took a `&'static str`, and `dry_run::Usage.code` is a `UsageCode`; `as_str()` gives the code as before. The codes reports carry are unchanged. The `opentide` facade re-exports neither.
+- **Deploy compile's helpers return `thiserror` errors, not `String`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)): `duration::{sentinel_seconds, sentinel, elastic_seconds, elastic_amount, elastic_date_math}` return a `duration::DurationError`, `deploy::setup_switch` a `deploy::SwitchError`, `strategy::parse_strategies` a `strategy::StrategyError`, `rule_query::rule_queries` a `rule_query::RuleQueryError`, `promotion::name_error` a `promotion::NameError` and `ci::user_region` a `ci::RegionError`. Each error's text is the message it returned before; call `to_string()` where you need it.
 
 ### Fixed
 
@@ -164,10 +165,12 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-spl`
 
 - **`analyze` no longer overflows the stack on a deeply grouped `tstats ... where`** ([opentide#2255](https://github.com/opentidehq/opentide/pull/2255)). A `| tstats count where` clause nested about 950 parentheses deep aborted the process on a 1 MB stack, the browser (WASM) module's. It takes the 1,000 levels the parser accepts, and deeper nesting is one syntax error.
+- **`analyze` takes linear time on a query of many argumentless commands** ([opentide#2285](https://github.com/opentidehq/opentide/pull/2285)). Each empty `where`, `search`, `fields`, `lookup`, `inputlookup` or `stats` re-read the whole query or subsearch it was in: 8,000 `| where` stages took 8.8 s in a debug build. They take 0.13 s.
 
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
+- **`Workspace::invalidate` reports a nested file that came, went or changed** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). A file below a family's folder (`Index::nested`) has no parse, so it was never in `Invalidation::changed`, and `identity_changed` stayed false: a host that keeps findings by file and checks only `changed` again (the language server) kept a stale `nested_object_file`, or never showed a new one. Such a file is now in `changed`, and `identity_changed` is set.
 
 #### `opentide-lsp`
 
