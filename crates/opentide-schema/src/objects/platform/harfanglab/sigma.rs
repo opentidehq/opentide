@@ -73,6 +73,10 @@ pub const SIGMA_MODIFIERS: &[&str] = &[
     "year",
 ];
 
+/// The most problems [`condition_problems`] reports: a condition of thousands
+/// of undefined words is told its first few, which bounds the work.
+pub const MAX_PROBLEMS: usize = 20;
+
 /// The longest word, in characters, [`closest`] compares: a longer one is
 /// not a typo of a name.
 const SUGGESTION_LIMIT: usize = 64;
@@ -141,9 +145,11 @@ fn is_keyword(word: &str, keyword: &str) -> bool {
     word.eq_ignore_ascii_case(keyword)
 }
 
-/// Whether `word` is `1`, `2`, ... or `all`: what `of` follows.
+/// Whether `word` is `1`, `2`, ..., `all` or `any`: what `of` follows.
 fn is_quantifier(word: &str) -> bool {
-    is_keyword(word, "all") || (!word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit()))
+    is_keyword(word, "all")
+        || is_keyword(word, "any")
+        || (!word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// What `condition` mentions, in order: selection names and the patterns
@@ -281,7 +287,7 @@ fn defined<'a>(selections: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
 /// (`harfanglab_sigma_condition`): one message for each selection name it
 /// uses that the block does not define, and for each `1 of`/`all of`
 /// pattern that matches none (or `them`, with no selection). Each is said
-/// once.
+/// once, and no more than [`MAX_PROBLEMS`] are.
 #[must_use]
 pub fn condition_problems<'a>(
     selections: impl IntoIterator<Item = &'a str>,
@@ -291,6 +297,9 @@ pub fn condition_problems<'a>(
     let mut problems: Vec<String> = Vec::new();
     let mut said: Vec<String> = Vec::new();
     for reference in references(condition) {
+        if problems.len() >= MAX_PROBLEMS {
+            break;
+        }
         let message = match reference {
             Reference::Name(name) if !names.contains(&name) => {
                 let hint = closest(name, names.iter().copied())
@@ -452,6 +461,8 @@ mod tests {
         assert_eq!(names("1 of selection_*"), ["pattern:selection_*"]);
         assert_eq!(names("all of selection_*"), ["pattern:selection_*"]);
         assert_eq!(names("2 of sel?"), ["pattern:sel?"]);
+        assert_eq!(names("any of selection_*"), ["pattern:selection_*"]);
+        assert_eq!(names("ANY OF them"), ["them"]);
         assert_eq!(names("1 of them"), ["them"]);
         assert_eq!(names("all of them"), ["them"]);
         assert_eq!(
@@ -517,6 +528,8 @@ mod tests {
             "all of selection*",
             "1 of them",
             "all of them",
+            "any of selection*",
+            "any of them",
             "selection and not 1 of filter_*",
             "selection and not all of filter_*",
             "1 of filter_main",
@@ -556,6 +569,15 @@ mod tests {
                 "the condition names the selection \"selection\", which sigma.selections does not define"
             ]
         );
+    }
+
+    /// A hostile condition is told its first problems and costs no more.
+    #[test]
+    fn the_problems_are_capped() {
+        let long: Vec<String> = (0..5_000).map(|n| format!("{n:0>64}")).collect();
+        let defined: Vec<String> = (0..500).map(|n| format!("{n:0>64}x")).collect();
+        let found = condition_problems(defined.iter().map(String::as_str), &long.join(" and "));
+        assert_eq!(found.len(), MAX_PROBLEMS);
     }
 
     #[test]

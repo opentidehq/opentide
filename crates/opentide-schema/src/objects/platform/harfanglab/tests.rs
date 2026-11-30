@@ -91,6 +91,8 @@ fn valid_sigma_blocks_are_not_flagged() {
         "all of selection_*",
         "1 of them",
         "all of them",
+        "any of selection_*",
+        "any of them",
         "2 of selection_*",
         "selection_img and not 1 of filter_*",
         "selection_img and not all of filter_*",
