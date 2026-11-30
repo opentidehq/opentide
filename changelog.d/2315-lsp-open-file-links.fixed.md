@@ -1,0 +1,1 @@
+- **A link follows its open target on disk** ([#2315](https://github.com/opentidehq/opentide/issues/2315)). When a file open in the editor was changed or deleted on disk, a symbolic link to it kept the findings of the old text. The link is read again.
