@@ -4,13 +4,13 @@
 //! (`by`, `maxspan`, `runs`, `until`, join keys, missing events), and pipes.
 
 use crate::ast;
+use crate::check::range;
 use crate::nav::{first_child_span, span, text};
 use crate::syntax::SyntaxNode;
 use crate::{
     Catalog, KEYWORD_WORDS, MAX_RUNS, MAX_SAMPLE_QUERIES, MAX_SEQUENCE_QUERIES, MAXSPAN_UNITS,
-    codes, range,
 };
-use opentide_core::{ByteSpan, Diagnostic, Severity, suggest};
+use opentide_core::{ByteSpan, Diagnostic, Severity, codes, suggest};
 use opentide_parse::ast::AstNode;
 
 /// Whether a subquery opens with `![` (a missing event) rather than `[`.

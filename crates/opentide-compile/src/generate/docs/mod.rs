@@ -308,7 +308,9 @@ pub fn pages(
                 Scope::Objectives => pages.objective(record),
                 Scope::Threats => pages.threat(record),
             }
-            .map_err(|error| PhaseError::rendering(&record.uuid, &Cause::Other(error)))?;
+            .map_err(|error| {
+                PhaseError::rendering(&record.uuid, &Cause::Other(error.to_string()))
+            })?;
             let path = pages
                 .settings
                 .folder(record.scope)
@@ -385,20 +387,18 @@ pub fn index_pages(pages: &Pages<'_, '_>) -> Result<Vec<Output>, PhaseError> {
     }
     let mut outputs = Vec::new();
     for (scope, title) in FOLDER_TITLES {
-        let text = pages.folder_index(scope, title).map_err(|(uuid, error)| {
-            if uuid.is_empty() {
-                PhaseError::new(error)
-            } else {
-                PhaseError::new(format!("{error} while rendering {uuid}"))
-            }
-        })?;
+        let text = pages
+            .folder_index(scope, title)
+            .map_err(|error| PhaseError::new(error.to_string()))?;
         let folder = settings.folder(scope);
         outputs.push(Output::text(folder.join("README.md"), page(&text)));
         if settings.flavor == Flavor::Gitlab {
             outputs.push(Output::text(folder.join(".order"), pages.order(scope)));
         }
     }
-    let root = pages.root_index().map_err(PhaseError::new)?;
+    let root = pages
+        .root_index()
+        .map_err(|error| PhaseError::new(error.to_string()))?;
     outputs.push(Output::text(settings.output.join("README.md"), page(&root)));
     Ok(outputs)
 }

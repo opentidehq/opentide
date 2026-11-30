@@ -199,8 +199,8 @@ fn missing(field: &str) -> CompileError {
     .at(&path)
 }
 
-fn failed(message: String) -> CompileError {
-    CompileError::failed(DISPLAY, &message)
+fn failed(message: impl std::fmt::Display) -> CompileError {
+    CompileError::failed(DISPLAY, &message.to_string())
 }
 
 /// The phrase filter of the `field`/`value` shorthand.

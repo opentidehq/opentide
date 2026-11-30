@@ -21,6 +21,7 @@
 //! without them it reports nothing.
 
 pub mod annotate;
+pub(crate) mod names;
 pub mod objects;
 pub mod scope;
 pub mod states;
@@ -40,6 +41,7 @@ use crate::diagnostic::{ContextValue, Diagnostic, Severity};
 use crate::fs::FileSystem;
 use crate::index::Index;
 use crate::workspace::Workspace;
+use names::NameGroups;
 use objects::{Graph, ObjectChecks, Subject};
 pub use scope::{Scope, Selection};
 
@@ -798,28 +800,21 @@ fn file_name(path: &Path) -> String {
 /// resolves to the event definition title of another rule's:
 /// Graylog's alert list cannot tell them apart.
 ///
-/// The titles are grouped once (`graylog::Titles`) and each rule found by its
-/// UUID: a scan of every rule per rule was quadratic (#1945).
-fn title_duplicates(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
-    use opentide_schema::objects::platform::graylog::{
-        Titles, definition_title, title_duplicate_message,
-    };
+/// The titles are grouped once (`graylog::Titles`, kept in `groups`) and each
+/// rule found by its UUID: a scan of every rule per rule was quadratic
+/// (#1945).
+fn title_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::graylog::{definition_title, title_duplicate_message};
     let Some(rules) = index.objects.get("rule") else {
         return Vec::new();
     };
-    let all: Vec<(&str, &Node)> = rules
-        .iter()
-        .filter_map(|(uuid, object)| Some((uuid.as_str(), object.root()?)))
-        .collect();
-    cross_rule_steps(all.len());
-    let titles = Titles::new(&all);
     work.iter()
         .filter(|subject| subject.family == "rule")
         .filter_map(|subject| {
             cross_rule_steps(1);
             let root = rules.get(subject.uuid)?.root()?;
             let title = definition_title(root)?;
-            let others = titles.duplicates(subject.uuid, title);
+            let others = groups.titles.duplicates(subject.uuid, title);
             if others.is_empty() {
                 return None;
             }
@@ -850,56 +845,32 @@ fn cross_rule_steps(n: usize) {
 }
 
 /// `exabeam_name_duplicate` and `exabeam_name_length`: the cross-rule check of
-/// Exabeam rule names (`exabeam::name_findings`), over every rule in the
-/// workspace, reported on the rules this run validates (`work`). Two enabled Exabeam blocks that
-/// resolve to one name (under full case folding) are a duplicate; a block with no
-/// `name` whose rule name is over the limit is too long.
-fn exabeam_names(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
-    use opentide_schema::objects::platform::exabeam;
-    let mut rules: Vec<(String, &Node, &Path)> = Vec::new();
-    for source in &index.sources {
-        if source.family != "rule" {
-            continue;
-        }
-        let Some(root) = source.document.root() else {
-            continue;
-        };
-        let Some(uuid) = root
-            .get("metadata")
-            .filter(|m| matches!(m.value, Value::Map(_)))
-            .and_then(|m| m.get("uuid"))
-            .filter(|uuid| crate::index::holds_name(uuid))
-        else {
-            continue;
-        };
-        rules.push((uuid.value.to_string(), root, &source.path));
-    }
-    let pairs: Vec<(&str, &Node)> = rules
-        .iter()
-        .map(|(uuid, root, _)| (uuid.as_str(), *root))
-        .collect();
-    // The rules this run validates: the subjects already in scope.
-    let in_scope: Vec<&str> = work
+/// Exabeam rule names (`exabeam::NameTable`, kept in `groups`), over every
+/// rule file in the workspace, reported on the rules this run validates
+/// (`work`). Two enabled Exabeam blocks that resolve to one name (under full
+/// case folding) are a duplicate; a block with no `name` whose rule name is
+/// over the limit is too long.
+fn exabeam_names(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> Vec<Diagnostic> {
+    // The rules this run validates: the subjects already in scope, each read
+    // from the first file of its UUID, as a scan of the files finds it, and
+    // each finding filed there (#1945).
+    let in_scope = work
         .iter()
         .filter(|subject| subject.family == "rule")
-        .map(|subject| subject.uuid)
-        .collect();
-    // Each finding's file by its rule's UUID, the first source of the UUID
-    // as a scan finds it, not a scan per finding (#1945).
-    let mut paths: HashMap<&str, &Path> = HashMap::with_capacity(rules.len());
-    cross_rule_steps(rules.len());
-    for (uuid, _, path) in &rules {
-        paths.entry(uuid.as_str()).or_insert(*path);
-    }
+        .filter_map(|subject| {
+            cross_rule_steps(1);
+            let source = groups.exabeam_source(index, subject.uuid)?;
+            Some((subject.uuid, source.document.root()?.as_ref()))
+        });
     let mut out = Vec::new();
-    for finding in exabeam::name_findings(&pairs, in_scope.iter().copied()) {
+    for finding in groups.exabeam.findings(in_scope) {
         cross_rule_steps(1);
-        let Some(path) = paths.get(finding.uuid.as_str()).copied() else {
+        let Some(source) = groups.exabeam_source(index, &finding.uuid) else {
             continue;
         };
         let mut diagnostic = Diagnostic::error(finding.code, finding.message)
             .object(finding.uuid.clone(), "rule")
-            .file(path)
+            .file(&source.path)
             .at([
                 "configurations".to_owned(),
                 "exabeam".to_owned(),
@@ -916,18 +887,14 @@ fn exabeam_names(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
 
 /// `google_secops_name_duplicate`: each rule in scope whose enabled Google
 /// SecOps block resolves to the YARA-L rule name of another rule's, compared
-/// case-insensitively.
-fn name_duplicates(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
+/// case-insensitively (`advisories::NameTable`, kept in `groups`).
+fn name_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> Vec<Diagnostic> {
     use opentide_schema::objects::platform::google_secops::advisories::{
-        NAME_DUPLICATE, NameDuplicate, name_duplicates,
+        NAME_DUPLICATE, NameDuplicate,
     };
-    let Some(rules) = index.objects.get("rule") else {
+    if !index.objects.contains_key("rule") {
         return Vec::new();
-    };
-    let all: Vec<(&str, &Node)> = rules
-        .iter()
-        .filter_map(|(uuid, object)| Some((uuid.as_str(), object.root()?)))
-        .collect();
+    }
     // The first rule in `work` with each UUID, as a scan of `work` per
     // finding would find it, looked up once per finding (#1945).
     let mut subjects: HashMap<&str, &Subject<'_>> = HashMap::new();
@@ -939,7 +906,9 @@ fn name_duplicates(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
         .iter()
         .filter(|subject| subject.family == "rule")
         .map(|subject| subject.uuid);
-    name_duplicates(all, in_scope)
+    groups
+        .google
+        .duplicates(in_scope)
         .into_iter()
         .map(|duplicate| {
             cross_rule_steps(1);
@@ -1634,10 +1603,13 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
         {
             plugin_blocks(plugins, &work, &mut issues, &mut warnings);
         }
-        if checks.schema {
-            warnings.extend(title_duplicates(index, &work));
-            issues.extend(exabeam_names(index, &work));
-            issues.extend(name_duplicates(index, &work));
+        // The rules grouped by name are the workspace's: made on the first
+        // run that checks a rule, and kept (`Workspace::name_groups`).
+        if checks.schema && work.iter().any(|subject| subject.family == "rule") {
+            let groups = ws.name_groups();
+            warnings.extend(title_duplicates(index, groups, &work));
+            issues.extend(exabeam_names(index, groups, &work));
+            issues.extend(name_duplicates(index, groups, &work));
         }
         // Every file that writes an invalid UUID is reported, also one whose
         // object a later file with the same UUID displaced (KG-04).
@@ -2369,6 +2341,276 @@ mod tests {
         assert_eq!(work.1, 2, "the duplicate's name and its original's");
     }
 
+    /// #2122: a run narrowed to one rule after an edit that changes no
+    /// rule's name, UUID or compared block (a keystroke) groups no rule by
+    /// name again: it asks the workspace's kept groups about the one rule.
+    /// After every kind of edit that can change what the groups are made of
+    /// (a rename, a platform block, a name that becomes text, a UUID, a
+    /// file created, deleted or renamed, a file that stops parsing, the
+    /// configuration, a path outside the workspace) and two that rebuild
+    /// the index without changing them (an objective, an index another
+    /// copy holds), the kept workspace reports what a fresh one does and
+    /// holds the groups a fresh one makes.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one edit after another, each checked"
+    )]
+    fn a_keystroke_s_run_groups_no_rule_and_the_kept_groups_are_a_fresh_workspace_s() {
+        use std::sync::Arc;
+
+        use crate::fs::{FileSystem, MemoryFs};
+        use crate::root::RootOptions;
+        use crate::workspace::{Change, Invalidation, Options as WorkspaceOptions, Workspace};
+
+        const RULES: usize = 40;
+        const OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
+        const BLOCKS: &str = "  graylog:\n    enabled: true\n  exabeam:\n    enabled: true\n  \
+                              google_secops:\n    enabled: true\n";
+        let rule_with = |i: usize, name: &str, blocks: &str| {
+            format!(
+                "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{i:012}\n  \
+                 schema: rule::1.1\ndescription: typed\nconfigurations:\n{blocks}"
+            )
+        };
+        // The open rule's Graylog title is `7`; rule 3's name is the number 7.
+        let r0_blocks = BLOCKS.replace(
+            "  graylog:\n    enabled: true\n",
+            "  graylog:\n    enabled: true\n    name: \"7\"\n",
+        );
+        let rule = |i: usize| match i {
+            0 => rule_with(0, "Règle é😀 0", &r0_blocks),
+            3 => rule_with(3, "7", BLOCKS),
+            _ => rule_with(i, &format!("Règle é😀 {i}"), BLOCKS),
+        };
+        let path = |i: usize| format!("/ws/objects/rules/r{i}.yaml");
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        fs.write("/ws/objects/objectives/o.yaml", OBJECTIVE);
+        for i in 0..RULES {
+            fs.write(path(i), rule(i));
+        }
+        let options = || WorkspaceOptions {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        };
+        let mut ws = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        let selection = Selection {
+            files: vec![path(0)],
+            ..Selection::default()
+        };
+        let narrowed = |ws: &Workspace| {
+            let run = validate(
+                ws,
+                &Options {
+                    selection: Some(&selection),
+                    ..Options::default()
+                },
+            );
+            (run.report.issues, run.report.warnings)
+        };
+        let fresh = || Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        // The rules the cross-rule checks looked at, each rule grouped and
+        // each one asked about counting one.
+        let counted = |ws: &Workspace| {
+            let before = CROSS_RULE_STEPS.get();
+            let found = narrowed(ws);
+            (found, CROSS_RULE_STEPS.get() - before)
+        };
+        let (_, first) = counted(&ws);
+        assert!(first > 2 * RULES, "the first run groups the rules: {first}");
+        // Each edit is checked against a fresh workspace; it returns the
+        // invalidation, what the open rule reports, and the steps.
+        let edit = |ws: &mut Workspace,
+                    what: &str,
+                    writes: &[(String, Option<String>)],
+                    changes: &[Change]| {
+            for (path, text) in writes {
+                match text {
+                    Some(text) => fs.write(path, text.clone()),
+                    None => assert!(fs.remove(path), "{path}"),
+                }
+            }
+            let done: Invalidation = ws.invalidate(changes).unwrap();
+            let (found, steps) = counted(ws);
+            let fresh = fresh();
+            assert_eq!(found, narrowed(&fresh), "{what}");
+            assert!(
+                ws.name_groups() == fresh.name_groups(),
+                "{what}: the groups are stale"
+            );
+            (done, found, steps)
+        };
+        let codes = |found: &(Vec<Diagnostic>, Vec<Diagnostic>)| -> BTreeSet<String> {
+            found
+                .0
+                .iter()
+                .chain(&found.1)
+                .map(|d| d.code.clone())
+                .filter(|code| code.contains("duplicate"))
+                .collect()
+        };
+        let write =
+            |i: usize, text: String| (vec![(path(i), Some(text))], vec![Change::changed(path(i))]);
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+
+        // Keystrokes in the open rule and in another: one step per check.
+        let (writes, changes) = write(0, rule(0).replace("typed", "typed é"));
+        let (_, found, steps) = edit(&mut ws, "a keystroke in the open rule", &writes, &changes);
+        assert_eq!(
+            (steps, codes(&found)),
+            (3, set(&[])),
+            "a keystroke in the open rule"
+        );
+        let (writes, changes) = write(1, rule(1).replace("typed", "typed é"));
+        let (done, _, steps) = edit(&mut ws, "a keystroke in another rule", &writes, &changes);
+        assert_eq!(steps, 3, "a keystroke in another rule");
+        assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+
+        // Another rule renamed to the open rule's name: Exabeam's and Google
+        // SecOps' names, which fall back on it, are the open rule's.
+        let (writes, changes) = write(1, rule_with(1, "Règle é😀 0", BLOCKS));
+        let (_, found, steps) = edit(&mut ws, "a rename", &writes, &changes);
+        assert!(steps > 2 * RULES, "a rename groups the rules again");
+        assert_eq!(
+            codes(&found),
+            set(&["exabeam_name_duplicate", "google_secops_name_duplicate"])
+        );
+        let (writes, changes) = write(1, rule(1));
+        let (_, found, _) = edit(&mut ws, "the rename undone", &writes, &changes);
+        assert_eq!(codes(&found), set(&[]));
+
+        // A platform block: rule 2's Exabeam name, then its Google SecOps
+        // name, then its Graylog block turned off and on.
+        let exabeam = BLOCKS.replace(
+            "  exabeam:\n    enabled: true\n",
+            "  exabeam:\n    enabled: true\n    name: RÈGLE É😀 0\n",
+        );
+        let (writes, changes) = write(2, rule_with(2, "Règle é😀 2", &exabeam));
+        let (done, found, _) = edit(&mut ws, "an Exabeam name", &writes, &changes);
+        assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+        assert_eq!(codes(&found), set(&["exabeam_name_duplicate"]));
+        let google = BLOCKS.replace(
+            "  google_secops:\n    enabled: true\n",
+            "  google_secops:\n    enabled: true\n    name: r_gle_0\n",
+        );
+        let (writes, changes) = write(2, rule_with(2, "Règle é😀 2", &google));
+        let (_, found, _) = edit(&mut ws, "a Google SecOps name", &writes, &changes);
+        assert_eq!(codes(&found), set(&["google_secops_name_duplicate"]));
+        let graylog = |enabled: bool| {
+            BLOCKS.replace(
+                "  graylog:\n    enabled: true\n",
+                &format!("  graylog:\n    enabled: {enabled}\n    name: \"7\"\n"),
+            )
+        };
+        let (writes, changes) = write(2, rule_with(2, "Règle é😀 2", &graylog(true)));
+        let (_, found, _) = edit(&mut ws, "a Graylog title", &writes, &changes);
+        assert_eq!(codes(&found), set(&["graylog_title_duplicate"]));
+        let (writes, changes) = write(2, rule_with(2, "Règle é😀 2", &graylog(false)));
+        let (_, found, _) = edit(&mut ws, "a Graylog block turned off", &writes, &changes);
+        assert_eq!(codes(&found), set(&[]));
+
+        // Rule 3's name, the number 7, becomes the text "7": it is the
+        // fallback of its Graylog title, which is now the open rule's. Its
+        // name is written `7` either way, and its blocks are the same.
+        let (writes, changes) = write(3, rule_with(3, "\"7\"", BLOCKS));
+        let (done, found, _) = edit(&mut ws, "a name that becomes text", &writes, &changes);
+        assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+        assert_eq!(codes(&found), set(&["graylog_title_duplicate"]));
+        let (writes, changes) = write(3, rule(3));
+        edit(&mut ws, "the name a number again", &writes, &changes);
+
+        // UUIDs: rule 1 takes another, then the open rule's, then its own.
+        let uuid =
+            |text: String, to: &str| text.replace("00000000-0000-4000-8003-000000000001", to);
+        let (writes, changes) = write(1, uuid(rule(1), "00000000-0000-4000-8003-000000009999"));
+        edit(&mut ws, "another UUID", &writes, &changes);
+        let (writes, changes) = write(1, uuid(rule(1), "00000000-0000-4000-8003-000000000000"));
+        let (_, found, _) = edit(&mut ws, "the open rule's UUID", &writes, &changes);
+        assert!(codes(&found).contains("duplicate_id"), "{found:#?}");
+        let (writes, changes) = write(1, rule(1));
+        edit(&mut ws, "its own UUID", &writes, &changes);
+
+        // A file that stops parsing, then parses again.
+        let (writes, changes) = write(1, "name: [\n".to_owned());
+        edit(&mut ws, "broken YAML", &writes, &changes);
+        let (writes, changes) = write(1, rule(1));
+        edit(&mut ws, "the YAML mended", &writes, &changes);
+
+        // A file created with the open rule's name, renamed, deleted.
+        let new = "/ws/objects/rules/new.yaml".to_owned();
+        let moved = "/ws/objects/rules/moved.yaml".to_owned();
+        let created = rule_with(RULES, "Règle é😀 0", BLOCKS);
+        let (_, found, _) = edit(
+            &mut ws,
+            "a file created",
+            &[(new.clone(), Some(created.clone()))],
+            &[Change::created(&new)],
+        );
+        assert!(!codes(&found).is_empty(), "{found:#?}");
+        edit(
+            &mut ws,
+            "a file renamed",
+            &[(new.clone(), None), (moved.clone(), Some(created))],
+            &Change::renamed(&new, &moved),
+        );
+        let (_, found, _) = edit(
+            &mut ws,
+            "a file deleted",
+            &[(moved.clone(), None)],
+            &[Change::deleted(&moved)],
+        );
+        assert_eq!(codes(&found), set(&[]));
+
+        // The configuration (a Graylog tenant), and a path outside the
+        // workspace, which loads it again.
+        let graylog_toml = "/ws/.opentide/configurations/platforms/graylog.toml".to_owned();
+        edit(
+            &mut ws,
+            "a Graylog tenant",
+            &[(
+                graylog_toml.clone(),
+                Some("[[tenants]]\nname = \"main\"\n".to_owned()),
+            )],
+            &[Change::created(&graylog_toml)],
+        );
+        edit(
+            &mut ws,
+            "a path outside",
+            &[],
+            &[Change::changed("/elsewhere/notes.txt")],
+        );
+
+        // Two edits that assemble the index again and change no name: the
+        // objective's, and a keystroke while another copy holds the index.
+        let objective = "/ws/objects/objectives/o.yaml".to_owned();
+        let (_, _, steps) = edit(
+            &mut ws,
+            "an objective",
+            &[(
+                objective.clone(),
+                Some(OBJECTIVE.replace("Detect credential", "Detect é credential")),
+            )],
+            &[Change::changed(&objective)],
+        );
+        assert_eq!(steps, 3, "an objective's edit groups no rule");
+        let held = ws.clone();
+        let (writes, changes) = write(5, rule(5).replace("typed", "typed again"));
+        let (_, _, steps) = edit(
+            &mut ws,
+            "a keystroke while the index is held",
+            &writes,
+            &changes,
+        );
+        assert_eq!(steps, 3, "a keystroke while the index is held");
+        drop(held);
+    }
+
     /// #2122: a run places its findings from the index's documents, looked
     /// up one by one for the first files and from a table of every file
     /// after (`annotate::Sources`). A run over every object (findings in
@@ -2600,6 +2842,7 @@ mod tests {
             .chain(models::google_secops::advisories::ADVISORY_CODES)
             .chain(models::datadog::ADVISORY_CODES)
             .chain(models::harfanglab::yara::ADVISORY_CODES)
+            .chain(models::harfanglab::sigma::ADVISORY_CODES)
             .collect();
         let elsewhere: BTreeSet<&str> = ELSEWHERE.iter().map(|(code, _)| *code).collect();
         let mut unplaced = Vec::new();

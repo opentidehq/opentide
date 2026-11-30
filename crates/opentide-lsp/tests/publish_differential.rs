@@ -286,3 +286,78 @@ fn workspace_diagnostics_pulled_after_edits_equal_a_fresh_server_s() {
         );
     }
 }
+
+/// `text` with an enabled Graylog block, titled `title` when there is one
+/// (else by the rule's name).
+fn with_graylog(text: &str, title: Option<&str>) -> String {
+    let name = title.map_or_else(String::new, |title| format!("    name: \"{title}\"\n"));
+    text.replacen(
+        "configurations:\n",
+        &format!("configurations:\n  graylog:\n    enabled: true\n{name}"),
+        1,
+    )
+}
+
+/// #2122: rule 1's name, the number 7, becomes the text "7", which its
+/// Graylog block's title falls back on: closed rule 2's title is `7`, so
+/// rule 2 now has a `graylog_title_duplicate`. The name is written `7` either
+/// way and the blocks are the same, so the edit changes nothing the
+/// workspace compared before (a UUID, a name's text, a block), and the kept
+/// findings of rule 2 were not checked again. The workspace's report is a
+/// fresh server's after each step.
+#[test]
+fn a_name_that_becomes_a_title_reaches_the_closed_rule_with_that_title() {
+    let (scratch, other, edited) = workspace("pull-differential-title");
+    let objects = scratch.0.join("objects");
+    let named = |name: &str| {
+        with_graylog(
+            &rule(1).replacen("name: Règle é😀 1", &format!("name: {name}"), 1),
+            None,
+        )
+    };
+    std::fs::write(objects.join("rules/rule-1.yaml"), named("7")).unwrap();
+    std::fs::write(
+        objects.join("rules/rule-2.yaml"),
+        with_graylog(&rule(2), Some("7")),
+    )
+    .unwrap();
+    let closed = file_uri(&objects.join("rules/rule-2.yaml"));
+    let params = json!({
+        "capabilities": {
+            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+            "workspace": {
+                "diagnostics": { "refreshSupport": true },
+                "didChangeWatchedFiles": { "dynamicRegistration": true }
+            }
+        },
+        "rootUri": file_uri(&scratch.0),
+    });
+    let mut kept = start(&params);
+    open(&mut kept, &other, &rule(0));
+    open(&mut kept, &edited, &named("7"));
+    let open_rules = [other.as_str(), edited.as_str()];
+    let first = pulled(&mut kept, &open_rules);
+    assert!(
+        !first[&closed].contains("graylog_title_duplicate"),
+        "{first:#?}"
+    );
+    let mut texts = [rule(0), named("7")];
+    for (step, text) in [named("\"7\""), named("7")].iter().enumerate() {
+        edit(&mut kept, open_rules, [&rule(0), text.as_str()], &mut texts);
+        let after = pulled(&mut kept, &open_rules);
+        assert_eq!(
+            after[&closed].contains("graylog_title_duplicate"),
+            step == 0,
+            "step {step}: {after:#?}"
+        );
+
+        let mut fresh = start(&params);
+        open(&mut fresh, &other, &rule(0));
+        open(&mut fresh, &edited, text);
+        assert_eq!(
+            after,
+            pulled(&mut fresh, &open_rules),
+            "step {step}: the report after the edit and a fresh server's"
+        );
+    }
+}

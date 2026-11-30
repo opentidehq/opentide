@@ -4,6 +4,47 @@
 //! Digits are ASCII digits: Azure accepts no other script's decimal digits,
 //! so a Sentinel duration with non-ASCII digits is `compile_invalid_rule`.
 
+use opentide_core::duration::{ELASTIC_MAX_SECONDS, SENTINEL_MAX_DAYS};
+
+/// A duration a platform cannot take. The text quotes the duration and says
+/// what is accepted.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DurationError {
+    /// A Sentinel duration that is neither ISO 8601 nor the shorthand.
+    #[error(
+        "Duration {0:?} is not an ISO 8601 duration (PT1H, PT30M, P1D) or a shorthand duration \
+         (30m, 1h, 1d, 1h10m)"
+    )]
+    SentinelFormat(String),
+    /// A Sentinel duration longer than a rule can be deployed with.
+    #[error(
+        "Duration {0:?} is longer than a rule can be deployed with (at most {SENTINEL_MAX_DAYS} \
+         days, 23 hours, 59 minutes and 59 seconds)"
+    )]
+    SentinelTooLong(String),
+    /// An Elastic duration that does not read as one.
+    #[error("Invalid duration format: {0:?}")]
+    ElasticFormat(String),
+    /// An Elastic duration of zero where zero is not allowed.
+    #[error("Duration must be positive (or zero if allowed): {0:?}")]
+    ElasticNotPositive(String),
+    /// An Elastic duration longer than a rule can be deployed with.
+    #[error(
+        "Duration {0:?} is longer than a rule can be deployed with: at most {ELASTIC_MAX_SECONDS} \
+         seconds"
+    )]
+    ElasticTooLong(String),
+    /// An Elastic duration that no unit of `units` holds exactly.
+    #[error("Duration {value:?} cannot be represented in units {units:?}")]
+    Units {
+        /// The duration, as written.
+        value: String,
+        /// The units it was to be written in.
+        units: String,
+    },
+}
+
 /// Seconds in a minute, an hour and a day.
 const MINUTE: u64 = 60;
 const HOUR: u64 = 3600;
@@ -14,19 +55,13 @@ const DAY: u64 = 86_400;
 /// (`30m`, `1h`, `1h10m`, `1d`), around blanks; read by
 /// [`opentide_core::duration::SENTINEL`], the grammar `validate` reads too
 /// (#1934). The error quotes the duration and says what is accepted.
-pub fn sentinel_seconds(duration: &str) -> Result<u64, String> {
-    use opentide_core::duration::{Iso8601Error, SENTINEL, SENTINEL_MAX_DAYS};
+pub fn sentinel_seconds(duration: &str) -> Result<u64, DurationError> {
+    use opentide_core::duration::{Iso8601Error, SENTINEL};
     SENTINEL
         .seconds(duration.trim())
         .map_err(|error| match error {
-            Iso8601Error::Format => format!(
-                "Duration {duration:?} is not an ISO 8601 duration (PT1H, PT30M, P1D) or a \
-                 shorthand duration (30m, 1h, 1d, 1h10m)"
-            ),
-            Iso8601Error::TooLong => format!(
-                "Duration {duration:?} is longer than a rule can be deployed with (at most \
-                 {SENTINEL_MAX_DAYS} days, 23 hours, 59 minutes and 59 seconds)"
-            ),
+            Iso8601Error::Format => DurationError::SentinelFormat(duration.to_owned()),
+            Iso8601Error::TooLong => DurationError::SentinelTooLong(duration.to_owned()),
         })
 }
 
@@ -60,7 +95,7 @@ pub fn sentinel_isoformat(seconds: u64) -> String {
 }
 
 /// A Sentinel duration rewritten as the API takes it.
-pub fn sentinel(duration: &str) -> Result<String, String> {
+pub fn sentinel(duration: &str) -> Result<String, DurationError> {
     sentinel_seconds(duration).map(sentinel_isoformat)
 }
 
@@ -71,22 +106,19 @@ pub fn sentinel(duration: &str) -> Result<String, String> {
 /// [`opentide_core::duration::ELASTIC_MAX_SECONDS`], as the model checks
 /// (#1982): a longer duration, however many digits it has, is an error. The
 /// error quotes the value.
-pub fn elastic_seconds(value: &str, allow_zero: bool) -> Result<u128, String> {
+pub fn elastic_seconds(value: &str, allow_zero: bool) -> Result<u128, DurationError> {
     let seconds = opentide_core::duration::duration_seconds(value, allow_zero).map_err(
         |error| match error {
             opentide_core::duration::DurationError::Format => {
-                format!("Invalid duration format: {value:?}")
+                DurationError::ElasticFormat(value.to_owned())
             }
             opentide_core::duration::DurationError::NotPositive => {
-                format!("Duration must be positive (or zero if allowed): {value:?}")
+                DurationError::ElasticNotPositive(value.to_owned())
             }
         },
     )?;
-    let max = opentide_core::duration::ELASTIC_MAX_SECONDS;
-    if seconds > max {
-        return Err(format!(
-            "Duration {value:?} is longer than a rule can be deployed with: at most {max} seconds"
-        ));
+    if seconds > ELASTIC_MAX_SECONDS {
+        return Err(DurationError::ElasticTooLong(value.to_owned()));
     }
     Ok(seconds)
 }
@@ -113,7 +145,7 @@ pub fn elastic_format(total: u128) -> String {
 }
 
 /// A duration as `(amount, unit)` in the largest exact unit of `units`.
-pub fn elastic_amount(value: &str, units: &str) -> Result<(u128, char), String> {
+pub fn elastic_amount(value: &str, units: &str) -> Result<(u128, char), DurationError> {
     let total = elastic_seconds(value, false)?;
     for unit in units.chars() {
         if let Some((_, size)) = ELASTIC_UNITS.iter().find(|(name, _)| *name == unit)
@@ -122,13 +154,14 @@ pub fn elastic_amount(value: &str, units: &str) -> Result<(u128, char), String> 
             return Ok((total / size, unit));
         }
     }
-    Err(format!(
-        "Duration {value:?} cannot be represented in units {units:?}"
-    ))
+    Err(DurationError::Units {
+        value: value.to_owned(),
+        units: units.to_owned(),
+    })
 }
 
 /// A duration as Elastic date math: `5m`, `1h`.
-pub fn elastic_date_math(value: &str) -> Result<String, String> {
+pub fn elastic_date_math(value: &str) -> Result<String, DurationError> {
     let (amount, unit) = elastic_amount(value, "dhms")?;
     Ok(format!("{amount}{unit}"))
 }
@@ -164,8 +197,10 @@ mod tests {
         // Weeks and hours that each fit a u64 but not their sum: an error,
         // not an overflow.
         assert!(sentinel_seconds("P30500568904943WT8H").is_err());
+        let soon = sentinel("soon").unwrap_err();
+        assert_eq!(soon, DurationError::SentinelFormat("soon".to_owned()));
         assert_eq!(
-            sentinel("soon").unwrap_err(),
+            soon.to_string(),
             "Duration \"soon\" is not an ISO 8601 duration (PT1H, PT30M, P1D) or a shorthand \
              duration (30m, 1h, 1d, 1h10m)"
         );
@@ -238,7 +273,7 @@ mod tests {
             for text in texts {
                 let violation = check_duration(text).unwrap_err();
                 assert!(violation.message.contains(words), "validate {text:?}");
-                let refusal = sentinel_seconds(text).unwrap_err();
+                let refusal = sentinel_seconds(text).unwrap_err().to_string();
                 assert!(refusal.contains(words), "deploy {text:?}: {refusal}");
             }
         }
@@ -251,7 +286,10 @@ mod tests {
         assert_eq!(elastic_seconds("PT1H", false), Ok(3600));
         assert_eq!(elastic_seconds("P14D", false), Ok(u128::from(14 * DAY)));
         assert_eq!(elastic_seconds("0s", true), Ok(0));
-        assert!(elastic_seconds("0s", false).is_err());
+        assert_eq!(
+            elastic_seconds("0s", false),
+            Err(DurationError::ElasticNotPositive("0s".to_owned()))
+        );
         assert!(elastic_seconds("PT", false).is_err());
         assert!(elastic_seconds("PTH", false).is_err());
         assert!(elastic_seconds("P", false).is_err());
@@ -262,5 +300,53 @@ mod tests {
         assert_eq!(elastic_format(0), "0s");
         assert_eq!(elastic_date_math("60m").unwrap(), "1h");
         assert_eq!(elastic_amount("90m", "hms"), Ok((90, 'm')));
+    }
+
+    /// Each refusal reads as the `format!` it replaced, the duration quoted
+    /// as written (`é😀` included).
+    #[test]
+    fn refusals_read_as_before() {
+        let too_long = format!("{}s", ELASTIC_MAX_SECONDS + 1);
+        let cases = [
+            (
+                sentinel_seconds("PT1Hé😀").unwrap_err(),
+                "Duration \"PT1Hé😀\" is not an ISO 8601 duration (PT1H, PT30M, P1D) or a \
+                 shorthand duration (30m, 1h, 1d, 1h10m)"
+                    .to_owned(),
+            ),
+            (
+                sentinel_seconds("1000000000d").unwrap_err(),
+                format!(
+                    "Duration \"1000000000d\" is longer than a rule can be deployed with (at \
+                     most {SENTINEL_MAX_DAYS} days, 23 hours, 59 minutes and 59 seconds)"
+                ),
+            ),
+            (
+                elastic_seconds("é😀", false).unwrap_err(),
+                "Invalid duration format: \"é😀\"".to_owned(),
+            ),
+            (
+                elastic_seconds("0s", false).unwrap_err(),
+                "Duration must be positive (or zero if allowed): \"0s\"".to_owned(),
+            ),
+            (
+                elastic_seconds(&too_long, false).unwrap_err(),
+                format!(
+                    "Duration {too_long:?} is longer than a rule can be deployed with: at most \
+                     {ELASTIC_MAX_SECONDS} seconds"
+                ),
+            ),
+            (
+                elastic_amount("90s", "hm").unwrap_err(),
+                "Duration \"90s\" cannot be represented in units \"hm\"".to_owned(),
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text, "{error:?}");
+        }
+        assert_eq!(
+            elastic_seconds(&too_long, false),
+            Err(DurationError::ElasticTooLong(too_long.clone()))
+        );
     }
 }
