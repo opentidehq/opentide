@@ -1,0 +1,1 @@
+- **An open linked rule keeps its deployment state finding** ([#2315](https://github.com/opentidehq/opentide/issues/2315)). When another rule file was a symbolic link to the open rule, the editor lost the finding about the rule's deployment state shard until it restarted. It stays.
