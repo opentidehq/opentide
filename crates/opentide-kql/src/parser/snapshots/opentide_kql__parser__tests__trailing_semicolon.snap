@@ -14,6 +14,7 @@ SOURCE_FILE@0..12
       TAKE_OPERATOR@4..10
         TAKE_KW@4..8 "take"
         WHITESPACE@8..9 " "
-        NUMBER@9..10 "1"
+        LITERAL@9..10
+          NUMBER@9..10 "1"
   WHITESPACE@10..11 " "
   SEMICOLON@11..12 ";"

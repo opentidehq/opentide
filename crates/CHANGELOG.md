@@ -153,10 +153,23 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a view: `let v = view() { T };`
   - a call on a member: `T | extend y = a.b()`
 - **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
+- **KQL accepts five more forms Kusto parses** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `analyze` reported `kql_parse_error` on them:
+  - several queries, each but the last ended by a `;`: `T | take 1; let n = 2; U | take n`
+  - an expression as the query: `2 * 3`, `T + 1`, `(-1)`, a new `ScalarSource` node under `TabularSource`
+  - an expression as the count of `take`, `limit` and `top`: `take 1 + 1`, `top -1 by x` (`count()` is an `Expr`)
+  - `find` after a pipe: `T | find in (U) where x == 1 project a`, a `FindOperator` with the grammar of the `find` source (it was a `KeywordOperator`)
+  - a table in another scope in a `search` or `find` `in (...)` list: `search in (cluster("c").database("d").T*) "x"`, a `QualifiedTable` there
+  - `search *` and `make-graph ... with T on k` already parsed; they get probes
+- **KQL rejects a `top` without `by`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)), as Kusto does: `T | top 10` passed.
+- **`analyze` no longer panics on a named `arg_max` with no columns** ([opentide#2272](https://github.com/opentidehq/opentide/issues/2272)). `T | summarize a = arg_max()`, `a = arg_min(`, `(a) = arg_max()` and `a = arg_max(*)` over an input with no known column indexed an empty list. The pass now leaves the `summarize` output open, as for an `arg_max` whose columns it cannot work out.
 
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
+
+#### `opentide-lsp`
+
+- **A file the watcher reports while the server starts is read again** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). The workspace the server loads on a thread of its own at start skipped a change to a file whose open buffer held what the disk did, assuming the load had read those bytes. A file changed on disk after the load read it, then opened, kept the old findings. A change the watcher reports is now never skipped.
 
 ## [1.1.0] - 2026-11-26
 

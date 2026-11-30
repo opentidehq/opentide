@@ -3,10 +3,12 @@
 //! query was one token wide, so the first pattern that matched a token is a match on the
 //! token's kind and on the node that holds it, in the query's order.
 
+use crate::ast;
 use crate::catalog::Catalog;
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::ByteSpan;
 use opentide_highlight::{Capture, HighlightSpec, HighlightToken, tokens_from_spans};
+use opentide_parse::ast::AstNode;
 
 /// The highlight tokens of a tree. A call to a catalogued function is
 /// `function.builtin`; any other call (a newer function) stays `function`.
@@ -46,27 +48,28 @@ pub(crate) fn from_spans(
     tokens_from_spans(spec, source, spans).unwrap_or_default()
 }
 
-/// Whether `node` is the `n`th child node of its parent, and the parent is `parent`.
-fn is_child(node: &SyntaxNode, parent: K, n: usize) -> bool {
+/// Whether `node` is the child an accessor of its parent `P` returns.
+fn is_child<P: AstNode<Language = Lang>, C: AstNode<Language = Lang>>(
+    node: &SyntaxNode,
+    accessor: impl FnOnce(&P) -> Option<C>,
+) -> bool {
     node.parent()
-        .is_some_and(|p| p.kind() == parent && p.children().nth(n).as_ref() == Some(node))
+        .and_then(P::cast)
+        .and_then(|p| accessor(&p))
+        .is_some_and(|c| c.syntax() == node)
 }
 
-/// The field of a filter, an assignment, a shorthand or a `match` (its first child).
+/// The field of a filter, an assignment, a shorthand or a `match`.
 fn is_field(node: &SyntaxNode) -> bool {
-    [
-        K::FIELD_FILTER,
-        K::ASSIGNMENT,
-        K::FIELD_SHORTHAND,
-        K::MATCH_STATEMENT,
-    ]
-    .into_iter()
-    .any(|p| is_child(node, p, 0))
+    is_child(node, ast::FieldFilter::field)
+        || is_child(node, ast::Assignment::field)
+        || is_child(node, ast::FieldShorthand::field)
+        || is_child(node, ast::MatchStatement::field)
 }
 
-/// The name of a named argument or a saved query's argument (its first child).
+/// The name of a named argument or a saved query's argument.
 fn is_argument_name(node: &SyntaxNode) -> bool {
-    is_child(node, K::NAMED_ARGUMENT, 0) || is_child(node, K::SAVED_QUERY_ARGUMENT, 0)
+    is_child(node, ast::NamedArgument::name) || is_child(node, ast::SavedQueryArgument::name)
 }
 
 /// The capture of a token: its own kind for the punctuation, the node that wraps it for
@@ -116,9 +119,9 @@ fn node_capture(node: &SyntaxNode, source: &str) -> Option<Capture> {
     let text = || crate::text(node, source);
     Some(match node.kind() {
         K::SAVED_QUERY_NAME => Capture::MACRO,
-        K::STRING if is_child(node, K::SAVED_QUERY, 0) => Capture::MACRO,
+        K::STRING if is_child(node, ast::SavedQuery::name) => Capture::MACRO,
         K::PARAMETER_NAME => Capture::MACRO,
-        K::STRING if is_child(node, K::QUERY_PARAMETER, 0) => Capture::MACRO,
+        K::STRING if is_child(node, ast::QueryParameter::name) => Capture::MACRO,
         K::FUNCTION_NAME => Capture::FUNCTION,
         K::TAG => Capture::TYPE,
         K::FIELD_NAME | K::STRING if is_field(node) => Capture::PROPERTY,

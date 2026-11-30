@@ -2,12 +2,16 @@
 //! [`walk`] visits each element once, in preorder, runs the checks of a node when it enters it
 //! and those of a token when it meets it, and hands each token's capture to the highlight.
 //!
-//! Every check reads the element it is at, its direct children or its ancestors' kinds (kept
-//! on one stack), never the whole tree again, so the walk is linear in the tree.
+//! Every check reads the element it is at, its direct children (through the typed AST of
+//! `datadog.ungram`, [`crate::ast`]) or its ancestors' kinds (kept on one stack), never the
+//! whole tree again, so the walk is linear in the tree.
 
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::ast;
+use crate::highlight::capture;
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::{ByteSpan, Severity, codes};
 use opentide_highlight::Capture;
+use opentide_parse::ast::AstNode;
 use opentide_parse::{Ancestors, walk_once};
 use rowan::{NodeOrToken, TextRange};
 
@@ -113,25 +117,36 @@ impl Walker<'_> {
     /// The checks of a node, as the walk enters it. `parent` is the kind of the node above.
     fn node(&mut self, node: &SyntaxNode, parent: Option<K>) {
         match node.kind() {
-            K::OR_EXPR | K::VALUE_OR_EXPR => self.mixed_boolean(node),
-            K::AND_EXPR | K::VALUE_AND_EXPR => self.lowercase_operators(node),
+            K::OR_EXPR => with_ast(node, |n: ast::OrExpr| {
+                let and = n.exprs().find_map(|e| match e {
+                    ast::Expr::AndExpr(and) => Some(and.syntax().clone()),
+                    _ => None,
+                });
+                self.mixed_boolean(n.syntax(), and);
+            }),
+            K::VALUE_OR_EXPR => with_ast(node, |n: ast::ValueOrExpr| {
+                let and = n.value_exprs().find_map(|e| match e {
+                    ast::ValueExpr::ValueAndExpr(and) => Some(and.syntax().clone()),
+                    _ => None,
+                });
+                self.mixed_boolean(n.syntax(), and);
+            }),
+            K::AND_EXPR => with_ast(node, |n: ast::AndExpr| {
+                let clauses: Vec<Clause> = n.exprs().map(Clause::of_expr).collect();
+                self.lowercase_operators(&clauses, false);
+            }),
+            K::VALUE_AND_EXPR => with_ast(node, |n: ast::ValueAndExpr| {
+                let clauses: Vec<Clause> = n.value_exprs().map(Clause::of_value).collect();
+                self.lowercase_operators(&clauses, true);
+            }),
             K::TERM => {
                 self.term = TermFlags::default();
-                if parent == Some(K::FIELD_CLAUSE)
-                    && node.first_token().is_some_and(|t| t.kind() == K::MINUS)
-                {
-                    self.term.special = true;
-                    self.push(
-                        codes::DATADOG_UNESCAPED_SPECIAL,
-                        Severity::Error,
-                        "a value cannot start with an unescaped `-`, which Datadog reads as an \
-                         exclusion: escape it (`\\-`), or put the `-` before the field"
-                            .into(),
-                        span(trimmed(node)),
-                    );
+                // A term under a field clause is its value (`FieldClause = Field ':' value`).
+                if parent == Some(K::FIELD_CLAUSE) {
+                    with_ast(node, |n: ast::Term| self.leading_minus(&n));
                 }
             }
-            K::TAG_KEY => self.tag_key(node, parent),
+            K::TAG_KEY => with_ast(node, |n: ast::TagKey| self.tag_key(&n, parent)),
             K::QUOTED_FIELD => self.push(
                 codes::DATADOG_PIPELINES_ONLY,
                 Severity::Warning,
@@ -156,24 +171,41 @@ impl Walker<'_> {
                     .into(),
                 span(trimmed(node)),
             ),
-            K::CIDR_CALL => self.cidr_call(node),
-            K::CIDR_BLOCK => {
-                let range = trimmed(node);
-                let text = self.text(range);
-                if !is_cidr_block(text) {
-                    let text = shorten(text);
-                    self.push(
-                        codes::DATADOG_CIDR,
-                        Severity::Error,
-                        format!(
-                            "`{text}` is not an IPv4 or IPv6 CIDR block (`10.0.0.0/8`, `fc00::/7`)"
-                        ),
-                        span(range),
-                    );
-                }
-            }
-            K::RANGE => self.range(node),
+            K::CIDR_CALL => with_ast(node, |n: ast::CidrCall| self.cidr_call(&n)),
+            K::CIDR_BLOCK => with_ast(node, |n: ast::CidrBlock| self.cidr_block(&n)),
+            K::RANGE => with_ast(node, |n: ast::Range| self.range(&n)),
             _ => {}
+        }
+    }
+
+    /// A field's value that starts with an unescaped `-`.
+    fn leading_minus(&mut self, term: &ast::Term) {
+        let node = term.syntax();
+        if node.first_token().is_some_and(|t| t.kind() == K::MINUS) {
+            self.term.special = true;
+            self.push(
+                codes::DATADOG_UNESCAPED_SPECIAL,
+                Severity::Error,
+                "a value cannot start with an unescaped `-`, which Datadog reads as an \
+                 exclusion: escape it (`\\-`), or put the `-` before the field"
+                    .into(),
+                span(trimmed(node)),
+            );
+        }
+    }
+
+    /// A block of `CIDR(…)` that is not an IPv4 or IPv6 CIDR block.
+    fn cidr_block(&mut self, block: &ast::CidrBlock) {
+        let range = trimmed(block.syntax());
+        let text = self.text(range);
+        if !is_cidr_block(text) {
+            let text = shorten(text);
+            self.push(
+                codes::DATADOG_CIDR,
+                Severity::Error,
+                format!("`{text}` is not an IPv4 or IPv6 CIDR block (`10.0.0.0/8`, `fc00::/7`)"),
+                span(range),
+            );
         }
     }
 
@@ -294,14 +326,10 @@ impl Walker<'_> {
         }
     }
 
-    /// An OR beside an AND, written or implied, with no parentheses between them.
-    fn mixed_boolean(&mut self, node: &SyntaxNode) {
-        let and = if node.kind() == K::OR_EXPR {
-            K::AND_EXPR
-        } else {
-            K::VALUE_AND_EXPR
-        };
-        let Some(first) = node.children().find(|c| c.kind() == and) else {
+    /// An OR beside an AND, written or implied, with no parentheses between them: `node` is
+    /// the OR, `and` its first AND operand.
+    fn mixed_boolean(&mut self, node: &SyntaxNode, and: Option<SyntaxNode>) {
+        let Some(first) = and else {
             return;
         };
         // `shorten` reads a bounded prefix: nested ORs do not re-read their whole text.
@@ -318,18 +346,21 @@ impl Walker<'_> {
     }
 
     /// `and`, `or`, `not` in a lower-case spelling where an operator was meant: between two
-    /// clauses that are not free text, or anywhere in a value group.
-    fn lowercase_operators(&mut self, node: &SyntaxNode) {
-        let value = node.kind() == K::VALUE_AND_EXPR;
-        let children: Vec<SyntaxNode> = node.children().collect();
-        for (i, child) in children.iter().enumerate() {
-            let Some(word) = lowercase_operator(child) else {
+    /// clauses that are not free text, or anywhere in a value group (`value`). `clauses` are the
+    /// operands of one AND.
+    fn lowercase_operators(&mut self, clauses: &[Clause], value: bool) {
+        for (i, clause) in clauses.iter().enumerate() {
+            let Some((term, word)) = clause
+                .term
+                .as_ref()
+                .and_then(|t| Some((t, lowercase_operator(t)?)))
+            else {
                 continue;
             };
             let between_fields = i > 0
-                && i + 1 < children.len()
-                && !is_free_text(&children[i - 1])
-                && !is_free_text(&children[i + 1]);
+                && i + 1 < clauses.len()
+                && !clauses[i - 1].free_text
+                && !clauses[i + 1].free_text;
             if value || between_fields {
                 let upper = word.to_ascii_uppercase();
                 self.push(
@@ -339,7 +370,7 @@ impl Walker<'_> {
                         "`{word}` is searched as a word, not as an operator: operators are upper \
                          case (`{upper}`)"
                     ),
-                    span(trimmed(child)),
+                    span(trimmed(term.syntax())),
                 );
             }
         }
@@ -347,8 +378,8 @@ impl Walker<'_> {
 
     /// A bare key: a dotted one is searched as a tag; `_exists_` and `_missing_` are the
     /// pipelines'. The first argument of `CIDR` must be an `@attribute`.
-    fn tag_key(&mut self, node: &SyntaxNode, parent: Option<K>) {
-        let range = trimmed(node);
+    fn tag_key(&mut self, key: &ast::TagKey, parent: Option<K>) {
+        let range = trimmed(key.syntax());
         // The key is read in place; a message's copy is made only when there is a finding.
         let source = self.source;
         let key = source
@@ -393,26 +424,32 @@ impl Walker<'_> {
     }
 
     /// `CIDR(…)` with no block.
-    fn cidr_call(&mut self, node: &SyntaxNode) {
-        let has_field = node
-            .children()
-            .any(|c| matches!(c.kind(), K::ATTRIBUTE | K::TAG_KEY));
-        if has_field && !node.children().any(|c| c.kind() == K::CIDR_BLOCK) {
+    fn cidr_call(&mut self, call: &ast::CidrCall) {
+        let has_field = matches!(
+            call.field(),
+            Some(ast::Field::Attribute(_) | ast::Field::TagKey(_))
+        );
+        if has_field && call.cidr_blocks().next().is_none() {
             self.push(
                 codes::DATADOG_CIDR,
                 Severity::Error,
                 "`CIDR` takes at least one block after the attribute: `CIDR(@ip, 10.0.0.0/8)`"
                     .into(),
-                span(trimmed(node)),
+                span(trimmed(call.syntax())),
             );
         }
     }
 
     /// A lower-case `to`, and an inclusive bound with an exclusive one.
-    fn range(&mut self, node: &SyntaxNode) {
+    ///
+    /// The brackets and the `TO` are read in one pass over the range's tokens rather than
+    /// through `Range`'s five token accessors: each accessor is a pass of its own, and rowan
+    /// makes a cursor for each element a pass meets (2,696 more allocator calls on Datadog's
+    /// published queries, over the throughput budget, ADR 0014).
+    fn range(&mut self, range: &ast::Range) {
         let mut open = None;
         let mut close = None;
-        for element in node.children_with_tokens() {
+        for element in range.syntax().children_with_tokens() {
             let NodeOrToken::Token(token) = element else {
                 continue;
             };
@@ -444,17 +481,50 @@ impl Walker<'_> {
                 "the range mixes an inclusive and an exclusive bound (`[ … }`), which Datadog does \
                  not document: use `[ ]` or `{ }` on both ends"
                     .into(),
-                span(trimmed(node)),
+                span(trimmed(range.syntax())),
             );
         }
     }
 }
 
-/// The word of a one-word term that spells an operator in a case Datadog does not read as one.
-fn lowercase_operator(node: &SyntaxNode) -> Option<String> {
-    if node.kind() != K::TERM {
-        return None;
+/// Runs `check` on `node` as the typed node `N`.
+fn with_ast<N: AstNode<Language = Lang>>(node: &SyntaxNode, check: impl FnOnce(N)) {
+    if let Some(n) = N::cast(node.clone()) {
+        check(n);
     }
+}
+
+/// An operand of an AND, as [`Walker::lowercase_operators`] reads it.
+struct Clause {
+    /// The operand, when it is a term.
+    term: Option<ast::Term>,
+    /// Whether it is free text (a term or a phrase without a field).
+    free_text: bool,
+}
+
+impl Clause {
+    fn of_expr(expr: ast::Expr) -> Self {
+        let free_text = matches!(expr, ast::Expr::Term(_) | ast::Expr::Phrase(_));
+        let term = match expr {
+            ast::Expr::Term(term) => Some(term),
+            _ => None,
+        };
+        Clause { term, free_text }
+    }
+
+    fn of_value(expr: ast::ValueExpr) -> Self {
+        let free_text = matches!(expr, ast::ValueExpr::Term(_) | ast::ValueExpr::Phrase(_));
+        let term = match expr {
+            ast::ValueExpr::Term(term) => Some(term),
+            _ => None,
+        };
+        Clause { term, free_text }
+    }
+}
+
+/// The word of a one-word term that spells an operator in a case Datadog does not read as one.
+fn lowercase_operator(term: &ast::Term) -> Option<String> {
+    let node = term.syntax();
     let token = node.first_token()?;
     if token.kind() != K::WORD || node.last_token().as_ref() != Some(&token) {
         return None;
@@ -464,11 +534,6 @@ fn lowercase_operator(node: &SyntaxNode) -> Option<String> {
         .iter()
         .any(|op| text.eq_ignore_ascii_case(op));
     (is_operator && text != text.to_ascii_uppercase()).then(|| text.to_owned())
-}
-
-/// A clause of free text (a term or a phrase without a field).
-fn is_free_text(node: &SyntaxNode) -> bool {
-    matches!(node.kind(), K::TERM | K::PHRASE)
 }
 
 /// Whether a key holds a `.` that no backslash escapes.
@@ -565,48 +630,6 @@ pub(crate) fn trimmed(node: &SyntaxNode) -> TextRange {
 /// A rowan range as a byte span.
 pub(crate) fn span(range: TextRange) -> ByteSpan {
     ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
-}
-
-/// The capture of a token held by a node of kind `parent` (RFC §6.8).
-fn capture(token: &SyntaxToken, parent: K) -> Option<Capture> {
-    if parent == K::ERROR {
-        return Some(Capture::ERROR);
-    }
-    Some(match token.kind() {
-        K::WHITESPACE => return None,
-        K::AND_KW | K::OR_KW | K::NOT_KW | K::TO_KW | K::AMP_AMP | K::PIPE_PIPE => Capture::KEYWORD,
-        K::CIDR_KW => Capture::FUNCTION_BUILTIN,
-        K::ESCAPE => Capture::CONSTANT,
-        K::WORD | K::NUMBER | K::COLON if parent == K::CIDR_BLOCK => Capture::CONSTANT,
-        K::WORD | K::NUMBER | K::STAR | K::QUESTION | K::MINUS | K::PLUS | K::EQ | K::COMMA
-            if matches!(parent, K::ATTRIBUTE | K::TAG_KEY) =>
-        {
-            Capture::PROPERTY
-        }
-        K::WORD | K::NUMBER | K::STAR | K::QUESTION | K::MINUS | K::PLUS | K::EQ | K::COMMA
-            if parent == K::CALCULATED_FIELD =>
-        {
-            Capture::VARIABLE
-        }
-        K::PHRASE_TOKEN if parent == K::QUOTED_FIELD => Capture::PROPERTY,
-        K::PHRASE_TOKEN | K::UNCLOSED_PHRASE => Capture::STRING,
-        K::NUMBER => Capture::NUMBER,
-        // A term's text is a value, as Lucene colours its terms; its wildcards stay operators.
-        K::WORD if matches!(parent, K::TERM | K::RANGE_BOUND) => Capture::STRING,
-        K::COLON | K::COMMA | K::EQ | K::PLUS | K::MINUS if parent == K::TERM => Capture::STRING,
-        K::COLON if matches!(parent, K::FIELD_CLAUSE | K::MATCH_ALL) => Capture::OPERATOR,
-        K::STAR | K::QUESTION => Capture::OPERATOR,
-        K::MINUS | K::PLUS if matches!(parent, K::NOT_EXPR | K::VALUE_NOT_EXPR) => {
-            Capture::OPERATOR
-        }
-        K::GT | K::GT_EQ | K::LT | K::LT_EQ if parent == K::COMPARISON => Capture::OPERATOR,
-        K::L_PAREN | K::R_PAREN | K::L_BRACK | K::R_BRACK | K::L_BRACE | K::R_BRACE => {
-            Capture::BRACKET
-        }
-        K::COMMA if parent == K::CIDR_CALL => Capture::DELIMITER,
-        K::ERROR_TOKEN => Capture::ERROR,
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
