@@ -1,0 +1,106 @@
+// Falco rule conditions (libsinsp's filter language): the shape of the tree
+// the parser on `opentide-parse` builds (`src/cst.rs`), read as the spec of the
+// grammar beside libsinsp's `parser.cpp`. `cargo xtask codegen` turns it into
+// the typed AST over rowan (`src/generated/ast.rs`), which the checks read the
+// tree through (`src/lower.rs`).
+//
+// Conventions
+// - A node is a CamelCase name; its `SyntaxKind` is the UPPER_SNAKE of it.
+//   `A = B | C` is a choice of nodes: it is not a node of the tree.
+// - A token is written as its text (`'('`, `'and'`) or, for a class of them,
+//   by name: `'identifier'` (a name without a `.`), `'field_name'` (a name
+//   with one), `'transformer_name'` (`tolower(`: the name and its `(`),
+//   `'number'`, `'quoted_string'`, `'other'` (any other character: a piece
+//   of a bare string or an operator).
+// - `and`, `or` and `not` are names the parser reads as keywords where the
+//   grammar takes them; elsewhere (a macro called `and`, a word of a value)
+//   they stay `'identifier'`.
+// - A run of `and` (or `or`) is one flat node.
+// - A bare string, an operator modifier and a field argument's value are
+//   the pieces of text that touch, glued into one node.
+// - Whitespace is trivia, in no rule. Broken input is an `Error` node in
+//   place, in no rule.
+
+// A condition, or a tuning's fragment that a rule's condition precedes.
+SourceFile = (Expr | AppendFragment)?
+AppendFragment = kw:('and' | 'or') Expr
+
+Expr =
+  OrExpression
+| AndExpression
+| NotExpression
+| ParenthesizedExpression
+| MacroReference
+| Comparison
+
+OrExpression = OrOperand ('or' OrOperand)*
+OrOperand =
+  AndExpression
+| NotExpression
+| ParenthesizedExpression
+| MacroReference
+| Comparison
+
+AndExpression = AndOperand ('and' AndOperand)*
+AndOperand =
+  NotExpression
+| ParenthesizedExpression
+| MacroReference
+| Comparison
+
+// `not` any number of times: an even number cancels.
+NotExpression = 'not' 'not'* Check
+Check = ParenthesizedExpression | MacroReference | Comparison
+
+ParenthesizedExpression = '(' Expr ')'
+MacroReference = 'identifier'
+
+// The left side (a field or a transformer), the operator, then the value:
+// none after `exists`; a string, a transformer, or a modifier and a list
+// after a comparison; a list, a list's name or a transformer after `in`,
+// `intersects` and `pmatch`. The operands are one list: the left side is
+// a transformer the value can be too.
+Comparison = Operand Operator ('quoted_string' | OperatorModifier? Operand*)?
+Operand =
+  Field
+| FieldTransformer
+| ValueTransformer
+| BareString
+| ValueList
+| ListReference
+Operator = UnaryOperator | ComparisonOperator | ListOperator
+
+// `exists`.
+UnaryOperator = 'identifier'
+// `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, or a string operator (`contains`, ...).
+ComparisonOperator = word:'identifier' | symbol:('=' | 'other') second:'='?
+// `in`, `intersects`, `pmatch`.
+ListOperator = 'identifier'
+// `oneof`, `anyof`, `allof`.
+OperatorModifier = piece:('identifier' | 'field_name' | 'number' | 'other' | '[' | ']')*
+
+// `proc.name`, `proc.aname[2]`, `evt.arg["key"]`: the `[` touches the name.
+Field = 'field_name' FieldArgument?
+FieldArgument = '[' ('quoted_string' | ArgumentValue) ']'
+ArgumentValue =
+  piece:('identifier' | 'field_name' | 'transformer_name' | 'number' | 'other' | '(' | ')' | ',' | '=')*
+
+// `tolower(proc.name)`, `join(",", (a.b, "x"))`, `getopt(proc.args, "t:")[t]`.
+// A quoted string and a number argument are tokens of the transformer.
+FieldTransformer =
+  'transformer_name'
+  (TransformerArgument | 'quoted_string' | 'number')
+  (',' (TransformerArgument | 'quoted_string' | 'number'))*
+  ')' FieldArgument?
+TransformerArgument = Field | FieldTransformer | TransformerList
+TransformerList =
+  '(' ((ListArgument | 'quoted_string' | 'number') (',' (ListArgument | 'quoted_string' | 'number'))*)? ')'
+ListArgument = Field | FieldTransformer
+// `val(proc.name)`: another field's value, on the right of an operator.
+ValueTransformer = 'transformer_name' Field ')' FieldArgument?
+
+// `(a, "b c")`: bare and quoted strings.
+ValueList = '(' ((BareString | 'quoted_string') (',' (BareString | 'quoted_string'))*)? ')'
+// A list's name.
+ListReference = 'identifier'
+BareString = piece:('identifier' | 'field_name' | 'number' | 'other' | '[' | ']')*

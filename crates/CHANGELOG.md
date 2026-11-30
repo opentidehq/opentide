@@ -147,6 +147,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a view: `let v = view() { T };`
   - a call on a member: `T | extend y = a.b()`
 - **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
+- **`analyze` no longer panics on a named `arg_max` with no columns** ([opentide#2272](https://github.com/opentidehq/opentide/issues/2272)). `T | summarize a = arg_max()`, `a = arg_min(`, `(a) = arg_max()` and `a = arg_max(*)` over an input with no known column indexed an empty list. The pass now leaves the `summarize` output open, as for an `arg_max` whose columns it cannot work out.
 
 #### `opentide-workspace`
 
