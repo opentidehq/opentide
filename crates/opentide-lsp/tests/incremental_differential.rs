@@ -368,10 +368,17 @@ impl Client {
             &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string(),
         );
         let messages = self.take(&out);
-        messages
+        let response = messages
             .into_iter()
             .find(|m| m.get("id") == Some(&json!(id)) && m.get("method").is_none())
-            .unwrap_or(Value::Null)
+            .unwrap_or_else(|| panic!("{method}: no response"));
+        // An error is an answer the oracle cannot compare: it would be the
+        // same on both servers. (`opentide/__catalogs` is debug-only.)
+        assert!(
+            response.get("error").is_none() || method == "opentide/__catalogs",
+            "{method}: {response}"
+        );
+        response
     }
 
     fn open(&mut self, path: &Path, text: &str, version: i64) {
@@ -591,14 +598,12 @@ impl World {
         match *op {
             Op::Edit { path, seed } => {
                 let mut rng = Rng::new(seed);
-                if let Some((text, version)) = self.open.get(&path).cloned() {
+                if let Some((_, version)) = self.open.get(&path).cloned() {
                     let spec = self
                         .specs
                         .get(&path)
                         .cloned()
                         .unwrap_or_else(|| Spec::new(&mut rng));
-                    // What the buffer says is its own: a spec of the editor's.
-                    let _ = text;
                     let next = spec.mutated(&mut rng);
                     let text = next.text();
                     self.specs.insert(path, next);
@@ -683,6 +688,12 @@ impl World {
                 }
                 if self.is_link_target(from) {
                     // RESTRICTION (#2318): a path a link names is not moved.
+                    return false;
+                }
+                if self.is_link(from) && (self.open.contains_key(&to) || self.is_link_target(to)) {
+                    // RESTRICTIONS (#2315, #2318): a link is not moved over an
+                    // open file (it would name it twice) nor over a path
+                    // another link names (a chain).
                     return false;
                 }
                 let (a, b) = (self.path(from), self.path(to));
@@ -896,10 +907,12 @@ fn shrink(mut ops: Vec<Op>, seed: u64, pull: bool, watch: bool) -> Vec<Op> {
 }
 
 fn env(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+    match std::env::var(name) {
+        Ok(value) => value
+            .parse()
+            .unwrap_or_else(|_| panic!("{name}={value}: not a number")),
+        Err(_) => default,
+    }
 }
 
 /// The sequence of `seed`: its operations and the kind of client.
@@ -927,6 +940,9 @@ fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
         Some(seed) => vec![seed],
         None => (first..first + count).collect(),
     };
+    // A regression diverges in many sequences, and shrinking costs more than
+    // a pass: print each failure as it is found, and stop after a few.
+    const MAX_FAILURES: usize = 5;
     let mut failures = Vec::new();
     for seed in seeds {
         let (ops, pull, watch) = sequence(seed, steps);
@@ -941,17 +957,18 @@ fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
         // A divergence that does not happen again is a race (the workspace
         // loads on a thread of its own): it is reported as it was seen.
         let reproduces = (0..3).any(|_| run(&ops, seed, pull, watch).is_some());
-        let (ops, step, difference, note) = if reproduces {
-            let ops = shrink(ops, seed, pull, watch);
-            let (step, difference) = run(&ops, seed, pull, watch).unwrap_or((first_step, first));
-            (ops, step, difference, "")
-        } else {
-            (
+        let shrunk = reproduces.then(|| shrink(ops.clone(), seed, pull, watch));
+        let again = shrunk
+            .as_ref()
+            .and_then(|shrunk| run(shrunk, seed, pull, watch).map(|found| (shrunk.clone(), found)));
+        let (ops, step, difference, note) = match again {
+            Some((shrunk, (step, difference))) => (shrunk, step, difference, ""),
+            None => (
                 ops,
                 first_step,
                 first,
-                ", NOT REPRODUCED on three reruns: a race",
-            )
+                ", NOT REPRODUCED on three reruns or once shrunk: a race",
+            ),
         };
         let mut message = format!(
             "seed {seed} ({kind}): after step {step} of {} (OPENTIDE_DIFF_ONLY={seed} reruns it{note})\n",
@@ -961,12 +978,70 @@ fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
             let _ = writeln!(message, "  {i}: {op:?}");
         }
         message.push_str(&difference);
+        eprintln!("{message}");
         failures.push(message);
+        if failures.len() >= MAX_FAILURES {
+            break;
+        }
     }
     assert!(
         failures.is_empty(),
-        "{} sequence(s) diverge ({RESTRICTIONS:?}):\n{}",
+        "{} sequence(s) diverge (the first {MAX_FAILURES} are shown; restrictions: {RESTRICTIONS:?}):\n{}",
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// The comparison is not vacuous: a file that cannot be parsed shows its
+/// error to every kind of client as an open document, and a closed rule shows
+/// its findings to a client that pulls the workspace. Without this a server that answered
+/// nothing at all would pass the test above.
+#[test]
+fn the_harness_sees_a_known_fault() {
+    for seed in 0..3 {
+        let (_, pull, watch) = sequence(seed, 0);
+        let mut world = World::new("canary", seed, pull, watch);
+        std::fs::write(world.path(0), "name: [\n").unwrap();
+        // A closed file that is a rule whose platform is not enabled.
+        let rule = Spec {
+            uuid: Some(1),
+            name: 0,
+            table: 0,
+            blocks: 0,
+            typed: 0,
+            broken: false,
+        };
+        std::fs::write(world.path(1), rule.text()).unwrap();
+        // The disk changed after the first workspace pull: a watching client
+        // is told.
+        world
+            .kept
+            .watched(&[(world.path(0), 1), (world.path(1), 1)]);
+        assert!(world.apply(&Op::Open { path: 0 }));
+        let view = world.kept_view();
+        let codes = |index: usize| -> Vec<String> {
+            view.get(&file_uri(&world.path(index)))
+                .map(|found| {
+                    found
+                        .iter()
+                        .map(|d| d["code"].as_str().unwrap_or_default().to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let kind = format!(
+            "seed {seed}: pull {pull}, watch {watch}: {:?}",
+            view.keys().collect::<Vec<_>>()
+        );
+        assert!(codes(0).contains(&"yaml_parse".to_string()), "open {kind}");
+        if pull {
+            assert!(
+                codes(1).contains(&"platform_not_enabled".to_string()),
+                "closed {kind}: {:?}",
+                codes(1)
+            );
+        }
+        assert_eq!(difference(&world.root, &view, &world.fresh_view()), None);
+        let _ = std::fs::remove_dir_all(&world.root);
+    }
 }

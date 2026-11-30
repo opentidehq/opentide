@@ -296,14 +296,39 @@ jobs:
           cache: full-set-${{ runner.os }}
       - name: lsp parity on the faults corpus
         run: cargo xtask lsp parity --corpus faults
-      # The incremental analysis against a fresh server after random edit
-      # sequences (#1777): the pull request gate runs 200 of them in the
-      # workspace's tests, this runs 10,000. A failure names its seed
-      # (OPENTIDE_DIFF_ONLY=<seed> reruns it) and its shrunk sequence.
-      - name: lsp incremental differential (10,000 sequences)
-        env:
-          OPENTIDE_DIFF_SEQUENCES: "10000"
-        run: cargo test --locked -p opentide-lsp --test incremental_differential
+
+  # The incremental analysis against a fresh server after random edit
+  # sequences (#1777): the pull request gate runs 200 of them in the
+  # workspace's tests, this runs 10,000 (about 30 minutes of a debug binary on
+  # a loaded 4-core machine, so a job of its own). A failure names its seed
+  # (OPENTIDE_DIFF_ONLY=<seed> reruns it) and its shrunk sequence, printed
+  # as it is found.
+  lsp-differential:
+    name: Language-server incremental differential (10,000 sequences)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      OPENTIDE_DIFF_SEQUENCES: "10000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: full-set-${{ runner.os }}
+      - name: incremental differential
+        run: cargo test --locked -p opentide-lsp --test incremental_differential -- --nocapture
 
   # Real clients against the server (language-server#185 P2.8): pytest-lsp
   # replays the capabilities VS Code and Neovim send and checks each

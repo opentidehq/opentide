@@ -148,7 +148,8 @@ error annotation naming it), then the `full_set` E2E tests on 3.14.
 [`nightly.yml`](workflows/nightly.yml), which holds every nightly job that needs nothing from the
 run: `engine-test-os` (the workspace's tests on macOS and Windows, built there), `conformance`
 (the cross-SDK suite on three OSes), `elastic-sweep`, `lsp-parity` (`cargo xtask lsp parity --corpus faults`: every fault kind
-through `validate` and the language server, ~4 min of debug binary, so not in `build`), `clients`
+through `validate` and the language server, ~4 min of debug binary, so not in `build`), `lsp-differential`
+(10,000 random edit sequences of `crates/opentide-lsp/tests/incremental_differential.rs`, ~30 min), `clients`
 (informational), `coverage`
 ([`coverage.yml`](workflows/coverage.yml)), `benchmarks` ([`bench.yml`](workflows/bench.yml), the
 budgeted Rust benchmarks and the language server's cold start, native and WASI, held to
