@@ -1078,6 +1078,43 @@ fn lint_reports_the_microsoft_defender_documented_limits() {
     );
 }
 
+/// #1890: a Defender rule on Defender XDR data whose schedule Defender does
+/// not take is lint's warning on the field (its line), not `validate`'s,
+/// and `[queries.codes]` lowers it.
+#[test]
+fn lint_reports_a_defender_xdr_rule_s_frequency_and_lookback() {
+    let text = rule(
+        "  microsoft_defender:\n    status: STAGING\n    schedule:\n      frequency: 1H\n      \
+         lookback: 6H\n    query: DeviceEvents | take 1\n    entities:\n      hosts: \
+         [{device_id: DeviceId}]\n",
+    );
+    let found: Vec<(String, String, usize)> = lint_check(&text)
+        .into_iter()
+        .filter(|(code, _, _)| code == "microsoft_defender_xdr_schedule")
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "microsoft_defender_xdr_schedule".to_owned(),
+            "warning".to_owned(),
+            10
+        )]
+    );
+    let (errors, warnings, _) = check(&text, false);
+    assert!(
+        errors.is_empty() && warnings.is_empty(),
+        "{errors:#?} {warnings:#?}"
+    );
+    let strict = lint_run(&text, &["--strict"]);
+    assert_eq!(strict["exit_code"], 1, "{strict}");
+    let lowered = lint_run_with(
+        &text,
+        Some("[queries.codes]\nmicrosoft_defender_xdr_schedule = \"info\"\n"),
+        &["--strict"],
+    );
+    assert_eq!(lowered["exit_code"], 0, "{lowered}");
+}
+
 /// #1890: `lint --strict` fails on the three Defender limit warnings, and
 /// `[queries.codes]` in lint.toml, the changelog's Upgrade step, sets each
 /// to `info`, which keeps them reported without failing: the block
