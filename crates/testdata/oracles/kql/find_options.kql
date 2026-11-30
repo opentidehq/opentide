@@ -1,0 +1,1 @@
+find datascope=hotcache withsource=Table isfuzzy=true hint.remote=local where Account == "a"

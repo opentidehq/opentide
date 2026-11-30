@@ -43,7 +43,7 @@ const PARENT_RULES: &[(K, K, &str)] = &[
     (K::MV_EXPAND_OPERATOR, K::MVEXPAND_KW, "keyword"),
     (K::SEARCH_OPERATOR, K::SEARCH_KW, "keyword"),
     (K::FIND_PROJECT, K::PROJECT_KW, "keyword"),
-    (K::KEYWORD_OPERATOR, K::FIND_KW, "keyword"),
+    (K::FIND_OPERATOR, K::FIND_KW, "keyword"),
     (K::KEYWORD_OPERATOR, K::INVOKE_KW, "keyword"),
     (K::EVALUATE_OPERATOR, K::EVALUATE_KW, "keyword"),
     (K::SERIALIZE_OPERATOR, K::SERIALIZE_KW, "keyword"),

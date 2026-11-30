@@ -635,7 +635,11 @@ impl<'a> Pass<'a> {
                 out
             }
             K::SORT_OPERATOR | K::TOP_OPERATOR => {
-                for key in op.children() {
+                // `top`'s count is no column: only its sort keys are read.
+                for key in op
+                    .children()
+                    .filter(|key| op.kind() != K::TOP_OPERATOR || key.kind() == K::SORT_ITEM)
+                {
                     self.expression(&key, ctx, scope, op_span, None);
                 }
                 input

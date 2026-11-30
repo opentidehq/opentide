@@ -1,0 +1,727 @@
+//! The one walk over a Kibana KQL tree (ADR 0014 §5a) and the checks that
+//! read what it gathers: the diagnostics, and each token's capture handed to
+//! the highlight.
+
+use crate::highlight::capture;
+use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::{AnalyzeResult, cut, parser};
+use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
+use opentide_highlight::{HighlightSpec, tokens_in};
+use opentide_parse::TokenSet;
+use regex::Regex;
+use rowan::{NodeOrToken, TextRange, TextSize};
+use std::sync::OnceLock;
+
+/// [`crate::analyze`]: one walk, then the checks in its order, then the
+/// highlight from the captures it gathered.
+#[expect(
+    clippy::expect_used,
+    reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
+)]
+pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeResult {
+    let spec = HighlightSpec::shared().expect("highlight spec");
+    // Kibana reads `or`, `and`, and `not` as keywords only with whitespace
+    // after them; at the end of the query or before `)` they are value text.
+    let parsed = parser::parse_memo(source);
+    let (root, parse) = &*parsed;
+    let lines = LineIndex::new(source);
+    // Recovery builds fragments after a syntax error that Kibana never
+    // reads: the advice about text and Lucene shapes is for what Kibana
+    // parsed, so a node past the first error gets none.
+    let first_error = parse.errors.iter().map(|e| e.gap.start()).min();
+    // One walk over the tree (ADR 0014 §5a): it gathers the highlight, the
+    // characters no token takes and the elements the checks read, which
+    // run after it, in the walk's order, as they need every error token.
+    let walked = walk(root);
+    // The characters no token takes (a lone `\`), sorted: a node glued to
+    // one (`process\-name`) is part of the same broken word.
+    let error_tokens = &walked.error_tokens;
+    let error_starts_at = |at: TextSize| {
+        error_tokens
+            .binary_search_by_key(&at, |r| r.start())
+            .is_ok()
+    };
+    let error_ends_at = |at: TextSize| error_tokens.binary_search_by_key(&at, |r| r.end()).is_ok();
+    let glued_after = |node: &SyntaxNode| error_starts_at(node.text_range().end());
+    let recovered = |node: &SyntaxNode| {
+        first_error.is_some_and(|at| node.text_range().end() > at) || glued_after(node)
+    };
+    // Lucene shapes: reported on a clean parse. On a broken one they still
+    // count toward `looks_like_lucene` (Lucene text breaks KQL), except in a
+    // fragment glued to a character no token takes (`process\-name`: the
+    // `-` follows a `\`, it is no prefix).
+    let glued = |node: &SyntaxNode| error_ends_at(node.text_range().start());
+    let mut lucene_signals = Vec::new();
+    let mut diagnostics = Vec::new();
+    if let Some(d) = parse_error(root, parse, source, &lines, &walked.error_nodes) {
+        diagnostics.push(d);
+    }
+    for element in walked.checked {
+        match element {
+            NodeOrToken::Node(node) => match node.kind() {
+                K::UnquotedLiteral => {
+                    diagnostics.extend(embedded_not(&node, source, &lines));
+                    if !glued(&node)
+                        && let Some(d) = lucene_syntax(&node, source, &lines)
+                    {
+                        if first_error.is_none() {
+                            diagnostics.push(d.clone());
+                        }
+                        lucene_signals.push(d);
+                    }
+                    diagnostics.extend(unquoted_escapes(&node, source, &lines));
+                    diagnostics.extend(question_mark(&node, source, &lines));
+                }
+                K::NestedQuery => diagnostics.extend(exclusive_range(&node, source, &lines)),
+                K::RangeExpression => diagnostics.extend(range_type(&node, source, &lines)),
+                K::ValueExpression if !recovered(&node) => {
+                    diagnostics.extend(free_text(&node, source, &lines));
+                }
+                _ => {}
+            },
+            NodeOrToken::Token(token) => match token.kind() {
+                K::OrKw | K::AndKw | K::NotKw => {
+                    diagnostics.extend(keyword_spacing(&token, source, &lines));
+                }
+                K::QuotedString => diagnostics.extend(quoted_string(&token, &lines)),
+                _ => {}
+            },
+        }
+    }
+    let lucene_only = !parse.errors.is_empty() && lucene_parses(source);
+    if let Some(d) = looks_like_lucene(lucene_only, source, &lines, &lucene_signals) {
+        diagnostics.push(d);
+    }
+    let tokens = tokens_in(spec, &lines, &walked.spans).unwrap_or_default();
+    AnalyzeResult {
+        diagnostics,
+        tokens,
+    }
+}
+
+/// The first syntax error, in words: what is missing or which rule was
+/// broken. (Kibana's own text, `Expected AND, OR, or end of input but ":"
+/// found.`, comes from its PEG parser's furthest failure.)
+fn parse_error(
+    root: &SyntaxNode,
+    parse: &opentide_parse::Parse,
+    source: &str,
+    lines: &LineIndex<'_>,
+    error_nodes: &[SyntaxNode],
+) -> Option<Diagnostic> {
+    let err = parse.errors.first()?;
+    // The gap starts at a token's bound.
+    let at = usize::from(err.gap.start());
+    let before = cut(source, 0, at).trim_end();
+    let (message, span) = match err.message.as_str() {
+        parser::MISSING_PAREN => ("KQL syntax error: a `(` is never closed".into(), point(at)),
+        parser::MISSING_BRACE => (
+            "KQL syntax error: a nested query `field:{` is never closed".into(),
+            point(at),
+        ),
+        // Nothing names what is missing (`)` at the start): the token there
+        // is the error.
+        parser::MISSING_VALUE
+            if missing_after(before).ends_with("too early")
+                && usize::from(err.gap.end()) < source.trim_end().len() =>
+        {
+            let next = root
+                .token_at_offset(err.gap.end())
+                .right_biased()
+                .map_or(point(usize::from(err.gap.end())), |t| {
+                    node_span(t.text_range())
+                });
+            (unexpected_message(source, next, err.expected), next)
+        }
+        parser::MISSING_VALUE => (missing_after(before), point(at)),
+        other => {
+            // An error node starts where the gap ends.
+            let node = error_nodes
+                .iter()
+                .find(|n| n.text_range().start() >= err.gap.end());
+            let span = node.map_or(point(usize::from(err.gap.end())), |n| {
+                node_span(n.text_range())
+            });
+            let message = if other == parser::UNEXPECTED {
+                unexpected_message(source, span, err.expected)
+            } else {
+                format!("KQL syntax error: {other}")
+            };
+            // An unclosed quote: from the quote to the end of the query.
+            match unclosed_quote(source) {
+                Some(at) if message.ends_with("quoted string is never closed") => {
+                    (message, ByteSpan::new(at, source.len()))
+                }
+                _ => (message, span),
+            }
+        }
+    };
+    // At the end of the query: an empty span after its last token, not one
+    // over the blanks that follow it.
+    let span = if span.start >= source.trim_end().len() {
+        ByteSpan::new(span.start, span.start)
+    } else {
+        span
+    };
+    Some(Diagnostic::error(
+        codes::KUERY_PARSE_ERROR,
+        message,
+        range(lines, span),
+    ))
+}
+
+/// Text that does not fit where it stands.
+/// The expected set says what would fit there (Kibana's own message names
+/// it too: `Expected AND, OR, or end of input but ":" found.`).
+fn unexpected_message(source: &str, span: ByteSpan, expected: TokenSet) -> String {
+    // The span starts at a token's bound.
+    let before = cut(source, 0, span.start).trim_end();
+    // An unclosed quote anywhere breaks the query; recovery reads past the
+    // first error, and the quote is what to fix (tree-sitter's error ran to
+    // the end of the text and said so).
+    if unclosed_quote(source).is_some() {
+        return "KQL syntax error: a quoted string is never closed".into();
+    }
+    let t = source.get(span.start..span.end).unwrap_or("");
+    // `a:1 b:2`: KQL has no implicit `and`, so `1 b` is one value and the
+    // second `:` is out of place.
+    if let Some((value, op)) = implicit_and(source, span.start, span.end) {
+        return format!(
+            "KQL syntax error: KQL has no implicit `and`; `{value}` is read as one value, so the `{op}` after it is unexpected. Join the clauses with `and`"
+        );
+    }
+    if t.trim().is_empty() || span.start >= source.trim_end().len() {
+        return missing_after(before);
+    }
+    let expected = opentide_parse::describe_expected(expected, |k| K::from_raw(k).describe())
+        .map_or_else(String::new, |names| format!("; expected {names}"));
+    match t.split_whitespace().next() {
+        Some(word) => format!("KQL syntax error near `{word}`{expected}"),
+        None => "KQL syntax error".into(),
+    }
+}
+
+/// `kuery_range_type` (hint): a range on a field ECS maps as a string type
+/// compares text, not numbers (`"10" < "9"`). Fields outside ECS, or with a
+/// numeric, date, or ip type, are left alone: the list is never closed.
+fn range_type(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+    let field = child(node, K::Field)?;
+    let name = text(field.text_range(), source).trim_matches('"');
+    let ecs = opentide_ecs::field(name)?;
+    if ecs.class() != opentide_ecs::TypeClass::Text {
+        return None;
+    }
+    let mut d = Diagnostic::warning(
+        codes::KUERY_RANGE_TYPE,
+        format!(
+            "ECS {} maps `{name}` as `{}`: a range compares it as text, so \"10\" sorts before \"9\"",
+            opentide_ecs::version(),
+            ecs.type_name
+        ),
+        range(lines, node_span(node.text_range())),
+    );
+    d.severity = opentide_core::Severity::Hint;
+    Some(d)
+}
+
+/// Kibana's `UnquotedCharacter` stops at `!Keyword`, and `Keyword` includes
+/// `'not'i Space` with no space required before it. `cannot run` therefore
+/// ends the value at `can`, and the query fails.
+#[expect(
+    clippy::expect_used,
+    reason = "a regex literal: an invalid pattern fails every test that reaches it"
+)]
+fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+    static NOT_SPACE: OnceLock<Regex> = OnceLock::new();
+    let re = NOT_SPACE.get_or_init(|| Regex::new(r"(?i)not[ \t\r\n\u{00A0}]").expect("regex"));
+    let (start, mut end) = bounds(node.text_range());
+    // The literal plus the whitespace Kibana reads after it, when more follows.
+    // Kibana parses the text as given; a trailing `not ` fails too.
+    let rest = source.get(end..).unwrap_or("");
+    let ws = rest.len()
+        - rest
+            .trim_start_matches([' ', '\t', '\r', '\n', '\u{00A0}'])
+            .len();
+    if ws > 0 {
+        end += rest.chars().next().map_or(0, char::len_utf8);
+    }
+    let window = source.get(start..end)?;
+    let m = re
+        .find_iter(window)
+        .find(|m| m.start() == 0 || window.as_bytes()[m.start() - 1] != b'\\')?;
+    let at = start + m.start();
+    Some(
+        Diagnostic::error(
+            codes::KUERY_PARSE_ERROR,
+            "Kibana ends an unquoted value at `not ` and rejects the query; quote the value",
+            range(lines, ByteSpan::new(at, at + 3)),
+        )
+        .with_suggestion(format!("\"{}\"", text(node.text_range(), source))),
+    )
+}
+
+/// Lucene syntax KQL parses as literal text, so the rule silently matches
+/// something else. Ranges, `_exists_`, and prefix operators are warnings;
+/// regex and fuzzy/boost shapes are hints, because paths and 8.3 names look
+/// alike.
+fn lucene_syntax(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+    let literal = text(node.text_range(), source);
+    let in_field = node.parent().is_some_and(|p| p.kind() == K::Field);
+    let span = node_span(node.text_range());
+    let diagnostic = |severity: Severity, message: &str| {
+        let mut d = Diagnostic::warning(codes::KUERY_LUCENE_SYNTAX, message, range(lines, span));
+        d.severity = severity;
+        Some(d)
+    };
+    let trimmed = literal.trim();
+    if in_field {
+        if literal == "_exists_" {
+            diagnostic(
+                Severity::Warning,
+                "`_exists_:field` is Lucene; in KQL write `field:*`",
+            )
+        } else if literal.starts_with(['+', '-', '!']) {
+            diagnostic(
+                Severity::Warning,
+                "`+`, `-`, and `!` prefixes are Lucene; KQL reads them as part of the field name. Use `not field:value`",
+            )
+        } else {
+            None
+        }
+    } else if (trimmed.starts_with('[') || trimmed.starts_with('{'))
+        && (trimmed.contains(" TO ") || trimmed.contains(" to "))
+    {
+        diagnostic(
+            Severity::Warning,
+            "`[a TO b]` is a Lucene range; KQL searches it as text. Use `field >= a and field <= b`",
+        )
+    } else if matches!(trimmed, "&&" | "||") {
+        diagnostic(
+            Severity::Warning,
+            "`&&` and `||` are Lucene; KQL uses `and` and `or`",
+        )
+    } else if looks_like_regex(trimmed) {
+        diagnostic(
+            Severity::Hint,
+            "`/regex/` is Lucene; KQL has no regular expressions and searches it as text",
+        )
+    } else if fuzzy_or_boost(trimmed) {
+        diagnostic(
+            Severity::Hint,
+            "`~` (fuzzy, proximity) and `^` (boost) are Lucene; KQL searches them as text",
+        )
+    } else {
+        None
+    }
+}
+
+/// Kibana's `Or` and `And` need whitespace on both sides and `Not` after it:
+/// `not(a:1)` and `a:1 and(b:2)` are syntax errors.
+fn keyword_spacing(token: &SyntaxToken, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+    let (start, end) = bounds(token.text_range());
+    let before = cut(source, 0, start).chars().next_back();
+    let after = cut(source, end, source.len()).chars().next();
+    let needs_before = token.kind() != K::NotKw;
+    let missing =
+        (needs_before && !before.is_some_and(is_kql_space)) || !after.is_some_and(is_kql_space);
+    missing.then(|| {
+        let word = token.text();
+        let place = if needs_before { "around" } else { "after" };
+        Diagnostic::error(
+            codes::KUERY_PARSE_ERROR,
+            format!("Kibana needs whitespace {place} `{word}`"),
+            range(lines, node_span(token.text_range())),
+        )
+    })
+}
+
+/// `field:{1 TO 5}` is a Lucene exclusive range; Kibana reads a nested query.
+fn exclusive_range(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+    // The nested query is the node after the field.
+    let query = node.children().nth(1)?;
+    let body = text(query.text_range(), source);
+    (query.kind() == K::ValueExpression && (body.contains(" TO ") || body.contains(" to "))).then(|| {
+        Diagnostic::warning(
+            codes::KUERY_LUCENE_SYNTAX,
+            "`{a TO b}` is a Lucene range; Kibana reads `field:{ ... }` as a nested query. Use `field > a and field < b`",
+            range(lines, node_span(node.text_range())),
+        )
+    })
+}
+
+/// `\not` outside quotes: Kibana reads `\n` first, a newline plus `ot`.
+fn unquoted_escapes(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
+    let (start, _) = bounds(node.text_range());
+    text(node.text_range(), source)
+        .match_indices("\\not")
+        .map(|(i, _)| {
+            let at = start + i;
+            Diagnostic::warning(
+                codes::KUERY_ESCAPE,
+                "Kibana reads `\\not` as a newline followed by `ot`; write `\\NOT` or quote the value",
+                range(lines, ByteSpan::new(at, at + 4)),
+            )
+            .with_suggestion("\\NOT")
+        })
+        .collect()
+}
+
+/// Inside quotes Kibana turns `\t`, `\r`, and `\n` into control characters
+/// (`"C:\temp"` searches a TAB), and `*` is a literal asterisk.
+fn quoted_string(token: &SyntaxToken, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
+    let t = token.text();
+    let (start, _) = bounds(token.text_range());
+    let bytes = t.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\\' {
+            let next = bytes[i + 1];
+            let followed_by_word = bytes.get(i + 2).is_some_and(u8::is_ascii_alphanumeric);
+            if matches!(next, b't' | b'r' | b'n') && followed_by_word {
+                let at = start + i;
+                out.push(
+                    Diagnostic::warning(
+                        codes::KUERY_ESCAPE,
+                        format!(
+                            "Kibana turns `\\{}` inside quotes into a control character; write `\\\\{}` for a backslash",
+                            next as char, next as char
+                        ),
+                        range(lines, ByteSpan::new(at, at + 2)),
+                    )
+                    .with_suggestion(format!("\\\\{}", next as char)),
+                );
+                break;
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    let inner = t.get(1..t.len().saturating_sub(1)).unwrap_or("");
+    if inner.contains('*') && inner != "*" {
+        let mut d = Diagnostic::warning(
+            codes::KUERY_QUOTED_WILDCARD,
+            "`*` inside quotes is a literal asterisk in KQL, not a wildcard; drop the quotes and escape spaces to match a pattern",
+            range(lines, node_span(token.text_range())),
+        );
+        d.severity = opentide_core::Severity::Hint;
+        out.push(d);
+    }
+    out
+}
+
+/// `?` is not a wildcard in KQL: `jo?n` searches the text `jo?n`.
+fn question_mark(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+    let t = text(node.text_range(), source);
+    let i = t.find('?')?;
+    // A URL query string (`/path?x=1`, `/api/secrets?limit*`) is a real
+    // question mark: a path before it and none after it.
+    let (path, query) = t.split_at(i);
+    if t.contains('=') || t.contains("://") || (path.contains('/') && !query.contains('/')) {
+        return None;
+    }
+    let at = bounds(node.text_range()).0 + i;
+    let mut d = Diagnostic::warning(
+        codes::KUERY_QUESTION_MARK,
+        "`?` is a literal character in KQL, not a single-character wildcard; use `*` to match any characters",
+        range(lines, ByteSpan::new(at, at + 1)),
+    );
+    d.severity = Severity::Hint;
+    Some(d)
+}
+
+/// A value with no field. Kibana searches it in every field
+/// (`index.query.default_field`), and after `f:a and` it is easy to read
+/// `b` as part of `f`.
+fn free_text(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+    let value = text(node.text_range(), source);
+    if value.trim() == "*" {
+        return None;
+    }
+    // Inside a nested query the field context is the nested field.
+    if node.ancestors().any(|n| n.kind() == K::NestedQuery) {
+        return None;
+    }
+    // A chain is one flat node; the binary grammar's `left` of the second
+    // operand is the first one, and of any later operand a whole chain.
+    let parent = node.parent();
+    let sibling_field = parent.as_ref().and_then(|parent| {
+        if !matches!(parent.kind(), K::AndQuery | K::OrQuery) {
+            return None;
+        }
+        let mut operands = parent.children();
+        let left = operands.next()?;
+        (operands.next().as_ref() == Some(node) && left.kind() == K::FieldValueExpression)
+            .then_some(left)
+    });
+    let message = match (sibling_field, parent) {
+        (Some(left), Some(parent)) => {
+            let field = child(&left, K::Field).map_or("", |f| text(f.text_range(), source));
+            let op = parent
+                .children_with_tokens()
+                .find(|e| matches!(e.kind(), K::AndKw | K::OrKw))
+                .map_or_else(
+                    || "and".into(),
+                    |o| text(o.text_range(), source).to_ascii_lowercase(),
+                );
+            let first = field_value(&left).map_or("", |v| text(v.text_range(), source));
+            format!(
+                "`{value}` has no field, so Kibana searches it in every field, not in `{field}`; to search `{field}` write `{field}:({first} {op} {value})`"
+            )
+        }
+        _ => format!(
+            "`{value}` has no field, so Kibana searches it in every field (`index.query.default_field`); name the field (`field:{value}`)"
+        ),
+    };
+    let mut d = Diagnostic::warning(
+        codes::KUERY_FREE_TEXT,
+        message,
+        range(lines, node_span(node.text_range())),
+    );
+    d.severity = Severity::Hint;
+    Some(d)
+}
+
+/// KQL text that reads like Lucene. One sign can be a coincidence; two
+/// different kinds of Lucene syntax are a rule written for `language: lucene`.
+fn looks_like_lucene(
+    lucene_only: bool,
+    source: &str,
+    lines: &LineIndex<'_>,
+    found: &[Diagnostic],
+) -> Option<Diagnostic> {
+    let mut signals: Vec<&str> = Vec::new();
+    for d in found
+        .iter()
+        .filter(|d| d.code == codes::KUERY_LUCENE_SYNTAX)
+    {
+        let kind = if d.message.contains("TO b") {
+            "ranges"
+        } else if d.message.contains("_exists_") {
+            "`_exists_`"
+        } else if d.message.starts_with("`+`") {
+            "`+`/`-` prefixes"
+        } else if d.message.starts_with("`&&`") {
+            "`&&`/`||`"
+        } else if d.message.contains("/regex/") {
+            "a regular expression"
+        } else {
+            "fuzzy or boost suffixes"
+        };
+        if !signals.contains(&kind) {
+            signals.push(kind);
+        }
+    }
+    // Kibana rejects the text, and the Lucene grammar accepts it.
+    if lucene_only {
+        signals.push("text only Lucene parses");
+    }
+    (signals.len() >= 2).then(|| {
+        Diagnostic::warning(
+            codes::KUERY_LOOKS_LIKE_LUCENE,
+            format!(
+                "this query reads like Lucene ({}); if it is an Elastic rule, set `language: lucene`",
+                signals.join(", ")
+            ),
+            range(lines, ByteSpan::new(0, source.len())),
+        )
+    })
+}
+
+fn is_kql_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{00A0}')
+}
+
+/// A value with whitespace in it followed by `:`, `<`, or `>` near the
+/// error: two clauses with no `and` between them.
+fn implicit_and(source: &str, start: usize, end: usize) -> Option<(String, char)> {
+    // Back up to the start of the clause the error is in.
+    // `start` is a token's or an error's bound.
+    let from = cut(source, 0, start)
+        .rfind(['(', ')', ':', '<', '>', '"'])
+        .map_or(0, |i| i + 1);
+    let to = (end + 1).min(source.len());
+    let region = source.get(from..to)?;
+    let mut segment = String::new();
+    let mut in_quotes = false;
+    for c in region.chars() {
+        match c {
+            '"' => {
+                in_quotes = !in_quotes;
+                segment.clear();
+            }
+            _ if in_quotes => {}
+            ':' | '<' | '>' => {
+                let value = segment.trim();
+                if value.contains(char::is_whitespace) {
+                    return Some((value.to_string(), c));
+                }
+                segment.clear();
+            }
+            '(' | ')' | '=' => segment.clear(),
+            _ => segment.push(c),
+        }
+    }
+    None
+}
+
+/// What the query lacks when it ends after `before`.
+fn missing_after(before: &str) -> String {
+    // The last word, without the brackets glued before it (`(b:` names `b:`).
+    let last = before
+        .rsplit(|c: char| is_kql_space(c) || matches!(c, '(' | '{'))
+        .next()
+        .unwrap_or("");
+    let lower = last.to_ascii_lowercase();
+    if last.ends_with([':', '<', '>', '=']) {
+        format!("KQL syntax error: a value is missing after `{last}`")
+    } else if matches!(lower.as_str(), "or" | "and" | "not") {
+        format!("KQL syntax error: a query is missing after `{last}`")
+    } else {
+        "KQL syntax error: the query ends too early".into()
+    }
+}
+
+/// Byte offset of an opening `"` with no closing quote.
+fn unclosed_quote(source: &str) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut open: Option<usize> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            // In a quoted string a backslash escapes any character but a
+            // line break, as the lexer reads it: `"x\<LF>` never closes.
+            b'\\' if open.is_some() && bytes.get(i + 1) == Some(&b'\n') => return open,
+            b'\\' => i += 1,
+            b'"' => open = if open.is_some() { None } else { Some(i) },
+            _ => {}
+        }
+        i += 1;
+    }
+    open
+}
+
+/// `/…/` with a regex metacharacter. A plain path such as
+/// `/var/lib/tool/` is not one.
+pub(crate) fn looks_like_regex(word: &str) -> bool {
+    word.strip_prefix('/')
+        .and_then(|rest| rest.strip_suffix('/'))
+        .is_some_and(|inner| inner.contains(['^', '$', '+', '?', '|', '[', ']', '\\']))
+}
+
+fn fuzzy_or_boost(word: &str) -> bool {
+    // `PROGRA~1` and paths are 8.3 short names, not fuzzy terms.
+    if word.contains(['\\', '.', '/']) {
+        return false;
+    }
+    if let Some((head, _)) = word.split_once('~')
+        && head.len() <= 6
+        && head
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return false;
+    }
+    let tail = |sep: char| {
+        word.rsplit_once(sep).is_some_and(|(head, n)| {
+            !head.is_empty()
+                && !head.ends_with('\\')
+                && (n.is_empty() || n.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        })
+    };
+    tail('~') || tail('^')
+}
+
+/// The first child node of `kind`.
+fn child(node: &SyntaxNode, kind: K) -> Option<SyntaxNode> {
+    node.children().find(|c| c.kind() == kind)
+}
+
+/// The value of a `field:value` node: a list node, or a literal (a node or
+/// a quoted-string token), the first element after the `:`.
+pub(crate) fn field_value(node: &SyntaxNode) -> Option<SyntaxElement> {
+    node.children_with_tokens()
+        .skip_while(|e| e.kind() != K::Colon)
+        .skip(1)
+        .find(|e| e.kind() != K::Whitespace)
+}
+
+fn bounds(r: TextRange) -> (usize, usize) {
+    (usize::from(r.start()), usize::from(r.end()))
+}
+
+/// A range, never empty so editors can show it.
+pub(crate) fn node_span(r: TextRange) -> ByteSpan {
+    let (start, end) = bounds(r);
+    ByteSpan::new(start, end.max(start + 1))
+}
+
+fn point(at: usize) -> ByteSpan {
+    ByteSpan::new(at, at + 1)
+}
+
+/// The LSP range of `span`: a binary search in the line index, so a query
+/// with thousands of diagnostics stays linear.
+pub(crate) fn range(lines: &LineIndex<'_>, span: ByteSpan) -> Range {
+    lines.range(span)
+}
+
+pub(crate) fn text(r: TextRange, source: &str) -> &str {
+    source.get(std::ops::Range::<usize>::from(r)).unwrap_or("")
+}
+
+/// What [`analyze`] reads of a tree, from one walk over it (ADR 0014 §5a).
+struct Walked {
+    /// Each token's highlight capture, in document order.
+    spans: Vec<(ByteSpan, &'static str)>,
+    /// The characters no token takes, in document order.
+    error_tokens: Vec<TextRange>,
+    /// The error nodes, in preorder.
+    error_nodes: Vec<SyntaxNode>,
+    /// The nodes and tokens a check reads, in preorder.
+    checked: Vec<SyntaxElement>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Elements [`walk`] visited on this thread.
+    pub(crate) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Visits each element of `root` once, in preorder.
+fn walk(root: &SyntaxNode) -> Walked {
+    let mut walked = Walked {
+        spans: Vec::new(),
+        error_tokens: Vec::new(),
+        error_nodes: Vec::new(),
+        checked: Vec::new(),
+    };
+    opentide_parse::walk_once(root, |element, _| {
+        #[cfg(test)]
+        VISITS.set(VISITS.get() + 1);
+        match element {
+            NodeOrToken::Node(node) => match node.kind() {
+                K::UnquotedLiteral | K::NestedQuery | K::RangeExpression | K::ValueExpression => {
+                    walked.checked.push(NodeOrToken::Node(node));
+                }
+                K::Error => walked.error_nodes.push(node),
+                _ => {}
+            },
+            NodeOrToken::Token(token) => {
+                if let Some(capture) = capture(&token) {
+                    let (start, end) = bounds(token.text_range());
+                    walked.spans.push((ByteSpan::new(start, end), capture));
+                }
+                match token.kind() {
+                    K::ErrorToken => walked.error_tokens.push(token.text_range()),
+                    K::OrKw | K::AndKw | K::NotKw | K::QuotedString => {
+                        walked.checked.push(NodeOrToken::Token(token));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
+    walked
+}
