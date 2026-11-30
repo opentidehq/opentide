@@ -153,6 +153,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
 
+#### `opentide-lsp`
+
+- **A watcher's event for an open file that became a link, or another link, is not ignored** ([opentide#2267](https://github.com/opentidehq/opentide/issues/2267)). `workspace/didChangeWatchedFiles` for an open object document was dropped. `RootChecks::names_another_file` asks whether the document's path now resolves to a file other than the one its buffer was put in place of; when it does, the workspace is told of the path and the document is checked again. Any other event for an open document (a save) is still dropped, so an open document costs no analysis on save.
+
 ## [1.1.0] - 2026-11-26
 
 The KQL engine infers the columns a query returns, and Microsoft Defender blocks are checked against them, with quick fixes in the editor.

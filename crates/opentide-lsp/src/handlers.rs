@@ -20,7 +20,7 @@ use opentide_highlight::encode_lsp_semantic_tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Where the diagnostics reference lives: `#<code>` is each code's section.
@@ -1005,6 +1005,22 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         if let Some(root) = session.object_root(&path) {
             if !session.docs.contains_key(uri) {
                 session.roots[root].refresh_object(&path);
+                session.touch_object();
+                everything = true;
+            } else if session.roots[root]
+                .checks
+                .borrow()
+                .names_another_file(Path::new(&path))
+            {
+                // The open document's text is the buffer, but the disk
+                // decides which file its path names: it became a link, was
+                // pointed elsewhere, or is a file again, and the buffer is
+                // then another file's text (#2267). Any other event for it
+                // (a save) changes nothing the workspace reads.
+                session.roots[root]
+                    .checks
+                    .borrow_mut()
+                    .changed([PathBuf::from(&path)]);
                 session.touch_object();
                 everything = true;
             }

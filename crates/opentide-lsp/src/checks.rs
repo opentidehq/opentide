@@ -372,6 +372,16 @@ impl RootChecks {
         self.pending.extend(changes);
     }
 
+    /// Whether the open document at `path` names another file than the one
+    /// its buffer was last put in place of ([`set_buffers`](Self::set_buffers)
+    /// keys each buffer by the file its path resolves to): the disk made the
+    /// path a link, pointed the link elsewhere, or made it a file again
+    /// (#2267). A watcher's event for an open document is otherwise nothing
+    /// to the workspace: the buffer is its text, saved or not.
+    pub(crate) fn names_another_file(&self, path: &Path) -> bool {
+        !self.buffers.is_empty() && !self.buffers.contains_key(&self.resolve(path))
+    }
+
     /// The text of `path` as the workspace reads it (an open buffer, else the
     /// disk), when it is UTF-8 text: where a shard's findings are placed.
     pub(crate) fn read_text(&self, path: &Path) -> Option<String> {
