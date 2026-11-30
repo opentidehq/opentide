@@ -783,6 +783,15 @@ pub fn update_request(compiled: &DatadogRule, rule_id: &str, version: Json) -> J
     )
 }
 
+/// The disable call (RFC §8.2): `PUT /security_monitoring/rules/{id}` with
+/// `isEnabled: false` and the `version` the `GET` returned, and nothing else.
+pub fn disable_request(rule_id: &str, version: Json) -> Json {
+    let mut body = Object::new();
+    body.insert("isEnabled".into(), Json::Bool(false));
+    body.insert("version".into(), version);
+    request("PUT", format!("{RULES_PATH}/{rule_id}"), Json::Object(body))
+}
+
 /// `at` as `YYYY-MM-DDThh:mm:ssZ`, in UTC.
 pub fn utc(at: jiff::Timestamp) -> String {
     at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()

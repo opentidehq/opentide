@@ -1,0 +1,10 @@
+{
+  "object_uuid": "00000000-0000-4000-8051-000000000003",
+  "platforms": {
+    "datadog": {
+      "eu": "abc-456-eu",
+      "us": "abc-456-us"
+    }
+  },
+  "schema": "deployment.state::1.0"
+}

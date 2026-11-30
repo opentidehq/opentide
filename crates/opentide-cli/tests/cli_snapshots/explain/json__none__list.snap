@@ -457,6 +457,10 @@ exit: 0
       "meaning": "A Defender custom detection must return the columns Defender requires."
     },
     {
+      "code": "deploy_bulk_refused",
+      "meaning": "`deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to."
+    },
+    {
       "code": "deployment_state_platform",
       "meaning": "A deployment state shard names a platform that stores no external ids."
     },
@@ -2209,13 +2213,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "549 diagnostic codes",
+  "message": "550 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 549
+    "codes": 550
   }
 }
 
