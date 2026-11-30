@@ -221,9 +221,12 @@ struct Merged {
 fn read(fs: &dyn FileSystem, roots: &Roots) -> Result<Merged, ConfigError> {
     let mut files_read = 0;
     let own_dir = roots.workspace.join(OPENTIDE_DIR).join("configurations");
+    // A parent that is a `GIT_CEILING_DIRECTORIES` entry is above the
+    // ceiling: its instance is not read (#2279).
     let parent_dir = roots
         .workspace
         .parent()
+        .filter(|parent| !roots.ceilings.iter().any(|ceiling| ceiling == parent))
         .map(|parent| parent.join(OPENTIDE_DIR).join("configurations"));
     let own = read_folder(fs, &own_dir, &mut files_read)?;
     // `parent_dir` is never `own_dir`: a folder's parent is not the folder.

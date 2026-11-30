@@ -227,20 +227,14 @@ impl GitError {
     }
 }
 
-/// The checkout at or above `start`: its work tree and its git directory
-/// (for a linked worktree, the worktree's own one). A bare repository is no
-/// checkout. Discovery crosses file systems (`cross_fs`), so a checkout
-/// above a mount point is still found. The
-/// environment steers it as it steers git (#2049): `GIT_DIR`,
+/// The environment every lookup of a checkout reads: a variable's raw value,
+/// which a path need not spell in UTF-8. It is the run's own (the command
+/// line's, which a test injects), never the process's: no lookup here reads
+/// `std::env` (#2279).
+///
+/// The environment steers discovery as it steers git (#2049): `GIT_DIR`,
 /// `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES`, a relative path read
 /// against `start`, the directory opentide ran git in.
-fn discover(start: &Path) -> Option<(PathBuf, PathBuf)> {
-    discover_with(start, &|name| std::env::var_os(name))
-}
-
-/// The environment discovery reads: a variable's raw value, which a path
-/// need not spell in UTF-8. A caller with its own environment (the command
-/// line's, which a test injects) passes it rather than the process's.
 pub type OsEnv<'a> = &'a dyn Fn(&str) -> Option<std::ffi::OsString>;
 
 /// A variable git reads as a path, made absolute against `start`; unset and
@@ -261,11 +255,11 @@ fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The checkout at or above `start`, as [`worktree`] finds it, reading
-/// `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES` from `env`
-/// rather than the process: its work tree and its git directory (for a
-/// linked worktree, the worktree's own one). `None` when there is no
-/// checkout, or the repository is bare.
+/// The checkout at or above `start`, reading `GIT_DIR`, `GIT_WORK_TREE` and
+/// `GIT_CEILING_DIRECTORIES` from `env`: its work tree and its git directory
+/// (for a linked worktree, the worktree's own one). A bare repository is no
+/// checkout. Discovery crosses file systems (`cross_fs`), so a checkout
+/// above a mount point is still found. `None` when there is no checkout.
 #[must_use]
 pub fn discover_with(start: &Path, env: OsEnv<'_>) -> Option<(PathBuf, PathBuf)> {
     // Both paths without Windows' verbatim prefix (`\\?\C:\...`), whichever
@@ -373,14 +367,10 @@ fn ceiling_dirs(value: &std::ffi::OsStr) -> Vec<PathBuf> {
     dirs
 }
 
-/// The work tree of the checkout at or above `start`.
-pub fn worktree(start: &Path) -> Option<PathBuf> {
-    discover(start).map(|(work_dir, _)| work_dir)
-}
-
-/// [`worktree`], reading the environment from `env` (see [`discover_with`]).
+/// The work tree of the checkout at or above `start`, found through `env`
+/// (see [`discover_with`]).
 #[must_use]
-pub fn worktree_with(start: &Path, env: OsEnv<'_>) -> Option<PathBuf> {
+pub fn worktree(start: &Path, env: OsEnv<'_>) -> Option<PathBuf> {
     discover_with(start, env).map(|(work_dir, _)| work_dir)
 }
 
@@ -400,12 +390,8 @@ struct Repo {
     shallow: bool,
 }
 
-/// Opens the checkout at or above `start`.
-fn open(start: &Path) -> Result<Repo, GitError> {
-    open_with(start, &|name| std::env::var_os(name))
-}
-
-/// [`open`], discovering the checkout with the environment `env`.
+/// Opens the checkout at or above `start`, discovering it with the
+/// environment `env`.
 fn open_with(start: &Path, env: OsEnv<'_>) -> Result<Repo, GitError> {
     let (top, git_dir) =
         discover_with(start, env).ok_or_else(|| GitError::MissingCheckout(start.to_path_buf()))?;
@@ -1491,6 +1477,7 @@ fn diff_range(
     source: DiffSource,
 ) -> Result<Option<Range>, GitError> {
     let platform = ci(env);
+    let os = os_env(env);
     let mut note = None;
     let variables = if source == DiffSource::LastCommit {
         None
@@ -1501,7 +1488,7 @@ fn diff_range(
         if source == DiffSource::ChangeRequest {
             return Err(failed("A pull or merge request diff needs a CI run"));
         }
-        let repo = open(workspace)?;
+        let repo = open_with(workspace, &os)?;
         let Some(head) = head_commit(&repo) else {
             return Ok(None);
         };
@@ -1516,7 +1503,7 @@ fn diff_range(
     };
     let searched =
         set(env, variables.checkout).map_or_else(|| cwd.to_path_buf(), |dir| cwd.join(dir));
-    let repo = open(&searched)?;
+    let repo = open_with(&searched, &os)?;
     let head = head_commit(&repo);
     let tip_name = variables.trigger;
     let mut latest = set(env, tip_name);
@@ -1525,7 +1512,7 @@ fn diff_range(
     let first_parent = || -> Result<Option<ObjectId>, GitError> {
         match head {
             Some(head) => production_base(&repo, head),
-            None => Err(no_commits_yet(&searched)),
+            None => Err(no_commits_yet(&searched, &os)),
         }
     };
     let pushed_base = if source == DiffSource::Push {
@@ -1709,8 +1696,8 @@ fn root_changes(repo: Repo, latest: Option<&str>, tip_name: &str) -> Result<Rang
 }
 
 /// The failure of a CI checkout at `searched` whose HEAD names no commit.
-fn no_commits_yet(searched: &Path) -> GitError {
-    let top = discover(searched).map_or_else(|| searched.to_path_buf(), |(top, _)| top);
+fn no_commits_yet(searched: &Path, env: OsEnv<'_>) -> GitError {
+    let top = discover_with(searched, env).map_or_else(|| searched.to_path_buf(), |(top, _)| top);
     failed(format!(
         "The git repository at {} has no commits yet",
         dunce::simplified(&top).display()
@@ -1843,22 +1830,23 @@ pub fn changed_through_head(
     since: Option<&str>,
 ) -> Result<Vec<String>, GitError> {
     let platform = ci(env);
+    let os = os_env(env);
     let variables = ci_variables(platform);
     let (repo, top) = if let Some(variables) = variables {
         let searched =
             set(env, variables.checkout).map_or_else(|| cwd.to_path_buf(), |dir| cwd.join(dir));
-        let top = discover(&searched)
+        let top = discover_with(&searched, &os)
             .map(|(top, _)| top)
             .ok_or_else(|| GitError::MissingCheckout(searched.clone()))?;
-        (open(&searched)?, top)
+        (open_with(&searched, &os)?, top)
     } else {
         if since.is_none() {
             return Err(outside_ci_without_since());
         }
-        let top = discover(workspace)
+        let top = discover_with(workspace, &os)
             .map(|(top, _)| top)
             .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()))?;
-        (open(workspace)?, top)
+        (open_with(workspace, &os)?, top)
     };
     let head = head_commit(&repo).ok_or_else(|| {
         failed(format!(
@@ -1927,7 +1915,7 @@ pub fn no_commits_warning(workspace: &Path, env: Env<'_>, advice: &str) -> Optio
     if ci(env) != Ci::Local {
         return None;
     }
-    let repo = open(workspace).ok()?;
+    let repo = open_with(workspace, &os_env(env)).ok()?;
     if head_commit(&repo).is_some() {
         return None;
     }
@@ -1984,7 +1972,7 @@ pub fn uncommitted_warning(
     if ci(env) != Ci::Local || folders.is_empty() {
         return None;
     }
-    let repo = open(workspace).ok()?;
+    let repo = open_with(workspace, &os_env(env)).ok()?;
     head_commit(&repo)?;
     let mut all = Vec::new();
     for folder in folders {
@@ -1995,7 +1983,7 @@ pub fn uncommitted_warning(
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
     };
-    let dirty = changed_in_folders_against(workspace, &all, &keep, &|repo, _| {
+    let dirty = changed_in_folders_against(workspace, &os_env(env), &all, &keep, &|repo, _| {
         head_commit(repo).ok_or_else(|| failed(NO_GIT_MESSAGE))
     })
     .ok()?;
@@ -2065,36 +2053,38 @@ pub struct Checkout {
     pub current_branch: Option<String>,
 }
 
-/// The checkout at or above `start`, or `None` when there is none (or it
-/// cannot be opened).
-pub fn checkout(start: &Path) -> Option<Checkout> {
-    let (top, _) = discover(start)?;
-    let repo = open(start).ok()?;
+/// The checkout at or above `start`, found through `env`, or `None` when
+/// there is none (or it cannot be opened).
+pub fn checkout(start: &Path, env: OsEnv<'_>) -> Option<Checkout> {
+    let (top, _) = discover_with(start, env)?;
+    let repo = open_with(start, env).ok()?;
     Some(Checkout {
         top,
         default_branch: remote_default_branch(&repo),
-        has_origin: origin_url(start).is_some(),
+        has_origin: origin_url(start, env).is_some(),
         current_branch: current_branch(&repo),
     })
 }
 
-/// The URL of the `origin` remote of the checkout at or above `start`.
-pub fn origin_url(start: &Path) -> Option<String> {
-    let (_, git_dir) = discover(start)?;
+/// The URL of the `origin` remote of the checkout at or above `start`, found
+/// through `env`.
+pub fn origin_url(start: &Path, env: OsEnv<'_>) -> Option<String> {
+    let (_, git_dir) = discover_with(start, env)?;
     let url = config(&git_dir)?.string("remote.origin.url")?;
     Some(String::from_utf8_lossy(&url).into_owned())
 }
 
-/// Whether `start` is in a git checkout (`git rev-parse --git-dir`).
-pub fn in_repository(start: &Path) -> bool {
-    discover(start).is_some()
+/// Whether `start` is in a git checkout (`git rev-parse --git-dir`), found
+/// through `env`.
+pub fn in_repository(start: &Path, env: OsEnv<'_>) -> bool {
+    discover_with(start, env).is_some()
 }
 
 /// The local branches of the checkout at or above `start`, loose and
 /// packed, sorted by name as `git for-each-ref refs/heads/` lists them;
-/// empty outside a checkout.
-pub fn local_branches(start: &Path) -> Vec<String> {
-    let Ok(repo) = open(start) else {
+/// empty outside a checkout. The checkout is found through `env`.
+pub fn local_branches(start: &Path, env: OsEnv<'_>) -> Vec<String> {
+    let Ok(repo) = open_with(start, env) else {
         return Vec::new();
     };
     let Ok(platform) = repo.refs.iter() else {
@@ -2137,7 +2127,32 @@ pub fn config_value(start: &Path, key: &str, env: Env<'_>) -> Option<String> {
     if let Some(value) = config_override(key, env) {
         return Some(value);
     }
-    let mut var = |name: &str| env(name).map(std::ffi::OsString::from);
+    let os = os_env(env);
+    let git_dir = discover_with(start, &os).map(|(_, git_dir)| git_dir);
+    let config = config_file(git_dir.as_deref(), &os, false)?;
+    let value = config.string(key)?;
+    Some(String::from_utf8_lossy(&value).into_owned())
+}
+
+/// The configuration files git reads, found through `env` (`HOME`,
+/// `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`,
+/// `GIT_CONFIG_SYSTEM`) and never the process's environment: the
+/// installation's, system and global files, then, with `git_dir`, the
+/// repository's and, with `extensions.worktreeConfig` on, the worktree's.
+/// Includes are followed; conditional ones (`includeIf`) only when
+/// `conditional`, evaluated against `git_dir`. `None` when no file exists.
+fn config_file(
+    git_dir: Option<&Path>,
+    env: OsEnv<'_>,
+    conditional: bool,
+) -> Option<gix_config::File> {
+    let mut var = |name: &str| {
+        env(name).or_else(|| {
+            (name == "HOME")
+                .then(|| home(env).map(PathBuf::into_os_string))
+                .flatten()
+        })
+    };
     let mut metas: Vec<gix_config::file::Metadata> = [
         gix_config::Source::GitInstallation,
         gix_config::Source::System,
@@ -2151,17 +2166,17 @@ pub fn config_value(start: &Path, key: &str, env: Env<'_>) -> Option<String> {
             .then(|| gix_config::file::Metadata::from(source).at(path))
     })
     .collect();
-    if let Some((_, git_dir)) = discover_with(start, &os_env(env)) {
+    if let Some(git_dir) = git_dir {
         let common = match gix_discover::path::from_plain_file_relative_to_file(
             &git_dir.join("commondir"),
         ) {
             Some(Ok(common)) => common,
-            _ => git_dir.clone(),
+            _ => git_dir.to_path_buf(),
         };
         metas.push(
             gix_config::file::Metadata::from(gix_config::Source::Local).at(common.join("config")),
         );
-        if worktree_config(&git_dir) {
+        if worktree_config(git_dir) {
             metas.push(
                 gix_config::file::Metadata::from(gix_config::Source::Worktree)
                     .at(git_dir.join("config.worktree")),
@@ -2169,14 +2184,40 @@ pub fn config_value(start: &Path, key: &str, env: Env<'_>) -> Option<String> {
         }
     }
     metas.retain(|meta| meta.path.as_deref().is_some_and(Path::is_file));
-    let home = env("HOME").map(PathBuf::from);
+    let home = home(env);
+    let includes = match git_dir {
+        Some(git_dir) if conditional => gix_config::file::includes::Options::follow(
+            gix_config::path::interpolate::Context {
+                home_dir: home.as_deref(),
+                ..Default::default()
+            },
+            gix_config::file::includes::conditional::Context {
+                git_dir: Some(git_dir),
+                branch_name: None,
+            },
+        ),
+        _ => gix_config::file::includes::Options::follow_without_conditional(home.as_deref()),
+    };
     let options = gix_config::file::init::Options {
-        includes: gix_config::file::includes::Options::follow_without_conditional(home.as_deref()),
+        includes,
         ..Default::default()
     };
-    let config = gix_config::File::from_paths_metadata(metas, options).ok()??;
-    let value = config.string(key)?;
-    Some(String::from_utf8_lossy(&value).into_owned())
+    gix_config::File::from_paths_metadata(metas, options).ok()?
+}
+
+/// The home folder in the run's environment: `HOME`, else what Windows sets
+/// (`USERPROFILE`, `HOMEDRIVE` and `HOMEPATH`), as `gix_path::env::home_dir`
+/// reads the process's.
+fn home(env: OsEnv<'_>) -> Option<PathBuf> {
+    let set = |name: &str| env(name).filter(|value| !value.is_empty());
+    set("HOME").or_else(|| set("USERPROFILE")).map_or_else(
+        || {
+            let mut path = set("HOMEDRIVE")?;
+            path.push(set("HOMEPATH")?);
+            Some(PathBuf::from(path))
+        },
+        |home| Some(PathBuf::from(home)),
+    )
 }
 
 /// `env` as discovery reads it: each value as an [`std::ffi::OsString`].
@@ -2317,9 +2358,10 @@ fn current_branch(repo: &Repo) -> Option<String> {
 
 /// What `git rev-parse --abbrev-ref HEAD` prints from `start`: the branch
 /// HEAD is on, or `HEAD` when it is detached. `None` outside a checkout and
-/// when HEAD names no commit yet (a branch with no commit).
-pub fn head_name(start: &Path) -> Option<String> {
-    let repo = open(start).ok()?;
+/// when HEAD names no commit yet (a branch with no commit). The checkout is
+/// found through `env`.
+pub fn head_name(start: &Path, env: OsEnv<'_>) -> Option<String> {
+    let repo = open_with(start, env).ok()?;
     head_commit(&repo)?;
     Some(current_branch(&repo).unwrap_or_else(|| "HEAD".to_owned()))
 }
@@ -2542,29 +2584,73 @@ fn tree_entries(
 }
 
 /// The repository's configuration as git reads it for the work tree: the
-/// installation's, system, global and local files, then the environment's
-/// overrides.
-fn full_config(git_dir: &Path) -> Option<gix_config::File> {
-    let common =
-        match gix_discover::path::from_plain_file_relative_to_file(&git_dir.join("commondir")) {
-            Some(Ok(common)) => common,
-            _ => git_dir.to_path_buf(),
+/// installation's, system, global and local files ([`config_file`], through
+/// `env`), then the `GIT_CONFIG_COUNT` overrides of `env`.
+fn full_config(git_dir: &Path, env: OsEnv<'_>) -> Option<gix_config::File> {
+    // No file at all still has the overrides.
+    let mut config = config_file(Some(git_dir), env, true).unwrap_or_else(|| {
+        gix_config::File::new(gix_config::file::Metadata::from(gix_config::Source::Api))
+    });
+    if let Some(overrides) = config_overrides(env) {
+        config.append(overrides).ok()?;
+    }
+    Some(config)
+}
+
+/// The settings `GIT_CONFIG_COUNT` and its `GIT_CONFIG_KEY_<n>` and
+/// `GIT_CONFIG_VALUE_<n>` give in `env`, as a configuration file; `None`
+/// when there are none. An entry that is missing a half or has no section is
+/// skipped.
+fn config_overrides(env: OsEnv<'_>) -> Option<gix_config::File> {
+    let count: usize = env("GIT_CONFIG_COUNT")?.to_str()?.trim().parse().ok()?;
+    let mut file = gix_config::File::new(gix_config::file::Metadata::from(
+        gix_config::Source::EnvOverride,
+    ));
+    for index in 0..count {
+        let (Some(key), Some(value)) = (
+            env(&format!("GIT_CONFIG_KEY_{index}")),
+            env(&format!("GIT_CONFIG_VALUE_{index}")),
+        ) else {
+            continue;
         };
-    gix_config::File::from_git_dir(common).ok()
+        let (Some(key), Some(value)) = (key.to_str(), value.to_str()) else {
+            continue;
+        };
+        let Some((section, rest)) = key.split_once('.') else {
+            continue;
+        };
+        let (subsection, name) = match rest.rsplit_once('.') {
+            Some((subsection, name)) => (Some(subsection), name),
+            None => (None, rest),
+        };
+        // A setting gix refuses is skipped, as an entry with no section is.
+        let _refused = file.set_raw_value_by(
+            section,
+            subsection.map(gix_object::bstr::BStr::new),
+            name,
+            value,
+        );
+    }
+    Some(file)
 }
 
 /// A path setting (`core.excludesFile`), `~` expanded; else the XDG default
 /// (`$XDG_CONFIG_HOME/git/<default>`), as git falls back to it.
-fn config_path(config: Option<&gix_config::File>, key: &str, default: &str) -> Option<PathBuf> {
+fn config_path(
+    config: Option<&gix_config::File>,
+    key: &str,
+    default: &str,
+    env: OsEnv<'_>,
+) -> Option<PathBuf> {
     let configured = config.and_then(|config| config.path(key)).and_then(|path| {
-        let home = gix_path::env::home_dir();
+        let home = home(env);
         path.interpolate(gix_config::path::interpolate::Context {
             home_dir: home.as_deref(),
             ..Default::default()
         })
         .ok()
     });
-    configured.or_else(|| gix_path::env::xdg_config(default, &mut |name| std::env::var_os(name)))
+    configured.or_else(|| gix_path::env::xdg_config(default, &mut |name| env(name)))
 }
 
 /// The work tree as `git diff <baseline>` and `git ls-files --others
@@ -2581,7 +2667,7 @@ struct WorkTree {
 
 impl WorkTree {
     #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-    fn open(top: &Path, git_dir: &Path) -> Self {
+    fn open(top: &Path, git_dir: &Path, env: OsEnv<'_>) -> Self {
         let common = match gix_discover::path::from_plain_file_relative_to_file(
             &git_dir.join("commondir"),
         ) {
@@ -2599,7 +2685,7 @@ impl WorkTree {
         .unwrap_or_else(|_| {
             gix_index::File::from_state(gix_index::State::new(kind), git_dir.join("index"))
         });
-        let config = full_config(git_dir);
+        let config = full_config(git_dir, env);
         let config = config.as_ref();
         let flag = |key: &str| {
             config
@@ -2614,7 +2700,7 @@ impl WorkTree {
         let mut buf = Vec::new();
         let ignore_globals = gix_ignore::Search::from_git_dir(
             &common,
-            config_path(config, "core.excludesFile", "ignore"),
+            config_path(config, "core.excludesFile", "ignore", env),
             &mut buf,
             gix_ignore::search::Ignore::default(),
         )
@@ -2628,7 +2714,7 @@ impl WorkTree {
         );
         let mut collection = gix_attributes::search::MetadataCollection::default();
         let attribute_globals = gix_attributes::Search::new_globals(
-            config_path(config, "core.attributesFile", "attributes"),
+            config_path(config, "core.attributesFile", "attributes", env),
             &mut buf,
             &mut collection,
         )
@@ -2770,10 +2856,11 @@ impl WorkTree {
 /// [`NO_GIT_MESSAGE`].
 pub fn changed_in_folders(
     workspace: &Path,
+    env: OsEnv<'_>,
     folders: &[PathBuf],
     keep: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<ChangedFile>, GitError> {
-    changed_in_folders_against(workspace, folders, keep, &|repo, git_dir| {
+    changed_in_folders_against(workspace, env, folders, keep, &|repo, git_dir| {
         baseline(repo, git_dir)
     })
 }
@@ -2781,15 +2868,16 @@ pub fn changed_in_folders(
 /// [`changed_in_folders`] against the commit `base_of` picks.
 fn changed_in_folders_against(
     workspace: &Path,
+    env: OsEnv<'_>,
     folders: &[PathBuf],
     keep: &dyn Fn(&str) -> bool,
     base_of: &dyn Fn(&Repo, &Path) -> Result<ObjectId, GitError>,
 ) -> Result<Vec<ChangedFile>, GitError> {
-    let (top, git_dir) = discover(workspace).ok_or_else(|| failed(NO_GIT_MESSAGE))?;
-    let repo = open(workspace).map_err(|_| failed(NO_GIT_MESSAGE))?;
+    let (top, git_dir) = discover_with(workspace, env).ok_or_else(|| failed(NO_GIT_MESSAGE))?;
+    let repo = open_with(workspace, env).map_err(|_| failed(NO_GIT_MESSAGE))?;
     let base = base_of(&repo, &git_dir)?;
     let top = dunce::canonicalize(&top).unwrap_or(top);
-    let mut work = WorkTree::open(&top, &git_dir);
+    let mut work = WorkTree::open(&top, &git_dir, env);
     let mut changed = Vec::new();
     for folder in folders {
         let Ok(real) = dunce::canonicalize(folder) else {
@@ -2945,17 +3033,33 @@ const STATE_PROBES: [&str; 4] = [
 /// the `.gitignore` files of the work tree, the
 /// repository's `info/exclude` and `core.excludesFile`; a folder ignored
 /// above the shards hides them too. `None` when git keeps them. Outside a
-/// checkout, the workspace's `.gitignore` files alone are read.
+/// checkout, the workspace's `.gitignore` files alone are read. The checkout
+/// and the configuration are found through `env` (`GIT_DIR`,
+/// `GIT_WORK_TREE`, `GIT_CEILING_DIRECTORIES`, `HOME`, `XDG_CONFIG_HOME`,
+/// `GIT_CONFIG_*`), never the process's environment.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-pub fn state_ignore(workspace: &Path) -> Option<IgnoreRule> {
+pub fn state_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
     let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    let top = root
+    // The work tree is the nearest folder holding `.git`, not looking into a
+    // `GIT_CEILING_DIRECTORIES` entry above the workspace (#2279): a checkout
+    // above a ceiling is not this workspace's. `top` stays in `root`'s own
+    // spelling (verbatim on Windows), which the probes' prefix is cut from.
+    let ceilings = env("GIT_CEILING_DIRECTORIES")
+        .map(|dirs| ceiling_dirs(&dirs))
+        .unwrap_or_default();
+    let checkout_top = root
         .ancestors()
+        .take_while(|candidate| {
+            *candidate == root.as_path() || !ceilings.contains(&simple((*candidate).to_path_buf()))
+        })
         .find(|candidate| candidate.join(".git").exists())
-        .map_or_else(|| root.clone(), Path::to_path_buf);
+        .map(Path::to_path_buf);
+    let top = checkout_top.clone().unwrap_or_else(|| root.clone());
     let mut buf = Vec::new();
-    let globals = if top.join(".git").exists() {
-        discover(&top)
+    let globals = if checkout_top.is_some() {
+        // Found from the top level, as before: a relative `GIT_DIR` is read
+        // against it, and git's own variables steer the rest.
+        discover_with(&top, env)
             .map(|(_, git_dir)| {
                 let common = match gix_discover::path::from_plain_file_relative_to_file(
                     &git_dir.join("commondir"),
@@ -2963,10 +3067,10 @@ pub fn state_ignore(workspace: &Path) -> Option<IgnoreRule> {
                     Some(Ok(common)) => common,
                     _ => git_dir.clone(),
                 };
-                let config = full_config(&git_dir);
+                let config = full_config(&git_dir, env);
                 gix_ignore::Search::from_git_dir(
                     &common,
-                    config_path(config.as_ref(), "core.excludesFile", "ignore"),
+                    config_path(config.as_ref(), "core.excludesFile", "ignore", env),
                     &mut buf,
                     gix_ignore::search::Ignore::default(),
                 )
@@ -3081,6 +3185,11 @@ pub fn state_ignore(workspace: &Path) -> Option<IgnoreRule> {
 
 #[cfg(test)]
 mod tests {
+    /// An environment of nothing: a hook running the tests exports `GIT_DIR`.
+    fn no_env(_: &str) -> Option<std::ffi::OsString> {
+        None
+    }
+
     use super::*;
 
     /// A reflog refusal reads as the message `deploy` has always given.
@@ -3466,9 +3575,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // No checkout: the workspace's own `.gitignore` files are read.
-        assert_eq!(state_ignore(root), None);
+        assert_eq!(state_ignore(root, &no_env), None);
         std::fs::write(root.join(".gitignore"), "target/\n.opentide/states/\n").unwrap();
-        let rule = state_ignore(root).unwrap();
+        let rule = state_ignore(root, &no_env).unwrap();
         assert_eq!(rule.pattern, ".opentide/states/");
         assert_eq!(rule.source.as_deref(), Some(".gitignore"));
         assert_eq!(rule.line, Some(2));
@@ -3479,10 +3588,10 @@ mod tests {
             ".opentide/states/*\n!.opentide/states/deployment/\n",
         )
         .unwrap();
-        assert_eq!(state_ignore(root), None);
+        assert_eq!(state_ignore(root, &no_env), None);
         // The shards themselves.
         std::fs::write(root.join(".gitignore"), "*.json\n").unwrap();
-        let rule = state_ignore(root).unwrap();
+        let rule = state_ignore(root, &no_env).unwrap();
         assert_eq!(rule.pattern, "*.json");
         // In a checkout, `info/exclude` counts too.
         std::fs::write(root.join(".gitignore"), "").unwrap();
@@ -3491,7 +3600,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".git/objects")).unwrap();
         std::fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
         std::fs::write(root.join(".git/info/exclude"), ".opentide/\n").unwrap();
-        let rule = state_ignore(root).unwrap();
+        let rule = state_ignore(root, &no_env).unwrap();
         assert_eq!(rule.pattern, ".opentide/");
         assert_eq!(rule.source.as_deref(), Some(".git/info/exclude"));
         assert_eq!(

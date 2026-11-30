@@ -501,7 +501,7 @@ fn repository_dir(path: &Path) -> PathBuf {
 fn detect_default_branch(env: &Env, path: &Path) -> (String, &'static str) {
     use opentide_compile::git;
     let dir = repository_dir(path);
-    let checkout = git::checkout(&dir);
+    let checkout = git::checkout(&dir, &env.os_lookup());
     let lookup = |name: &str| env.get(name).map(str::to_owned);
     for (source, branch) in [
         (
@@ -528,12 +528,12 @@ fn detect_default_branch(env: &Env, path: &Path) -> (String, &'static str) {
 }
 
 /// A detected branch that is likely not the one that deploys.
-fn default_branch_warnings(path: &Path, branch: &str, source: &str) -> Vec<String> {
+fn default_branch_warnings(env: &Env, path: &Path, branch: &str, source: &str) -> Vec<String> {
     use opentide_compile::git;
     let dir = repository_dir(path);
-    let local = git::local_branches(&dir);
+    let local = git::local_branches(&dir, &env.os_lookup());
     let quoted = repr(branch);
-    if source == "fallback" && !git::in_repository(&dir) {
+    if source == "fallback" && !git::in_repository(&dir, &env.os_lookup()) {
         return vec![format!(
             "This folder is not a git repository yet, so the pipeline targets {quoted}; create it on that branch with 'git init -b {branch}', or write the pipeline for another one with 'opentide setup ci <provider> --default-branch <branch>'."
         )];
@@ -558,6 +558,7 @@ pub(crate) fn root_options(root: &Path, cx: &Context<'_>) -> opentide_workspace:
         repo_root_env: Some(root.to_path_buf()),
         tide_workspace_env: Some(root.to_path_buf()),
         cwd: cx.cwd.to_path_buf(),
+        ceilings: crate::commands::ceilings(cx.env),
     }
 }
 
@@ -945,7 +946,7 @@ pub(crate) fn prepare(
         (_, Some(given)) => given.clone(),
         (_, None) => {
             let (branch, source) = detect_default_branch(cx.env, root);
-            warnings.extend(default_branch_warnings(root, &branch, source));
+            warnings.extend(default_branch_warnings(cx.env, root, &branch, source));
             branch
         }
     };

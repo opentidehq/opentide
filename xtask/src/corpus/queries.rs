@@ -214,6 +214,7 @@ pub fn rust_report(dir: &Path, command: &[String]) -> Result<(Json, usize, usize
                 repo_root_env: None,
                 tide_workspace_env: None,
                 cwd: dir.to_path_buf(),
+                ..RootOptions::default()
             },
         },
     )
@@ -267,6 +268,7 @@ pub fn rust_lint(dir: &Path, command: &[String]) -> Result<Vec<Json>> {
                 repo_root_env: None,
                 tide_workspace_env: None,
                 cwd: dir.to_path_buf(),
+                ..RootOptions::default()
             },
         },
     )
