@@ -12,6 +12,9 @@
     reason = "a test helper: a stand-in or a child that fails is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::Read;
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
@@ -90,6 +93,7 @@ fn ctrl_c_during_a_tenant_query_stops_the_run_with_interrupted_and_130() {
         .env_clear()
         .env("HOME", &home)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .envs(isolate::env())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -202,7 +206,7 @@ fn pushed_workspace(ws: &std::path::Path, port: u16) {
     let rule = ws.join("objects/rules/r.yaml");
     std::fs::write(&rule, PROMOTED_RULE).unwrap();
     let git = |args: &[&str]| {
-        let output = Command::new("git")
+        let output = isolate::command(&mut Command::new("git"))
             .args([
                 "-c",
                 "init.defaultBranch=main",
@@ -211,8 +215,6 @@ fn pushed_workspace(ws: &std::path::Path, port: u16) {
             ])
             .args(args)
             .current_dir(ws)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs([
                 ("GIT_AUTHOR_NAME", "t"),
                 ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
@@ -269,8 +271,7 @@ fn signalled_deploy_puts_the_promotion_back(
         .env_clear()
         .env("HOME", &home)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .envs(isolate::env())
         .envs([
             ("GITHUB_ACTIONS", "true"),
             ("GITHUB_EVENT_NAME", "push"),

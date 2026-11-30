@@ -6,6 +6,9 @@
     reason = "test helpers outside #[test] functions: crates/AGENTS.md, Lints"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -1181,7 +1184,11 @@ fn lint_run_with(text: &str, lint_toml: Option<&str>, words: &[&str]) -> Value {
         .chain(words)
         .map(|word| (*word).to_owned())
         .collect();
-    let env = opentide_cli::env::Env::from_pairs([("HOME".to_owned(), home.display().to_string())]);
+    let env = opentide_cli::env::Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("HOME".to_owned(), home.display().to_string())]),
+    );
     let (mut out, mut err) = (Vec::new(), Sink::default());
     opentide_cli::run(&argv, &env, &host, &mut out, &mut err);
     serde_json::from_slice(&out).unwrap()

@@ -430,9 +430,12 @@ pub fn fix_modes(dir: &Path) {
 /// Commits `ws` as it is, then `edits` (path, find, replace) as a second
 /// commit when there are any, with the fixed author and time of the retired
 /// `xtask/src/golden/fixture.rs`.
+///
+/// git is kept to the scratch folders by `crate::isolate`: each test binary
+/// that includes this file includes `common/isolate.rs` too.
 fn commit_push(ws: &Path, edits: &[(String, String, String)]) {
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = crate::isolate::command(&mut std::process::Command::new("git"))
             .args([
                 "-c",
                 "init.defaultBranch=main",
@@ -446,8 +449,6 @@ fn commit_push(ws: &Path, edits: &[(String, String, String)]) {
             .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
             .args(args)
             .current_dir(ws)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs([
                 ("GIT_AUTHOR_NAME", "opentide golden"),
                 ("GIT_AUTHOR_EMAIL", "golden@opentide.invalid"),

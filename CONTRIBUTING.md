@@ -56,7 +56,7 @@ cargo test --workspace --doc                                 # doctests (nextest
 ```
 
 The [`rust`](.agents/skills/rust/SKILL.md) skill explains each of these: the lint policy,
-the nextest profiles, insta snapshots, trycmd cases, `cargo xtask` and how to add a crate.
+the nextest profiles, insta snapshots, the command-line cases, `cargo xtask` and how to add a crate.
 [`crates/AGENTS.md`](crates/AGENTS.md) holds the engine's rules, and each crate has its own
 `AGENTS.md`. Lint with the pinned toolchain: CI does, and denies warnings.
 
