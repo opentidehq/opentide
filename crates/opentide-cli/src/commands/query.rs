@@ -1000,7 +1000,8 @@ fn rule_queries(
     platform: &str,
     args: &Args,
 ) -> Result<Vec<RuleQuery>, String> {
-    let found = super::query_rule::rule_queries(rule, platform)?;
+    let found =
+        super::query_rule::rule_queries(rule, platform).map_err(|error| error.to_string())?;
     if args.language.is_none() && args.index.is_empty() {
         return Ok(found);
     }

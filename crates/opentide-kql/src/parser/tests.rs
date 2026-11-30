@@ -907,3 +907,39 @@ fn forms_kusto_rejects_are_errors() {
         assert!(!errors(source).is_empty(), "{source} parses");
     }
 }
+
+// #1650, round 2: forms Kusto parses that the parser rejected.
+snapshots! {
+    several_queries: "T | take 1; let x = 1; x;\nU";
+    scalar_query: "2 * 3 | take 1";
+    scalar_query_on_names: "T + 1; T.a; f(1) + 1; (-1)";
+    count_expressions: "T | take 1 + 1 | limit toint(n) | top -1 by x";
+    pipe_find: "T | find withsource=s in (U, V*) where x == 1 project a, b:long";
+    qualified_search_tables: "search in (database(\"d\").T, cluster(\"c\").database(\"d\").U*) \"x\" | find in (workspace(\"w\").['V']) where y";
+}
+
+/// #1650, round 2: what Kusto still rejects around those forms: an empty
+/// statement between two `;`, a `top` without its `by`, a scope call that
+/// names no table, and a control command after a query.
+#[test]
+fn round_two_forms_kusto_rejects_are_errors() {
+    for source in [
+        "T;;U",
+        "T | top 10",
+        "T | top by x",
+        "T | take",
+        "T | take 1 by x",
+        "search in (database(\"d\").) \"x\"",
+        "T | take 1;\n.show tables",
+    ] {
+        assert!(!errors(source).is_empty(), "{source} parses");
+    }
+    // A table stays a table: no expression source around a lone name or call.
+    for source in ["T", "f(1)", "database(\"d\").T", "(T)"] {
+        let tree = SyntaxNode::new_root(parse(source).green);
+        assert!(
+            !tree.descendants().any(|n| n.kind() == K::SCALAR_SOURCE),
+            "{source}"
+        );
+    }
+}

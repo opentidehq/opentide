@@ -2,7 +2,7 @@
 //! object file read and parsed once (in parallel), and the index; and the
 //! invalidation the language server and `serve` drive.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -16,6 +16,7 @@ use crate::fs::{self, FileSystem};
 use crate::index::{self, FamilyScan, Index};
 use crate::load::{self, Parsed};
 use crate::root::{self, RootOptions, Roots};
+use crate::validate::names::{self, NameGroups};
 
 /// How a workspace is opened.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -127,8 +128,9 @@ pub struct Invalidation {
     /// ([`cross_changed`](Self::cross_changed)).
     pub identity_changed: bool,
     /// The platform blocks the cross-rule checks compare (Graylog titles,
-    /// Exabeam and Google SecOps names) are not what they were in a rule of
-    /// `changed`: the findings of other rules may change too.
+    /// Exabeam and Google SecOps names), or the names they resolve to, are
+    /// not what they were in a rule of `changed`: the findings of other
+    /// rules may change too.
     pub cross_changed: bool,
 }
 
@@ -152,6 +154,9 @@ pub struct Workspace {
     /// The vocabularies `validate` checks the objects against, with the
     /// index's object vocabularies ([`Workspace::validate_vocabularies`]).
     validate_vocabularies: Arc<OnceLock<Vocabularies>>,
+    /// The rules grouped by the names the cross-rule checks compare
+    /// ([`Workspace::name_groups`]).
+    name_groups: Arc<OnceLock<NameGroups>>,
     stats: Stats,
 }
 
@@ -248,6 +253,7 @@ impl Workspace {
             lint_records: Arc::default(),
             index: Arc::new(Index::default()),
             validate_vocabularies: Arc::default(),
+            name_groups: Arc::default(),
         };
         workspace.refresh(&HashSet::new());
         Ok(workspace)
@@ -427,6 +433,25 @@ impl Workspace {
             .clone()
     }
 
+    /// The workspace's rules grouped by the Graylog titles, Exabeam names and
+    /// Google SecOps rule names the cross-rule checks compare: made on the
+    /// first run that checks a rule, and kept until an invalidation changes
+    /// what [`names::facts`] reads of a file, which files are objects or
+    /// sources (`identity_changed`), the configuration, or the whole
+    /// workspace. A keystroke's run made them again from every rule, about a
+    /// third of its time at 5,000 rules (#2122).
+    pub(crate) fn name_groups(&self) -> &NameGroups {
+        self.name_groups
+            .get_or_init(|| NameGroups::new(&self.index))
+    }
+
+    /// Drops [`Self::name_groups`] unless `kept`.
+    fn keep_name_groups(&mut self, kept: bool) {
+        if !kept {
+            self.name_groups = Arc::default();
+        }
+    }
+
     /// What loading has done so far.
     pub fn stats(&self) -> Stats {
         self.stats
@@ -524,6 +549,8 @@ impl Workspace {
             self.config = Arc::new(config);
         }
         let stale = self.stale(&forms);
+        // What the cross-rule checks' tables read of these files, before.
+        let names = name_facts(&self.parsed, &stale);
         // An edit of a file already listed lists nothing new: the folders are
         // not read again. Anything else (a folder, a file the listing does not
         // hold, one that is gone, a configuration change that may move the
@@ -539,7 +566,12 @@ impl Workspace {
             });
         let (before, mut reparsed) = if content_only {
             match self.reread_in_place(&stale) {
-                Ok(invalidation) => return Ok(invalidation),
+                Ok(mut invalidation) => {
+                    let names_changed = names != name_facts(&self.parsed, &stale);
+                    self.keep_name_groups(!invalidation.identity_changed && !names_changed);
+                    invalidation.cross_changed |= names_changed;
+                    return Ok(invalidation);
+                }
                 Err(reread) => {
                     let before = Arc::clone(&self.index);
                     self.assemble_index();
@@ -550,6 +582,10 @@ impl Workspace {
             (Arc::clone(&self.index), self.refresh(&stale))
         };
         reparsed.sort();
+        // A file read for the first time, or one whose facts changed, may
+        // change the tables.
+        let names_changed = names != name_facts(&self.parsed, &stale);
+        let names_kept = !names_changed && reparsed.iter().all(|path| stale.contains(path));
         let paths: HashSet<PathBuf> = stale.into_iter().chain(reparsed.iter().cloned()).collect();
         let mut reread: Vec<PathBuf> = paths.iter().cloned().collect();
         reread.sort();
@@ -564,6 +600,7 @@ impl Workspace {
         if identity_changed || configuration {
             self.validate_vocabularies = Arc::default();
         }
+        self.keep_name_groups(names_kept && !identity_changed && !configuration);
         Ok(Invalidation {
             full: false,
             configuration,
@@ -571,7 +608,7 @@ impl Workspace {
             affected: affected(&before, &self.index, &paths),
             changed: reread,
             identity_changed: identity_changed || configuration,
-            cross_changed: cross_changed || configuration,
+            cross_changed: cross_changed || names_changed || configuration,
         })
     }
 }
@@ -751,6 +788,18 @@ fn what_others_read(before: &Index, after: &Index, paths: &HashSet<PathBuf>) -> 
         identity_facts(before, paths) != identity_facts(after, paths),
         block_facts(before, paths) != block_facts(after, paths),
     )
+}
+
+/// What [`names::facts`] reads of each of `paths`, by path; a file the
+/// cache does not hold is left out.
+fn name_facts(
+    parsed: &HashMap<PathBuf, Arc<Parsed>>,
+    paths: &HashSet<PathBuf>,
+) -> BTreeMap<PathBuf, Option<names::Facts>> {
+    paths
+        .iter()
+        .filter_map(|path| Some((path.clone(), names::facts(parsed.get(path)?))))
+        .collect()
 }
 
 /// What [`what_others_read`] compares: `(kind, family, uuid, name)`, an

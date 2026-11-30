@@ -791,6 +791,21 @@ pub const APP_CLIENT_ID_VARIABLE: &str = "OPENTIDE_APP_CLIENT_ID";
 /// The secret of the GitHub App's private key `--app-token` reads.
 pub const APP_KEY_SECRET: &str = "OPENTIDE_APP_PRIVATE_KEY";
 
+/// A user-owned region whose markers cannot be read ([`user_region`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RegionError {
+    /// A [`USER_END`] line before any [`USER_BEGIN`].
+    #[error("`{USER_END}` has no `{USER_BEGIN}` before it")]
+    EndWithoutBegin,
+    /// A [`USER_BEGIN`] line with no [`USER_END`] after it.
+    #[error("`{USER_BEGIN}` has no `{USER_END}` after it")]
+    BeginWithoutEnd,
+    /// A second region.
+    #[error("it has more than one region (`{USER_BEGIN}` and `{USER_END}` must each appear once)")]
+    MoreThanOne,
+}
+
 /// What `text` holds between its [`USER_BEGIN`] and [`USER_END`] lines,
 /// verbatim, without the final line break; `None` when the region is empty
 /// or `text` has none.
@@ -799,14 +814,14 @@ pub const APP_KEY_SECRET: &str = "OPENTIDE_APP_PRIVATE_KEY";
 ///
 /// A marker without its partner, or a second region: which of them, so the
 /// caller can say the region was not kept.
-pub fn user_region(text: &str) -> Result<Option<String>, String> {
+pub fn user_region(text: &str) -> Result<Option<String>, RegionError> {
     let (mut begins, mut ends) = (0, 0);
     let mut lines: Vec<&str> = Vec::new();
     for line in text.lines() {
         match line.trim() {
             USER_BEGIN => begins += 1,
             USER_END if begins == 0 => {
-                return Err(format!("`{USER_END}` has no `{USER_BEGIN}` before it"));
+                return Err(RegionError::EndWithoutBegin);
             }
             USER_END => ends += 1,
             _ if begins == 1 && ends == 0 => lines.push(line),
@@ -819,10 +834,8 @@ pub fn user_region(text: &str) -> Result<Option<String>, String> {
             .iter()
             .any(|line| !line.trim().is_empty())
             .then(|| lines.join("\n"))),
-        (1, 0) => Err(format!("`{USER_BEGIN}` has no `{USER_END}` after it")),
-        _ => Err(format!(
-            "it has more than one region (`{USER_BEGIN}` and `{USER_END}` must each appear once)"
-        )),
+        (1, 0) => Err(RegionError::BeginWithoutEnd),
+        _ => Err(RegionError::MoreThanOne),
     }
 }
 

@@ -565,9 +565,10 @@ fn run_strategies(
     if args.strategies.is_empty() {
         return Ok(strategy::DEPLOYABLE.to_vec());
     }
-    strategy::parse_strategies(&args.strategies, &owned.statuses, "--strategy").map_err(|message| {
+    strategy::parse_strategies(&args.strategies, &owned.statuses, "--strategy").map_err(|error| {
         Box::new(
-            failed(Some(platform), &message, ExitCode::Usage).with_code(code::USAGE_INVALID_CHOICE),
+            failed(Some(platform), &error.to_string(), ExitCode::Usage)
+                .with_code(code::USAGE_INVALID_CHOICE),
         )
     })
 }
@@ -1721,7 +1722,10 @@ impl Asking<'_> {
             let queries = match rule_queries(rule, platform) {
                 Ok(queries) => queries,
                 Err(error) => {
-                    met.push(Met::Unreadable { rule, error });
+                    met.push(Met::Unreadable {
+                        rule,
+                        error: error.to_string(),
+                    });
                     continue;
                 }
             };
@@ -3043,11 +3047,11 @@ mod tests {
         assert_eq!(s1[1].text, "y");
         assert_eq!(s1[1].label.as_deref(), Some("sub-query 2"));
         assert_eq!(
-            rule_queries(&r, "sentinel").unwrap_err(),
+            rule_queries(&r, "sentinel").unwrap_err().to_string(),
             "rule \"R\" has an empty sentinel query"
         );
         assert_eq!(
-            rule_queries(&r, "splunk").unwrap_err(),
+            rule_queries(&r, "splunk").unwrap_err().to_string(),
             "rule \"R\" has no splunk configuration"
         );
         let defender = rule_queries(&r, "microsoft_defender").unwrap();

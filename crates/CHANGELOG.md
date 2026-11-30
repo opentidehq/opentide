@@ -138,6 +138,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-compile`
 
 - **A compile failure's code is a `CompileCode`, and a dry run's usage failure's a `dry_run::UsageCode`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)). `CompileError.code`, `CompileError::new` and `bitdefender::target_error` take a `CompileCode` (`MissingField`, `Failed`, `DatadogTag`, ...) where they took a `&'static str`, and `dry_run::Usage.code` is a `UsageCode`; `as_str()` gives the code as before. The codes reports carry are unchanged. The `opentide` facade re-exports neither.
+- **Deploy compile's helpers return `thiserror` errors, not `String`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)): `duration::{sentinel_seconds, sentinel, elastic_seconds, elastic_amount, elastic_date_math}` return a `duration::DurationError`, `deploy::setup_switch` a `deploy::SwitchError`, `strategy::parse_strategies` a `strategy::StrategyError`, `rule_query::rule_queries` a `rule_query::RuleQueryError`, `promotion::name_error` a `promotion::NameError` and `ci::user_region` a `ci::RegionError`. Each error's text is the message it returned before; call `to_string()` where you need it.
 
 ### Fixed
 
@@ -151,7 +152,19 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a view: `let v = view() { T };`
   - a call on a member: `T | extend y = a.b()`
 - **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
+- **KQL accepts five more forms Kusto parses** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `analyze` reported `kql_parse_error` on them:
+  - several queries, each but the last ended by a `;`: `T | take 1; let n = 2; U | take n`
+  - an expression as the query: `2 * 3`, `T + 1`, `(-1)`, a new `ScalarSource` node under `TabularSource`
+  - an expression as the count of `take`, `limit` and `top`: `take 1 + 1`, `top -1 by x` (`count()` is an `Expr`)
+  - `find` after a pipe: `T | find in (U) where x == 1 project a`, a `FindOperator` with the grammar of the `find` source (it was a `KeywordOperator`)
+  - a table in another scope in a `search` or `find` `in (...)` list: `search in (cluster("c").database("d").T*) "x"`, a `QualifiedTable` there
+  - `search *` and `make-graph ... with T on k` already parsed; they get probes
+- **KQL rejects a `top` without `by`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)), as Kusto does: `T | top 10` passed.
 - **`analyze` no longer panics on a named `arg_max` with no columns** ([opentide#2272](https://github.com/opentidehq/opentide/issues/2272)). `T | summarize a = arg_max()`, `a = arg_min(`, `(a) = arg_max()` and `a = arg_max(*)` over an input with no known column indexed an empty list. The pass now leaves the `summarize` output open, as for an `arg_max` whose columns it cannot work out.
+
+#### `opentide-spl`
+
+- **`analyze` takes linear time on a query of many argumentless commands** ([opentide#2285](https://github.com/opentidehq/opentide/pull/2285)). Each empty `where`, `search`, `fields`, `lookup`, `inputlookup` or `stats` re-read the whole query or subsearch it was in: 8,000 `| where` stages took 8.8 s in a debug build. They take 0.13 s.
 
 #### `opentide-workspace`
 

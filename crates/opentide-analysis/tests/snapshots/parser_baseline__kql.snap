@@ -11773,6 +11773,28 @@ kql_parse_error error 0:26-0:30 KQL syntax error: expected `[`
 23..30 property
 31..33 operator
 34..38 number
+== corpus/kql/find_operator__valid.kql
+0..13 type
+14..15 operator.pipe
+16..20 keyword
+21..23 operator
+24..25 punctuation.bracket
+25..35 variable
+35..36 punctuation.delimiter
+37..45 function.builtin
+45..46 punctuation.bracket
+46..49 string
+49..50 punctuation.bracket
+51..60 type
+60..61 punctuation.bracket
+68..75 property
+76..78 operator
+79..82 string
+83..90 keyword
+91..98 property
+98..99 punctuation.delimiter
+100..113 property
+114..122 type
 == corpus/kql/find_project__valid.kql
 5..7 operator
 8..9 punctuation.bracket
@@ -12169,7 +12191,7 @@ kql_parse_error error 0:4-0:5 KQL syntax error: expected a name
 27..31 keyword
 32..33 number
 == corpus/kql/limit_operator__invalid.kql
-kql_parse_error error 0:16-0:21 KQL syntax error: expected a number
+kql_parse_error error 0:16-0:21 KQL syntax error: expected an expression
 0..13 type
 14..15 operator.pipe
 16..21 keyword
@@ -12686,6 +12708,13 @@ kql_render_not_valid warning 0:62-0:125 `render` is not valid in detection queri
 32..34 number
 35..37 keyword
 38..45 property
+== corpus/kql/scalar_source__valid.kql
+0..1 number
+2..3 operator
+4..5 number
+6..7 operator.pipe
+8..12 keyword
+13..14 number
 == corpus/kql/scan_operator__valid.kql
 0..5 keyword
 6..7 variable
@@ -12850,7 +12879,7 @@ kql_parse_error error 0:34-0:36 KQL syntax error: expected an expression
 151..155 keyword
 156..158 number
 == corpus/kql/take_operator__invalid.kql
-kql_parse_error error 0:16-0:20 KQL syntax error: expected a number
+kql_parse_error error 0:16-0:20 KQL syntax error: expected an expression
 0..13 type
 14..15 operator.pipe
 16..20 keyword
@@ -13336,6 +13365,18 @@ kql_parse_error error 0:23-0:27 KQL syntax error: expected `[`
 13..18 keyword
 19..21 keyword
 22..39 property
+== oracles/kql/find_in_qualified_table.kql
+5..7 operator
+8..9 punctuation.bracket
+9..17 function.builtin
+17..18 punctuation.bracket
+18..21 string
+21..22 punctuation.bracket
+23..36 type
+36..37 punctuation.bracket
+44..51 property
+52..54 operator
+55..58 string
 == oracles/kql/find_project.kql
 5..7 operator
 8..9 punctuation.bracket
@@ -14027,6 +14068,20 @@ kql_parse_error error 0:20-0:21 KQL syntax error: expected `;`
 89..90 punctuation.bracket
 91..93 keyword
 94..111 property
+== oracles/kql/make_graph_with_table.kql
+kql_unknown_table warning 0:61-0:66 'Users' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+0..10 type
+11..12 operator.pipe
+13..23 keyword
+24..41 property
+42..43 operator
+43..44 operator
+44..45 operator
+46..55 property
+56..60 keyword
+61..66 type
+67..69 keyword
+70..87 property
 == oracles/kql/make_series.kql
 0..13 type
 14..15 operator.pipe
@@ -14305,6 +14360,27 @@ kql_parse_error error 0:45-0:49 KQL syntax error: expected `with`
 45..49 keyword
 50..51 number
 51..52 punctuation.bracket
+== oracles/kql/pipe_find_project.kql
+0..13 type
+14..15 operator.pipe
+16..20 keyword
+21..31 string
+32..39 keyword
+40..47 property
+== oracles/kql/pipe_find_project_empty.broken.kql
+kql_parse_error error 0:32-0:39 KQL syntax error: expected a name
+0..13 type
+14..15 operator.pipe
+16..20 keyword
+21..31 string
+32..39 keyword
+== oracles/kql/pipe_find_where.kql
+0..13 type
+14..15 operator.pipe
+16..20 keyword
+27..34 property
+35..37 operator
+38..41 string
 == oracles/kql/print_adjacent_strings.kql
 0..5 keyword
 6..13 property
@@ -14650,6 +14726,26 @@ kql_parse_error error 0:29-0:35 KQL syntax error: expected an expression
 36..37 number
 38..39 number
 43..60 property
+== oracles/kql/scalar_query.kql
+0..1 number
+2..3 operator
+4..5 number
+== oracles/kql/scalar_query_dangling_operator.broken.kql
+kql_parse_error error 0:4-0:5 KQL syntax error: expected an expression
+0..1 number
+2..3 operator
+4..5 operator.pipe
+6..10 keyword
+11..12 number
+== oracles/kql/scalar_query_piped.kql
+0..1 punctuation.bracket
+1..2 number
+3..4 operator
+5..6 number
+6..7 punctuation.bracket
+8..9 operator.pipe
+10..14 keyword
+15..16 number
 == oracles/kql/scan.kql
 0..5 keyword
 6..7 variable
@@ -14689,6 +14785,29 @@ kql_parse_error error 0:51-0:52 KQL syntax error: unexpected input after the que
 23..40 property
 43..50 string
 53..56 string
+== oracles/kql/search_in_qualified_table.kql
+0..13 type
+14..15 operator.pipe
+16..22 keyword
+23..25 operator
+26..27 punctuation.bracket
+27..35 function.builtin
+35..36 punctuation.bracket
+36..39 string
+39..40 punctuation.bracket
+41..51 type
+51..52 punctuation.bracket
+53..63 string
+== oracles/kql/search_in_qualified_table_no_name.broken.kql
+kql_parse_error error 0:25-0:26 KQL syntax error: expected a name
+7..9 operator
+10..11 punctuation.bracket
+11..19 function.builtin
+19..20 punctuation.bracket
+20..23 string
+23..24 punctuation.bracket
+25..26 punctuation.bracket
+27..37 string
 == oracles/kql/search_in_table_pattern.kql
 7..9 operator
 10..11 punctuation.bracket
@@ -14721,6 +14840,9 @@ kql_parse_error error 0:23-0:24 KQL syntax error: unexpected input after the que
 26..27 operator
 28..31 operator
 32..39 string
+== oracles/kql/search_star_alone.kql
+kql_unscoped_search warning 0:0-0:6 unscoped `search` reads every table; scope it with `in (Table, ...)` or start from a table (https://learn.microsoft.com/en-us/kusto/query/best-practices)
+7..8 operator
 == oracles/kql/search_star_where_has.kql
 kql_unscoped_search warning 0:0-0:6 unscoped `search` reads every table; scope it with `in (Table, ...)` or start from a table (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 7..8 operator
@@ -14757,6 +14879,35 @@ kql_parse_error error 0:26-0:27 KQL syntax error: expected an expression
 13..22 keyword
 23..25 variable
 26..27 operator
+== oracles/kql/several_queries.kql
+0..10 type
+11..12 operator.pipe
+13..17 keyword
+18..19 number
+19..20 punctuation.delimiter
+21..34 type
+== oracles/kql/several_queries_empty_statement.broken.kql
+kql_parse_error error 0:11-0:12 KQL syntax error: expected a name
+0..10 type
+10..11 punctuation.delimiter
+11..12 punctuation.delimiter
+12..25 type
+== oracles/kql/several_queries_with_let.kql
+0..10 type
+11..12 operator.pipe
+13..17 keyword
+18..19 number
+19..20 punctuation.delimiter
+21..24 keyword
+25..26 variable
+27..28 operator
+29..30 number
+30..31 punctuation.delimiter
+32..45 type
+46..47 operator.pipe
+48..52 keyword
+53..54 variable
+54..55 punctuation.delimiter
 == oracles/kql/summarize_by_bin.kql
 0..13 type
 14..15 operator.pipe
@@ -14851,6 +15002,34 @@ kql_parse_error error 0:23-0:29 KQL syntax error: unexpected input after the que
 48..49 punctuation.bracket
 49..59 variable
 59..60 punctuation.bracket
+== oracles/kql/take_call.kql
+0..3 keyword
+4..5 variable
+6..7 operator
+8..9 number
+9..10 punctuation.delimiter
+11..21 type
+22..23 operator.pipe
+24..28 keyword
+29..34 function.builtin
+34..35 punctuation.bracket
+35..36 variable
+36..37 punctuation.bracket
+== oracles/kql/take_count_then_by.broken.kql
+kql_parse_error error 0:20-0:22 KQL syntax error: unexpected input after the query; expected `|`, `+`, `-`, `*`, `/`, `%`, `and`, or `or`
+0..10 type
+11..12 operator.pipe
+13..17 keyword
+18..19 number
+20..22 keyword
+23..40 property
+== oracles/kql/take_expression.kql
+0..10 type
+11..12 operator.pipe
+13..17 keyword
+18..19 number
+20..21 operator
+22..23 number
 == oracles/kql/take_negative.kql
 0..10 type
 11..12 operator.pipe
@@ -14863,7 +15042,7 @@ kql_parse_error error 0:23-0:29 KQL syntax error: unexpected input after the que
 44..45 operator
 45..46 number
 == oracles/kql/take_negative_doubled.broken.kql
-kql_parse_error error 0:44-0:45 KQL syntax error: expected a number
+kql_parse_error error 0:45-0:46 KQL syntax error: expected an expression
 0..10 type
 11..12 operator.pipe
 13..18 keyword
@@ -14928,6 +15107,14 @@ kql_parse_error error 0:28-0:30 KQL syntax error: expected `of`
 25..27 number
 28..30 variable
 31..48 property
+== oracles/kql/top_negative.kql
+0..10 type
+11..12 operator.pipe
+13..16 keyword
+17..18 operator
+18..19 number
+20..22 keyword
+23..36 property
 == oracles/kql/top_nested.kql
 0..10 type
 11..12 operator.pipe
@@ -14939,6 +15126,12 @@ kql_parse_error error 0:28-0:30 KQL syntax error: expected `of`
 50..55 function.builtin
 55..56 punctuation.bracket
 56..57 punctuation.bracket
+== oracles/kql/top_without_by.broken.kql
+kql_parse_error error 0:17-0:19 KQL syntax error: expected `by`
+0..10 type
+11..12 operator.pipe
+13..16 keyword
+17..19 number
 == oracles/kql/trailing_semicolon.kql
 0..10 type
 11..12 operator.pipe
@@ -14951,7 +15144,7 @@ kql_parse_error error 0:28-0:30 KQL syntax error: expected `of`
 44..46 number
 46..47 punctuation.delimiter
 == oracles/kql/trailing_semicolon_doubled.broken.kql
-kql_parse_error error 0:48-0:49 KQL syntax error: unexpected input after the query
+kql_parse_error error 0:48-0:49 KQL syntax error: expected a name
 0..10 type
 11..12 operator.pipe
 13..18 keyword

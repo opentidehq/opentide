@@ -5,27 +5,32 @@ use super::{P, expr, tabular};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::TokenSet;
 
-/// `SourceFile = (LetStatement | QueryParametersStatement)* (Query ';'? | ControlCommand)?`
+/// `SourceFile = (LetStatement | QueryParametersStatement | Query ';'?)* ControlCommand?`:
+/// Kusto takes several queries, each ended by a `;` when a statement follows
+/// it (`T; U`, `T | take 1; let x = 1; x`), and one `;` after the last.
 pub(super) fn source_file(p: &mut P<'_>) {
     let m = p.start();
+    let mut queries = false;
     loop {
         if p.current() == K::LET_KW {
             let_statement(p);
         } else if at_query_parameters(p) {
             query_parameters(p);
-        } else {
+        } else if p.current() == K::DOT && !queries {
+            control_command(p);
             break;
-        }
-    }
-    if p.current() == K::DOT {
-        control_command(p);
-    } else if !p.at_eof() {
-        let q = p.start();
-        tabular::tabular_expression(p);
-        p.done(q, K::QUERY);
-        // `T | take 1 ;`: Kusto takes one `;` after the query. Not `eat`, so
-        // that the `;` is not offered in the error after a query.
-        if p.current() == K::SEMICOLON {
+        } else if p.at_eof() {
+            break;
+        } else {
+            let q = p.start();
+            tabular::tabular_expression(p);
+            p.done(q, K::QUERY);
+            queries = true;
+            // Not `eat`, so that the `;` is not offered in the error after
+            // a query.
+            if p.current() != K::SEMICOLON {
+                break;
+            }
             p.bump();
         }
     }

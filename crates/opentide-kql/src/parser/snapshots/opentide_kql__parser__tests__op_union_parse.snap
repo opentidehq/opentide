@@ -38,7 +38,8 @@ SOURCE_FILE@0..136
             TAKE_OPERATOR@33..39
               TAKE_KW@33..37 "take"
               WHITESPACE@37..38 " "
-              NUMBER@38..39 "1"
+              LITERAL@38..39
+                NUMBER@38..39 "1"
           R_PAREN@39..40 ")"
         COMMA@40..41 ","
         WHITESPACE@41..42 " "
