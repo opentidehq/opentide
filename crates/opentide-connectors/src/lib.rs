@@ -71,6 +71,8 @@ pub use http::{HttpClient, HttpSettings};
 pub use plugin::{PluginError, PluginHost};
 pub use tenant::{Tenant, TenantLabel};
 
+use opentide_schema::platforms::PlatformId;
+
 /// `text[start..end]`, a range this crate computes: a match's bounds, or an
 /// ASCII byte's, so its ends are char boundaries. A range that is not fails a
 /// debug assertion and reads as empty.
@@ -85,24 +87,31 @@ pub(crate) fn cut(text: &str, start: usize, end: usize) -> &str {
 /// clients that take the caller's (Elastic, Splunk, Carbon Black Cloud and
 /// Google SecOps; Sentinel's at least 300 s, azure-core's read); the others
 /// keep their own.
-/// A platform without a connector gets the defaults.
+/// A platform that is not a built-in one (a plugin's) gets the defaults.
 pub fn http_settings(platform: &str, timeout: std::time::Duration) -> HttpSettings {
+    PlatformId::parse(platform).map_or_else(HttpSettings::default, |platform| {
+        builtin_http_settings(platform, timeout)
+    })
+}
+
+/// [`http_settings`] for a built-in platform: a platform added to the
+/// registry fails to compile here until it says what its client mounts.
+fn builtin_http_settings(platform: PlatformId, timeout: std::time::Duration) -> HttpSettings {
     match platform {
-        "microsoft_defender" => microsoft_defender::http_settings(),
-        "sentinel_one" => sentinel_one::http_settings(),
-        "crowdstrike" => crowdstrike::http_defaults(),
-        "harfanglab" => harfanglab::http_defaults(),
-        "sysdig" => sysdig::http_defaults(),
-        "bitdefender" => bitdefender::http_defaults(),
-        "exabeam" => exabeam::http_defaults(),
-        "datadog" => datadog::http_defaults(),
-        "google_secops" => google_secops::http_settings(timeout),
-        "graylog" => graylog::http_defaults(),
-        "elastic" => elastic::http_settings(timeout),
-        "splunk" => splunk::http_settings(timeout),
-        "carbon_black_cloud" => carbon_black::http_settings(timeout),
-        "sentinel" => sentinel::http_settings(timeout.max(sentinel::MIN_QUERY_TIMEOUT)),
-        _ => HttpSettings::default(),
+        PlatformId::MicrosoftDefender => microsoft_defender::http_settings(),
+        PlatformId::SentinelOne => sentinel_one::http_settings(),
+        PlatformId::Crowdstrike => crowdstrike::http_defaults(),
+        PlatformId::Harfanglab => harfanglab::http_defaults(),
+        PlatformId::Sysdig => sysdig::http_defaults(),
+        PlatformId::Bitdefender => bitdefender::http_defaults(),
+        PlatformId::Exabeam => exabeam::http_defaults(),
+        PlatformId::Datadog => datadog::http_defaults(),
+        PlatformId::GoogleSecops => google_secops::http_settings(timeout),
+        PlatformId::Graylog => graylog::http_defaults(),
+        PlatformId::Elastic => elastic::http_settings(timeout),
+        PlatformId::Splunk => splunk::http_settings(timeout),
+        PlatformId::CarbonBlackCloud => carbon_black::http_settings(timeout),
+        PlatformId::Sentinel => sentinel::http_settings(timeout.max(sentinel::MIN_QUERY_TIMEOUT)),
     }
 }
 
@@ -115,11 +124,24 @@ pub fn http_settings(platform: &str, timeout: std::time::Duration) -> HttpSettin
 /// [`http_settings`]. Only the timeout follows 0.28: the retries are the
 /// connectors' own ([`retry::RetryPolicy`]).
 pub fn deploy_http_settings(platform: &str) -> HttpSettings {
+    let Some(platform) = PlatformId::parse(platform) else {
+        return HttpSettings::default();
+    };
     match platform {
-        "sentinel" => sentinel::http_settings(sentinel::DEPLOY_TIMEOUT),
-        "elastic" => elastic::http_settings(elastic::DEPLOY_TIMEOUT),
-        "google_secops" => google_secops::http_defaults(),
-        _ => http_settings(platform, http::DEFAULT_TIMEOUT),
+        PlatformId::Sentinel => sentinel::http_settings(sentinel::DEPLOY_TIMEOUT),
+        PlatformId::Elastic => elastic::http_settings(elastic::DEPLOY_TIMEOUT),
+        PlatformId::GoogleSecops => google_secops::http_defaults(),
+        PlatformId::MicrosoftDefender
+        | PlatformId::Splunk
+        | PlatformId::SentinelOne
+        | PlatformId::Crowdstrike
+        | PlatformId::Harfanglab
+        | PlatformId::CarbonBlackCloud
+        | PlatformId::Sysdig
+        | PlatformId::Bitdefender
+        | PlatformId::Graylog
+        | PlatformId::Exabeam
+        | PlatformId::Datadog => builtin_http_settings(platform, http::DEFAULT_TIMEOUT),
     }
 }
 
@@ -235,6 +257,11 @@ mod tests {
         assert_eq!(
             super::deploy_http_settings("sysdig"),
             super::sysdig::http_defaults()
+        );
+        // A plugin's platform is no built-in one: the defaults.
+        assert_eq!(
+            super::deploy_http_settings("a_plugin"),
+            super::HttpSettings::default()
         );
         assert_eq!(
             super::deploy_http_settings("sentinel").retry,
