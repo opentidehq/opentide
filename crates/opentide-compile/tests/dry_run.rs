@@ -128,7 +128,7 @@ fn a_preview_run_plans_an_upsert_of_each_rule_by_its_uuid() {
     // that begins with a digit, as these uuids do).
     let body = |uuid: &str| {
         format!(
-            r#"{{"displayName":"Rule {uuid}","description":"d","status":"enabled","queryCondition":{{"queryText":"DeviceEvents"}},"schedule":{{"frequency":"PT1H"}},"detectionAction":{{"alertTemplate":{{"title":"Rule {uuid}","description":"d","severity":"medium"}}}}}}"#
+            r#"{{"displayName":"Rule {uuid}","description":"d","status":"enabled","queryCondition":{{"queryText":"DeviceEvents"}},"schedule":{{"frequency":"PT1H"}},"detectionAction":{{"alertTemplate":{{"title":"Rule {uuid}","description":"d","severity":"medium","eventGroupingKind":"alertPerEvent"}},"incidentConfiguration":{{"isExcludedFromIncidentCorrelation":false}}}}}}"#
         )
     };
     let (a, b) = (

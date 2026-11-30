@@ -144,7 +144,7 @@ fn minimal(model: &str, alert: &str) -> String {
 }
 
 #[test]
-fn unset_keys_are_left_out_and_defaults_apply() {
+fn unset_keys_are_left_out_but_for_the_two_graph_defaults() {
     // Written upper case, the id is `opentide-` and the lowercase canonical
     // uuid (#1886).
     let upper = minimal("", "").replace("0000000000e9\n  schema", "0000000000E9\n  schema");
@@ -153,8 +153,56 @@ fn unset_keys_are_left_out_and_defaults_apply() {
     assert_eq!(id, "opentide-00000000-0000-4000-8003-0000000000e9");
     assert_eq!(
         body.to_compact(),
-        r#"{"displayName":"Minimal","description":"A rule.","status":"enabled","queryCondition":{"queryText":"DeviceProcessEvents | take 1"},"schedule":{"frequency":"PT0S"},"detectionAction":{"alertTemplate":{"title":"Minimal","description":"A rule.","severity":"medium"}}}"#
+        r#"{"displayName":"Minimal","description":"A rule.","status":"enabled","queryCondition":{"queryText":"DeviceProcessEvents | take 1"},"schedule":{"frequency":"PT0S"},"detectionAction":{"alertTemplate":{"title":"Minimal","description":"A rule.","severity":"medium","eventGroupingKind":"alertPerEvent"},"incidentConfiguration":{"isExcludedFromIncidentCorrelation":false}}}"#
     );
+}
+
+/// The alert's `eventGroupingKind` and the rule's incident correlation
+/// setting of the minimal rule with `alert` and `model` appended.
+fn graph_defaults(model: &str, alert: &str, extra: &str) -> (Option<String>, Option<String>) {
+    let text = format!("{}{extra}", minimal(model, alert));
+    let (body, _, _) = compiled(&text, &[], "contoso");
+    let action = body.get("detectionAction").unwrap();
+    let grouping = action
+        .get("alertTemplate")
+        .and_then(|template| template.get("eventGroupingKind"))
+        .map(Json::to_compact);
+    let incident = action.get("incidentConfiguration").map(Json::to_compact);
+    (grouping, incident)
+}
+
+#[test]
+fn a_removed_grouping_and_incident_are_sent_as_graphs_defaults() {
+    // #1891: Graph's update keeps what the body leaves out, so a rule that
+    // had `single_alert` and an exclusion, and no longer says so, must send
+    // the defaults or the tenant keeps the old values.
+    let set = graph_defaults(
+        "",
+        "    alert:\n      grouping: single_alert\n",
+        "    incident:\n      exclude_from_correlation: true\n",
+    );
+    assert_eq!(
+        set,
+        (
+            Some(r#""singleAlert""#.into()),
+            Some(r#"{"isExcludedFromIncidentCorrelation":true}"#.into())
+        )
+    );
+    let removed = graph_defaults("", "", "");
+    assert_eq!(
+        removed,
+        (
+            Some(r#""alertPerEvent""#.into()),
+            Some(r#"{"isExcludedFromIncidentCorrelation":false}"#.into())
+        )
+    );
+    // Written as the default, or as `false`, it is the same body.
+    let written = graph_defaults(
+        "",
+        "    alert:\n      grouping: alert_per_event\n",
+        "    incident:\n      exclude_from_correlation: false\n",
+    );
+    assert_eq!(written, removed);
 }
 
 #[test]

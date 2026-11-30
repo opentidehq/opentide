@@ -4,7 +4,10 @@
 //! body; create adds `id`, the rule's Defender rule id ([`rule_id`]:
 //! `opentide-` and its lowercase canonical `metadata.uuid`, #1886).
 //! A key the block leaves unset is omitted, never sent as `null`, and no
-//! deprecated Graph property is sent.
+//! deprecated Graph property is sent, but for the two Graph documents a
+//! default for (`eventGroupingKind` and the incident correlation setting): Graph's update keeps a property the body leaves
+//! out, so those are sent as their defaults and a key removed from the block
+//! returns the rule to them (#1891).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -294,19 +297,20 @@ fn alert_template(
     {
         template.insert("customDetails".into(), Json::Object(details.clone()));
     }
-    if let Some(grouping) = text(alert, "grouping") {
-        let graph = GROUPINGS
-            .iter()
-            .find(|(name, _)| *name == grouping)
-            .map(|(_, graph)| *graph)
-            .ok_or_else(|| {
-                CompileError::failed(
-                    DISPLAY,
-                    &format!("alert.grouping {grouping:?} is not alert_per_event or single_alert"),
-                )
-            })?;
-        template.insert("eventGroupingKind".into(), graph.into());
-    }
+    // Unset is `alert_per_event`, the kind Graph documents as the default:
+    // an update that left it out would keep the kind a removed key set.
+    let grouping = text(alert, "grouping").unwrap_or(GROUPINGS[0].0);
+    let graph = GROUPINGS
+        .iter()
+        .find(|(name, _)| *name == grouping)
+        .map(|(_, graph)| *graph)
+        .ok_or_else(|| {
+            CompileError::failed(
+                DISPLAY,
+                &format!("alert.grouping {grouping:?} is not alert_per_event or single_alert"),
+            )
+        })?;
+    template.insert("eventGroupingKind".into(), graph.into());
     Ok((template, warnings))
 }
 
@@ -364,18 +368,19 @@ pub fn body_with_warnings(
         );
         detection.insert("organizationalScope".into(), Json::Object(scope));
     }
-    if let Some(exclude) = block
+    // Unset is `false`, Graph's default on create. On update Graph leaves an
+    // omitted setting as it is, so a removed `incident` must say `false`.
+    let exclude = block
         .get("incident")
         .and_then(|incident| incident.get("exclude_from_correlation"))
         .and_then(Json::as_bool)
-    {
-        let mut incident = Object::new();
-        incident.insert(
-            "isExcludedFromIncidentCorrelation".into(),
-            Json::Bool(exclude),
-        );
-        detection.insert("incidentConfiguration".into(), Json::Object(incident));
-    }
+        .unwrap_or(false);
+    let mut incident = Object::new();
+    incident.insert(
+        "isExcludedFromIncidentCorrelation".into(),
+        Json::Bool(exclude),
+    );
+    detection.insert("incidentConfiguration".into(), Json::Object(incident));
     body.insert("detectionAction".into(), Json::Object(detection));
     Ok((Json::Object(body), warnings))
 }

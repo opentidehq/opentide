@@ -119,9 +119,17 @@ the second `POST` is not `409`, the concurrent-create path changes. Either is a 
 
 ## 3. PATCH on nested objects
 
-The update page says only that an omitted `incidentConfiguration` "leaves the existing setting
-unchanged". opentide sends the whole body on every update and omits unset keys. If Graph merges,
-removing a key from the YAML does not clear it in the tenant.
+Graph's [update page](https://learn.microsoft.com/en-us/graph/api/security-detectionrule-update?view=graph-rest-beta)
+says properties not in the body "maintain their previous values", and the
+[`incidentConfiguration`](https://learn.microsoft.com/en-us/graph/api/resources/security-incidentconfiguration?view=graph-rest-beta)
+page says an omitted value on update "leaves the existing value unchanged" (the default is `false`).
+The [`alertTemplate`](https://learn.microsoft.com/en-us/graph/api/resources/security-alerttemplate?view=graph-rest-beta)
+page names `alertPerEvent` as `eventGroupingKind`'s default. So opentide always sends those two
+(`isExcludedFromIncidentCorrelation` `false`, `alertPerEvent` when the block sets neither; #1891),
+and a key removed from the YAML returns to them. For every other key opentide sends the whole body on
+every update and omits what the block does not set, and no page says what an omitted nested
+object or collection does. If Graph merges, removing one of them from the YAML does not clear it
+in the tenant.
 
 1. Create a rule with everything that can be removed later:
 
@@ -143,11 +151,19 @@ removing a key from the YAML does not clear it in the tenant.
 default), no custom details, `eventGroupingKind` `alertPerEvent` (or absent), only the `hosts`
 mapping, no scope, and incident correlation unchanged (`true`, as documented).
 
+4. What opentide sends since #1891: `PATCH` the same body with
+   `.detectionAction.alertTemplate.eventGroupingKind="alertPerEvent"` and
+   `.detectionAction.incidentConfiguration={"isExcludedFromIncidentCorrelation":false}`, then read
+   the rule as in step 3. **Expected:** `alertPerEvent` and `false`: both reset by the explicit value.
+
 **If not:** list each property that kept its step-1 value. For each, a 1.x minor sends an explicit
-empty value when the key is unset (`[]`, `{}`, `alertPerEvent`, `false`): record which, so the change
-is one table in `crates/opentide-compile/src/microsoft_defender.rs` (`body_with_warnings` and `alert_template`). The
-`incidentConfiguration` result decides whether `incident` removed from the YAML must send
-`{"isExcludedFromIncidentCorrelation": false}`.
+empty value when the key is unset (`[]`, `{}`, a documented default): record which, so the change
+is one table in `crates/opentide-compile/src/microsoft_defender.rs` (`body_with_warnings` and `alert_template`).
+`eventGroupingKind` and `incidentConfiguration` are already sent as their defaults (#1891), so for
+those two the probe confirms only that Graph takes `alertPerEvent` and `false` on update. The
+others (`schedule.lookback`, `customDetails`, `deviceGroups`, an entity mapping, an automated
+action) are still omitted: an empty `deviceGroups` may mean "no device" rather than "all
+devices", so none is sent before this check says how Graph reads it.
 
 ## 4. Tactic values
 
