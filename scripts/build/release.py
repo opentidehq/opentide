@@ -292,10 +292,12 @@ def notes(root: Path, tag: str, *, internal: bool = False) -> str:
     if match:
         changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
         # What the changelog will hold once the fragments are folded.
+        try:
+            folded = _changelog().unreleased_with_fragments(root, _changelog().PRODUCTS[0])
+        except _changelog().ChangelogError as exc:
+            raise ReleaseError(f"the changelog fragments do not fold: {exc}") from exc
         unreleased = (
-            _changelog().unreleased_with_fragments(root, _changelog().PRODUCTS[0])
-            or _section(changelog, "Unreleased")
-            or "Nothing is listed under [Unreleased]."
+            folded or _section(changelog, "Unreleased") or "Nothing is listed under [Unreleased]."
         )
         if internal:
             where = (

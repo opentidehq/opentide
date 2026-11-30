@@ -15,7 +15,8 @@ The release's notes pull request folds them into `## [Unreleased]` and deletes t
   `changed`, `deprecated`, `removed`, `fixed` or `security`
   ([`release-notes`](../.agents/skills/release-notes/SKILL.md) says what goes in each).
 - **The text** is what the changelog will hold, written to the same skill: list items that start
-  with a bold lead, nested items indented two spaces, no blank lines, one newline at the end.
+  with a bold lead, nested items indented two spaces (three under a numbered `upgrade` step),
+  no blank lines, one newline at the end.
   `upgrade` steps are numbered (`1. If you …`); fold counts them again after the steps already
   there.
 

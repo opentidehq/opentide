@@ -355,6 +355,15 @@ def test_a_merge_group_is_checked_where_it_changed_like_a_pull_request(
     assert on(result.outputs(dirs)) == {"docs", "website"}
 
 
+def test_a_run_with_no_commits_to_diff_checks_everything_not_nothing() -> None:
+    """Empty SHAs make `git diff` answer with an empty list, which would run no job."""
+    assert changes.changed_paths("", "") is None
+    result: Any = changes.plan_run(
+        {"EVENT": "merge_group", "BASE_SHA": "", "HEAD_SHA": ""}, metadata()
+    )
+    assert set(result.crates) == set(MEMBERS)
+
+
 def test_a_merge_group_whose_change_git_cannot_read_checks_everything(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

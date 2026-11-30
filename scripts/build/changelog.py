@@ -153,10 +153,24 @@ def fragment_problems(
             return [f"{where}:1: start with #### `<crate>` or #### {ACROSS}"]
         if crate is not None and published is not None and crate.group(1) not in published:
             return [f"{where}:1: {lines[0]!r} names no crate the workspace publishes"]
+    first_entry = 2 if product.grouped else 1
+    if lines[first_entry - 1 : first_entry] and lines[first_entry - 1].startswith(" "):
+        found.append(f"{where}:{first_entry}: the first line is an entry, not an indented one")
+    nested = "   " if (category == "upgrade" and not product.grouped) else "  "
+    previous = ""
     for number, line in enumerate(lines, start=1):
         top_level = not line.startswith(" ")
         if not top_level:
+            if not line.startswith(nested):
+                found.append(
+                    f"{where}:{number}: indent a nested line by {len(nested)} spaces "
+                    "(three under a numbered Upgrade step)"
+                )
+            previous = line
             continue
+        if product.grouped and previous.startswith("#### ") and line.startswith("#### "):
+            found.append(f"{where}:{number - 1}: {previous!r} holds no entry")
+        previous = line
         if product.grouped and line.startswith("#### "):
             crate = _CRATE_HEADING.match(line)
             if line != f"#### {ACROSS}" and (
@@ -174,6 +188,8 @@ def fragment_problems(
                 found.append(f"{where}:{number}: an Upgrade entry is a list item: '- If you …'")
         elif not line.startswith(_LEAD) or "**" not in line[len(_LEAD) :]:
             found.append(f"{where}:{number}: an entry starts '- **Bold lead.** …'")
+    if product.grouped and lines[-1].startswith("#### "):
+        found.append(f"{where}:{len(lines)}: {lines[-1]!r} holds no entry")
     return found
 
 
@@ -184,7 +200,11 @@ def problems(root: Path) -> list[str]:
         published = published_crates(root) if product.grouped else None
         for path in fragment_paths(root, product):
             relative = path.relative_to(root)
-            text = path.read_bytes().decode("utf-8")  # LF or CRLF, as written
+            try:
+                text = path.read_bytes().decode("utf-8")  # LF or CRLF, as written
+            except UnicodeDecodeError:
+                found.append(f"{relative.as_posix()}: not UTF-8 text")
+                continue
             found.extend(fragment_problems(product, relative, text, published))
     return found
 
@@ -194,7 +214,10 @@ def read_fragments(root: Path, product: Product) -> list[Fragment]:
     published = published_crates(root) if product.grouped else None
     fragments: list[Fragment] = []
     for path in fragment_paths(root, product):
-        text = path.read_bytes().decode("utf-8")
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ChangelogError(f"{path.relative_to(root).as_posix()}: not UTF-8 text") from exc
         found = fragment_problems(product, path.relative_to(root), text, published)
         if found:
             raise ChangelogError("\n".join(found))
@@ -297,12 +320,16 @@ def fold_text(product: Product, changelog: str, fragments: Iterable[Fragment]) -
     preamble, rest = section[:first], section[first:]
     blocks: list[tuple[str, list[str]]] = []
     for line in rest:
-        if _HEADING.match(line):
-            blocks.append((line, []))
+        heading = _HEADING.match(line)
+        if heading:
+            blocks.append((f"### {heading.group(1)}", []))
         else:
             blocks[-1][1].append(line)
-    bodies = {heading: _trim(body) for heading, body in blocks}
     order = [heading for heading, _ in blocks]
+    for heading in order:
+        if order.count(heading) > 1:
+            raise ChangelogError(f"## [Unreleased] has two {heading} parts: merge them first")
+    bodies = {heading: _trim(body) for heading, body in blocks}
 
     def rank(heading: str) -> int:
         match = _HEADING.match(heading)
@@ -313,13 +340,16 @@ def fold_text(product: Product, changelog: str, fragments: Iterable[Fragment]) -
     for fragment in sorted(fragments, key=lambda f: CATEGORIES.index(f.category)):
         heading = f"### {fragment.category.capitalize()}"
         entries = fragment.text.rstrip("\n").split("\n")
-        again = [line for line in entries if _entry(line) and _entry(line) in held]
-        if again:
-            raise ChangelogError(
-                f"{fragment.path.name}: ## [Unreleased] already holds {again[0][:60]!r}: "
-                "a fold that stopped halfway? delete the fragment, or the entry"
-            )
-        held.update(_entry(line) for line in entries if _entry(line))
+        for line in entries:
+            if (key := _entry(line)) is None:
+                continue
+            if key in held:
+                raise ChangelogError(
+                    f"{fragment.path.name}: {line[:60]!r} is already in ## [Unreleased] or in "
+                    "another fragment (a fold that stopped halfway, or one change written "
+                    "twice): delete the copy"
+                )
+            held.add(key)
         if heading not in bodies:
             bodies[heading] = []
             wanted = CATEGORIES.index(fragment.category)
@@ -358,7 +388,9 @@ def fold(root: Path, *, dry_run: bool = False) -> list[Path]:
     done: list[Path] = []
     for path, text, fragments in plans:
         if not dry_run:
-            path.write_bytes(text.encode("utf-8"))
+            temporary = path.with_name(path.name + ".fold")
+            temporary.write_bytes(text.encode("utf-8"))
+            temporary.replace(path)  # never a truncated changelog
         for fragment in fragments:
             if not dry_run:
                 fragment.path.unlink()
@@ -370,10 +402,7 @@ def unreleased_with_fragments(root: Path, product: Product) -> str | None:
     """``## [Unreleased]``'s body as the fold would leave it: the section a candidate's notes
     quote, with the fragments not yet folded. None without that heading."""
     text = (root / product.changelog).read_text(encoding="utf-8")
-    try:
-        folded = fold_text(product, text, read_fragments(root, product))
-    except ChangelogError:
-        return None
+    folded = fold_text(product, text, read_fragments(root, product))
     lines = folded.split("\n")
     start, end = _unreleased_span(lines)
     return "\n".join(lines[start + 1 : end]).strip()

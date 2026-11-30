@@ -187,7 +187,7 @@ def test_an_entry_already_under_unreleased_is_refused_not_added_twice(repo: Path
     )
     fragment = _fragment(repo, "1-a.added.md", "- **New.** n.\n")
     before = path.read_text(encoding="utf-8")
-    with pytest.raises(script.ChangelogError, match="already holds"):
+    with pytest.raises(script.ChangelogError, match="already in"):
         script.fold(repo)
     assert fragment.exists()
     assert path.read_text(encoding="utf-8") == before
@@ -205,6 +205,70 @@ def test_an_upgrade_step_of_an_older_release_is_not_a_duplicate(repo: Path) -> N
     _fragment(repo, "1-a.upgrade.md", "1. Run `opentide setup ci github --yes`.\n")
     script.fold(repo)
     assert "1. Run `opentide setup ci github --yes`." in _unreleased(repo)
+
+
+def test_two_parts_with_one_heading_are_refused_not_merged_silently(repo: Path) -> None:
+    script = _script()
+    path = repo / "CHANGELOG.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "## [Unreleased]\n",
+            "## [Unreleased]\n\n### Fixed\n\n- **A.** a.\n\n### Fixed\n\n- **B.** b.\n",
+        ),
+        encoding="utf-8",
+    )
+    _fragment(repo, "1-a.fixed.md", "- **C.** c.\n")
+    with pytest.raises(script.ChangelogError, match="two ### Fixed parts"):
+        script.fold(repo)
+
+
+def test_a_heading_with_trailing_spaces_is_the_same_part(repo: Path) -> None:
+    script = _script()
+    path = repo / "CHANGELOG.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "## [Unreleased]\n", "## [Unreleased]\n\n### Added  \n\n- **A.** a.\n"
+        ),
+        encoding="utf-8",
+    )
+    _fragment(repo, "1-b.added.md", "- **B.** b.\n")
+    script.fold(repo)
+    assert _unreleased(repo) == "\n### Added\n\n- **A.** a.\n- **B.** b.\n"
+
+
+def test_the_same_entry_in_two_fragments_is_refused(repo: Path) -> None:
+    script = _script()
+    _fragment(repo, "1-a.added.md", "- **Same.** s.\n")
+    _fragment(repo, "2-b.added.md", "- **Same.** s.\n")
+    with pytest.raises(script.ChangelogError, match="already in"):
+        script.fold(repo)
+
+
+def test_a_fragment_that_is_not_utf8_is_named_not_a_traceback(repo: Path) -> None:
+    script = _script()
+    path = repo / "changelog.d" / "5-bad.added.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"- **\xff**\n")
+    assert script.problems(repo) == ["changelog.d/5-bad.added.md: not UTF-8 text"]
+    with pytest.raises(script.ChangelogError, match="not UTF-8"):
+        script.fold(repo)
+
+
+def test_a_failed_write_leaves_no_truncated_changelog(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = _script()
+    _fragment(repo, "1-a.added.md", "- **New.** n.\n")
+    before = (repo / "CHANGELOG.md").read_bytes()
+
+    def broken(self: Path, target: object) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", broken)
+    with pytest.raises(OSError, match="disk full"):
+        script.fold(repo)
+    assert (repo / "CHANGELOG.md").read_bytes() == before
+    assert (repo / "changelog.d" / "1-a.added.md").exists()
 
 
 def test_a_dry_run_changes_nothing(repo: Path) -> None:
@@ -285,6 +349,9 @@ def test_well_formed_fragments_pass(repo: Path) -> None:
         ("1-a.added.md", "text\n", "Bold lead"),
         ("1-a.added.md", "### Added\n- **A.** a.\n", "no headings"),
         ("1-a.upgrade.md", "- If you X, do y.\n", "numbered"),
+        ("1-a.added.md", "  - **C.** c.\n", "the first line is an entry"),
+        ("1-a.upgrade.md", "1. If you X:\n  - nested\n", "indent a nested line by 3 spaces"),
+        ("1-a.added.md", "- **A.** a.\n nested\n", "indent a nested line by 2 spaces"),
     ],
 )
 def test_a_malformed_fragment_is_named_with_its_problem(
@@ -305,6 +372,8 @@ def test_a_malformed_fragment_is_named_with_its_problem(
         ("#### `no-such-crate`\n- **A.** a.\n", "names no crate the workspace publishes"),
         ("#### `opentide`\n- no lead\n", "Bold lead"),
         ("#### `opentide`\n- **A.** a.\n#### Themes\n- **B.** b.\n", "names no published crate"),
+        ("#### `opentide`\n", "holds no entry"),
+        ("#### `opentide`\n- **A.** a.\n#### Across crates\n", "holds no entry"),
     ],
 )
 def test_a_crates_fragment_names_a_published_crate(repo: Path, text: str, message: str) -> None:

@@ -558,6 +558,8 @@ def cargo_metadata() -> Mapping[str, Any]:
 
 def changed_paths(base: str, head: str) -> list[str] | None:
     """The files a pull request changes (base...head), or None when git cannot tell."""
+    if not base or not head:
+        return None  # nothing to diff: an empty answer would run nothing
     result = subprocess.run(
         ["git", "diff", "--no-renames", "--name-only", f"{base}...{head}"],
         cwd=ROOT,
