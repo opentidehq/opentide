@@ -576,3 +576,52 @@ fn a_tabular_query_parameter_is_a_table() {
         analyze(src, Dialect::Sentinel).diagnostics
     );
 }
+
+/// Runs the column pass over `src` in every dialect; an `arg_max` or
+/// `arg_min` with no column to return gave its assigned name nothing to name,
+/// and the pass indexed the empty list and panicked (#2272).
+fn analyzes_in_every_dialect(src: &str) {
+    for dialect in [Dialect::Core, Dialect::Sentinel, Dialect::Defender] {
+        let _ = analyze(src, dialect);
+        let _ = columns(src, dialect);
+    }
+}
+
+#[test]
+fn a_named_arg_max_with_no_arguments_does_not_panic() {
+    analyzes_in_every_dialect("T | summarize a = arg_max()");
+}
+
+#[test]
+fn a_named_arg_min_left_open_does_not_panic() {
+    analyzes_in_every_dialect("T | summarize a = arg_min(");
+}
+
+#[test]
+fn a_parenthesised_name_for_an_arg_max_with_no_arguments_does_not_panic() {
+    analyzes_in_every_dialect("T | summarize (a) = arg_max()");
+}
+
+/// `*` copies the input's columns, and an unknown table has none the pass knows.
+#[test]
+fn a_named_arg_max_whose_star_copies_nothing_does_not_panic() {
+    analyzes_in_every_dialect("T | summarize a = arg_max(*)");
+}
+
+/// The output is unknown after an `arg_max` with no columns, as after one
+/// whose columns the pass cannot work out: a column read after it is not
+/// flagged.
+#[test]
+fn an_arg_max_with_no_columns_leaves_the_output_unknown() {
+    for src in [
+        "SecurityEvent | summarize a = arg_max(tolower(Account)) | where Nope == 1",
+        "SecurityEvent | summarize a = arg_max() | where Nope == 1",
+        "SecurityEvent | summarize (a) = arg_min() | where Nope == 1",
+    ] {
+        assert!(
+            column_errors(src).is_empty(),
+            "{src}: {:?}",
+            column_errors(src)
+        );
+    }
+}
