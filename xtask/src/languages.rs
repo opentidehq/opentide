@@ -9,6 +9,11 @@
 //! language's findings without `ENGINE_REFERENCES`, a pull request to a parser
 //! crate skips the WASM job without `PARSER_CRATES`).
 //!
+//! Where each part lives inside the crate is [`LAYOUT`], ADR 0017's table of
+//! roles (`docs/internal/adr/0017-language-crate-layout.md`): one row a role,
+//! with its path, its shape (a file, or a file that may be a directory) and
+//! when it is required.
+//!
 //! The gaps that predate the check are in [`EXCEPTIONS`], each with the issue
 //! or ADR that owns it. An exception that no longer waives a missing artefact
 //! fails too, so the table only shrinks.
@@ -55,7 +60,7 @@ pub enum Artefact {
     Crate,
     /// `readme = "../COMPONENT.md"` in the crate's manifest.
     CrateReadme,
-    /// `crates/opentide-<id>/AGENTS.md`.
+    /// `crates/opentide-<id>/AGENTS.md` ([`LAYOUT`]'s `guide`).
     AgentsMd,
     /// A member and a `[workspace.dependencies]` entry in the root `Cargo.toml`.
     Workspace,
@@ -67,9 +72,9 @@ pub enum Artefact {
     ParserCrates,
     /// `scripts/engine/check-io-free.sh`.
     IoFree,
-    /// `src/<id>.ungram`.
+    /// `src/<id>.ungram` ([`LAYOUT`]'s `ungram`).
     Ungram,
-    /// `src/generated/ast.rs`, from `cargo xtask codegen`.
+    /// `src/generated/ast.rs`, from `cargo xtask codegen` ([`LAYOUT`]'s `ast`).
     GeneratedAst,
     /// A use of the generated `ast` module outside `generated/`, other than
     /// its conformance hooks (`ast::RULES`, `ast::exercise`).
@@ -132,10 +137,94 @@ pub enum Artefact {
     FuzzScript,
     /// Its seeds row in `fuzz/README.md`.
     FuzzSeeds,
+    /// A role of [`LAYOUT`] that no artefact above stands for, by its name
+    /// (`check`, `lexer corpus`).
+    Layout(&'static str),
+}
+
+/// What a [`Slot`]'s path may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// A file.
+    File,
+    /// A file `<name>.rs`, or the directory `<name>/` with its `mod.rs`.
+    FileOrDir,
+}
+
+/// When a [`Slot`] is required.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    /// For every query language.
+    Always,
+    /// When the crate has its `.ungram` ([`Artefact::Ungram`]).
+    WithUngram,
+    /// When `data/catalogs/<id>/` exists.
+    WithCatalog,
+}
+
+/// One role of the crate layout.
+#[derive(Debug, Clone, Copy)]
+pub struct Slot {
+    /// The artefact the role is: [`Artefact::Layout`] with the role's name,
+    /// or the artefact that already stood for it.
+    pub artefact: Artefact,
+    /// The role's path under `crates/opentide-<id>/` (`<id>` the language).
+    pub path: &'static str,
+    /// A file, or a file that may be a directory.
+    pub shape: Shape,
+    /// When it is required.
+    pub when: When,
+    /// What the role holds.
+    pub what: &'static str,
+}
+
+/// The layout of a query-language crate: ADR 0017's table, one row a role.
+/// The optional files (`src/ast_ext.rs`, `src/tests.rs`) and the domain
+/// modules beside these are not checked. One row a line: the table reads
+/// as ADR 0017's.
+#[rustfmt::skip]
+pub const LAYOUT: &[Slot] = &[
+    slot(Artefact::AgentsMd, "AGENTS.md", Shape::File, When::Always, "the crate's guide"),
+    slot(Artefact::Layout("lib"), "src/lib.rs", Shape::File, When::Always, "the public API and dispatch"),
+    slot(Artefact::Layout("syntax"), "src/syntax.rs", Shape::FileOrDir, When::Always, "SyntaxKind, Lang, SyntaxNode, SyntaxToken"),
+    slot(Artefact::Layout("lexer"), "src/lexer.rs", Shape::FileOrDir, When::Always, "the lexer"),
+    slot(Artefact::Layout("parser"), "src/parser.rs", Shape::FileOrDir, When::Always, "the grammar"),
+    slot(Artefact::Ungram, "src/<id>.ungram", Shape::File, When::Always, "the tree's shape"),
+    slot(Artefact::GeneratedAst, "src/generated/ast.rs", Shape::File, When::WithUngram, "the typed AST (cargo xtask codegen)"),
+    slot(Artefact::Layout("check"), "src/check.rs", Shape::FileOrDir, When::Always, "the one walk: the diagnostics"),
+    slot(Artefact::Layout("highlight"), "src/highlight.rs", Shape::FileOrDir, When::Always, "a token's capture"),
+    slot(Artefact::Layout("assist"), "src/assist.rs", Shape::FileOrDir, When::Always, "hover, completion and signature help"),
+    slot(Artefact::Layout("catalog"), "src/catalog.rs", Shape::FileOrDir, When::WithCatalog, "Catalog::cached()"),
+    slot(Artefact::Layout("catalog model"), "src/catalog_model.rs", Shape::File, When::WithCatalog, "the catalog files' serde model"),
+    slot(Artefact::Layout("lexer corpus"), "tests/lexer_corpus.rs", Shape::File, When::Always, "the lexer over the corpus"),
+    slot(Artefact::Layout("parser corpus"), "tests/parser_corpus.rs", Shape::File, When::Always, "the parser over the corpus"),
+    slot(Artefact::Layout("ast conformance"), "tests/ast_conformance.rs", Shape::File, When::WithUngram, "the corpus trees against the .ungram"),
+    slot(Artefact::Layout("parser depth"), "tests/parser_depth.rs", Shape::File, When::Always, "max_depth and TooDeep at the nesting floor"),
+    slot(Artefact::Layout("long runs"), "tests/long_runs.rs", Shape::File, When::Always, "n against 4n growth"),
+    slot(Artefact::Layout("keywords"), "tests/keywords.rs", Shape::File, When::Always, "the KEYWORDS table against the lexer"),
+    slot(Artefact::Layout("trees"), "tests/trees.rs", Shape::File, When::Always, "tree snapshots"),
+];
+
+/// A row of [`LAYOUT`].
+const fn slot(
+    artefact: Artefact,
+    path: &'static str,
+    shape: Shape,
+    when: When,
+    what: &'static str,
+) -> Slot {
+    Slot {
+        artefact,
+        path,
+        shape,
+        when,
+        what,
+    }
 }
 
 impl Artefact {
-    /// Every artefact, in the order the check reports them.
+    /// Every artefact but the [`LAYOUT`] roles of their own
+    /// ([`Artefact::Layout`]); [`Artefact::every`] adds them.
     pub const ALL: &'static [Self] = &[
         Self::Crate,
         Self::CrateReadme,
@@ -179,22 +268,46 @@ impl Artefact {
         Self::FuzzSeeds,
     ];
 
+    /// Every artefact, in the order the check reports them: the [`LAYOUT`]
+    /// roles in the table's order, then the rest of [`Artefact::ALL`].
+    #[must_use]
+    pub fn every() -> Vec<Self> {
+        let layout = LAYOUT.iter().map(|slot| slot.artefact);
+        let rest = Self::ALL
+            .iter()
+            .copied()
+            .filter(|artefact| artefact.slot().is_none());
+        layout.chain(rest).collect()
+    }
+
+    /// The [`LAYOUT`] row of this artefact, if it is a role of the layout.
+    #[must_use]
+    pub fn slot(self) -> Option<&'static Slot> {
+        LAYOUT.iter().find(|slot| slot.artefact == self)
+    }
+
     /// The artefact this one is checked only after: without a `.ungram`
     /// there is no generated AST to use or conform to.
     #[must_use]
-    pub const fn requires(self) -> Option<Self> {
+    pub fn requires(self) -> Option<Self> {
         match self {
             Self::CrateReadme => Some(Self::Crate),
             Self::GeneratedAst | Self::AstConformance => Some(Self::Ungram),
             Self::AstUsed => Some(Self::GeneratedAst),
-            _ => None,
+            _ => self
+                .slot()
+                .filter(|slot| slot.when == When::WithUngram)
+                .map(|_| Self::Ungram),
         }
     }
 
     /// What is missing, and where it goes.
     #[must_use]
-    pub const fn describe(self) -> &'static str {
-        match self {
+    pub fn describe(self) -> String {
+        if let Self::Layout(role) = self {
+            return describe_role(role);
+        }
+        let text: &'static str = match self {
             Self::Crate => "its crate (crates/opentide-<id>/Cargo.toml)",
             Self::CrateReadme => "readme = \"../COMPONENT.md\" in crates/opentide-<id>/Cargo.toml",
             Self::AgentsMd => "its agent guide (crates/opentide-<id>/AGENTS.md)",
@@ -283,7 +396,33 @@ impl Artefact {
             Self::FuzzMatrix => "the fuzz matrix (.github/workflows/engine-fuzz.yml)",
             Self::FuzzScript => "the language targets of scripts/engine/fuzz.sh",
             Self::FuzzSeeds => "its seeds row (fuzz/README.md)",
-        }
+            Self::Layout(_) => "",
+        };
+        text.to_owned()
+    }
+}
+
+/// What a missing [`LAYOUT`] role of its own is, and where it goes.
+fn describe_role(role: &'static str) -> String {
+    match LAYOUT
+        .iter()
+        .find(|slot| slot.artefact == Artefact::Layout(role))
+    {
+        Some(slot) => format!(
+            "its {role}, {} ({}{}), crates/opentide-<id>/{} (ADR 0017)",
+            slot.what,
+            match slot.shape {
+                Shape::File => "a file",
+                Shape::FileOrDir => "a file or a directory with its mod.rs",
+            },
+            match slot.when {
+                When::Always => "",
+                When::WithUngram => ", with a .ungram",
+                When::WithCatalog => ", with data/catalogs/<id>/",
+            },
+            slot.path
+        ),
+        None => format!("the role `{role}`, which ADR 0017's LAYOUT does not name"),
     }
 }
 
@@ -303,12 +442,6 @@ pub struct Exception {
 /// The grandfathered gaps. Remove an entry with the change that closes it; a
 /// new language gets none.
 pub const EXCEPTIONS: &[Exception] = &[
-    Exception {
-        language: "falco",
-        artefact: Artefact::Ungram,
-        owner: "#1612",
-        why: "a ported libsinsp verdict parser beside a rowan tree that only highlights",
-    },
     Exception {
         language: "exabeam",
         artefact: Artefact::Ungram,
@@ -334,18 +467,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         why: "reads yara-x-parser's CST and AST: YARA-X is the language (#1225, decision 7.3)",
     },
     Exception {
-        language: "datadog",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "checks and assists match SyntaxKind and walk children by hand",
-    },
-    Exception {
-        language: "cql",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "checks and assists match SyntaxKind and walk children by hand",
-    },
-    Exception {
         language: "spl",
         artefact: Artefact::AstUsed,
         owner: "#2236",
@@ -357,7 +478,112 @@ pub const EXCEPTIONS: &[Exception] = &[
         owner: "#2236",
         why: "only the conformance hooks of src/inspect.rs read the generated AST",
     },
+    // ADR 0017's layout (#2239): each entry says where the role is today, or
+    // "none" for a part the crate lacks. A crate's rename pull request removes
+    // its entries.
+    layout("kql", "check", "src/diagnose.rs"),
+    layout("kql", "assist", "src/lib.rs"),
+    layout("kql", "catalog", "src/tables.rs"),
+    layout("kql", "catalog model", "src/tables_model.rs"),
+    layout("kql", "ast conformance", "tests/ast_accessors.rs"),
+    layout("kql", "parser depth", "none in the crate"),
+    layout("kql", "long runs", "none"),
+    layout("kql", "trees", "none"),
+    layout("spl", "lexer", "src/syntax/lexer.rs"),
+    layout("spl", "parser", "src/syntax/parser.rs"),
+    layout("spl", "check", "src/syntax/analyze.rs, src/scan.rs"),
+    layout("spl", "highlight", "src/syntax/analyze.rs"),
+    layout("spl", "assist", "src/lib.rs"),
+    layout("spl", "catalog", "src/index.rs"),
+    layout("spl", "parser corpus", "tests/*_parse.rs"),
+    layout("spl", "ast conformance", "tests/conformance.rs"),
+    layout("spl", "parser depth", "tests/depth.rs"),
+    layout("spl", "long runs", "none"),
+    layout("spl", "trees", "tests/*_parse.rs"),
+    layout("esql", "check", "src/gates.rs, src/lib.rs"),
+    layout("esql", "highlight", "src/lib.rs"),
+    layout("esql", "assist", "src/lib.rs"),
+    layout("esql", "long runs", "none"),
+    layout("esql", "keywords", "none"),
+    layout("esql", "trees", "tests/parser_snapshots.rs"),
+    layout("eql", "check", "src/semantics.rs"),
+    layout("eql", "assist", "src/lib.rs"),
+    layout("eql", "catalog", "src/lib.rs"),
+    layout("eql", "catalog model", "src/lib.rs"),
+    layout("eql", "trees", "tests/parser_trees.rs"),
+    layout("kuery", "lexer", "src/syntax.rs"),
+    layout("kuery", "check", "src/lib.rs"),
+    layout("kuery", "highlight", "src/lib.rs"),
+    layout("kuery", "assist", "src/lib.rs"),
+    layout("kuery", "lexer corpus", "none"),
+    layout("kuery", "parser corpus", "tests/trees.rs"),
+    layout("kuery", "parser depth", "none in the crate"),
+    layout("lucene", "lexer", "src/syntax.rs"),
+    layout("lucene", "check", "src/lib.rs, src/tree.rs"),
+    layout("lucene", "highlight", "src/lib.rs"),
+    layout("lucene", "assist", "src/lib.rs"),
+    layout("lucene", "lexer corpus", "none"),
+    layout("lucene", "parser corpus", "tests/parses_corpus.rs"),
+    layout("lucene", "parser depth", "none in the crate"),
+    layout("lucene", "keywords", "none"),
+    layout("falco", "lexer", "src/syntax.rs"),
+    layout("falco", "check", "src/lib.rs"),
+    layout("falco", "highlight", "src/lib.rs"),
+    layout("falco", "assist", "src/lib.rs"),
+    layout("falco", "lexer corpus", "none"),
+    layout("falco", "parser corpus", "tests/trees.rs"),
+    layout("falco", "parser depth", "none in the crate"),
+    layout("cql", "trees", "tests/parser_trees.rs"),
+    layout("yara", "highlight", "src/cst.rs"),
+    layout("yara", "assist", "src/editor.rs"),
+    layout("yara", "long runs", "tests/cst_long_runs.rs"),
+    layout("yara", "keywords", "none"),
+    layout("yara", "trees", "none"),
+    layout("exabeam", "lexer", "src/syntax.rs"),
+    layout("exabeam", "parser", "src/cst.rs"),
+    layout("exabeam", "highlight", "src/cst.rs"),
+    layout("exabeam", "lexer corpus", "none"),
+    layout("exabeam", "parser corpus", "tests/trees.rs"),
+    layout("exabeam", "parser depth", "none in the crate"),
+    layout("yaral", "check", "src/analysis/checker.rs"),
+    layout("yaral", "highlight", "src/analysis/highlight.rs"),
+    layout("yaral", "assist", "src/editor.rs"),
+    layout("yaral", "ast conformance", "tests/ast_accessors.rs"),
+    layout("yaral", "parser depth", "none in the crate"),
+    layout("yaral", "keywords", "none"),
+    layout("datadog", "highlight", "src/check.rs"),
+    layout("datadog", "lexer corpus", "none"),
+    layout("datadog", "parser corpus", "tests/trees.rs"),
+    // YARA's subset (ADR 0012 §7.3, ADR 0017 §4): its syntax, lexer, grammar
+    // and their tests are yara-x-parser's. These entries stay.
+    yara_x("syntax"),
+    yara_x("lexer"),
+    yara_x("parser"),
+    yara_x("lexer corpus"),
+    yara_x("parser corpus"),
+    yara_x("parser depth"),
 ];
+
+/// A deviation from ADR 0017's layout, owned by #2239: `today` says where
+/// the role is, or `none`.
+const fn layout(language: &'static str, role: &'static str, today: &'static str) -> Exception {
+    Exception {
+        language,
+        artefact: Artefact::Layout(role),
+        owner: "#2239",
+        why: today,
+    }
+}
+
+/// A role of ADR 0017's layout that YARA leaves to yara-x-parser (ADR 0012).
+const fn yara_x(role: &'static str) -> Exception {
+    Exception {
+        language: "yara",
+        artefact: Artefact::Layout(role),
+        owner: "ADR 0012",
+        why: "yara-x-parser's: YARA-X is the language (ADR 0017 section 4)",
+    }
+}
 
 /// A failure of the check.
 #[derive(Debug, PartialEq, Eq)]
@@ -511,7 +737,10 @@ pub fn check(
     let mut waived = BTreeSet::new();
     for language in languages {
         let mut absent = BTreeSet::new();
-        for &artefact in Artefact::ALL {
+        for artefact in Artefact::every() {
+            if !files.applies(language, artefact) {
+                continue;
+            }
             if artefact
                 .requires()
                 .is_some_and(|first| absent.contains(&first))
@@ -544,6 +773,13 @@ pub fn check(
             report.violations.push(Violation::BadException {
                 language,
                 why: "not a query language (LanguageId::QUERY_LANGUAGES)",
+            });
+        } else if matches!(exception.artefact, Artefact::Layout(_))
+            && exception.artefact.slot().is_none()
+        {
+            report.violations.push(Violation::BadException {
+                language,
+                why: "a layout exception names a role of LAYOUT (ADR 0017)",
             });
         } else if !is_owner(exception.owner) || exception.why.is_empty() {
             report.violations.push(Violation::BadException {
@@ -630,6 +866,29 @@ impl Files {
         self.root.join(relative).is_file()
     }
 
+    /// Whether `artefact` is required of `language` at all: a [`LAYOUT`]
+    /// role `When::WithCatalog` only when `data/catalogs/<id>/` exists.
+    fn applies(&self, language: &Language, artefact: Artefact) -> bool {
+        artefact.slot().is_none_or(|slot| {
+            slot.when != When::WithCatalog
+                || self.root.join("data/catalogs").join(language.id).is_dir()
+        })
+    }
+
+    /// Whether the crate of `language` has `slot`'s path, in its shape.
+    fn has_slot(&self, language: &Language, slot: &Slot) -> bool {
+        let path = format!(
+            "crates/opentide-{}/{}",
+            language.id,
+            slot.path.replace("<id>", language.id)
+        );
+        self.is_file(&path)
+            || (slot.shape == Shape::FileOrDir
+                && path
+                    .strip_suffix(".rs")
+                    .is_some_and(|stem| self.is_file(&format!("{stem}/mod.rs"))))
+    }
+
     /// The text of every `.rs` file under `relative`, but `skip`'s subtree.
     fn rust_files(&self, relative: &str, skip: Option<&str>) -> Vec<String> {
         let mut out = Vec::new();
@@ -680,6 +939,9 @@ impl Files {
         let variant = &language.variant;
         let krate = format!("opentide-{id}");
         let prefix = format!("{id}_");
+        if let Some(slot) = artefact.slot() {
+            return self.has_slot(language, slot);
+        }
         match artefact {
             Artefact::Crate => self
                 .text(&format!("crates/{krate}/Cargo.toml"))
@@ -687,7 +949,6 @@ impl Files {
             Artefact::CrateReadme => self
                 .text(&format!("crates/{krate}/Cargo.toml"))
                 .contains("readme = \"../COMPONENT.md\""),
-            Artefact::AgentsMd => self.is_file(&format!("crates/{krate}/AGENTS.md")),
             Artefact::Workspace => {
                 let manifest = self.text("Cargo.toml");
                 manifest.contains(&format!("\"crates/{krate}\""))
@@ -711,8 +972,11 @@ impl Files {
                 .text("scripts/engine/check-io-free.sh")
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
                 .any(|word| word == krate),
-            Artefact::Ungram => self.is_file(&format!("crates/{krate}/src/{id}.ungram")),
-            Artefact::GeneratedAst => self.is_file(&format!("crates/{krate}/src/generated/ast.rs")),
+            // Read through LAYOUT above.
+            Artefact::AgentsMd
+            | Artefact::Ungram
+            | Artefact::GeneratedAst
+            | Artefact::Layout(_) => false,
             Artefact::AstUsed => {
                 let own = krate.replace('-', "_");
                 self.rust_files(

@@ -1,10 +1,14 @@
 //! `cargo xtask` as a command: the cases in tests/cmd/*.trycmd run the built
-//! binary and compare its output and exit status (trycmd; `TRYCMD=overwrite`
-//! rewrites the expected output after an intended change).
+//! binary and compare its output and exit status (crates/testdata/cmd_cases.rs;
+//! `SNAPSHOTS=overwrite` rewrites the expected output after an intended
+//! change).
+
+#[path = "../../crates/testdata/cmd_cases.rs"]
+mod cmd_cases;
 
 #[test]
 fn cli() {
-    trycmd::TestCases::new()
-        .register_bin("xtask", std::path::Path::new(env!("CARGO_BIN_EXE_xtask")))
-        .case("tests/cmd/*.trycmd");
+    cmd_cases::Cases::default()
+        .bin("xtask", env!("CARGO_BIN_EXE_xtask"))
+        .run("tests/cmd");
 }

@@ -16,6 +16,8 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/tutorial.rs"]
 mod tutorial;
 
@@ -72,6 +74,9 @@ fn spawn(repo: &Path, home: &Path, extra: &[(&str, &str)]) -> Session {
     command.env("PATH", std::env::var("PATH").unwrap_or_default());
     command.env("HOME", home);
     command.env("TERM", "xterm-256color");
+    for (name, value) in isolate::env() {
+        command.env(name, value);
+    }
     for (name, value) in extra {
         command.env(name, value);
     }

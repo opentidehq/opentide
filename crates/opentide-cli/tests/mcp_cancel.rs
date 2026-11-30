@@ -16,6 +16,9 @@
     reason = "a test helper: a stand-in or a child that fails is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -175,6 +178,7 @@ fn start() -> (Session, tempfile::TempDir) {
         .args(["mcp", "start"])
         .current_dir(&ws)
         .env_clear()
+        .envs(isolate::env())
         .env("HOME", &home)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default());
     // Winsock does not start without them.
