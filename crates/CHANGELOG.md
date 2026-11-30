@@ -162,6 +162,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **KQL rejects a `top` without `by`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)), as Kusto does: `T | top 10` passed.
 - **`analyze` no longer panics on a named `arg_max` with no columns** ([opentide#2272](https://github.com/opentidehq/opentide/issues/2272)). `T | summarize a = arg_max()`, `a = arg_min(`, `(a) = arg_max()` and `a = arg_max(*)` over an input with no known column indexed an empty list. The pass now leaves the `summarize` output open, as for an `arg_max` whose columns it cannot work out.
 
+#### `opentide-spl`
+
+- **`analyze` takes linear time on a query of many argumentless commands** ([opentide#2285](https://github.com/opentidehq/opentide/pull/2285)). Each empty `where`, `search`, `fields`, `lookup`, `inputlookup` or `stats` re-read the whole query or subsearch it was in: 8,000 `| where` stages took 8.8 s in a debug build. They take 0.13 s.
+
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
