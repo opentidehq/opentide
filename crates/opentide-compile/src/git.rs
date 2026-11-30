@@ -472,16 +472,6 @@ fn refused(message: String) -> gix_error::Error {
     gix_error::Message::new(message).raise()
 }
 
-/// Resolves the revisions `gix_revision::spec::parse` reads, as git does:
-/// references (partial names searched as git does: `refs/`, tags, heads,
-/// remotes), object ids and their prefixes, parent and ancestor steps,
-/// reflog entries (`HEAD@{1}`, `main@{yesterday}`), the branches checked out
-/// before (`@{-1}`), a branch's upstream (`@{u}`) and message searches
-/// (`:/fix`, `HEAD^{/fix}`). What names no single commit is refused: ranges,
-/// paths (`HEAD:file`, `:file`), trees and blobs; and `@{push}`, whose
-/// branch depends on the push configuration. Without `every_form`, the
-/// forms that name no commit a CI run diffs (reflogs, earlier branches,
-/// upstreams, message searches) are refused as well.
 /// Why a reflog revision (`@{n}`, `@{<date>}`, `@{-n}`) names no commit:
 /// the refusal `git rev-parse` gives, in opentide's words.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -506,6 +496,16 @@ enum ReflogError {
     FewCheckouts(usize),
 }
 
+/// Resolves the revisions `gix_revision::spec::parse` reads, as git does:
+/// references (partial names searched as git does: `refs/`, tags, heads,
+/// remotes), object ids and their prefixes, parent and ancestor steps,
+/// reflog entries (`HEAD@{1}`, `main@{yesterday}`), the branches checked out
+/// before (`@{-1}`), a branch's upstream (`@{u}`) and message searches
+/// (`:/fix`, `HEAD^{/fix}`). What names no single commit is refused: ranges,
+/// paths (`HEAD:file`, `:file`), trees and blobs; and `@{push}`, whose
+/// branch depends on the push configuration. Without `every_form`, the
+/// forms that name no commit a CI run diffs (reflogs, earlier branches,
+/// upstreams, message searches) are refused as well.
 struct Resolve<'r> {
     repo: &'r Repo,
     /// Whether reflogs, earlier branches, upstreams and message searches
