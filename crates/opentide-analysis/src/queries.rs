@@ -257,7 +257,7 @@ impl Profiles {
                 return Ok(None);
             }
             let bytes = fs.read(&path).map_err(|error| error.to_string())?;
-            decode(&bytes).map(Some)
+            decode(&bytes).map(Some).map_err(|error| error.to_string())
         };
         let (datasets, visibility_problem) = match read(VISIBILITY_CONFIGURATION).and_then(|text| {
             crate::Datasets::of_workspace(text.as_deref()).map_err(|error| error.to_string())
@@ -857,9 +857,9 @@ fn block_advisories(
 /// # Errors
 ///
 /// The bytes are not UTF-8.
-pub fn decode(bytes: &[u8]) -> Result<String, String> {
+pub fn decode(bytes: &[u8]) -> Result<String, std::str::Utf8Error> {
     let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let text = std::str::from_utf8(body).map_err(|error| error.to_string())?;
+    let text = std::str::from_utf8(body)?;
     Ok(universal_newlines(text).into_owned())
 }
 
@@ -1466,6 +1466,14 @@ mod tests {
     fn files_are_read_as_text_mode_reads_them() {
         assert_eq!(decode(b"\xef\xbb\xbfa\r\nb\rc\n").unwrap(), "a\nb\nc\n");
         assert!(decode(b"\xff").is_err());
+        // The error says where the text stops being UTF-8, past a byte-order
+        // mark, and reads as the standard library's.
+        let error = decode(b"\xef\xbb\xbfab\xff").unwrap_err();
+        assert_eq!(error.valid_up_to(), 2);
+        assert_eq!(
+            error.to_string(),
+            "invalid utf-8 sequence of 1 bytes from index 2"
+        );
         assert!(matches!(universal_newlines("a\nb"), Cow::Borrowed(_)));
     }
 

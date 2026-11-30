@@ -1014,12 +1014,12 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         let problem = match std::fs::read(&file_path) {
             Err(error) => Some(os_problem(&error)),
             Ok(bytes) => match crate::queries::decode(&bytes) {
-                Err(_) => {
+                Err(error) => {
                     let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-                    let at = std::str::from_utf8(body)
-                        .err()
-                        .map_or(0, |error| error.valid_up_to());
-                    Some(opentide_workspace::load::not_utf8_problem(body, at))
+                    Some(opentide_workspace::load::not_utf8_problem(
+                        body,
+                        error.valid_up_to(),
+                    ))
                 }
                 Ok(text) if text.trim().is_empty() => Some("it holds no query".to_owned()),
                 Ok(text) => {

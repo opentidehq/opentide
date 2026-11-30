@@ -1213,7 +1213,9 @@ pub fn inflight_shards(cx: &Context<'_>) -> Report {
         for path in changed_object_files(&root, cx) {
             let text = std::fs::read(&path)
                 .map_err(|error| format!("{}: {error}", path.display()))
-                .and_then(|bytes| crate::queries::decode(&bytes))?;
+                .and_then(|bytes| {
+                    crate::queries::decode(&bytes).map_err(|error| error.to_string())
+                })?;
             let document = opentide_schema::node::load(&text)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
             let Some(body) = document
