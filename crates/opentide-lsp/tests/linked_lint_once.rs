@@ -240,3 +240,48 @@ fn a_link_s_lint_findings_are_not_the_findings_of_a_file_with_none_of_its_own() 
         assert!(lint(&found).is_empty(), "watch {watch}: {found:?}");
     }
 }
+
+/// `rules/c.yaml` is a link to `rules/d.yaml` and open; `d.yaml` is deleted,
+/// so the link leads to nothing (it resolves to itself); then `c.yaml` is
+/// written as a file again. Lint's findings of the file are its own, as for
+/// a server that starts on the disk as it is (seeds 1560, 2265, 3568 of the
+/// differential test with its restrictions lifted).
+#[test]
+fn a_link_that_led_to_nothing_and_is_a_file_again_has_lint_s_findings() {
+    let scratch = Scratch::new("linked-lint-self");
+    let root = &scratch.0;
+    std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+    let rules = root.join("objects/rules");
+    let (c, d) = (rules.join("c.yaml"), rules.join("d.yaml"));
+    std::fs::write(&d, rule(1)).unwrap();
+    std::fs::write(&c, rule(2)).unwrap();
+    let watched = |kept: &mut Client, path: &Path, kind: u32| {
+        kept.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": file_uri(path), "type": kind }] }),
+        );
+    };
+
+    let mut kept = Client::start(root, true);
+    kept.workspace();
+    std::fs::remove_file(&c).unwrap();
+    std::os::unix::fs::symlink(&d, &c).unwrap();
+    watched(&mut kept, &c, 2);
+    let buffer = rule(1);
+    kept.open_text(&c, &buffer);
+    kept.pull(&c);
+    kept.workspace();
+    std::fs::remove_file(&d).unwrap();
+    watched(&mut kept, &d, 3);
+    kept.pull(&c);
+    std::fs::remove_file(&c).unwrap();
+    std::fs::write(&c, rule(3)).unwrap();
+    watched(&mut kept, &c, 2);
+    let found = kept.pull(&c);
+
+    let mut fresh = Client::start(root, true);
+    fresh.open_text(&c, &buffer);
+    let expected = fresh.pull(&c);
+    assert_eq!(found, expected);
+    assert_eq!(lint(&found).len(), 2, "{found:?}");
+}

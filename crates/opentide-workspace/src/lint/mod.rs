@@ -2371,11 +2371,15 @@ impl crate::Workspace {
         );
         // A link and the file it names are one file: when the run lints the
         // file under its own name, the findings of the link are not its
-        // own (#2315).
+        // own (#2315). A link that leads to itself (to nothing, or in a
+        // loop) names no other file, and its findings are its own.
         findings.retain(|finding| {
-            let own = finding.diagnostic.file_path.as_ref();
-            !own.and_then(|path| self.links().get(path))
-                .is_some_and(|target| linted.contains(target))
+            let Some(path) = finding.diagnostic.file_path.as_ref() else {
+                return true;
+            };
+            self.links()
+                .get(path)
+                .is_none_or(|target| target == path || !linted.contains(target))
         });
         findings
     }
