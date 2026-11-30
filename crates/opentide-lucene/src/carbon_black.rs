@@ -2,7 +2,7 @@
 //! Black dialect checks fields against and documents them from
 //! (`data/catalogs/carbon_black/fields.toml`, with its sources).
 
-use crate::Cx;
+use crate::check::Cx;
 use crate::tree::Node;
 use opentide_core::{CompletionItem, Diagnostic, codes};
 use serde::Deserialize;
