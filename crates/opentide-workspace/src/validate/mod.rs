@@ -2172,7 +2172,16 @@ impl Workspace {
             .get("rule")
             .into_iter()
             .flat_map(|objects| objects.values())
-            .filter(|object| wanted.contains(&object.path))
+            // A rule is the file it was read from, or the link to a file in
+            // `wanted`: the rule of a UUID two paths name stands in the
+            // index at the later path (#2315).
+            .filter(|object| {
+                wanted.contains(&object.path)
+                    || self
+                        .links()
+                        .get(&object.path)
+                        .is_some_and(|target| wanted.contains(target))
+            })
             .filter_map(|object| {
                 let subject = Subject {
                     uuid: &object.uuid,

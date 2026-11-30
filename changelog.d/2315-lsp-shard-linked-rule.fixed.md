@@ -1,0 +1,1 @@
+- **An open rule shows its deployment state shard's finding when a link to it stands for the rule** ([#2315](https://github.com/opentidehq/opentide/issues/2315)). When one rule file is a link to another, the editor listed the shard's finding on the rule only for a server that had just started. It is listed on the open rule either way.
