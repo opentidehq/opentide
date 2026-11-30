@@ -13,6 +13,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -359,8 +362,12 @@ fn run_doctor(
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
     let env = Env::from_pairs(
-        env.iter()
-            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        isolate::env()
+            .into_iter()
+            .chain(
+                env.iter()
+                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
+            )
             .chain([("HOME".to_owned(), home.display().to_string())]),
     );
     let mut out = Vec::new();

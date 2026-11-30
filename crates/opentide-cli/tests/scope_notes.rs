@@ -11,6 +11,9 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use opentide_cli::env::Env;
 use opentide_cli::logging::Sink;
 use opentide_cli::{Host, run};
@@ -64,12 +67,10 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = isolate::command(&mut std::process::Command::new("git"))
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(args)
         .current_dir(dir)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output()
         .unwrap();
     assert!(output.status.success(), "git {args:?}");
