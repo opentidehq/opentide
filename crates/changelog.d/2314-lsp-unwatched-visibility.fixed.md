@@ -1,2 +1,2 @@
 #### `opentide-lsp`
-- **A client that watches no files gets `visibility.toml`'s datasets as they are on disk** ([opentide#2314](https://github.com/opentidehq/opentide/issues/2314)). Each batch read the object files again but not the declared datasets, so a closed file's query findings (`kql_table_not_declared`) kept the datasets of the last installation. A batch that finds the file's text changed installs them again.
+- **A client with no file watcher gets `visibility.toml` changes** ([opentide#2314](https://github.com/opentidehq/opentide/issues/2314)). Closed files kept the declared datasets of the last install, so `kql_table_not_declared` stayed missing. The server now installs them again when the file's text changes.

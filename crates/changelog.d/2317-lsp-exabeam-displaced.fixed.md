@@ -1,2 +1,2 @@
 #### `opentide-workspace`
-- **A run narrowed to a rule file that a later file displaced makes the Exabeam name check for its UUID** ([opentide#2317](https://github.com/opentidehq/opentide/issues/2317)). The check is the UUID's and is filed on its first file. A run over every object reported it there; a run narrowed to that file looked only at the rules whose own file was selected, so it found nothing, and a kept language server and a fresh one differed.
+- **`validate` narrowed to a displaced rule file reports `exabeam_name_duplicate`** ([opentide#2317](https://github.com/opentidehq/opentide/issues/2317)). With two rule files of one UUID, a run narrowed to the first file found nothing, though a run over every object reports the clash there. The two runs now agree.
