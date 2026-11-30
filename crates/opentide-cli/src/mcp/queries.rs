@@ -8,6 +8,7 @@ use super::tools::{Context, next_action, quote};
 use crate::commands::validate_query::{live_query_platforms, offline_languages};
 use crate::json::{Json, Object};
 use crate::queries::Profiles;
+use opentide_schema::platforms::PlatformId;
 
 /// `run_query`'s default row limit (`MAX_QUERY_ROWS`).
 pub const MAX_QUERY_ROWS: i64 = 100;
@@ -17,22 +18,29 @@ pub fn query_platforms() -> Vec<&'static str> {
     crate::commands::query::query_platforms()
 }
 
-/// The language a platform's query is in when the call names none.
+/// The language a platform's query is in when the call names none. A
+/// platform that is not a built-in one (a plugin's) is KQL's.
 fn default_language(platform: &str) -> &'static str {
+    PlatformId::parse(platform).map_or("kql", builtin_default_language)
+}
+
+/// [`default_language`] for a built-in platform: a platform added to the
+/// registry fails to compile here until it names its language.
+const fn builtin_default_language(platform: PlatformId) -> &'static str {
     match platform {
-        "splunk" => "spl",
-        "carbon_black_cloud" | "graylog" => "lucene",
-        "elastic" => "kuery",
-        "sysdig" => "falco",
-        "crowdstrike" => "cql",
-        "exabeam" => "exabeam",
-        "datadog" => "datadog",
+        PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::SentinelOne => "kql",
+        PlatformId::Splunk => "spl",
+        PlatformId::CarbonBlackCloud | PlatformId::Graylog => "lucene",
+        PlatformId::Elastic => "kuery",
+        PlatformId::Sysdig => "falco",
+        PlatformId::Crowdstrike => "cql",
+        PlatformId::Exabeam => "exabeam",
+        PlatformId::Datadog => "datadog",
         // A whole YARA-L rule (a `.yaral` file's text), checked as a rule.
-        "google_secops" => "yaral",
+        PlatformId::GoogleSecops => "yaral",
         // A whole YARA text, under the platform's profile (harfanglab-1.0 1.2,
         // bitdefender-1.0).
-        "harfanglab" | "bitdefender" => "yara",
-        _ => "kql",
+        PlatformId::Harfanglab | PlatformId::Bitdefender => "yara",
     }
 }
 
@@ -654,6 +662,34 @@ mod tests {
                 platform.offline_languages
             );
         }
+    }
+
+    /// The default of every registry platform, as it was written when it
+    /// was a name match: the platforms with no offline engine, and a
+    /// plugin's, take KQL.
+    #[test]
+    fn each_platform_defaults_to_the_language_it_always_did() {
+        let expected = [
+            ("sentinel", "kql"),
+            ("microsoft_defender", "kql"),
+            ("splunk", "spl"),
+            ("sentinel_one", "kql"),
+            ("crowdstrike", "cql"),
+            ("harfanglab", "yara"),
+            ("carbon_black_cloud", "lucene"),
+            ("elastic", "kuery"),
+            ("sysdig", "falco"),
+            ("bitdefender", "yara"),
+            ("graylog", "lucene"),
+            ("exabeam", "exabeam"),
+            ("google_secops", "yaral"),
+            ("datadog", "datadog"),
+        ];
+        assert_eq!(expected.len(), opentide_schema::platforms::COUNT);
+        for (platform, language) in expected {
+            assert_eq!(default_language(platform), language, "{platform}");
+        }
+        assert_eq!(default_language("a_plugin"), "kql");
     }
 
     #[test]
