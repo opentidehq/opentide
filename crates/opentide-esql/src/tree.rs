@@ -6,9 +6,9 @@
 //! as `identifier`), a token's text (`from`, `|`). A one-token production
 //! (an identifier, a string) has no parts the analysis reads, the hidden
 //! `WITH {map}` is no node of its own, and a comment is a named leaf
-//! wherever it stands (`gates::children_of`).
+//! wherever it stands (`check::gates::children_of`).
 
-use crate::gates::SyntaxElement;
+use crate::check::gates::SyntaxElement;
 use crate::parser;
 use crate::syntax::{Lang, SyntaxKind as K};
 use opentide_core::ByteSpan;
@@ -179,26 +179,6 @@ pub(crate) fn parse(source: &str) -> Tree {
     }
 }
 
-/// The highlight capture of a leaf, by the patterns of `highlights.scm` in
-/// their order (first wins): what `capture(token, parent)` becomes on the rowan tree.
-/// The capture of each keyword and symbol of the highlight table, by text:
-/// built once (a scan of the table per token was a tenth of a long query's
-/// analysis).
-fn keyword_captures() -> &'static std::collections::HashMap<&'static str, &'static str> {
-    static CAPTURES: OnceLock<std::collections::HashMap<&'static str, &'static str>> =
-        OnceLock::new();
-    CAPTURES.get_or_init(|| {
-        let mut captures = std::collections::HashMap::new();
-        for (token, capture) in
-            opentide_highlight::keywords(opentide_core::LanguageId::Esql).unwrap_or_default()
-        {
-            // The table's first row for a text wins, as the scan's did.
-            captures.entry(*token).or_insert(capture.name());
-        }
-        captures
-    })
-}
-
 /// The element's parent as the tree-sitter tree had it: `WITH {…}` (`NamedParameters`)
 /// is no node of its own.
 pub(crate) fn parent_of(element: &SyntaxElement) -> Option<SyntaxNode<Lang>> {
@@ -208,77 +188,6 @@ pub(crate) fn parent_of(element: &SyntaxElement) -> Option<SyntaxNode<Lang>> {
     } else {
         Some(parent)
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Elements [`capture`] read on this thread: every highlight, by a walk
-    /// of its own or not, reads each leaf there.
-    pub(crate) static CAPTURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The highlight capture of a leaf of the tree-sitter tree (a token, a comment, a
-/// one-token node), by the patterns of `highlights.scm` in their order
-/// (first wins).
-pub(crate) fn capture(element: &SyntaxElement) -> Option<&'static str> {
-    #[cfg(test)]
-    CAPTURES.set(CAPTURES.get() + 1);
-    let node = match element {
-        NodeOrToken::Token(t) if t.kind() == K::COMMENT => return Some("comment"),
-        NodeOrToken::Token(t) => {
-            return keyword_captures()
-                .get(token_name(t.kind(), t.text()))
-                .copied();
-        }
-        NodeOrToken::Node(n) => n,
-    };
-    let kind = node_name(node.kind());
-    let parent_node = parent_of(element);
-    let parent = parent_node.as_ref().map(|p| node_name(p.kind()));
-    // The first node of the parent: a call's or an option's name.
-    let first = || {
-        parent_node
-            .as_ref()
-            .and_then(|p| p.children().next())
-            .as_ref()
-            == Some(node)
-    };
-    // FUSE's method: its first node, before `KEY`, `GROUP` or `SCORE`.
-    let method = || {
-        parent_node.as_ref().is_some_and(|p| {
-            let parts = crate::gates::parts(p);
-            let at = parts.iter().position(|e| e.as_node().is_some());
-            at.is_some_and(|at| {
-                parts[at].as_node() == Some(node)
-                    && !parts[..at]
-                        .iter()
-                        .any(|e| matches!(e.kind(), K::KEY_KW | K::GROUP_KW | K::SCORE_KW))
-            })
-        })
-    };
-    let capture = match kind {
-        "command_name" if parent == Some("unknown_command") => "error",
-        "identifier" | "parameter" if parent == Some("function_call") && first() => "function",
-        "identifier" if parent == Some("type_name") => "type",
-        "time_unit" if parent == Some("qualified_interval") => "constant",
-        "index_name" | "cluster" => "type",
-        "selector" | "metadata_field" => "constant",
-        "policy_name" if parent == Some("enrich_policy") => "type",
-        "enrich_mode" if parent == Some("enrich_policy") => "constant",
-        "identifier" if parent == Some("command_option") && first() => "keyword",
-        "identifier" if parent == Some("fuse_command") && method() => "constant",
-        "star" => "operator",
-        "promql_text" | "unknown_text" => "string",
-        "identifier" | "quoted_identifier" if parent == Some("qualified_name") => "property",
-        "id_pattern" | "quoted_identifier" if parent == Some("name_pattern") => "property",
-        "identifier" | "quoted_identifier" => "variable",
-        "string" => "string",
-        "number" => "number",
-        "boolean" => "boolean",
-        "null" | "parameter" => "constant",
-        _ => return None,
-    };
-    Some(capture)
 }
 
 /// The parse of `source`, as the analysis asks for it.
@@ -346,7 +255,7 @@ pub(crate) fn named_kinds(source: &str) -> (bool, Vec<&'static str>) {
         match &element {
             NodeOrToken::Node(node) => {
                 kinds.push(node_name(node.kind()));
-                stack.extend(crate::gates::children_of(node).into_iter().rev());
+                stack.extend(crate::check::gates::children_of(node).into_iter().rev());
             }
             NodeOrToken::Token(token) if token.kind() == K::COMMENT => kinds.push("comment"),
             NodeOrToken::Token(_) => {}
