@@ -7,7 +7,10 @@
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
-use opentide_falco::{Context, highlight_captures, hover, hover_target, tree_fields};
+use opentide_falco::{
+    Context, analyze_with, highlight_captures, hover, hover_target, quoted_bytes_scanned,
+    tree_fields,
+};
 
 /// Runs `f` on a thread with a 1 MB stack, as the browser module has.
 fn on_small_stack(f: impl FnOnce() + Send + 'static) {
@@ -44,6 +47,52 @@ fn one_huge_token_of_every_kind() {
             let spans = highlight_captures(&source);
             assert!(!spans.is_empty());
             assert!(tree_fields(&source).len() <= 1);
+        }
+    });
+}
+
+/// Found by review (#2366), #2377: each quote of an unterminated string of
+/// escaped quotes scanned to the end of the text for a closing one, so the
+/// analysis of 1 MB took over a minute. The lexer's work is counted, not
+/// timed: a text of `n` bytes may be read about once, whatever its quotes.
+#[test]
+fn an_unterminated_string_of_escaped_quotes_is_read_once() {
+    let ctx = Context::default();
+    for quote in ["\"", "'"] {
+        for source in [
+            format!("a.b = {quote}{}", format!("\\{quote}").repeat(16_000)),
+            // The other delimiter's strings still close, past the failed scan.
+            format!(
+                "a.b = {quote}{} and c.d = 'x' and e.f = \"y\"",
+                format!("\\{quote}").repeat(16_000)
+            ),
+        ] {
+            let before = quoted_bytes_scanned();
+            let found = analyze_with(&source, &ctx);
+            let scanned = quoted_bytes_scanned() - before;
+            assert!(
+                !found.diagnostics.is_empty(),
+                "an unterminated string is an error"
+            );
+            assert!(
+                scanned <= 2 * source.len(),
+                "{} bytes read for {} bytes of text: a quote scanned to the end",
+                scanned,
+                source.len()
+            );
+        }
+    }
+}
+
+/// The same shape at 1 MB, on the browser module's stack: the analysis ends.
+#[test]
+fn a_megabyte_of_escaped_quotes_is_analysed() {
+    on_small_stack(|| {
+        let ctx = Context::default();
+        for quote in ["\"", "'"] {
+            let source = format!("a.b = {quote}{}", format!("\\{quote}").repeat(MILLION / 2));
+            let found = analyze_with(&source, &ctx);
+            assert!(!found.diagnostics.is_empty());
         }
     });
 }
