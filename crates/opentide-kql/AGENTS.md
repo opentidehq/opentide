@@ -7,7 +7,7 @@ Kibana's KQL is `opentide-kuery`.
 
 ## Place
 
-foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-tide, -analysis and -lsp.
+foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-analysis and -lsp.
 
 ## Invariants
 

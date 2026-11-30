@@ -34,7 +34,7 @@ build with no C toolchain (the decoder, `ruzstd`, is pure Rust).
   cannot fail to decode. A damaged blob read from elsewhere is an error (`DatasetError`), never a panic.
 - **Pre-parse only a model that is plain data.** The crate's `build.rs` includes the model's file with
   `#[path]`, so that file may depend on `serde` and the parser and on nothing else of the crate
-  (`opentide-tide`'s `vocab_model.rs` is the example). Measure first: `cargo bench -p opentide-analysis
+  (`opentide-analysis`'s `src/tide/vocab_model.rs` is the example). Measure first: `cargo bench -p opentide-analysis
   --features queries --bench datasets` and `cargo xtask throughput` (`[datasets]` in
   `tests/bench/instructions.toml`).
 - Text files are embedded as committed (`.gitattributes` `-text` on `data/catalogs`, `highlights` and

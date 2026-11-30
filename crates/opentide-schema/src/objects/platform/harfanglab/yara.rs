@@ -3,7 +3,7 @@
 //! derives from the Tide rule `name`, and the texts deploy sends.
 //!
 //! - [`YARA_MODULES`], [`YARA_KEYWORDS`]: the language's modules and
-//!   keywords (`opentide-tide` tests them against the YARA catalog);
+//!   keywords (`opentide-analysis` tests them against the YARA catalog);
 //! - [`blank`], [`rule_headers`], [`signature_codes`]: the scan of a
 //!   signature;
 //! - [`derived_rule_name`], [`rule_name_problem`]: the rule name deploy
@@ -21,7 +21,7 @@ use crate::node::{Node, Value};
 use crate::vocab::quote;
 
 /// The modules the YARA language knows: YARA-X's default modules, less `vt`
-/// (#1225; `opentide-yara`'s generated catalogue, which `opentide-tide`'s
+/// (#1225; `opentide-yara`'s generated catalogue, which `opentide-analysis`'s
 /// tests compare).
 pub const YARA_MODULES: &[&str] = &[
     "console", "crx", "cuckoo", "dex", "dotnet", "elf", "hash", "lnk", "macho", "math", "pe",

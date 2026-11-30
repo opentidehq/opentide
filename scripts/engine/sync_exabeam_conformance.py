@@ -23,7 +23,7 @@ It also runs the block checker, `validate_exabeam_block` and
 over `crates/testdata/conformance/exabeam/blocks/*.yaml` (block cases written for
 opentide) and `objects/{valid,invalid}/*.yaml` (the spec's fixtures), and
 records each error's code and field path under `blocks`
-(`crates/opentide-tide/tests/exabeam_spec.rs` compares them). Unknown keys
+(`crates/opentide-analysis/tests/exabeam_spec.rs` compares them). Unknown keys
 (`unknown_field`, `external_id_in_rule`) are left out: the Tide catalogue
 reports those.
 

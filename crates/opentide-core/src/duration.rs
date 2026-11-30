@@ -2,7 +2,7 @@
 //! constraint accepts, in seconds ([`duration_seconds`]).
 //!
 //! One grammar for both engines: opentide-schema's `elastic_rule_shape` (the
-//! CLI's model) and opentide-tide's `duration_millis` (the language server's
+//! CLI's model) and opentide-analysis's `tide::duration_millis` (the language server's
 //! maxspan advisories) call [`duration_seconds`].
 //!
 //! A duration is shorthand, one or more of `<n>d`, `<n>h`, `<n>m`, `<n>s` in

@@ -1,6 +1,6 @@
 //! The YAML node tree: the one YAML reader of the workspace. opentide-schema
 //! converts a model from it (UC-1.2, #808, re-exported as
-//! `opentide_schema::node`), and opentide-tide reads Tide objects with it
+//! `opentide_schema::node`), and opentide-analysis reads Tide objects with it
 //! (#850). It lives here, at the bottom layer, so that every engine crate,
 //! published or not, reads YAML the same way.
 //!

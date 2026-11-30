@@ -2,7 +2,7 @@
 //! raises it and its clean neighbour. The YAML-only codes of a Google SecOps
 //! block (`yaral_section_header`, `yaral_section_empty`,
 //! `yaral_section_alias`, `yaral_match_shape`) are in
-//! `crates/opentide-tide/tests/google_secops.rs`. `docs/engine/YARAL.md` maps each
+//! `crates/opentide-analysis/tests/google_secops.rs`. `docs/engine/YARAL.md` maps each
 //! code to Google's page and to its test here.
 
 #![expect(

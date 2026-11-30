@@ -197,15 +197,16 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 
 - [ ] **Analysis.** `crates/opentide-analysis`: the dependency, and `LanguageId::<Id>` in
   `src/lib.rs`'s `analyze`, `analyze_query` (the CLI's, with a platform profile), `hover`,
-  `completions` and `signature_help`. `opentide-tide` holds no hover, completion or signature help
-  of its own: it only runs the engine on injected text and remaps the result.
+  `completions` and `signature_help`. the `tide` module (`src/tide/`) holds no hover, completion or
+  signature help of its own: it only runs the engine on injected text and remaps the result.
 - [ ] **`ENGINE_REFERENCES`** in `crates/opentide-analysis/src/queries.rs`: the code prefix and its
   reference. It decides that `opentide lint` reports the language's findings, and the reference
   each `opentide explain` page and code frame cites; no test fails without it.
-- [ ] **Tide.** If a platform embeds the language: `crates/opentide-tide` (its dependency;
-  `platform_field_language` in `src/lib.rs` for the block's query fields; `analyze_injections` in
-  `src/lib.rs`, which runs the language on each injected query with its block or hunt context, the
-  one place Tide calls an engine; `hunt_query_language` in `src/injection.rs` for a hunt's
+- [ ] **Tide.** If a platform embeds the language: `crates/opentide-analysis/src/tide/` (the module
+  of the same crate, so no dependency to add; `platform_field_language` in `mod.rs` for the block's
+  query fields; `analyze_injections` in
+  `mod.rs`, which runs the language on each injected query with its block or hunt context, the
+  one place Tide calls an engine; `hunt_query_language` in `injection.rs` for a hunt's
   `system`; the docs table there), `crates/opentide-highlight`'s `EMBEDDED_QUERIES` (the TextMate
   grammar's injections), the injection table in
   [`docs/engine/ARCHITECTURE.md`](../../../docs/engine/ARCHITECTURE.md), and tokens remapped onto

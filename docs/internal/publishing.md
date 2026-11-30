@@ -17,8 +17,10 @@ The state under **today** was read from the registries' public APIs on **2026-11
 
 | Name | Today | Owners today | Trusted publisher today | Trusted publisher required |
 |------|-------|--------------|-------------------------|----------------------------|
-| The 18 engine crates: `opentide-core`, `opentide-highlight`, `opentide-kql`, `opentide-spl`, `opentide-esql`, `opentide-eql`, `opentide-kuery`, `opentide-lucene`, `opentide-falco`, `opentide-cql`, `opentide-exabeam`, `opentide-yara`, `opentide-yaral`, `opentide-datadog` (new: its first publish needs the maintainers' token), `opentide-ecs`, `opentide-tide`, `opentide-analysis`, `opentide-lsp` | 1.0.0-rc.1 (published by the `1.0.0-rc.1` release candidate with the stored `CARGO_REGISTRY_TOKEN`; 0.16.1 before) | user `behemothsecurity` | `opentidehq/opentide`, `publish.yml`, no environment; also `opentidehq/language-server`'s `release.yml` until it is removed by hand ([step 9](#9-when-uc-03-has-merged-the-engine-release-workflow)) | `publish.yml` only: nothing more to register. The engine release workflow's publishers ([step 9](#9-when-uc-03-has-merged-the-engine-release-workflow)) are removed, and **Require trusted publishing for all new versions** is ticked, once the first release from `publish.yml` has published with trusted publishing |
+| The 17 engine crates: `opentide-core`, `opentide-highlight`, `opentide-kql`, `opentide-spl`, `opentide-esql`, `opentide-eql`, `opentide-kuery`, `opentide-lucene`, `opentide-falco`, `opentide-cql`, `opentide-exabeam`, `opentide-yara`, `opentide-yaral`, `opentide-datadog` (new: its first publish needs the maintainers' token), `opentide-ecs`, `opentide-analysis`, `opentide-lsp` | 1.0.0-rc.1 (published by the `1.0.0-rc.1` release candidate with the stored `CARGO_REGISTRY_TOKEN`; 0.16.1 before) | user `behemothsecurity` | `opentidehq/opentide`, `publish.yml`, no environment; also `opentidehq/language-server`'s `release.yml` until it is removed by hand ([step 9](#9-when-uc-03-has-merged-the-engine-release-workflow)) | `publish.yml` only: nothing more to register. The engine release workflow's publishers ([step 9](#9-when-uc-03-has-merged-the-engine-release-workflow)) are removed, and **Require trusted publishing for all new versions** is ticked, once the first release from `publish.yml` has published with trusted publishing |
 | The 8 new crates: `opentide`, `opentide-parse`, `opentide-schema`, `opentide-schema-derive`, `opentide-workspace`, `opentide-compile`, `opentide-connectors`, `opentide-cli` | 1.0.0-rc.1 (their first version, published with the stored token: trusted publishing cannot create a crate; the names are claimed) | user `behemothsecurity` | `opentidehq/opentide`, `publish.yml`, no environment | the same: nothing more to register |
+
+`opentide-tide` is not in the table: ADR 0016 folded it into `opentide-analysis` (#1965), so the release train no longer builds it. Its last published version stays on crates.io until a maintainer publishes a final one whose README points to `opentide`, or yanks it; no workflow does either.
 
 Every one of the 25 crates trusts `opentidehq/opentide`'s `publish.yml` **with no environment**: crates.io matches the repository and the workflow file name, so a `publish.yml` on any branch of the repository can publish them. An environment for crates.io (`crates-io`, limited to the branches a release runs from, with required reviewers) is a follow-up that needs the repository's settings and crates.io's publisher form ([step 7](#7-github-environments-if-you-decide-on-them), [decision 3](#decisions-for-the-maintainer)).
 
@@ -382,20 +384,20 @@ Work from a clean checkout of `development` that contains this page (`git status
    ```bash
    for crate in opentide opentide-core opentide-highlight opentide-syntax opentide-kql opentide-spl \
        opentide-esql opentide-eql opentide-kuery opentide-lucene opentide-falco opentide-cql \
-       opentide-ecs opentide-tide opentide-analysis opentide-lsp; do
+       opentide-ecs opentide-analysis opentide-lsp; do
      cargo owner --add <second-github-login> "$crate" || { echo "stopped at $crate"; break; }
    done
    ```
 
    Each crate prints `Owner Crates.io user <login> has been invited to be an owner of crate <crate>`. The loop stops at the first error and stays logged in. Fix the cause and run it again: a crate that already has the invitation prints `already has a pending invitation` and the loop goes on.
-3. Once all 16 crates have printed that, run `cargo logout` and revoke the token on [API Tokens](https://crates.io/settings/tokens).
+3. Once all 15 crates have printed that, run `cargo logout` and revoke the token on [API Tokens](https://crates.io/settings/tokens).
 4. The second owner accepts each invitation at [Pending invites](https://crates.io/me/pending-invites).
 5. **Verify:** every crate lists two people.
 
    ```bash
    for crate in opentide opentide-core opentide-highlight opentide-syntax opentide-kql opentide-spl \
        opentide-esql opentide-eql opentide-kuery opentide-lucene opentide-falco opentide-cql \
-       opentide-ecs opentide-tide opentide-analysis opentide-lsp; do
+       opentide-ecs opentide-analysis opentide-lsp; do
      printf '%s: ' "$crate"
      curl -s -A "opentide-maintainer (https://github.com/opentidehq/opentide)" "https://crates.io/api/v1/crates/$crate/owners" \
        | jq -r '[.users[] | select(.kind == "user") | .login] | join(" ")'

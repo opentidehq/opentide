@@ -17,7 +17,7 @@ the parser) and `tests/linear_ranges.rs` (findings to LSP ranges stay linear).
 
 ## Place
 
-foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-tide and -analysis.
+foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-analysis.
 
 ## Invariants
 

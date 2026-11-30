@@ -40,7 +40,7 @@ Errors are what YARA-X 1.x refuses to compile (each checked against the `yara-x`
 | `yara_parse_error` | Syntax error (with YARA-X's message), among them a repeated rule modifier (`global global`), a rule wildcard in `of` (`any of (base*)`: the message says to list the rules) and an escape in a `base64` alphabet; an empty text string. YARA-X has no identifier length limit | yara-x-parser; `parser.c` `ERROR_EMPTY_STRING` | `RAW`: `true and }`, `global global`, `any of (base*)`, `base64("…\\x09…")`; `identifiers_have_no_length_limit`; `tests/yara.rs` `decomposed_raw_quotes_are_parse_errors_in_their_field`: a `"` in `references`, `tags`, `arch`, `context` or `os`, which deploy writes raw |
 | `yara_x_only_syntax` | YARA-X-only syntax (`with`, a digit separator, a float meta value, a `"""` string, a boolean in an `of` tuple, a hex or octal jump bound, `.len()`, a percentage with `at` or `in`, regexp modifiers other than `i`, `s`, `is`, `(?` groups or an empty first alternative in a regexp, a 64-bit or float reader, two different `base64` alphabets) under a profile whose `yara_x_syntax` is `refused`; the message names the construct and the platform | YARA-X's [differences with YARA](https://virustotal.github.io/yara-x/docs/writing_rules/differences-with-yara) | `codes.rs`: `RAW` (the refusing context), `yara_x_syntax_is_taken_when_allowed`, `yara_x_syntax_is_refused_by_both_profiles` |
 | `yara_include` | An `include` directive | `lexer.l` `include` | `RAW`: `include "x.yar"` |
-| `yara_signature_alias` | `signature` is a YAML alias | yara-1.0 (Tide) | `crates/opentide-tide/tests/yara.rs` `spec_fixtures` |
+| `yara_signature_alias` | `signature` is a YAML alias | yara-1.0 (Tide) | `crates/opentide-analysis/tests/yara.rs` `spec_fixtures` |
 | `yara_empty_signature` | No rule, or only `private` or `global` rules | yara-1.0 | `RAW`: `private rule a`, `""` |
 | `yara_duplicate_rule` | Two rules with one name | `parser.c` `ERROR_DUPLICATED_IDENTIFIER` | `RAW`: `rule a … rule a` |
 | `yara_duplicate_string` | Two strings with one identifier (`$` excepted) | `parser.c` `ERROR_DUPLICATED_STRING_IDENTIFIER` | `RAW`: `$a … $a` |
@@ -81,7 +81,7 @@ Errors are what YARA-X 1.x refuses to compile (each checked against the `yara-x`
 | `bitdefender_yara_ascii` | error | Bitdefender | A character that is not ASCII | `profiles` |
 | `bitdefender_yara_size` | error | Bitdefender | More than 30,000 characters | `profiles` |
 
-The codes are constants in `opentide_core::codes`; `opentide explain <code>` prints each one's sentence. The `harfanglab_*` constraint codes and `yara_signature_alias` need the Tide block around the YARA text: `opentide-tide` checks them (`crates/opentide-tide/src/yara.rs`, tests in `crates/opentide-tide/tests/yara.rs`), as opentide's models will.
+The codes are constants in `opentide_core::codes`; `opentide explain <code>` prints each one's sentence. The `harfanglab_*` constraint codes and `yara_signature_alias` need the Tide block around the YARA text: `opentide-analysis` (its `tide` module) checks them (`crates/opentide-analysis/src/tide/yara.rs`, tests in `crates/opentide-analysis/tests/yara.rs`), as opentide's models will.
 
 ## In Tide objects
 

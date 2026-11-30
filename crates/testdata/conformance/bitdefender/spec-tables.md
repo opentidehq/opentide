@@ -2,7 +2,7 @@
 Copied verbatim from opentidehq/specifications specs/platforms/bitdefender-1.0.md
 (version 1.1; sections "`detection` (BitdefenderDetection)" and "Criteria catalogue"),
 commit 29f28259f593d5cdf47a3482e040ab680a57474e. CC BY 4.0, see SOURCES.md.
-crates/opentide-tide/tests/bitdefender_spec.rs holds catalogs/bitdefender/criteria.toml
+crates/opentide-analysis/tests/bitdefender_spec.rs holds catalogs/bitdefender/criteria.toml
 to these tables. When the spec changes, paste the new sections here.
 -->
 

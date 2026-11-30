@@ -22,7 +22,7 @@ and `tests/linear_ranges.rs`.
 
 ## Place
 
-foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by opentide-tide and -analysis.
+foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by opentide-analysis.
 
 ## Invariants
 

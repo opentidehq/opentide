@@ -12,4 +12,4 @@ the Creative Commons Attribution 4.0 International License
 | `valid/rule-graylog-*.yaml` | `fixtures/valid/rule-graylog-*.yaml` |
 | `invalid/rule-graylog-*.yaml` | `fixtures/invalid/rule-graylog-*.yaml`; each names its expected code in its first line |
 
-`crates/opentide-tide/tests/graylog_spec.rs` checks them.
+`crates/opentide-analysis/tests/graylog_spec.rs` checks them.

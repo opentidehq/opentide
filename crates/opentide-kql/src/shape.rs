@@ -2,7 +2,7 @@
 //! tables it names, its joins, unions, `externaldata` sources and comments,
 //! and the columns it names. A host checks a platform's documented limits
 //! on a query against it (Microsoft Defender's continuous, NRT, frequency in
-//! opentide-tide, #1890) without parsing the query again: the tree is the
+//! opentide-analysis, #1890) without parsing the query again: the tree is the
 //! one [`crate::analyze`] built for the same text.
 
 use opentide_core::ByteSpan;

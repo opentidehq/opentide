@@ -630,7 +630,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
         fields = detection_fields;
     }
     // A signature the YARA engine reads is its: the Bitdefender profile and
-    // yara-1.0 codes come from the injection (`opentide_tide::injection`).
+    // yara-1.0 codes come from the injection (`opentide_analysis::tide::injection`).
     if let Some(signature) = yara.and_then(|yara| set(yara, "signature"))
         && signature
             .value

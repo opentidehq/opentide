@@ -17,7 +17,7 @@
 //! which platforms a workspace enables), and from the revision's model schema,
 //! which keeps the `tide.*` keywords and says which fields validation
 //! requires. The shapes are
-//! the engine's (`opentide_tide::intel`); the module is I/O-free and serves
+//! the engine's (`opentide_analysis::tide::intel`); the module is I/O-free and serves
 //! both the CLI and the language server (#926).
 
 use serde::Serialize;
