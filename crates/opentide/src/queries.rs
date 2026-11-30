@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use opentide_workspace::Workspace;
-use opentide_workspace::lint::{LintFinding, LintQueryCheck};
+use opentide_workspace::lint::{LintCheckError, LintFinding, LintQueryCheck};
 use opentide_workspace::validate::{QueryCheck, QueryFindings, QueryObject};
 
 /// The code of the finding a queries check reports without its engines.
@@ -85,8 +85,10 @@ impl LintQueryCheck for Unavailable {
         _: &str,
         _: Option<&str>,
         _: &str,
-    ) -> Result<Vec<LintFinding>, String> {
-        Err(format!("{ENGINE_UNAVAILABLE_MESSAGE}."))
+    ) -> Result<Vec<LintFinding>, LintCheckError> {
+        Err(LintCheckError::EngineUnavailable(format!(
+            "{ENGINE_UNAVAILABLE_MESSAGE}."
+        )))
     }
 }
 
@@ -123,7 +125,9 @@ mod tests {
     #[test]
     fn without_the_engines_lint_stops_and_says_why() {
         let refused = LintQueryCheck::check(&Unavailable, Path::new("a.yaml"), "a.yaml", None, "");
-        let message = refused.unwrap_err();
+        let error = refused.unwrap_err();
+        assert_eq!(error.code(), "engine_unavailable");
+        let message = error.to_string();
         assert!(message.starts_with(ENGINE_UNAVAILABLE_MESSAGE), "{message}");
         assert!(message.contains("`queries` feature is off"), "{message}");
         assert!(message.contains("features = [\"queries\"]"), "{message}");

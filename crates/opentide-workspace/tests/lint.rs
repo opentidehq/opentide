@@ -428,7 +428,7 @@ mod lint {
             relative: &str,
             uuid: Option<&str>,
             _: &str,
-        ) -> Result<Vec<LintFinding>, String> {
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
             Ok(self
                 .0
                 .iter()
@@ -616,8 +616,10 @@ mod lint {
             _: &str,
             _: Option<&str>,
             _: &str,
-        ) -> Result<Vec<LintFinding>, String> {
-            Err("engine unavailable".to_owned())
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            Err(opentide_workspace::lint::LintCheckError::EngineUnavailable(
+                "engine unavailable".to_owned(),
+            ))
         }
     }
 
@@ -1325,7 +1327,7 @@ mod lint {
             relative: &str,
             _: Option<&str>,
             _: &str,
-        ) -> Result<Vec<LintFinding>, String> {
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
             self.calls
                 .lock()
                 .unwrap()
@@ -1340,7 +1342,7 @@ mod lint {
             _: Option<&str>,
             text: &str,
             document: &opentide_schema::node::Document,
-        ) -> Result<Vec<LintFinding>, String> {
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
             assert_eq!(document.source(), text, "the parse is the text's");
             self.calls.lock().unwrap().push((relative.to_owned(), true));
             Ok(Vec::new())
