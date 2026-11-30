@@ -464,26 +464,7 @@ impl Workspace {
             return Ok(Invalidation::default());
         }
         let root = self.roots.workspace.clone();
-        // Each change in the two forms a cache key can take: resolved, and
-        // with only its folder resolved, as discovery names an object file
-        // that is a symbolic link.
-        let forms: Vec<Vec<PathBuf>> = changes
-            .iter()
-            .map(|change| {
-                let absolute = self.options.roots.absolute(&change.path);
-                let resolved = self.fs.resolve(&absolute);
-                let lexical = fs::normalise(&absolute);
-                let entry = match (lexical.parent(), lexical.file_name()) {
-                    (Some(parent), Some(name)) => self.fs.resolve(parent).join(name),
-                    _ => resolved.clone(),
-                };
-                if entry == resolved {
-                    vec![resolved]
-                } else {
-                    vec![resolved, entry]
-                }
-            })
-            .collect();
+        let forms = self.forms(changes);
         let touches =
             |folder: &Path, path: &Path| path.starts_with(folder) || folder.starts_with(path);
         let configuration = forms.iter().flatten().any(|path| {
@@ -544,18 +525,7 @@ impl Workspace {
             self.stats.config_files_read += config.files_read;
             self.config = Arc::new(config);
         }
-        let stale: HashSet<PathBuf> = self
-            .parsed
-            .keys()
-            .filter(|cached| {
-                let target = self.links.get(*cached);
-                forms.iter().flatten().any(|path| {
-                    cached.starts_with(path)
-                        || target.is_some_and(|target| target.starts_with(path))
-                })
-            })
-            .cloned()
-            .collect();
+        let stale = self.stale(&forms);
         // An edit of a file already listed lists nothing new: the folders are
         // not read again. Anything else (a folder, a file the listing does not
         // hold, one that is gone, a configuration change that may move the
@@ -637,6 +607,91 @@ fn nested_changed(before: &Index, after: &Index, forms: &[Vec<PathBuf>]) -> Vec<
         .chain(named)
         .cloned()
         .collect()
+}
+
+impl Workspace {
+    /// Each change in the two forms a cache key can take: resolved, and with
+    /// only its folder resolved, as discovery names an object file that is a
+    /// symbolic link.
+    fn forms(&self, changes: &[Change]) -> Vec<Vec<PathBuf>> {
+        changes
+            .iter()
+            .map(|change| {
+                let absolute = self.options.roots.absolute(&change.path);
+                let resolved = self.fs.resolve(&absolute);
+                let lexical = fs::normalise(&absolute);
+                let entry = match (lexical.parent(), lexical.file_name()) {
+                    (Some(parent), Some(name)) => self.fs.resolve(parent).join(name),
+                    _ => resolved.clone(),
+                };
+                if entry == resolved {
+                    vec![resolved]
+                } else {
+                    vec![resolved, entry]
+                }
+            })
+            .collect()
+    }
+
+    /// The cached files the changes' `forms` name: each cached file at or
+    /// under one of them, and each one that is a symbolic link to such a
+    /// path.
+    ///
+    /// A form the cache holds is a file of the last listing, which lists
+    /// files only (`discover`), so no other cached file is under it: it names
+    /// itself and the links to it, and only the other forms are compared with
+    /// every cached file. An edit names the file it edits, and comparing it
+    /// with each of 5,000 cached paths was a tenth of what was left of a
+    /// keystroke's bookkeeping (#2122).
+    fn stale(&self, forms: &[Vec<PathBuf>]) -> HashSet<PathBuf> {
+        let (cached, other): (Vec<&PathBuf>, Vec<&PathBuf>) = forms
+            .iter()
+            .flatten()
+            .partition(|path| self.parsed.contains_key(*path));
+        let mut stale: HashSet<PathBuf> = cached.iter().map(|path| (*path).clone()).collect();
+        stale.extend(
+            self.links
+                .iter()
+                .filter(|(link, target)| {
+                    cached.iter().any(|path| target.starts_with(path))
+                        && self.parsed.contains_key(*link)
+                })
+                .map(|(link, _)| link.clone()),
+        );
+        if !other.is_empty() {
+            stale.extend(self.stale_under(&other));
+        }
+        stale
+    }
+
+    /// Each cached file at or under one of `paths`, or a symbolic link to
+    /// such a path: every cached file is compared with each of them.
+    fn stale_under(&self, paths: &[&PathBuf]) -> Vec<PathBuf> {
+        stale_scan_steps(self.parsed.len());
+        self.parsed
+            .keys()
+            .filter(|cached| {
+                let target = self.links.get(*cached);
+                paths.iter().any(|path| {
+                    cached.starts_with(path)
+                        || target.is_some_and(|target| target.starts_with(path))
+                })
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+thread_local! {
+    /// [`stale_scan_steps`].
+    static STALE_SCAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts the cached files an invalidation compared with the changed paths
+/// on this thread: for the test that holds an edit of a cached file to none
+/// (a work count).
+fn stale_scan_steps(n: usize) {
+    STALE_SCAN_STEPS.set(STALE_SCAN_STEPS.get() + n);
 }
 
 /// `node` as text, where it is written ignored: scalars as they are, a
@@ -841,4 +896,79 @@ fn affected(before: &Index, after: &Index, paths: &HashSet<PathBuf>) -> BTreeSet
     }
     out.extend(more);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use super::{Change, Options, STALE_SCAN_STEPS, Workspace};
+    use crate::fs::{FileSystem, MemoryFs};
+    use crate::root::RootOptions;
+
+    /// #2122: an edit of a file the workspace holds compares no cached path
+    /// with it, and every change names the files comparing each cached path
+    /// with every form of it names: a file by its path, by `..` and `//`, and
+    /// from the working directory, a folder, the root, a file the cache does
+    /// not hold, a nested one, several at once.
+    #[test]
+    fn an_edit_of_a_cached_file_compares_no_cached_path_and_names_what_the_scan_names() {
+        const RULES: usize = 30;
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        for i in 0..RULES {
+            fs.write(
+                format!("/ws/objects/rules/r{i}.yaml"),
+                format!("name: r{i}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{i:012}\n"),
+            );
+        }
+        fs.write("/ws/objects/rules/deeper/n.yaml", "name: n\n");
+        let mut ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        for paths in [
+            &["/ws/objects/rules/r0.yaml"][..],
+            &["/ws/objects/rules/../rules/r1.yaml"],
+            &["/ws/objects/rules//r2.yaml"],
+            &["objects/rules/r3.yaml"],
+            &["/ws/objects/rules/r4.yaml", "/ws/objects/rules/r5.yaml"],
+            &["/ws/objects/rules/r6.yaml", "/ws/objects/rules/new.yaml"],
+            &["/ws/objects/rules/new.yaml"],
+            &["/ws/objects/rules/deeper/n.yaml"],
+            &["/ws/objects/rules/deeper"],
+            &["/ws/objects/rules"],
+            &["/ws/objects/rules/r7.yaml", "/ws/objects"],
+            &["/ws"],
+        ] {
+            let changes: Vec<Change> = paths.iter().map(Change::changed).collect();
+            let forms = ws.forms(&changes);
+            let every: Vec<&PathBuf> = forms.iter().flatten().collect();
+            let scanned: HashSet<PathBuf> = ws.stale_under(&every).into_iter().collect();
+            assert_eq!(ws.stale(&forms), scanned, "{paths:?}");
+        }
+        // A keystroke in a cached file.
+        let r0 = "/ws/objects/rules/r0.yaml";
+        fs.write(
+            r0,
+            "name: r0\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000000\n# typed\n",
+        );
+        let before = STALE_SCAN_STEPS.get();
+        let done = ws.invalidate(&[Change::changed(r0)]).unwrap();
+        assert_eq!(
+            STALE_SCAN_STEPS.get() - before,
+            0,
+            "a keystroke compares no cached path"
+        );
+        assert_eq!(done.changed, [PathBuf::from(r0)]);
+    }
 }

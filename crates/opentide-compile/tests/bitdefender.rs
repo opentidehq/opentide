@@ -484,7 +484,10 @@ fn an_unknown_target_alias_fails_before_any_call() {
             Some(&tenant(&json!({}))),
         )
         .unwrap_err();
-        assert_eq!(error.code, "bitdefender_target_unknown");
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::BitdefenderTargetUnknown
+        );
         assert_eq!(error.reason, reason);
         assert!(error.hint.unwrap().contains("endpoint_tags"));
     }
@@ -580,7 +583,11 @@ fn an_empty_tenant_default_never_resolves_to_the_whole_company() {
             Some(&tenant(&json!({"targets": default}))),
         )
         .unwrap_err();
-        assert_eq!(error.code, "bitdefender_targets_shape", "{default}");
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::BitdefenderTargetsShape,
+            "{default}"
+        );
     }
 }
 
@@ -620,7 +627,7 @@ fn a_rule_without_a_block_is_a_compile_failure() {
     let error = with_rule(text, UUID, |cx, rule| {
         compile_rule(cx, rule, StatusStrategy::Release, None).unwrap_err()
     });
-    assert_eq!(error.code, "compile_failed");
+    assert_eq!(error.code, opentide_compile::CompileCode::Failed);
     assert!(error.reason.contains("has no bitdefender block"));
 }
 
