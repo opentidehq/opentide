@@ -3,9 +3,10 @@
 //! `exabeam_name_length`, `google_secops_name_duplicate`), which the
 //! [`crate::Workspace`] keeps between runs. A keystroke's run narrowed to one
 //! rule made all three again from every rule, about a third of its time at
-//! 5,000 rules (#2122); a run now asks them about the rules it checks. They are made of what [`facts`] reads of each file, so a kept
-//! table is the one a fresh run makes while no file's facts change and the
-//! index holds the same objects and sources.
+//! 5,000 rules (#2122); a run now asks them about the rules it checks. They
+//! are made of what [`facts`] reads of each file, so a kept table is the one
+//! a fresh run makes while no file's facts change and the index holds the
+//! same objects and sources.
 
 use opentide_schema::node::{Node, Value};
 use opentide_schema::objects::platform::google_secops::advisories;
