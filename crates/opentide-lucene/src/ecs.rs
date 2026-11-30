@@ -5,7 +5,7 @@
 //! or boolean field, fail the search
 //! (`crates/testdata/oracles/elasticsearch/lucene`).
 
-use crate::Cx;
+use crate::check::Cx;
 use crate::syntax::SyntaxKind as K;
 use crate::tree::{Node, Tree, walk_with_ancestors};
 use opentide_core::{Diagnostic, LineIndex};

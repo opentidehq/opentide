@@ -425,7 +425,7 @@ fn request_problem(
     if let Some((name, Err(error))) = tenants.iter().find(|(_, compiled)| compiled.is_err()) {
         let reason = format!("{} (tenant '{name}')", error.reason);
         return (text("status") != "failed"
-            || text("code") != error.code
+            || text("code") != error.code.as_str()
             || text("error") != reason)
             .then(|| format!("not the failure on tenant {name}: {reason}"));
     }
