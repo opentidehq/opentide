@@ -13,6 +13,7 @@ use crate::objects::platform::{
 };
 use crate::objects::rule::{RuleV1_0, RuleV1_1};
 use crate::objects::threat::ThreatVectorV1_0;
+use crate::platforms::PlatformId;
 use crate::revisions::{Kind, REVISIONS, SchemaId};
 
 use super::json::{Json, Object};
@@ -68,22 +69,24 @@ pub fn platform_template(platform: &str) -> Result<Option<String>, TemplateError
         indent: 2,
         ..Options::default()
     };
+    let Some(platform) = PlatformId::parse(platform) else {
+        return Ok(None);
+    };
     Ok(Some(match platform {
-        "sentinel" => render::<SentinelConfig>(&options)?,
-        "microsoft_defender" => crate::objects::platform::microsoft_defender::template(),
-        "splunk" => render::<SplunkConfig>(&options)?,
-        "sentinel_one" => render::<SentinelOneConfig>(&options)?,
-        "crowdstrike" => render::<CrowdstrikeConfig>(&options)?,
-        "harfanglab" => render::<HarfangLabConfig>(&options)?,
-        "carbon_black_cloud" => render::<CarbonBlackConfig>(&options)?,
-        "elastic" => render::<ElasticConfig>(&options)?,
-        "sysdig" => render::<SysdigConfig>(&options)?,
-        "bitdefender" => render::<BitdefenderConfig>(&options)?,
-        "exabeam" => render::<ExabeamConfig>(&options)?,
-        "google_secops" => render::<GoogleSecopsConfig>(&options)?,
-        "graylog" => render::<GraylogConfig>(&options)?,
-        "datadog" => render::<DatadogConfig>(&options)?,
-        _ => return Ok(None),
+        PlatformId::Sentinel => render::<SentinelConfig>(&options)?,
+        PlatformId::MicrosoftDefender => crate::objects::platform::microsoft_defender::template(),
+        PlatformId::Splunk => render::<SplunkConfig>(&options)?,
+        PlatformId::SentinelOne => render::<SentinelOneConfig>(&options)?,
+        PlatformId::Crowdstrike => render::<CrowdstrikeConfig>(&options)?,
+        PlatformId::Harfanglab => render::<HarfangLabConfig>(&options)?,
+        PlatformId::CarbonBlackCloud => render::<CarbonBlackConfig>(&options)?,
+        PlatformId::Elastic => render::<ElasticConfig>(&options)?,
+        PlatformId::Sysdig => render::<SysdigConfig>(&options)?,
+        PlatformId::Bitdefender => render::<BitdefenderConfig>(&options)?,
+        PlatformId::Exabeam => render::<ExabeamConfig>(&options)?,
+        PlatformId::GoogleSecops => render::<GoogleSecopsConfig>(&options)?,
+        PlatformId::Graylog => render::<GraylogConfig>(&options)?,
+        PlatformId::Datadog => render::<DatadogConfig>(&options)?,
     }))
 }
 

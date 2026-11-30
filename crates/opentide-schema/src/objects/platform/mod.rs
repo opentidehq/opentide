@@ -57,6 +57,7 @@ use crate::configuration::repr;
 use crate::from_node::{Context, FromNode};
 use crate::node::{Node, Value};
 use crate::objects::checks::Violation;
+use crate::platforms::PlatformId;
 
 pub use bitdefender::BitdefenderConfig;
 pub use carbon_black::CarbonBlackConfig;
@@ -893,25 +894,27 @@ pub fn parse_platform_config(platform: &str, node: &Node) -> Result<PlatformConf
             _ => Err(ParseError::Invalid(errors)),
         }
     }
-    match platform {
-        "sentinel" => read(node, PlatformConfig::Sentinel),
-        "microsoft_defender" => read(node, PlatformConfig::MicrosoftDefender),
-        "splunk" => read(node, PlatformConfig::Splunk),
-        "sentinel_one" => read(node, PlatformConfig::SentinelOne),
-        "crowdstrike" => read(node, PlatformConfig::Crowdstrike),
-        "harfanglab" => read(node, PlatformConfig::HarfangLab),
-        "carbon_black_cloud" => read(node, PlatformConfig::CarbonBlack),
-        "elastic" => read(node, PlatformConfig::Elastic),
-        "sysdig" => read(node, PlatformConfig::Sysdig),
-        "bitdefender" => read(node, PlatformConfig::Bitdefender),
-        "exabeam" => read(node, PlatformConfig::Exabeam),
-        "google_secops" => read(node, PlatformConfig::GoogleSecops),
-        "graylog" => read(node, PlatformConfig::Graylog),
-        "datadog" => read(node, PlatformConfig::Datadog),
-        other => Err(ParseError::UnknownPlatform(format!(
+    let Some(platform) = PlatformId::parse(platform) else {
+        return Err(ParseError::UnknownPlatform(format!(
             "Unknown platform {}",
-            repr::quote(other)
-        ))),
+            repr::quote(platform)
+        )));
+    };
+    match platform {
+        PlatformId::Sentinel => read(node, PlatformConfig::Sentinel),
+        PlatformId::MicrosoftDefender => read(node, PlatformConfig::MicrosoftDefender),
+        PlatformId::Splunk => read(node, PlatformConfig::Splunk),
+        PlatformId::SentinelOne => read(node, PlatformConfig::SentinelOne),
+        PlatformId::Crowdstrike => read(node, PlatformConfig::Crowdstrike),
+        PlatformId::Harfanglab => read(node, PlatformConfig::HarfangLab),
+        PlatformId::CarbonBlackCloud => read(node, PlatformConfig::CarbonBlack),
+        PlatformId::Elastic => read(node, PlatformConfig::Elastic),
+        PlatformId::Sysdig => read(node, PlatformConfig::Sysdig),
+        PlatformId::Bitdefender => read(node, PlatformConfig::Bitdefender),
+        PlatformId::Exabeam => read(node, PlatformConfig::Exabeam),
+        PlatformId::GoogleSecops => read(node, PlatformConfig::GoogleSecops),
+        PlatformId::Graylog => read(node, PlatformConfig::Graylog),
+        PlatformId::Datadog => read(node, PlatformConfig::Datadog),
     }
 }
 
