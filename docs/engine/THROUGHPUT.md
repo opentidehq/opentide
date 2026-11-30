@@ -180,9 +180,12 @@ the file, so the other languages' budgets stay as they are.
 
 ADR 0014 §5a: one walk of the tree serves a language's checks and its highlight. KQL, ES|QL,
 Lucene and Kibana KQL walk with `opentide_parse::walk_once`; EQL, SPL, CQL and YARA-L walk once
-with preorder walks of their own, written before it. Exabeam and Falco already walked their rowan
-tree once, for the highlight, and their checks read a parse of their own. That second parse is the
-cost left in both, and moving the checks onto the tree is its own change.
+with preorder walks of their own, written before it. Falco walks its tree with `walk_once` in
+`check.rs`, which hands each element to `highlight::capture`; its checks read libsinsp's AST off
+that tree (`lower.rs`) and parse a text again only where the tree cannot stand for it (#1612).
+Exabeam already walks its rowan tree once, for the highlight, and its checks read a parse of their
+own. That second parse is the cost left there, and moving the checks onto the tree is its own
+change.
 
 ## Against the vendors
 

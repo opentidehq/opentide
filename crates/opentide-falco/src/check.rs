@@ -1,19 +1,23 @@
 //! The checks of a condition and of an output template: the diagnostics, and
-//! the highlight tokens handed back with them, from the one parse (#1612).
-//! The rules are libsinsp's (`compile`, `parser`) and Falco's rule loader's
-//! (`loader`, `event_types`); this file runs them in order and turns what they
-//! find into diagnostics.
+//! the highlight tokens handed back with them, from the one parse and the
+//! one walk of its tree (#1612, ADR 0014 §5a, ADR 0017 §3.3). The rules are
+//! libsinsp's (`compile`, `parser`) and Falco's rule loader's (`loader`,
+//! `event_types`); this file runs them in order and turns what they find into
+//! diagnostics. The walk hands each element to [`crate::highlight::capture`].
 
 use crate::catalog::Lookup;
 use crate::event_types::EventCodes;
-use crate::highlight::highlight;
+use crate::highlight::{self, Element};
 use crate::loader::{
     TUNED, collect_identifiers, collect_list_identifiers, expand_lists, leading_bool_op,
     misplaced_lists,
 };
+use crate::syntax::SyntaxKind as K;
 use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, lower, parser};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
 use opentide_highlight::{HighlightSpec, tokens_from_spans};
+use opentide_parse::{Ancestors, walk_once};
+use rowan::NodeOrToken;
 
 #[expect(
     clippy::expect_used,
@@ -21,12 +25,66 @@ use opentide_highlight::{HighlightSpec, tokens_from_spans};
 )]
 pub(crate) fn analyze_lines(text: &str, ctx: &Context) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
-    // One parse serves the highlighting and the checks (#1612).
+    // One parse and one walk of it serve the highlighting and the checks (#1612).
     let tree = cst::parse_memo(text);
+    let mut spans = Vec::new();
+    walk(&tree.0, text, |span, capture| {
+        spans.push((span, highlight::reference(capture, text, span, ctx)));
+    });
     AnalyzeResult {
         diagnostics: condition_diagnostics(text, ctx, &tree),
-        tokens: highlight(spec, text, ctx, &tree),
+        tokens: tokens_from_spans(spec, text, &spans).unwrap_or_default(),
     }
+}
+
+/// Walks `root`, the tree of `text`, once, in preorder: each element's capture
+/// (`highlight::capture`) is handed to `highlight` in document order. A node
+/// that is one highlighted span is captured whole, and the walk captures
+/// nothing inside it.
+pub(crate) fn walk(
+    root: &crate::SyntaxNode,
+    text: &str,
+    mut highlight: impl FnMut(ByteSpan, &'static str),
+) {
+    let mut ancestors: Ancestors<K> = Ancestors::default();
+    // The depth of the node captured whole that the walk is inside.
+    let mut whole: Option<usize> = None;
+    walk_once(root, |element: Element, depth| {
+        count_visit();
+        let parent = ancestors.at(depth).last().copied();
+        if let NodeOrToken::Node(node) = &element {
+            ancestors.push(node.kind());
+        }
+        if whole.is_some_and(|d| depth > d) {
+            return;
+        }
+        whole = None;
+        if let Some(capture) = highlight::capture(&element, parent, text) {
+            if element.as_node().is_some() {
+                whole = Some(depth);
+            }
+            highlight(highlight::span(element.text_range()), capture);
+        }
+    });
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The elements the walk visited on this thread: [`visits`].
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one element visit, in tests (ADR 0014 §7).
+#[inline]
+fn count_visit() {
+    #[cfg(test)]
+    VISITS.set(VISITS.get() + 1);
+}
+
+/// How many elements the walk visited on this thread.
+#[cfg(test)]
+pub(crate) fn visits() -> usize {
+    VISITS.get()
 }
 
 fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<Diagnostic> {

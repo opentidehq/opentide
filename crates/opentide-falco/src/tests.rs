@@ -855,4 +855,26 @@ mod event_code_tests {
         };
         assert_eq!(count("and proc.name = bash", &tuning), (1, 1));
     }
+
+    /// One walk per analysis (ADR 0014 §5a): the highlight reads the walk of
+    /// the tree, once per element, and `highlight_captures` is that walk.
+    #[test]
+    fn one_walk_visits_each_element_once() {
+        let text = "spawned_process and not proc.name in (shell_binaries, \"su do\", 0x1F) \
+                    and (evt.arg[0] startswith /bin or toupper(proc.name) = A)";
+        let elements = cst::parse(text).0.descendants_with_tokens().count();
+        let before = check::visits();
+        let result = analyze_with(text, &Context::default());
+        assert_eq!(check::visits() - before, elements);
+        assert!(!result.tokens.is_empty());
+        let before = check::visits();
+        assert!(!highlight_captures(text).is_empty());
+        assert_eq!(check::visits() - before, elements);
+        // A broken text is one walk of its tree too.
+        let broken = "proc.name = (";
+        let elements = cst::parse(broken).0.descendants_with_tokens().count();
+        let before = check::visits();
+        analyze_with(broken, &Context::default());
+        assert_eq!(check::visits() - before, elements);
+    }
 }
