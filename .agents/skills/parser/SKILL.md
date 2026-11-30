@@ -117,7 +117,7 @@ check-languages` fails a crate that uses no generated node outside `generated/`.
 that repeats in one rule, label tokens you need apart. Each language with a `.ungram` checks every
 corpus tree that parses without an error against it (`opentide_parse::conformance::check` or
 `assert_conforms` with the generated `RULES`: the `tests/ast_conformance.rs` of CQL, Datadog,
-ES|QL, EQL and Falco, SPL's `tests/conformance.rs`, the `tests/ast_accessors.rs` of KQL and YARA-L), so a
+ES|QL, EQL, Falco and KQL, SPL's `tests/conformance.rs`, the `tests/ast_accessors.rs` of YARA-L), so a
 parser change that breaks the documented shape fails.
 
 ## Corpus gate
