@@ -1003,32 +1003,34 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
         let path = uri_to_path(uri);
         let normalized = path.replace('\\', "/");
         if let Some(root) = session.object_root(&path) {
-            if !session.docs.contains_key(uri) {
-                session.roots[root].refresh_object(&path);
-                session.touch_object();
-                everything = true;
-            } else if session.roots[root]
-                .checks
-                .borrow()
-                .names_another_file(Path::new(&path))
-            {
+            if session.docs.contains_key(uri) {
                 // The open document's text is the buffer, but the disk
                 // decides which file its path names: it became a link, was
                 // pointed elsewhere, or is a file again, and the buffer is
                 // then another file's text (#2267). Any other event for it
                 // (a save) changes nothing the workspace reads.
-                session.roots[root]
+                let another = session.roots[root]
                     .checks
-                    .borrow_mut()
-                    .changed([PathBuf::from(&path)]);
-                session.touch_object();
-                everything = true;
-            } else if session.roots[root].refresh_links_to(&path, &|name| {
-                session.open_at(&crate::session::path_key(name)).is_some()
-            }) {
-                // The open document is the file for the workspace, and what
-                // the disk now holds is not read: but a link to it is no
-                // open document, and is read from the disk (#2315).
+                    .borrow()
+                    .documents_naming_another_file(Path::new(&path));
+                if !another.is_empty() {
+                    session.roots[root]
+                        .checks
+                        .borrow_mut()
+                        .changed(another.iter().cloned());
+                }
+                // A link to the open file is no open document, and is read
+                // from the disk (#2315): what it holds, or which file it
+                // leads to, may be another after the event.
+                let links = session.roots[root].refresh_links_to(&path, &|name| {
+                    session.open_at(&crate::session::path_key(name)).is_some()
+                });
+                if !another.is_empty() || links {
+                    session.touch_object();
+                    everything = true;
+                }
+            } else {
+                session.roots[root].refresh_object(&path);
                 session.touch_object();
                 everything = true;
             }

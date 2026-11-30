@@ -1,0 +1,1 @@
+- **Links follow an open file that becomes a link** ([#2345](https://github.com/opentidehq/opentide/issues/2345)). A file open in the editor that was replaced by a link, deleted or written again left the findings of a link to it, or of an open link to it, as they were. They follow the file the link leads to now.
