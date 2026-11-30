@@ -221,4 +221,5 @@ dunce.workspace = true
 portable-pty = "0.9"
 # The renderers' snapshots (tests/render.rs, tests/cli_snapshots.rs).
 insta.workspace = true
-trycmd.workspace = true
+# The command-line cases (tests/cli.rs, crates/testdata/cmd_cases.rs).
+snapbox.workspace = true

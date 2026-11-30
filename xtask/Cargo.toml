@@ -63,4 +63,7 @@ pyo3-introspection = "0.30.1"
 [dev-dependencies]
 # codegen's probe test (src/verdict.rs): the verdict of a generated schema.
 jsonschema.workspace = true
-trycmd.workspace = true
+# The command-line cases (tests/cli.rs, crates/testdata/cmd_cases.rs).
+shlex.workspace = true
+snapbox.workspace = true
+toml_edit.workspace = true

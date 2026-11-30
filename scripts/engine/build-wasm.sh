@@ -126,7 +126,7 @@ for target in "${targets[@]}"; do
       rustup target add wasm32-unknown-unknown wasm32-wasip1 >/dev/null
       cargo clippy --locked -p opentide-wasm --target wasm32-unknown-unknown --all-targets -- -D warnings
       # The library and the binary: the tests' dev-dependencies (os_pipe, through
-      # trycmd) do not build for wasip1.
+      # snapbox) do not build for wasip1.
       cargo clippy --locked -p opentide-lsp --target wasm32-wasip1 --lib --bins -- -D warnings
       wasi_sdk
       # The command line's WASI paths (`cfg(target_os = "wasi")`), as `cli` builds it.
