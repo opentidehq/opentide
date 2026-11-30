@@ -279,8 +279,8 @@ pub struct CveSettings {
     pub timeout: PositiveFloat,
 }
 
-/// `[object_names]`: the name each object family goes by in generated pages; a
-/// family left out keeps its default name.
+/// `[object_names]`: the display name of each object family in the objects
+/// export, the editor's snippets and the object vocabularies.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectNames {
@@ -555,10 +555,10 @@ pub struct PlatformIdentity {
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModifierConditions {
-    /// Rule statuses it applies to.
+    /// Statuses it applies to: the `status` of the rule's platform block.
     #[serde(default)]
     pub status: Option<Vec<String>>,
-    /// Rule flags it applies to: any one of them.
+    /// Flags it applies to: any one of the `flags` of the rule's platform block.
     #[serde(default)]
     pub flags: Option<Vec<String>>,
     /// Names of the tenants it applies to.

@@ -8803,7 +8803,7 @@
           "type": "string"
         },
         "version": {
-          "description": "Version of that template the rule follows.",
+          "description": "Template version.",
           "type": "string"
         }
       },

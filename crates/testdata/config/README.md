@@ -14,6 +14,6 @@ them from `opentide-schema` (`opentide_analysis::ConfigurationSchemas`), the
 models it validates with, so these copies going stale changes nothing a user
 sees. Do not edit them by hand. A test that needs a newer schema writes
 `configuration_schemas()`'s documents here and updates `fuzz/src/lib.rs` (its
-`schema!` list and `CONFIGURATION_FILES`), which
-`crates/opentide-analysis/tests/config_fuzz_regressions.rs` holds to this
-directory.
+`schema!` list and `CONFIGURATION_FILES`);
+`crates/opentide-analysis/tests/config_fuzz_regressions.rs` holds the `schema!`
+list to this directory and `CONFIGURATION_FILES` to its own `FILES`.
