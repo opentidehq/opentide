@@ -135,6 +135,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **`lint_owned` claims `microsoft_defender_nrt_query`** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)), so `opentide lint` reports it and `validate` does not.
 - **`queries::engine_help(code, suggestion)` words the help from `codes::suggestion_kind` alone** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)) and no longer takes the message: drop the second argument. The `opentide` facade does not re-export it. One rule sets each code's kind: a near miss of a known name is a `Replacement` (`did you mean …?`), text the user should write is a `Step` (`try: …`). `kql_table_misspelt`, `kql_unknown_column`, `spl_unknown_datamodel`, `spl_unknown_datamodel_field`, `ecs_unknown_field`, `esql_unknown_type`, `cbc_unknown_field`, `falco_unknown_field`, `falco_unknown_macro`, `falco_unknown_rule`, `cql_unknown_event` and `cql_unknown_parameter` are now replacements; `esql_parse_error` and `esql_unavailable` now declare `Step`. `analysis::codes::suggestion_kind` returns these kinds.
 
+#### `opentide-compile`
+
+- **A compile failure's code is a `CompileCode`, and a dry run's usage failure's a `dry_run::UsageCode`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)). `CompileError.code`, `CompileError::new` and `bitdefender::target_error` take a `CompileCode` (`MissingField`, `Failed`, `DatadogTag`, ...) where they took a `&'static str`, and `dry_run::Usage.code` is a `UsageCode`; `as_str()` gives the code as before. The codes reports carry are unchanged. The `opentide` facade re-exports neither.
+
 ### Fixed
 
 #### `opentide-kql`
