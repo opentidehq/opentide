@@ -174,6 +174,19 @@ impl std::fmt::Display for StatusError {
 
 impl std::error::Error for StatusError {}
 
+/// A `--strategy` value that names no deployable strategy
+/// ([`parse_strategies`]). The text says what to pass instead.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+#[non_exhaustive]
+pub struct StrategyError {
+    /// The value, as passed, trimmed.
+    pub value: String,
+    /// What to pass instead, with what the value was (a removed plan, a
+    /// status name).
+    pub message: String,
+}
+
 /// Reads `--strategy` values (`parse_strategies`): `PREVIEW` and `RELEASE`, in
 /// any case, comma-separated or repeated; anything else is refused with what to
 /// pass, a configured status name answered with the strategy it maps to.
@@ -182,7 +195,7 @@ pub fn parse_strategies<S: AsRef<str>>(
     values: &[S],
     statuses: &Statuses,
     source: &str,
-) -> Result<RunStrategies, String> {
+) -> Result<RunStrategies, StrategyError> {
     let mut chosen = Vec::new();
     for raw in values {
         for part in raw.as_ref().split(',') {
@@ -232,7 +245,10 @@ pub fn parse_strategies<S: AsRef<str>>(
                 }
                 hints.push(hint);
             }
-            return Err(hints.join(". "));
+            return Err(StrategyError {
+                value: trimmed.to_owned(),
+                message: hints.join(". "),
+            });
         }
     }
     Ok(DEPLOYABLE
@@ -306,18 +322,24 @@ mod tests {
     #[test]
     fn a_status_name_is_answered_with_its_strategy() {
         let error = parse_strategies(&["STAGING"], &statuses(), "--strategy").unwrap_err();
+        assert_eq!(error.value, "STAGING");
         assert_eq!(
-            error,
+            error.to_string(),
             "--strategy \"STAGING\" is not a deployable strategy. Use PREVIEW or RELEASE. STAGING \
              was a deployment plan, removed in 0.17.0: pass PREVIEW. STAGING is also a \
              configured status name; it maps to PREVIEW, which a PREVIEW run deploys"
         );
-        let error = parse_strategies(&["design"], &statuses(), "--strategy").unwrap_err();
-        assert!(error.ends_with(
+        let error = parse_strategies(&[" design"], &statuses(), "--strategy").unwrap_err();
+        assert_eq!(error.value, "design");
+        assert!(error.message.ends_with(
             "DESIGN is also a configured status name; it maps to INERT, which no run deploys"
         ));
         let error = parse_strategies(&["UNIVERSAL"], &statuses(), "--strategy").unwrap_err();
-        assert!(error.contains("both PREVIEW and RELEASE runs deploy"));
+        assert!(
+            error
+                .message
+                .contains("both PREVIEW and RELEASE runs deploy")
+        );
     }
 
     #[test]
@@ -354,7 +376,11 @@ mod tests {
 
     #[test]
     fn a_retired_name_says_what_to_pass() {
-        let hint = |name: &str| parse_strategies(&[name], &statuses(), "--strategy").unwrap_err();
+        let hint = |name: &str| {
+            parse_strategies(&[name], &statuses(), "--strategy")
+                .unwrap_err()
+                .to_string()
+        };
         for (name, says) in [
             ("universal", "both PREVIEW and RELEASE runs deploy"),
             ("DISABLEMENT", "disables the changed rules"),
