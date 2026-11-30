@@ -2766,6 +2766,9 @@ mod tests {
         ("microsoft_defender_unprojected_output", "engine"),
         // Microsoft's documented NRT restrictions (#1890): lint's advisory.
         ("microsoft_defender_nrt_query", "engine"),
+        // The fixed frequencies and lookback of a rule on Defender XDR data
+        // (#1890): lint's advisory.
+        ("microsoft_defender_xdr_schedule", "engine"),
         ("graylog_leading_wildcard", "engine"),
         ("graylog_regex_unsupported", "engine"),
         ("graylog_regex_operator", "engine"),

@@ -1568,6 +1568,8 @@ pub mod codes {
             => "`alert.title` or `alert.description` references more than the three `{{Column}}` columns Defender documents per field.";
         MICROSOFT_DEFENDER_NRT_QUERY = "microsoft_defender_nrt_query"
             => "A `frequency: NRT` rule's query is one Defender documents it cannot run continuously: it reads more than one table or a table outside the NRT list, joins, unions, uses externaldata, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`.";
+        MICROSOFT_DEFENDER_XDR_SCHEDULE = "microsoft_defender_xdr_schedule"
+            => "A rule whose query reads Defender XDR data has a `schedule.frequency` other than NRT, 1H, 3H, 12H or 24H, or a `schedule.lookback` other than the fixed one Defender applies to its frequency.";
 
         // --- Datadog Cloud SIEM.
 

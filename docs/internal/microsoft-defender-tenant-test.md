@@ -228,8 +228,11 @@ which columns each kind needed to show an entity in the alert: the docs list non
 
 ## 7. Frequencies and lookback bounds
 
-opentide accepts any `NRT`, `<n>H` or `<n>D`, and checks only that `lookback` is at least
-`frequency` and absent with NRT.
+`validate` accepts any `NRT`, `<n>H` or `<n>D`, and checks only that `lookback` is at least
+`frequency` and absent with NRT. For a query that names a Defender XDR table, `lint` and the
+editor also warn (`microsoft_defender_xdr_schedule`, #1890) on a frequency other than `NRT`,
+`1H`, `3H`, `12H` and `24H`, and on a lookback other than the one the docs fix for the frequency
+(4, 12, 48 hours and 30 days).
 
 1. Create rules with frequency `PT1H`, `PT3H`, `PT12H`, `PT24H`, `P1D`, then `PT2H`, `PT6H`, `P2D`.
 2. Create rules with `frequency: PT1H` and lookback `PT1H`, `P7D`, `P14D`, `P30D`, `P31D`.
@@ -240,9 +243,13 @@ opentide accepts any `NRT`, `<n>H` or `<n>D`, and checks only that `lookback` is
 accepts. Step 3: refused (`400`), which opentide refuses before the call
 (`microsoft_defender_lookback`).
 
-**If not / to record:** the accepted frequencies and the largest lookback. If Graph accepts only
-the documented frequencies, the spec can tighten `microsoft_defender_frequency`; the check is
-`schedule` in `crates/opentide-schema/src/objects/platform/microsoft_defender/checks.rs`.
+**If not / to record:** the accepted frequencies and the largest lookback, and for step 2 whether
+Graph refuses or ignores a lookback other than the fixed one on a Defender XDR table (4 hours at
+`PT1H`; the rule's `schedule.lookback` in the read-back shows which). If Graph accepts only the
+documented frequencies, the spec can tighten `microsoft_defender_frequency`; the check is
+`schedule` in `crates/opentide-schema/src/objects/platform/microsoft_defender/checks.rs`. If it
+refuses what the warning names, `microsoft_defender_xdr_schedule` becomes an error; if it accepts
+and applies it, the warning goes.
 
 ## 8. The client id
 

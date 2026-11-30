@@ -1601,6 +1601,10 @@ exit: 0
       "meaning": "A Microsoft Defender query returns columns nothing in its block uses."
     },
     {
+      "code": "microsoft_defender_xdr_schedule",
+      "meaning": "A Microsoft Defender rule whose query reads Defender XDR data has a `schedule.frequency` Defender does not run it at, or a `schedule.lookback` Defender does not take."
+    },
+    {
       "code": "missing_author",
       "meaning": "Retired in opentide 0.24.0; `opentide lint` reports a missing recommended metadata field as `metadata_recommended`."
     },
@@ -2213,13 +2217,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "550 diagnostic codes",
+  "message": "551 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 550
+    "codes": 551
   }
 }
 
