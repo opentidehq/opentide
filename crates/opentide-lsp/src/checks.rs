@@ -258,6 +258,7 @@ pub(crate) struct RootChecks {
     /// The client watches no files, so nothing reports what changed on disk
     /// while the workspace loads on its thread
     /// ([`changed_since_read`](Self::changed_since_read)).
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
     pub(crate) unwatched: bool,
     /// Paths changed since the workspace last saw them.
     pending: Vec<Change>,
@@ -316,6 +317,7 @@ impl Default for RootChecks {
             workspace: None,
             #[cfg(not(any(target_family = "wasm", fuzzing)))]
             opening: None,
+            #[cfg(not(any(target_family = "wasm", fuzzing)))]
             unwatched: false,
             pending: Vec::new(),
             reported: std::collections::BTreeSet::new(),
