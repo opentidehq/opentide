@@ -602,7 +602,11 @@ impl DiskObjects {
         self.files.retain(|path, _| found.contains_key(path));
         for (key, (path, text, link)) in found {
             match self.files.get_mut(&key) {
-                Some(known) if known.text == text => known.link = link,
+                // A file that stopped being a link has the text the link
+                // read, and a link pointed at another file may too: it is a
+                // new entry all the same, which the workspace reads again
+                // and which resolves anew (#2316).
+                Some(known) if known.text == text && known.link == link => {}
                 _ => {
                     changed.push(PathBuf::from(&path));
                     self.files
