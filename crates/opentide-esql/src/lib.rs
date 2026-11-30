@@ -9,7 +9,7 @@
 //! # Stack versions
 //!
 //! [`analyze`] checks a query against every stack elastic-1.0 supports
-//! (Kibana 8.19 and 9.x). [`analyze_for`] takes an optional [`StackTarget`]
+//! (Kibana 8.19 and 9.x). [`analyze_with`] takes an optional [`StackTarget`]
 //! (`"9.5"`, `"serverless"`: the tenant `version` key proposed in
 //! opentidehq/specifications#59) and checks against that stack only.
 //!
@@ -20,7 +20,7 @@
 //!
 //! # Indices
 //!
-//! [`analyze_for`] reads the indices `FROM` names ([`source_indices`]). Where
+//! [`analyze_with`] reads the indices `FROM` names ([`source_indices`]). Where
 //! the workspace declares Elastic indices, an undeclared one is
 //! `elastic_dataset_not_declared`. Where every one holds ECS documents
 //! (`logs-*`), columns read straight from them are checked against ECS
@@ -131,9 +131,9 @@ pub fn syntax_tree(source: &str) -> SyntaxNode {
 }
 
 /// Analyze against every supported stack (8.19 and 9.x). Same as
-/// `analyze_for(source, None)`.
+/// `analyze_with(source, None)`.
 pub fn analyze(source: &str) -> AnalyzeResult {
-    analyze_for(source, None)
+    analyze_with(source, None)
 }
 
 /// The ES|QL [`QueryEngine`](opentide_highlight::QueryEngine) (#1953):
@@ -154,7 +154,7 @@ impl opentide_highlight::QueryEngine for Engine {
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
     ) -> AnalyzeResult {
-        analyze_for(source, setting.stack.and_then(StackTarget::parse))
+        analyze_with(source, setting.stack.and_then(StackTarget::parse))
     }
 
     fn hover(
@@ -192,7 +192,7 @@ impl opentide_highlight::QueryEngine for Engine {
 /// form). With `Some(target)`, a name or form that target lacks is a warning;
 /// what other stacks lack is not reported. Snapshot-only names are an error
 /// either way.
-pub fn analyze_for(source: &str, target: Option<StackTarget>) -> AnalyzeResult {
+pub fn analyze_with(source: &str, target: Option<StackTarget>) -> AnalyzeResult {
     check::with_lines(source, || check::analyze_with_lines(source, target))
 }
 

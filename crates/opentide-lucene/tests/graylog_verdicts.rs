@@ -14,7 +14,7 @@
 //! `CODES` names the finding each probe that targets a dialect code must get.
 
 use opentide_core::{Severity, codes};
-use opentide_lucene::{Dialect, analyze_dialect};
+use opentide_lucene::{Dialect, analyze_with};
 use std::fs;
 use std::path::PathBuf;
 
@@ -110,7 +110,7 @@ fn the_graylog_dialect_agrees_with_live_graylog() {
             "{name}: the releases disagree; record the version gap first"
         );
         let text = fs::read_to_string(root().join(name)).unwrap();
-        let found = analyze_dialect(&text, Dialect::Graylog).diagnostics;
+        let found = analyze_with(&text, Dialect::Graylog).diagnostics;
         let error = found.iter().any(|d| d.severity == Severity::Error);
         let silent = SILENT.iter().find(|(n, _)| *n == name);
         let agrees = error == (rejected || silent.is_some());

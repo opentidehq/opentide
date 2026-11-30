@@ -87,7 +87,7 @@ pub fn source_indices(source: &str) -> Option<Vec<String>> {
     sources(&tree, source).map(|s| s.into_iter().map(|(n, _)| n).collect())
 }
 
-/// The dataset and ECS diagnostics `analyze_for` adds.
+/// The dataset and ECS diagnostics `analyze_with` adds.
 pub(crate) fn dataset_diagnostics(tree: &Tree, source: &str) -> Vec<Diagnostic> {
     if tree.has_error() {
         return Vec::new();
