@@ -1023,6 +1023,14 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                     .changed([PathBuf::from(&path)]);
                 session.touch_object();
                 everything = true;
+            } else if session.roots[root].refresh_links_to(&path, &|name| {
+                session.open_at(&crate::session::path_key(name)).is_some()
+            }) {
+                // The open document is the file for the workspace, and what
+                // the disk now holds is not read: but a link to it is no
+                // open document, and is read from the disk (#2315).
+                session.touch_object();
+                everything = true;
             }
         } else if let Some(root) = session.folder_root(&path) {
             if session.roots[root].refresh_folder(&path) {

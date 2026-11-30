@@ -198,6 +198,37 @@ impl Root {
         !changed.is_empty()
     }
 
+    /// A watcher reported the open document at `path`: its own entry is the
+    /// buffer, but the other names of its file, links to it that no document
+    /// holds (`open`), are read from the disk, which the event says
+    /// changed. Whether any of them held another text.
+    pub(crate) fn refresh_links_to(&self, path: &str, open: &dyn Fn(&str) -> bool) -> bool {
+        let own = path_key(path);
+        let names: Vec<String> = self
+            .disk
+            .borrow()
+            .names_of_file_at(path)
+            .into_iter()
+            .filter(|name| path_key(name) != own && !open(name))
+            .filter(|name| {
+                let now = std::fs::read_to_string(name)
+                    .ok()
+                    .map(|text| opentide_core::strip_bom(&text).to_owned());
+                let held = self
+                    .disk
+                    .borrow()
+                    .files
+                    .get(&path_key(name))
+                    .map(|file| file.text.clone());
+                now != held
+            })
+            .collect();
+        for name in &names {
+            self.refresh_object(name);
+        }
+        !names.is_empty()
+    }
+
     /// Read one object file again (a watcher event, or the editor closed
     /// it), or forget it when it is gone.
     pub(crate) fn refresh_object(&self, path: &str) {
