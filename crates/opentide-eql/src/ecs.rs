@@ -9,10 +9,11 @@
 //! value. `==` and `!=` convert their constant, so they are never reported.
 
 use crate::ast;
+use crate::check::range;
+use crate::check::semantics::{Run, Want, function_name, parameters, strip_parens};
 use crate::nav::{span, text};
-use crate::semantics::{Run, Want, function_name, parameters, strip_parens};
+use crate::parsed;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use crate::{parsed, range};
 use opentide_core::{Diagnostic, codes};
 use opentide_ecs::ValueType;
 use opentide_parse::ast::AstNode;

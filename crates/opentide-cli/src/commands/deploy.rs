@@ -94,11 +94,24 @@ impl From<&crate::tree::DeployArgs> for Args {
     }
 }
 
-/// Whether the run may change more rules on a tenant than `max_changed_rules`
-/// allows: `--allow-bulk`, `OPENTIDE_ALLOW_BULK` read as a boolean, or `--all`,
-/// which asks for every rule file by itself.
-pub fn bulk_allowed(allow_bulk: bool, all: bool, env: &Env) -> bool {
-    allow_bulk || all || env.boolean(opentide_compile::plan::ALLOW_BULK_ENV) == Some(true)
+/// The changes the bulk guard counts. `--allow-bulk`, or `OPENTIDE_ALLOW_BULK`
+/// read as a boolean, lets the run change as many as it plans. `--all` asks
+/// for every rule file by itself, so it exempts the rules it reads but not the
+/// retirements of `--prune`: a rule whose file is gone was never asked for.
+pub fn bulk_counted(
+    allow_bulk: bool,
+    all: bool,
+    env: &Env,
+    changes: &[opentide_compile::plan::Change],
+) -> Vec<opentide_compile::plan::Change> {
+    if allow_bulk || env.boolean(opentide_compile::plan::ALLOW_BULK_ENV) == Some(true) {
+        return Vec::new();
+    }
+    changes
+        .iter()
+        .filter(|change| !all || change.retired)
+        .cloned()
+        .collect()
 }
 
 /// What the run knows about where it is.
@@ -333,17 +346,15 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
 /// The tenants the plan changes more rules on than `max_changed_rules`
 /// allows: a real deploy would stop at them (`deploy_bulk_refused`), so the
 /// dry run says so, as a warning and under `bulk`, and still plans. Nothing
-/// when the run is allowed to (`--allow-bulk`, `OPENTIDE_ALLOW_BULK`, `--all`).
+/// when the run is allowed to ([`bulk_counted`]).
 fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
-    if bulk_allowed(args.allow_bulk, args.all, cx.env) {
-        return;
-    }
     let planned: Vec<opentide_compile::plan::Change> = match dry.result.get("changes") {
         Some(Json::Array(rows)) => rows.iter().filter_map(change_of).collect(),
         _ => return,
     };
+    let counted = bulk_counted(args.allow_bulk, args.all, cx.env, &planned);
     let limit = opentide_compile::plan::max_changed_rules(&owned.config);
-    let over = opentide_compile::plan::bulk(&planned, limit);
+    let over = opentide_compile::plan::bulk(&counted, limit);
     if over.is_empty() {
         return;
     }

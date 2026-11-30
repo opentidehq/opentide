@@ -475,3 +475,43 @@ fn the_exceptions_name_their_owners() {
         );
     }
 }
+
+#[test]
+fn a_relocated_role_is_held_at_its_new_path_only() {
+    let root = tempfile::tempdir().unwrap();
+    let krate = root.path().join("crates/opentide-falco/src");
+    fs::create_dir_all(&krate).unwrap();
+    let files = Files {
+        root: root.path().to_path_buf(),
+        name,
+    };
+    let falco = Language {
+        id: "falco",
+        variant: "Falco".to_owned(),
+    };
+    let parser = Artefact::Layout("parser").slot().expect("the parser role");
+    // The role's canonical file is another thing in Falco: it does not stand for the grammar.
+    fs::write(krate.join("parser.rs"), "// the libsinsp port\n").unwrap();
+    assert!(!files.has_slot(&falco, parser));
+    fs::write(krate.join("cst.rs"), "// the grammar\n").unwrap();
+    assert!(files.has_slot(&falco, parser));
+    // Any other language is held to the canonical path.
+    let demo = &demo()[0];
+    let other = root.path().join("crates/opentide-demo/src");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("cst.rs"), "// not the grammar\n").unwrap();
+    assert!(!files.has_slot(demo, parser));
+    fs::write(other.join("parser.rs"), "// the grammar\n").unwrap();
+    assert!(files.has_slot(demo, parser));
+}
+
+#[test]
+fn a_relocation_names_a_role_of_the_layout() {
+    for (language, role, path) in RELOCATED {
+        assert!(
+            Artefact::Layout(role).slot().is_some(),
+            "{language}: `{role}` is not a role of LAYOUT"
+        );
+        assert!(path.starts_with("src/"), "{language}: {path}");
+    }
+}

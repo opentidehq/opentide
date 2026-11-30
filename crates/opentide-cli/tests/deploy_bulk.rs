@@ -49,6 +49,11 @@ impl Ran {
             .unwrap_or_else(|error| panic!("not JSON ({error:?}): {}{}", self.stdout, self.stderr))
     }
 
+    /// Whether the run went on to its tenants: a refusal has no `results`.
+    fn reached_the_tenants(&self) -> bool {
+        self.document().get("results").is_some()
+    }
+
     fn failure_code(&self) -> Option<String> {
         self.document()
             .get("failure")
@@ -215,6 +220,7 @@ fn the_default_limit_is_fifty() {
         Some("deploy_bulk_refused")
     );
     assert_ne!(allowed.exit_code, 2, "{}{}", allowed.stdout, allowed.stderr);
+    assert!(allowed.reached_the_tenants(), "{}", allowed.stdout);
 }
 
 #[test]
@@ -270,6 +276,11 @@ fn allow_bulk_goes_on() {
             ran.stderr
         );
         assert_ne!(ran.exit_code, 2, "{more:?} {env:?}: {}", ran.stdout);
+        assert!(
+            ran.reached_the_tenants(),
+            "{more:?} {env:?}: {}",
+            ran.stdout
+        );
     }
 }
 
@@ -294,6 +305,7 @@ fn zero_turns_the_guard_off() {
     let ran = run_selecting(&ws, 3, &[], &[]);
     assert_ne!(ran.failure_code().as_deref(), Some("deploy_bulk_refused"));
     assert_ne!(ran.exit_code, 2, "{}{}", ran.stdout, ran.stderr);
+    assert!(ran.reached_the_tenants(), "{}", ran.stdout);
 }
 
 #[test]
@@ -302,6 +314,56 @@ fn all_is_exempt() {
     let ran = deploy(&ws, &["deploy", "--strategy", "PREVIEW", "--all"], &[]);
     assert_ne!(ran.failure_code().as_deref(), Some("deploy_bulk_refused"));
     assert_ne!(ran.exit_code, 2, "{}{}", ran.stdout, ran.stderr);
+    assert!(ran.reached_the_tenants(), "{}", ran.stdout);
+}
+
+/// `--all` asks for every rule file, not for the retirement of rules whose
+/// file is gone: those `--prune` deletes are counted. Three recorded ids with no
+/// rule file, one rule file, a limit of 2.
+#[test]
+fn all_does_not_exempt_the_retirements_of_prune() {
+    let ws = workspace(1, Some(2));
+    for n in 101..=103 {
+        let path = ws.join(format!(".opentide/states/deployment/{}.json", uuid(n)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            format!(
+                "{{\"object_uuid\": \"{}\", \"platforms\": {{\"sysdig\": {{\"one\": \"{n}\"}}}}, \
+                 \"schema\": \"deployment.state::1.0\"}}\n",
+                uuid(n)
+            ),
+        )
+        .unwrap();
+    }
+    let ran = deploy(
+        &ws,
+        &["deploy", "--strategy", "RELEASE", "--all", "--prune"],
+        &[],
+    );
+    assert_eq!(ran.exit_code, 2, "{}{}", ran.stdout, ran.stderr);
+    assert_eq!(ran.failure_code().as_deref(), Some("deploy_bulk_refused"));
+    assert_eq!(
+        ran.document().get("bulk").unwrap().to_compact(),
+        r#"{"limit":2,"tenants":[{"platform":"sysdig","tenant":"one","changes":3}]}"#
+    );
+    // Without `--prune` nothing is retired, and `--all` is exempt.
+    let ran = deploy(&ws, &["deploy", "--strategy", "RELEASE", "--all"], &[]);
+    assert_ne!(ran.failure_code().as_deref(), Some("deploy_bulk_refused"));
+    // Asked to go on, the retirements go too.
+    let ran = deploy(
+        &ws,
+        &[
+            "deploy",
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--prune",
+            "--allow-bulk",
+        ],
+        &[],
+    );
+    assert_ne!(ran.failure_code().as_deref(), Some("deploy_bulk_refused"));
 }
 
 #[test]

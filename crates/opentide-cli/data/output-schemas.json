@@ -1923,6 +1923,54 @@
           "default": null,
           "description": "Without --prune: the rules deployed earlier whose file is gone that a RELEASE run with --prune would retire, one entry per rule and tenant (action delete); nothing was sent. An entry a platform cannot retire carries `unsupported`, why (#1713)",
           "title": "Retirable"
+        },
+        "bulk": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "limit": {
+                  "description": "max_changed_rules: the most rules one deploy may change on a tenant",
+                  "type": "integer"
+                },
+                "tenants": {
+                  "description": "Each tenant the run would change more rules on than the limit",
+                  "items": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "changes": {
+                        "type": "integer"
+                      },
+                      "platform": {
+                        "type": "string"
+                      },
+                      "tenant": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "platform",
+                      "tenant",
+                      "changes"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "limit",
+                "tenants"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The tenants a deploy would change more rules on than max_changed_rules allows. A real run stopped before it sent anything (failure.code deploy_bulk_refused); a dry run still planned, and warns",
+          "title": "Bulk"
         }
       },
       "required": [

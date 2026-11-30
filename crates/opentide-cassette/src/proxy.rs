@@ -46,7 +46,7 @@ pub enum Mode {
     },
     /// Serve *cassette* and check the requests.
     Replay {
-        /// The cassette.
+        /// The recording whose answers the proxy serves.
         cassette: Cassette,
     },
 }

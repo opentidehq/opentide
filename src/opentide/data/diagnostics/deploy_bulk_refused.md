@@ -12,4 +12,4 @@ opentide deploy --strategy RELEASE
 
 ## How to fix
 
-A change this wide is usually a migration, a bulk rename or a reformat: check the diff first. Then pass `--allow-bulk`, or set `OPENTIDE_ALLOW_BULK=1` in CI, or raise `max_changed_rules` under `[deployment]` in `.opentide/configurations/deployment.toml` (`0` turns the guard off). `deploy --all` is exempt.
+A change this wide is usually a migration, a bulk rename or a reformat: check the diff first. Then pass `--allow-bulk`, or set `OPENTIDE_ALLOW_BULK=1` in CI, or raise `max_changed_rules` under `[deployment]` in `.opentide/configurations/deployment.toml` (`0` turns the guard off). `deploy --all` is exempt, except for the retirements of `--prune`.

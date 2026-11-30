@@ -80,7 +80,7 @@ The limit is `max_changed_rules` under `[deployment]` in `.opentide/configuratio
 max_changed_rules = 50
 ```
 
-To go on, check the diff, then pass `--allow-bulk` or set `OPENTIDE_ALLOW_BULK=1` (`1`, `true`, `yes` or `on`). In CI, set the variable from something a reviewer chose, such as a label on the merge request; the pipelines `opentide setup ci` writes do not set it. The guard counts the rules a run would send: a rule that would fail to compile and a platform with no tenant are not counted, a `--prune` retirement is. It covers `deploy` only: `validate query --live --changed` reads, and sends nothing a tenant keeps. `--all` is exempt, since it asks for every rule file. A `--dry-run` says the guard would stop a real run, as a warning and under `bulk`, and still plans and exits as it did.
+To go on, check the diff, then pass `--allow-bulk` or set `OPENTIDE_ALLOW_BULK=1` (`1`, `true`, `yes` or `on`). In CI, set the variable from something a reviewer chose, such as a label on the merge request; the pipelines `opentide setup ci` writes do not set it. The guard counts every rule the plan sends to a tenant, a `--prune` retirement included, and a rule that turns out unchanged at the tenant still counts. It covers `deploy` only: `validate query --live --changed` reads, and sends nothing a tenant keeps. `--all` is exempt, since it asks for every rule file; the retirements of `--all --prune` are not, since a rule whose file is gone was never asked for. A `--dry-run` says the guard would stop a real run, as a warning and under `bulk`, and still plans and exits as it did.
 
 ### Selecting rules
 

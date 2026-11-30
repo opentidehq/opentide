@@ -131,8 +131,12 @@ NameOrString = Identifier | Str
 // sitimechart, geostats.
 StatsCommand =
   ('stats' | 'chart' | 'geostats')
-  (CommandOption | AggregateItem | MacroCall | ',')*
+  (CommandOption | StatsItem | ',')*
   OverClause? ByClause? ChartWhere?
+
+// What a stats command computes: an aggregate, or a macro that stands for some. One choice,
+// so that `stats_items()` keeps their order.
+StatsItem = AggregateItem | MacroCall
 
 OverClause = 'over' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch) CommandOption*
 
@@ -182,7 +186,10 @@ TailCommand = 'tail' Number?
 
 JoinCommand = 'join' (CommandOption | Identifier | ',')* Subsearch
 
-LookupCommand = 'lookup' (CommandOption | Identifier | Str | MacroCall | LookupField | 'output' | 'outputnew' | ',')*
+LookupCommand = 'lookup' (CommandOption | LookupWord | LookupField | 'output' | 'outputnew' | ',')*
+
+// A table, a field or a macro of `lookup` and `inputlookup`, in order.
+LookupWord = Identifier | Str | MacroCall
 
 LookupField = field:NameOrString LookupAlias?
 
@@ -210,7 +217,7 @@ SpathCommand = 'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch
 TojsonCommand = 'tojson' (CommandOption | FieldName | FunctionCall | ',')*
 
 InputlookupCommand =
-  'inputlookup' (CommandOption | Identifier | Str | MacroCall | Subsearch)*
+  'inputlookup' (CommandOption | LookupWord | Subsearch)*
   ('where' SearchExpression)?
 
 OutputlookupCommand = 'outputlookup' (CommandOption | Identifier | Str | MacroCall)*

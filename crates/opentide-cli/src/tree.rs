@@ -1199,7 +1199,7 @@ pub struct DeployArgs {
     pub persist_state_externally: bool,
     #[arg(
         long = "allow-bulk",
-        help = "Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt"
+        help = "Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt, but not its --prune retirements"
     )]
     pub allow_bulk: bool,
     #[arg(

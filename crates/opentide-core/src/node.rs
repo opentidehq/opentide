@@ -127,7 +127,7 @@ const _: () = assert!(std::mem::size_of::<Node>() == 72);
 /// One node of the tree, where it starts and ends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
-    /// The value.
+    /// What the node holds: a scalar, a sequence or a mapping (an alias shares its anchor's node).
     pub value: Value,
     /// Where the node starts (its anchor or tag, when it has one).
     pub start: Mark,

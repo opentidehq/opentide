@@ -811,14 +811,15 @@ impl Bulk {
 }
 
 /// The tenants `changes` changes more than `limit` rules on, in the order the
-/// plan reaches them. A change that would fail is not made; a platform with no
-/// tenant has none to name. `limit` 0 allows any number.
+/// plan reaches them: the dry run counts every row of the plan, as the real run
+/// does, which learns a rule fails only as it sends. A platform with no tenant
+/// has none to name. `limit` 0 allows any number.
 pub fn bulk(changes: &[Change], limit: usize) -> Vec<Bulk> {
     if limit == 0 {
         return Vec::new();
     }
     let mut counts: IndexMap<(&str, &str), usize> = IndexMap::new();
-    for change in changes.iter().filter(|change| !change.fails) {
+    for change in changes {
         if let Some(tenant) = &change.tenant {
             *counts
                 .entry((change.platform.as_str(), tenant.as_str()))
@@ -1088,9 +1089,10 @@ mod tests {
                 },
             ]
         );
-        // A rule that would fail is not a change; 0 is no limit.
+        // A rule a dry run knows would fail still counts, as it does in a real
+        // run; 0 is no limit.
         changes.push(change_on("splunk", Some("lab"), "s3", true));
-        assert_eq!(bulk(&changes, 3), Vec::new());
+        assert_eq!(bulk(&changes, 3).len(), 1);
         assert_eq!(bulk(&changes, 0), Vec::new());
         assert_eq!(
             bulk_json(&over, 2).to_compact(),

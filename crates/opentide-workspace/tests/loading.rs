@@ -725,6 +725,30 @@ mod loading {
         assert!(done.identity_changed && done.cross_changed, "{done:?}");
     }
 
+    /// #1777: a file below a family's folder that comes, goes or is reported
+    /// changed (it may be a link now pointing elsewhere) is in what changed,
+    /// and every object is checked again: no parse of it is kept, but
+    /// `validate` has a finding on it.
+    #[test]
+    fn a_nested_file_that_comes_changes_or_goes_is_in_what_changed() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write("/ws/objects/rules/r.yaml", object("r"));
+        let mut workspace = open(&fs);
+        let nested = PathBuf::from("/ws/objects/rules/team/n.yaml");
+        fs.write(&nested, object("n"));
+        let done = workspace.invalidate(&[Change::created(&nested)]).unwrap();
+        assert_eq!(done.changed, std::slice::from_ref(&nested), "{done:?}");
+        assert!(done.identity_changed, "{done:?}");
+        fs.write(&nested, object("m"));
+        let done = workspace.invalidate(&[Change::changed(&nested)]).unwrap();
+        assert_eq!(done.changed, std::slice::from_ref(&nested), "{done:?}");
+        assert!(done.identity_changed, "{done:?}");
+        fs.remove(&nested);
+        let done = workspace.invalidate(&[Change::deleted(&nested)]).unwrap();
+        assert_eq!(done.changed, std::slice::from_ref(&nested), "{done:?}");
+        assert!(done.identity_changed, "{done:?}");
+    }
+
     #[expect(
         clippy::unwrap_used,
         reason = "a test helper: every workspace it opens resolves"
@@ -1026,6 +1050,45 @@ mod loading {
             index_json(workspace.index(), workspace.root()),
             on_disk(&dir)
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #1777: a file replaced by a link, a link pointed at another file, and
+    /// a link replaced by a file are each listed again, so an edit of what
+    /// the link names afterwards (reported through that file) reads it
+    /// again, and the change is one of identity: the file the editor keys
+    /// the findings by changed.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_becomes_a_link_or_is_retargeted_follows_its_new_target() {
+        let dir = scratch("relink");
+        std::fs::create_dir_all(dir.join("shared")).unwrap();
+        let (x, y) = (dir.join("shared/x.yaml"), dir.join("shared/y.yaml"));
+        let body = |name: &str| format!("metadata:\n  uuid: r-1\n  name: {name}\n");
+        std::fs::write(&x, body("x")).unwrap();
+        std::fs::write(&y, body("y")).unwrap();
+        let file = dir.join("objects/rules/r.yaml");
+        std::fs::write(&file, body("file")).unwrap();
+        let mut workspace = Workspace::open_os(Some(dir.clone())).unwrap();
+        let mut relink = |to: Option<&Path>, edited: &Path, name: &str| {
+            std::fs::remove_file(&file).unwrap();
+            match to {
+                Some(to) => std::os::unix::fs::symlink(to, &file).unwrap(),
+                None => std::fs::write(&file, body("file")).unwrap(),
+            }
+            let done = workspace.invalidate(&[Change::changed(&file)]).unwrap();
+            assert!(done.identity_changed, "{done:?}");
+            std::fs::write(edited, body(name)).unwrap();
+            workspace.invalidate(&[Change::changed(edited)]).unwrap();
+            assert_eq!(rule_name(&workspace).as_deref(), Some(name));
+            assert_eq!(
+                index_json(workspace.index(), workspace.root()),
+                on_disk(&dir)
+            );
+        };
+        relink(Some(&x), &x, "x edited");
+        relink(Some(&y), &y, "y edited");
+        relink(None, &file, "file edited");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

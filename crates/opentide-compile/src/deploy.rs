@@ -158,24 +158,50 @@ pub fn setup_text(tenant: &Json, key: &str) -> String {
     setup(tenant, key).map(Json::to_text).unwrap_or_default()
 }
 
+/// A tenant setup value that should be on or off and is not
+/// ([`setup_switch`]). The text names the key.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SwitchError {
+    /// A `$NAME` placeholder, which is not resolved for the setting.
+    #[error(
+        "{key} is the placeholder {name:?}, which is not resolved for this setting: write true \
+         or false"
+    )]
+    Placeholder {
+        /// The setup key.
+        key: String,
+        /// The placeholder, as written.
+        name: String,
+    },
+    /// Any other value that is not a boolean.
+    #[error("{key} must be true or false, got {value:?}")]
+    NotBoolean {
+        /// The setup key.
+        key: String,
+        /// The value, as text.
+        value: String,
+    },
+}
+
 /// A tenant's on-or-off setup value at `key`: `default` when it is unset,
 /// else the boolean it holds. Nothing else is on or off: `0`, `""`, `"no"`
 /// and `"true"` are refused, and so is a `$NAME` placeholder, which a deploy
 /// never resolves for these settings (only `ssl` is resolved, by the
 /// connectors). The error names the key; callers wrap it in their platform's
 /// [`CompileError`].
-pub fn setup_switch(tenant: &Json, key: &str, default: bool) -> Result<bool, String> {
+pub fn setup_switch(tenant: &Json, key: &str, default: bool) -> Result<bool, SwitchError> {
     match setup(tenant, key) {
         None => Ok(default),
         Some(Json::Bool(on)) => Ok(*on),
-        Some(Json::Str(name)) if name.starts_with('$') => Err(format!(
-            "{key} is the placeholder {name:?}, which is not resolved for this setting: \
-             write true or false"
-        )),
-        Some(other) => Err(format!(
-            "{key} must be true or false, got {:?}",
-            other.to_text()
-        )),
+        Some(Json::Str(name)) if name.starts_with('$') => Err(SwitchError::Placeholder {
+            key: key.to_owned(),
+            name: name.clone(),
+        }),
+        Some(other) => Err(SwitchError::NotBoolean {
+            key: key.to_owned(),
+            value: other.to_text(),
+        }),
     }
 }
 
@@ -263,6 +289,43 @@ fn pick_techniques(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A switch that is not a boolean is a variant naming the key, and reads
+    /// as the message deploy has always given.
+    #[test]
+    fn a_switch_that_is_not_a_boolean_names_its_key() {
+        let tenant = |value: Json| {
+            let mut setup = Object::new();
+            setup.insert("on".into(), value);
+            let mut tenant = Object::new();
+            tenant.insert("setup".into(), Json::Object(setup));
+            Json::Object(tenant)
+        };
+        assert_eq!(
+            setup_switch(&tenant(Json::Bool(false)), "on", true),
+            Ok(false)
+        );
+        assert_eq!(
+            setup_switch(&Json::Object(Object::new()), "on", true),
+            Ok(true)
+        );
+        let placeholder = setup_switch(&tenant("$ON_é😀".into()), "on", true).unwrap_err();
+        assert_eq!(
+            placeholder,
+            SwitchError::Placeholder {
+                key: "on".to_owned(),
+                name: "$ON_é😀".to_owned(),
+            }
+        );
+        assert_eq!(
+            placeholder.to_string(),
+            "on is the placeholder \"$ON_é😀\", which is not resolved for this setting: write \
+             true or false"
+        );
+        let text = setup_switch(&tenant("true".into()), "on", false).unwrap_err();
+        assert!(matches!(text, SwitchError::NotBoolean { .. }), "{text:?}");
+        assert_eq!(text.to_string(), "on must be true or false, got \"true\"");
+    }
 
     #[test]
     fn the_blocks_techniques_win_and_are_deduplicated() {

@@ -537,6 +537,11 @@ fn the_bulk_limit_is_a_whole_number_from_zero() {
             "{bad}"
         );
     }
+    // The table, or the key, left out: no finding, and the default is 50.
+    for text in ["[deployment]\n", ""] {
+        let found = checks::text_issues(path, text, &Layers::default());
+        assert!(found.is_empty(), "{text:?}: {found:?}");
+    }
     let unknown = checks::text_issues(path, "[deployment]\nmax_changed = 3\n", &Layers::default());
     assert_eq!(unknown.len(), 1, "{unknown:?}");
     assert_eq!(unknown[0].code, "unknown_key");

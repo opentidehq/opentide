@@ -179,7 +179,7 @@ strategies = ["RELEASE"]
 max_changed_rules = 50
 ```
 
-`opentide deploy --allow-bulk` or `OPENTIDE_ALLOW_BULK=1` goes on anyway, and `--all` is exempt; see [Bulk changes](../cli/deploy.md#bulk-changes).
+`opentide deploy --allow-bulk` or `OPENTIDE_ALLOW_BULK=1` goes on anyway, and `--all` is exempt, except for its `--prune` retirements; see [Bulk changes](../cli/deploy.md#bulk-changes).
 
 ## Promotion
 

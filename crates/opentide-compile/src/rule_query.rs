@@ -14,6 +14,86 @@ use opentide_schema::platforms::PlatformId;
 use crate::json::Json;
 use crate::rule::Rule;
 
+/// Why a rule holds no query a search can run ([`rule_queries`]). The text
+/// is the message the command line prints; `rule` is the rule's name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RuleQueryError {
+    /// The rule has no block for the platform.
+    #[error("rule {rule:?} has no {platform} configuration")]
+    NoBlock {
+        /// The rule's name.
+        rule: String,
+        /// The platform, as asked for.
+        platform: String,
+    },
+    /// The platform's rules hold no query (Sysdig, Bitdefender, a plugin's).
+    #[error("{platform} rules cannot be queried")]
+    NotQueryable {
+        /// The platform, as asked for.
+        platform: String,
+    },
+    /// A query the deploy would send is empty.
+    #[error("rule {rule:?} has an empty {platform} query")]
+    EmptyQuery {
+        /// The rule's name.
+        rule: String,
+        /// The platform.
+        platform: String,
+    },
+    /// A SentinelOne correlation with no sub-query.
+    #[error("rule {rule:?} has no SentinelOne sub-queries")]
+    NoSubQueries {
+        /// The rule's name.
+        rule: String,
+    },
+    /// A SentinelOne block with neither a single event nor a correlation.
+    #[error("rule {rule:?} has no SentinelOne query")]
+    NoSentinelOneQuery {
+        /// The rule's name.
+        rule: String,
+    },
+    /// An Exabeam block with no sequence.
+    #[error("rule {rule:?} has no Exabeam sequences")]
+    NoSequences {
+        /// The rule's name.
+        rule: String,
+    },
+    /// A Datadog block with no query.
+    #[error("rule {rule:?} has no Datadog queries")]
+    NoDatadogQueries {
+        /// The rule's name.
+        rule: String,
+    },
+    /// An Elastic machine learning rule.
+    #[error("rule {rule:?} is an Elastic machine_learning rule, which has no query")]
+    MachineLearning {
+        /// The rule's name.
+        rule: String,
+    },
+    /// A HarfangLab rule, which the agents evaluate.
+    #[error(
+        "rule {rule:?} is a HarfangLab Sigma or YARA rule, which the agents evaluate: it holds no \
+         query to search telemetry with. Pass a telemetry query instead, such as \
+         'processes process_name=cmd.exe'"
+    )]
+    AgentRule {
+        /// The rule's name.
+        rule: String,
+    },
+    /// A Google SecOps rule, which runs in the detection engine.
+    #[error(
+        "rule {rule:?}: --rule is not supported for google_secops. A YARA-L rule runs in the \
+         detection engine, whose results differ from a search's, and a retrohunt writes \
+         detections; write the search as a hunt (response.procedure.searches) and pass it as \
+         QUERY"
+    )]
+    DetectionRule {
+        /// The rule's name.
+        rule: String,
+    },
+}
+
 /// One query a rule sends to a platform.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuleQuery {
@@ -59,13 +139,13 @@ fn filled(value: Option<&Json>) -> bool {
 }
 
 /// The query, stripped, or the refusal of an empty one.
-fn required(text: Option<&Json>, rule: &Rule, platform: &str) -> Result<String, String> {
+fn required(text: Option<&Json>, rule: &Rule, platform: &str) -> Result<String, RuleQueryError> {
     match text.and_then(Json::as_str).map(str::trim) {
         Some(text) if !text.is_empty() => Ok(text.to_owned()),
-        _ => Err(format!(
-            "rule {:?} has an empty {platform} query",
-            rule.name
-        )),
+        _ => Err(RuleQueryError::EmptyQuery {
+            rule: rule.name.clone(),
+            platform: platform.to_owned(),
+        }),
     }
 }
 
@@ -76,11 +156,14 @@ fn required(text: Option<&Json>, rule: &Rule, platform: &str) -> Result<String, 
 /// # Errors
 ///
 /// The rule has no block for `platform`, or the block holds nothing a search
-/// can run: the message, as the command line prints it.
-pub fn rule_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, String> {
-    let name = format!("{:?}", rule.name);
+/// can run; the error's text is the message the command line prints.
+pub fn rule_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQueryError> {
+    let name = || rule.name.clone();
     let Some(block) = rule.block(platform) else {
-        return Err(format!("rule {name} has no {platform} configuration"));
+        return Err(RuleQueryError::NoBlock {
+            rule: name(),
+            platform: platform.to_owned(),
+        });
     };
     let plain = |text: String| RuleQuery {
         text,
@@ -125,30 +208,23 @@ pub fn rule_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, Strin
             },
             ..plain(required(block.get("query"), rule, platform)?)
         }]),
-        PlatformId::Harfanglab => Err(format!(
-            "rule {name} is a HarfangLab Sigma or YARA rule, which the agents evaluate: it holds \
-             no query to search telemetry with. Pass a telemetry query instead, such as \
-             'processes process_name=cmd.exe'"
-        )),
-        PlatformId::GoogleSecops => Err(format!(
-            "rule {name}: --rule is not supported for google_secops. A YARA-L rule runs in the \
-             detection engine, whose results differ from a search's, and a retrohunt writes \
-             detections; write the search as a hunt (response.procedure.searches) and pass it as \
-             QUERY"
-        )),
+        PlatformId::Harfanglab => Err(RuleQueryError::AgentRule { rule: name() }),
+        PlatformId::GoogleSecops => Err(RuleQueryError::DetectionRule { rule: name() }),
         PlatformId::Sysdig | PlatformId::Bitdefender => Err(cannot_be_queried(platform)),
     }
 }
 
 /// The refusal of a platform whose rules hold no query.
-fn cannot_be_queried(platform: &str) -> String {
-    format!("{platform} rules cannot be queried")
+fn cannot_be_queried(platform: &str) -> RuleQueryError {
+    RuleQueryError::NotQueryable {
+        platform: platform.to_owned(),
+    }
 }
 
 /// A SentinelOne rule's query: its single event's, or each correlation
 /// sub-query's, labelled.
-fn sentinel_one(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, String> {
-    let name = format!("{:?}", rule.name);
+fn sentinel_one(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, RuleQueryError> {
+    let name = || rule.name.clone();
     let condition = field(block, "condition");
     let kind = condition
         .and_then(|condition| condition.get("type"))
@@ -167,7 +243,7 @@ fn sentinel_one(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, String> {
     {
         let subs = match correlation.get("sub_queries") {
             Some(Json::Array(items)) if !items.is_empty() => items,
-            _ => return Err(format!("rule {name} has no SentinelOne sub-queries")),
+            _ => return Err(RuleQueryError::NoSubQueries { rule: name() }),
         };
         return subs
             .iter()
@@ -184,16 +260,20 @@ fn sentinel_one(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, String> {
             })
             .collect();
     }
-    Err(format!("rule {name} has no SentinelOne query"))
+    Err(RuleQueryError::NoSentinelOneQuery { rule: name() })
 }
 
 /// An Exabeam rule's queries: one per sequence, its filter as deploy sends
 /// it (exabeam-1.0), with a note when the sequence also has a threshold or a
 /// grouping the search leaves out.
-fn exabeam(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, String> {
+fn exabeam(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, RuleQueryError> {
     let sequences = match field(block, "sequences") {
         Some(Json::Array(items)) if !items.is_empty() => items,
-        _ => return Err(format!("rule {:?} has no Exabeam sequences", rule.name)),
+        _ => {
+            return Err(RuleQueryError::NoSequences {
+                rule: rule.name.clone(),
+            });
+        }
     };
     let several = sequences.len() > 1;
     sequences
@@ -220,10 +300,14 @@ fn exabeam(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, String> {
 /// A Datadog rule's queries: one per `queries[]` entry, its search as deploy
 /// sends it, labelled by the name conditions call it, with a note that the
 /// detection and the cases are not applied.
-fn datadog(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, String> {
+fn datadog(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, RuleQueryError> {
     let queries = match field(block, "queries") {
         Some(Json::Array(items)) if !items.is_empty() => items,
-        _ => return Err(format!("rule {:?} has no Datadog queries", rule.name)),
+        _ => {
+            return Err(RuleQueryError::NoDatadogQueries {
+                rule: rule.name.clone(),
+            });
+        }
     };
     queries
         .iter()
@@ -254,13 +338,12 @@ fn datadog(block: &Json, rule: &Rule) -> Result<Vec<RuleQuery>, String> {
 
 /// An Elastic rule's event query, with its language, indices or data view,
 /// and a note on what its rows are not.
-fn elastic(block: &Json, rule: &Rule) -> Result<RuleQuery, String> {
+fn elastic(block: &Json, rule: &Rule) -> Result<RuleQuery, RuleQueryError> {
     let kind = block.get("type").and_then(Json::as_str).unwrap_or("query");
     if kind == "machine_learning" {
-        return Err(format!(
-            "rule {:?} is an Elastic machine_learning rule, which has no query",
-            rule.name
-        ));
+        return Err(RuleQueryError::MachineLearning {
+            rule: rule.name.clone(),
+        });
     }
     let text = required(block.get("query"), rule, "elastic")?;
     let index: Vec<String> = match field(block, "index") {
@@ -333,6 +416,12 @@ mod tests {
             .collect()
     }
 
+    /// The refusal of `rule`'s queries for `platform`, as the command line
+    /// prints it.
+    fn refusal(rule: &Rule, platform: &str) -> String {
+        rule_queries(rule, platform).unwrap_err().to_string()
+    }
+
     const HEAD: &str = "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8000-0000000000AA\n";
 
     #[test]
@@ -364,7 +453,7 @@ mod tests {
             "{HEAD}configurations:\n  graylog:\n    query: ' '\n"
         ));
         assert_eq!(
-            rule_queries(&empty, "graylog").unwrap_err(),
+            refusal(&empty, "graylog"),
             "rule \"R\" has an empty graylog query"
         );
     }
@@ -375,34 +464,26 @@ mod tests {
             "{HEAD}configurations:\n  crowdstrike:\n    query: '  '\n"
         ));
         assert_eq!(
-            rule_queries(&empty, "sentinel").unwrap_err(),
+            refusal(&empty, "sentinel"),
             "rule \"R\" has no sentinel configuration"
         );
         assert_eq!(
-            rule_queries(&empty, "crowdstrike").unwrap_err(),
+            refusal(&empty, "crowdstrike"),
             "rule \"R\" has an empty crowdstrike query"
         );
         let harfanglab = rule(&format!(
             "{HEAD}configurations:\n  harfanglab:\n    maturity: x\n"
         ));
-        assert!(
-            rule_queries(&harfanglab, "harfanglab")
-                .unwrap_err()
-                .contains("HarfangLab Sigma or YARA rule")
-        );
+        assert!(refusal(&harfanglab, "harfanglab").contains("HarfangLab Sigma or YARA rule"));
         let sysdig = rule(&format!(
             "{HEAD}configurations:\n  sysdig:\n    condition: x\n"
         ));
-        assert_eq!(
-            rule_queries(&sysdig, "sysdig").unwrap_err(),
-            "sysdig rules cannot be queried"
-        );
+        assert_eq!(refusal(&sysdig, "sysdig"), "sysdig rules cannot be queried");
         let secops = rule(&format!(
             "{HEAD}configurations:\n  google_secops:\n    condition: $e\n"
         ));
         assert!(
-            rule_queries(&secops, "google_secops")
-                .unwrap_err()
+            refusal(&secops, "google_secops")
                 .starts_with("rule \"R\": --rule is not supported for google_secops.")
         );
     }
@@ -477,14 +558,14 @@ mod tests {
             "{HEAD}configurations:\n  exabeam:\n    sequences: []\n"
         ));
         assert_eq!(
-            rule_queries(&no_sequences, "exabeam").unwrap_err(),
+            refusal(&no_sequences, "exabeam"),
             "rule \"R\" has no Exabeam sequences"
         );
         let empty = rule(&format!(
             "{HEAD}configurations:\n  exabeam:\n    sequences:\n      - query: ''\n"
         ));
         assert_eq!(
-            rule_queries(&empty, "exabeam").unwrap_err(),
+            refusal(&empty, "exabeam"),
             "rule \"R\" has an empty exabeam query"
         );
     }
@@ -509,14 +590,14 @@ mod tests {
              correlation:\n        sub_queries: []\n"
         ));
         assert_eq!(
-            rule_queries(&none, "sentinel_one").unwrap_err(),
+            refusal(&none, "sentinel_one"),
             "rule \"R\" has no SentinelOne sub-queries"
         );
         let other = rule(&format!(
             "{HEAD}configurations:\n  sentinel_one:\n    condition:\n      type: Single Event\n"
         ));
         assert_eq!(
-            rule_queries(&other, "sentinel_one").unwrap_err(),
+            refusal(&other, "sentinel_one"),
             "rule \"R\" has no SentinelOne query"
         );
     }
@@ -561,6 +642,7 @@ mod tests {
         assert!(
             elastic("    type: machine_learning\n")
                 .unwrap_err()
+                .to_string()
                 .contains("machine_learning rule")
         );
     }
@@ -574,16 +656,52 @@ mod tests {
              configurations:\n  acme_siem:\n    query: a\n  bitdefender:\n    query: a\n",
         );
         assert_eq!(
-            rule_queries(&plugin, "acme_siem").unwrap_err(),
+            refusal(&plugin, "acme_siem"),
             "acme_siem rules cannot be queried"
         );
         assert_eq!(
-            rule_queries(&plugin, "bitdefender").unwrap_err(),
+            refusal(&plugin, "bitdefender"),
             "bitdefender rules cannot be queried"
         );
         assert_eq!(
-            rule_queries(&plugin, "Sentinel").unwrap_err(),
+            refusal(&plugin, "Sentinel"),
             "rule \"Règle 😀\" has no Sentinel configuration"
+        );
+    }
+
+    /// Each refusal is its variant, naming the rule as written.
+    #[test]
+    fn refusals_are_variants() {
+        let plugin = rule(
+            "name: Règle 😀\nmetadata:\n  uuid: 00000000-0000-4000-8000-0000000000AA\n\
+             configurations:\n  acme_siem:\n    query: a\n  elastic:\n    type: \
+             machine_learning\n  crowdstrike:\n    query: ' '\n",
+        );
+        assert_eq!(
+            rule_queries(&plugin, "sentinel"),
+            Err(RuleQueryError::NoBlock {
+                rule: "Règle 😀".to_owned(),
+                platform: "sentinel".to_owned(),
+            })
+        );
+        assert_eq!(
+            rule_queries(&plugin, "acme_siem"),
+            Err(RuleQueryError::NotQueryable {
+                platform: "acme_siem".to_owned(),
+            })
+        );
+        assert_eq!(
+            rule_queries(&plugin, "elastic"),
+            Err(RuleQueryError::MachineLearning {
+                rule: "Règle 😀".to_owned(),
+            })
+        );
+        assert_eq!(
+            rule_queries(&plugin, "crowdstrike"),
+            Err(RuleQueryError::EmptyQuery {
+                rule: "Règle 😀".to_owned(),
+                platform: "crowdstrike".to_owned(),
+            })
         );
     }
 
@@ -596,7 +714,7 @@ mod tests {
              Event\n      single_event: {{}}\n"
         ));
         assert_eq!(
-            rule_queries(&empty, "sentinel_one").unwrap_err(),
+            refusal(&empty, "sentinel_one"),
             "rule \"R\" has an empty sentinel_one query"
         );
     }

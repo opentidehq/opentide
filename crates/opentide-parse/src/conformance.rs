@@ -40,7 +40,7 @@ pub struct NodeRule {
     pub name: &'static str,
     /// The rule as written in the `.ungram`, for messages.
     pub text: &'static str,
-    /// The rule.
+    /// The rule the node's children are checked against.
     pub rule: Rule,
 }
 
