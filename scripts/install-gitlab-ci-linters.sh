@@ -82,9 +82,11 @@ sha256_check() {
 
 # A URL as a message may show it: a mirror can carry a token in its userinfo
 # (`https://user:token@host/...`) or its query, and the log is read by others.
+# The userinfo ends at the last `@` before the first `/`, so a password with an
+# unencoded `@` (`p@ss`) is dropped whole, not cut at its first one.
 redact_url() {
   local url="${1%%[?#]*}"
-  printf '%s\n' "$url" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#'
+  printf '%s\n' "$url" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@#\1#'
 }
 
 install_one() {
