@@ -784,6 +784,25 @@ impl Sender<'_, '_> {
     }
 }
 
+/// The two platforms whose deployer records each rule's id in the deployment
+/// state and sends the rules a tenant's `with_state` batch holds: SentinelOne
+/// and CrowdStrike (which signs in once before any rule).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatePlatform {
+    SentinelOne,
+    Crowdstrike,
+}
+
+impl StatePlatform {
+    /// The product's name, as a rule's error names it.
+    const fn display(self) -> &'static str {
+        match self {
+            Self::SentinelOne => "SentinelOne",
+            Self::Crowdstrike => "CrowdStrike",
+        }
+    }
+}
+
 /// What screening planned for one rule on a tenant that records ids.
 enum Planned {
     Create,
@@ -883,8 +902,11 @@ impl Sender<'_, '_> {
             Some(PlatformId::Datadog) => self.datadog(&batches, log),
             Some(PlatformId::GoogleSecops) => self.google_secops(&batches, log),
             Some(PlatformId::Graylog) => self.graylog(&batches, log),
-            Some(PlatformId::SentinelOne | PlatformId::Crowdstrike) => {
-                self.with_state(platform, &batches, log)
+            Some(PlatformId::SentinelOne) => {
+                self.with_state(StatePlatform::SentinelOne, platform, &batches, log)
+            }
+            Some(PlatformId::Crowdstrike) => {
+                self.with_state(StatePlatform::Crowdstrike, platform, &batches, log)
             }
             Some(
                 PlatformId::Sentinel
@@ -1400,18 +1422,20 @@ impl Sender<'_, '_> {
     /// deleted (its id forgotten).
     fn with_state(
         &mut self,
+        kind: StatePlatform,
         platform: &str,
         batches: &[Batch],
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
         self.tenants(TENANTS_AT_ONCE, batches, log, |sender, batch, log| {
-            sender.with_state_tenant(platform, batch, log)
+            sender.with_state_tenant(kind, platform, batch, log)
         })
     }
 
     /// One tenant's rules of [`with_state`](Self::with_state).
     fn with_state_tenant(
         &mut self,
+        kind: StatePlatform,
         platform: &str,
         batch: &Batch,
         log: &mut DeployLog<'_>,
@@ -1421,9 +1445,9 @@ impl Sender<'_, '_> {
             return Ok(());
         }
         let crowdstrike = opentide_connectors::crowdstrike::Crowdstrike::new();
-        let opener: &dyn Deployer = match PlatformId::parse(platform) {
-            Some(PlatformId::Crowdstrike) => &crowdstrike,
-            _ => &opentide_connectors::sentinel_one::SentinelOne,
+        let opener: &dyn Deployer = match kind {
+            StatePlatform::Crowdstrike => &crowdstrike,
+            StatePlatform::SentinelOne => &opentide_connectors::sentinel_one::SentinelOne,
         };
         let Some(connection) = self.open_or_fail(platform, batch, log, opener)? else {
             return Ok(());
@@ -1434,13 +1458,13 @@ impl Sender<'_, '_> {
             http: &connection.http,
             cancel: &cancel,
         };
-        let session = match PlatformId::parse(platform) {
+        let session = match kind {
             // A platform of the tenant's own, signed in once before any
             // rule: its Deployer sends every rule on that token.
-            Some(PlatformId::Crowdstrike) => self
+            StatePlatform::Crowdstrike => self
                 .block(crowdstrike.sign_in(context))
                 .map(|()| Some(&crowdstrike)),
-            _ => Ok(None),
+            StatePlatform::SentinelOne => Ok(None),
         };
         // No token or session: no rule on the tenant can deploy.
         let session = match session {
@@ -1462,6 +1486,7 @@ impl Sender<'_, '_> {
             let mut result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
             connection.rule_begins();
             let outcome = self.state_rule(
+                kind,
                 platform,
                 &batch.table,
                 tenant,
@@ -1488,6 +1513,7 @@ impl Sender<'_, '_> {
     )]
     fn state_rule(
         &mut self,
+        kind: StatePlatform,
         platform: &str,
         table: &CJson,
         tenant: &str,
@@ -1502,14 +1528,14 @@ impl Sender<'_, '_> {
             Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
         };
         // The body the dry run shows in its create or update write.
-        let body = match PlatformId::parse(platform) {
-            Some(PlatformId::SentinelOne) => {
+        let body = match kind {
+            StatePlatform::SentinelOne => {
                 let table =
                     resolved_table(table, context.tenant).map_err(|e| unset_variable(&e))?;
                 SentinelOne::compile(self.compile, rule, &table)
                     .map(|compiled| SentinelOne::body(&compiled))
             }
-            _ => {
+            StatePlatform::Crowdstrike => {
                 let table =
                     resolved_table(table, context.tenant).map_err(|e| unset_variable(&e))?;
                 Crowdstrike::compile(self.compile, rule, &table)
@@ -1517,12 +1543,12 @@ impl Sender<'_, '_> {
             }
         }
         .map_err(compile_error)?;
-        let (remote_id, name) = match PlatformId::parse(platform) {
-            Some(PlatformId::SentinelOne) => (
+        let (remote_id, name) = match kind {
+            StatePlatform::SentinelOne => (
                 self.sentinel_one_deploy(tenant, context, rule, action, &body)?,
-                "SentinelOne",
+                kind.display(),
             ),
-            _ => {
+            StatePlatform::Crowdstrike => {
                 let Some(session) = session else {
                     return Err(Raised::new(format!(
                         "{platform} tenant '{tenant}': Cannot authenticate with the tenant configuration"
@@ -1530,14 +1556,14 @@ impl Sender<'_, '_> {
                 };
                 (
                     self.crowdstrike_deploy(context, session, rule, action, &body)?,
-                    "CrowdStrike",
+                    kind.display(),
                 )
             }
         };
         match (action, remote_id) {
             (Planned::Delete(_), _) => self.record_deleted(result, platform, tenant),
             // CrowdStrike's ids are text; SentinelOne's numbers.
-            (Planned::Create, Some(id)) if name == "CrowdStrike" => {
+            (Planned::Create, Some(id)) if kind == StatePlatform::Crowdstrike => {
                 self.record_created(result, platform, tenant, &ExternalId::Text(id));
             }
             (Planned::Create, Some(id)) => match id.parse::<i64>() {
