@@ -3,9 +3,10 @@
 //! condition grammar), and what the editor reads from the tree: the highlight
 //! captures and the field names.
 //!
-//! Diagnostics do not come from here: [`crate::parser`] is the port of
-//! libsinsp's parser, and its verdicts decide what is an error. The tree is
-//! for highlighting and fields, so it recovers rather than reports.
+//! Diagnostics do not come from here: the tree recovers rather than
+//! reports. The checks read it through the typed AST of `falco.ungram`
+//! ([`crate::lower`]); where it has an error, [`crate::parser`], the port of
+//! libsinsp's parser, gives libsinsp's verdict and message.
 //!
 //! `or` < `and` < `not`; a run of `and` (or `or`) is one flat node, so a
 //! 20,000-term chain is not 20,000 levels deep.
@@ -64,6 +65,12 @@ const LIST_WORDS: [&str; 3] = ["in", "intersects", "pmatch"];
 /// A tree and its parse.
 pub(crate) type Parsed = (SyntaxNode, Parse);
 
+#[cfg(test)]
+thread_local! {
+    /// The trees built on this thread: the work count of an analysis.
+    pub(crate) static TREE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The parse of `source`, shared by the highlighting and the fields of one
 /// text (one parse per text, epic #1219): the last parse on this thread is
 /// kept.
@@ -74,15 +81,19 @@ pub(crate) fn parse_memo(source: &str) -> Rc<Parsed> {
     LAST.with(|last| last.get(source, parse))
 }
 
+/// The toolkit's settings for Falco's grammar.
+pub(crate) const GRAMMAR: Grammar = Grammar {
+    eof: K::Eof.raw(),
+    error: K::Error.raw(),
+    trivia: K::set(&[K::Whitespace]),
+    max_depth: MAX_DEPTH,
+};
+
 /// Parses `source`.
 pub(crate) fn parse(source: &str) -> Parsed {
-    let grammar = Grammar {
-        eof: K::Eof.raw(),
-        error: K::Error.raw(),
-        trivia: K::set(&[K::Whitespace]),
-        max_depth: MAX_DEPTH,
-    };
-    let input = Input::new(source, lex(source), grammar);
+    #[cfg(test)]
+    TREE_PARSES.set(TREE_PARSES.get() + 1);
+    let input = Input::new(source, lex(source), GRAMMAR);
     let mut p = Parser::new(&input);
     source_file(&mut p);
     let parse = build(&input, p.finish());
@@ -513,7 +524,7 @@ fn bare_string_capture(text: &str) -> &'static str {
 
 /// Whether `text` is all of `[+-]?[0-9]+([.][0-9]*)?([eE][+-][0-9]+)?` or
 /// `0[xX][0-9a-fA-F]+`: the grammar's `number`.
-fn is_number(text: &[u8]) -> bool {
+pub(crate) fn is_number(text: &[u8]) -> bool {
     if let [b'0', b'x' | b'X', hex @ ..] = text
         && !hex.is_empty()
         && hex.iter().all(u8::is_ascii_hexdigit)
@@ -574,7 +585,7 @@ fn token_capture(token: &SyntaxToken) -> Option<&'static str> {
     })
 }
 
-fn captures_of(root: &SyntaxNode) -> Vec<(ByteSpan, &'static str)> {
+pub(crate) fn captures_of(root: &SyntaxNode) -> Vec<(ByteSpan, &'static str)> {
     let mut out = Vec::new();
     let mut walk = root.preorder_with_tokens();
     while let Some(event) = walk.next() {

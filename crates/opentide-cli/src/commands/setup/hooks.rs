@@ -919,9 +919,13 @@ mod tests {
     #[test]
     fn outside_git_the_files_are_written_and_nothing_installed() {
         let dir = tempfile::tempdir().unwrap();
+        // The ceiling is the folder above: the search starts at `dir` (`ws`
+        // does not exist yet), and git ignores a ceiling that is not above
+        // where it starts, so `dir` itself would let it reach a checkout
+        // holding the temporary directory and install there.
         let env = Env::from_pairs([(
             "GIT_CEILING_DIRECTORIES".to_owned(),
-            dir.path().display().to_string(),
+            dir.path().parent().unwrap().display().to_string(),
         )]);
         let mut stage = Stage::new();
         let result = hooks(&mut stage, &env, &dir.path().join("ws"), true).unwrap();

@@ -80,7 +80,13 @@ pub fn tutorial() -> (tempfile::TempDir, PathBuf) {
         width: None,
         interrupt: opentide_cli::app::Interrupt::default(),
     };
-    let env = opentide_cli::env::Env::from_pairs([("HOME", base.path().display().to_string())]);
+    // `crate::isolate`: each test binary that lays the tutorial out includes
+    // `common/isolate.rs` too.
+    let env = opentide_cli::env::Env::from_pairs(
+        crate::isolate::env()
+            .into_iter()
+            .chain([("HOME".to_owned(), base.path().display().to_string())]),
+    );
     let mut out = Vec::new();
     let code = opentide_cli::run(&argv, &env, &host, &mut out, &mut err.clone());
     assert_eq!(
