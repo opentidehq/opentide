@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **A client that watches no files gets what changed on disk while the workspace loaded** ([opentide#2320](https://github.com/opentidehq/opentide/issues/2320)). The workspace loaded on its own thread at start was used as it was, and later batches compared the disk only with the editor's index. When it is first used, each object file whose text is not the one parsed, each file not parsed, and the configuration are read again.

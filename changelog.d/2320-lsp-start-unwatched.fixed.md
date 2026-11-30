@@ -1,0 +1,1 @@
+- **The editor sees a change made while the server starts when it watches no files** ([#2320](https://github.com/opentidehq/opentide/issues/2320)). An editor that pulls diagnostics but does not watch files could keep the workspace as the server first read it, after a file was written or deleted in the first moments. It is now checked against the disk when the first read is used.
