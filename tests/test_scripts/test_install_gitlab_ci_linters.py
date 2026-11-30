@@ -159,6 +159,16 @@ class TestMirrorUrlIsRedacted:
         assert done.returncode == 3
         self._assert_redacted(done.stderr, "http://127.0.0.1:1/dir")
 
+    def test_a_password_with_an_unencoded_at_sign_is_dropped_whole(self, tmp_path: Path) -> None:
+        # The userinfo ends at the last `@` before the path: `tail9` is part of
+        # the password, and must not be left in front of the host.
+        mirror = "http://user:pre@tail9@127.0.0.1:1/dir"
+        done = _run(tmp_path / "linters", mirror, report_pinned_hash=False, tmp=tmp_path)
+        assert done.returncode == 3
+        assert "tail9" not in done.stderr, done.stderr
+        assert "pre@" not in done.stderr, done.stderr
+        assert "http://127.0.0.1:1/dir" in done.stderr, done.stderr
+
     def test_a_download_that_is_not_the_pinned_binary(self, tmp_path: Path) -> None:
         server = http.server.HTTPServer(("127.0.0.1", 0), _Wrong)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
