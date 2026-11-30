@@ -30,16 +30,14 @@ One session merges; owners never wait on it silently.
    and only when the owner's session is idle or has said it is not pushing. Tell the owner to
    `git pull` before their next push. Update one PR at a time; updating every PR after
    each merge only wastes gate runs.
-3. Merge with the base's method: merge commits on `integration/*`
-   ([`unified-core.md`](../../../docs/internal/unified-core.md)), the repository's setting on
-   `development`. Pin the head SHA so a late push is never merged unreviewed.
+3. Merge with the base's method: the repository's setting on `development`. Pin the head SHA so a late push is never merged unreviewed.
 4. **After every merge, message the owner of every PR or branch waiting on it**: "merged #N
    (sha); you're unblocked". An owner never discovers a merge by polling.
 5. A conflict or a red gate after an update goes back to the owner with the failing check.
-6. "Closes #N" does not fire on a non-default base. Close an issue by hand only when the merged
-   PR's body says it fixes the issue in full: reason "completed", and a comment naming the PR, its
-   merge commit and the base (on `integration/*` the fix reaches `development` later). A partial
-   fix gets a progress comment and the issue stays open.
+6. "Closes #N" does not fire on a non-default base (a stacked PR's branch, a `train/*`). Close an
+   issue by hand only when the merged PR's body says it fixes the issue in full: reason
+   "completed", and a comment naming the PR, its merge commit and the base. A partial fix gets a
+   progress comment and the issue stays open.
 
 ## 3. Changelog series
 
@@ -79,7 +77,7 @@ Set these up before the first session starts, not when a session hits them:
 - **Disk:** one Cargo target pool per worktree ("Parallel agents" in [`AGENTS.md`](../../../AGENTS.md)),
   sized to the disk; delete pools a finished worktree left.
 - **Push permissions:** each session may push its own `<type>/*` branches without a prompt, and
-  never `development` or `integration/*`. The user sets these; an agent never changes its own
+  never `development`. The user sets these; an agent never changes its own
   permission settings.
 
 ## 6. Blocked is a message, never a prompt

@@ -84,7 +84,7 @@ Do not skip Step 1. The tag must sit on the merge commit that **already contains
 
 ### Step 0 — Bump the crates, and run an internal candidate
 
-The crates carry the product version: in a pull request to `development` (it can be the notes PR of Step 1, or come before it so that a candidate can run first), or to `integration/unified-core` for a candidate cut there before it merges:
+The crates carry the product version: in a pull request to `development` (it can be the notes PR of Step 1, or come before it so that a candidate can run first):
 
 ```bash
 python3 scripts/engine/release.py bump 1.0.0      # workspace version, internal pins, Cargo.lock
@@ -93,7 +93,7 @@ python3 scripts/engine/release.py lockstep 1.0.0  # what the release guard check
 
 The `Cargo.lock` diff is only the workspace crates' `version` lines; anything else means Cargo re-resolved: restore the lock and bump again.
 
-**Internal candidate.** Once the bump is on the branch, Run **Publish** on `integration/unified-core` (or `development`) with `internal_candidate: 1` (then 2, ...) and no other input. **Nothing reaches PyPI, crates.io or npm**, and no OIDC token is minted. The guard refuses another branch, `internal_candidate` combined with `release_candidate`, `dry_run` or `checkout_ref`, an existing tag, crates off the version (lockstep) and a version not above the last release (`release.py check-candidate`). Everything is built and smoke-tested as for a release; then the `internal-release` job (`contents: write` only) pushes the tag `v1.0.0-rc.N` on the commit built and creates a **draft** pre-release (never Latest), `1.0.0-rc.N (internal)`, with every binary and release asset (`SHA256SUMS`, SBOMs), every wheel, the sdist, every `.crate` and every npm tarball, plus `PACKAGES-SHA256SUMS` over those packages. `attest`, `release`, `verify-assets`, `pypi`, `crates`, `npm` and `smoke-registries` are skipped.
+**Internal candidate.** Once the bump is on the branch, Run **Publish** on `development` with `internal_candidate: 1` (then 2, ...) and no other input. **Nothing reaches PyPI, crates.io or npm**, and no OIDC token is minted. The guard refuses another branch, `internal_candidate` combined with `release_candidate`, `dry_run` or `checkout_ref`, an existing tag, crates off the version (lockstep) and a version not above the last release (`release.py check-candidate`). Everything is built and smoke-tested as for a release; then the `internal-release` job (`contents: write` only) pushes the tag `v1.0.0-rc.N` on the commit built and creates a **draft** pre-release (never Latest), `1.0.0-rc.N (internal)`, with every binary and release asset (`SHA256SUMS`, SBOMs), every wheel, the sdist, every `.crate` and every npm tarball, plus `PACKAGES-SHA256SUMS` over those packages. `attest`, `release`, `verify-assets`, `pypi`, `crates`, `npm` and `smoke-registries` are skipped.
 
 - Find it: Releases page, **Draft** at the top (write access only), or `gh release download v1.0.0-rc.N --dir rcN`.
 - Promote it: edit the draft, **Publish release** (still a pre-release, still on no registry).
@@ -108,7 +108,7 @@ The `Cargo.lock` diff is only the workspace crates' `version` lines; anything el
 | crates.io | Every crate at `1.0.0-rc.N`, in dependency order (the workflow runs `release.py bump 1.0.0-rc.N` in its own checkout; the branch keeps `1.0.0`). **Yankable, never deletable**; the first candidate **claims the new crate names** |
 | npm | All eleven packages at `1.0.0-rc.N` under the dist-tag **`next`** (it only moves forward: the job refuses a candidate older than the current `next`, and the guard refuses resuming a candidate before `v1.0.0-rc.3`), never `latest` (`npm publish --provenance --tag next`, OIDC): `npm install @opentide/opentide@next` or the exact version. **Every package must already exist on npm with `publish.yml` as its trusted publisher** (publishing.md, step 10.5; the guard checks the first, not the second). Before `1.0.0-rc.3` a candidate published nothing to npm. Test the tarballs without publishing from ci.yml's `release` artifacts (`npm-packages`) |
 
-Its notes are `.github/release-notes/v1.0.0-rc.N.md` when that file exists (a short summary: what changed, what breaks, how to upgrade; the granular entries stay in `CHANGELOG.md`), else they quote `## [Unreleased]`. Every job must be green, `Smoke the registries` included. A candidate needs no notes PR; the guard (`release.py check-candidate`) refuses one whose version is not above the newest dated `CHANGELOG.md` heading. **GitHub dispatches `publish.yml` only once a file of that name is on the default branch, `development`:** before `integration/unified-core` merged, a stub stood there so candidates could run from the integration branch (`docs/internal/publishing.md`, "Release candidates"); the integration merge replaced it with the release train, so a candidate is resumed on `development` too (Step 2).
+Its notes are `.github/release-notes/v1.0.0-rc.N.md` when that file exists (a short summary: what changed, what breaks, how to upgrade; the granular entries stay in `CHANGELOG.md`), else they quote `## [Unreleased]`. Every job must be green, `Smoke the registries` included. A candidate needs no notes PR; the guard (`release.py check-candidate`) refuses one whose version is not above the newest dated `CHANGELOG.md` heading. **GitHub dispatches `publish.yml` only once a file of that name is on the default branch, `development`**, where the release train lives; a candidate runs and is resumed on `development` (Step 2).
 
 **Dry run.** `dry_run: true` builds and smoke-tests every artifact and publishes nothing (no tag, no release, no attestation): any branch, any time.
 
@@ -258,7 +258,7 @@ Run **Publish** on `development` with no inputs:
 
 | Where | How |
 |-------|-----|
-| Cloud session (no `gh`) | GitHub MCP `actions_run_trigger`: `method: run_workflow`, `workflow_id: publish.yml`, `ref: development`, no inputs (an internal candidate: `ref: integration/unified-core`, `inputs: {internal_candidate: "1"}`) |
+| Cloud session (no `gh`) | GitHub MCP `actions_run_trigger`: `method: run_workflow`, `workflow_id: publish.yml`, `ref: development`, no inputs (an internal candidate: `inputs: {internal_candidate: "1"}`) |
 | Browser | Actions → Publish → Run workflow → branch `development`, inputs empty |
 | Local | `gh workflow run publish.yml --repo opentidehq/opentide --ref development` |
 
@@ -285,7 +285,7 @@ gh api "repos/opentidehq/opentide/actions/workflows/publish.yml/runs?per_page=1"
 
 | When | Resume with |
 |------|-------------|
-| Any release or candidate (since `integration/unified-core` merged into `development`) | Run on `development` with `checkout_ref: v0.x.y` (cloud: `actions_run_trigger`, `ref: development`, `inputs: {checkout_ref: v0.x.y}`); an App token without `actions: write`: the `repository_dispatch` below |
+| Any release or candidate | Run on `development` with `checkout_ref: v0.x.y` (cloud: `actions_run_trigger`, `ref: development`, `inputs: {checkout_ref: v0.x.y}`); an App token without `actions: write`: the `repository_dispatch` below |
 
 ```bash
 # development's publish.yml has the repository_dispatch trigger.
@@ -373,7 +373,7 @@ Link that pull request from the tracking issue in Step 4.
 | Guard: `the workspace version in Cargo.toml is …, not 0.x.y` | Step 0: `release.py bump 0.x.y` in a pull request, merged |
 | Guard: `… is not newer than …, the last release` (a candidate) | Bump the workspace past the last release first (Step 0) |
 | Guard: `Run the release from development` | Run workflow was started on another branch. Pick `development` (a `dry_run` runs anywhere) |
-| Guard: `Run a release candidate from integration/unified-core or development` / `Run an internal candidate from …` | A candidate was started on another branch. Pick one of those two |
+| Guard: `Run a release candidate from development` / `Run an internal candidate from …` | A candidate was started on another branch. Pick `development` |
 | Guard: `public release candidates are disabled while the internal channel exists` | `public_candidates` is `false` in the guard (it is `true` for 1.0.0-rc.N). Use `internal_candidate: N` (or `release_candidate` with `dry_run`, as a rehearsal). A `checkout_ref=vX.Y.Z-rc.N` resume is refused for the same reason |
 | Guard: `internal_candidate cannot be combined with …` | Pass `internal_candidate` alone |
 | `internal-release`: `two assets are named …` | Two artifacts carry one file name; fix the build, rerun (delete the draft and tag first if they were created) |

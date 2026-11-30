@@ -1438,26 +1438,20 @@ class ReleaseWorkflowTest(unittest.TestCase):
         refuse = guard.index("Run the release from development, not")
         self.assertLess(guard.index('"${GITHUB_REF}" != "refs/heads/development" ]]'), refuse)
         self.assertEqual(guard[refuse:].splitlines()[1].strip(), "exit 1")
-        # A candidate may also run from integration/unified-core, and from
-        # nowhere else; check-candidate still holds it above the last release.
+        # A candidate runs from development too, and from nowhere else (the
+        # retired integration branch included); check-candidate still holds
+        # it above the last release.
         candidate = guard.index('if [[ -z "${RELEASE_CANDIDATE}" ]]; then')
         self.assertLess(candidate, refuse)
-        refuse_rc = guard.index(
-            "Run a release candidate from integration/unified-core or development, not"
-        )
+        refuse_rc = guard.index("Run a release candidate from development, not")
         self.assertLess(
-            guard.index(
-                '"${GITHUB_REF}" != "refs/heads/integration/unified-core" && '
-                '"${GITHUB_REF}" != "refs/heads/development"'
-            ),
+            guard.index('"${GITHUB_REF}" != "refs/heads/development" ]]', candidate),
             refuse_rc,
         )
         self.assertEqual(guard[refuse_rc:].splitlines()[1].strip(), "exit 1")
         self.assertLess(refuse_rc, guard.index("check-candidate", refuse_rc))
-        # An internal candidate: the same two branches, and check-candidate.
-        refuse_internal = guard.index(
-            "Run an internal candidate from integration/unified-core or development, not"
-        )
+        # An internal candidate: the same branch, and check-candidate.
+        refuse_internal = guard.index("Run an internal candidate from development, not")
         self.assertEqual(guard[refuse_internal:].splitlines()[1].strip(), "exit 1")
         self.assertLess(refuse_internal, guard.index("check-candidate", refuse_internal))
         # Public candidates are on (1.0.0-rc.N); the refusal stays behind the
@@ -2135,9 +2129,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
             line.strip()
             for line in workflow_jobs()["verify-assets"].splitlines()
             if re.match(r"\s*(?:repo_re|branch_re|identity)=", line)
-            or re.match(r'\s*if \[ "\$\{CHANNEL\}" = "rc" \]; then branch_re=', line)
         ]
-        assert len(lines) == 4, lines
+        assert len(lines) == 3, lines
         script = "\n".join([*lines, 'printf %s "$identity"'])
         env = {"GITHUB_REPOSITORY": "opentidehq/opentide", "TAG": "v1.2.3", "CHANNEL": channel}
         env["PATH"] = "/usr/bin:/bin"
@@ -2147,15 +2140,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
         return re.compile(done.stdout)
 
     @unittest.skipUnless(shutil.which("bash"), "bash is not installed")
-    def test_a_candidates_identity_is_publish_yml_on_integration_or_development(self) -> None:
+    def test_a_candidates_identity_is_publish_yml_on_development(self) -> None:
         identity = self._identity("rc")
         workflows = "https://github.com/opentidehq/opentide/.github/workflows"
         workflow = f"{workflows}/publish.yml"
-        for branch in ["development", "integration/unified-core"]:
-            self.assertTrue(identity.fullmatch(f"{workflow}@refs/heads/{branch}"), branch)
+        self.assertTrue(identity.fullmatch(f"{workflow}@refs/heads/development"))
         for other in [
             f"{workflow}@refs/heads/main",
             f"{workflow}@refs/heads/feature",
+            f"{workflow}@refs/heads/integration/unified-core",
             f"{workflow}@refs/heads/integration/unified-core-x",
             f"{workflow}@refs/heads/integration/other",
             f"{workflow}@refs/tags/v1.2.3-rc.1",

@@ -11,8 +11,8 @@ run-name: >-
 # tests/test_ci/test_workflows.py). `changes` decides which, and what each
 # run checks (scripts/ci/changes.py):
 #
-# - The PR gate, on a pull request into integration/unified-core,
-#   development or train/*: Linux only, and only what the change affects.
+# - The PR gate, on a pull request into development or train/*: Linux only,
+#   and only what the change affects.
 #   The changed workspace crates and their reverse dependencies are built
 #   ONCE (`build`: their tests, which it runs), and the `_native` extension
 #   once (`native`), on which the Python suite and E2E run. Each
@@ -22,8 +22,8 @@ run-name: >-
 #   was needed passed and every other was skipped.
 # - A push to a base branch, and Run workflow (scope `full`): the same jobs
 #   with every path filter on, Linux only. This keeps the trunk fully checked.
-# - A release pull request (into development from integration/unified-core
-#   or release/*, or labelled `release`), and Run workflow (scope `release`):
+# - A release pull request (into development from release/*, or labelled
+#   `release`), and Run workflow (scope `release`):
 #   the gate plus every package on every target, an install smoke test of
 #   each on its OS, the publish dry run and the docs.
 # - The nightly (schedule, and Run workflow with scope `nightly`): everything
@@ -41,13 +41,12 @@ run-name: >-
 
 on:
   push:
-    # integration/unified-core: the Unified Core PRs merge there before development.
     # train/*: a release train that pull requests target; its pushes save
     # the caches those pull requests restore (a pull request reads only its base
     # branch's caches and the default branch's).
-    branches: [main, development, integration/unified-core, "train/*"]
-  # Every base: integration/unified-core, development, a train/*, or the
-  # branch below a stacked pull request.
+    branches: [main, development, "train/*"]
+  # Every base: development, a train/*, or the branch below a stacked pull
+  # request.
   pull_request:
     # `labeled`: labelling a pull request `release` runs the release tier.
     types: [opened, synchronize, reopened, labeled]
@@ -102,7 +101,7 @@ env:
 #                   --all-features` builds each package's dependencies again)
 #   full-set-Linux  `node`, the other `facade-*` jobs and the nightly's Linux Rust jobs:
 #                   `conformance` saves it, by the nightly and on pushes to
-#                   development and integration/unified-core
+#                   development
 #
 # The nightly's jobs live in nightly.yml, which restores full-set-Linux too.
 # macOS and Windows build without a compiler cache: theirs crowded the Linux

@@ -12,11 +12,9 @@
 # fresh processes on one runner class, ubuntu-24.04 (4 vCPU, the class the baseline in
 # budgets.toml was recorded on): numbers from another class are not comparable.
 #
-# The comparison base (BASE_BRANCH): integration/unified-core, where the Rust command
-# line is; development has none until the Unified Core merges there (epic #790), so its
-# runs would compare the Rust engine with nothing. Set BASE_BRANCH back to development
-# when it does. The rust engine's last result is the bench-rust artifact of the newest run on
-# BASE_BRANCH, of ci.yml's nightly or of this workflow run alone, whose job for that
+# The comparison base (BASE_BRANCH): development, where the Rust command line is since
+# the Unified Core landed there (epic #790). The rust engine's last result is the
+# bench-rust artifact of the newest run on BASE_BRANCH, of ci.yml's nightly or of this workflow run alone, whose job for that
 # engine succeeded on the same CPU model (scripts/ci/bench_reference.py). A job that failed its check is never the
 # reference, so a regression stays red until it is fixed or the budgets are
 # re-recorded on purpose. Each run keeps its own results as the bench-rust
@@ -39,7 +37,7 @@ permissions:
 
 env:
   # The branch whose last result each run is held to (above).
-  BASE_BRANCH: integration/unified-core
+  BASE_BRANCH: development
 
 jobs:
   bench:

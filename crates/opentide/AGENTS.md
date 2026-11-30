@@ -92,7 +92,7 @@ cargo test -p opentide
 cargo test -p opentide --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc -p opentide --all-features --no-deps
 cargo run -p opentide --example validate -- <workspace>
-cargo semver-checks -p opentide --baseline-rev origin/integration/unified-core
+cargo semver-checks -p opentide --baseline-rev origin/development
 git worktree add --detach ../opentide-base origin/development
 python3 scripts/ci/facade_semver.py --baseline-root ../opentide-base   # what the facade re-exports
 ```

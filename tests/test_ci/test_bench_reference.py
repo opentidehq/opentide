@@ -29,7 +29,7 @@ CPU = "AMD EPYC 7763 64-Core Processor"
 ENV = {
     "GITHUB_REPOSITORY": "opentidehq/opentide",
     "GITHUB_RUN_ID": "900",
-    "BASE_BRANCH": "integration/unified-core",
+    "BASE_BRANCH": "development",
     "ENGINE": "rust",
 }
 
