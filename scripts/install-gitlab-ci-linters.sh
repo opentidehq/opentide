@@ -80,6 +80,13 @@ sha256_check() {
   [[ "${actual%% *}" == "$expected" ]]
 }
 
+# A URL as a message may show it: a mirror can carry a token in its userinfo
+# (`https://user:token@host/...`) or its query, and the log is read by others.
+redact_url() {
+  local url="${1%%[?#]*}"
+  printf '%s\n' "$url" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#'
+}
+
 install_one() {
   local name="$1" url="$2" hash="$3" asset="$4"
   local path="$dest/$name"
@@ -92,7 +99,7 @@ install_one() {
   if ! curl -fsSL -o "${path}.partial" "$url"; then
     rm -f "${path}.partial"
     {
-      echo "could not fetch ${name} from ${url}"
+      echo "could not fetch ${name} from $(redact_url "$url")"
       echo "offline: copy a checked ${name} into ${dest}, or set"
       echo "OPENTIDE_GITLAB_CI_LINTERS_MIRROR to a URL (or file:///folder) holding ${asset}"
     } >&2
@@ -100,7 +107,7 @@ install_one() {
   fi
   if ! sha256_check "${path}.partial" "$hash"; then
     rm -f "${path}.partial"
-    echo "${name}: SHA-256 of ${url} is not the pinned ${hash}" >&2
+    echo "${name}: SHA-256 of $(redact_url "$url") is not the pinned ${hash}" >&2
     exit 1
   fi
   chmod +x "${path}.partial"

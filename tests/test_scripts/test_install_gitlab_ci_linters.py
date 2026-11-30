@@ -8,6 +8,7 @@ that reports the pinned hash for any file; the mismatch path uses the real one. 
 
 from __future__ import annotations
 
+import http.server
 import os
 import platform
 import re
@@ -15,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -42,14 +44,18 @@ def _pinned() -> tuple[str, str]:
     return block.group(1), block.group(2)
 
 
-def _run(dest: Path, mirror: Path | None, *, report_pinned_hash: bool, tmp: Path):
+def _run(dest: Path, mirror: Path | str | None, *, report_pinned_hash: bool, tmp: Path):
     env = {
         name: value
         for name, value in os.environ.items()
         if name != "OPENTIDE_GITLAB_CI_LINTERS_MIRROR"
     }
     if mirror is not None:
-        env["OPENTIDE_GITLAB_CI_LINTERS_MIRROR"] = mirror.as_uri()
+        env["OPENTIDE_GITLAB_CI_LINTERS_MIRROR"] = (
+            mirror if isinstance(mirror, str) else mirror.as_uri()
+        )
+    env["NO_PROXY"] = "127.0.0.1"
+    env["no_proxy"] = "127.0.0.1"
     if report_pinned_hash:
         glint, verify = _pinned()
         stand_in = tmp / "bin"
@@ -120,3 +126,48 @@ class TestMirror:
         empty.mkdir()
         done = _run(dest, empty, report_pinned_hash=True, tmp=tmp_path)
         assert done.returncode == 0, done.stderr
+
+
+class _Wrong(http.server.BaseHTTPRequestHandler):
+    """Answers every request with bytes that are not the pinned binary."""
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "3")
+        self.end_headers()
+        self.wfile.write(b"bad")
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.mark.skipif(not (_OS and _ARCH), reason="no pinned linters for this platform")
+class TestMirrorUrlIsRedacted:
+    """A token in the mirror URL (userinfo or query) is in no message (#2301)."""
+
+    SECRETS = ("s3cret", "tok123")
+
+    def _assert_redacted(self, stderr: str, host: str) -> None:
+        for secret in self.SECRETS:
+            assert secret not in stderr, stderr
+        assert host in stderr, stderr
+
+    def test_a_fetch_that_fails(self, tmp_path: Path) -> None:
+        # Port 1: nothing listens, so the connection is refused at once.
+        mirror = "http://user:s3cret@127.0.0.1:1/dir?token=tok123"
+        done = _run(tmp_path / "linters", mirror, report_pinned_hash=False, tmp=tmp_path)
+        assert done.returncode == 3
+        self._assert_redacted(done.stderr, "http://127.0.0.1:1/dir")
+
+    def test_a_download_that_is_not_the_pinned_binary(self, tmp_path: Path) -> None:
+        server = http.server.HTTPServer(("127.0.0.1", 0), _Wrong)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            mirror = f"http://user:s3cret@127.0.0.1:{server.server_port}/dir#tok123"
+            done = _run(tmp_path / "linters", mirror, report_pinned_hash=False, tmp=tmp_path)
+        finally:
+            server.shutdown()
+        assert done.returncode == 1
+        assert "is not the pinned" in done.stderr
+        self._assert_redacted(done.stderr, f"http://127.0.0.1:{server.server_port}/dir")
