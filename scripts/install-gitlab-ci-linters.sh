@@ -4,6 +4,17 @@
 # glint lints pipeline structure offline (stages, needs, rules, required script).
 # gitlab-ci-verify's Pipeline Lint API needs a GitLab project token, so CI runs
 # it with --no-lint-api and uses the bundled ShellCheck on job scripts.
+#
+# Offline: a binary already in DEST_DIR whose SHA-256 matches is used as is, so
+# a populated cache needs no network. To fill one without the release hosts,
+# set OPENTIDE_GITLAB_CI_LINTERS_MIRROR to a base URL (https://..., or
+# file:///some/folder for a folder on disk) that holds the two release assets
+# under their release file names; each is checked against the same SHA-256 as
+# a download from the release hosts. The binaries are not vendored: gitlab-ci-verify
+# is GPL-3.0 and each is tens of MB.
+#
+# Exit codes: 0 installed, 1 a checksum or platform problem (never skipped),
+# 2 usage, 3 the binaries could not be fetched (the caller may skip the lint).
 set -euo pipefail
 
 if [[ $# -ne 1 || -z "$1" ]]; then
@@ -54,34 +65,55 @@ case "${os}-${arch}" in
     ;;
 esac
 
+# shasum first: macOS's own sha256sum (Darwin 1.0) has no -c --status, so a
+# checked copy never verified there. Both print "HASH  FILE".
 sha256_check() {
-  local file="$1" expected="$2"
-  if command -v sha256sum >/dev/null 2>&1; then
-    echo "${expected}  ${file}" | sha256sum -c --status
-  elif command -v shasum >/dev/null 2>&1; then
-    echo "${expected}  ${file}" | shasum -a 256 -c --status
+  local file="$1" expected="$2" actual
+  if command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$file")"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$file")"
   else
     echo "sha256sum or shasum is required to verify downloads" >&2
     exit 1
   fi
+  [[ "${actual%% *}" == "$expected" ]]
 }
 
 install_one() {
-  local name="$1" url="$2" hash="$3"
+  local name="$1" url="$2" hash="$3" asset="$4"
   local path="$dest/$name"
   if [[ -x "$path" ]] && sha256_check "$path" "$hash"; then
     return 0
   fi
-  curl -fsSL -o "${path}.partial" "$url"
-  sha256_check "${path}.partial" "$hash"
+  if [[ -n "${OPENTIDE_GITLAB_CI_LINTERS_MIRROR:-}" ]]; then
+    url="${OPENTIDE_GITLAB_CI_LINTERS_MIRROR%/}/${asset}"
+  fi
+  if ! curl -fsSL -o "${path}.partial" "$url"; then
+    rm -f "${path}.partial"
+    {
+      echo "could not fetch ${name} from ${url}"
+      echo "offline: copy a checked ${name} into ${dest}, or set"
+      echo "OPENTIDE_GITLAB_CI_LINTERS_MIRROR to a URL (or file:///folder) holding ${asset}"
+    } >&2
+    exit 3
+  fi
+  if ! sha256_check "${path}.partial" "$hash"; then
+    rm -f "${path}.partial"
+    echo "${name}: SHA-256 of ${url} is not the pinned ${hash}" >&2
+    exit 1
+  fi
   chmod +x "${path}.partial"
   mv "${path}.partial" "$path"
 }
 
+glint_asset="glint-${glint_version}-${os}-${arch}"
+verify_asset="gitlab-ci-verify_${os}-${arch}"
+
 install_one glint \
-  "https://git.k3nny.fr/k3nny/glint/releases/download/${glint_version}/glint-${glint_version}-${os}-${arch}" \
-  "$glint_sha"
+  "https://git.k3nny.fr/k3nny/glint/releases/download/${glint_version}/${glint_asset}" \
+  "$glint_sha" "$glint_asset"
 
 install_one gitlab-ci-verify \
-  "https://github.com/timo-reymann/gitlab-ci-verify/releases/download/${verify_version}/gitlab-ci-verify_${os}-${arch}" \
-  "$verify_sha"
+  "https://github.com/timo-reymann/gitlab-ci-verify/releases/download/${verify_version}/${verify_asset}" \
+  "$verify_sha" "$verify_asset"

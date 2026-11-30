@@ -53,6 +53,13 @@ Environment:
                   Seconds per fuzz target in --full's fuzz smoke run (default
                   60; the nightly's engine-fuzz.yml runs each for 600); 0
                   skips it.
+  OPENTIDE_GITLAB_CI_LINTERS_MIRROR
+                  Where --full's GitLab CI lint gets glint and gitlab-ci-verify
+                  without the release hosts: a base URL (or file:///folder)
+                  holding the two release files, checked against the pinned
+                  SHA-256. Copies already in .cache/gitlab-ci-linters need no
+                  network. With neither, the lint is skipped and named in the
+                  summary; CI runs it.
   PYTEST_WORKERS  xdist worker count for the E2E suite (default: 4, matching
                   ci.yml). 0 runs it serially, which is what you want to read a
                   failure. More is not reliably faster -- each worker holds an
@@ -280,9 +287,19 @@ if [[ "$mode" == "full" ]]; then
   uv run pytest tests/ -m "cli_e2e or cli_smoke" -q "${parallel[@]}" --no-cov
   echo "==> Generated GitLab CI lint (glint + gitlab-ci-verify)"
   linters="$ROOT/.cache/gitlab-ci-linters"
-  bash scripts/install-gitlab-ci-linters.sh "$linters"
-  PATH="$linters:$PATH" OPENTIDE_GITLAB_CI_LINT=1 \
-    uv run pytest tests/test_ci/test_gitlab_pipeline_lint.py -m gitlab_ci_lint -q --no-cov
+  # Exit 3: the binaries could not be fetched (no network to the release hosts
+  # and nothing in the cache): skip, say so, and let CI lint. Any other failure
+  # (a checksum that is not the pinned one) fails the run.
+  linters_status=0
+  bash scripts/install-gitlab-ci-linters.sh "$linters" || linters_status=$?
+  if [[ $linters_status -eq 0 ]]; then
+    PATH="$linters:$PATH" OPENTIDE_GITLAB_CI_LINT=1 \
+      uv run pytest tests/test_ci/test_gitlab_pipeline_lint.py -m gitlab_ci_lint -q --no-cov
+  elif [[ $linters_status -eq 3 ]]; then
+    skip "gitlab-ci-lint (glint and gitlab-ci-verify not in $linters and not downloadable; see scripts/install-gitlab-ci-linters.sh)"
+  else
+    exit "$linters_status"
+  fi
 else
   uv run pytest tests/ --no-cov -q "${parallel[@]}" -m "$unit_marker"
 fi
