@@ -6,9 +6,9 @@
 //! number, date, ip, or boolean field ("Can only use wildcard queries on
 //! keyword and text fields").
 
+use crate::check::{field_value, node_span, range, text};
 use crate::parser;
 use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode};
-use crate::{field_value, node_span, range, text};
 use opentide_core::Diagnostic;
 use opentide_core::LineIndex;
 use opentide_ecs::ValueType;

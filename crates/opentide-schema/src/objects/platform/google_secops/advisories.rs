@@ -271,37 +271,66 @@ pub fn name_duplicates<'a>(
     rules: impl IntoIterator<Item = (&'a str, &'a Node)>,
     in_scope: impl IntoIterator<Item = &'a str>,
 ) -> Vec<NameDuplicate> {
-    let mut names: BTreeMap<&str, String> = BTreeMap::new();
-    let mut by_name: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for (uuid, rule) in rules {
-        if let Some(name) = enabled_rule_name(rule) {
-            by_name.entry(name.to_lowercase()).or_default().push(uuid);
-            names.insert(uuid, name);
+    NameTable::new(rules).duplicates(in_scope)
+}
+
+/// The YARA-L rule names of a workspace's enabled `google_secops` blocks,
+/// by UUID and grouped case-insensitively: what [`name_duplicates`] builds
+/// from every rule, once. It owns what it holds, so a host can keep it for
+/// as long as no rule's name, block or UUID changes (#2122).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct NameTable {
+    names: BTreeMap<String, String>,
+    by_name: BTreeMap<String, Vec<String>>,
+}
+
+impl NameTable {
+    /// Groups `rules` (UUID and document) by their enabled block's rule name.
+    pub fn new<'a>(rules: impl IntoIterator<Item = (&'a str, &'a Node)>) -> Self {
+        let mut table = Self::default();
+        for (uuid, rule) in rules {
+            if let Some(name) = enabled_rule_name(rule) {
+                table
+                    .by_name
+                    .entry(name.to_lowercase())
+                    .or_default()
+                    .push(uuid.to_owned());
+                table.names.insert(uuid.to_owned(), name);
+            }
         }
+        table
     }
-    let mut found = Vec::new();
-    for uuid in in_scope {
-        let Some(name) = names.get(uuid) else {
-            continue;
-        };
-        let mut others: Vec<String> = by_name
-            .get(&name.to_lowercase())
-            .into_iter()
-            .flatten()
-            .filter(|other| **other != uuid)
-            .map(|other| (*other).to_owned())
-            .collect();
-        if others.is_empty() {
-            continue;
+
+    /// [`name_duplicates`] for each rule of `in_scope`.
+    pub fn duplicates<'a>(
+        &self,
+        in_scope: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<NameDuplicate> {
+        let mut found = Vec::new();
+        for uuid in in_scope {
+            let Some(name) = self.names.get(uuid) else {
+                continue;
+            };
+            let mut others: Vec<String> = self
+                .by_name
+                .get(&name.to_lowercase())
+                .into_iter()
+                .flatten()
+                .filter(|other| *other != uuid)
+                .cloned()
+                .collect();
+            if others.is_empty() {
+                continue;
+            }
+            others.sort();
+            found.push(NameDuplicate {
+                uuid: uuid.to_owned(),
+                name: name.clone(),
+                others,
+            });
         }
-        others.sort();
-        found.push(NameDuplicate {
-            uuid: uuid.to_owned(),
-            name: name.clone(),
-            others,
-        });
+        found
     }
-    found
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 //! Every accessor of the typed AST (`src/generated/ast.rs`, written by
 //! `cargo xtask codegen` from `spl.ungram`) on the trees of the corpus: each
 //! node casts to its typed node, and every child or token an accessor returns
-//! is a direct child of that node. The analysis reads the rowan tree, not
-//! these accessors, so this is what keeps them right (and measured: the
-//! coverage gate counts the generated file).
+//! is a direct child of that node. The analysis reads a node's children
+//! through some of them (`syntax/analyze.rs`); this keeps every one right
+//! (and measured: the coverage gate counts the generated file).
 //!
 //! [`ACCESSORS`] lists them; `the_list_names_every_accessor` checks it against
 //! the generated file, so a grammar change cannot leave one out.
@@ -150,7 +150,7 @@ accessors! {
         SearchCommand => [search_token, search_expression],
         WhereCommand => [where_token, predicate],
         EvalCommand => [eval_token, assignments, comma_token],
-        StatsCommand => [stats_token, chart_token, geostats_token, command_options, aggregate_items, macro_calls, comma_token, over_clause, by_clause, chart_where],
+        StatsCommand => [stats_token, chart_token, geostats_token, command_options, stats_items, comma_token, over_clause, by_clause, chart_where],
         RexCommand => [rex_token, command_options, field_token, comma_token, strs],
         TableCommand => [table_token, field_names, comma_token],
         RenameCommand => [rename_token, rename_items, comma_token],
@@ -160,7 +160,7 @@ accessors! {
         HeadCommand => [head_token, number, command_options],
         TailCommand => [tail_token, number],
         JoinCommand => [join_token, command_options, identifiers, comma_token, subsearch],
-        LookupCommand => [lookup_token, command_options, identifiers, strs, macro_calls, lookup_fields, output_token, outputnew_token, comma_token],
+        LookupCommand => [lookup_token, command_options, lookup_words, lookup_fields, output_token, outputnew_token, comma_token],
         MakemvCommand => [makemv_token, command_options, delim_token, eq_token, strs, identifiers],
         MvexpandCommand => [mvexpand_token, command_options, identifiers, l_paren_token, r_paren_token],
         TstatsCommand => [tstats_token, tstats_preambles, aggregate_items, comma_token, from_token, datamodel_token, eq_token, identifier, str, where_token, search_expression, by_clause],
@@ -168,7 +168,7 @@ accessors! {
         ForeachCommand => [foreach_token, command_options, field_names, comma_token, body],
         SpathCommand => [spath_token, command_options, identifiers, strs, macro_calls, subsearches],
         TojsonCommand => [tojson_token, command_options, field_names, function_calls, comma_token],
-        InputlookupCommand => [inputlookup_token, command_options, identifiers, strs, macro_calls, subsearches, where_token, search_expression],
+        InputlookupCommand => [inputlookup_token, command_options, lookup_words, subsearches, where_token, search_expression],
         OutputlookupCommand => [outputlookup_token, command_options, identifiers, strs, macro_calls],
         CatalogCommand => [catalog_command_name, argument_list],
         UnknownCommand => [name, argument_list],
@@ -199,10 +199,11 @@ accessors! {
         Assignment => [name, eq_token, value],
         NameOrString => [],
         CommandOption => [name, eq_token, value],
-        AggregateItem => [function_calls, identifiers, globs, strs, as_token],
+        StatsItem => [],
         OverClause => [over_token, identifier, glob, str, prefix_clause, macro_call, subsearch, command_options],
         ByClause => [by_token, identifiers, globs, strs, prefix_clauses, macro_calls, subsearches, command_options, comma_token],
         ChartWhere => [where_token, function_calls, identifiers, numbers, in_token, notin_token, eq_token, neq_token, l_angle_token, r_angle_token, lteq_token, gteq_token],
+        AggregateItem => [function_calls, identifiers, globs, strs, as_token],
         FunctionCall => [exprs, prefix_clauses, globs, l_paren_token, r_paren_token, comma_token],
         ChartValue => [],
         AggFunction => [],
@@ -213,6 +214,7 @@ accessors! {
         DedupOption => [keepevents_token, keepempty_token, consecutive_token, eq_token, boolean, identifier],
         SortItem => [plus_token, minus_token, identifier, function_call],
         Boolean => [bool_token],
+        LookupWord => [],
         LookupField => [field, lookup_alias],
         LookupAlias => [as_token, name_or_string],
         TstatsPreamble => [],
