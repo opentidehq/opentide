@@ -297,6 +297,21 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --workspace --locked
 
+      # No oracle reference ships (scripts/engine/license-scan.sh). The release
+      # pipeline's crate-packages job scans the packages too, but only at a
+      # release: a forbidden name a pull request adds merges green and fails
+      # the next release (#2343). Packing without `cargo package`'s verify
+      # build compiles nothing; opentide-cli carries opentide's package data,
+      # so it is scanned as a product, as the release does.
+      - name: license scan (no oracle references)
+        run: |
+          set -euo pipefail
+          python3 scripts/engine/release.py vendor
+          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude opentide-cassette --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
+          find target/package -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
+          bash scripts/engine/license-scan.sh --product target/package/opentide-cli-*.crate
+          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-wasm bindings/node bindings/python
+
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
         uses: ./.github/actions/sccache-save
