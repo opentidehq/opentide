@@ -9,7 +9,6 @@
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
-use opentide_schema::node::Node;
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::{FileSystem, Workspace};
 
@@ -411,15 +410,7 @@ pub fn run(
         &Json::from_node(&workspace.configuration().resolved.tree),
         &request.plugins,
     );
-    let read = |path: &Path| -> Result<Node, String> {
-        let bytes = fs.read(path).map_err(|error| error.to_string())?;
-        let document =
-            opentide_schema::node::load_bytes(&bytes).map_err(|error| error.to_string())?;
-        document
-            .root()
-            .map(|root| (**root).clone())
-            .ok_or_else(|| "the file is empty".to_owned())
-    };
+    let read = |path: &Path| plan::read_object_file(fs, path);
     let keep_deprecated = request.keep_deprecated.unwrap_or(!request.all);
     let selection = plan::select(
         &owned.statuses,
@@ -991,7 +982,7 @@ pub const SPLUNK_RENAMED_NOTE: &str = "splunk: once a rule's saved search is wri
 pub fn object_file_refusal(
     workspace: &Workspace,
     path: &Path,
-    problem: &str,
+    problem: &plan::ObjectFileProblem,
 ) -> (String, Option<Json>) {
     let found = opentide_workspace::validate::annotate::object_file_diagnostic(
         workspace.fs().as_ref(),
@@ -1014,7 +1005,11 @@ pub fn object_file_refusal(
     (format!("{place}: {problem}"), found)
 }
 
-fn object_file_failed(workspace: &Workspace, path: &Path, problem: &str) -> Outcome {
+fn object_file_failed(
+    workspace: &Workspace,
+    path: &Path,
+    problem: &plan::ObjectFileProblem,
+) -> Outcome {
     let (message, diagnostic) = object_file_refusal(workspace, path, problem);
     let mut outcome = Outcome::failed(message, 1);
     if let Some(diagnostic) = diagnostic {
