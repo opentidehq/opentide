@@ -1,2 +1,2 @@
 #### `opentide-workspace`
-- **`Workspace::rule_shard_findings` finds the rule a link to a file stands for** ([opentide#2315](https://github.com/opentidehq/opentide/issues/2315)). A rule is matched by the path the index names it by; when two paths name one file, the rule of its UUID is at the later path, a link to the file asked for, which was not matched. The links the workspace knows are looked up, with no file resolved.
+- **`Workspace::rule_shard_findings` finds a rule that a link stands for** ([opentide#2315](https://github.com/opentidehq/opentide/issues/2315)). When two paths name one file, the index holds the rule at the link, which was not matched against the file asked for. Known links are looked up, and no file is resolved.

@@ -97,7 +97,6 @@ impl Client {
 
     /// What the workspace pull reports for each file, by file name: each
     /// diagnostic's code and message.
-    #[allow(dead_code)]
     fn workspace(&mut self) -> std::collections::BTreeMap<String, Vec<String>> {
         let report = self.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
         report["items"]
