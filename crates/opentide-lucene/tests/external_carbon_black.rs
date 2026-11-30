@@ -5,7 +5,7 @@
 //! Carbon Black's own field names), and each `.broken.` twin is diagnosed.
 
 use opentide_core::{Severity, codes};
-use opentide_lucene::{Dialect, analyze_dialect};
+use opentide_lucene::{Dialect, analyze_with};
 use std::fs;
 use std::path::PathBuf;
 
@@ -21,7 +21,7 @@ fn converted_sigma_queries_and_their_twins() {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap();
-        let found = analyze_dialect(&text, Dialect::CarbonBlack).diagnostics;
+        let found = analyze_with(&text, Dialect::CarbonBlack).diagnostics;
         let errors: Vec<_> = found
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -34,7 +34,7 @@ fn converted_sigma_queries_and_their_twins() {
         assert!(unknown.is_empty(), "{name}: {unknown:?}");
         let broken = fs::read_to_string(dir.join(name.replace(".lucene", ".broken.lucene")))
             .unwrap_or_else(|_| panic!("{name}: no broken twin"));
-        let found = analyze_dialect(&broken, Dialect::CarbonBlack).diagnostics;
+        let found = analyze_with(&broken, Dialect::CarbonBlack).diagnostics;
         assert!(
             found.iter().any(|d| d.severity == Severity::Error),
             "{name}: the twin is not diagnosed"

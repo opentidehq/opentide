@@ -106,7 +106,7 @@ pub fn parse_tree(source: &str) -> usize {
 }
 
 pub fn analyze(source: &str) -> AnalyzeResult {
-    analyze_dialect(source, Dialect::Elastic)
+    analyze_with(source, Dialect::Elastic)
 }
 
 /// The Lucene query string [`QueryEngine`](opentide_highlight::QueryEngine) (#1953):
@@ -127,7 +127,7 @@ impl opentide_highlight::QueryEngine for Engine {
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
     ) -> AnalyzeResult {
-        analyze_dialect(source, Dialect::for_platform(setting.platform))
+        analyze_with(source, Dialect::for_platform(setting.platform))
     }
 
     fn hover(
@@ -149,8 +149,8 @@ impl opentide_highlight::QueryEngine for Engine {
     }
 }
 
-pub fn analyze_dialect(source: &str, dialect: Dialect) -> AnalyzeResult {
-    check::analyze_dialect(source, dialect)
+pub fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
+    check::analyze_with(source, dialect)
 }
 
 /// Whether the grammar reports an error in `source`, and the `Debug` names of
