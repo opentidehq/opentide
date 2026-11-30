@@ -8,7 +8,9 @@
 use opentide_core::ByteSpan;
 use rowan::NodeOrToken;
 
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::ast;
+use crate::syntax::{SyntaxKind as K, SyntaxNode};
+use opentide_parse::ast::AstNode;
 
 /// The parts of one query a platform's limits are about. Every span is a
 /// byte span of the query's text.
@@ -62,28 +64,40 @@ pub fn shape(source: &str) -> Option<Shape> {
             }
             NodeOrToken::Node(node) => match node.kind() {
                 K::LET_STATEMENT | K::PARAMETER => {
-                    if let Some(name) = first_ident(&node) {
+                    let name = ast::LetStatement::cast(node.clone())
+                        .and_then(|s| s.name())
+                        .or_else(|| ast::Parameter::cast(node.clone()).and_then(|p| p.name()));
+                    if let Some(name) = name {
                         bound.insert(name.text().to_owned());
                     }
                 }
                 K::TABLE_REF => {
                     let elsewhere = node
                         .parent()
-                        .is_some_and(|parent| parent.kind() == K::QUALIFIED_TABLE);
-                    if !elsewhere && let Some(token) = crate::syntax_util::table_token(&node) {
+                        .is_some_and(|parent| ast::QualifiedTable::can_cast(parent.kind()));
+                    let token = ast::TableRef::cast(node.clone()).and_then(|t| t.table());
+                    if !elsewhere && let Some(token) = token {
                         let name = crate::schema::unquote_name(token.text());
                         if !name.is_empty() && !name.starts_with('$') {
                             tables.push((name.to_owned(), span(token.text_range())));
                         }
                     }
                 }
-                K::JOIN_OPERATOR => out.joins.extend(keyword(&node, K::JOIN_KW).map(span)),
-                K::UNION_OPERATOR => out.unions.extend(keyword(&node, K::UNION_KW).map(span)),
-                K::EXTERNALDATA_EXPRESSION => {
-                    let word = keyword(&node, K::EXTERNALDATA_KW)
-                        .or_else(|| keyword(&node, K::EXTERNAL_DATA_KW));
-                    out.externaldata.extend(word.map(span));
-                }
+                K::JOIN_OPERATOR => out.joins.extend(
+                    ast::JoinOperator::cast(node.clone())
+                        .and_then(|j| j.join_token())
+                        .map(|t| span(t.text_range())),
+                ),
+                K::UNION_OPERATOR => out.unions.extend(
+                    ast::UnionOperator::cast(node.clone())
+                        .and_then(|u| u.union_token())
+                        .map(|t| span(t.text_range())),
+                ),
+                K::EXTERNALDATA_EXPRESSION => out.externaldata.extend(
+                    ast::ExternaldataExpression::cast(node.clone())
+                        .and_then(|e| e.name())
+                        .map(|t| span(t.text_range())),
+                ),
                 K::NAME_REF => {
                     let name = crate::syntax_util::name(source, &node);
                     if !name.is_empty() {
@@ -113,30 +127,19 @@ fn defines(name_ref: &SyntaxNode) -> bool {
     let Some(parent) = name_ref.parent() else {
         return false;
     };
-    match parent.kind() {
-        K::ASSIGNMENT | K::RENAME_ITEM => parent
-            .children()
-            .find(|child| child.kind() == K::NAME_REF)
-            .is_some_and(|first| first == *name_ref),
-        K::NAME_TUPLE => true,
-        _ => false,
-    }
-}
-
-/// The first identifier directly under `node`: a `let`'s or a parameter's
-/// name.
-fn first_ident(node: &SyntaxNode) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .find(|token| token.kind() == K::IDENT)
-}
-
-/// The range of the keyword token of `kind` directly under `node`.
-fn keyword(node: &SyntaxNode, kind: K) -> Option<rowan::TextRange> {
-    node.children_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .find(|token| token.kind() == kind)
-        .map(|token| token.text_range())
+    let first = match parent.kind() {
+        K::ASSIGNMENT => ast::Assignment::cast(parent).and_then(|a| a.name()),
+        // A rename's first name is its new one (`RenameItem = new:ColumnRef '=' old:ColumnRef`).
+        K::RENAME_ITEM => ast::RenameItem::cast(parent)
+            .and_then(|r| r.new())
+            .and_then(|new| match new {
+                ast::ColumnRef::NameRef(name) => Some(name),
+                ast::ColumnRef::ColumnPattern(_) => None,
+            }),
+        K::NAME_TUPLE => return true,
+        _ => return false,
+    };
+    first.is_some_and(|first| first.syntax() == name_ref)
 }
 
 #[cfg(test)]

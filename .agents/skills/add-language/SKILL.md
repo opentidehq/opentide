@@ -23,7 +23,7 @@ why a box does not apply.
   context from Tide). Its port of libsinsp's parser, which still reads what its tree cannot
   stand for (`src/lower.rs` and `src/lib.rs` say what), is an exception (#1612): do not copy it.
 - `opentide-lucene`: the single walk for the checks and the highlight (ADR 0014 §5a,
-  `src/tree.rs`).
+  `src/check.rs` on `src/tree.rs`'s `walk_once`).
 - `opentide-exabeam`: a language whose specification ships a reference checker. Record the
   checker's verdicts as a conformance corpus (`scripts/engine/sync_exabeam_conformance.py`) and
   hold the one tree to them. Its port of the checker as a second, verdict parser beside a tree for
