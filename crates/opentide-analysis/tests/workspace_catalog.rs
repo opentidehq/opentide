@@ -1,7 +1,9 @@
 //! Workspace catalogs replace the bundled ones for the whole process, so this
 //! test has a binary of its own.
 
-use opentide_analysis::{Catalog, catalog_is_workspace, catalog_version, install_catalog};
+use opentide_analysis::{
+    Catalog, CatalogError, catalog_is_workspace, catalog_version, install_catalog,
+};
 
 /// Whether the field catalog in use lets `metadata.tlp` be `house`: what
 /// hover, completion and highlighting read (the object checks themselves are
@@ -35,7 +37,8 @@ fn workspace_catalogs_replace_the_bundled_ones() {
         visibility: None,
     })
     .unwrap_err();
-    assert!(err.starts_with("fields.json"), "{err}");
+    assert!(matches!(err, CatalogError::Fields(_)), "{err}");
+    assert!(err.to_string().starts_with("fields.json: "), "{err}");
     assert!(house_is_a_tlp());
 
     install_catalog(&Catalog::default()).expect("reset");
