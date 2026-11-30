@@ -8,8 +8,8 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{OnceLock, RwLock};
 
 /// Serves one client on stdin and stdout until it exits; [`run_stdio_status`]
 /// also says whether it shut the server down first.
@@ -205,13 +205,40 @@ pub(crate) fn path_to_uri_value(path: &Path) -> Option<lsp_types::Uri> {
         .ok()
 }
 
-/// The workspace root of a file: its nearest ancestor holding `objects/` or
-/// `.opentide/`. `opentide-lsp analyze` and the server, for a document
-/// outside every workspace folder, both use it.
+/// The workspace root of a file: the one `opentide validate` finds from the
+/// file's folder, if it is a root of its own (it holds `objects/` or
+/// `.opentide/`): the nearest ancestor that is one, looking neither above the
+/// git work tree that holds the file nor into the first
+/// `GIT_CEILING_DIRECTORIES` entry above it (`opentide_workspace::root`), so
+/// that the editor and the command line pick one root for one file. The
+/// process's environment is read once, the first time it is asked.
+/// `opentide-lsp analyze` and the server, for a document outside every
+/// workspace folder, both use it.
 pub fn workspace_root(file: &Path) -> Option<PathBuf> {
+    static CEILINGS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    let ceilings = CEILINGS.get_or_init(|| {
+        opentide_workspace::RootOptions::from_env(None)
+            .map(|options| options.ceilings)
+            .unwrap_or_default()
+    });
+    workspace_root_below(&opentide_workspace::OsFs, file, ceilings)
+}
+
+/// [`workspace_root`] for the given `ceilings`, on `fs`.
+fn workspace_root_below(
+    fs: &dyn opentide_workspace::FileSystem,
+    file: &Path,
+    ceilings: &[PathBuf],
+) -> Option<PathBuf> {
+    let found = opentide_workspace::root::find_workspace_root(fs, file.parent()?, ceilings);
+    if !opentide_workspace::root::is_workspace_root(fs, &found) {
+        return None;
+    }
+    // The ancestor as the file spells it: a client's folders are compared as
+    // it names them, not as the search resolved them.
     file.ancestors()
         .skip(1)
-        .find(|a| a.join("objects").is_dir() || a.join(".opentide").is_dir())
+        .find(|ancestor| fs.resolve(ancestor) == found)
         .map(Path::to_path_buf)
 }
 
@@ -467,6 +494,55 @@ pub(crate) fn yaml_files_in(
 mod tests {
     use super::*;
     use opentide_core::LanguageId;
+
+    /// #2311: the editor finds the root the command line does: it does not go
+    /// up into a `GIT_CEILING_DIRECTORIES` entry, nor above the git work tree
+    /// that holds the file, and a file's own folder is searched first.
+    #[test]
+    fn the_workspace_root_of_a_file_stops_at_a_ceiling_and_at_the_git_root() {
+        let base = std::env::temp_dir().join(format!("opentide-lsp-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        // `outer` is a workspace; `outer/scratch` is a git work tree inside
+        // it, with no workspace of its own; `outer/inner` is another workspace.
+        let (outer, scratch, inner) = (
+            base.join("outer"),
+            base.join("outer/scratch"),
+            base.join("outer/inner"),
+        );
+        for folder in [
+            outer.join("objects"),
+            scratch.join(".git"),
+            scratch.join("sub"),
+            inner.join("objects"),
+            inner.join("sub"),
+            base.join("plain/sub"),
+        ] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let fs = opentide_workspace::OsFs;
+        let find = |file: &Path, ceilings: &[PathBuf]| workspace_root_below(&fs, file, ceilings);
+        let under_scratch = scratch.join("sub/rule.yaml");
+        // Inside a git work tree with no workspace of its own: the search does
+        // not go up past the work tree to `outer`, as `validate`'s does not.
+        assert_eq!(find(&under_scratch, &[]), None);
+        // A ceiling above the file: the workspace above it is not found.
+        let under_inner = inner.join("sub/rule.yaml");
+        assert_eq!(find(&under_inner, &[]), Some(inner.clone()));
+        assert_eq!(
+            find(&under_inner, std::slice::from_ref(&base)),
+            Some(inner.clone())
+        );
+        // A file in a folder with a workspace above, and a ceiling between.
+        let plain = base.join("plain/sub/rule.yaml");
+        std::fs::create_dir_all(base.join(".opentide")).unwrap();
+        assert_eq!(find(&plain, &[]), Some(base.clone()));
+        assert_eq!(find(&plain, std::slice::from_ref(&base)), None);
+        assert_eq!(find(&plain, &[base.join("plain")]), None);
+        // The folder of the file is searched first, the file itself is not.
+        let objects_file = outer.join("objects/rule.yaml");
+        assert_eq!(find(&objects_file, &[]), Some(outer.clone()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn language_for_ignores_unknown_ids_and_sql() {
