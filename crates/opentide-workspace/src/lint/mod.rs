@@ -2333,24 +2333,51 @@ impl crate::Workspace {
         let selected = files.map(|files| {
             let mut named: Vec<PathBuf> = Vec::with_capacity(files.len());
             for file in files {
-                let found = self.index().sources.iter().find(|source| {
-                    source.path == *file || self.links().get(&source.path) == Some(file)
-                });
+                // The file's own name before a link's: the findings are the
+                // file's once (#2315).
+                let sources = &self.index().sources;
+                let found = sources
+                    .iter()
+                    .find(|source| source.path == *file)
+                    .or_else(|| {
+                        sources
+                            .iter()
+                            .find(|source| self.links().get(&source.path) == Some(file))
+                    });
                 // A file the workspace holds no object of (an unsaved buffer)
                 // is left as asked: the run refuses it, as before.
                 named.push(found.map_or_else(|| file.clone(), |source| source.path.clone()));
             }
             named
         });
-        editor_findings(
+        // The files this run lints: those asked for, else every one.
+        let linted: std::collections::HashSet<&PathBuf> = match &selected {
+            Some(named) => named.iter().collect(),
+            None => self
+                .index()
+                .sources
+                .iter()
+                .map(|source| &source.path)
+                .collect(),
+        };
+        let mut findings = editor_findings(
             self.fs().as_ref(),
             self.root(),
             &config,
-            selected,
+            selected.clone(),
             true,
             &parses,
             Some(&self.lint_records),
-        )
+        );
+        // A link and the file it names are one file: when the run lints the
+        // file under its own name, the findings of the link are not its
+        // own (#2315).
+        findings.retain(|finding| {
+            let own = finding.diagnostic.file_path.as_ref();
+            !own.and_then(|path| self.links().get(path))
+                .is_some_and(|target| linted.contains(target))
+        });
+        findings
     }
 
     /// `lint` on this workspace, with its resolved `lint.toml`. A `lint.toml`
