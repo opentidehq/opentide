@@ -4865,3 +4865,71 @@ fn elastic_tenants_changes_reach_an_open_elastic_rule_under_the_engine_cache() {
         "{undeclared:?}"
     );
 }
+
+/// #2266: two object files under `objects/` can name one file: a link to
+/// another object file. A watcher reports one of the two paths (a write
+/// through the link reports the target, as VS Code's watcher does; a write
+/// to the target reports the target alone), and the workspace pull then
+/// reports both with the new text's findings, as a fresh server does.
+#[cfg(unix)]
+#[test]
+fn a_watcher_event_for_one_of_two_linked_object_files_reads_both_again() {
+    for reported in ["the link", "the target"] {
+        let scratch = workspace(&format!("linked-objects-{}", reported.len()), true);
+        let root = &scratch.0;
+        let objects = root.join("objects");
+        std::fs::remove_file(objects.join("rules/rule-1.0.yaml")).unwrap();
+        std::fs::create_dir_all(objects.join("linked")).unwrap();
+        let target = objects.join("linked/target.yaml");
+        let link = objects.join("rules/r1.yaml");
+        std::fs::write(&target, fixture(RULE)).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let (mut lsp, _) = start(json!({
+            "capabilities": watching_relative(),
+            "rootUri": file_uri(root)
+        }));
+        let (link_uri, target_uri) = (file_uri(&link), file_uri(&target));
+        let unknown = "kql_unknown_table".to_string();
+        let codes = |lsp: &mut Lsp, uri: &str| -> Vec<String> {
+            let items = workspace_pull_items(lsp);
+            let found: Vec<_> = items.iter().filter(|(item, _)| item == uri).collect();
+            assert_eq!(found.len(), 1, "{reported}: {uri}: {items:?}");
+            found[0].1.clone()
+        };
+        for uri in [&link_uri, &target_uri] {
+            assert!(!codes(&mut lsp, uri).contains(&unknown), "{reported}");
+        }
+
+        // The query reads a table nothing declares, written through the link.
+        let edited = fixture(RULE).replace("SecurityEvent", "Contoso_Audit_CL");
+        std::fs::write(&link, &edited).unwrap();
+        let uri = if reported == "the link" {
+            &link_uri
+        } else {
+            &target_uri
+        };
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri, "type": 2 }] }),
+        );
+        for (what, uri) in [("link", &link_uri), ("target", &target_uri)] {
+            assert!(
+                codes(&mut lsp, uri).contains(&unknown),
+                "reported {reported}: the {what} keeps the old analysis"
+            );
+        }
+
+        // And back: the table is declared nowhere, so it is the old text's.
+        std::fs::write(&target, fixture(RULE)).unwrap();
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri, "type": 2 }] }),
+        );
+        for (what, uri) in [("link", &link_uri), ("target", &target_uri)] {
+            assert!(
+                !codes(&mut lsp, uri).contains(&unknown),
+                "reported {reported}: the {what} keeps the new analysis"
+            );
+        }
+    }
+}

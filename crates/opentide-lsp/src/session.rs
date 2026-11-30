@@ -444,6 +444,11 @@ struct DiskFile {
     reported: Mutex<Option<(u64, u64, ReportEntry)>>,
     /// The path as the workspace names the file ([`RootChecks::resolve`]).
     resolved: OnceLock<PathBuf>,
+    /// The [`path_key`] of the file this one is a symbolic link to, as it
+    /// resolves when the link is read; `None` for a file that is no link. A
+    /// link and the file it names are two entries of one file
+    /// ([`DiskObjects::refresh_path`]).
+    link: Option<String>,
 }
 
 impl DiskFile {
@@ -456,7 +461,14 @@ impl DiskFile {
             analysis: Mutex::new(None),
             reported: Mutex::new(None),
             resolved: OnceLock::new(),
+            link: None,
         }
+    }
+
+    /// This file, a link to `target` (a [`path_key`]) or none.
+    fn linked(mut self, target: Option<String>) -> Self {
+        self.link = target;
+        self
     }
 
     /// The analysis made in `epoch`, if there is one.
@@ -530,9 +542,12 @@ impl DiskObjects {
     /// text did not change. The files that changed, came or went (every
     /// file on the first read).
     fn refresh(&mut self, root: &Path, fs: &dyn opentide_workspace::FileSystem) -> Vec<PathBuf> {
-        let found: BTreeMap<String, (String, String)> = collect_objects(fs, root)
+        let found: BTreeMap<String, (String, String, Option<String>)> = collect_objects(fs, root)
             .into_iter()
-            .map(|(path, text)| (path_key(&path), (path, text)))
+            .map(|file| {
+                let link = file.symlink.then(|| link_target(fs, Path::new(&file.path)));
+                (path_key(&file.path), (file.path, file.text, link))
+            })
             .collect();
         let mut changed: Vec<PathBuf> = self
             .files
@@ -545,12 +560,13 @@ impl DiskObjects {
         }
         self.loaded = true;
         self.files.retain(|path, _| found.contains_key(path));
-        for (key, (path, text)) in found {
-            match self.files.get(&key) {
-                Some(known) if known.text == text => {}
+        for (key, (path, text, link)) in found {
+            match self.files.get_mut(&key) {
+                Some(known) if known.text == text => known.link = link,
                 _ => {
                     changed.push(PathBuf::from(&path));
-                    self.files.insert(key, DiskFile::new(path, text));
+                    self.files
+                        .insert(key, DiskFile::new(path, text).linked(link));
                 }
             }
         }
@@ -582,19 +598,66 @@ impl DiskObjects {
         &self.files
     }
 
+    /// Read the file at `path` again, and every file that names the same
+    /// one (#2266): a link to another object file and the file it names are
+    /// two entries, each with its own text and analysis, and a watcher
+    /// reports the one that was written (a write through the link reports
+    /// the target, a write to the target the target alone). So `path` is
+    /// read again together with the entry for the file it leads to and the
+    /// entries that are links to that file, looked up by the targets the
+    /// links resolved to when they were read: no file is resolved per event.
     fn refresh_path(&mut self, path: &str) {
         self.generation += 1;
+        for name in self.names_of_file_at(path) {
+            self.read_again(&name);
+        }
+    }
+
+    /// `path` and the paths of the other entries that name the same file.
+    fn names_of_file_at(&self, path: &str) -> Vec<String> {
+        let mut names = vec![path.to_owned()];
+        // Resolved even when the file is gone: the links to it are too.
+        let target = link_target(&opentide_workspace::OsFs, Path::new(path));
+        let own = path_key(path);
+        if target != own
+            && let Some(file) = self.files.get(&target)
+        {
+            names.push(file.path.clone());
+        }
+        names.extend(
+            self.files
+                .iter()
+                .filter(|(key, file)| **key != own && file.link.as_deref() == Some(&target))
+                .map(|(_, file)| file.path.clone()),
+        );
+        names
+    }
+
+    /// The text of the object file at `path` on disk, or the file forgotten
+    /// when it is gone.
+    fn read_again(&mut self, path: &str) {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 let text = opentide_core::strip_bom(&text).to_string();
-                self.files
-                    .insert(path_key(path), DiskFile::new(path.to_owned(), text));
+                let link = std::fs::symlink_metadata(path)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                    .then(|| link_target(&opentide_workspace::OsFs, Path::new(path)));
+                self.files.insert(
+                    path_key(path),
+                    DiskFile::new(path.to_owned(), text).linked(link),
+                );
             }
             Err(_) => {
                 self.files.remove(&path_key(path));
             }
         }
     }
+}
+
+/// The [`path_key`] of the file `path` leads to, links resolved as far as it
+/// exists.
+fn link_target(fs: &dyn opentide_workspace::FileSystem, path: &Path) -> String {
+    path_key(&fs.resolve(path).to_string_lossy())
 }
 
 /// A file a host supplied: its path, its text, its index entry, and the
@@ -3081,6 +3144,93 @@ mod tests {
         // Read again unchanged: nothing changed, the entries are kept.
         assert!(disk.refresh(&root, &opentide_workspace::OsFs).is_empty());
         assert!(disk.files.values().all(|file| file.indexed.get().is_some()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// #2266: a link to an object file and the file it names are two
+    /// entries; an event for any one of them reads every entry that names
+    /// the file again, and no other: the ones that did not name it keep what
+    /// they were indexed as. A deleted file takes the links to it with it, a
+    /// retargeted link names its new file.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_and_the_file_it_names_are_read_again_together() {
+        let root = std::env::temp_dir().join(format!("opentide-lsp-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rules = root.join("objects").join("rules");
+        let linked = root.join("objects").join("linked");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::create_dir_all(&linked).unwrap();
+        let rule = |version: &str| {
+            format!("name: R {version}\nmetadata:\n  uuid: u-1\n  schema: rule::1.0\n")
+        };
+        let (target, other) = (linked.join("target.yaml"), linked.join("other.yaml"));
+        let (first, second) = (rules.join("first.yaml"), rules.join("second.yaml"));
+        let alone = rules.join("alone.yaml");
+        std::fs::write(&target, rule("0")).unwrap();
+        std::fs::write(&other, rule("other")).unwrap();
+        std::fs::write(&alone, rule("alone")).unwrap();
+        std::os::unix::fs::symlink(&target, &first).unwrap();
+        std::os::unix::fs::symlink(&target, &second).unwrap();
+        let mut disk = DiskObjects::default();
+        disk.refresh(&root, &opentide_workspace::OsFs);
+        let text = |disk: &DiskObjects, path: &std::path::Path| {
+            disk.files
+                .get(&path_key(&path.display().to_string()))
+                .map(|file| file.text.clone())
+        };
+        let index_all = |disk: &DiskObjects| {
+            disk.index_pending(&HashMap::new);
+        };
+        let indexed = |disk: &DiskObjects, path: &std::path::Path| {
+            disk.files[&path_key(&path.display().to_string())]
+                .indexed
+                .get()
+                .is_some()
+        };
+        // Written through a link, a watcher reports any of the three names.
+        for (version, reported) in [("1", &first), ("2", &second), ("3", &target)] {
+            std::fs::write(&target, rule(version)).unwrap();
+            index_all(&disk);
+            disk.refresh_path(&reported.display().to_string());
+            for path in [&target, &first, &second] {
+                assert_eq!(text(&disk, path), Some(rule(version)), "{reported:?}");
+                assert!(!indexed(&disk, path), "{path:?} was read again");
+            }
+            for path in [&other, &alone] {
+                assert!(indexed(&disk, path), "{path:?} was not named");
+            }
+        }
+        // A link pointed at another file: it, and the file it names now.
+        std::fs::remove_file(&second).unwrap();
+        std::os::unix::fs::symlink(&other, &second).unwrap();
+        index_all(&disk);
+        disk.refresh_path(&second.display().to_string());
+        assert_eq!(text(&disk, &second), Some(rule("other")));
+        assert!(!indexed(&disk, &other) && !indexed(&disk, &second));
+        assert!(indexed(&disk, &target) && indexed(&disk, &first));
+        // The file it names is written: the link follows it, not the old one.
+        std::fs::write(&other, rule("again")).unwrap();
+        index_all(&disk);
+        disk.refresh_path(&other.display().to_string());
+        assert_eq!(text(&disk, &second), Some(rule("again")));
+        assert!(indexed(&disk, &target) && indexed(&disk, &first));
+        // Deleted: the links to it are gone with it.
+        std::fs::remove_file(&target).unwrap();
+        disk.refresh_path(&target.display().to_string());
+        assert_eq!(text(&disk, &target), None);
+        assert_eq!(text(&disk, &first), None);
+        assert_eq!(text(&disk, &second), Some(rule("again")));
+        // What a full read finds is what the events left.
+        let mut fresh = DiskObjects::default();
+        fresh.refresh(&root, &opentide_workspace::OsFs);
+        let texts = |disk: &DiskObjects| -> Vec<(String, String)> {
+            disk.files
+                .iter()
+                .map(|(key, file)| (key.clone(), file.text.clone()))
+                .collect()
+        };
+        assert_eq!(texts(&disk), texts(&fresh));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
