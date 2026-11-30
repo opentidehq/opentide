@@ -364,6 +364,7 @@ exit: 0
                       }
                     ]
                   },
+                  "eventGroupingKind": "alertPerEvent",
                   "severity": "high",
                   "tactics": [
                     {
@@ -376,6 +377,9 @@ exit: 0
                     }
                   ],
                   "title": "Defender KQL Rule"
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
                 }
               },
               "displayName": "Defender KQL Rule",
