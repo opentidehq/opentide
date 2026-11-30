@@ -180,13 +180,13 @@ fn check(flavor: &str) {
 }
 
 /// The third deliberate difference (#1964): three field descriptions that
-/// only restated the field's name (Elastic's `scheduling.interval` "Runs
-/// every.", Splunk's `query` and SentinelOne's sub-query `query`, which 0.28
-/// printed with no description) now say what the field is, so each page shows
-/// the new sentence where 0.28 showed the old text. The sentences are the
-/// models' doc comments (`opentide-schema`'s `objects::platform`), which
-/// `cargo xtask spec-fields` lists as deliberate rewrites of the specification's
-/// rows (`REWRITTEN`).
+/// only restated the field's name (Elastic's `scheduling.interval`, "Runs
+/// every."; SentinelOne's sub-query `query`, "S1QL sub-query."; Splunk's
+/// `query`, which 0.28 printed with no description) now say what the field is,
+/// so each page shows the new sentence where 0.28 showed the old text. The sentences are the
+/// models' doc comments (`opentide-schema`'s `objects::platform`); the
+/// specification's row for Elastic's `interval` still says the old text, so
+/// `cargo xtask spec-fields` lists it as a deliberate rewrite (`REWRITTEN`).
 fn described_fields(page: &str) -> String {
     page.replace(
         "| Runs every. |",
