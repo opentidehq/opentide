@@ -196,6 +196,67 @@ fn an_open_document_whose_file_is_replaced_by_a_link_reads_the_files_it_names() 
     .kept_equals_fresh();
 }
 
+/// A plain file open in the editor is replaced by a link to a file another
+/// open document already names (here through its own link): the buffer then
+/// stands in place of a file that is already a key of the buffers.
+#[cfg(unix)]
+#[test]
+fn an_open_file_replaced_by_a_link_to_a_file_another_open_document_names_is_read_again() {
+    Scene {
+        name: "linked-docs-onto-open",
+        setup: |root| {
+            std::fs::write(root.join("objects/rules/r0.yaml"), rule(1)).unwrap();
+            std::fs::write(root.join("objects/linked/target.yaml"), rule(2)).unwrap();
+            link(
+                &root.join("objects/linked/target.yaml"),
+                &root.join("objects/rules/team/r3.yaml"),
+            );
+        },
+        documents: |root| {
+            vec![
+                (root.join("objects/rules/team/r3.yaml"), rule(2)),
+                (root.join("objects/rules/r0.yaml"), rule(1)),
+            ]
+        },
+        change: |root| {
+            let r0 = root.join("objects/rules/r0.yaml");
+            link(&root.join("objects/linked/target.yaml"), &r0);
+            vec![(r0, 2)]
+        },
+    }
+    .kept_equals_fresh();
+}
+
+/// A link an open document stands on is pointed at the file another open
+/// document holds.
+#[cfg(unix)]
+#[test]
+fn an_open_link_pointed_at_a_file_another_open_document_holds_is_read_again() {
+    Scene {
+        name: "linked-docs-retarget-onto-open",
+        setup: |root| {
+            std::fs::write(root.join("objects/linked/one.yaml"), rule(2)).unwrap();
+            std::fs::write(root.join("objects/rules/other.yaml"), rule(3)).unwrap();
+            link(
+                &root.join("objects/linked/one.yaml"),
+                &root.join("objects/rules/r0.yaml"),
+            );
+        },
+        documents: |root| {
+            vec![
+                (root.join("objects/rules/r0.yaml"), rule(2)),
+                (root.join("objects/rules/other.yaml"), rule(3)),
+            ]
+        },
+        change: |root| {
+            let r0 = root.join("objects/rules/r0.yaml");
+            link(&root.join("objects/rules/other.yaml"), &r0);
+            vec![(r0, 2)]
+        },
+    }
+    .kept_equals_fresh();
+}
+
 /// Saving an open document that is no link, or a link that stays one, is no
 /// change to the workspace: its event costs no analysis, and nothing is
 /// published again.

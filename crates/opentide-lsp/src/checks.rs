@@ -240,6 +240,9 @@ pub(crate) struct RootChecks {
     /// (its path resolved): one for each file, though two open documents may
     /// name it ([`set_buffers`](Self::set_buffers)).
     buffers: BTreeMap<PathBuf, String>,
+    /// The file each open document's path resolved to when it was last put in
+    /// place ([`names_another_file`](Self::names_another_file)).
+    named: BTreeMap<PathBuf, PathBuf>,
     /// What [`OverlayFs`] holds for them: each buffer under every name of its
     /// file, the resolved path and the path of each open document that names
     /// it, which the workspace reads a link by.
@@ -305,6 +308,7 @@ impl Default for RootChecks {
             fs: Arc::new(OverlayFs::new()),
             buffers: BTreeMap::new(),
             overlay: BTreeMap::new(),
+            named: BTreeMap::new(),
             workspace: None,
             #[cfg(not(any(target_family = "wasm", fuzzing)))]
             opening: None,
@@ -410,7 +414,9 @@ impl RootChecks {
     /// (#2267). A watcher's event for an open document is otherwise nothing
     /// to the workspace: the buffer is its text, saved or not.
     pub(crate) fn names_another_file(&self, path: &Path) -> bool {
-        !self.buffers.is_empty() && !self.buffers.contains_key(&self.resolve(path))
+        self.named
+            .get(&workspace_path(&path.to_string_lossy()))
+            .is_some_and(|file| *file != self.resolve(path))
     }
 
     /// The text of `path` as the workspace reads it (an open buffer, else the
@@ -433,6 +439,10 @@ impl RootChecks {
     /// an open document gives it. When that document closes, the next one
     /// takes over, and with none the file on disk is read (#2267).
     fn set_buffers(&mut self, buffers: BTreeMap<PathBuf, String>) {
+        let named: BTreeMap<PathBuf, PathBuf> = buffers
+            .keys()
+            .map(|path| (workspace_path(&path.to_string_lossy()), self.resolve(path)))
+            .collect();
         let mut documents: Vec<(String, PathBuf, PathBuf, String)> = buffers
             .into_iter()
             .map(|(path, text)| {
@@ -456,6 +466,7 @@ impl RootChecks {
                 overlay.entry(entry.clone()).or_insert_with(|| text.clone());
             }
         }
+        self.named = named;
         if overlay == self.overlay && keyed == self.buffers {
             return;
         }
