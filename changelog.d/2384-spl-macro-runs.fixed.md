@@ -1,0 +1,1 @@
+- **The editor no longer stalls on an SPL search with a long run of macros** ([#2384](https://github.com/opentidehq/opentide/issues/2384)). Many backtick macros with no space between them froze the check, and the wait grew with the square of the text.
