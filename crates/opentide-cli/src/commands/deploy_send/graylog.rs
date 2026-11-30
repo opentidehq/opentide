@@ -201,7 +201,7 @@ impl Sender<'_, '_> {
                 uuid = rule.uuid.as_str(),
                 tenant,
                 name = rule.name.as_str(),
-                code = error.code,
+                code = error.code.as_str(),
                 error = error.reason.as_str(),
                 "{}",
                 error.code

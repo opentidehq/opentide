@@ -996,6 +996,39 @@ mod loading {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// An object file that is a symbolic link to another object file is
+    /// read again when a change names that file (#2122: a change that names
+    /// a cached file looks up the links to it instead of comparing every
+    /// cached path).
+    #[cfg(unix)]
+    #[test]
+    fn an_object_linked_to_another_is_read_again_with_it() {
+        let dir = scratch("link-to-object");
+        let body = |name: &str| format!("metadata:\n  uuid: r-1\n  name: {name}\n");
+        let target = dir.join("objects/rules/r.yaml");
+        std::fs::write(&target, body("old")).unwrap();
+        std::fs::write(
+            dir.join("objects/rules/s.yaml"),
+            "metadata:\n  uuid: r-2\n  name: other\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("objects/rules/alias.yaml")).unwrap();
+        let mut workspace = Workspace::open_os(Some(dir.clone())).unwrap();
+        std::fs::write(&target, body("new")).unwrap();
+        let done = workspace.invalidate(&[Change::changed(&target)]).unwrap();
+        let rules = dir.canonicalize().unwrap().join("objects/rules");
+        assert_eq!(
+            done.reparsed,
+            [rules.join("alias.yaml"), rules.join("r.yaml")],
+            "{done:?}"
+        );
+        assert_eq!(
+            index_json(workspace.index(), workspace.root()),
+            on_disk(&dir)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// #1777: a file replaced by a link, a link pointed at another file, and
     /// a link replaced by a file are each listed again, so an edit of what
     /// the link names afterwards (reported through that file) reads it

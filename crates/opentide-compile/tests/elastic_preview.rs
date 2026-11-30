@@ -151,7 +151,11 @@ fn a_duration_past_the_deployable_bound_refuses_the_rule() {
         let object = index.get("rule", UUID).unwrap();
         let rule = Rule::new(object.root().unwrap(), None);
         let error = elastic::compile(&cx, &rule, &elastic::Setup::none()).unwrap_err();
-        assert_eq!(error.code, "compile_invalid_rule", "{error}");
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::InvalidRule,
+            "{error}"
+        );
         assert_eq!(
             error.field,
             ["configurations", "elastic", "scheduling", field],
