@@ -148,7 +148,7 @@ pub fn yara_rule_limit(tenant: &str, recorded: usize, created: usize) -> Option<
 }
 
 /// The rule's Bitdefender block, read by its model (`BitdefenderConfig`,
-/// #1951; [`typed::read_block`]), or the error naming the field it refuses.
+/// #1951; `typed::read_block`), or the error naming the field it refuses.
 pub fn block_of(rule: &Rule) -> Result<BitdefenderConfig, CompileError> {
     typed::read_block(block_json(rule)?, PLATFORM, DISPLAY)
 }
