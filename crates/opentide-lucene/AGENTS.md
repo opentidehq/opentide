@@ -9,6 +9,16 @@ catalog in `data/catalogs/carbon_black/`), with Lucene's own regular-expression 
 
 foundation, tier 3: depends on opentide-core, -ecs, -parse, -highlight, and opentide-kuery (`parses`: a Lucene error that Kibana KQL accepts is one sign of a rule written for `language: kuery`). Used by opentide-esql, -eql, -tide and -analysis.
 
+## Layout
+
+ADR 0017's files ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)):
+`lib.rs` the API and dispatch, `syntax.rs` the kinds, `lexer.rs` (by hand, not logos),
+`parser.rs`, `check.rs` the one walk and the checks, `highlight.rs` the capture rule, `assist.rs`
+hover, completion and `fields` in each dialect, `tests.rs` the unit tests. No `.ungram` (ADR 0012's
+exception: a tree of a few kinds). Domain modules: `tree.rs` (the `Node` view of the tree and
+`walk_once`, the walk `check.rs` runs), `regexp.rs` (Lucene's `RegExp` grammar), `ecs.rs` (the ECS
+value checks), and the dialects `graylog.rs` and `carbon_black.rs` (ADR 0015).
+
 ## Invariants
 
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).

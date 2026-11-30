@@ -17,6 +17,7 @@ SOURCE_FILE@0..12
       TAKE_OPERATOR@6..12
         TAKE_KW@6..10 "take"
         WHITESPACE@10..11 " "
-        NUMBER@11..12 "1"
+        LITERAL@11..12
+          NUMBER@11..12 "1"
 errors:
 3..4: expected an operator

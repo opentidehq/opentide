@@ -195,6 +195,8 @@ enum Kind {
     RParen,
     Semi,
     String,
+    /// A number (`2`, `1.5`, `10m`): a scalar, never a table (`2 * 3`).
+    Number,
 }
 
 struct Tok {
@@ -296,6 +298,18 @@ fn tokenize(source: &str) -> Vec<Tok> {
                 kind: Kind::Semi,
             });
             i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') {
+                i += 1;
+            }
+            out.push(Tok {
+                start,
+                end: i,
+                kind: Kind::Number,
+            });
             continue;
         }
         if c.is_ascii_alphabetic() || c == b'_' {
@@ -428,7 +442,7 @@ fn warn_scope(source: &str, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(_) | Kind::String | Kind::Star => {
+            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number => {
                 if at_source {
                     at_source = false;
                 }
@@ -486,7 +500,7 @@ pub(crate) fn rule_scope(source: &str, lines: &LineIndex<'_>, out: &mut Vec<Diag
                 at_source = false;
                 after_pipe = false;
             }
-            Kind::Word(_) | Kind::String | Kind::Star => {
+            Kind::Word(_) | Kind::String | Kind::Star | Kind::Number => {
                 at_source = false;
                 after_pipe = false;
             }
@@ -705,6 +719,9 @@ mod tests {
             codes::KQL_UNSCOPED_UNION
         ));
         assert!(has("* | take 1", codes::KQL_WILDCARD_TABLE));
+        // A product is no table: Kusto reads `2 * 3` as a query (#1650).
+        assert!(!has("2 * 3", codes::KQL_WILDCARD_TABLE));
+        assert!(!has("(2 * 3) | take 1", codes::KQL_WILDCARD_TABLE));
         assert!(has(
             "search in (SecurityEvent, *) \"error\"",
             codes::KQL_WILDCARD_TABLE

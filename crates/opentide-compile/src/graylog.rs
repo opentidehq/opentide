@@ -25,7 +25,7 @@ use opentide_schema::objects::platform::graylog::{
 
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
-use crate::rule::{CompileError, Rule};
+use crate::rule::{CompileCode, CompileError, Rule};
 use crate::{Context, attack, typed};
 
 /// The platform's identifier.
@@ -469,7 +469,7 @@ pub fn stream_aliases(block: &GraylogConfig, setup: Option<&Json>) -> Vec<String
 }
 
 /// The code of an alias a tenant does not define.
-pub const ALIAS_UNKNOWN: &str = "graylog_alias_unknown";
+pub const ALIAS_UNKNOWN: &str = CompileCode::GraylogAliasUnknown.as_str();
 
 /// What to do about an unknown alias.
 pub const ALIAS_HINT: &str = "add the alias to the tenant's stream_ids or notification_ids table, \
@@ -507,7 +507,11 @@ fn resolve(
             ),
             None => reason,
         };
-        return Err(CompileError::new(ALIAS_UNKNOWN, reason, Some(ALIAS_HINT)));
+        return Err(CompileError::new(
+            CompileCode::GraylogAliasUnknown,
+            reason,
+            Some(ALIAS_HINT),
+        ));
     }
     Ok(aliases
         .iter()
