@@ -1078,6 +1078,54 @@ exit: 0
           "default": null,
           "title": "Advice"
         },
+        "bulk": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "limit": {
+                  "description": "max_changed_rules: the most rules one deploy may change on a tenant",
+                  "type": "integer"
+                },
+                "tenants": {
+                  "description": "Each tenant the run would change more rules on than the limit",
+                  "items": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "changes": {
+                        "type": "integer"
+                      },
+                      "platform": {
+                        "type": "string"
+                      },
+                      "tenant": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "platform",
+                      "tenant",
+                      "changes"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "limit",
+                "tenants"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The tenants a deploy would change more rules on than max_changed_rules allows. A real run stopped before it sent anything (failure.code deploy_bulk_refused); a dry run still planned, and warns",
+          "title": "Bulk"
+        },
         "changes": {
           "anyOf": [
             {
@@ -12785,6 +12833,21 @@ exit: 0
           "is_flag": true,
           "multiple": false,
           "name": "persist_state_externally",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--allow-bulk"
+          ],
+          "help": "Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt, but not its --prune retirements",
+          "is_flag": true,
+          "multiple": false,
+          "name": "allow_bulk",
           "required": false,
           "secondary_flags": [],
           "type": "boolean"

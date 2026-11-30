@@ -124,6 +124,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_wildcard_in_phrase`](#datadog_wildcard_in_phrase) | A `*` or `?` touches a word inside a quoted phrase, where it is punctuation, not a wildcard. |
 | [`datadog_window_order`](#datadog_window_order) | `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`. |
 | [`defender_output_columns`](#defender_output_columns) | A Defender custom detection must return the columns Defender requires. |
+| [`deploy_bulk_refused`](#deploy_bulk_refused) | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to. |
 | [`deployment_state_platform`](#deployment_state_platform) | A deployment state shard names a platform that stores no external ids. |
 | [`deployment_state_shape`](#deployment_state_shape) | A deployment state shard is not the JSON shape opentide writes. |
 | [`deployment_state_uuid_mismatch`](#deployment_state_uuid_mismatch) | A deployment state shard's file name and contents name different rules. |
@@ -2577,6 +2578,22 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## deploy_bulk_refused
+
+`deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to.
+
+Exit 2, as `failure.code`. Nothing was sent. `bulk` lists each tenant over the limit with the number of rules it would change.
+
+### Example
+
+```text
+opentide deploy --strategy RELEASE
+```
+
+### How to fix
+
+A change this wide is usually a migration, a bulk rename or a reformat: check the diff first. Then pass `--allow-bulk`, or set `OPENTIDE_ALLOW_BULK=1` in CI, or raise `max_changed_rules` under `[deployment]` in `.opentide/configurations/deployment.toml` (`0` turns the guard off). `deploy --all` is exempt, except for the retirements of `--prune`.
 
 ## deployment_state_platform
 

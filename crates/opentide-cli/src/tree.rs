@@ -1198,6 +1198,11 @@ pub struct DeployArgs {
     )]
     pub persist_state_externally: bool,
     #[arg(
+        long = "allow-bulk",
+        help = "Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt, but not its --prune retirements"
+    )]
+    pub allow_bulk: bool,
+    #[arg(
         long = "prune",
         help = "With --strategy RELEASE: retire (delete) the rules deployed earlier whose rule file is gone: those the run's diff deleted, or with --all those deployment state records and no file holds. Without it, deploy only warns about them"
     )]

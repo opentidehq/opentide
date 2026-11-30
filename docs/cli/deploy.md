@@ -55,6 +55,32 @@ A real (non-dry-run) deploy contacts the platform API, so it needs:
 | `--skip-unconfigured` | Exit 0 when every platform with rules to deploy has no `[[tenants]]` block |
 | `--prune` | With `--strategy RELEASE`: retire (delete) the rules deployed earlier whose rule file is gone, shown first in the dry run's plan. Without it, deploy only warns about them. Not with `--uuid` or `--file`. See [Deleted rule files](#deleted-rule-files) |
 | `--persist-state-externally` | In CI, allow a run other than `--strategy RELEASE` on a push to create rules on the platforms that keep vendor ids (Microsoft Defender, SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, and platform plugins). Pass it only when the pipeline commits `.opentide/states/deployment/` itself; see [Creates outside the production job](../usage/concepts/deployment-state.md#creates-outside-the-production-job) |
+| `--allow-bulk` | Deploy even when a tenant would have more rules changed than `max_changed_rules` allows (50 by default; see [Bulk changes](#bulk-changes)). `OPENTIDE_ALLOW_BULK=1` does the same, for CI. `--all` needs neither |
+
+### Bulk changes
+
+A migration, a bulk rename or a reformat changes every rule file, and a merge request that holds one would stage-deploy every `PREVIEW` rule, and its merge would redeploy the catalogue. A deploy that would create, update, disable or delete more rules on one tenant than `max_changed_rules` allows stops before it sends anything, with exit `2` and `failure.code` `deploy_bulk_refused`. The message names each tenant, the number of rules it would change and the limit, and `failure.argument` is `--allow-bulk`. With `--json`, the document's `bulk` lists them too (abridged here, since the golden repository has no rule count that trips the guard):
+
+```json illustrative
+{
+  "ok": false,
+  "status": "failed",
+  "message": "Nothing was sent. sentinel tenant 'prod' would change 120 rules (the limit is 50). …",
+  "exit_code": 2,
+  "failure": { "code": "deploy_bulk_refused", "message": "…", "argument": "--allow-bulk" },
+  "bulk": { "limit": 50, "tenants": [{ "platform": "sentinel", "tenant": "prod", "changes": 120 }] }
+}
+```
+
+The limit is `max_changed_rules` under `[deployment]` in `.opentide/configurations/deployment.toml`, 50 by default; `0` turns the guard off:
+
+```toml
+# .opentide/configurations/deployment.toml
+[deployment]
+max_changed_rules = 50
+```
+
+To go on, check the diff, then pass `--allow-bulk` or set `OPENTIDE_ALLOW_BULK=1` (`1`, `true`, `yes` or `on`). In CI, set the variable from something a reviewer chose, such as a label on the merge request; the pipelines `opentide setup ci` writes do not set it. The guard counts every rule the plan sends to a tenant, a `--prune` retirement included, and a rule that turns out unchanged at the tenant still counts. It covers `deploy` only: `validate query --live --changed` reads, and sends nothing a tenant keeps. `--all` is exempt, since it asks for every rule file; the retirements of `--all --prune` are not, since a rule whose file is gone was never asked for. A `--dry-run` says the guard would stop a real run, as a warning and under `bulk`, and still plans and exits as it did.
 
 ### Selecting rules
 
