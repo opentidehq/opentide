@@ -140,6 +140,19 @@ def test_the_changes_jobs_outputs_are_what_changes_py_writes() -> None:
     assert read <= set(outputs)
 
 
+def test_engine_lint_runs_the_licence_scan_alone_for_a_legal_file() -> None:
+    """A change to NOTICE or LICENSE (`licence`, without `rust`) starts engine-lint, and
+    only the licence scan runs in it: the lints are `rust`'s (#2350)."""
+    job = ci_jobs()["engine-lint"]
+    assert "needs.changes.outputs.licence == 'true'" in job["if"]
+    guarded = {"rustfmt", "clippy", "rustdoc"}
+    steps = {step["name"]: step for step in job["steps"] if "name" in step}
+    for name in guarded:
+        assert steps[name]["if"] == "needs.changes.outputs.rust == 'true'", name
+    scan = steps["license scan (no oracle references)"]
+    assert "if" not in scan
+
+
 #: Gate jobs pinned to one Linux image: `throughput`'s instruction budgets
 #: (tests/bench/instructions.toml) are recorded under one valgrind and glibc, so
 #: they are checked on that image, as bench.yml's timings are on theirs.
