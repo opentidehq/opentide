@@ -27,7 +27,7 @@ pub mod scope;
 pub mod states;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -850,17 +850,28 @@ fn cross_rule_steps(n: usize) {
 /// (`work`). Two enabled Exabeam blocks that resolve to one name (under full
 /// case folding) are a duplicate; a block with no `name` whose rule name is
 /// over the limit is too long.
-fn exabeam_names(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> Vec<Diagnostic> {
-    // The rules this run validates: the subjects already in scope, each read
-    // from the first file of its UUID, as a scan of the files finds it, and
-    // each finding filed there (#1945).
+fn exabeam_names(
+    index: &Index,
+    groups: &NameGroups,
+    work: &[Subject<'_>],
+    displaced: &[&str],
+) -> Vec<Diagnostic> {
+    // The rules this run validates: the subjects already in scope, and the
+    // UUIDs of the files in scope that a later file displaced (`displaced`:
+    // the finding is the UUID's, filed on its first file, which may be the
+    // one in scope, #2317), each read from the first file of its UUID, as a
+    // scan of the files finds it, and each finding filed there (#1945).
+    let mut seen = HashSet::new();
     let in_scope = work
         .iter()
         .filter(|subject| subject.family == "rule")
-        .filter_map(|subject| {
+        .map(|subject| subject.uuid)
+        .chain(displaced.iter().copied())
+        .filter(|uuid| seen.insert(*uuid))
+        .filter_map(|uuid| {
             cross_rule_steps(1);
-            let source = groups.exabeam_source(index, subject.uuid)?;
-            Some((subject.uuid, source.document.root()?.as_ref()))
+            let source = groups.exabeam_source(index, uuid)?;
+            Some((uuid, source.document.root()?.as_ref()))
         });
     let mut out = Vec::new();
     for finding in groups.exabeam.findings(in_scope) {
@@ -1605,10 +1616,28 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
         }
         // The rules grouped by name are the workspace's: made on the first
         // run that checks a rule, and kept (`Workspace::name_groups`).
-        if checks.schema && work.iter().any(|subject| subject.family == "rule") {
+        // The rules in scope that a later file with their UUID displaced
+        // count as checked (#2317).
+        let displaced: Vec<&str> = index
+            .duplicates
+            .iter()
+            .filter(|duplicate| {
+                duplicate.family == "rule"
+                    && scope.includes_object_with(
+                        &duplicate.uuid,
+                        &duplicate.family,
+                        &duplicate.path,
+                        || listed.resolve(&duplicate.path),
+                    )
+            })
+            .map(|duplicate| duplicate.uuid.as_str())
+            .collect();
+        if checks.schema
+            && (!displaced.is_empty() || work.iter().any(|subject| subject.family == "rule"))
+        {
             let groups = ws.name_groups();
             warnings.extend(title_duplicates(index, groups, &work));
-            issues.extend(exabeam_names(index, groups, &work));
+            issues.extend(exabeam_names(index, groups, &work, &displaced));
             issues.extend(name_duplicates(index, groups, &work));
         }
         // Every file that writes an invalid UUID is reported, also one whose
