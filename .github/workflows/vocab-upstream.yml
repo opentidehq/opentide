@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          ref: integration/unified-core
+          ref: development
 
       - name: Generate GitHub App token
         id: app
@@ -200,7 +200,7 @@ jobs:
           # Only skip create when an OPEN PR still exists for this head (merged cycles must open a new PR).
           open_count=$(gh pr list --head "$UPSTREAM_BRANCH" --state open --json number --jq 'length')
           if [[ "$open_count" -eq 0 ]]; then
-            gh pr create --base integration/unified-core --head "$UPSTREAM_BRANCH" \
+            gh pr create --base development --head "$UPSTREAM_BRANCH" \
               --title "chore(vocab): sync ATT&CK techniques and MISP actors" \
               --body "$(cat <<'EOF'
           Companion to the specifications ingest PR. Bundles the regenerated vocabularies and refreshes `data/specifications.lock.json`. Schema pins do not move: new keys open an unpinned contract that only a new schema revision adopts.

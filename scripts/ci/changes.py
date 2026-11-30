@@ -534,13 +534,11 @@ def plan_for_paths(
 
 
 def is_release_pr(base_ref: str, head_ref: str, labels: Iterable[str]) -> bool:
-    """A pull request into development from integration/unified-core or a
-    release/* branch, or one labelled `release`."""
+    """A pull request into development from a release/* branch, or one
+    labelled `release`."""
     if "release" in labels:
         return True
-    return base_ref == "development" and (
-        head_ref == "integration/unified-core" or head_ref.startswith("release/")
-    )
+    return base_ref == "development" and head_ref.startswith("release/")
 
 
 def cargo_metadata() -> Mapping[str, Any]:

@@ -317,10 +317,10 @@ def test_shared_configuration_and_unknown_paths_mark_everything(path: str) -> No
 @pytest.mark.parametrize(
     ("base", "head", "labels", "release"),
     [
-        ("development", "integration/unified-core", [], True),
         ("development", "release/1.0", [], True),
-        ("integration/unified-core", "fix/x", ["release"], True),
-        ("integration/unified-core", "fix/x", [], False),
+        ("development", "integration/unified-core", [], False),
+        ("train/1.1", "fix/x", ["release"], True),
+        ("train/1.1", "fix/x", [], False),
     ],
 )
 def test_release_pull_requests(base: str, head: str, labels: list[str], release: bool) -> None:

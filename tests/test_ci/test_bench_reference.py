@@ -29,7 +29,7 @@ CPU = "AMD EPYC 7763 64-Core Processor"
 ENV = {
     "GITHUB_REPOSITORY": "opentidehq/opentide",
     "GITHUB_RUN_ID": "900",
-    "BASE_BRANCH": "integration/unified-core",
+    "BASE_BRANCH": "development",
     "ENGINE": "rust",
 }
 
@@ -44,11 +44,21 @@ class FakeGh:
     def __call__(self, *args: str) -> str:
         if args[:2] == ("run", "list"):
             workflow = args[args.index("--workflow") + 1]
+            event = args[args.index("--event") + 1] if "--event" in args else None
+            limit = int(args[args.index("--limit") + 1])
+            # gh lists the newest runs first, and no more than --limit of them.
+            listed = sorted(
+                (
+                    (run["at"], run_id, run)
+                    for run_id, run in self.runs.items()
+                    if run["workflow"] == workflow and event in (None, run["event"])
+                ),
+                reverse=True,
+            )[:limit]
             return json.dumps(
                 [
-                    {"databaseId": int(run_id), "event": run["event"], "createdAt": run["at"]}
-                    for run_id, run in self.runs.items()
-                    if run["workflow"] == workflow
+                    {"databaseId": int(run_id), "event": run["event"], "createdAt": at}
+                    for at, run_id, run in listed
                 ]
             )
         if args[0] == "api":
@@ -143,6 +153,17 @@ def test_a_failed_job_another_cpu_a_lost_artifact_this_run_or_a_pr_is_never_the_
     runs = {"900": ci_nightly("2026-11-15T00:00:00Z"), "5": bench_alone("2026-11-14T00:00:00Z")}
     runs["5"]["event"] = "pull_request"
     assert find(tmp_path / "own", runs)[0] is None
+
+
+def test_a_busy_branchs_pushes_do_not_crowd_the_nightly_out(tmp_path: Path) -> None:
+    """`development` takes more pushes in a day than `gh run list --limit` shows:
+    the nightly's result is still found behind a hundred of them."""
+    runs = {"1": ci_nightly("2026-11-10T00:00:00Z")}
+    for index in range(100):
+        runs[str(1000 + index)] = ci_push(f"2026-11-11T{index // 60:02d}:{index % 60:02d}:00Z")
+    found, fake = find(tmp_path, runs)
+    assert found == "1"
+    assert fake.downloads == ["1"]
 
 
 def test_a_run_whose_jobs_cannot_be_listed_is_skipped(tmp_path: Path) -> None:

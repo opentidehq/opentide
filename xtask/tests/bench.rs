@@ -381,8 +381,8 @@ fn a_language_server_whose_peak_rss_cannot_be_told_from_xtasks_is_refused() {
 }
 
 /// A regression names the branch it was measured against: bench.yml's
-/// `BASE_BRANCH`, which is integration/unified-core and not development
-/// until the Unified Core merges there.
+/// `BASE_BRANCH`, whatever it is set to, never a branch written into the
+/// message.
 #[test]
 fn a_regression_names_the_base_branch() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cmd/bench.in");
@@ -406,9 +406,9 @@ fn a_regression_names_the_base_branch() {
         assert_eq!(output.status.code(), Some(1));
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
-    let named = check(Some("integration/unified-core"));
+    let named = check(Some("train/1.1"));
     assert!(
-        named.contains("against the last integration/unified-core result"),
+        named.contains("against the last train/1.1 result"),
         "{named}"
     );
     assert!(!named.contains("development result"), "{named}");

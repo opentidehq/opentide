@@ -125,9 +125,8 @@ of it): a command that failed early would measure nothing, so the bench stops wi
 - `XTASK_BENCH_INJECT_SLEEP_MS` is test-only: a sleep inside every measured run's timed window.
   `tests/bench.rs` proves that it makes the check fail.
 - CI: [`bench.yml`](../.github/workflows/bench.yml). "The last result" (`--previous`, named after the branch in the messages)
-  is the last result of the workflow's comparison base, `BASE_BRANCH`: `integration/unified-core`
-  (its pushes, nightly and manual runs) while development has no Rust command line, and
-  development again once the Unified Core merges there. Only the rust engine is given a last result:
+  is the last result of the workflow's comparison base, `BASE_BRANCH`: `development`
+  (its nightly and manual runs). Only the rust engine is given a last result:
   the python engine is a fixed PyPI wheel no change here touches, so a 10% rule against its last
   result measured the runner (one CPU model's runs differed by up to 27%, every command together)
   and it is held to the oracle baseline of its CPU alone. Re-record the baseline only from a CI run
