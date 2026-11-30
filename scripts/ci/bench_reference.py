@@ -36,9 +36,11 @@ from typing import Any
 
 #: The workflows whose runs can hold benchmark results.
 WORKFLOWS = ("ci.yml", "bench.yml")
-#: Runs that measure the branch as it is (never a pull request's).
-EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
-#: How many runs of each workflow to look through.
+#: Runs that measure the branch as it is (never a pull request's). A push runs
+#: no benchmarks, and on a busy branch its runs would crowd the nightly out of
+#: the newest LIMIT: each event is listed on its own.
+EVENTS = ("schedule", "workflow_dispatch")
+#: How many runs of each workflow and event to look through.
 LIMIT = 50
 
 Gh = Callable[..., str]
@@ -53,21 +55,24 @@ def candidate_runs(run_gh: Gh, repo: str, branch: str, this_run: str) -> list[st
     """The base branch's runs of either workflow, newest first, never this run."""
     runs: list[dict[str, Any]] = []
     for workflow in WORKFLOWS:
-        listed = run_gh(
-            "run",
-            "list",
-            "--repo",
-            repo,
-            "--workflow",
-            workflow,
-            "--branch",
-            branch,
-            "--limit",
-            str(LIMIT),
-            "--json",
-            "databaseId,event,createdAt",
-        )
-        runs += [run for run in json.loads(listed or "[]") if run["event"] in EVENTS]
+        for event in EVENTS:
+            listed = run_gh(
+                "run",
+                "list",
+                "--repo",
+                repo,
+                "--workflow",
+                workflow,
+                "--branch",
+                branch,
+                "--event",
+                event,
+                "--limit",
+                str(LIMIT),
+                "--json",
+                "databaseId,event,createdAt",
+            )
+            runs += [run for run in json.loads(listed or "[]") if run["event"] == event]
     runs.sort(key=lambda run: run["createdAt"], reverse=True)
     return [str(run["databaseId"]) for run in runs if str(run["databaseId"]) != this_run]
 

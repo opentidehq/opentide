@@ -1443,6 +1443,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         # it above the last release.
         candidate = guard.index('if [[ -z "${RELEASE_CANDIDATE}" ]]; then')
         self.assertLess(candidate, refuse)
+        self.assertNotIn("integration/unified-core", guard)
         refuse_rc = guard.index("Run a release candidate from development, not")
         self.assertLess(
             guard.index('"${GITHUB_REF}" != "refs/heads/development" ]]', candidate),
