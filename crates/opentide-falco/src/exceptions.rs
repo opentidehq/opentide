@@ -104,15 +104,35 @@ fn paren_item(item: &str) -> String {
     }
 }
 
+/// Why `source->is_valid_lhs_field` refuses a field of an exception.
+enum LhsError {
+    /// The source does not know the field: [`codes::FALCO_UNKNOWN_FIELD`].
+    Unknown(String),
+    /// A function field that does not compile, or an argument the field
+    /// refuses: [`codes::FALCO_EXCEPTION`].
+    Invalid(String),
+}
+
+impl LhsError {
+    /// The finding's code and message.
+    fn finding(self) -> (&'static str, String) {
+        match self {
+            Self::Unknown(message) => (codes::FALCO_UNKNOWN_FIELD, message),
+            Self::Invalid(message) => (codes::FALCO_EXCEPTION, message),
+        }
+    }
+}
+
 /// `source->is_valid_lhs_field`.
-fn valid_lhs(field: &str, source: &str) -> Result<(), String> {
+fn valid_lhs(field: &str, source: &str) -> Result<(), LhsError> {
     let catalog = Catalog::cached();
     if field.contains('(') {
-        let ast = parser::parse(&format!("{field} exists")).map_err(|e| e.message)?;
+        let ast =
+            parser::parse(&format!("{field} exists")).map_err(|e| LhsError::Invalid(e.message))?;
         let mut compiler = Compiler::new(catalog, source);
         compiler.condition(&ast);
         return match compiler.findings.iter().find(|f| f.level == Level::Error) {
-            Some(f) => Err(f.message.clone()),
+            Some(f) => Err(LhsError::Invalid(f.message.clone())),
             None => Ok(()),
         };
     }
@@ -127,9 +147,9 @@ fn valid_lhs(field: &str, source: &str) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| match e {
             crate::compile::FieldError::Unknown => {
-                format!("'{field}' is not a supported filter field")
+                LhsError::Unknown(format!("'{field}' is not a supported filter field"))
             }
-            crate::compile::FieldError::Argument(m) => m,
+            crate::compile::FieldError::Argument(m) => LhsError::Invalid(m),
         })
 }
 
@@ -240,18 +260,9 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
         }
         if known_source {
             for f in &field_list {
-                if let Err(message) = valid_lhs(f, source) {
-                    let unknown = message.ends_with("is not a supported filter field");
-                    push(
-                        "fields",
-                        if unknown {
-                            codes::FALCO_UNKNOWN_FIELD
-                        } else {
-                            codes::FALCO_EXCEPTION
-                        },
-                        Level::Error,
-                        message,
-                    );
+                if let Err(error) = valid_lhs(f, source) {
+                    let (code, message) = error.finding();
+                    push("fields", code, Level::Error, message);
                     bad = true;
                 }
             }
@@ -462,6 +473,22 @@ mod tests {
             codes_of(ex(Some(Strs::One("proc.nmae".into())), None, vec![s("x")])),
             [("fields", codes::FALCO_UNKNOWN_FIELD)]
         );
+        // The code follows the kind of refusal, not its wording: a name the
+        // source does not know is its unknown field; a function field that
+        // does not parse, or an argument the field refuses, is a refused
+        // exception.
+        for (field, code) in [
+            ("proc.name[", codes::FALCO_UNKNOWN_FIELD),
+            ("proc.name(", codes::FALCO_EXCEPTION),
+            ("proc.name.nope", codes::FALCO_UNKNOWN_FIELD),
+            ("proc.pid[x]", codes::FALCO_EXCEPTION),
+        ] {
+            assert_eq!(
+                codes_of(ex(Some(Strs::One(field.into())), None, vec![s("x")])),
+                [("fields", code)],
+                "{field}"
+            );
+        }
         // A comma in an unquoted item breaks Falco's text.
         assert_eq!(
             codes_of(ex(
