@@ -264,7 +264,7 @@ To turn it on (a repository admin), on the `development` ruleset (Settings → R
 with classic branch protection, Settings → Branches → the rule):
 
 1. Edit the ruleset, tick **Require merge queue**.
-2. **Merge method**: the one the repository uses on `development` (merge commit).
+2. **Merge method**: **Squash and merge**, the one `development` uses (single-parent commits titled `… (#N)`).
 3. **Build concurrency**: 1 to start (each group builds alone), more when the queue is long;
    **Minimum group size** 1 and **Maximum group size** 5, **Wait time to meet minimum size**
    5 minutes.
