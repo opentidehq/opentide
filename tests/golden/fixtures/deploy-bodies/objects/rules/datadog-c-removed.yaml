@@ -1,0 +1,19 @@
+name: Datadog removed
+metadata:
+  uuid: 00000000-0000-4000-8051-000000000003
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: Detection Engineering
+description: A Datadog rule that two tenants receive differently.
+configurations:
+  datadog:
+    schema: platform::datadog::1.0
+    status: REMOVED
+    queries:
+      - query: source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure
+    cases:
+      - condition: a > 5
+        notify: [soc]

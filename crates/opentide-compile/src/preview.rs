@@ -16,6 +16,7 @@ use crate::compiler::{
 };
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
+use crate::strategy::StatusStrategy;
 use crate::{
     Context, bitdefender, carbon_black, crowdstrike, datadog, deploy, exabeam, google_secops,
     graylog, microsoft_defender, plan, sentinel_one, splunk,
@@ -285,10 +286,11 @@ fn shows(value: &Json, placeholder: &str) -> bool {
 }
 
 /// The preview of `rule` on one of the [`deployers`] (#1712): the writes a
-/// deploy sends to the first tenant the run sends it to, in order, each
+/// deploy sends to each tenant the run sends it to, in order, each
 /// `{"method", "url", "body"}`, compiled for every such tenant as a deploy
 /// compiles them, so one that cannot take the rule fails the dry run and is
-/// named. `known` gives the id the deployment state records for the rule on
+/// named. `api_request` holds the first tenant's, and `bodies` each
+/// tenant's. `known` gives the id the deployment state records for the rule on
 /// a tenant. What a deploy learns only as it sends is a `<send-time:NAME>`
 /// placeholder. A `setup` value that names a variable (`$NAME`) is shown as
 /// `<tenant:KEY>` and named under `unresolved`: a dry run resolves none
@@ -342,51 +344,82 @@ fn requests_preview(
         entry.insert("unresolved".into(), Json::Object(unresolved));
         return Json::Object(entry);
     }
-    let mut first = None;
+    let mut bodies: Vec<(String, Json)> = Vec::new();
+    // The `setup` keys the writes show as a placeholder, over every tenant,
+    // and the tenants that name variables.
+    let mut shown: Vec<Json> = Vec::new();
+    let mut naming: Vec<&str> = Vec::new();
     for (name, table) in reached {
         let inputs = Inputs::dry_run(known(name));
-        let (shown, variables) = with_placeholders(table);
+        let (placeholders, variables) = with_placeholders(table);
         let sent = sent_to(cx, platform, rule, name);
-        let compiled = tenant_writes(cx, platform, &sent, name, &shown, &inputs).or_else(|error| {
-            // A setting the deploy reads as it is in the table (Splunk's
-            // `enterprise_security`) refuses a variable: the deploy's own
-            // error says so.
-            if variables.is_empty() {
-                Err(error)
-            } else {
-                tenant_writes(cx, platform, &sent, name, table, &inputs).and(Err(error))
-            }
-        });
+        let compiled =
+            tenant_writes(cx, platform, &sent, name, &placeholders, &inputs).or_else(|error| {
+                // A setting the deploy reads as it is in the table (Splunk's
+                // `enterprise_security`) refuses a variable: the deploy's own
+                // error says so.
+                if variables.is_empty() {
+                    Err(error)
+                } else {
+                    tenant_writes(cx, platform, &sent, name, table, &inputs).and(Err(error))
+                }
+            });
         match compiled {
             Ok(writes) => {
-                first.get_or_insert((name, writes, variables));
+                let keys = shown_keys(&writes, variables.iter().map(String::as_str));
+                if !keys.is_empty() {
+                    naming.push(name);
+                    for key in keys {
+                        if !shown.contains(&key) {
+                            shown.push(key);
+                        }
+                    }
+                }
+                bodies.push((name.to_owned(), writes));
             }
-            Err(mut error) => {
-                error.reason = format!("{} (tenant '{name}')", error.reason);
-                return failure(rule, &error);
-            }
+            Err(error) => return failure(rule, &on_tenant(error, name)),
         }
     }
-    let Some((name, writes, variables)) = first else {
+    if bodies.is_empty() {
         return dump_entry(platform.as_str(), rule);
-    };
-    let shown = shown_keys(&writes, variables.iter().map(String::as_str));
-    entry.insert("api_request".into(), writes);
-    entry.insert("tenant".into(), name.into());
+    }
+    entry.insert("api_request".into(), first_body(&bodies));
+    insert_tenants(&mut entry, bodies);
     if !shown.is_empty() {
-        let mut unresolved = Object::new();
-        unresolved.insert(
-            "reason".into(),
-            format!(
-                "the {platform} tenant '{name}' names variables in its setup, which a dry run \
-                 does not resolve: each value is shown as <tenant:KEY>"
-            )
-            .into(),
+        entry.insert(
+            "unresolved".into(),
+            unresolved_setup(platform, &naming, shown),
         );
-        unresolved.insert("setup".into(), Json::Array(shown));
-        entry.insert("unresolved".into(), Json::Object(unresolved));
     }
     Json::Object(entry)
+}
+
+/// The entry's `unresolved` for the `setup` keys `shown`, which the tenants
+/// `naming` write as a variable: a dry run resolves none, and shows each value
+/// as `<tenant:KEY>`.
+fn unresolved_setup(platform: PlatformId, naming: &[&str], shown: Vec<Json>) -> Json {
+    let tenants = match naming {
+        [name] => format!("tenant '{name}' names variables in its setup"),
+        names => format!(
+            "tenants {} name variables in their setup",
+            names
+                .iter()
+                .map(|name| format!("'{name}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let mut unresolved = Object::new();
+    unresolved.insert(
+        "reason".into(),
+        format!(
+            "the {platform} {tenants}, which a dry run does not resolve: each value is shown \
+             as <tenant:KEY>"
+        )
+        .into(),
+    );
+    unresolved.insert("setup".into(), Json::Array(shown));
+    Json::Object(unresolved)
 }
 
 /// `table`, a tenant's, as a dry run compiles for it, and the `setup` keys
@@ -539,11 +572,12 @@ pub fn failure(rule: &Rule, error: &CompileError) -> Json {
 }
 
 /// The preview of `rule` on `platform` for a run that sends it to the
-/// tenants named `tenants`: most platforms
-/// compile it for each tenant and show the first; Elastic, Exabeam and
-/// Sysdig compile it for the first. Each tenant's compile takes the rule as
-/// the deploy sends it there, the tenant's `[[modifiers]]` applied
-/// (`sent_to`). With no tenant, every platform is [`preview`]'s.
+/// tenants named `tenants`: every platform compiles it for each tenant, as the
+/// deploy sends it there, and shows `bodies`, what each tenant receives. The
+/// entry's `api_request` is the first tenant's body, and its `tenant` names
+/// it. Each tenant's compile takes the rule as the deploy sends it there, the
+/// tenant's `[[modifiers]]` applied (`sent_to`). With no tenant, every
+/// platform is [`preview`]'s.
 pub fn preview_on(
     cx: &Context<'_>,
     platform: &PlatformKey,
@@ -554,8 +588,9 @@ pub fn preview_on(
 }
 
 /// [`preview_on`], where `known` gives the id the deployment state records
-/// for the rule on a tenant: the platforms that keep one (Defender for
-/// Endpoint, SentinelOne, CrowdStrike) update or delete the rule it names.
+/// for the rule on a tenant: the platforms that keep one update or delete the
+/// rule it names, and a rule to disable or delete that has none is sent
+/// nothing.
 pub fn preview_planned(
     cx: &Context<'_>,
     platform: &PlatformKey,
@@ -567,15 +602,15 @@ pub fn preview_planned(
         return preview(cx, platform, rule);
     };
     match platform_id {
-        PlatformId::Bitdefender => bitdefender_preview(cx, rule, tenants),
-        PlatformId::Graylog => graylog_preview(cx, rule, tenants),
-        PlatformId::Exabeam => exabeam_preview(cx, rule, tenants),
-        PlatformId::Datadog => datadog_preview(cx, rule, tenants),
-        PlatformId::Elastic => elastic_preview(cx, rule, tenants),
+        PlatformId::Bitdefender => bitdefender_preview(cx, rule, tenants, known),
+        PlatformId::Graylog => graylog_preview(cx, rule, tenants, known),
+        PlatformId::Exabeam => exabeam_preview(cx, rule, tenants, known),
+        PlatformId::Datadog => datadog_preview(cx, rule, tenants, known),
+        PlatformId::Elastic => elastic_preview(cx, rule, tenants, known),
         deployer!() => requests_preview(cx, platform_id, rule, tenants, known),
-        PlatformId::Sentinel => sentinel_preview(cx, rule, tenants),
-        PlatformId::Sysdig => sysdig_preview(cx, rule, tenants),
-        PlatformId::GoogleSecops => google_secops_preview(cx, rule, tenants),
+        PlatformId::Sentinel => sentinel_preview(cx, rule, tenants, known),
+        PlatformId::Sysdig => sysdig_preview(cx, rule, tenants, known),
+        PlatformId::GoogleSecops => google_secops_preview(cx, rule, tenants, known),
     }
 }
 
@@ -593,95 +628,182 @@ fn sent_to(cx: &Context<'_>, platform: PlatformId, rule: &Rule, tenant: &str) ->
     )
 }
 
+/// A compile failure on the tenant named `tenant`: its reason names it, as a
+/// deploy's failure on that tenant does.
+fn on_tenant(mut error: CompileError, tenant: &str) -> CompileError {
+    error.reason = format!("{} (tenant '{tenant}')", error.reason);
+    error
+}
+
+/// What `platform`'s deploy sends a tenant for `rule` (as it is sent there),
+/// given `body`, the request the rule compiles to, and `known`, the id the
+/// deployment state records for it on that tenant. A deploy that deletes
+/// sends no body, and one that disables a rule it holds no id for sends
+/// nothing (`external_id_missing`): `null`. Datadog's disable turns the rule
+/// off and nothing else, the `version` read from the tenant as it sends. Every
+/// other body is the compiled one: its `enabled` already follows the status.
+fn sent_body(
+    cx: &Context<'_>,
+    platform: PlatformId,
+    rule: &Rule,
+    known: Option<&str>,
+    body: Json,
+) -> Json {
+    let status = rule
+        .block(platform.as_str())
+        .and_then(|block| block.get("status"))
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    match cx.statuses.strategy(status) {
+        Ok(StatusStrategy::Deletion) => Json::Null,
+        Ok(StatusStrategy::Disablement) => {
+            if platform.spec().external_id.is_stored() && known.is_none() {
+                Json::Null
+            } else if platform == PlatformId::Datadog {
+                let mut disable = Object::new();
+                disable.insert("isEnabled".into(), Json::Bool(false));
+                disable.insert("version".into(), deploy::tenant_read("version").into());
+                Json::Object(disable)
+            } else {
+                body
+            }
+        }
+        _ => body,
+    }
+}
+
+/// `fields`' `tenant`, the first the run sends the rule to, and its `bodies`:
+/// the body each tenant receives, by name, in the run's order.
+fn insert_tenants(fields: &mut Object, bodies: Vec<(String, Json)>) {
+    let Some((first, _)) = bodies.first() else {
+        return;
+    };
+    fields.insert("tenant".into(), first.clone().into());
+    fields.insert("bodies".into(), Json::Object(bodies.into_iter().collect()));
+}
+
+/// The body `bodies` holds for its first tenant: the entry's `api_request`.
+fn first_body(bodies: &[(String, Json)]) -> Json {
+    bodies.first().map_or(Json::Null, |(_, body)| body.clone())
+}
+
+/// The entry of `rule` shown for the tenants it reaches: `api_request` is the
+/// first's body, `tenant` names it and `bodies` has each tenant's.
+fn tenant_entry(rule: &Rule, bodies: Vec<(String, Json)>) -> Object {
+    let mut entry = Object::new();
+    entry.insert("uuid".into(), rule.uuid.clone().into());
+    entry.insert("name".into(), rule.name.clone().into());
+    entry.insert("api_request".into(), first_body(&bodies));
+    insert_tenants(&mut entry, bodies);
+    entry
+}
+
 /// The `rules.create` body a Google SecOps deploy would send, with what the
 /// deploy reads beside it, compiled as the deploy compiles it
 /// ([`GoogleSecops`]) for each tenant the run sends the rule to, with that
 /// tenant's modifiers, so a tenant whose modifiers break the rule fails the
-/// dry run, naming that tenant. The body shown is the first tenant's, and
-/// the entry names that `tenant`. With no tenant, it is [`preview`]'s.
-fn google_secops_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
+/// dry run, naming that tenant. With no tenant, it is [`preview`]'s.
+fn google_secops_preview(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenants: &[String],
+    known: &dyn Fn(&str) -> Option<String>,
+) -> Json {
     let reached: Vec<&str> = tenants
         .iter()
         .map(String::as_str)
         .filter(|name| deploy::tenant(cx, &PlatformId::GoogleSecops.into(), name).is_some())
         .collect();
-    let Some((first, rest)) = reached.split_first() else {
+    if reached.is_empty() {
         return preview(cx, &PlatformId::GoogleSecops.into(), rule);
-    };
-    let compile = |name: &str| {
+    }
+    let mut bodies = Vec::new();
+    for name in reached {
         let sent = sent_to(cx, PlatformId::GoogleSecops, rule, name);
-        GoogleSecops::compile(cx, &sent, ()).map_err(|mut error| {
-            error.reason = format!("{} (tenant '{name}')", error.reason);
-            error
-        })
-    };
-    let shown = match compile(first) {
-        Ok(payload) => payload,
-        Err(error) => return failure(rule, &error),
-    };
-    for name in rest {
-        if let Err(error) = compile(name) {
-            return failure(rule, &error);
+        match GoogleSecops::compile(cx, &sent, ()) {
+            Ok(payload) => {
+                let id = known(name);
+                let body = GoogleSecops::body(&payload);
+                bodies.push((
+                    name.to_owned(),
+                    sent_body(cx, PlatformId::GoogleSecops, &sent, id.as_deref(), body),
+                ));
+            }
+            Err(error) => return failure(rule, &on_tenant(error, name)),
         }
     }
-    let mut entry = compiled(rule, GoogleSecops::body(&shown));
-    if let Json::Object(fields) = &mut entry {
-        fields.insert("tenant".into(), (*first).into());
-    }
-    entry
+    Json::Object(tenant_entry(rule, bodies))
 }
 
 /// The `alertRules` body a Sentinel deploy would send (#2081): compiled, as
 /// the deploy compiles it ([`Sentinel`]), for each tenant the run sends the
-/// rule to, so a tenant whose exclusions break the rule fails the dry run.
-/// The body shown is the first tenant's, with the exclusions scoped to it,
-/// and the entry names that `tenant`. With no tenant, it is compiled for
-/// [`PREVIEW_TENANT`]: no exclusion scoped to a tenant applies.
-fn sentinel_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
+/// rule to, with the exclusions scoped to it, so a tenant whose exclusions
+/// break the rule fails the dry run, naming it. With no tenant, it is
+/// compiled for [`PREVIEW_TENANT`]: no exclusion scoped to a tenant applies.
+fn sentinel_preview(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenants: &[String],
+    known: &dyn Fn(&str) -> Option<String>,
+) -> Json {
     let reached: Vec<&str> = tenants
         .iter()
         .map(String::as_str)
         .filter(|name| deploy::tenant(cx, &PlatformId::Sentinel.into(), name).is_some())
         .collect();
-    let Some((first, rest)) = reached.split_first() else {
-        return sentinel_entry(cx, rule, PREVIEW_TENANT, None);
-    };
-    let sent = sent_to(cx, PlatformId::Sentinel, rule, first);
-    let entry = sentinel_entry(cx, &sent, first, Some(first));
-    if entry.get("status").is_some() {
-        return entry;
+    if reached.is_empty() {
+        return sentinel_entry(cx, rule, PREVIEW_TENANT);
     }
-    for name in rest {
+    let mut bodies = Vec::new();
+    let mut warnings = Vec::new();
+    for name in reached {
         let sent = sent_to(cx, PlatformId::Sentinel, rule, name);
-        if let Err(error) = Sentinel::compile(cx, &sent, name) {
-            return failure(rule, &error);
+        match Sentinel::compile(cx, &sent, name) {
+            Ok(compiled) => {
+                let id = known(name);
+                let body = Sentinel::body(&compiled);
+                bodies.push((
+                    name.to_owned(),
+                    sent_body(cx, PlatformId::Sentinel, &sent, id.as_deref(), body),
+                ));
+                // What the rule earns does not depend on the tenant: the
+                // first's are the entry's.
+                if warnings.is_empty() {
+                    warnings = compiled.1;
+                }
+            }
+            Err(error) => return failure(rule, &on_tenant(error, name)),
         }
     }
-    entry
+    let mut entry = tenant_entry(rule, bodies);
+    insert_warnings(&mut entry, warnings);
+    Json::Object(entry)
 }
 
-/// The entry of `rule` compiled for the Sentinel tenant named `tenant`, with
-/// the warnings it earned, naming `shown` as its `tenant`; or its failure.
-fn sentinel_entry(cx: &Context<'_>, rule: &Rule, tenant: &str, shown: Option<&str>) -> Json {
+/// `entry`'s `warnings`: the message of each, when there are any.
+fn insert_warnings(entry: &mut Object, warnings: Vec<(&'static str, String)>) {
+    if !warnings.is_empty() {
+        entry.insert(
+            "warnings".into(),
+            Json::Array(
+                warnings
+                    .into_iter()
+                    .map(|(_, message)| Json::Str(message))
+                    .collect(),
+            ),
+        );
+    }
+}
+
+/// The entry of `rule` compiled for no tenant, but the Sentinel one named
+/// [`PREVIEW_TENANT`], with the warnings it earned; or its failure.
+fn sentinel_entry(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Json {
     match Sentinel::compile(cx, rule, tenant) {
         Ok(sent) => {
             let (body, warnings) = (Sentinel::body(&sent), sent.1);
             let mut entry = compiled(rule, body);
             if let Json::Object(fields) = &mut entry {
-                if let Some(name) = shown {
-                    fields.insert("tenant".into(), name.into());
-                }
-                if !warnings.is_empty() {
-                    fields.insert(
-                        "warnings".into(),
-                        Json::Array(
-                            warnings
-                                .into_iter()
-                                .map(|(_, message)| Json::Str(message))
-                                .collect(),
-                        ),
-                    );
-                }
+                insert_warnings(fields, warnings);
             }
             entry
         }
@@ -690,139 +812,192 @@ fn sentinel_entry(cx: &Context<'_>, rule: &Rule, tenant: &str, shown: Option<&st
 }
 
 /// The `createCustomRule` request the deploy would send: compiled for each
-/// tenant the run sends
-/// the rule to, as a deploy would, so a tenant that cannot resolve the
-/// block's targets fails the dry run, naming that tenant. The request shown
-/// is the first tenant's. With no tenant, it leaves targets, tenant tags and
-/// `companyId` out, and `unresolved` names the block's target aliases, never
-/// presented as GravityZone ids.
-fn bitdefender_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
+/// tenant the run sends the rule to, as a deploy would, so a tenant that
+/// cannot resolve the block's targets fails the dry run, naming that tenant.
+/// With no tenant, it leaves targets, tenant tags and `companyId` out, and
+/// `unresolved` names the block's target aliases, never presented as
+/// GravityZone ids.
+fn bitdefender_preview(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenants: &[String],
+    known: &dyn Fn(&str) -> Option<String>,
+) -> Json {
     let configured: Vec<&Json> = tenants
         .iter()
         .filter_map(|name| deploy::tenant(cx, &PlatformId::Bitdefender.into(), name))
         .collect();
-    let mut first = None;
-    let attempts: Vec<Option<&Json>> = if configured.is_empty() {
-        vec![None]
-    } else {
-        configured.iter().copied().map(Some).collect()
-    };
-    for tenant in attempts {
-        let sent = tenant.map(|table| {
-            sent_to(
-                cx,
-                PlatformId::Bitdefender,
-                rule,
-                deploy::tenant_name(table),
-            )
-        });
-        match bitdefender_request(cx, sent.as_ref().unwrap_or(rule), tenant) {
+    if configured.is_empty() {
+        return match bitdefender_request(cx, rule, None) {
             Ok(body) => {
-                first.get_or_insert(body);
+                let mut entry = Object::new();
+                entry.insert("uuid".into(), rule.uuid.clone().into());
+                entry.insert("name".into(), rule.name.clone().into());
+                entry.insert("api_request".into(), body);
+                let mut unresolved = Object::new();
+                unresolved.insert(
+                    "reason".into(),
+                    "this run deploys the rule to no bitdefender tenant: targets, tenant tags \
+                     and companyId are resolved against a tenant at deploy"
+                        .into(),
+                );
+                unresolved.insert(
+                    "targets".into(),
+                    bitdefender::unresolved_targets(rule)
+                        .ok()
+                        .flatten()
+                        .unwrap_or(Json::Null),
+                );
+                entry.insert("unresolved".into(), Json::Object(unresolved));
+                Json::Object(entry)
             }
-            Err(error) => return failure(rule, &error),
+            Err(error) => failure(rule, &error),
+        };
+    }
+    let mut bodies = Vec::new();
+    for table in configured {
+        let name = deploy::tenant_name(table);
+        let sent = sent_to(cx, PlatformId::Bitdefender, rule, name);
+        match bitdefender_request(cx, &sent, Some(table)) {
+            Ok(body) => {
+                let id = known(name);
+                bodies.push((
+                    name.to_owned(),
+                    sent_body(cx, PlatformId::Bitdefender, &sent, id.as_deref(), body),
+                ));
+            }
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        }
+    }
+    Json::Object(tenant_entry(rule, bodies))
+}
+
+/// The `POST /correlation-rules/v2/rules` request an Exabeam deploy would
+/// send, compiled for each tenant the run sends the rule to: the body depends
+/// on the tenant through its `test_mode`. With no tenant `testMode` is the
+/// block's, else `false`. A dry run makes no call, so the name check a create
+/// starts with is not made.
+fn exabeam_preview(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenants: &[String],
+    known: &dyn Fn(&str) -> Option<String>,
+) -> Json {
+    let reached: Vec<(&str, &Json)> = tenants
+        .iter()
+        .filter_map(|name| {
+            deploy::tenant(cx, &PlatformId::Exabeam.into(), name)
+                .map(|table| (name.as_str(), table))
+        })
+        .collect();
+    if reached.is_empty() {
+        return match Exabeam::compile(cx, rule, None) {
+            Ok(compiled) => self::compiled(rule, exabeam::create_request(&compiled)),
+            Err(error) => failure(rule, &error),
+        };
+    }
+    let mut bodies = Vec::new();
+    for (name, table) in reached {
+        let sent = sent_to(cx, PlatformId::Exabeam, rule, name);
+        match Exabeam::compile(cx, &sent, Some(table)) {
+            Ok(compiled) => {
+                let id = known(name);
+                let body = exabeam::create_request(&compiled);
+                bodies.push((
+                    name.to_owned(),
+                    sent_body(cx, PlatformId::Exabeam, &sent, id.as_deref(), body),
+                ));
+            }
+            Err(error) => return failure(rule, &on_tenant(error, name)),
+        }
+    }
+    Json::Object(tenant_entry(rule, bodies))
+}
+
+/// The body a Sysdig deploy would send: compiled, as the deploy compiles it
+/// ([`Sysdig`]), for each tenant the run sends the rule to, so the tenant's
+/// tags are in it. With no tenant, the tenant's tags are left out. The
+/// block's own policies, which a deploy takes before the tenant's, are shown
+/// beside the body (they are not in it), only when the block names them.
+fn sysdig_preview(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenants: &[String],
+    known: &dyn Fn(&str) -> Option<String>,
+) -> Json {
+    let reached: Vec<(&str, &Json)> = tenants
+        .iter()
+        .filter_map(|name| {
+            deploy::tenant(cx, &PlatformId::Sysdig.into(), name).map(|table| (name.as_str(), table))
+        })
+        .collect();
+    if reached.is_empty() {
+        return match Sysdig::compile(cx, rule, None) {
+            Ok(sent) => {
+                let mut entry = compiled(rule, Sysdig::body(&sent));
+                if let Json::Object(fields) = &mut entry {
+                    insert_policies(fields, sent.policies);
+                }
+                entry
+            }
+            Err(error) => failure(rule, &error),
+        };
+    }
+    let mut bodies = Vec::new();
+    let mut policies = None;
+    for (name, table) in reached {
+        let sent = sent_to(cx, PlatformId::Sysdig, rule, name);
+        match Sysdig::compile(cx, &sent, Some(table)) {
+            Ok(compiled) => {
+                let id = known(name);
+                let body = Sysdig::body(&compiled);
+                bodies.push((
+                    name.to_owned(),
+                    sent_body(cx, PlatformId::Sysdig, &sent, id.as_deref(), body),
+                ));
+                // The block's own: the same on each tenant.
+                if policies.is_none() {
+                    policies = compiled.policies;
+                }
+            }
+            Err(error) => return failure(rule, &on_tenant(error, name)),
         }
     }
     let mut entry = Object::new();
     entry.insert("uuid".into(), rule.uuid.clone().into());
     entry.insert("name".into(), rule.name.clone().into());
-    entry.insert("api_request".into(), first.unwrap_or(Json::Null));
-    if let Some(tenant) = configured.first() {
-        entry.insert("tenant".into(), deploy::tenant_name(tenant).into());
-    } else {
-        let mut unresolved = Object::new();
-        unresolved.insert(
-            "reason".into(),
-            "this run deploys the rule to no bitdefender tenant: targets, tenant tags and \
-             companyId are resolved against a tenant at deploy"
-                .into(),
-        );
-        unresolved.insert(
-            "targets".into(),
-            bitdefender::unresolved_targets(rule)
-                .ok()
-                .flatten()
-                .unwrap_or(Json::Null),
-        );
-        entry.insert("unresolved".into(), Json::Object(unresolved));
-    }
+    entry.insert("api_request".into(), first_body(&bodies));
+    insert_policies(&mut entry, policies);
+    insert_tenants(&mut entry, bodies);
     Json::Object(entry)
 }
 
-/// The `POST /correlation-rules/v2/rules` request an Exabeam deploy would
-/// send. The body depends on the tenant only
-/// through its `test_mode`: the request shown is the first tenant's, and with
-/// no tenant `testMode` is the block's, else `false`. A dry run makes no
-/// call, so the name check a create starts with is not made.
-fn exabeam_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
-    let first = tenants.iter().find_map(|name| {
-        deploy::tenant(cx, &PlatformId::Exabeam.into(), name).map(|table| (name.as_str(), table))
-    });
-    let sent = first.map(|(name, _)| sent_to(cx, PlatformId::Exabeam, rule, name));
-    match Exabeam::compile(
-        cx,
-        sent.as_ref().unwrap_or(rule),
-        first.map(|(_, table)| table),
-    ) {
-        Ok(compiled) => {
-            let mut entry = Object::new();
-            entry.insert("uuid".into(), rule.uuid.clone().into());
-            entry.insert("name".into(), rule.name.clone().into());
-            entry.insert("api_request".into(), exabeam::create_request(&compiled));
-            if let Some((name, _)) = first {
-                entry.insert("tenant".into(), name.into());
-            }
-            Json::Object(entry)
-        }
-        Err(error) => failure(rule, &error),
-    }
-}
-
-/// The body a Sysdig deploy would send: compiled, as the deploy compiles it
-/// ([`Sysdig`]), for the first tenant the run sends the rule to, so the
-/// tenant's tags are in it, and the entry names that `tenant`. With no
-/// tenant, the tenant's tags are left out. The block's own policies, which
-/// a deploy takes before the tenant's, are shown beside the body (they are
-/// not in it), only when the block names them.
-fn sysdig_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
-    let first = tenants.iter().find_map(|name| {
-        deploy::tenant(cx, &PlatformId::Sysdig.into(), name).map(|table| (name.as_str(), table))
-    });
-    let sent = first.map(|(name, _)| sent_to(cx, PlatformId::Sysdig, rule, name));
-    match Sysdig::compile(
-        cx,
-        sent.as_ref().unwrap_or(rule),
-        first.map(|(_, table)| table),
-    ) {
-        Ok(sent) => {
-            let mut entry = compiled(rule, Sysdig::body(&sent));
-            if let Json::Object(fields) = &mut entry {
-                if let Some(policies) = sent.policies {
-                    fields.insert(
-                        "policies".into(),
-                        Json::Array(policies.into_iter().map(Json::Str).collect()),
-                    );
-                }
-                if let Some((name, _)) = first {
-                    fields.insert("tenant".into(), name.into());
-                }
-            }
-            entry
-        }
-        Err(error) => failure(rule, &error),
+/// `entry`'s `policies`, the block's own, when it names any.
+fn insert_policies(entry: &mut Object, policies: Option<Vec<String>>) {
+    if let Some(policies) = policies {
+        entry.insert(
+            "policies".into(),
+            Json::Array(policies.into_iter().map(Json::Str).collect()),
+        );
     }
 }
 
 /// The request a Datadog deploy would send (RFC rfc-datadog-cloud-siem §7.2):
 /// compiled for each tenant the run sends the rule to, so a tenant that lacks
-/// a notification alias the block names fails the dry run, naming it; the
-/// request shown is the first tenant's. With no tenant, an alias is shown as
-/// `<tenant:notifications.ALIAS>` and the tenant's tags are left out, as
-/// they are from a rule to disable, which a deploy compiles without the
-/// tenant ([`Datadog`]). A dry run makes no call: the validation every write
-/// starts with, and the comparison that leaves an unchanged rule alone, are
-/// not made.
-fn datadog_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
+/// a notification alias the block names fails the dry run, naming it. A rule
+/// to disable is sent as `{isEnabled: false, version}` alone (§8.2), the
+/// `version` read from the tenant as it sends. With no tenant, an alias is
+/// shown as `<tenant:notifications.ALIAS>` and the tenant's tags are left
+/// out, as they are from a rule to disable, which a deploy compiles without
+/// the tenant ([`Datadog`]). A dry run makes no call: the validation every
+/// write starts with, and the comparison that leaves an unchanged rule alone,
+/// are not made.
+fn datadog_preview(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenants: &[String],
+    known: &dyn Fn(&str) -> Option<String>,
+) -> Json {
     let reached: Vec<(&str, &Json)> = tenants
         .iter()
         .filter_map(|name| {
@@ -830,33 +1005,28 @@ fn datadog_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
                 .map(|table| (name.as_str(), table))
         })
         .collect();
-    let mut first = None;
-    let attempts: Vec<Option<(&str, &Json)>> = if reached.is_empty() {
-        vec![None]
-    } else {
-        reached.iter().copied().map(Some).collect()
-    };
-    for tenant in attempts {
-        let sent = tenant.map(|(name, _)| sent_to(cx, PlatformId::Datadog, rule, name));
-        let table = tenant.map(|(_, table)| table);
-        match Datadog::compile(cx, sent.as_ref().unwrap_or(rule), table) {
+    if reached.is_empty() {
+        return match Datadog::compile(cx, rule, None) {
+            Ok(compiled) => self::compiled(rule, datadog::create_request(&compiled)),
+            Err(error) => failure(rule, &error),
+        };
+    }
+    let mut bodies = Vec::new();
+    for (name, table) in reached {
+        let sent = sent_to(cx, PlatformId::Datadog, rule, name);
+        match Datadog::compile(cx, &sent, Some(table)) {
             Ok(compiled) => {
-                first.get_or_insert(compiled);
+                let id = known(name);
+                let body = datadog::create_request(&compiled);
+                bodies.push((
+                    name.to_owned(),
+                    sent_body(cx, PlatformId::Datadog, &sent, id.as_deref(), body),
+                ));
             }
-            Err(error) => return failure(rule, &error),
+            Err(error) => return failure(rule, &on_tenant(error, name)),
         }
     }
-    let mut entry = Object::new();
-    entry.insert("uuid".into(), rule.uuid.clone().into());
-    entry.insert("name".into(), rule.name.clone().into());
-    entry.insert(
-        "api_request".into(),
-        first.map_or(Json::Null, |compiled| datadog::create_request(&compiled)),
-    );
-    if let Some((name, _)) = reached.first() {
-        entry.insert("tenant".into(), (*name).into());
-    }
-    Json::Object(entry)
+    Json::Object(tenant_entry(rule, bodies))
 }
 
 /// The preview of `rule` on `platform`, the
@@ -870,23 +1040,24 @@ pub fn preview(cx: &Context<'_>, platform: &PlatformKey, rule: &Rule) -> Json {
     let Some(platform_id) = platform.builtin() else {
         return dump_entry(platform.as_str(), rule);
     };
+    let none = |_: &str| None;
     match platform_id {
-        PlatformId::Graylog => graylog_preview(cx, rule, &[]),
+        PlatformId::Graylog => graylog_preview(cx, rule, &[], &none),
         // A compile failure's error is the compiler's own, which names its
         // platform: Sentinel's names Sentinel, Sysdig's names Sysdig
         // (tests/golden/payloads/APPROVED.toml).
-        PlatformId::Sentinel => sentinel_entry(cx, rule, PREVIEW_TENANT, None),
-        PlatformId::Sysdig => sysdig_preview(cx, rule, &[]),
-        PlatformId::Exabeam => exabeam_preview(cx, rule, &[]),
-        PlatformId::Datadog => datadog_preview(cx, rule, &[]),
+        PlatformId::Sentinel => sentinel_entry(cx, rule, PREVIEW_TENANT),
+        PlatformId::Sysdig => sysdig_preview(cx, rule, &[], &none),
+        PlatformId::Exabeam => exabeam_preview(cx, rule, &[], &none),
+        PlatformId::Datadog => datadog_preview(cx, rule, &[], &none),
         // The `rules.create` body with what the deploy reads beside it,
         // compiled as the deploy compiles it (`compiler::GoogleSecops`), or the failure, named for Google SecOps.
         PlatformId::GoogleSecops => match GoogleSecops::compile(cx, rule, ()) {
             Ok(payload) => compiled(rule, GoogleSecops::body(&payload)),
             Err(error) => failure(rule, &error),
         },
-        PlatformId::Elastic => elastic_preview(cx, rule, &[]),
-        deployer!() => requests_preview(cx, platform_id, rule, &[], &|_| None),
+        PlatformId::Elastic => elastic_preview(cx, rule, &[], &none),
+        deployer!() => requests_preview(cx, platform_id, rule, &[], &none),
         // Shown as the block's dump with no tenant, as before #1948 made
         // this match exhaustive; `preview_on` compiles it for the run's
         // tenants (`bitdefender_preview`).
@@ -894,85 +1065,118 @@ pub fn preview(cx: &Context<'_>, platform: &PlatformKey, rule: &Rule) -> Json {
     }
 }
 
-/// The deploy body an Elastic deploy would send, compiled for the first
-/// tenant the run sends the rule to as `opentide deploy` compiles it
-/// ([`Elastic`]): the platform's `[[modifiers]]` for that tenant applied,
-/// the tenant's `tags`, `index` and `suppression` in it, and the entry
-/// naming the tenant. With no tenant, the rule is compiled without one. A
-/// rule that does not compile is shown as its block's dump.
-fn elastic_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
-    let first = tenants.iter().find_map(|name| {
-        deploy::tenant(cx, &PlatformId::Elastic.into(), name).map(|table| (name.as_str(), table))
-    });
-    // The rule as the deploy sends it to that tenant: its modifiers applied.
-    let sent = first.map(|(name, _)| sent_to(cx, PlatformId::Elastic, rule, name));
-    let rule = sent.as_ref().unwrap_or(rule);
-    match Elastic::compile(cx, rule, first.map(|(_, table)| table)) {
-        Ok(sent) => {
-            let mut entry = compiled(rule, Elastic::body(&sent));
-            if let (Json::Object(fields), Some((name, _))) = (&mut entry, first) {
-                fields.insert("tenant".into(), name.into());
-            }
-            entry
-        }
-        Err(_) => dump_entry("elastic", rule),
+/// The deploy body an Elastic deploy would send, compiled for each tenant the
+/// run sends the rule to as `opentide deploy` compiles it ([`Elastic`]): the
+/// platform's `[[modifiers]]` for that tenant applied, the tenant's `tags`,
+/// `index` and `suppression` in it. With no tenant, the rule is compiled
+/// without one. A rule that does not compile, on any tenant, is shown as its
+/// block's dump.
+fn elastic_preview(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenants: &[String],
+    known: &dyn Fn(&str) -> Option<String>,
+) -> Json {
+    let reached: Vec<(&str, &Json)> = tenants
+        .iter()
+        .filter_map(|name| {
+            deploy::tenant(cx, &PlatformId::Elastic.into(), name)
+                .map(|table| (name.as_str(), table))
+        })
+        .collect();
+    if reached.is_empty() {
+        return match Elastic::compile(cx, rule, None) {
+            Ok(sent) => compiled(rule, Elastic::body(&sent)),
+            Err(_) => dump_entry("elastic", rule),
+        };
     }
+    let mut bodies = Vec::new();
+    for (name, table) in reached {
+        // The rule as the deploy sends it to that tenant: its modifiers
+        // applied.
+        let sent = sent_to(cx, PlatformId::Elastic, rule, name);
+        match Elastic::compile(cx, &sent, Some(table)) {
+            Ok(compiled) => {
+                let id = known(name);
+                let body = Elastic::body(&compiled);
+                bodies.push((
+                    name.to_owned(),
+                    sent_body(cx, PlatformId::Elastic, &sent, id.as_deref(), body),
+                ));
+            }
+            Err(_) => return dump_entry("elastic", &sent),
+        }
+    }
+    Json::Object(tenant_entry(rule, bodies))
 }
 
 /// Graylog's preview: the create request for
 /// [`graylog::PREVIEW_VERSION`], compiled for every tenant the run sends the
 /// rule to, so one whose tables miss an alias fails the dry run and is
-/// named. The request shown is the first tenant's; with no tenant, stream
-/// and notification ids are left out and `unresolved` lists the aliases.
-fn graylog_preview(cx: &Context<'_>, rule: &Rule, tenants: &[String]) -> Json {
+/// named. With no tenant, stream and notification ids are left out and
+/// `unresolved` lists the aliases.
+fn graylog_preview(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenants: &[String],
+    known: &dyn Fn(&str) -> Option<String>,
+) -> Json {
     let found: Vec<&Json> = tenants
         .iter()
         .filter_map(|name| deploy::tenant(cx, &PlatformId::Graylog.into(), name))
         .collect();
-    let mut compiled = Vec::new();
-    let reached: Vec<Option<&Json>> = if found.is_empty() {
-        vec![None]
-    } else {
-        found.iter().copied().map(Some).collect()
-    };
-    for tenant in reached {
-        let sent =
-            tenant.map(|table| sent_to(cx, PlatformId::Graylog, rule, deploy::tenant_name(table)));
-        match Graylog::compile(cx, sent.as_ref().unwrap_or(rule), preview_target(tenant)) {
-            Ok(definition) => compiled.push(definition),
+    let version = graylog::PREVIEW_VERSION;
+    let server_version = format!("{}.{}", version.0, version.1);
+    if found.is_empty() {
+        let first = match Graylog::compile(cx, rule, preview_target(None)) {
+            Ok(first) => first,
             Err(error) => return failure(rule, &error),
+        };
+        let mut entry = Object::new();
+        entry.insert("uuid".into(), rule.uuid.clone().into());
+        entry.insert("name".into(), rule.name.clone().into());
+        entry.insert("api_request".into(), graylog::create_request(&first));
+        entry.insert("server_version".into(), server_version.into());
+        if !first.unresolved.is_empty() {
+            let mut unresolved = Object::new();
+            unresolved.insert(
+                "reason".into(),
+                "this run deploys the rule to no graylog tenant: stream and notification \
+                 aliases are resolved against a tenant at deploy"
+                    .into(),
+            );
+            for (field, aliases) in &first.unresolved {
+                unresolved.insert(
+                    (*field).to_owned(),
+                    Json::Array(aliases.iter().cloned().map(Json::Str).collect()),
+                );
+            }
+            entry.insert("unresolved".into(), Json::Object(unresolved));
+        }
+        return Json::Object(entry);
+    }
+    let mut bodies = Vec::new();
+    for table in found {
+        let name = deploy::tenant_name(table);
+        let sent = sent_to(cx, PlatformId::Graylog, rule, name);
+        match Graylog::compile(cx, &sent, preview_target(Some(table))) {
+            Ok(definition) => {
+                let id = known(name);
+                let body = graylog::create_request(&definition);
+                bodies.push((
+                    name.to_owned(),
+                    sent_body(cx, PlatformId::Graylog, &sent, id.as_deref(), body),
+                ));
+            }
+            Err(error) => return failure(rule, &on_tenant(error, name)),
         }
     }
-    let Some(first) = compiled.first() else {
-        return dump_entry(graylog::PLATFORM, rule);
-    };
     let mut entry = Object::new();
     entry.insert("uuid".into(), rule.uuid.clone().into());
     entry.insert("name".into(), rule.name.clone().into());
-    entry.insert("api_request".into(), graylog::create_request(first));
-    let version = graylog::PREVIEW_VERSION;
-    entry.insert(
-        "server_version".into(),
-        format!("{}.{}", version.0, version.1).into(),
-    );
-    if let Some(tenant) = found.first() {
-        entry.insert("tenant".into(), deploy::tenant_name(tenant).into());
-    } else if !first.unresolved.is_empty() {
-        let mut unresolved = Object::new();
-        unresolved.insert(
-            "reason".into(),
-            "this run deploys the rule to no graylog tenant: stream and notification aliases \
-             are resolved against a tenant at deploy"
-                .into(),
-        );
-        for (field, aliases) in &first.unresolved {
-            unresolved.insert(
-                (*field).to_owned(),
-                Json::Array(aliases.iter().cloned().map(Json::Str).collect()),
-            );
-        }
-        entry.insert("unresolved".into(), Json::Object(unresolved));
-    }
+    entry.insert("api_request".into(), first_body(&bodies));
+    entry.insert("server_version".into(), server_version.into());
+    insert_tenants(&mut entry, bodies);
     Json::Object(entry)
 }
 
