@@ -242,10 +242,10 @@ pub(crate) struct RootChecks {
     )>,
     /// Paths changed since the workspace last saw them.
     pending: Vec<Change>,
-    /// The paths among [`pending`](Self::pending) a watcher reported (or a
-    /// closed buffer handed back to the disk): a workspace loaded on a
-    /// thread of its own may have read them before they changed, so an open
-    /// buffer that now holds what the disk does is no reason to skip them.
+    /// The paths among [`pending`](Self::pending) a watcher reported: a
+    /// workspace loaded on a thread of its own may have read them before
+    /// they changed, so an open buffer that now holds what the disk does is
+    /// no reason to skip them.
     reported: std::collections::BTreeSet<PathBuf>,
     /// The findings of the last run, by file, for the buffers and generation
     /// they were computed for.

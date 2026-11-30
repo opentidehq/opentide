@@ -154,7 +154,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 #### `opentide-lsp`
 
-- **A file the watcher reports while the server starts is read again** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). The workspace the server loads on a thread of its own at start skipped a change to a file whose open buffer held what the disk did, assuming the load had read those bytes. A file changed on disk after the load read it, then opened, kept the old findings. A change the watcher (or a closed buffer) reports is now never skipped.
+- **A file the watcher reports while the server starts is read again** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). The workspace the server loads on a thread of its own at start skipped a change to a file whose open buffer held what the disk did, assuming the load had read those bytes. A file changed on disk after the load read it, then opened, kept the old findings. A change the watcher reports is now never skipped.
 
 ## [1.1.0] - 2026-11-26
 
