@@ -205,6 +205,96 @@ fn a_removed_grouping_and_incident_are_sent_as_graphs_defaults() {
     assert_eq!(written, removed);
 }
 
+/// The error of compiling `text`'s rule for `contoso`.
+fn refused(text: &str) -> opentide_compile::CompileError {
+    let workspace = workspace(&[("rules/r.yaml", text)]);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    );
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let object = index.get("rule", &uuid_of(text)).unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    microsoft_defender::body_with_warnings(&cx, &rule, "contoso").unwrap_err()
+}
+
+/// #1951: the block is read by `MicrosoftDefenderConfig`, the model
+/// `validate` checks it with. A block whose shape the model refuses fails
+/// with `compile_failed` at the field the rule got wrong, where it used to
+/// fail without the field (a `schedule` that is missing, a `grouping`
+/// outside the two) or deploy with the value dropped (an unknown key, an
+/// `incident` that is not a flag).
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    for (alert, extra, field, reason) in [
+        (
+            "",
+            "    surprise: 1\n",
+            "surprise",
+            "Extra inputs are not permitted",
+        ),
+        (
+            "    alert:\n      grouping: merged\n",
+            "",
+            "alert.grouping",
+            "Input should be",
+        ),
+        (
+            "",
+            "    incident:\n      exclude_from_correlation: 'yes'\n",
+            "incident.exclude_from_correlation",
+            "Input should be a valid boolean",
+        ),
+        (
+            "    alert:\n      techniques: T1059\n",
+            "",
+            "alert.techniques",
+            "Input should be a valid list",
+        ),
+    ] {
+        let text = format!("{}{extra}", minimal("", alert));
+        let error = refused(&text);
+        let at: Vec<&str> = ["configurations", "microsoft_defender"]
+            .into_iter()
+            .chain(field.split('.'))
+            .collect();
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::Failed,
+            "{field}: {error}"
+        );
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error.reason.contains(&format!(
+                "configurations.microsoft_defender.{field}: {reason}"
+            )),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
+    }
+    // No schedule: the model says so, where the compile used to read an empty
+    // frequency and fail with "schedule.frequency "" is not a duration".
+    let text = minimal("", "").replace("    schedule:\n      frequency: NRT\n", "");
+    let error = refused(&text);
+    assert_eq!(
+        error.field,
+        ["configurations", "microsoft_defender", "schedule"]
+    );
+    assert!(
+        error
+            .reason
+            .contains("configurations.microsoft_defender.schedule: Field required"),
+        "{error}"
+    );
+}
+
 #[test]
 fn durations_are_iso_8601() {
     for (written, sent) in [
