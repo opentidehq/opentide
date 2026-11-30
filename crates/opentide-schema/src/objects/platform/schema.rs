@@ -6,30 +6,40 @@
 use serde_json::{Value, json};
 
 use crate::objects::platform::{PLATFORM_CONFIG_MODELS, Registered};
+use crate::platforms::PlatformId;
 
 /// The keys a platform block requires, by its key under
 /// `configurations`. Not Splunk's `scheduling`: a correlation search has
 /// nothing to schedule, so the model, the deployer and the template all leave
-/// it optional.
+/// it optional. A key that is no built-in platform's requires `status` and
+/// `query`.
 pub fn required(platform: &str) -> &'static [&'static str] {
+    PlatformId::parse(platform).map_or(&["status", "query"], required_by)
+}
+
+/// [`required`] for a built-in platform: a platform added to the registry
+/// fails to compile here until it says what its block requires.
+const fn required_by(platform: PlatformId) -> &'static [&'static str] {
     match platform {
-        "splunk" => &["status", "query"],
-        "sentinel" => &["status", "query", "scheduling", "alert"],
-        "microsoft_defender" => &[
+        PlatformId::Splunk => &["status", "query"],
+        PlatformId::Sentinel => &["status", "query", "scheduling", "alert"],
+        PlatformId::MicrosoftDefender => &[
             "status",
             "query",
             "alert",
             "impacted_entities",
             "scheduling",
         ],
-        "sentinel_one" => &["status", "condition"],
-        "crowdstrike" => &["status", "query", "details", "schedule"],
-        "harfanglab" | "elastic" | "sysdig" | "bitdefender" => &["status"],
-        "exabeam" => &["status", "sequences"],
-        "google_secops" => &["status", "events", "condition"],
-        "datadog" => &["status", "queries", "cases"],
-        // Carbon Black, Graylog, and any platform not listed above.
-        _ => &["status", "query"],
+        PlatformId::SentinelOne => &["status", "condition"],
+        PlatformId::Crowdstrike => &["status", "query", "details", "schedule"],
+        PlatformId::Harfanglab
+        | PlatformId::Elastic
+        | PlatformId::Sysdig
+        | PlatformId::Bitdefender => &["status"],
+        PlatformId::Exabeam => &["status", "sequences"],
+        PlatformId::GoogleSecops => &["status", "events", "condition"],
+        PlatformId::Datadog => &["status", "queries", "cases"],
+        PlatformId::CarbonBlackCloud | PlatformId::Graylog => &["status", "query"],
     }
 }
 
@@ -141,5 +151,8 @@ mod tests {
         for (key, keys) in expected {
             assert_eq!(required(key), *keys, "{key}");
         }
+        // A key that is no built-in platform's (a plugin's) requires the
+        // common two.
+        assert_eq!(required("a_plugin"), ["status", "query"]);
     }
 }
