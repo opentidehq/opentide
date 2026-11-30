@@ -2350,15 +2350,34 @@ impl crate::Workspace {
             }
             named
         });
-        editor_findings(
+        // The files this run lints: those asked for, else every one.
+        let linted: std::collections::HashSet<&PathBuf> = match &selected {
+            Some(named) => named.iter().collect(),
+            None => self
+                .index()
+                .sources
+                .iter()
+                .map(|source| &source.path)
+                .collect(),
+        };
+        let mut findings = editor_findings(
             self.fs().as_ref(),
             self.root(),
             &config,
-            selected,
+            selected.clone(),
             true,
             &parses,
             Some(&self.lint_records),
-        )
+        );
+        // A link and the file it names are one file: when the run lints the
+        // file under its own name, the findings of the link are not its
+        // own (#2315).
+        findings.retain(|finding| {
+            let own = finding.diagnostic.file_path.as_ref();
+            !own.and_then(|path| self.links().get(path))
+                .is_some_and(|target| linted.contains(target))
+        });
+        findings
     }
 
     /// `lint` on this workspace, with its resolved `lint.toml`. A `lint.toml`

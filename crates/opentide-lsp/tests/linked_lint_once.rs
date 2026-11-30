@@ -75,10 +75,15 @@ impl Client {
     }
 
     fn open(&mut self, path: &Path) {
+        let text = std::fs::read_to_string(path).unwrap();
+        self.open_text(path, &text);
+    }
+
+    fn open_text(&mut self, path: &Path, text: &str) {
         self.notify(
             "textDocument/didOpen",
             json!({ "textDocument": {
-                "uri": file_uri(path), "languageId": "opentide-yaml", "version": 1, "text": rule(1)
+                "uri": file_uri(path), "languageId": "opentide-yaml", "version": 1, "text": text
             } }),
         );
     }
@@ -192,4 +197,46 @@ fn a_file_that_two_paths_name_lists_lint_s_findings_once_in_a_kept_server() {
     scene("unwatched-open-then-link", false, "b.yaml", "a.yaml", true);
     // A link that sorts before the file it names.
     scene("first-link", true, "0.yaml", "a.yaml", true);
+}
+
+/// The file is named as lint expects and has every recommended field, so lint
+/// has nothing to say of it under its own name: the link's name, which is
+/// not the file's, is not shown on the file either (a rename quick fix would
+/// rename the target).
+#[test]
+fn a_link_s_lint_findings_are_not_the_findings_of_a_file_with_none_of_its_own() {
+    let clean = rule(1).replace(
+        "  tlp: clear\n",
+        "  tlp: clear\n  author: A\n  organisation: O\n",
+    );
+    for watch in [true, false] {
+        let scratch = Scratch::new(&format!("linted-clean-{watch}"));
+        let root = &scratch.0;
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let rules = root.join("objects/rules");
+        let (a, b) = (
+            rules.join("sentinel-kql-rule.yaml"),
+            rules.join("zz-link.yaml"),
+        );
+        std::fs::write(&a, &clean).unwrap();
+        std::fs::write(&b, rule(2)).unwrap();
+        let mut kept = Client::start(root, watch);
+        kept.workspace();
+        kept.open_text(&a, &clean);
+        kept.pull(&a);
+        std::fs::remove_file(&b).unwrap();
+        std::os::unix::fs::symlink(&a, &b).unwrap();
+        if watch {
+            kept.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({ "changes": [{ "uri": file_uri(&b), "type": 2 }] }),
+            );
+        }
+        let found = kept.pull(&a);
+        let mut fresh = Client::start(root, watch);
+        fresh.open_text(&a, &clean);
+        let expected = fresh.pull(&a);
+        assert_eq!(found, expected, "watch {watch}");
+        assert!(lint(&found).is_empty(), "watch {watch}: {found:?}");
+    }
 }
