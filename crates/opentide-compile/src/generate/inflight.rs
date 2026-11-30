@@ -323,14 +323,14 @@ fn change_label(change: &Json) -> Option<String> {
 pub fn vet(
     index: &Index,
     previews: Vec<Preview>,
-    check: &dyn Fn(&str, &Document) -> Result<(), String>,
+    check: &dyn Fn(&str, &Document) -> Result<(), super::PhaseError>,
 ) -> (Index, Vec<Skipped>) {
     let mut skipped = Vec::new();
     let mut kept = Vec::new();
     for preview in previews {
         match check(&preview.family, &preview.document) {
             Ok(()) => kept.push(preview),
-            Err(error) => skipped.push(skip(preview, error)),
+            Err(error) => skipped.push(skip(preview, error.detail)),
         }
     }
     let committed = broken_references(index);
@@ -900,9 +900,11 @@ mod tests {
     }
 
     /// A model check for these tests: an object with `bad` fails it.
-    fn bad_fails(_family: &str, document: &Document) -> Result<(), String> {
+    fn bad_fails(_family: &str, document: &Document) -> Result<(), crate::generate::PhaseError> {
         match document.root().and_then(|root| root.get("bad")) {
-            Some(_) => Err("metadata.created: input is not a valid date".to_owned()),
+            Some(_) => Err(crate::generate::PhaseError::new(
+                "metadata.created: input is not a valid date",
+            )),
             None => Ok(()),
         }
     }

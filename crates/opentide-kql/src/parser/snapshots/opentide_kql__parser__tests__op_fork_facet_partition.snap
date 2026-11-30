@@ -38,7 +38,8 @@ SOURCE_FILE@0..213
             TAKE_OPERATOR@28..34
               TAKE_KW@28..32 "take"
               WHITESPACE@32..33 " "
-              NUMBER@33..34 "5"
+              LITERAL@33..34
+                NUMBER@33..34 "5"
           R_PAREN@34..35 ")"
         WHITESPACE@35..36 " "
         FORK_BRANCH@36..43
@@ -81,7 +82,8 @@ SOURCE_FILE@0..213
           TAKE_OPERATOR@80..86
             TAKE_KW@80..84 "take"
             WHITESPACE@84..85 " "
-            NUMBER@85..86 "5"
+            LITERAL@85..86
+              NUMBER@85..86 "5"
         R_PAREN@86..87 ")"
       WHITESPACE@87..88 " "
       PIPE@88..89 "|"
@@ -98,7 +100,8 @@ SOURCE_FILE@0..213
         TAKE_OPERATOR@106..112
           TAKE_KW@106..110 "take"
           WHITESPACE@110..111 " "
-          NUMBER@111..112 "5"
+          LITERAL@111..112
+            NUMBER@111..112 "5"
       WHITESPACE@112..113 " "
       PIPE@113..114 "|"
       WHITESPACE@114..115 " "
@@ -122,7 +125,8 @@ SOURCE_FILE@0..213
           TOP_OPERATOR@154..164
             TOP_KW@154..157 "top"
             WHITESPACE@157..158 " "
-            NUMBER@158..159 "1"
+            LITERAL@158..159
+              NUMBER@158..159 "1"
             WHITESPACE@159..160 " "
             BY_KW@160..162 "by"
             WHITESPACE@162..163 " "
@@ -164,6 +168,7 @@ SOURCE_FILE@0..213
           TAKE_OPERATOR@205..211
             TAKE_KW@205..209 "take"
             WHITESPACE@209..210 " "
-            NUMBER@210..211 "1"
+            LITERAL@210..211
+              NUMBER@210..211 "1"
         WHITESPACE@211..212 " "
         R_BRACE@212..213 "}"

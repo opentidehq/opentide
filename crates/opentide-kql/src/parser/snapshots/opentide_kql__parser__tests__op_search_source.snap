@@ -33,4 +33,5 @@ SOURCE_FILE@0..54
       TAKE_OPERATOR@48..54
         TAKE_KW@48..52 "take"
         WHITESPACE@52..53 " "
-        NUMBER@53..54 "1"
+        LITERAL@53..54
+          NUMBER@53..54 "1"

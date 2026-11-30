@@ -48,7 +48,7 @@ snapshots! {
     calls: "T | where f(a, b = 1, *) and g() and count() > 0 and not(a == b)";
     sets_and_ranges: "T | where a in (1, 2) and b !in~ (\"x\") and c between (1 .. 3) and d matches regex \"x\" and e in (T2 | project x)";
     dynamic_and_toscalar: "T | where a == dynamic([1, -2, \"x\", {\"k\": [true, null],}]) and b == toscalar(U | count) and c == dynamic(null)";
-    keywords_are_names: "T | where by == on and has != count and kind has_any (1)";
+    keywords_are_names: "T | where on == step and from != count and kind has_any (1)";
     unknown_operator: "T | frobnicate a";
     quoted_names: "let n = 1;\nT | where ['a b'] == n";
 }
@@ -305,7 +305,7 @@ fn keywords_that_start_a_clause_need_the_clause() {
 fn a_quoted_name_after_an_expression_is_an_index() {
     for source in [
         "T | where step ['ResultType'] == \"0\"",
-        "T | where by ['a'] == 1 and on [\"b\"] == 2",
+        "T | where on ['a'] == 1 and step [\"b\"] == 2",
     ] {
         assert!(errors(source).is_empty(), "{source}: {:?}", errors(source));
         let tree = SyntaxNode::new_root(parse(source).green);
@@ -320,10 +320,11 @@ fn a_quoted_name_after_an_expression_is_an_index() {
 }
 
 /// Found by the differential: `with` starts an operator only in `facet`;
-/// elsewhere it is a name, and `project-reorder` after it a subtraction.
+/// elsewhere it is a name, and `project-reorder` after it a subtraction,
+/// which Kusto rejects: `project` and `asc` are no names (#1650).
 #[test]
 fn a_hyphen_keyword_after_with_is_an_operator_only_in_facet() {
-    assert!(errors("SigninLogs | with project-reorder * asc").is_empty());
+    assert!(!errors("SigninLogs | with project-reorder * asc").is_empty());
     assert!(errors("T | facet by a with project-away b").is_empty());
 }
 
@@ -334,10 +335,10 @@ fn a_hyphen_keyword_after_with_is_an_operator_only_in_facet() {
 #[test]
 fn a_hyphen_keyword_that_starts_an_expression_is_a_subtraction() {
     for source in [
-        "SecurityEvent | summarize count(project-away ) by bin(TimeGenerated, 1h), Computer",
+        "SecurityEvent | summarize count(make-series ) by bin(TimeGenerated, 1h), Computer",
         "T | extend z = strlen(mv-expand)",
-        "T | extend a = (project-away)",
-        "T | extend a = f(b, parse-where)",
+        "T | extend a = (make-series)",
+        "T | extend a = f(b, mv-apply)",
     ] {
         assert!(errors(source).is_empty(), "{source}: {:?}", errors(source));
         let tree = SyntaxNode::new_root(parse(source).green);
@@ -345,6 +346,14 @@ fn a_hyphen_keyword_that_starts_an_expression_is_a_subtraction() {
             tree.descendants().any(|n| n.kind() == K::ADDITIVE_EXPR),
             "{source}"
         );
+    }
+    // A subtraction of a word Kusto keeps is an error (#1650): `project`
+    // and `where` are no names.
+    for source in [
+        "SecurityEvent | summarize count(project-away ) by Computer",
+        "T | extend a = f(b, parse-where)",
+    ] {
+        assert!(!errors(source).is_empty(), "{source} parses");
     }
     // Where a sub-pipeline starts, it is still an operator.
     for source in [
@@ -905,5 +914,101 @@ fn forms_kusto_rejects_are_errors() {
         "T | extend y = f()()",
     ] {
         assert!(!errors(source).is_empty(), "{source} parses");
+    }
+}
+
+// #1650, round 2: forms Kusto parses that the parser rejected.
+snapshots! {
+    several_queries: "T | take 1; let x = 1; x;\nU";
+    scalar_query: "2 * 3 | take 1";
+    scalar_query_on_names: "T + 1; T.a; f(1) + 1; (-1)";
+    count_expressions: "T | take 1 + 1 | limit toint(n) | top -1 by x";
+    pipe_find: "T | find withsource=s in (U, V*) where x == 1 project a, b:long";
+    qualified_search_tables: "search in (database(\"d\").T, cluster(\"c\").database(\"d\").U*) \"x\" | find in (workspace(\"w\").['V']) where y";
+}
+
+/// #1650, round 2: what Kusto still rejects around those forms: an empty
+/// statement between two `;`, a `top` without its `by`, a scope call that
+/// names no table, and a control command after a query.
+#[test]
+fn round_two_forms_kusto_rejects_are_errors() {
+    for source in [
+        "T;;U",
+        "T | top 10",
+        "T | top by x",
+        "T | take",
+        "T | take 1 by x",
+        "search in (database(\"d\").) \"x\"",
+        "T | take 1;\n.show tables",
+    ] {
+        assert!(!errors(source).is_empty(), "{source} parses");
+    }
+    // A table stays a table: no expression source around a lone name or call.
+    for source in ["T", "f(1)", "database(\"d\").T", "(T)"] {
+        let tree = SyntaxNode::new_root(parse(source).green);
+        assert!(
+            !tree.descendants().any(|n| n.kind() == K::SCALAR_SOURCE),
+            "{source}"
+        );
+    }
+}
+
+// #1650, round 2: what Kusto rejects that the parser took.
+snapshots! {
+    reserved_word_as_column: "T | project a, long";
+    find_keyword_column: "find in (T) where x == 1 project kind, b:foo";
+    find_without_where: "find in (T) x == 1";
+    unknown_type: "datatable(a: foo)[]";
+}
+
+/// #1650, round 2: a word Kusto keeps is no bare name, a type must be one
+/// Kusto knows, and `find` needs its `where` after an option or an `in`
+/// list; each of these is an error, as Kusto reports it.
+#[test]
+fn round_two_false_accepts_are_errors() {
+    for source in [
+        "T | project long",
+        "T | project string",
+        "T | where where",
+        "T | extend y = to",
+        "T | summarize count() by long",
+        "print long",
+        "find in (T1) where x == 1 project long",
+        "find in (T1) where x == 1 project where",
+        "find in (T1) where x == 1 project kind",
+        "find in (T1) where x == 1 project a:foo",
+        "find in (T1) where x == 1 project a:uniqueidentifier",
+        "find in (T1) x == 1 project a",
+        "find withsource=src \"x\" project a",
+        "find kind=case_sensitive \"x\"",
+        "T | find in (U) x == 1",
+        "find foo=1 where x == 1",
+        "find dataScope=all where x == 1",
+        "find datascope=foo where x == 1",
+        "find hint.x=1 where x == 1",
+        "find kind=default datascope=all where x == 1",
+        "datatable(a:foo)[]",
+        "datatable(a:Long)[]",
+        "datatable(a:float)[]",
+        "let f = (a:foo) { 1 }; f(1)",
+        "T | parse x with a:foo",
+        "T | parse-kv x as (a:foo)",
+        "externaldata(a:foo)[\"u\"]",
+        "declare query_parameters(a:foo);\nT",
+    ] {
+        assert!(!errors(source).is_empty(), "{source} parses");
+    }
+    // What Kusto takes around them.
+    for source in [
+        "T | project ['long'], Long, kind",
+        "T | extend y = long(1), z = time(1), t = typeof(long), d = typeof(dynamic)",
+        "T | mv-expand x to typeof(foo)",
+        "find \"x\" project a",
+        "find x == 1",
+        "find datascope=hotcache kind=foo hint.remote=x where x == 1 project a:float, ['long']",
+        "datatable(a:guid, b:uniqueid, c:bool, d:int8)[]",
+        "T | sort by a asc nulls first | top-nested 3 of b by count()",
+    ] {
+        assert!(errors(source).is_empty(), "{source}: {:?}", errors(source));
     }
 }

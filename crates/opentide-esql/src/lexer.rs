@@ -295,8 +295,9 @@ fn block_comment(rest: &str, budget: &mut usize) -> Option<usize> {
 }
 
 /// A string literal at the start of `rest` (which begins with `"`): a
-/// triple-quoted one on one line, or a double-quoted one with escapes.
-fn string(rest: &str) -> Option<usize> {
+/// triple-quoted one on one line, or a double-quoted one with escapes. With
+/// none, whether the double-quoted reading ran to the end of `rest`.
+fn string(rest: &str) -> Result<usize, bool> {
     let bytes = rest.as_bytes();
     if rest.starts_with("\"\"\"") {
         // The body holds no line break and no run of three quotes.
@@ -308,7 +309,7 @@ fn string(rest: &str) -> Option<usize> {
                     .take(2)
                     .take_while(|&&b| b == b'"')
                     .count();
-                return Some(i + 3 + quotes);
+                return Ok(i + 3 + quotes);
             }
             i += 1;
         }
@@ -316,13 +317,13 @@ fn string(rest: &str) -> Option<usize> {
     let mut i = 1;
     while let Some(&b) = bytes.get(i) {
         match b {
-            b'"' => return Some(i + 1),
+            b'"' => return Ok(i + 1),
             b'\\' if bytes.get(i + 1).is_some_and(|&n| n != b'\n') => i += 2,
-            b'\\' | b'\r' | b'\n' => return None,
+            b'\\' | b'\r' | b'\n' => return Err(false),
             _ => i += 1,
         }
     }
-    None
+    Err(true)
 }
 
 /// A quoted identifier at the start of `rest` (which begins with a backtick):
@@ -366,6 +367,11 @@ struct Driver<'s> {
     /// `*/` after it, so none follows, and a later `/*` would not close
     /// either. Without it, `/*` repeated is read quadratically.
     no_block_close: bool,
+    /// Whether a `"` began a string that ran to the end of the source: every
+    /// later `"` is one the reading took as an escape (`\"`), and the reading
+    /// from it is that one's from the next byte on, so it finds no close
+    /// either. Without it, `\"` repeated after a `"` is read quadratically.
+    no_string_close: bool,
     /// What the readings of block comments may still cost (reading steps).
     budget: usize,
 }
@@ -389,10 +395,11 @@ impl Driver<'_> {
                 None => self.no_block_close = true,
             }
         }
-        if rest.starts_with('"')
-            && let Some(len) = string(rest)
-        {
-            return (K::STRING_LIT, len);
+        if rest.starts_with('"') && !self.no_string_close {
+            match string(rest) {
+                Ok(len) => return (K::STRING_LIT, len),
+                Err(at_end) => self.no_string_close = at_end,
+            }
         }
         let (text_kind, len) = match self.frame.mode {
             Mode::StartQuery | Mode::StartCommand => (
@@ -575,6 +582,7 @@ pub fn lex(source: &str) -> Vec<Lexeme> {
         seen: 0,
         after_in: false,
         no_block_close: false,
+        no_string_close: false,
         budget: 16 * source.len() + 200_000,
     };
     let mut out = Vec::new();

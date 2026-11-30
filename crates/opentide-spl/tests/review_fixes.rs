@@ -155,6 +155,22 @@ fn a_run_of_equals_after_a_command_is_linear() {
     });
 }
 
+/// Each empty `where` asks whether its pipeline is broken: that walked the
+/// whole query once per stage (2.2 s for 4,000 stages, 9.0 s for 8,000).
+#[test]
+fn many_empty_commands_are_linear() {
+    assert_linear("empty where stages", 1_000, |n| {
+        let _ = opentide_spl::analyze(&"| where ".repeat(n));
+    });
+    assert_linear("empty where stages in a subsearch", 1_000, |n| {
+        let _ = opentide_spl::analyze(&format!("a [{}]", "| where ".repeat(n)));
+    });
+    // The error at the end: a walk from the start found it last.
+    assert_linear("empty where stages before an error", 1_000, |n| {
+        let _ = opentide_spl::analyze(&format!("{} ]", "| where ".repeat(n)));
+    });
+}
+
 #[test]
 fn second_review_comparisons_do_not_chain_after_and_or() {
     same_verdict(&[

@@ -1162,7 +1162,7 @@ impl<'c> Compiler<'c> {
                 None
             }
             Err(FieldError::Unknown) => {
-                let f = crate::unknown_field_finding(name, &self.source, name_span);
+                let f = crate::check::unknown_field_finding(name, &self.source, name_span);
                 self.findings.push(f);
                 None
             }

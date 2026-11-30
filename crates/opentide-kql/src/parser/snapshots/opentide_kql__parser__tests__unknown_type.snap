@@ -1,0 +1,22 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"datatable(a: foo)[]\")"
+---
+SOURCE_FILE@0..19
+  QUERY@0..19
+    TABULAR_EXPRESSION@0..19
+      TABULAR_SOURCE@0..19
+        DATATABLE_EXPRESSION@0..19
+          DATATABLE_KW@0..9 "datatable"
+          L_PAREN@9..10 "("
+          DATATABLE_COLUMN@10..16
+            IDENT@10..11 "a"
+            COLON@11..12 ":"
+            WHITESPACE@12..13 " "
+            TYPE@13..16
+              IDENT@13..16 "foo"
+          R_PAREN@16..17 ")"
+          L_BRACKET@17..18 "["
+          R_BRACKET@18..19 "]"
+errors:
+12..13: `foo` is not a type

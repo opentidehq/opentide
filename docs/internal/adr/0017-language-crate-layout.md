@@ -25,7 +25,7 @@ Surveyed on `development` at `6ab7cb85`:
 |---|---|
 | Syntax kinds | `src/syntax.rs` (most); `src/syntax/kind.rs` (SPL) |
 | Lexer | `src/lexer.rs` (KQL, ES\|QL, EQL, CQL, YARA-L, Datadog); `src/syntax/lexer.rs` (SPL); inside `src/syntax.rs` (kuery, Lucene, Falco, Exabeam) |
-| Grammar | `src/parser.rs`, `src/parser/`; `src/syntax/parser.rs` (SPL); `src/cst.rs` (Exabeam, and Falco's second tree beside its `parser.rs`) |
+| Grammar | `src/parser.rs`, `src/parser/`; `src/syntax/parser.rs` (SPL); `src/cst.rs` (Exabeam, and Falco, whose `parser.rs` is the public port of libsinsp's parser, not the grammar) |
 | Checks | `check.rs` (CQL, Datadog, Exabeam, YARA), `diagnose.rs` (KQL), `semantics.rs` (EQL), `gates.rs` and `lib.rs` (ES\|QL), `analysis/checker.rs` (YARA-L), `syntax/analyze.rs` and `scan.rs` (SPL), inside `lib.rs` (kuery, Lucene, Falco) |
 | Highlight | `highlight.rs` (KQL, EQL, CQL), `analysis/highlight.rs` (YARA-L), inside `check.rs` (Datadog), `cst.rs` (Exabeam, YARA), `syntax/analyze.rs` (SPL), `lib.rs` (ES\|QL, kuery, Lucene, Falco) |
 | Hover, completion, signature help | `assist.rs` (CQL, Datadog, Exabeam), `editor.rs` (YARA, YARA-L), `lib.rs` (KQL, SPL, ES\|QL, EQL, kuery, Lucene, Falco) |
@@ -164,6 +164,19 @@ and these are exceptions in the table until YARA is moved: `highlight` (inside `
 (`editor.rs`), `long runs` (`cst_long_runs.rs`), `keywords` and `trees`. The subset is the
 exceptions owned by ADR 0012, and it is the only part of the table that stays.
 
+### 4a. Falco's grammar is `cst.rs`
+
+After [#1612](https://github.com/opentidehq/opentide/issues/1612) (#2250 to #2252) Falco has one
+tree: the grammar on opentide-parse is `src/cst.rs`, read through `falco.ungram`'s typed AST. Its
+`src/parser.rs` is a different thing: the public, step-for-step port of libsinsp's filter parser
+(`opentide_falco::parser::{parse, Expr, Span}`), which the analysis runs only where the tree cannot
+stand for it (`lower.rs`, `check.rs`). The survey above, written before #1612 landed, took
+`parser.rs` for the grammar. Renaming a public module to make the layout literal is a decision of
+its own, so the `parser` role stays Falco's `cst.rs` and the port is a domain module. The check
+reads this from `RELOCATED` in `xtask/src/languages.rs` (`("falco", "parser", "src/cst.rs")`):
+the role is held at that path only, so the port at the canonical path cannot stand for it. This
+is not an `EXCEPTIONS` entry: nothing is missing, and the table only shrinks.
+
 ### 5. Enforcement
 
 `cargo xtask check-languages` reads the layout from one table, role to path with its shape and
@@ -226,7 +239,7 @@ role does not apply: generated AST and conformance without a `.ungram`, and a ca
 | EQL | check (`semantics.rs`), assist (`lib.rs`), catalog and catalog model (`lib.rs`), trees (`parser_trees.rs`) |
 | kuery | lexer (`syntax.rs`), ungram (ADR 0012), check, highlight and assist (`lib.rs`), lexer corpus (none), parser corpus (`trees.rs`), parser depth (none) |
 | Lucene | lexer (`syntax.rs`), ungram (ADR 0012), check (`lib.rs`, `tree.rs`), highlight and assist (`lib.rs`), lexer corpus (none), parser corpus (`parses_corpus.rs`), parser depth (none), keywords (none) |
-| Falco | lexer (`syntax.rs`), ungram (#1612), check, highlight and assist (`lib.rs`), lexer corpus (none), parser corpus (`trees.rs`), parser depth (none) |
+| Falco | lexer (`syntax.rs`), ungram (#1612), check, highlight and assist (`lib.rs`), lexer corpus (none), parser corpus (`trees.rs`), parser depth (none); the parser role is `cst.rs` (§4a) |
 | CQL | trees (`parser_trees.rs`) |
 | YARA | the ADR 0012 subset (§4); highlight (`cst.rs`), assist (`editor.rs`), long runs (`cst_long_runs.rs`), keywords (none), trees (none) |
 | Exabeam | lexer (`syntax.rs`), parser (`cst.rs`), ungram (#1612), highlight (`cst.rs`), lexer corpus (none), parser corpus (`trees.rs`), parser depth (none) |

@@ -261,7 +261,8 @@ fn settings(tenant: &Json) -> Result<Settings, CompileError> {
 /// is `true`, or unset and off. Any other value, a `$NAME` placeholder
 /// included, is an error that names the key.
 pub fn enterprise_security(tenant: &Json) -> Result<bool, CompileError> {
-    deploy::setup_switch(tenant, "enterprise_security", false).map_err(|message| invalid(&message))
+    deploy::setup_switch(tenant, "enterprise_security", false)
+        .map_err(|error| invalid(&error.to_string()))
 }
 
 /// A value the block sets: not `null` and not an empty string, list or

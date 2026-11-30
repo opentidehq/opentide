@@ -14,6 +14,10 @@
 //! with its path, its shape (a file, or a file that may be a directory) and
 //! when it is required.
 //!
+//! A role one language keeps at another path, by decision, is in
+//! [`RELOCATED`]: the check then looks for it there and nowhere else, so the
+//! file at the canonical path (a different thing) cannot stand for it.
+//!
 //! The gaps that predate the check are in [`EXCEPTIONS`], each with the issue
 //! or ADR that owns it. An exception that no longer waives a missing artefact
 //! fails too, so the table only shrinks.
@@ -426,6 +430,25 @@ fn describe_role(role: &'static str) -> String {
     }
 }
 
+/// A role of [`LAYOUT`] that one language keeps at another path under its
+/// crate, by decision (ADR 0017 section 4a): `(language, role, path)`. The
+/// check looks for the role at that path only. Falco's grammar is `cst.rs`;
+/// its `parser.rs` is the public port of libsinsp's parser, a different
+/// thing that the role's canonical path would otherwise accept.
+pub const RELOCATED: &[(&str, &str, &str)] = &[("falco", "parser", "src/cst.rs")];
+
+/// The path of `slot` under the crate of `language`: the role's own, or where
+/// [`RELOCATED`] puts it.
+fn slot_path(language: &str, slot: &Slot) -> &'static str {
+    match slot.artefact {
+        Artefact::Layout(role) => RELOCATED
+            .iter()
+            .find(|(l, r, _)| *l == language && *r == role)
+            .map_or(slot.path, |(_, _, path)| path),
+        _ => slot.path,
+    }
+}
+
 /// A gap that predates the check, with what owns it.
 #[derive(Debug, Clone, Copy)]
 pub struct Exception {
@@ -466,12 +489,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         owner: "ADR 0012",
         why: "reads yara-x-parser's CST and AST: YARA-X is the language (#1225, decision 7.3)",
     },
-    Exception {
-        language: "spl",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "checks match SyntaxKind and walk children by hand",
-    },
     // ADR 0017's layout (#2239): each entry says where the role is today, or
     // "none" for a part the crate lacks. A crate's rename pull request removes
     // its entries.
@@ -479,7 +496,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("kql", "assist", "src/lib.rs"),
     layout("kql", "catalog", "src/tables.rs"),
     layout("kql", "catalog model", "src/tables_model.rs"),
-    layout("kql", "ast conformance", "tests/ast_accessors.rs"),
     layout("kql", "parser depth", "none in the crate"),
     layout("kql", "long runs", "none"),
     layout("kql", "trees", "none"),
@@ -497,28 +513,11 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("esql", "check", "src/gates.rs, src/lib.rs"),
     layout("esql", "highlight", "src/lib.rs"),
     layout("esql", "assist", "src/lib.rs"),
-    layout("esql", "long runs", "none"),
     layout("esql", "keywords", "none"),
     layout("esql", "trees", "tests/parser_snapshots.rs"),
-    layout("eql", "check", "src/semantics.rs"),
-    layout("eql", "assist", "src/lib.rs"),
-    layout("eql", "catalog", "src/lib.rs"),
-    layout("eql", "catalog model", "src/lib.rs"),
-    layout("eql", "trees", "tests/parser_trees.rs"),
-    layout("kuery", "lexer", "src/syntax.rs"),
-    layout("kuery", "check", "src/lib.rs"),
-    layout("kuery", "highlight", "src/lib.rs"),
-    layout("kuery", "assist", "src/lib.rs"),
-    layout("kuery", "lexer corpus", "none"),
-    layout("kuery", "parser corpus", "tests/trees.rs"),
-    layout("kuery", "parser depth", "none in the crate"),
     layout("lucene", "lexer corpus", "none"),
     layout("lucene", "parser depth", "none in the crate"),
     layout("lucene", "keywords", "none"),
-    layout("falco", "lexer", "src/syntax.rs"),
-    layout("falco", "check", "src/lib.rs"),
-    layout("falco", "highlight", "src/lib.rs"),
-    layout("falco", "assist", "src/lib.rs"),
     layout("falco", "lexer corpus", "none"),
     layout("falco", "parser corpus", "tests/trees.rs"),
     layout("falco", "parser depth", "none in the crate"),
@@ -536,11 +535,8 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("yaral", "check", "src/analysis/checker.rs"),
     layout("yaral", "highlight", "src/analysis/highlight.rs"),
     layout("yaral", "assist", "src/editor.rs"),
-    layout("yaral", "ast conformance", "tests/ast_accessors.rs"),
     layout("yaral", "parser depth", "none in the crate"),
     layout("yaral", "keywords", "none"),
-    layout("datadog", "lexer corpus", "none"),
-    layout("datadog", "parser corpus", "tests/trees.rs"),
     // YARA's subset (ADR 0012 §7.3, ADR 0017 §4): its syntax, lexer, grammar
     // and their tests are yara-x-parser's. These entries stay.
     yara_x("syntax"),
@@ -867,7 +863,7 @@ impl Files {
         let path = format!(
             "crates/opentide-{}/{}",
             language.id,
-            slot.path.replace("<id>", language.id)
+            slot_path(language.id, slot).replace("<id>", language.id)
         );
         self.is_file(&path)
             || (slot.shape == Shape::FileOrDir
