@@ -688,7 +688,7 @@ fn incomparable(report: &Report, previous: &Report) -> Option<String> {
 }
 
 /// The branch whose last result `--previous` is: bench.yml's `BASE_BRANCH`
-/// (integration/unified-core until the Unified Core merges into development).
+/// (development).
 fn base_branch() -> String {
     std::env::var("BASE_BRANCH")
         .ok()

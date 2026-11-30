@@ -37,9 +37,9 @@ so a failure on a base branch names the pull request that brought it.
 
 | Tier | Trigger | What runs |
 |------|---------|-----------|
-| **PR gate** | `pull_request` into `integration/unified-core`, `development`, `train/*`, or the branch below a stacked pull request; `merge_group` (the merge queue, once enabled: below) | Linux only; only the jobs the change needs (below). Target: 5 min warm, 8 cold |
-| **Full** | `push` to `main`, `development`, `integration/unified-core`, `train/*`; Run workflow `scope: full` | The gate's jobs with every path filter on, Linux only. Target: 10 min |
-| **Release** | A pull request into `development` from `integration/unified-core` or `release/*`, or labelled `release`; Run workflow `scope: release` | Everything, plus every package on every target, an install smoke test of each on its OS, the publish dry run and the docs. The only pull requests that run macOS and Windows |
+| **PR gate** | `pull_request` into `development`, `train/*`, or the branch below a stacked pull request; `merge_group` (the merge queue, once enabled: below) | Linux only; only the jobs the change needs (below). Target: 5 min warm, 8 cold |
+| **Full** | `push` to `main`, `development`, `train/*`; Run workflow `scope: full` | The gate's jobs with every path filter on, Linux only. Target: 10 min |
+| **Release** | A pull request into `development` from `release/*`, or labelled `release`; Run workflow `scope: release` | Everything, plus every package on every target, an install smoke test of each on its OS, the publish dry run and the docs. The only pull requests that run macOS and Windows |
 | **Nightly** | `schedule` (on `development`'s copy); Run workflow `scope: nightly` | Everything, plus the nightly set (below). Never gates; a failure opens or updates one issue labelled `nightly-failure` |
 
 **What a pull request's change affects.** The files it changes (`git diff base...head`) map to
@@ -102,7 +102,7 @@ checked before the next pull request builds on it.
 | `python` | Python is the packaging layer: **one** job, one pytest run (`-n 4`) of the package's surface (the SDK, the models, the plugin API, the console script) and the E2E suite (CLI, MCP and LSP over stdio), Python **3.14** with the coverage gate, on `native`'s wheel (`uv sync --no-install-project`, then `uv pip install` of the wheel, its `_native` module copied into `src/opentide/` for the tests, which import from `src/`; `UV_NO_SYNC=1`: nothing compiles). No shards; the tests marked `full_set` run nightly; `tests/test_ci` runs in `lint` |
 | `gitlab-ci-lint` | The pipeline `opentide setup ci gitlab` renders, linted (glint, gitlab-ci-verify) |
 | `docs` | `scripts/validate-docs.sh` (the site builds in opentidehq/website) and the docs tests that need no wheel (`tests/test_docs` but `test_docs_commands_golden.py` and `test_sdk_snippets.py`, the Python job's) |
-| `website` | **The website sync guard**: opentidehq/website's `main` with this run's own `docs/` at `vendor/opentide` (a sparse git checkout, whose `HEAD` the site stamps; this tree, not the branch the website's `.gitmodules` names, so the check holds on `integration/unified-core` too) and opentidehq/specifications' `main` at `vendor/specifications`; then the site's `pnpm install --frozen-lockfile` (pnpm by `pnpm/action-setup` from the website's `packageManager`, its store cached by `setup-node` on the website's lockfile) and **`pnpm check:upstream`**, the one command the site's hourly "Sync docs and deploy" uses to decide whether it takes a tree. The checks it runs are listed in the website's `AGENTS.md` ("Upstream checks") and nowhere here: the job follows when the website changes them, and `tests/test_ci` holds that it lists none. A tree the site would hold back fails the pull request instead of stopping the site's sync. When `docs/` changes (`website` in `changes.py`'s `CHECKS`) and on every push and nightly. Run it locally: check out the website, put this checkout's `docs/` (a git checkout) at `vendor/opentide` and the specifications at `vendor/specifications`, then `pnpm install` and `pnpm check:upstream` (`--report <file.json>` names the check that failed). opentidehq/specifications has the same guard (`website-sync.yml`) |
+| `website` | **The website sync guard**: opentidehq/website's `main` with this run's own `docs/` at `vendor/opentide` (a sparse git checkout, whose `HEAD` the site stamps; this tree, not the branch the website's `.gitmodules` names, so the check holds on any branch) and opentidehq/specifications' `main` at `vendor/specifications`; then the site's `pnpm install --frozen-lockfile` (pnpm by `pnpm/action-setup` from the website's `packageManager`, its store cached by `setup-node` on the website's lockfile) and **`pnpm check:upstream`**, the one command the site's hourly "Sync docs and deploy" uses to decide whether it takes a tree. The checks it runs are listed in the website's `AGENTS.md` ("Upstream checks") and nowhere here: the job follows when the website changes them, and `tests/test_ci` holds that it lists none. A tree the site would hold back fails the pull request instead of stopping the site's sync. When `docs/` changes (`website` in `changes.py`'s `CHECKS`) and on every push and nightly. Run it locally: check out the website, put this checkout's `docs/` (a git checkout) at `vendor/opentide` and the specifications at `vendor/specifications`, then `pnpm install` and `pnpm check:upstream` (`--report <file.json>` names the check that failed). opentidehq/specifications has the same guard (`website-sync.yml`) |
 | `facade-docs`, `facade-features`, `facade-tests`, `facade-semver`, `facade-reexports` | The `opentide` facade when its public API changes (`facade`), as five parallel jobs on the `full-set-Linux` compiler cache (one job ran them back to back for 20+ minutes): `cargo doc` with every feature as docs.rs builds it; the `cli` and `queries` features on their own; the default features' doctests and the build without the query engines; `cargo semver-checks` (0.51.0) on the facade against the first parent; and, through `scripts/ci/facade_semver.py`, on what it re-exports from the crates that define it (#1911), and on an item that moved between them at its facade path (#1985). The two semver jobs build the base and the change at once, each rustdoc JSON once, and keep the baseline's rustdoc JSON in `actions/cache` (`facade-semver-rustdoc-…` and `facade-reexports-rustdoc-…`, keyed on the toolchain and the base commit): a push to a base branch saves its own commit's, a pull request restores its base's and builds only on a miss (cargo-semver-checks runs on the two documents, built with its own flags). The gate needs each of the five |
 | `node` | `@opentide/opentide` (`bindings/node`): the napi-rs addon for linux-x64-gnu, the generated `index.js` and `index.d.ts` against the committed ones, and `npm test`; it compiles its own addon, so it starts beside `build`. Node's parity with the Python and Rust SDKs, byte for byte, is the conformance suite's (nightly and release pull requests) |
 | `wasm` | Every WebAssembly artifact, one compiler cache (`wasm`): `build-wasm.sh browser wasi cli` (the browser module and the WASI language server, pure Rust, smoke-tested; wasi-sdk only for the command line's C, `ring`; the WASI command line the VS Code extension runs, its size held to the .vsix's 15 MiB), tenant commands through `@opentide/wasi-host` in the WASI module, the npm packs; when `packages/` changes (`ts_packages`) and on every push and nightly also the native language server and command line and the TypeScript client against the native, worker and WASI servers. The WebAssembly targets' clippy is `engine-lint-variants`'s |
@@ -222,7 +222,7 @@ narrow its filter, or move it to the nightly.
 
 ## Required checks
 
-Branch protection on `development` and `integration/unified-core` requires **one** check, the
+Branch protection on `development` requires **one** check, the
 `gate` job: it passes when `changes` succeeded and every job it needs succeeded or was skipped
 (a job is skipped exactly when the change does not need it), and fails on any failure or
 cancellation (`if: always()`: a failed job must not skip it, since a skipped required check
@@ -245,7 +245,7 @@ To set it (a repository admin): **Settings → Rules → Rulesets → New rulese
 ruleset**; name it `development`, Enforcement status **Active**; **Target branches → Add target →
 Include by pattern** `development`; tick **Require status checks to pass**, then **Add checks**
 and add `PR gate` (it appears once it has run on a pull request; choose the GitHub Actions
-source); **Create**. For `integration/unified-core`, the same with that pattern. With classic
+source); **Create**. For another base, such as a `train/*`, the same with that pattern. With classic
 branch protection: **Settings → Branches** → the rule → **Require status checks to pass before
 merging** → add `PR gate`, remove the others → **Save changes**.
 
@@ -301,7 +301,7 @@ trigger stays harmless.
   `deploy --dry-run` and `generate docs` open no network connection, then `cargo xtask bench
   --check --require-reference` against `tests/bench/budgets.toml` and the `bench-<engine>`
   artifact of the last successful run on the comparison base, `BASE_BRANCH`
-  (`integration/unified-core` until the Unified Core merges into development), on the same CPU
+  (`development`), on the same CPU
   (a command compared with nothing fails). The rules
   (10% over the base branch's last result or the oracle baseline of the runner's CPU, the absolute
   plan section 11 target for `rust`, the noise floor, the ceiling on an unrecorded CPU, the
@@ -355,7 +355,7 @@ assembled, smoke-tested as a user installs it and scanned by the antivirus gate)
 attests every artifact, tags `vX.Y.Z` with the GitHub Release, verifies the
 published assets, and publishes to PyPI, crates.io and npm with trusted publishing, so a cloud
 session can release. **Release candidates are internal**: `internal_candidate: N`, from
-`integration/unified-core` or `development`, builds and smoke-tests everything the same way,
+`development`, builds and smoke-tests everything the same way,
 pushes the tag `vX.Y.Z-rc.N` and creates a **draft** GitHub pre-release with every binary, wheel,
 sdist, crate and npm tarball (SHA256SUMS, PACKAGES-SHA256SUMS, the SBOMs); it publishes nothing to
 PyPI, crates.io or npm and mints no OIDC token, so the maintainer tests a candidate before
@@ -384,8 +384,7 @@ workflow's shape (which jobs may mint an OIDC token, what runs before what).
 `publish-pypi.yml` (PyPI) and `engine-release.yml` (the engine's `engine-v*` releases) retired into
 it: no more `engine-v*` tags. The assets keep language-server's names with the product's version
 (`highlights-v1.0.0.zip`, `opentide-lsp-v1.0.0-<target>`); each asset's attestation is signed by
-`opentidehq/opentide/.github/workflows/publish.yml` on `development` (a candidate's, on the branch it
-ran from: `development` or `integration/unified-core`).
+`opentidehq/opentide/.github/workflows/publish.yml` on `development` (a candidate's too).
 
 ## Local parity
 

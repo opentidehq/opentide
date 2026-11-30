@@ -5,7 +5,7 @@ description: How the release train publishes opentide to PyPI with OIDC, with no
 
 # PyPI trusted publishing
 
-[`.github/workflows/publish.yml`](../../.github/workflows/publish.yml), the release train (UC-5.5, [#840](https://github.com/opentidehq/opentide/issues/840)), publishes opentide's wheels and sdist to PyPI with [OIDC trusted publishing](https://docs.pypi.org/trusted-publishers/), with the crates, the npm packages and the GitHub Release of the same version. There is no PyPI token in GitHub secrets. It runs from **Run workflow** on `development` (a release candidate also from `integration/unified-core`): a pushed `v*` tag or a GitHub Release made by hand publishes nothing. [Publishing names and trusted publishers](./publishing.md) covers every registry; this page is PyPI's part.
+[`.github/workflows/publish.yml`](../../.github/workflows/publish.yml), the release train (UC-5.5, [#840](https://github.com/opentidehq/opentide/issues/840)), publishes opentide's wheels and sdist to PyPI with [OIDC trusted publishing](https://docs.pypi.org/trusted-publishers/), with the crates, the npm packages and the GitHub Release of the same version. There is no PyPI token in GitHub secrets. It runs from **Run workflow** on `development`: a pushed `v*` tag or a GitHub Release made by hand publishes nothing. [Publishing names and trusted publishers](./publishing.md) covers every registry; this page is PyPI's part.
 
 The wheels and the sdist are built by maturin (`[tool.maturin]` in `pyproject.toml`), at the Cargo workspace's version, which `scripts/engine/release.py bump` sets in the release's pull request and the guard checks against the newest dated `CHANGELOG.md` heading (`release.py lockstep`). A candidate's version (`X.Y.ZrcN`) is written into `bindings/python/` in the workflow's checkout (`release.py pypi-version`).
 
@@ -15,7 +15,7 @@ The wheels and the sdist are built by maturin (`[tool.maturin]` in `pyproject.to
 |-------|---------|-----------|-------------|---------|
 | pypi.org | `opentide` (exists) | `opentidehq` / `opentide` / `publish.yml` | `pypi` | a release, and a release candidate (`release_candidate: N`) as a pre-release |
 
-There is no TestPyPI publisher. Until UC-5.5, `publish-pypi.yml` published with environment `pypi`; its publisher is removed after the first release from `publish.yml`. The step that adds the new one is [step 10 of the maintainer steps](./publishing.md#10-at-uc-55-publishyml). The GitHub environment `pypi` must allow the branches the workflow runs from (**Settings**, **Environments**): `development`, and `integration/unified-core` while release candidates run from there.
+There is no TestPyPI publisher. Until UC-5.5, `publish-pypi.yml` published with environment `pypi`; its publisher is removed after the first release from `publish.yml`. The step that adds the new one is [step 10 of the maintainer steps](./publishing.md#10-at-uc-55-publishyml). The GitHub environment `pypi` must allow the branches the workflow runs from (**Settings**, **Environments**): `development`, from which a release and a candidate both run.
 
 GitHub sends `repository_owner: opentidehq` (lowercase) and the job's environment in the OIDC claims; PyPI compares them, and the workflow file name, exactly.
 
@@ -28,7 +28,7 @@ Once the notes PR has merged and the crates are at the version (`scripts/engine/
 3. The **GitHub Release** job creates the tag `vX.Y.Z` on that commit, with the notes file as its body, marked Latest.
 4. **Publish to PyPI** uploads with `skip-existing`, after refusing files of any other version than the guard approved or a missing platform, then waits until PyPI lists every file. A release notifies the website.
 
-A **release candidate** (`release_candidate: N`, for the Rust-core transition; [Release candidates](./publishing.md#release-candidates-the-rust-core-transition)) does the same for `vX.Y.Z-rc.N`, from `integration/unified-core` or `development`, with the same environment `pypi`: the files, versioned `X.Y.ZrcN`, go to pypi.org as a pre-release, which pip and uv install only when asked (`pip install --pre opentide`, `uv pip install --prerelease=allow opentide`) or pinned exactly, and the last job installs `opentide==X.Y.ZrcN` from there. It does not notify the website.
+A **release candidate** (`release_candidate: N`, for the Rust-core transition; [Release candidates](./publishing.md#release-candidates-the-rust-core-transition)) does the same for `vX.Y.Z-rc.N`, from `development`, with the same environment `pypi`: the files, versioned `X.Y.ZrcN`, go to pypi.org as a pre-release, which pip and uv install only when asked (`pip install --pre opentide`, `uv pip install --prerelease=allow opentide`) or pinned exactly, and the last job installs `opentide==X.Y.ZrcN` from there. It does not notify the website.
 
 **CDN delay:** for about 10–15 minutes after a successful upload, PyPI's CDN can serve stale data. `/pypi/opentide/json` is cached for 900 s and `/simple/opentide/` for 600 s. During that window `pip install opentide==X.Y.Z` can report "No matching distribution", or `https://pypi.org/pypi/opentide/X.Y.Z/json` can list only some of the files. Wait, and install with `uv pip install --no-cache --index-url https://pypi.org/simple`. Do not retag or re-publish.
 
