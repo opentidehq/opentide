@@ -31,6 +31,7 @@ SOURCE_FILE@0..29
           TAKE_OPERATOR@23..29
             TAKE_KW@23..27 "take"
             WHITESPACE@27..28 " "
-            NUMBER@28..29 "1"
+            LITERAL@28..29
+              NUMBER@28..29 "1"
 errors:
-29..29: expected `)` (expected `|`, `)`)
+29..29: expected `)` (expected `|`, `)`, `+`, `-`, `*`, `/`, `%`, `and`, `or`)

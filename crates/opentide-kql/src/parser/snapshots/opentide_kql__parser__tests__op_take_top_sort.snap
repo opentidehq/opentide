@@ -14,21 +14,24 @@ SOURCE_FILE@0..101
       TAKE_OPERATOR@4..10
         TAKE_KW@4..8 "take"
         WHITESPACE@8..9 " "
-        NUMBER@9..10 "5"
+        LITERAL@9..10
+          NUMBER@9..10 "5"
       WHITESPACE@10..11 " "
       PIPE@11..12 "|"
       WHITESPACE@12..13 " "
       LIMIT_OPERATOR@13..20
         LIMIT_KW@13..18 "limit"
         WHITESPACE@18..19 " "
-        NUMBER@19..20 "3"
+        LITERAL@19..20
+          NUMBER@19..20 "3"
       WHITESPACE@20..21 " "
       PIPE@21..22 "|"
       WHITESPACE@22..23 " "
       TOP_OPERATOR@23..52
         TOP_KW@23..26 "top"
         WHITESPACE@26..27 " "
-        NUMBER@27..28 "5"
+        LITERAL@27..28
+          NUMBER@27..28 "5"
         WHITESPACE@28..29 " "
         BY_KW@29..31 "by"
         WHITESPACE@31..32 " "

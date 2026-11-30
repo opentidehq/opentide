@@ -65,6 +65,12 @@ fn paren_subquery(p: &mut P<'_>) {
 /// A table, a call, a parenthesised pipeline, or a source operator.
 /// Also what a `join` or `lookup` reads on its right.
 fn source(p: &mut P<'_>) {
+    if at_scalar_source(p) {
+        let m = p.start();
+        expr::expr(p);
+        p.done(m, K::SCALAR_SOURCE);
+        return;
+    }
     let next = p.nth(1);
     match p.current() {
         K::L_PAREN => {
@@ -92,6 +98,64 @@ fn source(p: &mut P<'_>) {
         _ => table_name(p),
     }
 }
+
+/// Whether the source is an expression (`2 * 3`, `-1`, `"x"`, `T + 1`,
+/// `T.a`, `f(1) + 1`): Kusto reads any expression as a query. A literal or a
+/// sign starts one; a name or a call is one only when an operator, a `.` or
+/// a test follows it (`T`, `f(1)` and `database("d").T` stay tables), and a
+/// source keyword (`search *`, `find in (T)`, `print`) never is.
+fn at_scalar_source(p: &P<'_>) -> bool {
+    match p.current() {
+        K::STRING
+        | K::NUMBER
+        | K::TIMESPAN
+        | K::TYPED_LITERAL
+        | K::BOOLEAN
+        | K::NULL_KW
+        | K::MINUS
+        | K::PLUS => true,
+        K::DYNAMIC_KW | K::TOSCALAR_KW => p.nth(1) == K::L_PAREN,
+        K::PRINT_KW
+        | K::UNION_KW
+        | K::DATATABLE_KW
+        | K::EXTERNALDATA_KW
+        | K::EXTERNAL_DATA_KW
+        | K::RANGE_KW
+        | K::MATERIALIZE_KW
+        | K::SEARCH_KW
+        | K::FIND_KW => false,
+        _ if p.name_at(0) => {
+            let after = if p.nth(1) == K::L_PAREN {
+                p.after_group(1)
+            } else {
+                1
+            };
+            match p.nth(after) {
+                // `T.a`; after a call, a `.` is a scope's table
+                // (`database("d").T`), or an error (`DATABASE("d").T`).
+                K::DOT => after == 1,
+                K::IN_KW => p.nth(after + 1) == K::L_PAREN,
+                K::PLUS
+                | K::MINUS
+                | K::STAR
+                | K::SLASH
+                | K::PERCENT
+                | K::CMP_OP
+                | K::SET_OP
+                | K::BETWEEN_OP
+                | K::MATCHES_KW
+                | K::AND_KW
+                | K::OR_KW => true,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// The functions that name another scope's table: `cluster("c")`,
+/// `database("d")`, `workspace("w")`, `app("a")`, spelt in lower case.
+const SCOPES: [&str; 4] = ["cluster", "database", "workspace", "app"];
 
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".
 fn table_name(p: &mut P<'_>) {
@@ -131,9 +195,7 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
         if !(p.name_at(0) && p.nth(1) == K::L_PAREN) {
             return None;
         }
-        ["cluster", "database", "workspace", "app"]
-            .into_iter()
-            .find(|scope| p.0.nth_text(0) == *scope)
+        SCOPES.into_iter().find(|scope| p.0.nth_text(0) == *scope)
     };
     let Some(first) = scope(p) else {
         expr::function_call(p);
@@ -231,17 +293,21 @@ fn operator(p: &mut P<'_>) {
                 K::LIMIT_OPERATOR
             };
             p.bump();
-            // `take -1`, `take - 1`: Kusto takes a signed count.
-            if matches!(p.current(), K::MINUS | K::PLUS) && p.nth(1) == K::NUMBER {
-                p.bump();
-            }
-            p.expect(K::NUMBER);
+            // `take -1`, `take 1 + 1`, `take toint(n)`: the count is an
+            // expression to Kusto.
+            expr::expr(p);
             kind
         }
         K::TOP_KW => {
             p.bump();
-            p.expect(K::NUMBER);
-            if p.eat(K::BY_KW) {
+            // `top by x`: the count is missing, not a column named `by`.
+            if p.at(K::BY_KW) {
+                p.error("expected an expression");
+            } else {
+                expr::expr(p);
+            }
+            // Kusto requires the `by`: `top 10` alone is an error.
+            if p.expect(K::BY_KW) {
                 list(p, sort_item);
             }
             K::TOP_OPERATOR
@@ -378,12 +444,11 @@ fn operator(p: &mut P<'_>) {
             }
             K::GRAPH_MARK_COMPONENTS_OPERATOR
         }
-        K::FIND_KW
-        | K::INVOKE_KW
-        | K::GETSCHEMA_KW
-        | K::SAMPLE_KW
-        | K::EXTERNALDATA_KW
-        | K::CONSUME_KW => {
+        K::FIND_KW => {
+            find_rest(p);
+            K::FIND_OPERATOR
+        }
+        K::INVOKE_KW | K::GETSCHEMA_KW | K::SAMPLE_KW | K::EXTERNALDATA_KW | K::CONSUME_KW => {
             p.bump();
             if expr::at_expr_start(p) {
                 expr::expr(p);
@@ -724,9 +789,16 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
     true
 }
 
-/// One table of a search's `in` list: a name, or a pattern.
+/// One table of a search's `in` list: a name, a pattern, or a table in
+/// another scope (`database("d").T`, `cluster("c").database("d").T*`).
 fn search_table(p: &mut P<'_>) {
-    if !table_run(p, None) && !p.eat(K::QUOTED_IDENT) {
+    if p.name_at(0)
+        && p.nth(1) == K::L_PAREN
+        && SCOPES.contains(&p.nth_text(0))
+        && p.nth(p.after_group(1)) == K::DOT
+    {
+        call_or_qualified_table(p, true);
+    } else if !table_run(p, None) && !p.eat(K::QUOTED_IDENT) {
         p.expect_name();
     }
 }
@@ -1071,18 +1143,24 @@ fn with_options(p: &mut P<'_>) {
 /// `search "x"`, `search in (A, B) x`, `find in (T) where x`.
 fn search_source(p: &mut P<'_>) {
     let m = p.start();
-    let find = p.at(K::FIND_KW);
-    p.bump();
-    if find {
-        options(p);
+    if p.at(K::FIND_KW) {
+        find_rest(p);
     } else {
+        p.bump();
         search_options(p);
-    }
-    search_body(p, find);
-    if find && p.at(K::PROJECT_KW) {
-        find_project(p);
+        search_body(p, false);
     }
     p.done(m, K::SEARCH_SOURCE);
+}
+
+/// `find in (T) where x project a`, at the start of a query or after a pipe.
+fn find_rest(p: &mut P<'_>) {
+    p.bump();
+    options(p);
+    search_body(p, true);
+    if p.at(K::PROJECT_KW) {
+        find_project(p);
+    }
 }
 
 /// The options `search` takes, as Kusto reads them: `kind` with one
