@@ -10,6 +10,9 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::Write as _;
 use std::path::Path;
 
@@ -1253,7 +1256,7 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// `git` in `dir`, with a fixed identity and no system or user config.
 fn git(dir: &Path, args: &[&str]) {
-    let output = std::process::Command::new("git")
+    let output = isolate::command(&mut std::process::Command::new("git"))
         .args([
             "-c",
             "init.defaultBranch=main",
@@ -1262,8 +1265,6 @@ fn git(dir: &Path, args: &[&str]) {
         ])
         .args(args)
         .current_dir(dir)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .envs([
             ("GIT_AUTHOR_NAME", "t"),
             ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
