@@ -322,6 +322,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
+| [`harfanglab_sigma_condition`](#harfanglab_sigma_condition) | A HarfangLab Sigma `condition` names a selection the block does not define, or a `1 of`/`all of` pattern that matches none. |
+| [`harfanglab_sigma_modifier`](#harfanglab_sigma_modifier) | A HarfangLab Sigma selection uses a modifier the Sigma specification does not define. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
@@ -5933,6 +5935,79 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_sigma_condition
+
+A HarfangLab Sigma `condition` names a selection the block does not define, or a `1 of`/`all of` pattern that matches none.
+
+Severity: error. Reported by `opentide validate` (its `schema` check), `opentide lint` and the editor on a HarfangLab rule (`harfanglab`) with a `sigma` block, at its `condition`. Each name in the condition (`selection`, `filter`), and each `1 of <pattern>` or `all of <pattern>` pattern (`selection_*`), must be the `name` of an entry of `sigma.selections`; `1 of them` and `all of them` need at least one selection. `and`, `or`, `not` and parentheses are read in any case, and an aggregation after a `|` is not read. HarfangLab refuses a rule whose condition names a selection it does not define, at deploy. The message names the selection and, when one is close to it, the one it may mean.
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    sigma:
+      logsource:
+        category: process_creation
+        product: windows
+      selections:
+        - name: selection
+          field: Image
+          value: cmd.exe
+          modifiers:
+            - endswith
+      condition: selection and not filter   # no selection named filter
+```
+
+### How to fix
+
+Define the selection under `sigma.selections` with the same `name`, or correct the name in `condition` (names are case-sensitive). A pattern such as `filter_*` needs at least one selection whose name matches. Then run `opentide validate` again.
+
+```yaml
+      selections:
+        - name: selection
+          field: Image
+          value: cmd.exe
+          modifiers:
+            - endswith
+        - name: filter
+          field: ParentImage
+          value: explorer.exe
+          modifiers:
+            - endswith
+      condition: selection and not filter
+```
+
+## harfanglab_sigma_modifier
+
+A HarfangLab Sigma selection uses a modifier the Sigma specification does not define.
+
+Severity: warning. Reported by `opentide lint` (its `queries` check) and `opentide validate` on a HarfangLab rule (`harfanglab`) with a `sigma` block, at the entry of `sigma.selections.<N>.modifiers`. `opentide validate` does not fail on it. The modifiers are checked against the Sigma specification's list: `all`, `base64`, `base64offset`, `cased`, `cidr`, `contains`, `endswith`, `exists`, `expand`, `fieldref`, `gt`, `gte`, `lt`, `lte`, `neq`, `re` with its flags `i`, `m` and `s`, `startswith`, `utf16`, `utf16be`, `utf16le`, `wide`, `windash`, and the time parts `minute`, `hour`, `day`, `week`, `month` and `year`. They are lowercase. An entry written as `contains|all` is read as two modifiers. No HarfangLab document lists the modifiers it takes, so a modifier outside the specification may still be one HarfangLab accepts; a misspelling such as `contians` is not, and it deploys as part of the field name (`CommandLine|contians`).
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    sigma:
+      selections:
+        - name: selection
+          field: CommandLine
+          value: mimikatz
+          modifiers:
+            - contians   # not a modifier
+      condition: selection
+```
+
+### How to fix
+
+Write the modifier as the Sigma specification does, in lowercase. The message names the nearest one when there is one. Then run `opentide lint --check queries` again.
+
+```yaml
+          modifiers:
+            - contains
+```
 
 ## harfanglab_yara_context
 
