@@ -31,8 +31,7 @@
     clippy::too_many_lines,
     reason = "engine dispatchers match every node kind in one function"
 )]
-use opentide_core::{Diagnostic, Severity, codes};
-use opentide_highlight::HighlightToken;
+use opentide_core::{Severity, codes};
 use std::collections::BTreeMap;
 
 mod assist;
@@ -145,10 +144,7 @@ impl Context {
     }
 }
 
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// Analyze a condition with no block around it (a raw `.falco` file).
 pub fn analyze(source: &str) -> AnalyzeResult {
@@ -169,12 +165,8 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         _setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
-        let r = analyze(source);
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+    ) -> AnalyzeResult {
+        analyze(source)
     }
 
     fn hover(

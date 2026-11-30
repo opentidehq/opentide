@@ -505,4 +505,14 @@ mod tests {
             }
         }
     }
+
+    /// Falco's and Exabeam's `analyze` return the one
+    /// [`opentide_highlight::AnalyzeResult`] (#1953), as the other query
+    /// crates' do: a crate that declared a struct of its own would not
+    /// compile here.
+    #[test]
+    fn falco_and_exabeam_analyze_into_the_shared_result() {
+        use opentide_highlight::AnalyzeResult;
+        let _: [AnalyzeResult; 2] = [opentide_falco::analyze(""), opentide_exabeam::analyze("")];
+    }
 }
