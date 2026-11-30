@@ -66,10 +66,10 @@ pub fn with_plugins(
         match platform {
             Ok(platform) => {
                 let id = platform.id().to_owned();
-                if let Err(message) = registry.register(platform) {
+                if let Err(refused) = registry.register(platform) {
                     errors.push(PluginError {
                         platform: id,
-                        message,
+                        message: refused.to_string(),
                     });
                 }
             }

@@ -1451,31 +1451,76 @@ pub const CHECK_WARNING: &str = "elasticsearch_check_warning";
 /// `elastic` block (`block`), as `deploy_plan` and `opentide deploy` write
 /// it; or the Kibana rule alone, with no block. The rule's `rule_id` must be
 /// `rule_id`, the one the deploy looks the rule up by.
-fn deploy_body(body: &[u8], rule_id: &str) -> Result<(Json, Option<Json>), String> {
-    let body: Json = serde_json::from_slice(body)
-        .map_err(|error| format!("the compiled body is not JSON: {error}"))?;
+fn deploy_body(body: &[u8], rule_id: &str) -> Result<(Json, Option<Json>), BodyError> {
+    let body: Json = serde_json::from_slice(body).map_err(BodyError::NotJson)?;
     let (payload, block) = match (body.get("payload"), body.get("block")) {
         (Some(payload @ Json::Object(_)), None) => (payload.clone(), None),
         (Some(payload @ Json::Object(_)), Some(block @ Json::Object(_))) => {
             (payload.clone(), Some(block.clone()))
         }
-        (Some(Json::Object(_)), Some(_)) => {
-            return Err("the body's block is not an elastic block".to_owned());
-        }
-        (Some(_), _) => return Err("the body's payload is not a Kibana rule".to_owned()),
-        (None, Some(_)) => return Err("the body has a block but no payload".to_owned()),
+        (Some(Json::Object(_)), Some(_)) => return Err(BodyError::BlockNotElastic),
+        (Some(_), _) => return Err(BodyError::PayloadNotRule),
+        (None, Some(_)) => return Err(BodyError::BlockWithoutPayload),
         (None, None) if body.as_object().is_some() => (body, None),
-        (None, None) => return Err("the compiled body is not a Kibana rule".to_owned()),
+        (None, None) => return Err(BodyError::NotRule),
     };
     match payload.get("rule_id").and_then(Json::as_str) {
         Some(id) if id == rule_id => Ok((payload, block)),
-        Some(id) => Err(format!(
-            "the Kibana rule's rule_id is {id:?}, not the request's {rule_id:?}"
-        )),
-        None => Err(format!(
-            "the Kibana rule has no rule_id; the request's is {rule_id:?}"
-        )),
+        Some(id) => Err(BodyError::OtherRuleId {
+            found: id.to_owned(),
+            wanted: rule_id.to_owned(),
+        }),
+        None => Err(BodyError::NoRuleId {
+            wanted: rule_id.to_owned(),
+        }),
     }
+}
+
+impl BodyError {
+    /// The tenant's refusal of the rule, in this error's words.
+    fn refusal(&self, tenant: &str) -> DeployError {
+        DeployError::from(ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            self.to_string(),
+            None,
+        ))
+    }
+}
+
+/// Why a deploy request's body is not the rule it names: its text is the
+/// refusal the deploy reports.
+#[derive(Debug, thiserror::Error)]
+enum BodyError {
+    /// The body is not JSON.
+    #[error("the compiled body is not JSON: {0}")]
+    NotJson(serde_json::Error),
+    /// `block` is not an object.
+    #[error("the body's block is not an elastic block")]
+    BlockNotElastic,
+    /// `payload` is not an object.
+    #[error("the body's payload is not a Kibana rule")]
+    PayloadNotRule,
+    /// `block` with no `payload`.
+    #[error("the body has a block but no payload")]
+    BlockWithoutPayload,
+    /// Neither a wrapped body nor a Kibana rule.
+    #[error("the compiled body is not a Kibana rule")]
+    NotRule,
+    /// The rule's `rule_id` is not the request's.
+    #[error("the Kibana rule's rule_id is {found:?}, not the request's {wanted:?}")]
+    OtherRuleId {
+        /// The rule's.
+        found: String,
+        /// The request's.
+        wanted: String,
+    },
+    /// The rule has no `rule_id`.
+    #[error("the Kibana rule has no rule_id; the request's is {wanted:?}")]
+    NoRuleId {
+        /// The request's.
+        wanted: String,
+    },
 }
 
 impl Prober for Elastic {
@@ -1555,9 +1600,8 @@ impl Deployer for Elastic {
             let (payload, block) = if request.operation == Operation::Delete {
                 (Json::Null, None)
             } else {
-                deploy_body(&request.body, &request.rule_id).map_err(|message| {
-                    DeployError::from(ConnectorError::refused(PLATFORM, tenant, message, None))
-                })?
+                deploy_body(&request.body, &request.rule_id)
+                    .map_err(|error| error.refusal(tenant))?
             };
             let rule = ElasticRule {
                 rule_id: request.rule_id.clone(),
@@ -2743,6 +2787,41 @@ pub fn advisories(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A body that is not the rule the request names is refused with the
+    /// text the deploy has always reported, one variant for each.
+    #[test]
+    fn a_deploy_body_that_is_not_the_rule_is_refused_in_words() {
+        let refused = |body: &str| deploy_body(body.as_bytes(), "r-1").unwrap_err().to_string();
+        assert!(refused("{").starts_with("the compiled body is not JSON: "));
+        assert_eq!(
+            refused(r#"{"payload": {"rule_id": "r-1"}, "block": 1}"#),
+            "the body's block is not an elastic block"
+        );
+        assert_eq!(
+            refused(r#"{"payload": 1}"#),
+            "the body's payload is not a Kibana rule"
+        );
+        assert_eq!(
+            refused(r#"{"block": {}}"#),
+            "the body has a block but no payload"
+        );
+        assert_eq!(refused("[]"), "the compiled body is not a Kibana rule");
+        assert_eq!(
+            refused(r#"{"payload": {"rule_id": "r-2"}}"#),
+            "the Kibana rule's rule_id is \"r-2\", not the request's \"r-1\""
+        );
+        assert_eq!(
+            refused(r#"{"payload": {}}"#),
+            "the Kibana rule has no rule_id; the request's is \"r-1\""
+        );
+        // A bare Kibana rule and a wrapped one both pass.
+        let (payload, block) = deploy_body(br#"{"rule_id": "r-1"}"#, "r-1").unwrap();
+        assert_eq!(payload.get("rule_id").and_then(Json::as_str), Some("r-1"));
+        assert!(block.is_none());
+        let wrapped = br#"{"payload": {"rule_id": "r-1"}, "block": {"type": "query"}}"#;
+        assert!(deploy_body(wrapped, "r-1").unwrap().1.is_some());
+    }
 
     /// The JSON text `text` as a rule body.
     fn rule_json(text: &str) -> Json {

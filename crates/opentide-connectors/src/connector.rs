@@ -1132,6 +1132,15 @@ impl std::fmt::Debug for Registry {
     }
 }
 
+/// Why [`Registry::register`] refuses a platform: its text is a plugin's load
+/// failure ([`crate::plugin::PluginError`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("platform {id} is already registered")]
+pub struct AlreadyRegistered {
+    /// The identifier a platform of the registry already has.
+    pub id: String,
+}
+
 impl Registry {
     /// An empty registry.
     pub fn new() -> Self {
@@ -1140,9 +1149,15 @@ impl Registry {
 
     /// Adds *platform*. A second platform with an identifier already
     /// registered is refused: a plugin cannot replace a built-in platform.
-    pub fn register(&mut self, platform: Box<dyn Platform>) -> Result<(), String> {
+    ///
+    /// # Errors
+    ///
+    /// [`AlreadyRegistered`], naming the identifier.
+    pub fn register(&mut self, platform: Box<dyn Platform>) -> Result<(), AlreadyRegistered> {
         if self.get(platform.id()).is_some() {
-            return Err(format!("platform {} is already registered", platform.id()));
+            return Err(AlreadyRegistered {
+                id: platform.id().to_owned(),
+            });
         }
         self.platforms.push(platform);
         Ok(())

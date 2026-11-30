@@ -347,42 +347,66 @@ impl<'a> Client<'a> {
     }
 }
 
+/// Why a telemetry query is refused: its text is the refusal a query run
+/// reports.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TelemetryQueryError {
+    /// The text holds every private-use character, so none can stand in for
+    /// a backslash.
+    #[error("cannot read the telemetry query: it holds every private-use character")]
+    Unreadable,
+    /// A quotation is not closed.
+    #[error("cannot read the telemetry query: No closing quotation")]
+    UnclosedQuotation,
+    /// The query is empty or starts with a word that is no telemetry source.
+    #[error("a HarfangLab query starts with a telemetry source")]
+    NoSource,
+    /// A word after the source that is not `field=value`.
+    #[error("'{0}' is not a field=value filter")]
+    NotAFilter(String),
+    /// A field the command's own options set.
+    #[error("{0} is set from --since, --from, --to and --limit")]
+    Reserved(String),
+}
+
 /// `(source, filters)` of `SOURCE field=value ...` (`parse_telemetry_query`).
 ///
 /// The words are split as a shell splits them (the `shlex` crate): quotes
 /// group, and a backslash is part of the word, as in a Windows path, not an
 /// escape. A word that starts with `#` starts a comment.
-pub fn parse_telemetry_query(text: &str) -> Result<(String, Vec<(String, String)>), String> {
+///
+/// # Errors
+///
+/// [`TelemetryQueryError`]: why the text is no source with filters.
+pub fn parse_telemetry_query(
+    text: &str,
+) -> Result<(String, Vec<(String, String)>), TelemetryQueryError> {
     // shlex reads a backslash as an escape; a private-use character the
     // text does not hold stands in for each one while it splits.
     let stand_in = ('\u{E000}'..='\u{F8FF}')
         .find(|candidate| !text.contains(*candidate))
-        .ok_or_else(|| {
-            "cannot read the telemetry query: it holds every private-use character".to_owned()
-        })?;
+        .ok_or(TelemetryQueryError::Unreadable)?;
     let words = shlex::split(&text.replace('\\', &stand_in.to_string()))
-        .ok_or_else(|| "cannot read the telemetry query: No closing quotation".to_owned())?;
+        .ok_or(TelemetryQueryError::UnclosedQuotation)?;
     let words: Vec<String> = words
         .into_iter()
         .map(|word| word.replace(stand_in, "\\"))
         .collect();
     let Some((first, rest)) = words.split_first() else {
-        return Err(no_source());
+        return Err(TelemetryQueryError::NoSource);
     };
     let source = first.to_lowercase();
     if !TELEMETRY_SOURCES.iter().any(|(name, _)| *name == source) {
-        return Err(no_source());
+        return Err(TelemetryQueryError::NoSource);
     }
     let mut filters: Vec<(String, String)> = Vec::new();
     for word in rest {
         let Some((field, value)) = word.split_once('=').filter(|(field, _)| !field.is_empty())
         else {
-            return Err(format!("'{word}' is not a field=value filter"));
+            return Err(TelemetryQueryError::NotAFilter(word.clone()));
         };
         if RESERVED.contains(&field) {
-            return Err(format!(
-                "{field} is set from --since, --from, --to and --limit"
-            ));
+            return Err(TelemetryQueryError::Reserved(field.to_owned()));
         }
         // A field named twice keeps its place and takes the last value.
         match filters.iter_mut().find(|(known, _)| known == field) {
@@ -394,10 +418,6 @@ pub fn parse_telemetry_query(text: &str) -> Result<(String, Vec<(String, String)
 }
 
 /// The refusal of a query that names no source, its detail listing them.
-fn no_source() -> String {
-    "a HarfangLab query starts with a telemetry source".to_owned()
-}
-
 /// The sources a query may name, as a refusal's detail lists them.
 pub fn sources_detail() -> String {
     let names: Vec<&str> = TELEMETRY_SOURCES.iter().map(|(name, _)| *name).collect();
@@ -506,9 +526,9 @@ impl QueryRunner for HarfangLab {
         request: &'a QueryRequest,
     ) -> BoxFuture<'a, Result<QueryOutcome, ConnectorError>> {
         Box::pin(async move {
-            let (source, filters) = parse_telemetry_query(&request.text).map_err(|message| {
-                let detail = (message == no_source()).then(sources_detail);
-                refused(cx, message, detail)
+            let (source, filters) = parse_telemetry_query(&request.text).map_err(|error| {
+                let detail = (error == TelemetryQueryError::NoSource).then(sources_detail);
+                refused(cx, error.to_string(), detail)
             })?;
             cx.tenant.secret("url")?;
             cx.tenant.secret("api_token")?;
@@ -563,6 +583,14 @@ mod tests {
             parse_telemetry_query("dns x=1 # a comment").unwrap().1,
             pairs(&[("x", "1")])
         );
+        // The source the refusal lists is told by the variant, not the text.
+        for query in ["", "registry key=x"] {
+            assert_eq!(
+                parse_telemetry_query(query).unwrap_err(),
+                TelemetryQueryError::NoSource,
+                "{query}"
+            );
+        }
         for (query, message) in [
             ("", "a HarfangLab query starts with a telemetry source"),
             (
@@ -581,7 +609,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                parse_telemetry_query(query).unwrap_err(),
+                parse_telemetry_query(query).unwrap_err().to_string(),
                 message,
                 "{query}"
             );
