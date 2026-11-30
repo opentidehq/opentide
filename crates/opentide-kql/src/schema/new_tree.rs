@@ -228,10 +228,16 @@ impl Defined {
 }
 
 /// The columns of an `arg_max(T, *)` but the `by` keys the `*` leaves out;
-/// the first, `T`'s, stays.
-fn drop_by_keys(columns: &mut Vec<Column>, by: &[Column]) {
+/// the first, `T`'s, stays. A key is left out by its name, and by the column
+/// it renames (`sources`): `by Dev = DeviceId` returns `Dev, Timestamp,
+/// DeviceName, ...`, as Microsoft's own KQL parser (12.4.1) does, but `by
+/// Hour = bin(Timestamp, 1h)` leaves out none.
+fn drop_by_keys(columns: &mut Vec<Column>, by: &[Column], sources: &[String]) {
     let mut first = true;
-    columns.retain(|c| std::mem::take(&mut first) || !by.iter().any(|k| k.name == c.name));
+    columns.retain(|c| {
+        std::mem::take(&mut first)
+            || !(by.iter().any(|k| k.name == c.name) || sources.contains(&c.name))
+    });
 }
 
 /// The child nodes of an operator that are not one of `skip`.
@@ -1055,6 +1061,12 @@ impl<'a> Pass<'a> {
         // read with its arguments, which [`Self::aggregate_columns`] walks
         // anyway: no walk or set of names for every summarize.
         let by_len = by_columns.len();
+        let by_sources: Vec<String> = by_items
+            .iter()
+            .filter(|item| item.kind() == K::ASSIGNMENT)
+            .filter_map(value_of)
+            .filter_map(|value| self.plain_column(&value))
+            .collect();
         let mut starred = false;
         let mut made = by_columns;
         for item in &aggregates {
@@ -1066,7 +1078,7 @@ impl<'a> Pass<'a> {
                     };
                     if star {
                         starred = true;
-                        drop_by_keys(&mut columns, &made[..by_len]);
+                        drop_by_keys(&mut columns, &made[..by_len], &by_sources);
                     }
                     // `a = arg_max()`, or `a = arg_max(*)` over no known
                     // column, returns no column for `a` to name: the output
@@ -1111,7 +1123,7 @@ impl<'a> Pass<'a> {
                     Some((mut columns, star)) => {
                         if star {
                             starred = true;
-                            drop_by_keys(&mut columns, &made[..by_len]);
+                            drop_by_keys(&mut columns, &made[..by_len], &by_sources);
                         }
                         made.extend(columns.into_iter().map(|column| Column {
                             made_by: Some(made_by),
@@ -1127,6 +1139,30 @@ impl<'a> Pass<'a> {
             out.weaken(input.known);
         }
         out
+    }
+
+    /// The column a `by` key's value is, when it only names one: the column
+    /// itself, in parentheses, or through `tostring`, none of which Kusto
+    /// copies into an `arg_max(T, *)`. `toupper(DeviceId)` is a computed key.
+    fn plain_column(&self, value: &SyntaxNode) -> Option<String> {
+        if value.kind() == K::PAREN_EXPR {
+            let mut inner = value.children();
+            return match (inner.next(), inner.next()) {
+                (Some(only), None) => self.plain_column(&only),
+                _ => None,
+            };
+        }
+        if let Some(name) = simple_ident(value) {
+            return Some(self.text(&name).to_string());
+        }
+        let call = simple_call(value)?;
+        let mut args = call.children();
+        match (args.next(), args.next()) {
+            (Some(arg), None) if ident(&call)?.text().eq_ignore_ascii_case("tostring") => {
+                self.plain_column(&arg)
+            }
+            _ => None,
+        }
     }
 
     fn is_arg_extreme(&self, item: &SyntaxNode) -> bool {
