@@ -67,6 +67,7 @@ fn open_edited(fixture: &str, edit: impl FnOnce(&Path)) -> (tempfile::TempDir, W
         repo_root_env: Some(ws.clone()),
         tide_workspace_env: Some(ws.clone()),
         cwd: ws,
+        ..RootOptions::default()
     };
     let workspace = Workspace::open(
         Arc::new(OsFs),

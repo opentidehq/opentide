@@ -81,13 +81,15 @@ pub fn resolve(fs: &dyn FileSystem, cwd: &Path, env: &Env) -> Option<PluginLaunc
         return None;
     }
     let start = fs.resolve(cwd);
-    if !is_agent_plugin_root(fs, &start) || is_workspace_root(fs, &find_workspace_root(fs, &start))
+    let ceilings = crate::commands::ceilings(env);
+    if !is_agent_plugin_root(fs, &start)
+        || is_workspace_root(fs, &find_workspace_root(fs, &start, &ceilings))
     {
         return None;
     }
     for name in HOST_PROJECT_VARIABLES {
         let Some(value) = set(name) else { continue };
-        let candidate = find_workspace_root(fs, Path::new(value));
+        let candidate = find_workspace_root(fs, Path::new(value), &ceilings);
         if candidate != start && is_workspace_root(fs, &candidate) {
             return Some(PluginLaunch {
                 plugin_root: start,

@@ -595,6 +595,33 @@ fn the_git_root_is_kept_from(start: &str, shown: &str) {
     }
 }
 
+/// A run in a folder with no workspace of its own, under a
+/// `GIT_CEILING_DIRECTORIES` entry, never finds the workspace above the
+/// ceiling (#2279): it reads, and `generate` writes, nothing there.
+#[test]
+fn an_outer_workspace_above_a_ceiling_is_not_found() {
+    let (_dir, root) = scratch();
+    std::fs::create_dir_all(root.join(".opentide")).unwrap();
+    let run = root.join("tmp/run");
+    std::fs::create_dir_all(&run).unwrap();
+
+    // The scratch ceiling is above `root`: the outer workspace is found.
+    let found = opentide(&run, &["info"], &[]).ok();
+    assert_eq!(path_of(&found, "repo"), root, "{found}");
+
+    let ceiling = root.join("tmp");
+    let env = [("GIT_CEILING_DIRECTORIES", ceiling.as_path())];
+    let info = opentide(&run, &["info"], &env).ok();
+    assert_eq!(path_of(&info, "repo"), run, "{info}");
+    // Whether `generate` succeeds in a folder with no workspace is not the
+    // point: it must write nothing above the ceiling.
+    opentide(&run, &["generate"], &env);
+    assert!(
+        !root.join(".opentide/schemas").exists(),
+        "generate wrote into the workspace above the ceiling"
+    );
+}
+
 #[test]
 fn a_checkout_without_markers_keeps_the_git_root_from_its_root() {
     the_git_root_is_kept_from(".", "./");

@@ -26,7 +26,7 @@
 #   - internal_candidate: N, an internal candidate of the workspace version
 #     (Cargo.toml, set by `release.py bump`; 1.0.0-rc.N), which the maintainer
 #     tests before anything reaches a package manager: run on
-#     integration/unified-core or development, it builds and smoke-tests
+#     development, it builds and smoke-tests
 #     everything as a release does, pushes the tag vX.Y.Z-rc.N on the commit
 #     built, and creates a DRAFT GitHub pre-release (never Latest) carrying
 #     every binary and release asset (with SHA256SUMS and the SBOMs), every
@@ -81,12 +81,12 @@ on:
   workflow_dispatch:
     inputs:
       internal_candidate:
-        description: "Internal candidate number N: build and smoke-test vX.Y.Z-rc.N of the workspace version, push its tag and create a DRAFT GitHub pre-release with every asset and package. Nothing reaches PyPI, crates.io or npm. Run on integration/unified-core or development. Empty: not an internal candidate."
+        description: "Internal candidate number N: build and smoke-test vX.Y.Z-rc.N of the workspace version, push its tag and create a DRAFT GitHub pre-release with every asset and package. Nothing reaches PyPI, crates.io or npm. Run on development. Empty: not an internal candidate."
         required: false
         default: ""
         type: string
       release_candidate:
-        description: "Public release candidate number N: vX.Y.Z-rc.N as pre-releases on PyPI, crates.io and npm (dist-tag next, never latest), from integration/unified-core or development. Every npm package must exist on npm first. Empty: a release."
+        description: "Public release candidate number N: vX.Y.Z-rc.N as pre-releases on PyPI, crates.io and npm (dist-tag next, never latest), from development. Every npm package must exist on npm first. Empty: a release."
         required: false
         default: ""
         type: string
@@ -172,8 +172,8 @@ jobs:
               echo "::error::internal_candidate cannot be combined with release_candidate, dry_run or checkout_ref: pass internal_candidate alone." >&2
               exit 1
             fi
-            if [[ "${GITHUB_REF}" != "refs/heads/integration/unified-core" && "${GITHUB_REF}" != "refs/heads/development" ]]; then
-              echo "::error::Run an internal candidate from integration/unified-core or development, not ${GITHUB_REF_NAME}." >&2
+            if [[ "${GITHUB_REF}" != "refs/heads/development" ]]; then
+              echo "::error::Run an internal candidate from development, not ${GITHUB_REF_NAME}." >&2
               exit 1
             fi
             tag="$(python scripts/engine/release.py tag)-rc.${INTERNAL_CANDIDATE}"
@@ -240,10 +240,9 @@ jobs:
                 exit 1
               fi
               # A candidate of the next version: the workspace's, bumped past
-              # the last release. From integration/unified-core (or
-              # development), for the Rust-core transition.
-              if [[ "${GITHUB_REF}" != "refs/heads/integration/unified-core" && "${GITHUB_REF}" != "refs/heads/development" ]]; then
-                echo "::error::Run a release candidate from integration/unified-core or development, not ${GITHUB_REF_NAME}." >&2
+              # the last release. From development.
+              if [[ "${GITHUB_REF}" != "refs/heads/development" ]]; then
+                echo "::error::Run a release candidate from development, not ${GITHUB_REF_NAME}." >&2
                 exit 1
               fi
               tag="$(python scripts/engine/release.py tag)-rc.${RELEASE_CANDIDATE}"
@@ -623,8 +622,7 @@ jobs:
           done
 
   # What a consumer downloads checks out: the sums, the asset set, and each
-  # asset's attestation, signed by this workflow run from development (a
-  # candidate's: development or integration/unified-core). It runs
+  # asset's attestation, signed by this workflow run from development. It runs
   # after the release, and on its own when resuming one (checkout_ref): the
   # registries publish only once it passed.
   verify-assets:
@@ -659,11 +657,10 @@ jobs:
           python3 scripts/engine/release.py check-assets published "${TAG}"
           # --repo alone accepts an attestation any workflow of the repository
           # signed, on any branch: each asset's must come from publish.yml run
-          # from development (a candidate's, from development or
-          # integration/unified-core: the branches the guard runs one from).
+          # from development (a candidate's too: the one branch the guard runs
+          # one from).
           repo_re="${GITHUB_REPOSITORY//./\\.}"
           branch_re="development"
-          if [ "${CHANNEL}" = "rc" ]; then branch_re="(development|integration/unified-core)"; fi
           identity="^https://github\\.com/${repo_re}/\\.github/workflows/publish\\.yml@refs/heads/${branch_re}\$"
           for asset in published/*; do
             gh attestation verify "${asset}" --repo "${GITHUB_REPOSITORY}" --cert-identity-regex "${identity}"

@@ -5,8 +5,7 @@ name: CodeQL
 
 on:
   push:
-    # integration/unified-core: the Unified Core PRs merge there before development.
-    branches: [main, development, integration/unified-core]
+    branches: [main, development]
   # A pull request is analysed when it changes what CodeQL reads: Python
   # sources, the Rust workspace and the workflows. Pushes and the nightly analyse everything. Not a
   # required check (a path-filtered workflow does not report when it does not
@@ -32,7 +31,7 @@ on:
 
 concurrency:
   # A pull request's new push cancels its stale run; every other run (a push
-  # to development, integration/unified-core or main, the nightly, Run
+  # to development or main, the nightly, Run
   # workflow) has a group of its own, its run id, so none cancels another and
   # each push to a base branch gets a complete run (tests/test_ci/test_workflows.py).
   group: codeql-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -65,8 +64,8 @@ jobs:
       # 19-23 minutes of the run where the others take about one, is not analysed
       # on an ordinary pull request: every push to a base branch (each merge) and
       # the nightly analyse it, and so does a release pull request (into
-      # development from integration/unified-core or release/*, or labelled
-      # `release`, as ci.yml defines it) and a change to this workflow.
+      # development from release/*, or labelled `release`, as ci.yml
+      # defines it) and a change to this workflow.
       # The job still starts, so its check reports either way. Every
       # push and the nightly analyse every language;
       # so does a checkout that is not a pull request's merge commit (it fails
@@ -125,7 +124,7 @@ jobs:
           done <<<"$(git diff --no-renames --name-only HEAD^1 HEAD)"
           if [[ "${LANGUAGE}" == rust && "${value}" == true ]]; then
             release=false
-            if [[ "${BASE_REF}" == development && ( "${HEAD_REF}" == integration/unified-core || "${HEAD_REF}" == release/* ) ]]; then
+            if [[ "${BASE_REF}" == development && "${HEAD_REF}" == release/* ]]; then
               release=true
             fi
             if jq -e 'index("release") != null' <<<"${LABELS:-[]}" >/dev/null 2>&1; then

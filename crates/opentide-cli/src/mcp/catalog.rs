@@ -948,6 +948,7 @@ mod tests {
                     repo_root_env: None,
                     tide_workspace_env: None,
                     cwd: "/ws".into(),
+                    ..opentide_workspace::RootOptions::default()
                 },
             },
         )

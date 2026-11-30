@@ -14,7 +14,7 @@ on:
     - cron: "41 5 * * 1"
   workflow_dispatch:
   push:
-    branches: [development, integration/unified-core]
+    branches: [development]
     paths:
       - .github/workflows/cache-report.yml
       - scripts/cache_report.py
