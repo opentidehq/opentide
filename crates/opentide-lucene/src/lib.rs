@@ -46,9 +46,6 @@ pub fn debug_parse(source: &str) -> String {
     parser::debug(source)
 }
 
-use opentide_core::Diagnostic;
-use opentide_highlight::HighlightToken;
-
 /// `text[start..end]`, a range this crate computes: a token's bounds, a
 /// character's, or an ASCII byte's, so its ends are char boundaries. A range
 /// that is not fails a debug assertion and reads as empty.
@@ -89,10 +86,7 @@ impl Dialect {
     }
 }
 
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// Whether the Lucene query string grammar accepts `source`: no syntax error.
 /// The Kibana KQL engine asks it of a query Kibana rejects (a sign the query
@@ -132,12 +126,8 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
-        let r = analyze_dialect(source, Dialect::for_platform(setting.platform));
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+    ) -> AnalyzeResult {
+        analyze_dialect(source, Dialect::for_platform(setting.platform))
     }
 
     fn hover(

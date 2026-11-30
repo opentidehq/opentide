@@ -14,9 +14,6 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
-use opentide_core::Diagnostic;
-use opentide_highlight::HighlightToken;
-
 /// `text[start..end]`, a range this crate computes: a token's bounds, or an
 /// ASCII byte's, so its ends are char boundaries. A range that is not fails a
 /// debug assertion and reads as empty.
@@ -64,13 +61,7 @@ pub fn parse_tree(source: &str) -> usize {
     parser::parse(source, true).1.errors.len()
 }
 
-/// What [`analyze`] finds in one query.
-pub struct AnalyzeResult {
-    /// The query's diagnostics, parse error included.
-    pub diagnostics: Vec<Diagnostic>,
-    /// The query's highlight tokens (HighlightSpec captures).
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// Parses a Kibana KQL query as Kibana reads it, checks it, and highlights it.
 ///
@@ -102,12 +93,8 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         _setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
-        let r = analyze(source, self.lucene_parses);
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+    ) -> AnalyzeResult {
+        analyze(source, self.lucene_parses)
     }
 
     fn hover(

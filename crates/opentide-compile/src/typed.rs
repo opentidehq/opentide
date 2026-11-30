@@ -105,7 +105,7 @@ fn convert<T: FromNode>(
 /// set.
 pub(crate) fn is_field_check(error: &SchemaError) -> bool {
     match error.kind {
-        ErrorKind::InvalidValue(kind) => kind != "literal_error" && kind != "enum",
+        ErrorKind::InvalidValue(_) => !error.kind.refuses_a_closed_set(),
         ErrorKind::Constraint(_) => true,
         _ => false,
     }

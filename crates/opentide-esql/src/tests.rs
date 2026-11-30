@@ -40,7 +40,7 @@ use crate::check::{
 use crate::highlight::{self, highlight, highlight_leaves};
 use crate::syntax::SyntaxKind as K;
 use crate::{catalog, tree, version};
-use opentide_core::{ByteSpan, Severity, codes, span_to_range};
+use opentide_core::{ByteSpan, Diagnostic, Severity, codes, span_to_range};
 use opentide_highlight::HighlightSpec;
 use rowan::NodeOrToken;
 

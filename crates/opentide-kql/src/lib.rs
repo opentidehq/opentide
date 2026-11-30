@@ -17,7 +17,6 @@ use opentide_core::{
     ByteSpan, CompletionItem, Diagnostic, ParameterInformation, Range, SignatureHelp,
     SignatureInformation, codes, suggest,
 };
-use opentide_highlight::HighlightToken;
 pub mod output;
 mod perf;
 mod rows_model;
@@ -1177,15 +1176,20 @@ pub fn lower(source: &str) -> Hir {
     diagnose::lower(&SyntaxNode::new_root(parsed.green), source)
 }
 
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
+pub use opentide_highlight::AnalyzeResult;
+
+/// What [`analyze_with_catalog`] finds in one query: the shared
+/// [`AnalyzeResult`] and the HIR the same parse lowered to.
+pub struct CatalogAnalysis {
+    /// The diagnostics and the highlight tokens.
+    pub result: AnalyzeResult,
+    /// The query's HIR.
     pub hir: Hir,
-    pub tokens: Vec<HighlightToken>,
 }
 
 pub fn analyze(source: &str, profile: Dialect) -> AnalyzeResult {
     let catalog = Catalog::for_workspace(profile, source);
-    analyze_with_catalog(source, &catalog)
+    analyze_with_catalog(source, &catalog).result
 }
 
 /// The Kusto Query Language (KQL) [`QueryEngine`](opentide_highlight::QueryEngine) (#1953):
@@ -1206,7 +1210,7 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
+    ) -> AnalyzeResult {
         let dialect = Dialect::for_platform(setting.platform);
         let mut r = analyze(source, dialect);
         let profile = match setting.profile {
@@ -1217,10 +1221,7 @@ impl opentide_highlight::QueryEngine for Engine {
         if let Some(profile) = profile {
             apply_profile(source, dialect, profile, &mut r.diagnostics);
         }
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+        r
     }
 
     fn hover(
@@ -1261,12 +1262,14 @@ pub fn columns(source: &str, profile: Dialect) -> schema::Analysis {
 
 /// Parses `source`, checks it against `catalog` and highlights it: every
 /// diagnostic, the HIR and the highlight tokens, from one parse.
-pub fn analyze_with_catalog(source: &str, catalog: &Catalog) -> AnalyzeResult {
+pub fn analyze_with_catalog(source: &str, catalog: &Catalog) -> CatalogAnalysis {
     let analysis = diagnose::analyze(source, catalog);
-    AnalyzeResult {
-        diagnostics: analysis.diagnostics,
+    CatalogAnalysis {
+        result: AnalyzeResult {
+            diagnostics: analysis.diagnostics,
+            tokens: analysis.tokens,
+        },
         hir: analysis.hir,
-        tokens: analysis.tokens,
     }
 }
 

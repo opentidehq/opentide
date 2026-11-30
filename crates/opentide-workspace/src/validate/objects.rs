@@ -10,7 +10,7 @@ use opentide_schema::node::{Document, Node, Value};
 use opentide_schema::objects::platform::deprecation::deprecated_fields;
 use opentide_schema::revisions::dispatch::{self, Rejection, Selection};
 use opentide_schema::vocab::{Resolved, Selector, VocabRef, Vocabularies, Vocabulary, quote};
-use opentide_schema::{ErrorKind, SchemaError, Surface};
+use opentide_schema::{SchemaError, Surface};
 use serde_json::Value as Json;
 
 use super::states;
@@ -28,10 +28,6 @@ const REFERENCE_LEAVES: [(&str, &str); 3] = [
     ("detection_model", "objective"),
     ("vector", "threat"),
 ];
-
-/// Error types about how vocabulary names are laid out: a
-/// suggestion would recommend dropping the other names.
-const VOCAB_SHAPE_ERRORS: [&str; 2] = ["vocab_list_type", "vocab_packed_names"];
 
 /// What the per-object checks read about the whole workspace, built once
 /// per run.
@@ -455,9 +451,7 @@ pub fn check_object(
                 if let Err(errors) = read.result {
                     for error in errors {
                         if let Some(input) = &error.input
-                            && let ErrorKind::InvalidType(kind) | ErrorKind::InvalidValue(kind) =
-                                error.kind
-                            && VOCAB_SHAPE_ERRORS.contains(&kind)
+                            && error.kind.is_vocabulary_layout()
                         {
                             shape_rejections
                                 .insert((without_indexes(&error.field_path()), input.clone()));
@@ -689,7 +683,7 @@ fn schema_issue(error: &SchemaError, subject: &Subject<'_>, graph: &Graph<'_>) -
             "invalid_ref".clone_into(&mut code);
             context_value = Some(input.clone());
         }
-        let shape = matches!(error.kind, ErrorKind::InvalidType(kind) | ErrorKind::InvalidValue(kind) if VOCAB_SHAPE_ERRORS.contains(&kind));
+        let shape = error.kind.is_vocabulary_layout();
         if suggestion.is_none() && !shape {
             let vocab = graph
                 .vocabularies

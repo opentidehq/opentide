@@ -30,7 +30,12 @@ fn every_entry_point(source: String) -> (Duration, Vec<String>) {
                 let _ = completions(&source, offset, Dialect::Sentinel);
                 let _ = signature_help(&source, offset, Dialect::Sentinel);
             }
-            let codes = analysis.diagnostics.into_iter().map(|d| d.code).collect();
+            let codes = analysis
+                .result
+                .diagnostics
+                .into_iter()
+                .map(|d| d.code)
+                .collect();
             (started.elapsed(), codes)
         })
         .expect("spawn")
@@ -154,11 +159,12 @@ fn a_long_unknown_column_is_not_measured_against_every_column() {
     );
     assert!(opentide_kql::inspect::columns_measured() > before);
     assert!(
-        near.diagnostics
+        near.result
+            .diagnostics
             .iter()
             .any(|d| d.suggestion.as_deref() == Some("Account")),
         "{:?}",
-        near.diagnostics
+        near.result.diagnostics
     );
 }
 
