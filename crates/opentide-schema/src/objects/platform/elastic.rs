@@ -281,7 +281,7 @@ model! {
 model! {
     /// Runs every, additional look-back, and max alerts per run (`ElasticScheduling`).
     ElasticScheduling = "ElasticScheduling" {
-        /// Runs every.
+        /// How often the rule runs, as a duration such as 5m.
         #[serde(default = "five_minutes")]
         pub interval: String,
         /// Additional look-back time. `0m` is valid.

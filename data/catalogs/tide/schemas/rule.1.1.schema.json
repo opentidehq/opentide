@@ -2970,7 +2970,7 @@
       "properties": {
         "interval": {
           "default": "5m",
-          "description": "Runs every.",
+          "description": "How often the rule runs, as a duration such as 5m.",
           "type": "string"
         },
         "lookback": {
@@ -8777,7 +8777,7 @@
           "type": "integer"
         },
         "query": {
-          "description": "S1QL sub-query. Multiline.",
+          "description": "The sub-query, in S1QL.",
           "type": "string"
         }
       },
@@ -8976,7 +8976,7 @@
           "type": "string"
         },
         "query": {
-          "description": "SPL. Multiline.",
+          "description": "The search the rule runs, in SPL.",
           "type": "string"
         },
         "scheduling": {

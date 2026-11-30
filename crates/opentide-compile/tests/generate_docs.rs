@@ -7,10 +7,12 @@
 //! `origin`, a rule with several platform blocks, a rule's tenants and
 //! remote ids, and a threat's CVEs have no recording: their tests assert
 //! what 0.28.x writes for them (compared with its pages on the same edits of
-//! the fixture when they were written). Two departures from 0.28.1 are
-//! deliberate and recorded in `quote_title` (GitLab's quoted titles) and
-//! `inherited_techniques` (a rule's inherited techniques on its pages), and
-//! the test of inherited techniques asserts the second one.
+//! the fixture when they were written). Three departures from 0.28.1 are
+//! deliberate and recorded in `quote_title` (GitLab's quoted titles),
+//! `inherited_techniques` (a rule's inherited techniques on its pages) and
+//! `described_fields` (three field descriptions that only restated the
+//! field's name), and the tests of inherited techniques and of the
+//! descriptions assert the last two.
 //!
 //! When the fixture changes, record the pages again with 0.28.1 itself, not
 //! by hand: in a venv with `pip install opentide==0.28.1`, lay the fixture
@@ -173,9 +175,29 @@ fn check(flavor: &str) {
         "{flavor}: the files written"
     );
     for (path, text) in &written {
-        let golden = inherited_techniques(path, &quote_title(&expected[path]));
+        let golden = described_fields(&inherited_techniques(path, &quote_title(&expected[path])));
         assert_eq!(text, &golden, "{flavor}: {path}");
     }
+}
+
+/// The third deliberate difference (#1964): three field descriptions that
+/// only restated the field's name (Elastic's `scheduling.interval`, "Runs
+/// every."; SentinelOne's sub-query `query`, "S1QL sub-query."; Splunk's
+/// `query`, which 0.28 printed with no description) now say what the field is,
+/// so each page shows the new sentence where 0.28 showed the old text. The sentences are the
+/// models' doc comments (`opentide-schema`'s `objects::platform`); the
+/// specification's row for Elastic's `interval` still says the old text, so
+/// `cargo xtask spec-fields` lists it as a deliberate rewrite (`REWRITTEN`).
+fn described_fields(page: &str) -> String {
+    page.replace(
+        "| Runs every. |",
+        "| How often the rule runs, as a duration such as 5m. |",
+    )
+    .replace("(S1QL): S1QL sub-query.", "(S1QL): The sub-query, in S1QL.")
+    .replace(
+        "**`query`** (SPL)\n",
+        "**`query`** (SPL): The search the rule runs, in SPL.\n",
+    )
 }
 
 /// The second deliberate difference: 0.28 listed only a rule's own
@@ -823,6 +845,34 @@ fn a_rule_with_several_blocks_shows_each_platform() {
         3,
         "{page}"
     );
+}
+
+/// A deliberate departure from 0.28.1 (see `described_fields`): a rule's page
+/// says what Elastic's `scheduling.interval`, Splunk's `query` and
+/// SentinelOne's sub-query `query` are, where 0.28 said "Runs every." or
+/// nothing, and no longer shows the old text.
+#[test]
+fn pages_describe_the_three_fields_that_only_restated_their_name() {
+    let (_dir, workspace) = open("tide-corpus");
+    let written = render(&workspace, Some("generic")).unwrap();
+    let page = |name: &str| {
+        written
+            .iter()
+            .find(|(path, _)| path.ends_with(name))
+            .map(|(_, text)| text.as_str())
+            .unwrap()
+    };
+    let elastic = page("rules/elastic-kql-rule.md");
+    assert!(elastic.contains(
+        "| `scheduling.interval` | `5m` | How often the rule runs, as a duration such as 5m. |"
+    ));
+    assert!(!elastic.contains("Runs every."));
+    let s1ql = page("rules/sentinelone-s1ql-rule.md");
+    assert!(s1ql.contains("(S1QL): The sub-query, in S1QL.\n"));
+    assert!(!s1ql.contains("S1QL sub-query."));
+    let splunk = page("rules/splunk-spl-rule.md");
+    assert!(splunk.contains("**`query`** (SPL): The search the rule runs, in SPL.\n"));
+    assert!(!splunk.contains("Multiline"));
 }
 
 /// A deliberate departure from 0.28.1 (see `inherited_techniques`): the

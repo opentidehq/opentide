@@ -1,0 +1,1 @@
+- **`generate docs` says what three rule fields are.** A rule's page describes Elastic's `scheduling.interval` (it said "Runs every."), SentinelOne's sub-query `query` ("S1QL sub-query.") and Splunk's `query` (it said nothing), and the editor shows the same text on hover ([#1964](https://github.com/opentidehq/opentide/issues/1964)).

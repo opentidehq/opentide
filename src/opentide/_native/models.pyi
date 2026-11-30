@@ -6604,7 +6604,7 @@ class ElasticScheduling:
     @property
     def interval(self, /) -> str:
         """
-        Runs every.
+        How often the rule runs, as a duration such as 5m.
         """
     @property
     def lookback(self, /) -> str:
@@ -12550,7 +12550,7 @@ class SentinelOneSubQuery:
     @property
     def query(self, /) -> str:
         """
-        S1QL sub-query. Multiline.
+        The sub-query, in S1QL.
         """
 
 @final
@@ -13094,7 +13094,7 @@ class SplunkConfig:
     @property
     def query(self, /) -> str:
         """
-        SPL. Multiline.
+        The search the rule runs, in SPL.
         """
     @property
     def scheduling(self, /) -> SplunkScheduling | None:

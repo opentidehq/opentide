@@ -110,7 +110,7 @@ pub struct SentinelOneSingleEvent {
     )
 )]
 pub struct SentinelOneSubQuery {
-    /// S1QL sub-query. Multiline.
+    /// The sub-query, in S1QL.
     #[schemars(extend("tide.template.multiline" = true))]
     pub query: String,
     /// Number of matches this sub-query needs within the correlation window.

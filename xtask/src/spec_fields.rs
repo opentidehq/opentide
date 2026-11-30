@@ -49,7 +49,7 @@ pub const MIN_CHECKED: usize = 100;
 /// points at another spec page, or says what the spec says rather than what
 /// the model enforces, by the serialised names (`schema` for `schema_id` and
 /// `platform_schema`).
-pub const REWRITTEN: [(&str, &str); 17] = [
+pub const REWRITTEN: [(&str, &str); 18] = [
     ("DetectionObjective", "metadata"),
     ("DetectionRule", "metadata"),
     // The spec calls these the rule's lifecycle status and severity; deploy
@@ -59,6 +59,11 @@ pub const REWRITTEN: [(&str, &str); 17] = [
     ("DetectionRule", "status"),
     ("ElasticActions", "respond"),
     ("ElasticRisk", "score"),
+    // The spec row only restates the name ("Runs every."); the model says what
+    // the field is, and `generate docs` prints the sentence (#1964,
+    // `described_fields`). Splunk's `query` and SentinelOne's sub-query `query`
+    // have no row this check reads, so they need no entry.
+    ("ElasticScheduling", "interval"),
     ("ElasticThreatMatch", "filters"),
     // The spec row says "See the table below": the hover gives that table's rule.
     ("ExabeamThreshold", "value"),

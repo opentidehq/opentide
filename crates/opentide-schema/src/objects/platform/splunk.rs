@@ -367,7 +367,7 @@ platform_block! {
     #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "SplunkConfig", module = "opentide._native.models"))]
     #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct SplunkConfig ["platform::splunk::1.0"] {
-        /// SPL. Multiline.
+        /// The search the rule runs, in SPL.
         #[schemars(extend("tide.template.multiline" = true, "tide.template.spacer" = true))]
         #[from_node(with = "crate::objects::platform::query_text")]
         #[garde(custom(crate::objects::platform::garde_query_text))]
