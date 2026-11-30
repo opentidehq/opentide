@@ -157,6 +157,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 - **A deeply grouped SPL `tstats ... where` no longer crashes the check** ([#2255](https://github.com/opentidehq/opentide/pull/2255)). A `| tstats count where` clause nested about 950 parentheses deep ran out of stack where the stack is 1 MB, as in the browser build, and stopped the analysis. It is checked up to the 1,000 levels SPL nesting allows.
 - **SPL queries with many empty commands are checked in linear time** ([#2285](https://github.com/opentidehq/opentide/pull/2285)). A long run of argumentless `| where`, `| fields` or `| stats` stages slowed the check by the square of their number. 8,000 stages took about 9 s and take a tenth of a second.
 - **The editor keeps a linked object file and the file it links to in step** ([#2266](https://github.com/opentidehq/opentide/issues/2266)). After a change to one of two files under `objects/` that name one file (a link and its target), the other kept its old diagnostics. The language server now reads both again.
+- **The editor checks an open file again when it becomes a link** ([#2267](https://github.com/opentidehq/opentide/issues/2267)). A file open in the editor that was replaced by a link to another object file, or a link pointed elsewhere, kept its old diagnostics. Of two open documents naming one file, the one whose path sorts first is read.
 
 ## [1.1.0] — 2026-11-26
 
