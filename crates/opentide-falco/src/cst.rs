@@ -1,7 +1,8 @@
 //! Falco's concrete syntax tree: a parser over [`opentide_parse`] that
 //! follows `grammars/tree-sitter-opentide-falco/grammar.js` (libsinsp's
 //! condition grammar), and what the editor reads from the tree: the field
-//! names. The highlight captures are `highlight.rs`'s.
+//! names. The highlight captures are `highlight.rs`'s, handed out by the one
+//! walk of `check.rs`.
 //!
 //! Diagnostics do not come from here: the tree recovers rather than
 //! reports. The checks read it through the typed AST of `falco.ungram`

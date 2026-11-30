@@ -9,8 +9,9 @@ completion. Catalogs: `data/catalogs/falco/` (`scripts/engine/sync_falco_catalog
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
 and `cargo xtask check-languages` holds them there. `lib.rs` is the API and its dispatch; the
-lexer is `lexer.rs`, `check.rs` runs the checks of a condition and of an output template,
-`highlight.rs` holds the capture rule and `assist.rs` hover and completion. Domain modules beside
+lexer is `lexer.rs`, `check.rs` runs the checks of a condition and of an output template and the
+one walk of the tree (each element's capture goes to `highlight.rs`, which holds the capture rule),
+and `assist.rs` holds hover and completion. Domain modules beside
 them: `loader.rs` (Falco's rule loader: list expansion and where a list or macro may stand),
 `event_types.rs` (the event types a syscall rule can narrow to, `LOAD_NO_EVTTYPE`), `compile.rs`
 (libsinsp's compiler rules), `exceptions.rs` (rule exceptions), `lower.rs` (the tree to libsinsp's
@@ -25,7 +26,9 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
 
 ## Invariants
 
-- One tree per analysis (#1612): the highlighting and the checks read `cst.rs`'s tree; the checks
+- One tree and one walk per analysis (#1612, ADR 0014 §5a): the highlighting and the checks read
+  `cst.rs`'s tree, and `check::walk` visits each of its elements once (`walk_once`, held by
+  `one_walk_visits_each_element_once`); the checks
   through the typed AST of `src/falco.ungram` (`cargo xtask codegen`), which `lower.rs` turns into
   libsinsp's AST. `parser` runs only where the tree cannot stand for it: the lexing differences
   `lower.rs` lists, and, decided in `check.rs`, a syntax error's message, a text list expansion
