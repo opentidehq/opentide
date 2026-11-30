@@ -233,7 +233,11 @@ fn a_block_the_model_refuses_fails_at_its_field() {
             google_secops::compile_deployment(&cx, &rule).unwrap_err(),
             google_secops::compile(&cx, &rule, &tenant(), None).unwrap_err(),
         ] {
-            assert_eq!(error.code, "compile_failed", "{field}: {error}");
+            assert_eq!(
+                error.code,
+                opentide_compile::CompileCode::Failed,
+                "{field}: {error}"
+            );
             assert_eq!(error.field, at, "{field}: {error}");
             assert!(
                 error

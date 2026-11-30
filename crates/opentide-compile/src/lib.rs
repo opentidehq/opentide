@@ -60,7 +60,7 @@ mod typed;
 pub mod validate;
 
 pub use json::Json;
-pub use rule::{CompileError, Rule};
+pub use rule::{CompileCode, CompileError, Rule};
 
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Index;

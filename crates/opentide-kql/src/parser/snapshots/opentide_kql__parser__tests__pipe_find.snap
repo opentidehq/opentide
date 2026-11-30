@@ -1,0 +1,56 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T | find withsource=s in (U, V*) where x == 1 project a, b:long\")"
+---
+SOURCE_FILE@0..63
+  QUERY@0..63
+    TABULAR_EXPRESSION@0..63
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      FIND_OPERATOR@4..63
+        FIND_KW@4..8 "find"
+        WHITESPACE@8..9 " "
+        OPERATOR_OPTION@9..21
+          IDENT@9..19 "withsource"
+          EQ@19..20 "="
+          OPTION_VALUE@20..21
+            IDENT@20..21 "s"
+        WHITESPACE@21..22 " "
+        IN_KW@22..24 "in"
+        WHITESPACE@24..25 " "
+        L_PAREN@25..26 "("
+        IDENT@26..27 "U"
+        COMMA@27..28 ","
+        WHITESPACE@28..29 " "
+        TABLE_PATTERN@29..31
+          IDENT@29..30 "V"
+          STAR@30..31 "*"
+        R_PAREN@31..32 ")"
+        WHITESPACE@32..33 " "
+        WHERE_KW@33..38 "where"
+        WHITESPACE@38..39 " "
+        COMPARISON_EXPR@39..45
+          NAME_REF@39..40
+            IDENT@39..40 "x"
+          WHITESPACE@40..41 " "
+          CMP_OP@41..43 "=="
+          WHITESPACE@43..44 " "
+          LITERAL@44..45
+            NUMBER@44..45 "1"
+        WHITESPACE@45..46 " "
+        FIND_PROJECT@46..63
+          PROJECT_KW@46..53 "project"
+          WHITESPACE@53..54 " "
+          FIND_COLUMN@54..55
+            IDENT@54..55 "a"
+          COMMA@55..56 ","
+          WHITESPACE@56..57 " "
+          FIND_COLUMN@57..63
+            IDENT@57..58 "b"
+            COLON@58..59 ":"
+            TYPE@59..63
+              IDENT@59..63 "long"

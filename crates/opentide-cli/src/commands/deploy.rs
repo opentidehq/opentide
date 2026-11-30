@@ -605,7 +605,7 @@ fn from_outcome(outcome: dry_run::Outcome, at_root: bool) -> DryRun {
     let exit_code = outcome.exit_code;
     let ok = status != "failed";
     let failure = if let Some(usage) = &outcome.usage {
-        let mut failure = Failure::new(usage.code, message.clone());
+        let mut failure = Failure::new(usage.code.as_str(), message.clone());
         failure.argument = usage.argument.map(str::to_owned);
         failure.suggestion.clone_from(&usage.suggestion);
         Some(failure)
