@@ -13,6 +13,31 @@ use rustls_pki_types::PrivateKeyDer;
 use rustls_pki_types::pem::PemObject as _;
 use serde::Serialize;
 
+/// Why a PEM text is not a usable RSA private key.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum KeyError {
+    /// The text holds no PEM private key.
+    #[error("no PEM private key: {0}")]
+    NoPrivateKey(rustls_pki_types::pem::Error),
+    /// The key is of another algorithm.
+    #[error("not an RSA key")]
+    NotRsa,
+    /// ring refuses the key (too short, malformed).
+    #[error("not a usable RSA key: {0}")]
+    Unusable(ring::error::KeyRejected),
+}
+
+/// Why a token cannot be signed.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum SignError {
+    /// The header or the claims do not serialize.
+    #[error("{0}")]
+    Serialize(serde_json::Error),
+    /// ring's signature fails.
+    #[error("the RSA signature failed")]
+    Signature,
+}
+
 /// An RSA private key read from PEM: PKCS#8 (`BEGIN PRIVATE KEY`, the form
 /// of Google's service-account keys) or PKCS#1 (`BEGIN RSA PRIVATE KEY`).
 pub(super) struct SigningKey(RsaKeyPair);
@@ -24,15 +49,14 @@ impl SigningKey {
     ///
     /// Why the text is not an RSA private key: no PEM private key in it, a
     /// key of another algorithm, or one ring refuses (too short, malformed).
-    pub(super) fn from_pem(pem: &str) -> Result<Self, String> {
-        let der = PrivateKeyDer::from_pem_slice(pem.as_bytes())
-            .map_err(|error| format!("no PEM private key: {error}"))?;
+    pub(super) fn from_pem(pem: &str) -> Result<Self, KeyError> {
+        let der = PrivateKeyDer::from_pem_slice(pem.as_bytes()).map_err(KeyError::NoPrivateKey)?;
         let pair = match &der {
             PrivateKeyDer::Pkcs8(key) => RsaKeyPair::from_pkcs8(key.secret_pkcs8_der()),
             PrivateKeyDer::Pkcs1(key) => RsaKeyPair::from_der(key.secret_pkcs1_der()),
-            _ => return Err("not an RSA key".to_owned()),
+            _ => return Err(KeyError::NotRsa),
         }
-        .map_err(|error| format!("not a usable RSA key: {error}"))?;
+        .map_err(KeyError::Unusable)?;
         Ok(Self(pair))
     }
 }
@@ -56,14 +80,14 @@ pub(super) fn encode<C: Serialize>(
     key: &SigningKey,
     kid: Option<&str>,
     claims: &C,
-) -> Result<String, String> {
+) -> Result<String, SignError> {
     let header = Header {
         typ: "JWT",
         alg: "RS256",
         kid,
     };
-    let header = serde_json::to_vec(&header).map_err(|error| error.to_string())?;
-    let claims = serde_json::to_vec(claims).map_err(|error| error.to_string())?;
+    let header = serde_json::to_vec(&header).map_err(SignError::Serialize)?;
+    let claims = serde_json::to_vec(claims).map_err(SignError::Serialize)?;
     let mut token = URL_SAFE_NO_PAD.encode(header);
     token.push('.');
     token.push_str(&URL_SAFE_NO_PAD.encode(claims));
@@ -75,7 +99,7 @@ pub(super) fn encode<C: Serialize>(
             token.as_bytes(),
             &mut signature,
         )
-        .map_err(|_| "the RSA signature failed".to_owned())?;
+        .map_err(|_| SignError::Signature)?;
     token.push('.');
     token.push_str(&URL_SAFE_NO_PAD.encode(signature));
     Ok(token)

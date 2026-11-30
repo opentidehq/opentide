@@ -486,6 +486,39 @@ fn a_text_that_is_no_rsa_private_key_is_refused() {
     }
 }
 
+/// What is wrong with a key is the error's variant, and its text is what a
+/// credentials failure has always said.
+#[test]
+fn a_key_that_is_refused_says_why() {
+    for text in [
+        "",
+        "x",
+        // A certificate, not a key.
+        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+    ] {
+        let error = rs256::SigningKey::from_pem(text).err().unwrap();
+        assert!(
+            matches!(error, rs256::KeyError::NoPrivateKey(_)),
+            "{text:?}"
+        );
+        assert!(
+            error.to_string().starts_with("no PEM private key: "),
+            "{text:?}"
+        );
+    }
+    let error = rs256::SigningKey::from_pem(
+        "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+    )
+    .err()
+    .unwrap();
+    assert!(matches!(error, rs256::KeyError::Unusable(_)));
+    assert!(error.to_string().starts_with("not a usable RSA key: "));
+    assert_eq!(
+        rs256::SignError::Signature.to_string(),
+        "the RSA signature failed"
+    );
+}
+
 /// Standard base64, as the PEM body holds it.
 fn base64_decode(text: &str) -> Vec<u8> {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
