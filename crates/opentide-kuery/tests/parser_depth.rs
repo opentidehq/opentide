@@ -15,10 +15,26 @@
 use opentide_kuery::{DEBUG_MAX_DEPTH, debug_roundtrip};
 use opentide_parse::ErrorKind;
 
-/// Runs `f` on a thread with a 1 MB stack, as the browser module has.
+/// The nesting floor of `crates/opentide-analysis/tests/deep_queries.rs`: the
+/// grammar's limit never drops below it.
+const FLOOR: usize = 1_000;
+
+/// The stack the depth checks run on: the browser WASM module's 1 MB.
+#[cfg(not(any(coverage, windows)))]
+const SMALL_STACK: usize = 1 << 20;
+/// A Windows debug build's frames are larger, and `cargo llvm-cov`'s
+/// instrumentation enlarges every frame: the depths that fit 1 MB on Linux
+/// overflowed the nightly's Windows engine tests. Neither binary is the WASM
+/// budget, which the Linux and macOS test jobs keep enforcing at 1 MB; 8 MB is
+/// a generous bound, not a measurement. The same rule as `SMALL_STACK` in
+/// `crates/opentide-analysis/tests/deep_queries.rs`.
+#[cfg(any(coverage, windows))]
+const SMALL_STACK: usize = 8 << 20;
+
+/// Runs `f` on a thread with a [`SMALL_STACK`], as the browser module has.
 fn on_small_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
-        .stack_size(1 << 20)
+        .stack_size(SMALL_STACK)
         .spawn(f)
         .expect("a thread")
         .join()
@@ -54,6 +70,7 @@ fn too_deep(errors: &[ErrorKind]) -> usize {
 
 #[test]
 fn every_construct_parses_at_the_limit() {
+    assert!(limit() >= FLOOR, "the limit is {}", limit());
     on_small_stack(|| {
         for source in nestings(limit()) {
             assert_eq!(errors(&source), [], "{}", &source[..8]);
