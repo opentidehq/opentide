@@ -49,7 +49,7 @@ pub const MIN_CHECKED: usize = 100;
 /// points at another spec page, or says what the spec says rather than what
 /// the model enforces, by the serialised names (`schema` for `schema_id` and
 /// `platform_schema`).
-pub const REWRITTEN: [(&str, &str); 17] = [
+pub const REWRITTEN: [(&str, &str); 20] = [
     ("DetectionObjective", "metadata"),
     ("DetectionRule", "metadata"),
     // The spec calls these the rule's lifecycle status and severity; deploy
@@ -59,6 +59,10 @@ pub const REWRITTEN: [(&str, &str); 17] = [
     ("DetectionRule", "status"),
     ("ElasticActions", "respond"),
     ("ElasticRisk", "score"),
+    // The spec rows only restate the name ("Runs every.", "SPL. Multiline.",
+    // "S1QL sub-query. Multiline."); the models say what the field is, and
+    // `generate docs` prints the sentences (#1964, `described_fields`).
+    ("ElasticScheduling", "interval"),
     ("ElasticThreatMatch", "filters"),
     // The spec row says "See the table below": the hover gives that table's rule.
     ("ExabeamThreshold", "value"),
@@ -68,7 +72,9 @@ pub const REWRITTEN: [(&str, &str); 17] = [
     ("PlatformConfigBase", "status"),
     ("RuleResponse", "responders"),
     ("SentinelOneCondition", "cool_off"),
+    ("SentinelOneSubQuery", "query"),
     ("SignalData", "logsources"),
+    ("SplunkConfig", "query"),
     ("ThreatBody", "actors"),
     ("ThreatVector", "metadata"),
 ];

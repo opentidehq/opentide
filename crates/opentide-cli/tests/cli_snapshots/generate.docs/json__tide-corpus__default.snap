@@ -826,7 +826,7 @@ process.name: "powershell.exe"
 | `type` | `query` | Rule type: `query`, `eql`, `esql`, `threshold`, `new_terms`, `threat_match` or `machine_learning`. |
 | `language` | `kuery` | `kuery` (KQL) or `lucene`, for the event query of `query`, `threshold`, `new_terms`, and `threat_match`. |
 | `index` | `logs-*` | Index patterns. |
-| `scheduling.interval` | `5m` | Runs every. |
+| `scheduling.interval` | `5m` | How often the rule runs, as a duration such as 5m. |
 | `scheduling.lookback` | `1m` | Additional look-back time. `0m` is valid. |
 | `building_block` | `false` *(default)* | Building block rule: alerts are hidden from the default Alerts view. |
 
@@ -1222,7 +1222,7 @@ flowchart LR
 
 Status `STAGING` · deployed by PREVIEW runs · tenants: no tenant configured
 
-**`condition.correlation.sub_queries[0].query`** (S1QL): S1QL sub-query.
+**`condition.correlation.sub_queries[0].query`** (S1QL): The sub-query, in S1QL.
 
 ```sql
 EventType = "Process Create"
@@ -1358,7 +1358,7 @@ flowchart LR
 
 Status `STAGING` · deployed by PREVIEW runs · tenants: no tenant configured
 
-**`query`** (SPL)
+**`query`** (SPL): The search the rule runs, in SPL.
 
 ```spl
 index=main | head 1
