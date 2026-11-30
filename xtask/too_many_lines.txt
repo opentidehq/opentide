@@ -43,7 +43,6 @@ crates/opentide-cli/src/commands/validate_live.rs elastic_rule
 crates/opentide-cli/src/commands/validate_live.rs google_secops
 crates/opentide-cli/src/commands/validate_live.rs log_advisory
 crates/opentide-cli/src/commands/watch.rs run
-crates/opentide-cli/src/mcp/deploy.rs deploy_rule
 crates/opentide-cli/src/mcp/queries.rs offline
 crates/opentide-cli/src/mcp/queries.rs run_query
 crates/opentide-cli/src/mcp/resources.rs index
@@ -69,9 +68,7 @@ crates/opentide-compile/src/git.rs open
 crates/opentide-compile/src/git.rs state_ignore
 crates/opentide-compile/src/graylog.rs compile_definition
 crates/opentide-compile/src/harfanglab.rs sigma
-crates/opentide-compile/src/plan.rs select
 crates/opentide-compile/src/promotion.rs promote_block_statuses
-crates/opentide-compile/src/sentinel_one.rs body
 crates/opentide-compile/tests/generate_docs.rs the_flavour_comes_from_ci_then_origin_then_the_configuration
 crates/opentide-compile/tests/payload_corpus.rs the_compile_corpus_compiles_as_recorded
 crates/opentide-connectors/src/carbon_black.rs deploy_report
