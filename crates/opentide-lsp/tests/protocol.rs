@@ -2012,6 +2012,90 @@ fn a_state_shards_findings_are_in_the_workspace_pull_and_clear_when_fixed() {
     );
 }
 
+/// A workspace pull: its full reports for `uri`, `(result id, codes)`, with
+/// `previous` as the result ids the client holds.
+fn reports_for(
+    lsp: &mut Lsp,
+    previous: &[(String, String)],
+    uri: &str,
+) -> Vec<(String, Vec<String>)> {
+    let previous: Vec<Value> = previous
+        .iter()
+        .map(|(uri, id)| json!({ "uri": uri, "value": id }))
+        .collect();
+    let report = lsp.request(
+        "workspace/diagnostic",
+        json!({ "previousResultIds": previous }),
+    );
+    report["result"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{report}"))
+        .iter()
+        .filter(|item| item["uri"] == uri && item["kind"] == "full")
+        .map(|item| {
+            (
+                item["resultId"].as_str().unwrap().to_string(),
+                codes_of(item["items"].as_array().unwrap_or(&Vec::new())),
+            )
+        })
+        .collect()
+}
+
+/// #1777: a closed object file the client holds findings of is cleared by
+/// an empty report when it is no longer an object the pull reports on (its
+/// UUID taken away, its YAML broken) and when it is deleted. A client keeps
+/// what a workspace pull reported on a file until a later pull reports the
+/// file again, so leaving it out left its findings on screen.
+#[test]
+fn a_closed_file_that_is_no_longer_an_object_or_is_gone_is_cleared() {
+    let scratch = workspace("workspace-cleared-files", false);
+    let root = &scratch.0;
+    let (mut lsp, _) =
+        start(json!({ "capabilities": watching_relative(), "rootUri": file_uri(root) }));
+    let rule = root.join("objects/rules/rule-1.0.yaml");
+    let uri = file_uri(&rule);
+    let text = fixture(RULE);
+    for (what, edit) in [
+        (
+            "its UUID taken away",
+            Some(text.replace("  uuid: 00000000-0000-4000-8003-000000000001\n", "")),
+        ),
+        ("its YAML broken", Some(format!("{text}\n\tbroken: [\n"))),
+        ("deleted", None),
+    ] {
+        std::fs::write(&rule, &text).unwrap();
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri, "type": 2 }] }),
+        );
+        // The rule names an objective the workspace does not hold.
+        let reports = reports_for(&mut lsp, &[], &uri);
+        assert_eq!(reports.len(), 1, "{what}: {reports:?}");
+        assert!(
+            reports[0].1.contains(&"invalid_ref".to_string()),
+            "{what}: {reports:?}"
+        );
+        let held = (uri.clone(), reports[0].0.clone());
+        let kind = match &edit {
+            Some(edited) => {
+                std::fs::write(&rule, edited).unwrap();
+                2
+            }
+            None => {
+                std::fs::remove_file(&rule).unwrap();
+                3
+            }
+        };
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri, "type": kind }] }),
+        );
+        let reports = reports_for(&mut lsp, std::slice::from_ref(&held), &uri);
+        assert_eq!(reports.len(), 1, "{what}: not cleared: {reports:?}");
+        assert!(reports[0].1.is_empty(), "{what}: {reports:?}");
+    }
+}
+
 /// Whether any of `codes` is a `deployment_state_*` code.
 fn has_state_code(codes: &[String]) -> bool {
     codes

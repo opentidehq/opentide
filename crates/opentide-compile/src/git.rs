@@ -472,6 +472,30 @@ fn refused(message: String) -> gix_error::Error {
     gix_error::Message::new(message).raise()
 }
 
+/// Why a reflog revision (`@{n}`, `@{<date>}`, `@{-n}`) names no commit:
+/// the refusal `git rev-parse` gives, in opentide's words.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+enum ReflogError {
+    /// The reflog file could not be read.
+    #[error("could not read the reflog of {name}: {reason}")]
+    Unreadable { name: String, reason: String },
+    /// The reference has no reflog.
+    #[error("{name} has no reflog")]
+    Missing { name: String },
+    /// `@{n}` past the oldest entry.
+    #[error("the reflog of {name} has only {entries} entries")]
+    TooShort { name: String, entries: usize },
+    /// `@{<date>}` on a reflog with no entry.
+    #[error("the reflog of {name} is empty")]
+    Empty { name: String },
+    /// `HEAD` does not parse as a reference name.
+    #[error("HEAD is not a reference name: {0}")]
+    Head(String),
+    /// `@{-n}` past the checkouts the reflog records.
+    #[error("HEAD's reflog names fewer than {0} checked-out branches")]
+    FewCheckouts(usize),
+}
+
 /// Resolves the revisions `gix_revision::spec::parse` reads, as git does:
 /// references (partial names searched as git does: `refs/`, tags, heads,
 /// remotes), object ids and their prefixes, parent and ancestor steps,
@@ -552,18 +576,27 @@ impl Resolve<'_> {
 
     /// The reflog of `name`, newest entry first. The file is read whole, so
     /// a line of any length (a long commit subject) is read.
-    fn reflog_lines(&self, name: &gix_ref::FullName) -> Result<Vec<gix_ref::log::Line>, String> {
+    fn reflog_lines(
+        &self,
+        name: &gix_ref::FullName,
+    ) -> Result<Vec<gix_ref::log::Line>, ReflogError> {
+        let unreadable = |error: &dyn std::fmt::Display| ReflogError::Unreadable {
+            name: name.to_string(),
+            reason: error.to_string(),
+        };
         let mut buf = Vec::new();
         let lines = self
             .repo
             .refs
             .reflog_iter(name.as_ref(), &mut buf)
-            .map_err(|error| format!("could not read the reflog of {name}: {error}"))?
-            .ok_or_else(|| format!("{name} has no reflog"))?;
+            .map_err(|error| unreadable(&error))?
+            .ok_or_else(|| ReflogError::Missing {
+                name: name.to_string(),
+            })?;
         let mut lines = lines
             .map(|line| line.map(gix_ref::log::Line::from))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("could not read the reflog of {name}: {error}"))?;
+            .map_err(|error| unreadable(&error))?;
         lines.reverse();
         Ok(lines)
     }
@@ -575,7 +608,7 @@ impl Resolve<'_> {
         lines: &[gix_ref::log::Line],
         name: &gix_ref::FullName,
         query: delegate::ReflogLookup,
-    ) -> Result<ObjectId, String> {
+    ) -> Result<ObjectId, ReflogError> {
         match query {
             delegate::ReflogLookup::Entry(n) => {
                 if let Some(line) = lines.get(n) {
@@ -586,10 +619,10 @@ impl Resolve<'_> {
                     Some(oldest) if n == lines.len() && !oldest.previous_oid.is_null() => {
                         Ok(oldest.previous_oid)
                     }
-                    _ => Err(format!(
-                        "the reflog of {name} has only {} entries",
-                        lines.len()
-                    )),
+                    _ => Err(ReflogError::TooShort {
+                        name: name.to_string(),
+                        entries: lines.len(),
+                    }),
                 }
             }
             delegate::ReflogLookup::Date(time) => {
@@ -599,9 +632,9 @@ impl Resolve<'_> {
                 {
                     return Ok(line.new_oid);
                 }
-                let oldest = lines
-                    .last()
-                    .ok_or_else(|| format!("the reflog of {name} is empty"))?;
+                let oldest = lines.last().ok_or_else(|| ReflogError::Empty {
+                    name: name.to_string(),
+                })?;
                 Ok(if oldest.previous_oid.is_null() {
                     oldest.new_oid
                 } else {
@@ -613,9 +646,9 @@ impl Resolve<'_> {
 
     /// The `n`-th branch (or commit) `HEAD` was checked out from, newest
     /// first, as `checkout: moving from <from> to <to>` reflog lines name it.
-    fn checked_out_before(&self, n: usize) -> Result<String, String> {
+    fn checked_out_before(&self, n: usize) -> Result<String, ReflogError> {
         let head = gix_ref::FullName::try_from("HEAD")
-            .map_err(|error| format!("HEAD is not a reference name: {error}"))?;
+            .map_err(|error| ReflogError::Head(error.to_string()))?;
         let lines = self.reflog_lines(&head)?;
         lines
             .iter()
@@ -625,7 +658,7 @@ impl Resolve<'_> {
                 rest.get(..to)?.to_str().ok().map(str::to_owned)
             })
             .nth(n.saturating_sub(1))
-            .ok_or_else(|| format!("HEAD's reflog names fewer than {n} checked-out branches"))
+            .ok_or(ReflogError::FewCheckouts(n))
     }
 
     /// The commits reachable from `tips`, newest committer date first
@@ -741,7 +774,7 @@ impl delegate::Revision for Resolve<'_> {
                 self.current_ref = None;
                 Ok(())
             }
-            Err(message) => Err(self.refuse(message)),
+            Err(error) => Err(self.refuse(error.to_string())),
         }
     }
 
@@ -749,7 +782,7 @@ impl delegate::Revision for Resolve<'_> {
         self.every_form("a checked-out branch")?;
         let before = self
             .checked_out_before(branch_no)
-            .map_err(|message| self.refuse(message))?;
+            .map_err(|error| self.refuse(error.to_string()))?;
         // A detached checkout is named by its commit id.
         if let Ok(id) = ObjectId::from_hex(before.as_bytes()) {
             self.current = Some(id);
@@ -3049,6 +3082,46 @@ pub fn state_ignore(workspace: &Path) -> Option<IgnoreRule> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reflog refusal reads as the message `deploy` has always given.
+    #[test]
+    fn reflog_refusals_read_as_before() {
+        let name = || "refs/heads/é😀".to_owned();
+        for (error, text) in [
+            (
+                ReflogError::Unreadable {
+                    name: name(),
+                    reason: "denied".to_owned(),
+                },
+                "could not read the reflog of refs/heads/é😀: denied",
+            ),
+            (
+                ReflogError::Missing { name: name() },
+                "refs/heads/é😀 has no reflog",
+            ),
+            (
+                ReflogError::TooShort {
+                    name: name(),
+                    entries: 3,
+                },
+                "the reflog of refs/heads/é😀 has only 3 entries",
+            ),
+            (
+                ReflogError::Empty { name: name() },
+                "the reflog of refs/heads/é😀 is empty",
+            ),
+            (
+                ReflogError::Head("bad".to_owned()),
+                "HEAD is not a reference name: bad",
+            ),
+            (
+                ReflogError::FewCheckouts(5),
+                "HEAD's reflog names fewer than 5 checked-out branches",
+            ),
+        ] {
+            assert_eq!(error.to_string(), text);
+        }
+    }
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()

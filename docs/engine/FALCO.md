@@ -11,7 +11,7 @@ The Falco language engine (`crates/opentide-falco`) checks a Sysdig Secure / Fal
 |-------|-----------------|--------|
 | Syntax | falcosecurity/libs `userspace/libsinsp/filter/parser.{h,cpp}`, `escaping.cpp` | `parser.rs`, a step-for-step port |
 | Compile checks | libs `filter.cpp`, `filter_compare.cpp`, `value_parser.cpp`, `sinsp_filtercheck*.cpp`, `plugin_filtercheck.cpp`, `sinsp_filter_transformers/`, `sinsp_filtercheck_multivalue_transformer.cpp`, `filter/ppm_codes.cpp` | `compile.rs` |
-| Rule loading | falcosecurity/falco `userspace/engine/rule_loader_{reader,collector,compiler}.cpp`, `filter_warning_resolver.cpp`, `falco_load_result.cpp`, `falco_common.cpp` | `lib.rs`, `exceptions.rs` |
+| Rule loading | falcosecurity/falco `userspace/engine/rule_loader_{reader,collector,compiler}.cpp`, `filter_warning_resolver.cpp`, `falco_load_result.cpp`, `falco_common.cpp` | `loader.rs`, `check.rs`, `event_types.rs`, `exceptions.rs` |
 | Fields, events | libs field tables, `driver/event_table.c`, `driver/ppm_events_public.h`; plugin READMEs | `data/catalogs/falco/` (`scripts/engine/sync_falco_catalog.py`) |
 
 Pinned revisions: libs `f13bc241815d463be433e947b90f42713df1abf9`, falco `b3c37fe82155ce58b6c4fb440b2a72559bb7453f`, plugins `9064e9d620538aebf32912fa00f6b9ef95d46a37`, rules `e7b066bfbc8d81226ca5fa3e95ffd4dee38a2428`.
@@ -46,7 +46,7 @@ Both harnesses were checked to fail when the engine is wrong (a reordered list-o
 | `Condition`: unary, numeric (number or transformer only), string (value or transformer), string + modifier + list, list (list, identifier, transformer) | yes | `parse_operators`, `parse_str_op_modifier_*` |
 | `ListValue ::= '(' StrValue (',' StrValue)* ')' \| Identifier` | yes | `parse_lists` |
 | `Field ::= FieldName ('[' FieldArg ']')?`, `FieldArg ::= QuotedStr \| FieldArgBareStr` | yes | `parse_shared_field_arg_*`, `filtercheck_arg_optional` |
-| Partial parse (`parse_field_or_transformer`, output templates) | yes | `lib.rs` `output_fields_are_checked` |
+| Partial parse (`parse_field_or_transformer`, output templates) | yes | `src/tests.rs` `output_fields_are_checked` |
 | Recursion limit 100 (`exceeded max depth limit of 100`) | yes | `libsinsp_parser.rs` `the_recursion_limit_matches_libsinsp` |
 
 ## Tokens and lexing

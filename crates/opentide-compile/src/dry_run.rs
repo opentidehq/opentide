@@ -796,9 +796,9 @@ fn run_strategies(request: &Request, owned: &Owned) -> Result<RunStrategies, Box
         )));
     }
     strategy::parse_strategies(&request.strategies, &owned.statuses, "--strategy").map_err(
-        |message| {
+        |error| {
             Box::new(Outcome::usage(
-                message,
+                error.to_string(),
                 Usage {
                     code: UsageCode::InvalidChoice,
                     argument: Some("--strategy"),

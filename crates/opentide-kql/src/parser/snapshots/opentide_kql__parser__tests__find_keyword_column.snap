@@ -1,0 +1,43 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"find in (T) where x == 1 project kind, b:foo\")"
+---
+SOURCE_FILE@0..44
+  QUERY@0..44
+    TABULAR_EXPRESSION@0..44
+      TABULAR_SOURCE@0..44
+        SEARCH_SOURCE@0..44
+          FIND_KW@0..4 "find"
+          WHITESPACE@4..5 " "
+          IN_KW@5..7 "in"
+          WHITESPACE@7..8 " "
+          L_PAREN@8..9 "("
+          IDENT@9..10 "T"
+          R_PAREN@10..11 ")"
+          WHITESPACE@11..12 " "
+          WHERE_KW@12..17 "where"
+          WHITESPACE@17..18 " "
+          COMPARISON_EXPR@18..24
+            NAME_REF@18..19
+              IDENT@18..19 "x"
+            WHITESPACE@19..20 " "
+            CMP_OP@20..22 "=="
+            WHITESPACE@22..23 " "
+            LITERAL@23..24
+              NUMBER@23..24 "1"
+          WHITESPACE@24..25 " "
+          FIND_PROJECT@25..44
+            PROJECT_KW@25..32 "project"
+            WHITESPACE@32..33 " "
+            FIND_COLUMN@33..37
+              IDENT@33..37 "kind"
+            COMMA@37..38 ","
+            WHITESPACE@38..39 " "
+            FIND_COLUMN@39..44
+              IDENT@39..40 "b"
+              COLON@40..41 ":"
+              TYPE@41..44
+                IDENT@41..44 "foo"
+errors:
+32..33: `kind` is a keyword; to use it as a name, bracket it as ['kind']
+41..41: `foo` is not a type
