@@ -217,8 +217,12 @@ pub(crate) fn path_to_uri_value(path: &Path) -> Option<lsp_types::Uri> {
 pub fn workspace_root(file: &Path) -> Option<PathBuf> {
     static CEILINGS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     let ceilings = CEILINGS.get_or_init(|| {
-        opentide_workspace::RootOptions::from_env(None)
-            .map(|options| options.ceilings)
+        // Only the variable: the rest of a run's options need a working
+        // directory, which this does not.
+        std::env::var_os(opentide_workspace::root::CEILING_VARIABLE)
+            .map(|value| {
+                opentide_workspace::root::ceiling_directories(&opentide_workspace::OsFs, &value)
+            })
             .unwrap_or_default()
     });
     workspace_root_below(&opentide_workspace::OsFs, file, ceilings)
@@ -230,6 +234,13 @@ fn workspace_root_below(
     file: &Path,
     ceilings: &[PathBuf],
 ) -> Option<PathBuf> {
+    // A relative path is the working directory's: its ancestors end in `""`,
+    // which resolves to nothing.
+    let file = if file.is_absolute() {
+        file.to_path_buf()
+    } else {
+        fs.resolve(Path::new(".")).join(file)
+    };
     let found = opentide_workspace::root::find_workspace_root(fs, file.parent()?, ceilings);
     if !opentide_workspace::root::is_workspace_root(fs, &found) {
         return None;
@@ -525,7 +536,8 @@ mod tests {
         // Inside a git work tree with no workspace of its own: the search does
         // not go up past the work tree to `outer`, as `validate`'s does not.
         assert_eq!(find(&under_scratch, &[]), None);
-        // A ceiling above the file: the workspace above it is not found.
+        // A ceiling above the workspace, or one beside it, does not stop the
+        // search for the workspace.
         let under_inner = inner.join("sub/rule.yaml");
         assert_eq!(find(&under_inner, &[]), Some(inner.clone()));
         assert_eq!(
@@ -538,6 +550,15 @@ mod tests {
         assert_eq!(find(&plain, &[]), Some(base.clone()));
         assert_eq!(find(&plain, std::slice::from_ref(&base)), None);
         assert_eq!(find(&plain, &[base.join("plain")]), None);
+        assert_eq!(
+            find(&under_inner, std::slice::from_ref(&scratch)),
+            Some(inner.clone())
+        );
+        // The file as a link's folder spells it: the ancestor comes back as
+        // the file names it, not resolved.
+        let linked = base.join("linked");
+        std::os::unix::fs::symlink(&inner, &linked).unwrap();
+        assert_eq!(find(&linked.join("sub/rule.yaml"), &[]), Some(linked));
         // The folder of the file is searched first, the file itself is not.
         let objects_file = outer.join("objects/rule.yaml");
         assert_eq!(find(&objects_file, &[]), Some(outer.clone()));

@@ -8,11 +8,19 @@ use std::path::Path;
 use std::process::Command;
 
 fn analyze(file: &Path, ceiling: Option<&Path>) -> String {
+    analyze_from(None, file, ceiling)
+}
+
+/// `analyze file`, from the folder `from` if given.
+fn analyze_from(from: Option<&Path>, file: &Path, ceiling: Option<&Path>) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_opentide-lsp"));
     command
         .arg("analyze")
         .arg(file)
         .env_remove("GIT_CEILING_DIRECTORIES");
+    if let Some(from) = from {
+        command.current_dir(from);
+    }
     if let Some(ceiling) = ceiling {
         command.env("GIT_CEILING_DIRECTORIES", ceiling);
     }
@@ -42,6 +50,13 @@ fn analyze_finds_the_workspace_below_a_ceiling_and_not_above_it() {
     // `outer` is a ceiling above the rule's folder: it is not searched, the
     // rule is checked on its own, and its objective is not found.
     let stopped = analyze(&rule, Some(&base.join("outer")));
+    assert!(stopped.contains("invalid_ref"), "{stopped}");
+    // The path as it is typed from the workspace's folder: relative.
+    let outer = base.join("outer");
+    let typed = Path::new("objects/rules/r.yaml");
+    let relative = analyze_from(Some(&outer), typed, None);
+    assert!(!relative.contains("invalid_ref"), "{relative}");
+    let stopped = analyze_from(Some(&outer), typed, Some(&outer));
     assert!(stopped.contains("invalid_ref"), "{stopped}");
     let _ = std::fs::remove_dir_all(&base);
 }
