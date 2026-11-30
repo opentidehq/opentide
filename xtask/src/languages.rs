@@ -466,12 +466,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         owner: "ADR 0012",
         why: "reads yara-x-parser's CST and AST: YARA-X is the language (#1225, decision 7.3)",
     },
-    Exception {
-        language: "spl",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "checks match SyntaxKind and walk children by hand",
-    },
     // ADR 0017's layout (#2239): each entry says where the role is today, or
     // "none" for a part the crate lacks. A crate's rename pull request removes
     // its entries.

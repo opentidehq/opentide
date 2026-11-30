@@ -164,6 +164,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 #### `opentide-spl`
 
+- **`analyze` no longer overflows the stack on a deeply grouped `tstats ... where`** ([opentide#2255](https://github.com/opentidehq/opentide/pull/2255)). A `| tstats count where` clause nested about 950 parentheses deep aborted the process on a 1 MB stack, the browser (WASM) module's. It takes the 1,000 levels the parser accepts, and deeper nesting is one syntax error.
 - **`analyze` takes linear time on a query of many argumentless commands** ([opentide#2285](https://github.com/opentidehq/opentide/pull/2285)). Each empty `where`, `search`, `fields`, `lookup`, `inputlookup` or `stats` re-read the whole query or subsearch it was in: 8,000 `| where` stages took 8.8 s in a debug build. They take 0.13 s.
 
 #### `opentide-workspace`
