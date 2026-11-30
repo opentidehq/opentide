@@ -647,3 +647,34 @@ fn is_yara_reads_the_kind_of_a_block_that_reads() {
         });
     }
 }
+
+/// #1951: the block is read by `BitdefenderConfig`, the model `validate`
+/// checks it with, so a block the model refuses fails with `compile_failed`
+/// at the field the rule got wrong, naming it as the rule wrote it (serde's
+/// own wording, which named no path, used to be the reason).
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    for (block, field) in [
+        (json!({"surprise": 1}), "surprise"),
+        (json!({"severity": []}), "severity"),
+        (json!({"tags": "one"}), "tags"),
+    ] {
+        let error = compiled(&block, &json!({}), StatusStrategy::Release, None).unwrap_err();
+        assert_eq!(error.code, opentide_compile::CompileCode::Failed, "{field}");
+        let at: Vec<&str> = ["configurations", "bitdefender", field].to_vec();
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error
+                .reason
+                .contains(&format!("configurations.bitdefender.{field}: ")),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
+    }
+}

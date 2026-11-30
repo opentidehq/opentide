@@ -21,6 +21,7 @@ use crate::deploy::{Action, setup};
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
+use crate::typed;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "bitdefender";
@@ -146,11 +147,10 @@ pub fn yara_rule_limit(tenant: &str, recorded: usize, created: usize) -> Option<
     })
 }
 
-/// The rule's Bitdefender block, read by its model (`block_of`).
+/// The rule's Bitdefender block, read by its model (`BitdefenderConfig`,
+/// #1951; [`typed::read_block`]), or the error naming the field it refuses.
 pub fn block_of(rule: &Rule) -> Result<BitdefenderConfig, CompileError> {
-    let value = serde_json::to_value(block_json(rule)?)
-        .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))?;
-    serde_json::from_value(value).map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
+    typed::read_block(block_json(rule)?, PLATFORM, DISPLAY)
 }
 
 /// The strategy the block's status maps to.
