@@ -138,6 +138,27 @@ pub(crate) fn visits() -> usize {
     VISITS.get()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The nodes and gaps the broken-pipeline question examined on this
+    /// thread: [`probes`].
+    static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one node or gap examined to answer "has this query or subsearch an
+/// error", in tests: the work of [`has_error`] and [`BrokenOwners`].
+#[inline]
+fn count_probe() {
+    #[cfg(test)]
+    PROBES.set(PROBES.get() + 1);
+}
+
+/// How many nodes and gaps the broken-pipeline question examined on this thread.
+#[cfg(test)]
+pub(crate) fn probes() -> usize {
+    PROBES.get()
+}
+
 impl TreeIndex {
     /// One walk over every element of the tree (ADR 0014 §5a): the checks
     /// and the highlight below read its lists, in preorder, and walk no more.
@@ -356,10 +377,13 @@ fn quoted(text: &str) -> String {
 /// Whether a syntax error or an error node lies inside `range`.
 fn has_error(node: &SyntaxNode, errors: &[SyntaxError]) -> bool {
     let range = node.text_range();
-    node.descendants().any(|n| n.kind() == K::ERROR)
-        || errors.iter().any(|e| {
-            range.contains_inclusive(e.gap.start()) && range.contains_inclusive(e.gap.end())
-        })
+    node.descendants().any(|n| {
+        count_probe();
+        n.kind() == K::ERROR
+    }) || errors.iter().any(|e| {
+        count_probe();
+        range.contains_inclusive(e.gap.start()) && range.contains_inclusive(e.gap.end())
+    })
 }
 
 // ---------------------------------------------------------------- commands
@@ -472,20 +496,23 @@ fn in_broken_pipeline(node: &SyntaxNode, broken: &mut BrokenOwners<'_>) -> bool 
 /// `| where ` × 4,000 take 2.1 s and × 8,000 8.8 s. The error nodes are the
 /// index's, in preorder, and the syntax errors' gaps are sorted once, so an
 /// owner is two binary searches; the last owner's answer is kept for the
-/// commands after it.
+/// commands after it. The gaps are sorted on the first owner that has no error
+/// node and so needs them: a query with no empty command, or whose owners all
+/// hold an error node, allocates nothing here (the throughput budgets count
+/// allocator calls).
 struct BrokenOwners<'a> {
     error_nodes: &'a [SyntaxNode],
-    gaps: Vec<TextRange>,
+    errors: &'a [SyntaxError],
+    gaps: Option<Vec<TextRange>>,
     last: Option<(SyntaxNode, bool)>,
 }
 
 impl<'a> BrokenOwners<'a> {
-    fn new(index: &'a TreeIndex, errors: &[SyntaxError]) -> Self {
-        let mut gaps: Vec<TextRange> = errors.iter().map(|e| e.gap).collect();
-        gaps.sort_unstable_by_key(|g| (g.start(), g.end()));
+    fn new(index: &'a TreeIndex, errors: &'a [SyntaxError]) -> Self {
         Self {
             error_nodes: &index.errors,
-            gaps,
+            errors,
+            gaps: None,
             last: None,
         }
     }
@@ -509,17 +536,27 @@ impl<'a> BrokenOwners<'a> {
             .iter()
             .take_while(|n| n.text_range().start() <= range.end())
             .any(|n| {
+                count_probe();
                 n.ancestors()
                     .take_while(|a| range.contains_range(a.text_range()))
                     .any(|a| a == *owner)
             });
         // A syntax error whose gap lies in the range, ends included.
         let error = error_node || {
-            let from = self.gaps.partition_point(|g| g.start() < range.start());
-            self.gaps[from..]
+            let errors = self.errors;
+            let gaps = self.gaps.get_or_insert_with(|| {
+                let mut gaps: Vec<TextRange> = errors.iter().map(|e| e.gap).collect();
+                gaps.sort_unstable_by_key(|g| (g.start(), g.end()));
+                gaps
+            });
+            let from = gaps.partition_point(|g| g.start() < range.start());
+            gaps[from..]
                 .iter()
                 .take_while(|g| g.start() <= range.end())
-                .any(|g| g.end() <= range.end())
+                .any(|g| {
+                    count_probe();
+                    g.end() <= range.end()
+                })
         };
         self.last = Some((owner.clone(), error));
         error
@@ -1014,6 +1051,28 @@ mod walk_tests {
             let before = visits();
             analyze(source);
             assert_eq!(visits() - before, elements, "{source:?}");
+        }
+    }
+
+    /// Asking whether each empty command's pipeline is broken examines a
+    /// number of nodes that grows with the commands, not with their square:
+    /// a walk of the owner's subtree per command examined about n² / 2 of
+    /// them (500 → 2,000 commands: 16×, where a linear count is 4×). A count
+    /// of work, not a time, so a busy runner cannot fail it.
+    #[test]
+    fn empty_commands_ask_for_linear_work() {
+        for (name, tail) in [("a clean query", ""), ("an error at the end", " ]")] {
+            let work = |n: usize| {
+                let source = format!("{}{tail}", "| where ".repeat(n));
+                let before = probes();
+                analyze(&source);
+                probes() - before
+            };
+            let (small, large) = (work(500), work(2_000));
+            assert!(
+                large <= 6 * small.max(1),
+                "{name}: {small} probes for 500 commands, {large} for 2,000"
+            );
         }
     }
 }
