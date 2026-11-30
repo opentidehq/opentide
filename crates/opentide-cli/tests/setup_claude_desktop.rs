@@ -10,6 +10,9 @@
     reason = "a test helper: a binary that does not start is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -94,6 +97,7 @@ impl Machine {
             .args(args)
             .current_dir(&self.workspace)
             .env_clear()
+            .envs(isolate::env())
             .envs(self.vars_with_path(path))
             .output()
             .unwrap();

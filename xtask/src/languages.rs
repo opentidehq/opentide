@@ -443,12 +443,6 @@ pub struct Exception {
 /// new language gets none.
 pub const EXCEPTIONS: &[Exception] = &[
     Exception {
-        language: "falco",
-        artefact: Artefact::Ungram,
-        owner: "#1612",
-        why: "a ported libsinsp verdict parser beside a rowan tree that only highlights",
-    },
-    Exception {
         language: "exabeam",
         artefact: Artefact::Ungram,
         owner: "#1612",
@@ -477,12 +471,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         artefact: Artefact::AstUsed,
         owner: "#2236",
         why: "checks match SyntaxKind and walk children by hand",
-    },
-    Exception {
-        language: "kql",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "only the conformance hooks of src/inspect.rs read the generated AST",
     },
     // ADR 0017's layout (#2239): each entry says where the role is today, or
     // "none" for a part the crate lacks. A crate's rename pull request removes
@@ -520,12 +508,7 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("kuery", "lexer corpus", "none"),
     layout("kuery", "parser corpus", "tests/trees.rs"),
     layout("kuery", "parser depth", "none in the crate"),
-    layout("lucene", "lexer", "src/syntax.rs"),
-    layout("lucene", "check", "src/lib.rs, src/tree.rs"),
-    layout("lucene", "highlight", "src/lib.rs"),
-    layout("lucene", "assist", "src/lib.rs"),
     layout("lucene", "lexer corpus", "none"),
-    layout("lucene", "parser corpus", "tests/parses_corpus.rs"),
     layout("lucene", "parser depth", "none in the crate"),
     layout("lucene", "keywords", "none"),
     layout("falco", "lexer", "src/syntax.rs"),
@@ -535,7 +518,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("falco", "lexer corpus", "none"),
     layout("falco", "parser corpus", "tests/trees.rs"),
     layout("falco", "parser depth", "none in the crate"),
-    layout("cql", "trees", "tests/parser_trees.rs"),
     layout("yara", "highlight", "src/cst.rs"),
     layout("yara", "assist", "src/editor.rs"),
     layout("yara", "long runs", "tests/cst_long_runs.rs"),

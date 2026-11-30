@@ -187,8 +187,8 @@ cargo xtask check-languages
   `tests/language_wiring.rs` runs the check on the repository itself.
 - `src/layers.rs` unit tests: synthetic tables and metadata, including a deliberate upward
   dependency on the repository's own table, which must fail.
-- `tests/cli.rs`: the binary through trycmd (`tests/cmd/*.trycmd`, fixtures in
-  `tests/cmd/<case>.in/`).
+- `tests/cli.rs`: the binary through `crates/testdata/cmd_cases.rs` (`tests/cmd/*.trycmd`,
+  fixtures in `tests/cmd/<case>.in/`).
 - `src/coverage.rs` unit tests:
   synthetic llvm-cov exports and dashboard inputs. The test-strength
   measures are described in `docs/internal/test-strength.md`.

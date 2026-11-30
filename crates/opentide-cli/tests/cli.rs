@@ -1,19 +1,19 @@
 //! The `opentide` command line as a person or a script types it: the cases in
 //! tests/cmd/*.toml run the built binary and compare its output and exit
-//! status (trycmd; `TRYCMD=overwrite` rewrites the expected output after an
-//! intended change).
+//! status (crates/testdata/cmd_cases.rs; `SNAPSHOTS=overwrite` rewrites the
+//! expected output after an intended change).
+
+#[path = "../../testdata/cmd_cases.rs"]
+mod cmd_cases;
 
 #[test]
 fn cli() {
-    trycmd::TestCases::new()
-        .register_bin(
-            "opentide",
-            std::path::Path::new(env!("CARGO_BIN_EXE_opentide-cli")),
-        )
-        .case("tests/cmd/*.toml");
+    cmd_cases::Cases::default()
+        .bin("opentide", env!("CARGO_BIN_EXE_opentide-cli"))
+        .run("tests/cmd");
 }
 
-/// The keys of a case's `fs` table this file reads; trycmd's others are left.
+/// The keys of a case's `fs` table this file reads; the harness reads the rest.
 #[derive(serde::Deserialize)]
 struct CaseFs {
     cwd: Option<String>,
