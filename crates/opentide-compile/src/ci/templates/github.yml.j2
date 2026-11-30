@@ -171,6 +171,9 @@ jobs:
     name: Prune inflight preview shards
     needs: generate
     if: [[ production ]]
+{% if app_token %}
+    environment: production
+{% endif %}
     runs-on: ubuntu-latest
     permissions:
       contents: write
