@@ -1,0 +1,1 @@
+- **Changes made at startup are seen without a file watcher** ([#2320](https://github.com/opentidehq/opentide/issues/2320)). An editor that pulls diagnostics but does not watch files could keep a file's old findings when the file changed in the first moments after start. The server checks the files again when the editor first uses them.

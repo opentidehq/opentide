@@ -255,6 +255,11 @@ pub(crate) struct RootChecks {
         PathBuf,
         std::thread::JoinHandle<Result<Workspace, OpenError>>,
     )>,
+    /// The client watches no files, so nothing reports what changed on disk
+    /// while the workspace loads on its thread
+    /// ([`changed_since_read`](Self::changed_since_read)).
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    pub(crate) unwatched: bool,
     /// Paths changed since the workspace last saw them.
     pending: Vec<Change>,
     /// The paths among [`pending`](Self::pending) a watcher reported: a
@@ -312,6 +317,8 @@ impl Default for RootChecks {
             workspace: None,
             #[cfg(not(any(target_family = "wasm", fuzzing)))]
             opening: None,
+            #[cfg(not(any(target_family = "wasm", fuzzing)))]
+            unwatched: false,
             pending: Vec::new(),
             reported: std::collections::BTreeSet::new(),
             findings: None,
@@ -621,10 +628,13 @@ impl RootChecks {
     fn load(&mut self, root: &Path, changes: Vec<Change>) -> Result<(), OpenError> {
         #[cfg(not(any(target_family = "wasm", fuzzing)))]
         if let Some(mut workspace) = self.prefetched(root) {
-            let changes: Vec<Change> = changes
+            let mut changes: Vec<Change> = changes
                 .into_iter()
                 .filter(|change| !self.is_unchanged_buffer(change))
                 .collect();
+            if self.unwatched {
+                changes.extend(self.changed_since_read(&workspace, root));
+            }
             workspace.invalidate(&changes)?;
             self.workspace = Some(workspace);
             return Ok(());
@@ -634,6 +644,48 @@ impl RootChecks {
         let fs: Arc<dyn FileSystem> = Arc::clone(&self.fs) as Arc<dyn FileSystem>;
         self.workspace = Some(Workspace::open(fs, open_options(root))?);
         Ok(())
+    }
+
+    /// What changed on disk since a workspace loaded on its thread read it,
+    /// for a client that watches no files: nothing reported it, and the
+    /// batches that follow compare the disk only with what the editor's index
+    /// read, so a change made while the load ran would stay unseen. Each
+    /// object file whose text is not the one the workspace parsed, each one
+    /// it did not parse, and the configuration, which is read again with
+    /// each batch of such a client. Reads only; the files that changed are
+    /// the ones parsed again.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    fn changed_since_read(&self, workspace: &Workspace, root: &Path) -> Vec<Change> {
+        let sources = &workspace.index().sources;
+        let mut changes: Vec<Change> = sources
+            .iter()
+            .filter(|source| {
+                let now = self.fs.read(&source.path).ok();
+                let now = now
+                    .as_deref()
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok());
+                now.map(opentide_core::strip_bom) != Some(source.document.source())
+            })
+            .map(|source| Change::changed(&source.path))
+            .collect();
+        let known: std::collections::HashSet<&PathBuf> =
+            sources.iter().map(|source| &source.path).collect();
+        let folders: Vec<PathBuf> = workspace
+            .configuration()
+            .object_folders
+            .iter()
+            .filter_map(|folder| folder.path.clone())
+            .collect();
+        changes.extend(
+            opentide_workspace::watch::object_files(self.fs.as_ref(), &folders)
+                .into_iter()
+                .filter(|path| !known.contains(path))
+                .map(Change::changed),
+        );
+        changes.push(Change::changed(
+            root.join(".opentide").join("configurations"),
+        ));
+        changes
     }
 
     /// What `validate` reports for `files` (the open Tide documents of the
@@ -1971,6 +2023,57 @@ mod tests {
         };
         let found = kept.findings(&root, buffers.clone(), vec![rule.clone()], 1, 0);
         let fresh = RootChecks::default().findings(&root, buffers, vec![rule], 1, 0);
+        assert_eq!(*found, *fresh);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2320: a client that watches no files is told of nothing that changes
+    /// on disk while the workspace loads on its own thread: a file mended,
+    /// one deleted and one added after the load read them are what the kept
+    /// workspace finds, as a fresh one does.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn what_changed_while_the_load_ran_is_found_when_no_watcher_reports_it() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-unwatched-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let mended = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let broken = mended.replace("severity: High", "severity: Nope");
+        let (a, b, c) = (
+            root.join("objects/rules/a.yaml"),
+            root.join("objects/rules/b.yaml"),
+            root.join("objects/rules/c.yaml"),
+        );
+        std::fs::write(&a, &broken).unwrap();
+        std::fs::write(&b, &mended).unwrap();
+
+        let mut kept = RootChecks {
+            unwatched: true,
+            ..RootChecks::default()
+        };
+        kept.prefetch(&root);
+        assert!(kept.opening.is_some(), "the load is on a thread of its own");
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // After the load read the files, and nothing says so.
+        std::fs::write(&a, &mended).unwrap();
+        std::fs::remove_file(&b).unwrap();
+        std::fs::write(&c, &mended).unwrap();
+        // The next batch reads the disk again, as the session does.
+        kept.disk().forget();
+        let files = vec![a.clone(), c.clone()];
+        let found = kept.findings(&root, Buffers::default(), files.clone(), 1, 0);
+        let fresh = RootChecks::default().findings(&root, Buffers::default(), files, 1, 0);
+        assert!(
+            found.values().flatten().any(|d| d.code == "duplicate_id"),
+            "{found:?}"
+        );
         assert_eq!(*found, *fresh);
         let _ = std::fs::remove_dir_all(&root);
     }

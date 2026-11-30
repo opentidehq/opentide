@@ -2611,7 +2611,9 @@ impl Session {
         #[cfg(not(any(target_family = "wasm", fuzzing)))]
         if self.supplied.files.is_empty() {
             for r in &self.roots[..self.folders] {
-                r.checks.borrow_mut().prefetch(&r.path);
+                let mut checks = r.checks.borrow_mut();
+                checks.unwatched = !self.caps.watch_files;
+                checks.prefetch(&r.path);
             }
         }
     }
