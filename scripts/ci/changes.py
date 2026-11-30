@@ -55,6 +55,7 @@ AREAS = (
     "gitlab",  # GitLab CI lint
     "facade",  # the facade crate's every feature and semver checks
     "deny",  # cargo deny
+    "licence",  # engine-lint's licence scan alone: NOTICE or LICENSE, copied into every package
 )
 
 #: Paths whose change marks everything: the toolchain, the lockfile, the
@@ -147,8 +148,11 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("about.toml", ("deny",), ()),
     ("about.hbs", ("deny",), ()),
     ("licenses/*", ("deny",), ()),
-    ("LICENSE", (), ()),
-    ("NOTICE", (), ()),
+    # LICENSE and NOTICE ship in every crate's package (`release.py vendor`),
+    # which the licence scan reads, so a forbidden name added to NOTICE must fail
+    # the pull request: the scan alone (`licence`), not clippy or the tests.
+    ("LICENSE", ("licence",), ()),
+    ("NOTICE", ("licence",), ()),
     (".gitignore", (), ()),
     (".gitattributes", (), ()),
     # .github/AGENTS.md and the rest: the CI contracts read them.

@@ -148,6 +148,7 @@ jobs:
       gitlab: ${{ steps.plan.outputs.gitlab }}
       facade: ${{ steps.plan.outputs.facade }}
       deny: ${{ steps.plan.outputs.deny }}
+      licence: ${{ steps.plan.outputs.licence }}
       vocab: ${{ steps.plan.outputs.vocab }}
       fields: ${{ steps.plan.outputs.fields }}
       schema_ui: ${{ steps.plan.outputs.schema_ui }}
@@ -258,8 +259,10 @@ jobs:
     needs: changes
     # The workspace's lints. The feature and target variants are
     # engine-lint-variants', which runs beside it (this job was the PR gate's
-    # longest, 10 to 13.5 min, with both in it).
-    if: needs.changes.outputs.rust == 'true'
+    # longest, 10 to 13.5 min, with both in it). `licence` alone (a change to
+    # NOTICE or LICENSE, which every crate's package carries) runs the scan and
+    # none of the lints.
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.licence == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -286,13 +289,16 @@ jobs:
           cache: engine-check
 
       - name: rustfmt
+        if: needs.changes.outputs.rust == 'true'
         run: cargo fmt --all --check
 
       - name: clippy
+        if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # Broken intra-doc links and the like fail the build.
       - name: rustdoc
+        if: needs.changes.outputs.rust == 'true'
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --workspace --locked

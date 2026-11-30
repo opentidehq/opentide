@@ -124,6 +124,24 @@ def test_a_docs_only_change_runs_docs_and_the_website_guard_alone() -> None:
     assert outputs["crates"] == ""
 
 
+@pytest.mark.parametrize("path", ["NOTICE", "LICENSE"])
+def test_a_legal_file_alone_runs_the_licence_scan_and_no_other_rust_job(path: str) -> None:
+    """`release.py vendor` copies both into every crate's package, which engine-lint's
+    licence scan reads (#2350): a forbidden name added to NOTICE must fail the pull
+    request, without a build, tests or the lints."""
+    outputs = plan(path)
+    assert on(outputs) == {"licence"}
+    assert outputs["rust"] == "false"
+    assert outputs["crates"] == ""
+    assert outputs["packages"] == ""
+
+
+def test_documentation_cannot_reach_a_package_so_it_runs_no_licence_scan() -> None:
+    """docs/ is compiled only as a doctest (crates/opentide/src/lib.rs, `cfg(doctest)`) and
+    is no crate's asset (`release.py crate_assets`), so no package carries it."""
+    assert plan("docs/usage/configuration.md")["licence"] == "false"
+
+
 def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     outputs = plan("crates/opentide-parse/src/lib.rs")
     assert set(outputs["crates"].split()) == ABOVE_PARSE
