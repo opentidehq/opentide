@@ -139,8 +139,10 @@ fn a_preview_run_plans_an_upsert_of_each_rule_by_its_uuid() {
     assert_eq!(
         text(&outcome, "payloads"),
         format!(
-            r#"{{"microsoft_defender":[{{"uuid":"{a}","name":"Rule {a}","api_request":[{{"method":"PATCH","url":"{endpoint}/opentide-{a}","body":{}}}],"tenant":"one"}},{{"uuid":"{b}","name":"Rule {b}","api_request":[{{"method":"PATCH","url":"{endpoint}/opentide-{b}","body":{}}}],"tenant":"one"}}]}}"#,
+            r#"{{"microsoft_defender":[{{"uuid":"{a}","name":"Rule {a}","api_request":[{{"method":"PATCH","url":"{endpoint}/opentide-{a}","body":{}}}],"tenant":"one","bodies":{{"one":[{{"method":"PATCH","url":"{endpoint}/opentide-{a}","body":{}}}]}}}},{{"uuid":"{b}","name":"Rule {b}","api_request":[{{"method":"PATCH","url":"{endpoint}/opentide-{b}","body":{}}}],"tenant":"one","bodies":{{"one":[{{"method":"PATCH","url":"{endpoint}/opentide-{b}","body":{}}}]}}}}]}}"#,
             body(a),
+            body(a),
+            body(b),
             body(b)
         )
     );
@@ -467,7 +469,7 @@ fn a_block_that_cannot_compile_is_a_diagnostic_of_the_plan() {
         text(&outcome, "diagnostics").replace("\\\\", "/"),
         "[{\"code\":\"compile_failed\",\"severity\":\"error\",\"message\":\"Sysdig cannot \
          compile this rule: unknown priority \\\"URGENT\\\" (expected EMERGENCY, ALERT, \
-         CRITICAL, ERROR, WARNING, NOTICE, INFORMATIONAL or DEBUG)\",\"help\":null,\"path\":\"objects/rules/bad.yaml\",\
+         CRITICAL, ERROR, WARNING, NOTICE, INFORMATIONAL or DEBUG) (tenant 'one')\",\"help\":null,\"path\":\"objects/rules/bad.yaml\",\
          \"file_path\":\"/ws/objects/rules/bad.yaml\",\
          \"platform\":\"sysdig\",\"uuid\":\"00000000-0000-4000-8000-0000000000b1\",\
          \"name\":\"Rule 00000000-0000-4000-8000-0000000000b1\"}]"

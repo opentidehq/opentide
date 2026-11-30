@@ -272,6 +272,11 @@ source = "tests/golden/fixtures/deploy-tenants"
 about = "deploy-tenants with every platform but Sysdig disabled: a deploy without --platform sends to the workspace's enabled platforms, Sysdig's stand-in alone, so the `golden/deploy-sysdig` cassette serves it (UC-4.4c)"
 edits = [{ path = ".opentide/configurations/platforms/carbon_black_cloud.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/crowdstrike.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/microsoft_defender.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/elastic.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/harfanglab.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/sentinel.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/sentinel_one.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/splunk.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }]
 
+[fixtures.deploy-bodies]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-bodies"
+about = "a Datadog workspace whose two tenants tag and notify differently, with a rule in PRODUCTION, one in DISABLED the deployment state records on one tenant only, and one in REMOVED it records on both: the dry run's `bodies` (#2095)"
+
 [fixtures.deploy-push]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -2096,6 +2101,15 @@ command = "deploy"
 variant = "both-strategies"
 args = ["deploy", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--dry-run"]
 fixtures = ["tide-corpus"]
+
+# #2095: a dry run's entry per rule shows what each tenant receives: the bodies
+# differ by tenant, a rule to disable is the disable alone where the state
+# records an id and nothing where it does not, a rule to delete has no body.
+[[case]]
+command = "deploy"
+variant = "dry-run-bodies"
+args = ["deploy", "--dry-run", "--platform", "datadog", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-bodies"]
 
 [[case]]
 command = "deploy"

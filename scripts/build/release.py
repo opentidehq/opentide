@@ -89,8 +89,13 @@ def version(root: Path) -> str:
     raise ReleaseError("CHANGELOG.md has no dated version heading (## [X.Y.Z] — YYYY-MM-DD)")
 
 
-def problems(root: Path, tag: str) -> list[str]:
-    """What keeps ``tag`` from being released from this tree; empty when nothing does."""
+def problems(root: Path, tag: str, *, fragments: bool = True) -> list[str]:
+    """What keeps ``tag`` from being released from this tree; empty when nothing does.
+
+    ``fragments=False`` leaves out the check that no changelog fragment is left to fold:
+    the release guard asks it (the notes PR folds them), but every pull request on a tree that
+    follows the process holds fragments, so a test that the tree *can* release its newest
+    version asks without."""
     match = _TAG.fullmatch(tag)
     if match is None:
         return [f"{tag!r} is not a release tag (vX.Y.Z)"]
@@ -115,7 +120,8 @@ def problems(root: Path, tag: str) -> list[str]:
     for link in sorted(links):
         if not re.search(rf"^{re.escape(link)}\s*$", changelog, re.MULTILINE):
             found.append(f"CHANGELOG.md lacks the link {link}")
-    found.extend(_fragment_problems(root))
+    if fragments:
+        found.extend(_fragment_problems(root))
     found.extend(_engine_changelog_problems(root, release))
     notes = root / ".github" / "release-notes" / f"{tag}.md"
     if not notes.is_file() or not notes.read_text(encoding="utf-8").strip():

@@ -87,6 +87,8 @@ pub struct Context {
     tide_workspace_env: Option<PathBuf>,
     /// `OPENTIDE_DATA_ROOT`.
     data_root_env: Option<PathBuf>,
+    /// `GIT_CEILING_DIRECTORIES`.
+    ceilings: Vec<PathBuf>,
     /// The workspace, read on first use.
     workspace: OnceLock<Workspace>,
 }
@@ -169,6 +171,7 @@ impl Context {
             repo_root_env: env_path(env, "OPENTIDE_REPO_ROOT"),
             tide_workspace_env: env_path(env, "OPENTIDE_TIDE_WORKSPACE"),
             data_root_env: env_path(env, "OPENTIDE_DATA_ROOT"),
+            ceilings: crate::commands::ceilings(env),
             workspace: OnceLock::new(),
         }
     }
@@ -180,6 +183,7 @@ impl Context {
                 repo_root_env: self.repo_root_env.clone(),
                 tide_workspace_env: self.tide_workspace_env.clone(),
                 cwd: self.cwd.clone(),
+                ceilings: self.ceilings.clone(),
             };
             let roots = root::resolve(&OsFs, &options);
             let config = opentide_workspace::config::load(&OsFs, &roots).ok();
