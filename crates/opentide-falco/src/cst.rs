@@ -11,12 +11,12 @@
 //! `or` < `and` < `not`; a run of `and` (or `or`) is one flat node, so a
 //! 20,000-term chain is not 20,000 levels deep.
 
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, lex};
-use opentide_core::ByteSpan;
+use crate::lexer::lex;
+use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Grammar, Input, LastParse, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
 };
-use rowan::{NodeOrToken, TextSize, WalkEvent};
+use rowan::{NodeOrToken, TextSize};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -507,21 +507,6 @@ fn transformer_list(p: &mut Parser<'_>) {
 // ---------------------------------------------------------------------------
 // What the editor reads from the tree.
 
-fn span(range: rowan::TextRange) -> ByteSpan {
-    ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
-}
-
-/// A bare string's capture: `true` and `false`, a number, or a string.
-fn bare_string_capture(text: &str) -> &'static str {
-    if text == "true" || text == "false" {
-        "boolean"
-    } else if is_number(text.as_bytes()) {
-        "number"
-    } else {
-        "string"
-    }
-}
-
 /// Whether `text` is all of `[+-]?[0-9]+([.][0-9]*)?([eE][+-][0-9]+)?` or
 /// `0[xX][0-9a-fA-F]+`: the grammar's `number`.
 pub(crate) fn is_number(text: &[u8]) -> bool {
@@ -554,66 +539,6 @@ pub(crate) fn is_number(text: &[u8]) -> bool {
     rest.is_empty()
 }
 
-/// The capture of a node that is one highlighted span: its tokens are not
-/// captured on their own.
-fn node_capture(node: &SyntaxNode) -> Option<&'static str> {
-    Some(match node.kind() {
-        K::ComparisonOperator => "operator",
-        K::ListOperator | K::UnaryOperator | K::OperatorModifier => "keyword",
-        K::ArgumentValue => "string",
-        K::BareString => bare_string_capture(&node.text().to_string()),
-        _ => return None,
-    })
-}
-
-fn token_capture(token: &SyntaxToken) -> Option<&'static str> {
-    let parent = token.parent().map(|p| p.kind());
-    Some(match token.kind() {
-        K::FieldName if parent == Some(K::Field) => "property",
-        K::TransformerName => "function.builtin",
-        K::Identifier => match parent {
-            Some(K::MacroReference) => "macro",
-            Some(K::ListReference) => "variable",
-            _ => return None,
-        },
-        K::Number => "number",
-        K::QuotedString => "string",
-        K::AndKw | K::OrKw | K::NotKw => "keyword",
-        K::LParen | K::RParen | K::LBracket | K::RBracket => "punctuation.bracket",
-        K::Comma => "punctuation.delimiter",
-        _ => return None,
-    })
-}
-
-pub(crate) fn captures_of(root: &SyntaxNode) -> Vec<(ByteSpan, &'static str)> {
-    let mut out = Vec::new();
-    let mut walk = root.preorder_with_tokens();
-    while let Some(event) = walk.next() {
-        match event {
-            WalkEvent::Enter(NodeOrToken::Node(node)) => {
-                if let Some(capture) = node_capture(&node) {
-                    out.push((span(node.text_range()), capture));
-                    walk.skip_subtree();
-                }
-            }
-            WalkEvent::Enter(NodeOrToken::Token(token)) => {
-                if let Some(capture) = token_capture(&token) {
-                    out.push((span(token.text_range()), capture));
-                }
-            }
-            WalkEvent::Leave(_) => {}
-        }
-    }
-    out
-}
-
-/// The highlight spans of `source`'s tree, in source order and not
-/// overlapping: `(span, HighlightSpec capture)`.
-#[must_use]
-pub fn highlight_captures(source: &str) -> Vec<(ByteSpan, &'static str)> {
-    captures_of(&parse_memo(source).0)
-}
-
 /// Whether the parser found a syntax error in `source`. Not the verdict of
 /// the analysis (that is libsinsp's parser): whether the tree is clean.
 #[must_use]
@@ -643,76 +568,10 @@ fn field_names_of(root: &SyntaxNode) -> Vec<String> {
     out
 }
 
-/// The token that holds the byte at `offset`, as rowan's
-/// `token_at_offset(offset).right_biased()` finds it (a child whose range ends
-/// at `offset` is skipped, as tree-sitter's `descendant_for_byte_range` does),
-/// but in a loop: rowan descends by recursion, two frames per tree level, and
-/// a tree may be [`opentide_parse::MAX_TREE_DEPTH`] levels deep.
-fn token_at(root: &SyntaxNode, offset: TextSize) -> Option<SyntaxToken> {
-    let mut node = root.clone();
-    loop {
-        let child = node.children_with_tokens().find(|c| {
-            let r = c.text_range();
-            r.start() <= offset && offset < r.end()
-        })?;
-        match child {
-            NodeOrToken::Token(token) => return Some(token),
-            NodeOrToken::Node(inner) => node = inner,
-        }
-    }
-}
-
-/// What hover reads at byte `offset` of `source`: the kind of the smallest
-/// piece of the tree that holds the byte there (`field_name`, `identifier`,
-/// `bare_string`, or `other`) and its text. A bare string, an operator, an
-/// operator modifier and a field argument's value are one piece, as they were
-/// one token of the tree-sitter grammar; whitespace, and the end of the text,
-/// give the node around them.
-#[must_use]
-pub fn hover_target(source: &str, offset: usize) -> Option<(&'static str, String)> {
-    let parsed = parse_memo(source);
-    let root = &parsed.0;
-    let Ok(at) = u32::try_from(offset) else {
-        return None;
-    };
-    // Tree-sitter's root starts after the leading whitespace, and is what
-    // holds the end of the text and whitespace outside every other node.
-    let whole = || {
-        let blank = [' ', '\t', '\r', '\n', '\x0c', '\x08'];
-        Some(("other", source.trim_start_matches(blank).to_owned()))
-    };
-    if offset >= source.len() {
-        return whole();
-    }
-    let token = token_at(root, TextSize::from(at))?;
-    let parent = token.parent()?;
-    if token.kind() == K::Whitespace {
-        if parent.parent().is_none() {
-            return whole();
-        }
-        return Some(("other", parent.text().to_string()));
-    }
-    Some(match parent.kind() {
-        K::BareString => ("bare_string", parent.text().to_string()),
-        K::OperatorModifier
-        | K::ArgumentValue
-        | K::ComparisonOperator
-        | K::UnaryOperator
-        | K::ListOperator => ("other", parent.text().to_string()),
-        _ => (
-            match token.kind() {
-                K::FieldName => "field_name",
-                K::Identifier => "identifier",
-                _ => "other",
-            },
-            token.text().to_owned(),
-        ),
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{K, NodeOrToken, SyntaxNode, TextSize, is_number, token_at};
+    use super::{K, NodeOrToken, SyntaxNode, TextSize, is_number};
+    use crate::assist::token_at;
 
     /// Found by review (#1404): the hovered token was found with rowan's
     /// `token_at_offset`, which recurses once per tree level. On a tree
