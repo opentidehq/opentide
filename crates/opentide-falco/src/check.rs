@@ -12,11 +12,10 @@ use crate::loader::{
     TUNED, collect_identifiers, collect_list_identifiers, expand_lists, leading_bool_op,
     misplaced_lists,
 };
-use crate::syntax::SyntaxKind as K;
 use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, lower, parser};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
 use opentide_highlight::{HighlightSpec, tokens_from_spans};
-use opentide_parse::{Ancestors, walk_once};
+use opentide_parse::walk_once;
 use rowan::NodeOrToken;
 
 #[expect(
@@ -46,19 +45,18 @@ pub(crate) fn walk(
     text: &str,
     mut highlight: impl FnMut(ByteSpan, &'static str),
 ) {
-    let mut ancestors: Ancestors<K> = Ancestors::default();
     // The depth of the node captured whole that the walk is inside.
     let mut whole: Option<usize> = None;
     walk_once(root, |element: Element, depth| {
         count_visit();
-        let parent = ancestors.at(depth).last().copied();
-        if let NodeOrToken::Node(node) = &element {
-            ancestors.push(node.kind());
-        }
         if whole.is_some_and(|d| depth > d) {
             return;
         }
         whole = None;
+        let parent = match &element {
+            NodeOrToken::Token(token) => token.parent().map(|p| p.kind()),
+            NodeOrToken::Node(_) => None,
+        };
         if let Some(capture) = highlight::capture(&element, parent, text) {
             if element.as_node().is_some() {
                 whole = Some(depth);
