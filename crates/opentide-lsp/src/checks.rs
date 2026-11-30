@@ -1896,6 +1896,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// #1777: a file that comes below a family's folder (no object: the
+    /// workspace lists it as nested) has the finding a fresh run has on it,
+    /// and loses it when it goes, with the findings of every object kept.
+    #[test]
+    fn kept_findings_follow_a_nested_file_that_comes_and_goes() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root =
+            std::env::temp_dir().join(format!("opentide-kept-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules/team")).unwrap();
+        let text = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        std::fs::write(root.join("objects/rules/rule-1.0.yaml"), &text).unwrap();
+        let nested = root.join("objects/rules/team/nested.yaml");
+        let fresh =
+            |root: &Path| RootChecks::default().all_findings(root, Buffers::default(), 0, 0);
+        let mut kept = RootChecks::default();
+        kept.all_findings(&root, Buffers::default(), 0, 0);
+        std::fs::write(&nested, &text).unwrap();
+        kept.changed([nested.clone()]);
+        let found = kept.all_findings(&root, Buffers::default(), 1, 0);
+        assert_eq!(found, fresh(&root), "the nested file came");
+        assert!(
+            found
+                .values()
+                .flatten()
+                .any(|d| d.code == "nested_object_file"),
+            "{found:?}"
+        );
+        std::fs::remove_file(&nested).unwrap();
+        kept.changed([nested]);
+        let found = kept.all_findings(&root, Buffers::default(), 2, 0);
+        assert_eq!(found, fresh(&root), "the nested file went");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A run over every object that stops between batches and goes on
     /// reports what one that never stops does, however often it stops, and
     /// an edit between two attempts is in what it reports.
