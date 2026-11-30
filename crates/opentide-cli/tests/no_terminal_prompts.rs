@@ -10,6 +10,9 @@
     reason = "a test: a run that does not go as scripted is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -27,9 +30,9 @@ fn scrub(command: &mut Command, cwd: &Path) {
         .current_dir(cwd)
         .env("OPENTIDE_OUTPUT", "human")
         .env("TERM", "xterm")
-        .env("GIT_CEILING_DIRECTORIES", cwd)
         .env_remove("OPENTIDE_REPO_ROOT")
         .env_remove("OPENTIDE_TIDE_WORKSPACE");
+    isolate::command(command);
 }
 
 /// `opentide <args>` with stdin, stdout and stderr not a terminal.
@@ -61,9 +64,18 @@ fn at_a_terminal(cwd: &Path, args: &[&str]) -> Outcome {
     command.cwd(cwd);
     command.env("OPENTIDE_OUTPUT", "human");
     command.env("TERM", "xterm");
-    command.env("GIT_CEILING_DIRECTORIES", cwd);
-    command.env_remove("OPENTIDE_REPO_ROOT");
-    command.env_remove("OPENTIDE_TIDE_WORKSPACE");
+    for (name, value) in isolate::env() {
+        command.env(name, value);
+    }
+    for name in [
+        "OPENTIDE_REPO_ROOT",
+        "OPENTIDE_TIDE_WORKSPACE",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+    ] {
+        command.env_remove(name);
+    }
     let mut child = pair.slave.spawn_command(command).expect("spawn on a pty");
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().unwrap();

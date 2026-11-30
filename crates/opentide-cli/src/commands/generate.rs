@@ -1924,6 +1924,11 @@ mod tests {
         let repo = outside.join("repo");
         let tide = repo.join("detections");
         std::fs::create_dir_all(tide.join("objects")).unwrap();
+        // `repo` is a work tree's top (a `.git` there), so the root search
+        // stops at it: without one it goes on up, and a checkout or workspace
+        // holding the temporary directory became the repository the pages
+        // were written into.
+        std::fs::create_dir(repo.join(".git")).unwrap();
         let env = Env::from_pairs([("OPENTIDE_TIDE_WORKSPACE", tide.to_string_lossy())]);
         let cx = Context {
             repo: None,
@@ -2000,7 +2005,13 @@ mod tests {
         // D17 (smoke test): `opentide generate` in a folder with no
         // `.opentide/` or `objects/` wrote 20 files there and exited 0.
         let dir = tempfile::tempdir().unwrap();
-        let stray = OsFs.resolve(dir.path());
+        // A work tree's top above the folder (a `.git` there) stops the root
+        // search: without one it goes on up, and a workspace holding the
+        // temporary directory was found and generated into.
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let stray = dir.path().join("stray");
+        std::fs::create_dir(&stray).unwrap();
+        let stray = OsFs.resolve(&stray);
         let env = Env::default();
         let cx = Context {
             repo: None,

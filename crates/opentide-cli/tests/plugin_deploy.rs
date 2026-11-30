@@ -11,6 +11,8 @@
     reason = "a test helper: a broken fixture is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
 
@@ -187,11 +189,11 @@ fn opentide(cwd: &Path, words: &[&str]) -> (i32, Value) {
     argv.extend(words.iter().map(|word| (*word).to_owned()));
     let home = cwd.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs([
+    let env = Env::from_pairs(isolate::env().into_iter().chain([
         ("HOME".to_owned(), home.display().to_string()),
         ("ACME_URL".to_owned(), "http://127.0.0.1:9".to_owned()),
         ("ACME_TOKEN".to_owned(), "acme-test-token".to_owned()),
-    ]);
+    ]));
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = run(&argv, &env, &host, &mut out, &mut err);
     let stdout = String::from_utf8(out).unwrap();
