@@ -6537,7 +6537,7 @@
               "type": "null"
             }
           ],
-          "description": "The request a deploy sends. For Microsoft Defender, SentinelOne, CrowdStrike, HarfangLab, Splunk and Carbon Black Cloud, a list of {method, url, body} requests; for the other platforms an object in the platform's own shape (Elastic {payload, block}, Graylog and Exabeam {method, path, body}, Bitdefender a JSON-RPC body); null when the rule could not be compiled",
+          "description": "The request a deploy sends. For Microsoft Defender, SentinelOne, CrowdStrike, HarfangLab, Splunk and Carbon Black Cloud, a list of {method, url, body} requests; for the other platforms an object in the platform's own shape (Elastic {payload, block}, Graylog and Exabeam {method, path, body}, Bitdefender a JSON-RPC body); null when the rule could not be compiled, or when the first tenant is sent no body (a rule to delete, which a DELETE sends with none, or to disable on a platform that records its ids, with no id recorded: nothing is sent)",
           "title": "Api Request"
         },
         "status": {
@@ -6614,8 +6614,39 @@
             }
           ],
           "default": null,
-          "description": "The tenant the request was compiled for, the first the run sends the rule to: Sentinel (its exclusions scoped to that tenant), Elastic, Bitdefender, Graylog, Exabeam, Sysdig, Datadog, Google SecOps and the platforms whose api_request is a list; absent when the run reaches no tenant",
+          "description": "The tenant api_request was compiled for, the first the run sends the rule to; absent when the run reaches no tenant",
           "title": "Tenant"
+        },
+        "bodies": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "items": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What each tenant the run sends the rule to receives, by tenant name, in the run's order: the same shape as api_request, compiled for that tenant (its exclusions, tags, handles and modifiers applied). The first tenant's is api_request. null for a tenant that is sent no body: a rule to delete, or to disable on a platform that records its ids with no id recorded. A rule to disable on Datadog is the PUT of {isEnabled: false, version}, the version a placeholder. Absent when the run reaches no tenant",
+          "title": "Bodies"
         },
         "unresolved": {
           "anyOf": [

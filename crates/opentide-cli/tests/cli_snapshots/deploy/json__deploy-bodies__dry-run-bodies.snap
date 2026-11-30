@@ -1,0 +1,288 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-bodies/dry-run-bodies
+---
+args: opentide --json deploy --dry-run --platform datadog --strategy RELEASE --all --keep-deprecated
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "create",
+      "name": "Datadog differs by tenant",
+      "platform": "datadog",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "action": "disable",
+      "name": "Datadog disabled on one tenant",
+      "platform": "datadog",
+      "status": "DISABLED",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000002"
+    },
+    {
+      "action": "delete",
+      "name": "Datadog removed",
+      "platform": "datadog",
+      "status": "REMOVED",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000003"
+    },
+    {
+      "action": "create",
+      "name": "Datadog differs by tenant",
+      "platform": "datadog",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "action": "disable",
+      "name": "Datadog disabled on one tenant",
+      "platform": "datadog",
+      "status": "DISABLED",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000002"
+    },
+    {
+      "action": "delete",
+      "name": "Datadog removed",
+      "platform": "datadog",
+      "status": "REMOVED",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000003"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "datadog"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 2 to create, 0 to update, 2 to disable, 2 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "datadog": [
+      {
+        "api_request": {
+          "body": {
+            "cases": [
+              {
+                "condition": "a > 5",
+                "name": "",
+                "notifications": [
+                  "@slack-soc-eu"
+                ],
+                "status": "info"
+              }
+            ],
+            "hasExtendedTitle": false,
+            "isEnabled": true,
+            "message": "## Goal\nA Datadog rule that two tenants receive differently.\n\n## Strategy\n- Query `a` searches logs: `source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure`\n- Detection method: threshold, over a 5m window.\n- A case: `a > 5`",
+            "name": "Datadog differs by tenant",
+            "options": {
+              "decreaseCriticalityBasedOnEnv": false,
+              "detectionMethod": "threshold",
+              "evaluationWindow": 300,
+              "keepAlive": 3600,
+              "maxSignalDuration": 86400
+            },
+            "queries": [
+              {
+                "aggregation": "count",
+                "dataSource": "logs",
+                "distinctFields": [],
+                "groupByFields": [],
+                "name": "a",
+                "query": "source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure"
+              }
+            ],
+            "tags": [
+              "source:cloudtrail",
+              "security:attack",
+              "opentide_uuid:00000000-0000-4000-8051-000000000001",
+              "region:eu"
+            ],
+            "type": "log_detection"
+          },
+          "method": "POST",
+          "path": "/api/v2/security_monitoring/rules"
+        },
+        "bodies": {
+          "eu": {
+            "body": {
+              "cases": [
+                {
+                  "condition": "a > 5",
+                  "name": "",
+                  "notifications": [
+                    "@slack-soc-eu"
+                  ],
+                  "status": "info"
+                }
+              ],
+              "hasExtendedTitle": false,
+              "isEnabled": true,
+              "message": "## Goal\nA Datadog rule that two tenants receive differently.\n\n## Strategy\n- Query `a` searches logs: `source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure`\n- Detection method: threshold, over a 5m window.\n- A case: `a > 5`",
+              "name": "Datadog differs by tenant",
+              "options": {
+                "decreaseCriticalityBasedOnEnv": false,
+                "detectionMethod": "threshold",
+                "evaluationWindow": 300,
+                "keepAlive": 3600,
+                "maxSignalDuration": 86400
+              },
+              "queries": [
+                {
+                  "aggregation": "count",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [],
+                  "name": "a",
+                  "query": "source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure"
+                }
+              ],
+              "tags": [
+                "source:cloudtrail",
+                "security:attack",
+                "opentide_uuid:00000000-0000-4000-8051-000000000001",
+                "region:eu"
+              ],
+              "type": "log_detection"
+            },
+            "method": "POST",
+            "path": "/api/v2/security_monitoring/rules"
+          },
+          "us": {
+            "body": {
+              "cases": [
+                {
+                  "condition": "a > 5",
+                  "name": "",
+                  "notifications": [
+                    "@slack-soc-us"
+                  ],
+                  "status": "info"
+                }
+              ],
+              "hasExtendedTitle": false,
+              "isEnabled": true,
+              "message": "## Goal\nA Datadog rule that two tenants receive differently.\n\n## Strategy\n- Query `a` searches logs: `source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure`\n- Detection method: threshold, over a 5m window.\n- A case: `a > 5`",
+              "name": "Datadog differs by tenant",
+              "options": {
+                "decreaseCriticalityBasedOnEnv": false,
+                "detectionMethod": "threshold",
+                "evaluationWindow": 300,
+                "keepAlive": 3600,
+                "maxSignalDuration": 86400
+              },
+              "queries": [
+                {
+                  "aggregation": "count",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [],
+                  "name": "a",
+                  "query": "source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure"
+                }
+              ],
+              "tags": [
+                "source:cloudtrail",
+                "security:attack",
+                "opentide_uuid:00000000-0000-4000-8051-000000000001",
+                "region:us"
+              ],
+              "type": "log_detection"
+            },
+            "method": "POST",
+            "path": "/api/v2/security_monitoring/rules"
+          }
+        },
+        "name": "Datadog differs by tenant",
+        "tenant": "eu",
+        "uuid": "00000000-0000-4000-8051-000000000001"
+      },
+      {
+        "api_request": {
+          "body": {
+            "isEnabled": false,
+            "version": "<tenant-read:version>"
+          },
+          "method": "PUT",
+          "path": "/api/v2/security_monitoring/rules/abc-123-eu"
+        },
+        "bodies": {
+          "eu": {
+            "body": {
+              "isEnabled": false,
+              "version": "<tenant-read:version>"
+            },
+            "method": "PUT",
+            "path": "/api/v2/security_monitoring/rules/abc-123-eu"
+          },
+          "us": null
+        },
+        "name": "Datadog disabled on one tenant",
+        "tenant": "eu",
+        "uuid": "00000000-0000-4000-8051-000000000002"
+      },
+      {
+        "api_request": null,
+        "bodies": {
+          "eu": null,
+          "us": null
+        },
+        "name": "Datadog removed",
+        "tenant": "eu",
+        "uuid": "00000000-0000-4000-8051-000000000003"
+      }
+    ]
+  },
+  "plan": {
+    "datadog": [
+      "00000000-0000-4000-8051-000000000001",
+      "00000000-0000-4000-8051-000000000002",
+      "00000000-0000-4000-8051-000000000003"
+    ]
+  },
+  "schema_version": 1,
+  "status": "completed",
+  "strategies": [
+    "RELEASE"
+  ],
+  "summary": {
+    "create": 2,
+    "delete": 2,
+    "disable": 2,
+    "platforms": 1,
+    "tenants": 2,
+    "update": 0,
+    "upsert": 0
+  },
+  "tenants": {
+    "datadog": {
+      "eu": [
+        "00000000-0000-4000-8051-000000000001",
+        "00000000-0000-4000-8051-000000000002",
+        "00000000-0000-4000-8051-000000000003"
+      ],
+      "us": [
+        "00000000-0000-4000-8051-000000000001",
+        "00000000-0000-4000-8051-000000000002",
+        "00000000-0000-4000-8051-000000000003"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need 4 variables that are unset: $DATADOG_EU_API_KEY, $DATADOG_EU_APP_KEY, $DATADOG_US_API_KEY and 1 more; opentide doctor lists them by tenant"
+  ]
+}
+
+━━━ stderr · empty
