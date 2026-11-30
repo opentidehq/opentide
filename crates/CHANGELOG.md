@@ -135,6 +135,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **`lint_owned` claims `microsoft_defender_nrt_query`** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)), so `opentide lint` reports it and `validate` does not.
 - **`queries::engine_help(code, suggestion)` words the help from `codes::suggestion_kind` alone** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)) and no longer takes the message: drop the second argument. The `opentide` facade does not re-export it. One rule sets each code's kind: a near miss of a known name is a `Replacement` (`did you mean …?`), text the user should write is a `Step` (`try: …`). `kql_table_misspelt`, `kql_unknown_column`, `spl_unknown_datamodel`, `spl_unknown_datamodel_field`, `ecs_unknown_field`, `esql_unknown_type`, `cbc_unknown_field`, `falco_unknown_field`, `falco_unknown_macro`, `falco_unknown_rule`, `cql_unknown_event` and `cql_unknown_parameter` are now replacements; `esql_parse_error` and `esql_unavailable` now declare `Step`. `analysis::codes::suggestion_kind` returns these kinds.
 
+#### `opentide-compile`
+
+- **A compile failure's code is a `CompileCode`, and a dry run's usage failure's a `dry_run::UsageCode`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)). `CompileError.code`, `CompileError::new` and `bitdefender::target_error` take a `CompileCode` (`MissingField`, `Failed`, `DatadogTag`, ...) where they took a `&'static str`, and `dry_run::Usage.code` is a `UsageCode`; `as_str()` gives the code as before. The codes reports carry are unchanged. The `opentide` facade re-exports neither.
+
 ### Fixed
 
 #### `opentide-kql`
@@ -147,6 +151,14 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a view: `let v = view() { T };`
   - a call on a member: `T | extend y = a.b()`
 - **KQL rejects a `hint.*` name Kusto does not know** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `T | distinct hint.x=1 a` passed, though Kusto rejects it; `distinct`, `sample-distinct`, `summarize`, `partition` and `evaluate` now take only the hints Kusto knows (`hint.strategy`, `hint.shufflekey`, `hint.concurrency` and the others), spelt in lower case.
+- **KQL accepts five more forms Kusto parses** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `analyze` reported `kql_parse_error` on them:
+  - several queries, each but the last ended by a `;`: `T | take 1; let n = 2; U | take n`
+  - an expression as the query: `2 * 3`, `T + 1`, `(-1)`, a new `ScalarSource` node under `TabularSource`
+  - an expression as the count of `take`, `limit` and `top`: `take 1 + 1`, `top -1 by x` (`count()` is an `Expr`)
+  - `find` after a pipe: `T | find in (U) where x == 1 project a`, a `FindOperator` with the grammar of the `find` source (it was a `KeywordOperator`)
+  - a table in another scope in a `search` or `find` `in (...)` list: `search in (cluster("c").database("d").T*) "x"`, a `QualifiedTable` there
+  - `search *` and `make-graph ... with T on k` already parsed; they get probes
+- **KQL rejects a `top` without `by`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)), as Kusto does: `T | top 10` passed.
 - **`analyze` no longer panics on a named `arg_max` with no columns** ([opentide#2272](https://github.com/opentidehq/opentide/issues/2272)). `T | summarize a = arg_max()`, `a = arg_min(`, `(a) = arg_max()` and `a = arg_max(*)` over an input with no known column indexed an empty list. The pass now leaves the `summarize` output open, as for an `arg_max` whose columns it cannot work out.
 
 #### `opentide-workspace`

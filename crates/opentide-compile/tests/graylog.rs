@@ -81,7 +81,7 @@ fn compiled(
         .and_then(|tenant| tenant.get("name"))
         .and_then(Json::as_str);
     compile_definition(&cx, &rule, version, setup, name)
-        .map_err(|error| (error.code.to_owned(), error.reason))
+        .map_err(|error| (error.code.as_str().to_owned(), error.reason))
 }
 
 fn data(json: &Json) -> serde_json::Value {
@@ -385,7 +385,11 @@ fn a_duration_past_the_deployable_bound_refuses_the_rule() {
         let Err(error) = compile_definition(&cx, &rule, PREVIEW_VERSION, None, None) else {
             panic!("{extra} compiled");
         };
-        assert_eq!(error.code, "compile_invalid_rule", "{error}");
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::InvalidRule,
+            "{error}"
+        );
         let mut path = vec!["configurations", "graylog"];
         path.extend(field);
         assert_eq!(error.field, path, "{error}");
@@ -455,7 +459,11 @@ fn a_block_the_model_refuses_fails_at_its_field() {
     ];
     for (rule, field) in cases {
         let error = error_of(&rule);
-        assert_eq!(error.code, "compile_failed", "{field}: {error}");
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::Failed,
+            "{field}: {error}"
+        );
         let at: Vec<&str> = ["configurations", "graylog"]
             .into_iter()
             .chain(field.split('.'))
@@ -485,7 +493,7 @@ fn a_block_the_model_refuses_fails_at_its_field() {
 fn a_value_the_check_refuses_does_not_hide_a_shape_error() {
     let rule = block_rule("event_limit: 5000\nalert: 'yes'\nsurprisé: 😀");
     let error = error_of(&rule);
-    assert_eq!(error.code, "compile_failed", "{error}");
+    assert_eq!(error.code, opentide_compile::CompileCode::Failed, "{error}");
     assert_eq!(
         error.field,
         ["configurations", "graylog", "alert"],

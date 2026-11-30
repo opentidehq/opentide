@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use opentide_compile::Owned;
-use opentide_compile::dry_run::{self, Outcome, Request};
+use opentide_compile::dry_run::{self, Outcome, Request, UsageCode};
 use opentide_compile::plan::Scope;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
@@ -343,10 +343,10 @@ fn usage_failures_name_the_option() {
     let ws = workspace(&[]);
     let missing = run(&ws, all(&[]), &[]);
     assert_eq!(missing.exit_code, 2);
-    assert_eq!(missing.usage.unwrap().code, "usage_missing_option");
+    assert_eq!(missing.usage.unwrap().code, UsageCode::MissingOption);
     let typo = run(&ws, all(&["PREVEW"]), &[]);
     let usage = typo.usage.unwrap();
-    assert_eq!(usage.code, "usage_invalid_choice");
+    assert_eq!(usage.code, UsageCode::InvalidChoice);
     assert_eq!(usage.suggestion.as_deref(), Some("PREVIEW"));
     let removed = run(
         &ws,
@@ -356,7 +356,7 @@ fn usage_failures_name_the_option() {
         },
         &[],
     );
-    assert_eq!(removed.usage.unwrap().code, "usage_invalid_value");
+    assert_eq!(removed.usage.unwrap().code, UsageCode::InvalidValue);
 }
 
 #[test]

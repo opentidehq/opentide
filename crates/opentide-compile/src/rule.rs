@@ -89,7 +89,7 @@ pub fn canonical_uuid(text: &str) -> String {
     opentide_core::ids::canonical(text).unwrap_or_else(|| text.to_owned())
 }
 
-/// The codes a compile failure carries, each with its `opentide explain` page
+/// The codes of the five failures every platform gives ([`CompileCode`]), each with its `opentide explain` page
 /// (`src/opentide/data/diagnostics/compile_*.md`).
 pub mod codes {
     /// A setting the platform needs is missing.
@@ -113,13 +113,84 @@ pub mod codes {
     ];
 }
 
+/// The code of a compile failure: one of the five every platform gives
+/// ([`codes`]), or a platform's own. [`CompileCode::as_str`] is the code
+/// the dry run, `validate` and `opentide explain` show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CompileCode {
+    /// `compile_missing_field`
+    MissingField,
+    /// `compile_invalid_value`
+    InvalidValue,
+    /// `compile_empty_block`
+    EmptyBlock,
+    /// `compile_invalid_rule`
+    InvalidRule,
+    /// `compile_failed`
+    Failed,
+    /// `bitdefender_target_unknown`: a `targets` alias the tenant's tables
+    /// do not hold.
+    BitdefenderTargetUnknown,
+    /// `bitdefender_targets_shape`: `targets` that hold no alias.
+    BitdefenderTargetsShape,
+    /// `datadog_tag`: a tag Datadog would refuse or rewrite.
+    DatadogTag,
+    /// `datadog_notification_alias`: a notification alias the tenant does
+    /// not define.
+    DatadogNotificationAlias,
+    /// `graylog_alias_unknown`: a stream or notification alias the tenant
+    /// does not define.
+    GraylogAliasUnknown,
+}
+
+impl CompileCode {
+    /// Every code, in declaration order.
+    pub const ALL: [Self; 10] = [
+        Self::MissingField,
+        Self::InvalidValue,
+        Self::EmptyBlock,
+        Self::InvalidRule,
+        Self::Failed,
+        Self::BitdefenderTargetUnknown,
+        Self::BitdefenderTargetsShape,
+        Self::DatadogTag,
+        Self::DatadogNotificationAlias,
+        Self::GraylogAliasUnknown,
+    ];
+
+    /// The code as reports carry it (`compile_missing_field`, ...).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MissingField => codes::COMPILE_MISSING_FIELD,
+            Self::InvalidValue => codes::COMPILE_INVALID_VALUE,
+            Self::EmptyBlock => codes::COMPILE_EMPTY_BLOCK,
+            Self::InvalidRule => codes::COMPILE_INVALID_RULE,
+            Self::Failed => codes::COMPILE_FAILED,
+            Self::BitdefenderTargetUnknown => "bitdefender_target_unknown",
+            Self::BitdefenderTargetsShape => opentide_core::codes::BITDEFENDER_TARGETS_SHAPE,
+            Self::DatadogTag => opentide_core::codes::DATADOG_TAG,
+            Self::DatadogNotificationAlias => {
+                opentide_schema::objects::platform::datadog::NOTIFICATION_ALIAS
+            }
+            Self::GraylogAliasUnknown => "graylog_alias_unknown",
+        }
+    }
+}
+
+impl fmt::Display for CompileCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A rule a platform cannot compile: a stable code, the reason alone, and
 /// what to do (`code`, `reason`, `hint`), with the field at fault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileError {
-    /// `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`,
-    /// `compile_invalid_rule` or `compile_failed`.
-    pub code: &'static str,
+    /// Which failure it is.
+    pub code: CompileCode,
     /// The reason, in the reader's words.
     pub reason: String,
     /// What to do, when known.
@@ -130,7 +201,7 @@ pub struct CompileError {
 
 impl CompileError {
     /// An error with its code, reason and hint.
-    pub fn new(code: &'static str, reason: impl Into<String>, hint: Option<&str>) -> Self {
+    pub fn new(code: CompileCode, reason: impl Into<String>, hint: Option<&str>) -> Self {
         Self {
             code,
             reason: reason.into(),
@@ -147,14 +218,14 @@ impl CompileError {
 
     /// A rule the data model refuses (`TideRuleDataModelErrors` without a code).
     pub fn invalid_rule(text: impl Into<String>) -> Self {
-        Self::new(codes::COMPILE_INVALID_RULE, text, None)
+        Self::new(CompileCode::InvalidRule, text, None)
     }
 
     /// Any other failure, described for `platform` (its display name).
     pub fn failed(platform: &str, text: &str) -> Self {
         let text = text.trim();
         Self::new(
-            codes::COMPILE_FAILED,
+            CompileCode::Failed,
             format!(
                 "{platform} cannot compile this rule: {}",
                 if text.is_empty() {
@@ -198,11 +269,47 @@ mod tests {
 
     #[test]
     fn errors_read_with_their_hint() {
-        let error = CompileError::new("compile_missing_field", "x is missing", Some("set x"));
+        let error = CompileError::new(CompileCode::MissingField, "x is missing", Some("set x"));
         assert_eq!(error.to_string(), "x is missing; set x");
         assert_eq!(
             CompileError::failed("Sentinel", " ").reason,
             "Sentinel cannot compile this rule: no detail given"
         );
+        assert_eq!(
+            CompileError::failed("Sentinel", "x").code,
+            CompileCode::Failed
+        );
+        assert_eq!(
+            CompileError::invalid_rule("x").code,
+            CompileCode::InvalidRule
+        );
+    }
+
+    /// Each code reads as the code reports have always carried, the five
+    /// every platform gives are [`codes::ALL`], and no two codes read alike.
+    #[test]
+    fn codes_read_as_reports_carry_them() {
+        let texts: Vec<&str> = CompileCode::ALL.iter().map(|code| code.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "compile_missing_field",
+                "compile_invalid_value",
+                "compile_empty_block",
+                "compile_invalid_rule",
+                "compile_failed",
+                "bitdefender_target_unknown",
+                "bitdefender_targets_shape",
+                "datadog_tag",
+                "datadog_notification_alias",
+                "graylog_alias_unknown",
+            ]
+        );
+        assert_eq!(texts[..5], codes::ALL);
+        let unique: std::collections::BTreeSet<&str> = texts.iter().copied().collect();
+        assert_eq!(unique.len(), texts.len());
+        for code in CompileCode::ALL {
+            assert_eq!(code.to_string(), code.as_str());
+        }
     }
 }
