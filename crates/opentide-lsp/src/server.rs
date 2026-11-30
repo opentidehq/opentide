@@ -4,9 +4,8 @@
 
 use crate::protocol::{self, Direct};
 use crate::session::Session;
-use anyhow::Result;
 use serde_json::{Value, json};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Result, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
@@ -98,7 +97,10 @@ fn warm_up() {
 /// Fails: `--listen` needs sockets, which wasm32-wasip1 does not have.
 #[cfg(target_os = "wasi")]
 pub fn run_listen(_addr: &str) -> Result<()> {
-    anyhow::bail!("--listen needs sockets, which wasip1 does not have")
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "--listen needs sockets, which wasip1 does not have",
+    ))
 }
 
 /// Serve one client: read LSP frames from `reader` and write the replies to

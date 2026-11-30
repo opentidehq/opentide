@@ -93,7 +93,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if let Some(addr) = cli.listen {
-        return server::run_listen(&addr);
+        return Ok(server::run_listen(&addr)?);
     }
     match cli.command {
         Some(Command::Analyze {

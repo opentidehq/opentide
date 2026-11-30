@@ -43,7 +43,7 @@ pub struct Host<'a> {
 pub fn start(
     host: &Host<'_>,
     err: &mut dyn Write,
-    serve: impl FnOnce() -> anyhow::Result<bool>,
+    serve: impl FnOnce() -> std::io::Result<bool>,
 ) -> std::io::Result<i32> {
     if host.stdin_tty {
         writeln!(err, "{TERMINAL_HINT}")?;
@@ -54,7 +54,7 @@ pub fn start(
         // 0 after `shutdown` then `exit`, 1 otherwise.
         Ok(clean) => Ok(i32::from(!clean)),
         Err(problem) => {
-            writeln!(err, "error: the language server stopped: {problem:#}")?;
+            writeln!(err, "error: the language server stopped: {problem}")?;
             err.flush()?;
             Ok(1)
         }
@@ -75,7 +75,7 @@ pub fn start_stdio(version: &str, err: &mut dyn Write) -> std::io::Result<i32> {
 mod tests {
     use super::{Host, TERMINAL_HINT, start};
 
-    fn run(stdin_tty: bool, serve: impl FnOnce() -> anyhow::Result<bool>) -> (i32, String) {
+    fn run(stdin_tty: bool, serve: impl FnOnce() -> std::io::Result<bool>) -> (i32, String) {
         let mut err = Vec::new();
         let host = Host {
             version: "9.9.9",
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn a_server_that_stops_on_an_error_exits_1_and_says_why() {
-        let (code, err) = run(false, || Err(anyhow::anyhow!("stdin went away")));
+        let (code, err) = run(false, || Err(std::io::Error::other("stdin went away")));
         assert_eq!(code, 1);
         assert_eq!(err, "error: the language server stopped: stdin went away\n");
     }
