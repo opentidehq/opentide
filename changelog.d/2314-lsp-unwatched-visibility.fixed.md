@@ -1,0 +1,1 @@
+- **The editor follows `visibility.toml` when it watches no files** ([#2314](https://github.com/opentidehq/opentide/issues/2314)). An editor that pulls diagnostics but does not watch files kept showing the old datasets for closed files after `visibility.toml` changed on disk, so `kql_table_not_declared` came and went late. It now follows the file with each request.

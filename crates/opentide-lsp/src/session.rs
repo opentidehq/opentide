@@ -121,6 +121,13 @@ pub(crate) struct Root {
         reason = "None: nothing installed yet; Some(None): no visibility.toml was found, which declares nothing; Some(Some(text)): the last text that parsed"
     )]
     good_visibility: RefCell<Option<Option<String>>>,
+    /// What `visibility.toml` held on disk when a batch of a client that
+    /// watches no files last read it ([`visibility_changed_on_disk`](Self::visibility_changed_on_disk)).
+    #[expect(
+        clippy::option_option,
+        reason = "None: not read yet; Some(None): there was no file; Some(Some(text)): its text"
+    )]
+    disk_visibility: RefCell<Option<Option<String>>>,
     /// The root's workspace, which `validate` checks (UC-2.6, #821).
     pub(crate) checks: RefCell<RootChecks>,
 }
@@ -136,6 +143,7 @@ impl Root {
             visibility: None,
             catalog: CatalogState::default(),
             good_visibility: RefCell::default(),
+            disk_visibility: RefCell::default(),
             checks: RefCell::default(),
         }
     }
@@ -200,6 +208,20 @@ impl Root {
 
     fn visibility_path(&self) -> PathBuf {
         self.path.join(VISIBILITY_CONFIGURATION)
+    }
+
+    /// Whether `visibility.toml` on disk is not what it was when this was
+    /// last asked: the declared datasets are installed again then. Nothing
+    /// tells a client that watches no files, so each of its batches asks.
+    /// An open `visibility.toml` is the editor's buffer, not the disk's.
+    fn visibility_changed_on_disk(&self) -> bool {
+        if self.visibility.is_some() {
+            return false;
+        }
+        let text = std::fs::read_to_string(self.visibility_path()).ok();
+        self.disk_visibility
+            .replace(Some(text.clone()))
+            .is_some_and(|seen| seen != text)
     }
 }
 
@@ -1279,6 +1301,9 @@ impl Session {
                     let mut checks = r.checks.borrow_mut();
                     checks.changed(changed.iter().cloned());
                     checks.changed([r.path.join(".opentide").join("configurations")]);
+                }
+                if !self.caps.watch_files && r.visibility_changed_on_disk() {
+                    self.reactivate();
                 }
                 if !changed.is_empty() {
                     r.drop_index();
