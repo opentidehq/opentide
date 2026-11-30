@@ -89,8 +89,8 @@ pub enum Artefact {
     Codes,
     /// `ENGINE_REFERENCES`.
     EngineReferences,
-    /// `LanguageId::<Id>` in `opentide-analysis`'s dispatch.
-    AnalysisDispatch,
+    /// The language's `Engine` in `ENGINES`, the query-engine registry.
+    EngineRegistry,
     /// The `KEYWORDS` table and its `mod` in `keywords.rs`.
     Keywords,
     /// The generated TextMate grammar.
@@ -244,7 +244,7 @@ impl Artefact {
         Self::AstConformance,
         Self::Codes,
         Self::EngineReferences,
-        Self::AnalysisDispatch,
+        Self::EngineRegistry,
         Self::Keywords,
         Self::TextMate,
         Self::OfflineLanguages,
@@ -343,8 +343,8 @@ impl Artefact {
                 "ENGINE_REFERENCES (crates/opentide-analysis/src/queries.rs): without it lint drops \
                  its findings"
             }
-            Self::AnalysisDispatch => {
-                "its arms in the engine's dispatch (crates/opentide-analysis/src/lib.rs)"
+            Self::EngineRegistry => {
+                "its `Engine` in ENGINES, the query-engine registry (crates/opentide-tide/src/engines.rs)"
             }
             Self::Keywords => {
                 "its KEYWORDS table (crates/opentide-highlight/src/keywords/<id>.rs, `mod <id>;` in \
@@ -971,9 +971,9 @@ impl Files {
                 .any(|text| text.contains("opentide_parse::conformance")),
             Artefact::Codes => registry.codes.iter().any(|code| code.starts_with(&prefix)),
             Artefact::EngineReferences => registry.engine_references.contains(&prefix.as_str()),
-            Artefact::AnalysisDispatch => contains_path(
-                &self.text("crates/opentide-analysis/src/lib.rs"),
-                &format!("LanguageId::{variant}"),
+            Artefact::EngineRegistry => contains_path(
+                &self.text("crates/opentide-tide/src/engines.rs"),
+                &format!("opentide_{id}::Engine"),
             ),
             Artefact::Keywords => {
                 self.is_file(&format!("crates/opentide-highlight/src/keywords/{id}.rs"))
