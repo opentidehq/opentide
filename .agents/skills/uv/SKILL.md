@@ -81,6 +81,9 @@ scripts/ci-local.sh            # lint + unit tests at minimum
 
 Watch for resolver walk-backs: `boto3>=1.35` exists because python-dateutil 3.0 once sent
 the resolver back to boto3 0.0.3. `mcp>=2.3,<3` since the MCPServer migration (#581).
+`pre-commit` is in `dev` for Python 3.11 and later only: its virtualenv takes filelock, whose
+security fixes (4.2.1) need 3.11, so a 3.10 fork would lock a vulnerable filelock. Check
+`grep -c '^name = "filelock"' uv.lock` is 1 after a refresh.
 
 ## Conventions
 

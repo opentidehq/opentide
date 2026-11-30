@@ -19,6 +19,7 @@ pub mod assist;
 pub mod catalog;
 mod catalog_model;
 mod check;
+mod highlight;
 mod lexer;
 mod parser;
 mod syntax;

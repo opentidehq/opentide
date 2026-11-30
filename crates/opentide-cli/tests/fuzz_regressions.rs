@@ -14,6 +14,9 @@
     reason = "a test helper: an unreadable seed is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use opentide_cli::env::Env;
 use opentide_cli::{Host, run};
 use std::path::Path;
@@ -57,7 +60,8 @@ fn replay(data: &[u8], cwd: &Path) -> (i32, String) {
         interrupt: opentide_cli::app::Interrupt::default(),
     };
     let mut out = Vec::new();
-    let code = run(&argv, &Env::default(), &host, &mut out, &mut err.clone());
+    let env = Env::from_pairs(isolate::env());
+    let code = run(&argv, &env, &host, &mut out, &mut err.clone());
     let stderr = String::from_utf8(err.0.lock().unwrap().clone()).unwrap();
     (code, stderr)
 }

@@ -16,6 +16,9 @@
     reason = "test helpers: a server that does not answer is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -73,6 +76,7 @@ impl Server {
             .args(flags)
             .current_dir(cwd)
             .env_clear()
+            .envs(isolate::env())
             .env("HOME", cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

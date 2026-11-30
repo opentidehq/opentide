@@ -8,6 +8,9 @@
     reason = "a test helper: a binary that does not start is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::process::{Command, Output};
 
 fn setup_vscode(args: &[&str]) -> (Output, tempfile::TempDir) {
@@ -18,6 +21,7 @@ fn setup_vscode(args: &[&str]) -> (Output, tempfile::TempDir) {
         .arg("-C")
         .arg(dir.path())
         .env_clear()
+        .envs(isolate::env())
         .output()
         .unwrap();
     (output, dir)

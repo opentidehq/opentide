@@ -1068,11 +1068,17 @@ impl<'a> Pass<'a> {
                         starred = true;
                         drop_by_keys(&mut columns, &made[..by_len]);
                     }
-                    if let Some(first) = columns.first_mut() {
-                        first.name.clone_from(&names[0]);
-                    }
+                    // `a = arg_max()`, or `a = arg_max(*)` over no known
+                    // column, returns no column for `a` to name: the output
+                    // is unknown, as when the columns cannot be worked out
+                    // (#2272). `drop_by_keys` keeps the first column.
+                    let Some(first) = columns.first_mut() else {
+                        out.make_open();
+                        continue;
+                    };
+                    first.name.clone_from(&names[0]);
                     if let Some(node) = assigned_names(item).first() {
-                        self.define(span(node), &columns[0]);
+                        self.define(span(node), first);
                     }
                     made.extend(columns.into_iter().map(|column| Column {
                         made_by: Some(made_by),

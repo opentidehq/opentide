@@ -447,7 +447,11 @@ fn a_block_the_model_refuses_fails_at_its_field() {
             .into_iter()
             .chain(field.split('.'))
             .collect();
-        assert_eq!(error.code, "compile_failed", "{field}: {error}");
+        assert_eq!(
+            error.code,
+            opentide_compile::CompileCode::Failed,
+            "{field}: {error}"
+        );
         assert_eq!(error.field, at, "{field}: {error}");
         assert!(
             error
@@ -559,7 +563,7 @@ fn the_deployment_follows_the_status() {
     let error = with_rule(&unknown, UUID, |cx, rule| {
         exabeam::compile_deployment(cx, rule, None).unwrap_err()
     });
-    assert_eq!(error.code, "compile_failed");
+    assert_eq!(error.code, opentide_compile::CompileCode::Failed);
 }
 
 /// A status that is not a string, or none, is a fault of the block's shape
@@ -578,7 +582,7 @@ fn a_status_that_is_not_text_is_refused_at_its_field() {
         let error = with_rule(&text, UUID, |cx, rule| {
             exabeam::compile_deployment(cx, rule, None).unwrap_err()
         });
-        assert_eq!(error.code, "compile_failed");
+        assert_eq!(error.code, opentide_compile::CompileCode::Failed);
         assert_eq!(error.field, ["configurations", "exabeam", "status"]);
         assert!(error.reason.contains(named), "{}", error.reason);
         assert!(

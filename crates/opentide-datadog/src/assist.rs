@@ -1,9 +1,11 @@
 //! Hover and completion for the Datadog search syntax: the reserved and standard attributes of
 //! the catalogue, the operators and `CIDR`.
 
+use crate::ast;
 use crate::catalog::{self, Catalog};
-use crate::syntax::{SyntaxKind as K, SyntaxToken};
+use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::CompletionItem;
+use opentide_parse::ast::AstNode;
 use rowan::TextSize;
 
 const SEARCH_SYNTAX: &str = "https://docs.datadoghq.com/logs/explorer/search_syntax/";
@@ -39,21 +41,23 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
     let at = TextSize::from(u32::try_from(offset.min(source.len())).ok()?);
     let token: SyntaxToken = root.token_at_offset(at).right_biased()?;
     let parent = token.parent()?;
-    match (token.kind(), parent.kind()) {
-        (_, K::ATTRIBUTE) => {
-            let text = crate::check::trimmed(&parent);
-            let name = source.get(usize::from(text.start())..usize::from(text.end()))?;
-            let attribute = Catalog::cached().attribute(name.strip_prefix('@')?)?;
-            Some(catalog::markdown(attribute, false))
-        }
-        (_, K::TAG_KEY) => {
-            let text = crate::check::trimmed(&parent);
-            let name = source.get(usize::from(text.start())..usize::from(text.end()))?;
-            Catalog::cached()
-                .reserved(name)
-                .map(|a| catalog::markdown(a, true))
-        }
-        (K::AND_KW | K::OR_KW | K::NOT_KW | K::TO_KW | K::CIDR_KW, _) => {
+    // The field's text, in place: an attribute or a tag key is its pieces.
+    let name = |field: &SyntaxNode| {
+        let text = crate::check::trimmed(field);
+        source.get(usize::from(text.start())..usize::from(text.end()))
+    };
+    if let Some(attribute) = ast::Attribute::cast(parent.clone()) {
+        let name = name(attribute.syntax())?;
+        let attribute = Catalog::cached().attribute(name.strip_prefix('@')?)?;
+        return Some(catalog::markdown(attribute, false));
+    }
+    if let Some(key) = ast::TagKey::cast(parent) {
+        return Catalog::cached()
+            .reserved(name(key.syntax())?)
+            .map(|a| catalog::markdown(a, true));
+    }
+    match token.kind() {
+        K::AND_KW | K::OR_KW | K::NOT_KW | K::TO_KW | K::CIDR_KW => {
             let word = token.text().to_ascii_uppercase();
             let (name, text) = KEYWORDS.iter().find(|(name, _)| *name == word)?;
             Some(format!(

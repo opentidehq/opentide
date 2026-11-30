@@ -4,6 +4,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -14,6 +17,7 @@ fn run(dir: &Path, command: &str) -> Value {
         .args(["--json", command])
         .current_dir(dir)
         .env_clear()
+        .envs(isolate::env())
         .env("OPENTIDE_OUTPUT", "plain")
         .output()
         .unwrap();
