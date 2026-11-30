@@ -1,0 +1,98 @@
+//! The words Kusto keeps for itself, and the type names it takes, read off
+//! the reference parser's verdicts (#1650): a word here is no name unless it
+//! is bracketed (`['long']`). Kusto spells them as here: `Long` is a name and
+//! no type. Each list is sorted, for a binary search.
+
+/// The words Kusto refuses as a bare name in an expression: `T | project
+/// long`, `T | where where`, `T | extend y = to`. A call (`long(1)`,
+/// `time(1)`), an assignment's name (`extend first = 1`) and the operators'
+/// own words (`by`, `of`, `to` where the operator takes them) are not read
+/// against it.
+#[rustfmt::skip]
+const IN_EXPRESSIONS: &[&str] = &[
+    "__contextual_datatable", "__crossCluster", "__crossDB", "__executeAndCache", "__id",
+    "__isFuzzy", "__noWithSource", "__packedColumn", "__projectAway", "__sourceColumnIndex",
+    "accumulate", "and", "anomalychart", "areachart", "as", "asc", "bagexpansion", "barchart",
+    "between", "boolean", "by", "byte", "cachingpolicy", "callout", "cancel", "card", "char",
+    "columnchart", "contains", "contains_cs", "containscs", "cycles", "dataexport", "datascope",
+    "datatable", "date", "datetime", "decimal", "decodeblocks", "desc", "double", "dynamic",
+    "earliest", "encodingpolicy", "endswith", "endswith_cs", "expandoutput",
+    "extent_tags_retention", "external_data", "externaldata", "find", "first", "flags", "float",
+    "force_remote", "harddelete", "hardretention", "has", "has_all", "has_any", "has_cs",
+    "hasprefix", "hasprefix_cs", "hassuffix", "hassuffix_cs", "hotcache", "in", "int", "int16",
+    "int32", "int64", "int8", "invoke", "isfuzzy", "journal", "ladderchart", "last", "latest",
+    "like", "likecs", "linechart", "long", "materialize", "mdm", "missing", "nooptimization",
+    "notcontains", "notcontainscs", "notlike", "notlikecs", "of", "or", "others", "pathformat",
+    "piechart", "pivotchart", "print", "project", "queries", "query_results", "real", "relaxed",
+    "restricted_view_access", "row_level_security", "rowstore", "rowstore_references",
+    "rowstore_sealinfo", "rowstorepolicy", "rowstores", "sample", "scatterchart", "seal", "seals",
+    "search", "set", "shards", "simple", "softdelete", "softretention", "sql", "stackedareachart",
+    "startswith", "startswith_cs", "statistics", "storedqueryresultcontainers", "string",
+    "tablepurge", "time", "timechart", "timeline", "timepivot", "timespan", "title", "to",
+    "toscalar", "totable", "treemap", "uint", "uint16", "uint32", "uint64", "uint8", "ulong",
+    "union", "uniqueid", "unrestrictedviewers", "verbose", "viewers", "views", "where",
+    "with_itemindex", "with_match_id", "with_step_name", "writeaheadlog",
+];
+
+/// What a `find … project` column refuses beyond [`IN_EXPRESSIONS`]: the
+/// operator's own option names and the booleans (`project kind`, `project
+/// true`).
+#[rustfmt::skip]
+const IN_FIND_PROJECT: &[&str] = &["false", "kind", "pack", "true", "with_source", "withsource"];
+
+/// The scalar types a column or parameter declares (`datatable(a: long)`,
+/// `(x: string) { … }`, `parse … with a: int`, `parse-kv … as (a: guid)`).
+#[rustfmt::skip]
+const TYPES: &[&str] = &[
+    "bool", "boolean", "date", "datetime", "decimal", "double", "dynamic", "guid", "int", "int64",
+    "int8", "long", "real", "string", "time", "timespan", "uniqueid",
+];
+
+/// What a `find … project a: type` takes beyond [`TYPES`]: Kusto's parser
+/// reads more type names there.
+#[rustfmt::skip]
+const FIND_TYPES: &[&str] = &[
+    "float", "int16", "int32", "uint", "uint16", "uint32", "uint64", "uint8", "ulong",
+];
+
+/// Whether Kusto refuses `word` as a bare name in an expression.
+pub(super) fn in_expressions(word: &str) -> bool {
+    IN_EXPRESSIONS.binary_search(&word).is_ok()
+}
+
+/// Whether Kusto refuses `word` as a `find … project` column.
+pub(super) fn in_find_project(word: &str) -> bool {
+    in_expressions(word) || IN_FIND_PROJECT.binary_search(&word).is_ok()
+}
+
+/// Whether `word` names a scalar type where a column or parameter declares
+/// one; with `find`, in a `find … project` column.
+pub(super) fn is_type(word: &str, find: bool) -> bool {
+    TYPES.binary_search(&word).is_ok() || (find && FIND_TYPES.binary_search(&word).is_ok())
+}
+
+/// "bracket it" advice for a reserved `word`, as the messages give it.
+pub(super) fn keyword_message(word: &str) -> String {
+    format!("`{word}` is a keyword; to use it as a name, bracket it as ['{word}']")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lists_are_sorted_for_the_binary_search() {
+        for list in [IN_EXPRESSIONS, IN_FIND_PROJECT, TYPES, FIND_TYPES] {
+            assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
+        }
+    }
+
+    #[test]
+    fn kusto_spells_its_keywords_in_lower_case() {
+        assert!(in_expressions("long") && !in_expressions("Long"));
+        assert!(!in_expressions("kind") && in_find_project("kind"));
+        assert!(is_type("uniqueid", false) && !is_type("uniqueidentifier", false));
+        assert!(!is_type("float", false) && is_type("float", true));
+        assert!(!is_type("Long", true));
+    }
+}

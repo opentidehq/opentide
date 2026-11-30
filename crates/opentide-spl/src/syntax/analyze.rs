@@ -6,13 +6,21 @@
 //! On broken input it is never noisier than before: one diagnostic per error
 //! region, at most [`MAX_PARSE_ERRORS`], and no hint after the first syntax
 //! error (recovery leaves fragments a hint would misread).
+//!
+//! A check reads a node's children through the typed AST of `spl.ungram`
+//! ([`crate::ast`]). What stays on the rowan tree is what the typed AST does
+//! not model: the error regions, unclosed brackets and broken pipelines
+//! (`ERROR` nodes are outside the grammar), the trailing `|` (the order of a
+//! pipeline's `|` tokens and stages), and the highlight's reads of a token's
+//! ancestors.
 
 use super::kind::SyntaxKind as K;
-use super::{SyntaxNode, SyntaxToken, parse};
-use crate::{AnalyzeResult, Catalog};
+use super::{Lang, SyntaxNode, SyntaxToken, parse};
+use crate::{AnalyzeResult, Catalog, ast};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::SyntaxError;
+use opentide_parse::ast::AstNode;
 use rowan::{NodeOrToken, TextRange};
 
 /// A badly broken query reports this many error regions, not one per token.
@@ -136,6 +144,27 @@ fn count_visit() {
 #[cfg(test)]
 pub(crate) fn visits() -> usize {
     VISITS.get()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The nodes and gaps the broken-pipeline question examined on this
+    /// thread: [`probes`].
+    static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one node or gap examined to answer "has this query or subsearch an
+/// error", in tests: the work of [`has_error`] and [`BrokenOwners`].
+#[inline]
+fn count_probe() {
+    #[cfg(test)]
+    PROBES.set(PROBES.get() + 1);
+}
+
+/// How many nodes and gaps the broken-pipeline question examined on this thread.
+#[cfg(test)]
+pub(crate) fn probes() -> usize {
+    PROBES.get()
 }
 
 impl TreeIndex {
@@ -356,26 +385,20 @@ fn quoted(text: &str) -> String {
 /// Whether a syntax error or an error node lies inside `range`.
 fn has_error(node: &SyntaxNode, errors: &[SyntaxError]) -> bool {
     let range = node.text_range();
-    node.descendants().any(|n| n.kind() == K::ERROR)
-        || errors.iter().any(|e| {
-            range.contains_inclusive(e.gap.start()) && range.contains_inclusive(e.gap.end())
-        })
+    node.descendants().any(|n| {
+        count_probe();
+        n.kind() == K::ERROR
+    }) || errors.iter().any(|e| {
+        count_probe();
+        range.contains_inclusive(e.gap.start()) && range.contains_inclusive(e.gap.end())
+    })
 }
 
 // ---------------------------------------------------------------- commands
 
-/// The first token of `node` that is not trivia: a command's name. Its
-/// text is borrowed from it; a caller copies it only to keep it (ADR 0014
-/// §1: every command's name was copied to be compared).
-fn first_token(node: &SyntaxNode) -> Option<SyntaxToken> {
-    node.children_with_tokens().find_map(|e| match e {
-        NodeOrToken::Token(t) if !trivia(t.kind()) => Some(t),
-        NodeOrToken::Node(n) => n.first_token(),
-        NodeOrToken::Token(_) => None,
-    })
-}
-
-/// [`first_token`]'s text, or `""`.
+/// A token's text, or `""`. It is borrowed from the token; a caller copies it
+/// only to keep it (ADR 0014 §1: every command's name was copied to be
+/// compared).
 fn token_text(token: Option<&SyntaxToken>) -> &str {
     token.map_or("", SyntaxToken::text)
 }
@@ -392,12 +415,14 @@ fn unknown_commands(
     // The finding of each name, made once: its typo check and "did you mean"
     // scan the whole catalog, and a query can repeat one unknown command.
     let mut made: std::collections::HashMap<String, Diagnostic> = std::collections::HashMap::new();
-    for node in index
+    for command in index
         .nodes
         .iter()
-        .filter(|n| n.kind() == K::UNKNOWN_COMMAND)
+        .filter(|n| ast::UnknownCommand::can_cast(n.kind()))
+        .filter_map(|n| ast::UnknownCommand::cast(n.clone()))
     {
-        let token = first_token(node);
+        let node = command.syntax();
+        let token = command.name().and_then(|n| n.syntax().first_token());
         let name = token_text(token.as_ref());
         if catalog.command(name).is_none() {
             let range = lines.range(shown(node.text_range()));
@@ -413,35 +438,51 @@ fn unknown_commands(
 
 // ---------------------------------------------------------------- stages
 
-fn child_nodes(node: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
-    node.children()
-}
-
-fn has_child(node: &SyntaxNode, kinds: &[K]) -> bool {
-    child_nodes(node).any(|c| kinds.contains(&c.kind()))
+/// Runs `check` on `node` as the typed node `N`; `None` when it is not one.
+fn with_ast<N: AstNode<Language = Lang>, T>(
+    node: &SyntaxNode,
+    check: impl FnOnce(N) -> T,
+) -> Option<T> {
+    N::cast(node.clone()).map(check)
 }
 
 /// What an argumentless command does, or `None` when it has arguments or
 /// none are needed.
 fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
-    let token = first_token(node);
-    let name = token_text(token.as_ref());
-    let empty = match node.kind() {
-        K::WHERE_COMMAND => child_nodes(node).next().is_none(),
-        K::SEARCH_COMMAND => !has_child(node, &[K::SEARCH_EXPRESSION]),
-        K::FIELDS_COMMAND => !has_child(node, &[K::IDENTIFIER, K::GLOB, K::STR, K::MACRO_CALL]),
-        K::LOOKUP_COMMAND | K::INPUTLOOKUP_COMMAND => {
-            !has_child(node, &[K::IDENTIFIER, K::STR, K::MACRO_CALL])
-        }
-        K::STATS_COMMAND => {
-            !has_child(node, &[K::AGGREGATE_ITEM, K::MACRO_CALL])
-                && matches!(name, "stats" | "eventstats" | "streamstats" | "sistats")
-        }
-        _ => false,
-    };
+    // The command's keyword, and whether it has no arguments.
+    let (token, empty) = match node.kind() {
+        K::WHERE_COMMAND => with_ast(node, |c: ast::WhereCommand| {
+            (c.where_token(), c.predicate().is_none())
+        }),
+        K::SEARCH_COMMAND => with_ast(node, |c: ast::SearchCommand| {
+            (c.search_token(), c.search_expression().is_none())
+        }),
+        K::FIELDS_COMMAND => with_ast(node, |c: ast::FieldsCommand| {
+            (c.fields_token(), c.field_names().next().is_none())
+        }),
+        K::LOOKUP_COMMAND => with_ast(node, |c: ast::LookupCommand| {
+            (c.lookup_token(), c.lookup_words().next().is_none())
+        }),
+        K::INPUTLOOKUP_COMMAND => with_ast(node, |c: ast::InputlookupCommand| {
+            (c.inputlookup_token(), c.lookup_words().next().is_none())
+        }),
+        // `stats_token` is every `stats`-like keyword; `chart` and
+        // `geostats` have tokens of their own and need no argument here.
+        K::STATS_COMMAND => with_ast(node, |c: ast::StatsCommand| {
+            let token = c.stats_token();
+            let empty = c.stats_items().next().is_none()
+                && matches!(
+                    token_text(token.as_ref()),
+                    "stats" | "eventstats" | "streamstats" | "sistats"
+                );
+            (token, empty)
+        }),
+        _ => None,
+    }?;
     if !empty {
         return None;
     }
+    let name = token_text(token.as_ref());
     let (what, error) = match name {
         "stats" => ("returns no results", true),
         "inputlookup" => ("fails at run time: Splunk needs a lookup table", true),
@@ -452,7 +493,7 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
 }
 
 /// In a pipeline whose query or subsearch has a syntax error.
-fn in_broken_pipeline(node: &SyntaxNode, errors: &[SyntaxError]) -> bool {
+fn in_broken_pipeline(node: &SyntaxNode, broken: &mut BrokenOwners<'_>) -> bool {
     let mut at = node.parent();
     while let Some(parent) = at {
         if parent.kind() == K::ERROR {
@@ -460,11 +501,83 @@ fn in_broken_pipeline(node: &SyntaxNode, errors: &[SyntaxError]) -> bool {
         }
         if parent.kind() == K::PIPELINE {
             let owner = parent.parent().unwrap_or(parent);
-            return has_error(&owner, errors);
+            return broken.has_error(&owner);
         }
         at = parent.parent();
     }
     false
+}
+
+/// [`has_error`] of the query or subsearch that owns each pipeline, asked
+/// once per empty command: a walk of the owner's subtree per command made
+/// `| where ` × 4,000 take 2.1 s and × 8,000 8.8 s. The error nodes are the
+/// index's, in preorder, and the syntax errors' gaps are sorted once, so an
+/// owner is two binary searches; the last owner's answer is kept for the
+/// commands after it. The gaps are sorted on the first owner that has no error
+/// node and so needs them: a query with no empty command, or whose owners all
+/// hold an error node, allocates nothing here (the throughput budgets count
+/// allocator calls).
+struct BrokenOwners<'a> {
+    error_nodes: &'a [SyntaxNode],
+    errors: &'a [SyntaxError],
+    gaps: Option<Vec<TextRange>>,
+    last: Option<(SyntaxNode, bool)>,
+}
+
+impl<'a> BrokenOwners<'a> {
+    fn new(index: &'a TreeIndex, errors: &'a [SyntaxError]) -> Self {
+        Self {
+            error_nodes: &index.errors,
+            errors,
+            gaps: None,
+            last: None,
+        }
+    }
+
+    /// `has_error(owner, errors)`, from the sorted lists.
+    fn has_error(&mut self, owner: &SyntaxNode) -> bool {
+        if let Some((last, known)) = &self.last
+            && last == owner
+        {
+            return *known;
+        }
+        let range = owner.text_range();
+        // An error node under `owner` (or `owner` itself) starts in its
+        // range; in preorder they come sorted by start. One that starts
+        // there but lies outside (an empty node at an edge) has an ancestor
+        // outside the range, which stops the walk up.
+        let from = self
+            .error_nodes
+            .partition_point(|n| n.text_range().start() < range.start());
+        let error_node = self.error_nodes[from..]
+            .iter()
+            .take_while(|n| n.text_range().start() <= range.end())
+            .any(|n| {
+                count_probe();
+                n.ancestors()
+                    .take_while(|a| range.contains_range(a.text_range()))
+                    .any(|a| a == *owner)
+            });
+        // A syntax error whose gap lies in the range, ends included.
+        let error = error_node || {
+            let errors = self.errors;
+            let gaps = self.gaps.get_or_insert_with(|| {
+                let mut gaps: Vec<TextRange> = errors.iter().map(|e| e.gap).collect();
+                gaps.sort_unstable_by_key(|g| (g.start(), g.end()));
+                gaps
+            });
+            let from = gaps.partition_point(|g| g.start() < range.start());
+            gaps[from..]
+                .iter()
+                .take_while(|g| g.start() <= range.end())
+                .any(|g| {
+                    count_probe();
+                    g.end() <= range.end()
+                })
+        };
+        self.last = Some((owner.clone(), error));
+        error
+    }
 }
 
 fn stages(
@@ -476,10 +589,11 @@ fn stages(
     lines: &LineIndex<'_>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let Some(pipeline) = root.children().find(|n| n.kind() == K::PIPELINE) else {
+    let Some(pipeline) = ast::SourceFile::cast(root.clone()).and_then(|f| f.pipeline()) else {
         return;
     };
     command_without_pipe(&pipeline, source, errors, catalog, lines, out);
+    let pipeline = pipeline.syntax();
     // `has_error` of the root, from the index: its error nodes are all of the
     // tree's, and a walk of every node found none in a query without one.
     let root_range = root.text_range();
@@ -489,11 +603,12 @@ fn stages(
                 && root_range.contains_inclusive(e.gap.end())
         });
     if !root_error {
-        empty_stage(&pipeline, lines, out);
+        empty_stage(pipeline, lines, out);
     }
+    let mut broken = BrokenOwners::new(index, errors);
     for node in &index.nodes {
         if let Some((name, what, error)) = empty_command(node)
-            && !in_broken_pipeline(node, errors)
+            && !in_broken_pipeline(node, &mut broken)
         {
             let range = lines.range(shown(node.text_range()));
             let message = format!("`{name}` with no arguments {what}");
@@ -528,33 +643,41 @@ fn empty_stage(pipeline: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagn
 /// `tstats count where index=a by sourcetype`: with no `|`, Splunk runs
 /// `search tstats count ...` and returns nothing.
 fn command_without_pipe(
-    pipeline: &SyntaxNode,
+    pipeline: &ast::Pipeline,
     source: &str,
     errors: &[SyntaxError],
     catalog: &Catalog,
     lines: &LineIndex<'_>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let Some(NodeOrToken::Node(search)) =
-        pipeline.children_with_tokens().find(|e| !trivia(e.kind()))
-    else {
+    // The query opens with a bare search: its first stage, with no `|`
+    // before it (`pipe_token` is the pipeline's first `|`).
+    let Some(ast::Stage::BareSearch(search)) = pipeline.stages().next() else {
         return;
     };
-    if search.kind() != K::BARE_SEARCH || has_error(&search, errors) {
+    let start = search.syntax().text_range().start();
+    if pipeline
+        .pipe_token()
+        .is_some_and(|pipe| pipe.text_range().start() < start)
+        || has_error(search.syntax(), errors)
+    {
         return;
     }
     // The first term must be a word: a leading `NOT` is no command.
-    let Some(first) = search.children().next() else {
+    let Some(first) = search.search_items().next() else {
         return;
     };
     let terms = search
-        .children()
-        .filter(|n| n.kind() != K::SEARCH_BOOLEAN)
+        .search_items()
+        .filter(|n| !matches!(n, ast::SearchItem::SearchBoolean(_)))
         .skip(1);
-    let word = first.first_token();
-    if first.kind() != K::IDENTIFIER || word.as_ref().map(SyntaxToken::kind) != Some(K::IDENT) {
+    let ast::SearchItem::Identifier(first) = first else {
+        return;
+    };
+    if first.ident_token().is_none() {
         return;
     }
+    let first = first.syntax();
     let range = span(first.text_range());
     // A node's range is on the char boundaries of the text it was parsed from.
     let name = source.get(range.start..range.end);
@@ -588,20 +711,18 @@ fn command_without_pipe(
 fn rejects(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
     for node in &index.nodes {
         if node.kind() == K::TSTATS_COMMAND
-            && let Some(clause) = node.children().find(|n| n.kind() == K::SEARCH_EXPRESSION)
+            && let Some(clause) =
+                with_ast(node, |c: ast::TstatsCommand| c.search_expression()).flatten()
         {
             loose_operators(&clause, lines, out);
         }
-        if node.kind() == K::STATS_COMMAND && token_text(first_token(node).as_ref()) == "geostats" {
-            let first = node.children().find(|n| {
-                matches!(
-                    n.kind(),
-                    K::AGGREGATE_ITEM | K::MACRO_CALL | K::COMMAND_OPTION
-                ) && n.kind() != K::COMMAND_OPTION
-            });
-            if let Some(first) = first
-                && first.text().to_string().eq_ignore_ascii_case("by")
-            {
+        if let Some(first) = with_ast(node, |c: ast::StatsCommand| {
+            c.geostats_token().and_then(|_| c.stats_items().next())
+        })
+        .flatten()
+        {
+            let first = first.syntax();
+            if first.text().to_string().eq_ignore_ascii_case("by") {
                 out.push(Diagnostic::error(
                     codes::SPL_PARSE_ERROR,
                     "SPL syntax error: `geostats ... by` needs an aggregate before `by` (`geostats count by x`)",
@@ -612,16 +733,26 @@ fn rejects(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) 
     }
 }
 
-fn loose_operators(node: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    for element in node.children_with_tokens() {
-        match element {
-            NodeOrToken::Node(n) if n.kind() == K::SUBSEARCH => {}
-            NodeOrToken::Node(n) => {
-                if n.kind() == K::FIELD_VALUE
-                    && let Some(op) = n
-                        .children_with_tokens()
-                        .filter_map(NodeOrToken::into_token)
-                        .find(|t| LOOSE_OPERATORS.contains(&t.kind()))
+/// The loose comparisons of a `tstats ... where` clause: its terms and those
+/// of its groups, at any depth, but not of a subsearch (a query of its own).
+/// A worklist, not recursion: the groups nest as deep as the parser allows,
+/// and a frame per group overflowed 1 MB (the browser's stack) below that.
+fn loose_operators(
+    clause: &ast::SearchExpression,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let mut open = vec![clause.search_items()];
+    while let Some(items) = open.last_mut() {
+        let Some(item) = items.next() else {
+            open.pop();
+            continue;
+        };
+        match item {
+            ast::SearchItem::FieldValue(value) => {
+                if let Some(op) = value
+                    .operator()
+                    .filter(|t| LOOSE_OPERATORS.contains(&t.kind()))
                 {
                     out.push(Diagnostic::error(
                         codes::SPL_PARSE_ERROR,
@@ -632,9 +763,13 @@ fn loose_operators(node: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagn
                         lines.range(shown(op.text_range())),
                     ));
                 }
-                loose_operators(&n, lines, out);
             }
-            NodeOrToken::Token(_) => {}
+            ast::SearchItem::SearchGroup(group) => {
+                if let Some(inner) = group.search_expression() {
+                    open.push(inner.search_items());
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -661,13 +796,9 @@ fn capture(token: &SyntaxToken) -> Option<&'static str> {
     let grand = parent.parent();
     let parent_kind = parent.kind();
     let grand_kind = grand.as_ref().map(SyntaxNode::kind);
-    let first_child = |of: &SyntaxNode| of.children().next().as_ref() == Some(&parent);
     match parent_kind {
         K::IDENTIFIER => {
-            let role = grand
-                .as_ref()
-                .filter(|g| first_child(g))
-                .map(SyntaxNode::kind);
+            let role = grand.as_ref().and_then(|g| named_by(g, &parent));
             return Some(match role {
                 Some(K::FUNCTION_CALL) => "function",
                 Some(K::UNKNOWN_COMMAND) => "error",
@@ -736,6 +867,29 @@ fn capture(token: &SyntaxToken) -> Option<&'static str> {
         k if k.is_keyword() => "keyword",
         _ => return None,
     })
+}
+
+/// The kind of `grand` when `ident` is the name it starts with: a call's name, an unknown
+/// command's, an option's or a comparison's field.
+fn named_by(grand: &SyntaxNode, ident: &SyntaxNode) -> Option<K> {
+    let is = |n: Option<&SyntaxNode>| n == Some(ident);
+    let named = match grand.kind() {
+        // A call's first child is its name (`FunctionCall` in `spl.ungram`).
+        K::FUNCTION_CALL => with_ast(grand, |c: ast::FunctionCall| {
+            is(c.exprs().next().as_ref().map(AstNode::syntax))
+        }),
+        K::UNKNOWN_COMMAND => with_ast(grand, |c: ast::UnknownCommand| {
+            is(c.name().as_ref().map(AstNode::syntax))
+        }),
+        K::COMMAND_OPTION => with_ast(grand, |c: ast::CommandOption| {
+            is(c.name().as_ref().map(AstNode::syntax))
+        }),
+        K::COMPARISON => with_ast(grand, |c: ast::Comparison| {
+            is(c.field().as_ref().map(AstNode::syntax))
+        }),
+        _ => None,
+    };
+    named.unwrap_or(false).then(|| grand.kind())
 }
 
 fn in_field_value(field_ref: Option<&SyntaxNode>) -> bool {
@@ -882,6 +1036,7 @@ mod walk_tests {
         "index=main | geostats by city | mispsearch field=user | stast count | eval",
         "index=main | eval a=\"unclosed [ | stats count | (",
         "search index=a `macro(arg)` | append [| makeresults | eval y=1] | lookup assets ip as src",
+        "| where [| where ) | where ] [| where ( ] | where ]",
     ];
 
     fn texts() -> Vec<String> {
@@ -922,6 +1077,24 @@ mod walk_tests {
         }
     }
 
+    /// The owners' lookup answers what [`has_error`]'s walk does, for every
+    /// node, broken trees and empty error nodes included.
+    #[test]
+    fn the_owner_lookup_is_the_walk() {
+        for source in texts() {
+            let (root, parsed) = parse(&source);
+            let index = TreeIndex::new(&root);
+            let mut broken = BrokenOwners::new(&index, &parsed.errors);
+            for node in &index.nodes {
+                assert_eq!(
+                    broken.has_error(node),
+                    has_error(node, &parsed.errors),
+                    "{source:?} {node:?}"
+                );
+            }
+        }
+    }
+
     /// An analysis walks the tree once (ADR 0014 §7): the index, the unknown
     /// commands, the stages, the rejects and the highlight each walked it.
     /// The count is the index's walk; the checks and the highlight take the
@@ -935,6 +1108,28 @@ mod walk_tests {
             let before = visits();
             analyze(source);
             assert_eq!(visits() - before, elements, "{source:?}");
+        }
+    }
+
+    /// Asking whether each empty command's pipeline is broken examines a
+    /// number of nodes that grows with the commands, not with their square:
+    /// a walk of the owner's subtree per command examined about n² / 2 of
+    /// them (500 → 2,000 commands: 16×, where a linear count is 4×). A count
+    /// of work, not a time, so a busy runner cannot fail it.
+    #[test]
+    fn empty_commands_ask_for_linear_work() {
+        for (name, tail) in [("a clean query", ""), ("an error at the end", " ]")] {
+            let work = |n: usize| {
+                let source = format!("{}{tail}", "| where ".repeat(n));
+                let before = probes();
+                analyze(&source);
+                probes() - before
+            };
+            let (small, large) = (work(500), work(2_000));
+            assert!(
+                large <= 6 * small.max(1),
+                "{name}: {small} probes for 500 commands, {large} for 2,000"
+            );
         }
     }
 }

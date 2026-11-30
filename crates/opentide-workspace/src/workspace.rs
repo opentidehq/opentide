@@ -125,7 +125,10 @@ pub struct Invalidation {
     /// it was: an object's UUID, family or name, a signal, or a UUID another
     /// file now shares. When it is not, an edit changes the findings of
     /// the files in `changed` alone, but for the cross-rule checks
-    /// ([`cross_changed`](Self::cross_changed)).
+    /// ([`cross_changed`](Self::cross_changed)). Also set when a nested file
+    /// came, went or changed, or an object file became, stopped being or
+    /// retargeted a symbolic link: a host that keys findings by the file a
+    /// path resolves to checks every object again.
     pub identity_changed: bool,
     /// The platform blocks the cross-rule checks compare (Graylog titles,
     /// Exabeam and Google SecOps names), or the names they resolve to, are
@@ -563,7 +566,16 @@ impl Workspace {
                 forms
                     .iter()
                     .any(|path| self.parsed.contains_key(path) && self.fs.is_file(path))
+            })
+            // Each file is the link it was, to the file it was, or no link
+            // as it was (#1777): one that became or stopped being a link, or
+            // points elsewhere, is listed again, which records its link.
+            && forms.iter().all(|forms| match forms.as_slice() {
+                [resolved, entry] => self.links.get(entry) == Some(resolved),
+                [resolved] => !self.links.contains_key(resolved),
+                _ => false,
             });
+        let mut links_changed = false;
         let (before, mut reparsed) = if content_only {
             match self.reread_in_place(&stale) {
                 Ok(mut invalidation) => {
@@ -579,7 +591,11 @@ impl Workspace {
                 }
             }
         } else {
-            (Arc::clone(&self.index), self.refresh(&stale))
+            let before = Arc::clone(&self.index);
+            let links = self.links.clone();
+            let reparsed = self.refresh(&stale);
+            links_changed = links != self.links;
+            (before, reparsed)
         };
         reparsed.sort();
         // A file read for the first time, or one whose facts changed, may
@@ -588,12 +604,24 @@ impl Workspace {
         let names_kept = !names_changed && reparsed.iter().all(|path| stale.contains(path));
         let paths: HashSet<PathBuf> = stale.into_iter().chain(reparsed.iter().cloned()).collect();
         let mut reread: Vec<PathBuf> = paths.iter().cloned().collect();
+        // A file below a family's folder that came, went, or was reported
+        // changed (it may be a link that points elsewhere now): none of its
+        // parse was kept, but `validate`'s `nested_object_file` is on it
+        // (#1777).
+        let nested = nested_changed(&before, &self.index, &forms);
+        reread.extend(nested.iter().cloned());
         reread.sort();
+        reread.dedup();
         let (identity_changed, cross_changed) = what_others_read(&before, &self.index, &paths);
         // What the facts above cannot say, taken as a change of identity: the
         // checks of the other objects are made again, and the expected file
-        // names forgotten.
-        let identity_changed = identity_changed || needs_every_check(&before, &self.index, &paths);
+        // names forgotten. So is a nested file that came, went or changed, and
+        // a file a link names differently now (#1777): the file the editor
+        // keys its findings by may be another.
+        let identity_changed = identity_changed
+            || links_changed
+            || !nested.is_empty()
+            || needs_every_check(&before, &self.index, &paths);
         if identity_changed {
             self.lint_records.forget_stems();
         }
@@ -611,6 +639,27 @@ impl Workspace {
             cross_changed: cross_changed || names_changed || configuration,
         })
     }
+}
+
+/// The nested files ([`Index::nested`]) one index lists and the other does
+/// not, and those a change names (`forms`, each change's paths).
+fn nested_changed(before: &Index, after: &Index, forms: &[Vec<PathBuf>]) -> Vec<PathBuf> {
+    let paths = |index: &Index| -> BTreeSet<PathBuf> {
+        index
+            .nested
+            .iter()
+            .map(|nested| nested.path.clone())
+            .collect()
+    };
+    let (before, after) = (paths(before), paths(after));
+    let named = after
+        .iter()
+        .filter(|nested| forms.iter().flatten().any(|path| nested.starts_with(path)));
+    before
+        .symmetric_difference(&after)
+        .chain(named)
+        .cloned()
+        .collect()
 }
 
 impl Workspace {
