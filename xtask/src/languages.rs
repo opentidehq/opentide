@@ -487,7 +487,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("spl", "parser depth", "tests/depth.rs"),
     layout("spl", "long runs", "none"),
     layout("spl", "trees", "tests/*_parse.rs"),
-    layout("esql", "long runs", "none"),
     layout("esql", "keywords", "none"),
     layout("kuery", "lexer corpus", "none"),
     layout("kuery", "parser corpus", "tests/trees.rs"),

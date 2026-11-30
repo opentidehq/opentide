@@ -183,6 +183,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 - **A watcher's change to a symbolic link reaches the workspace as the link** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). `RootChecks::changed` resolved each path through its links before handing it to `Workspace::invalidate`, so a file replaced by a link (or a retargeted link) was named by a file the workspace never read, and its old text stayed. It now resolves the folder only, and the workspace matches the link and what it points at itself.
 - **A file the watcher reports while the server starts is read again** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). The workspace the server loads on a thread of its own at start skipped a change to a file whose open buffer held what the disk did, assuming the load had read those bytes. A file changed on disk after the load read it, then opened, kept the old findings. A change the watcher reports is now never skipped.
+- **A workspace pull clears every closed file it no longer reports** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). `workspace/diagnostic` sent an empty report for a file of `previousResultIds` it had no entry for only when the file was a deployment state shard. An object file deleted, renamed, or no longer an object (no UUID, YAML that does not load) kept the findings the client held. Any such closed file now gets the empty report.
 
 ## [1.1.0] - 2026-11-26
 

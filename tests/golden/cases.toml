@@ -115,6 +115,12 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with its Microsoft Defender rule past limits Microsoft's custom detection docs set (#1890): four `{{Column}}` columns in `alert.title` (`microsoft_defender_placeholder_limit`, validate's and lint's) and `frequency: NRT` on a query with a comment (`microsoft_defender_nrt_query`, lint's); the query projects the four columns, so #1885's output checks find nothing"
 edits = [{ path = "objects/rules/rule-0002-defender-kql.yaml", find = "      title: Defender KQL Rule\n", replace = "      title: '{{DeviceName}} ran {{FileName}} as {{AccountName}} from {{FolderPath}}'\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      frequency: 1H\n", replace = "      frequency: NRT\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "    query: |\n      DeviceProcessEvents\n", replace = "    query: |\n      // one device\n      DeviceProcessEvents\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "      | project Timestamp, DeviceId, ReportId\n", replace = "      | project Timestamp, DeviceId, ReportId, DeviceName, FileName, AccountName, FolderPath\n" }]
 
+[fixtures.tide-corpus-harfanglab-sigma]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus whose HarfangLab Sigma rule has a condition that names a selection the block does not define (`and not filter`: `harfanglab_sigma_condition`, an error at `condition`) and a misspelt modifier (`contians`: `harfanglab_sigma_modifier`, a warning at the entry) (#1703)"
+edits = [{ path = "objects/rules/rule-0007-harfanglab-deploy-only.yaml", find = "          value: cmd.exe\n      condition: selection\n", replace = "          value: cmd.exe\n          modifiers:\n            - contians\n      condition: selection and not filter\n" }]
+
 [fixtures.tide-corpus-splunk-advanced]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -3133,6 +3139,16 @@ command = "validate"
 variant = "defender-limits"
 args = ["validate", "--strict"]
 fixtures = ["tide-corpus-defender-limits"]
+
+# #1703: a HarfangLab Sigma condition that names a selection the block does
+# not define is `harfanglab_sigma_condition`, an error `validate` fails on
+# (HarfangLab refuses it at deploy); a modifier outside the Sigma
+# specification is `harfanglab_sigma_modifier`, a warning beside it.
+[[case]]
+command = "validate"
+variant = "harfanglab-sigma"
+args = ["validate", "--strict"]
+fixtures = ["tide-corpus-harfanglab-sigma"]
 
 # 0.24.0: a Splunk block's `advanced` table validates and deploys again
 # (refused as a splunk::2.x key from 0.21.0). The oracle's deploy crashes on

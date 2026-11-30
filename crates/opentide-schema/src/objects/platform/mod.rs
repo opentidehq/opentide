@@ -458,8 +458,8 @@ pub const NAMED_CHECKS: [NamedCheck; 5] = [
 /// read from each platform's own list: Bitdefender's
 /// ([`bitdefender::checks::CODE_MESSAGES`]), Graylog's
 /// ([`graylog::constraint_codes`]), Exabeam's ([`exabeam::constraint_codes`]),
-/// Microsoft Defender's ([`microsoft_defender::CONSTRAINT_CODES`]), Microsoft
-/// Sentinel's ([`sentinel::CONSTRAINT_CODES`]) and Google
+/// Microsoft Defender's ([`microsoft_defender::CONSTRAINT_CODES`]), HarfangLab's
+/// ([`harfanglab::CONSTRAINT_CODES`]), Microsoft Sentinel's ([`sentinel::CONSTRAINT_CODES`]) and Google
 /// SecOps' ([`google_secops::CONSTRAINT_CODES`], but `extra_forbidden`, which
 /// its model reports as an unknown key), then Datadog's
 /// ([`datadog::constraint_codes`]). `validate` attributes a finding
@@ -474,6 +474,7 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
         .chain(exabeam::constraint_codes())
         .chain(datadog::constraint_codes())
         .chain(microsoft_defender::CONSTRAINT_CODES)
+        .chain(harfanglab::CONSTRAINT_CODES)
         .chain(sentinel::CONSTRAINT_CODES)
         .chain(
             google_secops::CONSTRAINT_CODES
@@ -489,7 +490,8 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
 /// ([`graylog::advisories`], which read the workspace's Graylog tenants:
 /// `graylog_tenants`), Exabeam's ([`exabeam::advisories`]), then Google
 /// SecOps' ([`google_secops::advisories::advisories`]), then Datadog's
-/// ([`datadog::advisories`]), as lint orders them.
+/// ([`datadog::advisories`]), then HarfangLab's Sigma modifiers
+/// ([`harfanglab::sigma::advisories`]), as lint orders them.
 pub fn block_advisories(rule: &Node, graylog_tenants: &[graylog::TenantView<'_>]) -> Vec<Advisory> {
     let convert = |code, field_path, message| Advisory {
         code,
@@ -509,6 +511,7 @@ pub fn block_advisories(rule: &Node, graylog_tenants: &[graylog::TenantView<'_>]
     found.extend(microsoft_defender::advisories(rule));
     found.extend(google_secops::advisories::advisories(rule));
     found.extend(datadog::advisories(rule));
+    found.extend(harfanglab::sigma::advisories(rule));
     found
 }
 
