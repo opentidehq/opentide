@@ -17,7 +17,7 @@ SourceFile = Pipeline?
 
 // A step is separated from the next by `|`, which may be left out (`A B` is `A | B`). The
 // whole query may end with `|`.
-Pipeline = ('|' | step:Step)*
+Pipeline = ('|' | steps:Step)*
 
 Step =
   Filter | FunctionCall | NegatedFunctionCall | FieldShorthand | StatsShorthand
@@ -133,7 +133,10 @@ FunctionCall = name:FunctionName '(' arguments:ArgumentList? ')'
 
 FunctionName = 'function_name'
 
-ArgumentList = (Argument | NamedArgument) (',' (Argument | NamedArgument))*
+// The arguments in order, named or not: one enum, so that `call_arguments()` keeps their order.
+ArgumentList = CallArgument (',' CallArgument)*
+
+CallArgument = Argument | NamedArgument
 
 Argument = value:AttributedExpr
 

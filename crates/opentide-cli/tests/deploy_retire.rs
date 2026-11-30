@@ -9,6 +9,9 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -112,7 +115,7 @@ fn record(ws: &Path, platform: &str, uuid: &str, id: &str) {
 
 /// Runs git in `ws`, with no user configuration.
 fn git(ws: &Path, args: &[&str]) {
-    let output = std::process::Command::new("git")
+    let output = isolate::command(&mut std::process::Command::new("git"))
         .args([
             "-c",
             "init.defaultBranch=main",
@@ -121,8 +124,6 @@ fn git(ws: &Path, args: &[&str]) {
         ])
         .args(args)
         .current_dir(ws)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .envs([
             ("GIT_AUTHOR_NAME", "t"),
             ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),

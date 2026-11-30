@@ -14,7 +14,7 @@ use opentide_parse::{Lexeme, TokenSet};
 /// fits a [`TokenSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
-pub(crate) enum SyntaxKind {
+pub enum SyntaxKind {
     // Tokens.
     Whitespace,
     QuotedString,
@@ -182,7 +182,54 @@ impl SyntaxKind {
 
 /// The rowan language of Falco conditions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Falco {}
+pub enum Falco {}
+
+/// The node kinds by the names the typed AST (`falco.ungram`, `cargo xtask
+/// codegen`) gives them: the UPPER_SNAKE of each node's.
+impl SyntaxKind {
+    pub const SOURCE_FILE: Self = K::SourceFile;
+    pub const APPEND_FRAGMENT: Self = K::AppendFragment;
+    pub const OR_EXPRESSION: Self = K::OrExpression;
+    pub const AND_EXPRESSION: Self = K::AndExpression;
+    pub const NOT_EXPRESSION: Self = K::NotExpression;
+    pub const PARENTHESIZED_EXPRESSION: Self = K::ParenthesizedExpression;
+    pub const MACRO_REFERENCE: Self = K::MacroReference;
+    pub const COMPARISON: Self = K::Comparison;
+    pub const FIELD: Self = K::Field;
+    pub const FIELD_ARGUMENT: Self = K::FieldArgument;
+    pub const ARGUMENT_VALUE: Self = K::ArgumentValue;
+    pub const FIELD_TRANSFORMER: Self = K::FieldTransformer;
+    pub const VALUE_TRANSFORMER: Self = K::ValueTransformer;
+    pub const TRANSFORMER_LIST: Self = K::TransformerList;
+    pub const UNARY_OPERATOR: Self = K::UnaryOperator;
+    pub const COMPARISON_OPERATOR: Self = K::ComparisonOperator;
+    pub const LIST_OPERATOR: Self = K::ListOperator;
+    pub const OPERATOR_MODIFIER: Self = K::OperatorModifier;
+    pub const VALUE_LIST: Self = K::ValueList;
+    pub const LIST_REFERENCE: Self = K::ListReference;
+    pub const BARE_STRING: Self = K::BareString;
+}
+
+/// The kind of each token of `falco.ungram` (the typed AST's `T!`).
+#[macro_export]
+#[doc(hidden)]
+macro_rules! T {
+    [identifier] => { $crate::SyntaxKind::Identifier };
+    [field_name] => { $crate::SyntaxKind::FieldName };
+    [transformer_name] => { $crate::SyntaxKind::TransformerName };
+    [number] => { $crate::SyntaxKind::Number };
+    [quoted_string] => { $crate::SyntaxKind::QuotedString };
+    [other] => { $crate::SyntaxKind::Other };
+    ['('] => { $crate::SyntaxKind::LParen };
+    [')'] => { $crate::SyntaxKind::RParen };
+    ['['] => { $crate::SyntaxKind::LBracket };
+    [']'] => { $crate::SyntaxKind::RBracket };
+    [,] => { $crate::SyntaxKind::Comma };
+    [=] => { $crate::SyntaxKind::Eq };
+    [and] => { $crate::SyntaxKind::AndKw };
+    [or] => { $crate::SyntaxKind::OrKw };
+    [not] => { $crate::SyntaxKind::NotKw };
+}
 
 impl rowan::Language for Falco {
     type Kind = SyntaxKind;
@@ -195,9 +242,9 @@ impl rowan::Language for Falco {
 }
 
 /// A node of the tree.
-pub(crate) type SyntaxNode = rowan::SyntaxNode<Falco>;
+pub type SyntaxNode = rowan::SyntaxNode<Falco>;
 /// A token of the tree.
-pub(crate) type SyntaxToken = rowan::SyntaxToken<Falco>;
+pub type SyntaxToken = rowan::SyntaxToken<Falco>;
 
 /// The transformers libsinsp lexes together with their `(`.
 const TRANSFORMERS: [&str; 9] = [

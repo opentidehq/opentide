@@ -11,6 +11,8 @@
     reason = "a test: a folder, a git command or a run that fails is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/tutorial.rs"]
 mod tutorial;
 
@@ -70,7 +72,7 @@ fn opentide(cwd: &Path, args: &[&str], env: &[(&str, &Path)]) -> Run {
     for name in LEAKED {
         command.env_remove(name);
     }
-    isolate_git(&mut command);
+    isolate::command(&mut command);
     for (name, value) in env {
         command.env(name, value);
     }
@@ -90,25 +92,9 @@ fn git(dir: &Path, args: &[&str]) {
         .args(["-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(dir);
-    isolate_git(&mut command);
+    isolate::command(&mut command);
     let output = command.output().unwrap();
     assert!(output.status.success(), "git {args:?}: {output:?}");
-}
-
-/// Keeps git, run by a test or by the binary, to the scratch folders: no
-/// repository above the temporary directory (a checkout the tests run in),
-/// no system configuration, and none of the variables that point git at
-/// another repository (a hook running the tests sets them).
-fn isolate_git(command: &mut Command) {
-    let temp = dunce::canonicalize(std::env::temp_dir()).unwrap();
-    command.env("GIT_CEILING_DIRECTORIES", temp);
-    command.env("GIT_CONFIG_NOSYSTEM", "1");
-    // Nor the person's own configuration: a global `core.hooksPath` or
-    // `init.templateDir` would change what a commit runs.
-    command.env("GIT_CONFIG_GLOBAL", "/dev/null");
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
-        command.env_remove(name);
-    }
 }
 
 /// A fresh folder, its path canonical (macOS's `/var` is `/private/var`)
@@ -965,7 +951,7 @@ fn the_first_commit_of_a_fresh_setup_passes_its_hook() {
     for name in LEAKED {
         commit.env_remove(name);
     }
-    isolate_git(&mut commit);
+    isolate::command(&mut commit);
     // The hook is installed, executable, and runs: it leaves a trace.
     let hook = repo.join(".git/hooks/pre-commit");
     let script = std::fs::read_to_string(&hook).unwrap();
@@ -1036,7 +1022,7 @@ fn hooked_commit(root: &Path, repo: &Path, message: &str) -> std::process::Outpu
     for name in LEAKED {
         commit.env_remove(name);
     }
-    isolate_git(&mut commit);
+    isolate::command(&mut commit);
     commit.output().unwrap()
 }
 

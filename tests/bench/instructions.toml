@@ -43,7 +43,7 @@ esql_allocations = 9521
 exabeam = 12890159
 exabeam_allocations = 13079
 falco = 11919943
-falco_allocations = 16851
+falco_allocations = 16813
 hover-attack-technique = 28668243
 hover-attack-technique_allocations = 42770
 kql-defender = 19024338
@@ -103,9 +103,9 @@ parse_external_allocations = 560
 
 [falco]
 analyze_corpus = 2712687
-analyze_corpus_allocations = 4711
-analyze_external = 50488327
-analyze_external_allocations = 80310
+analyze_corpus_allocations = 4615
+analyze_external = 47389179
+analyze_external_allocations = 69783
 parse_corpus = 967277
 parse_corpus_allocations = 2297
 parse_external = 6762484

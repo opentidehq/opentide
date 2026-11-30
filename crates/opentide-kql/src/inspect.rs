@@ -133,18 +133,18 @@ pub fn accessor_visits(source: &str) -> opentide_parse::conformance::Visits {
 /// for the differential's generated queries.
 #[must_use]
 pub fn pipeline_parts(source: &str) -> Vec<(String, Vec<String>)> {
-    use crate::syntax_util::{is_operator, text};
+    use crate::syntax_util::text;
+    use opentide_parse::ast::AstNode;
     let root = SyntaxNode::new_root(parse(source).green);
     root.descendants()
-        .filter(|n| n.kind() == K::TABULAR_EXPRESSION)
+        .filter_map(crate::ast::TabularExpression::cast)
         .filter_map(|expr| {
-            let head = expr.children().find(|c| c.kind() == K::TABULAR_SOURCE)?;
+            let head = expr.tabular_source()?;
             let ops = expr
-                .children()
-                .filter(|op| is_operator(op.kind()))
-                .map(|op| text(source, &op).to_owned())
+                .tabular_operators()
+                .map(|op| text(source, op.syntax()).to_owned())
                 .collect();
-            Some((text(source, &head).to_owned(), ops))
+            Some((text(source, head.syntax()).to_owned(), ops))
         })
         .collect()
 }
