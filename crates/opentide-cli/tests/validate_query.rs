@@ -10,6 +10,8 @@
     reason = "a test helper: a broken fixture is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
 
@@ -61,7 +63,8 @@ fn opentide(cwd: &Path, words: &[&str], extra: &[(&str, &str)]) -> Ran {
     let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     let home = cwd.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let mut pairs = vec![("HOME".to_owned(), home.display().to_string())];
+    let mut pairs = isolate::env().to_vec();
+    pairs.push(("HOME".to_owned(), home.display().to_string()));
     pairs.extend(
         extra
             .iter()
@@ -866,12 +869,10 @@ fn options_typed_before_query_are_its_own_or_refused() {
 
 /// Runs git in `dir`, without the host's configuration.
 fn git(dir: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+    let status = isolate::command(&mut std::process::Command::new("git"))
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(args)
         .current_dir(dir)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .status()
         .unwrap();
     assert!(status.success(), "git {args:?}");
