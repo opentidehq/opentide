@@ -115,6 +115,7 @@ fn tenant(
 fn block_on<T: Send>(work: impl std::future::Future<Output = T> + Send) -> Result<T, String> {
     opentide_connectors::runtime::sync_call(|| opentide_connectors::runtime::block_on(work))
         .map_err(|_| "the import stopped unexpectedly".to_owned())?
+        .map_err(|error| error.to_string())
 }
 
 /// `Imported/<file>` under the working directory, written as `write_text`

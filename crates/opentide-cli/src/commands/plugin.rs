@@ -178,7 +178,7 @@ fn on_tenant<T: Send>(
     ran.map_err(|message| ConnectorError::Crashed {
         platform: tenant.label.platform.clone(),
         tenant: tenant.label.tenant.clone(),
-        message,
+        message: message.to_string(),
     })?
 }
 

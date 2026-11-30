@@ -1628,7 +1628,7 @@ fn check_batches(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let checked = match ran {
         Ok(Ok(result)) => result,
-        Ok(Err(message)) => Err(Early::Crashed(message)),
+        Ok(Err(message)) => Err(Early::Crashed(message.to_string())),
         Err(_) => Err(Early::Crashed("the check stopped unexpectedly".to_owned())),
     };
     (report, checked, refused)

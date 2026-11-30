@@ -550,7 +550,7 @@ pub fn block_on<F: Future>(work: F) -> Result<F::Output, Error> {
         code: RUNTIME_UNAVAILABLE,
         platform: String::new(),
         tenant: String::new(),
-        message,
+        message: message.to_string(),
         detail: None,
     })
 }
@@ -570,7 +570,7 @@ pub fn runtime() -> Result<&'static tokio::runtime::Runtime, Error> {
         code: RUNTIME_UNAVAILABLE,
         platform: String::new(),
         tenant: String::new(),
-        message,
+        message: message.to_string(),
         detail: None,
     })
 }

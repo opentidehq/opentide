@@ -1345,6 +1345,7 @@ impl Doctor<'_> {
                 ))
                 .map(|watched| watched.map_err(DeployError::from).and_then(|probed| probed))
             })
+            .map(|ran| ran.map_err(|error| error.to_string()))
             .unwrap_or_else(|_| Err("the check stopped unexpectedly".to_owned()))
             .unwrap_or_else(|message| {
                 Err(DeployError::from(ConnectorError::Crashed {

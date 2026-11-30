@@ -567,7 +567,7 @@ struct Sender<'s, 'c> {
     cancel: CancellationToken,
     /// The process's network runtime, or why it could not start: a run
     /// whose runtime does not start fails each tenant with that reason.
-    runtime: Result<&'static tokio::runtime::Runtime, String>,
+    runtime: Result<&'static tokio::runtime::Runtime, opentide_connectors::runtime::RuntimeError>,
 }
 
 /// A tenant's connection.
@@ -801,7 +801,7 @@ impl Sender<'_, '_> {
             return Err(ConnectorError::Crashed {
                 platform: String::new(),
                 tenant: String::new(),
-                message: message.clone(),
+                message: message.to_string(),
             });
         }
         let cancel = &self.cancel;
@@ -812,7 +812,7 @@ impl Sender<'_, '_> {
                 Err(ConnectorError::Crashed {
                     platform: String::new(),
                     tenant: String::new(),
-                    message,
+                    message: message.to_string(),
                 })
             },
         )

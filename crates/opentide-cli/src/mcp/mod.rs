@@ -225,7 +225,8 @@ fn offloaded<F: std::future::Future<Output = std::io::Result<()>>>(
                 outcome = &mut session => Step::Done(outcome),
                 Some(work) = queue.recv() => Step::Work(work),
             }
-        })?;
+        })
+        .map_err(|error| error.to_string())?;
         match step {
             Step::Done(outcome) => return Ok(outcome),
             Step::Work(work) => work(),
@@ -248,7 +249,7 @@ mod offload_tests {
             // Inside the session: refused, as the WASI build's tenant calls were.
             assert_eq!(
                 opentide_connectors::runtime::block_on(async { 1 }),
-                Err(opentide_connectors::runtime::INSIDE_THE_RUNTIME.to_owned())
+                Err(opentide_connectors::runtime::RuntimeError::InsideTheRuntime)
             );
             // Handed over: runs outside it, and may block on the runtime.
             let (done, result) = tokio::sync::oneshot::channel();
