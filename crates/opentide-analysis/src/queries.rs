@@ -259,9 +259,9 @@ impl Profiles {
             let bytes = fs.read(&path).map_err(|error| error.to_string())?;
             decode(&bytes).map(Some)
         };
-        let (datasets, visibility_problem) = match read(VISIBILITY_CONFIGURATION)
-            .and_then(|text| crate::Datasets::of_workspace(text.as_deref()))
-        {
+        let (datasets, visibility_problem) = match read(VISIBILITY_CONFIGURATION).and_then(|text| {
+            crate::Datasets::of_workspace(text.as_deref()).map_err(|error| error.to_string())
+        }) {
             Ok(datasets) => (datasets, None),
             Err(problem) => (
                 // The host's; the configuration check reports the file.

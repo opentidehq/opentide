@@ -524,16 +524,28 @@ fn dataset_layers() -> &'static std::sync::RwLock<DatasetLayers> {
     LAYERS.get_or_init(Default::default)
 }
 
-fn parse_visibility(text: Option<&str>) -> Result<Option<DeclaredDatasets>, String> {
+/// Why a part of a [`Catalog`], or a `visibility.toml`, cannot be installed:
+/// the text names the part, as a host reports it.
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogError {
+    /// `visibility.toml` does not parse.
+    #[error("visibility.toml: {0}")]
+    Visibility(String),
+    /// The Tide field catalog (`fields.json`) does not install.
+    #[error("fields.json: {0}")]
+    Fields(opentide_highlight::HighlightError),
+}
+
+fn parse_visibility(text: Option<&str>) -> Result<Option<DeclaredDatasets>, CatalogError> {
     text.map(DeclaredDatasets::from_visibility)
         .transpose()
-        .map_err(|err| format!("visibility.toml: {err}"))
+        .map_err(CatalogError::Visibility)
 }
 
 /// Whether `visibility.toml` text parses, without installing it: a host
 /// whose buffer is mid-edit keeps the declarations in use and need not
 /// re-check what depends on them.
-pub fn check_visibility(text: &str) -> Result<(), String> {
+pub fn check_visibility(text: &str) -> Result<(), CatalogError> {
     parse_visibility(Some(text)).map(|_| ())
 }
 
@@ -546,7 +558,7 @@ pub fn check_visibility(text: &str) -> Result<(), String> {
 /// server's. A run that checks a workspace of its own carries that
 /// workspace's datasets ([`Datasets`], [`enter_catalog`]) and never reads
 /// or replaces these (#1142, #2199); there is no lock to take around it.
-pub fn install_visibility(text: Option<&str>) -> Result<(), String> {
+pub fn install_visibility(text: Option<&str>) -> Result<(), CatalogError> {
     let datasets = parse_visibility(text)?;
     set_dataset_layer(true, datasets);
     Ok(())
@@ -601,7 +613,7 @@ impl Datasets {
     /// # Errors
     ///
     /// The text is not a `visibility.toml`.
-    pub fn of_workspace(text: Option<&str>) -> Result<Self, String> {
+    pub fn of_workspace(text: Option<&str>) -> Result<Self, CatalogError> {
         let workspace = parse_visibility(text)?;
         Ok(Self::of(workspace.or_else(|| {
             dataset_layers()
@@ -643,10 +655,10 @@ pub struct DatasetsScope {
 /// Install workspace catalogs for the whole process. A `None` part goes back
 /// to the bundled catalog. A part that does not parse is an error and changes
 /// nothing.
-pub fn install_catalog(catalog: &Catalog) -> Result<(), String> {
+pub fn install_catalog(catalog: &Catalog) -> Result<(), CatalogError> {
     let datasets = parse_visibility(catalog.visibility.as_deref())?;
     opentide_highlight::install_tide_fields(catalog.fields.as_deref())
-        .map_err(|err| format!("fields.json: {err}"))?;
+        .map_err(CatalogError::Fields)?;
     set_dataset_layer(true, datasets);
     Ok(())
 }
@@ -659,10 +671,10 @@ pub fn install_catalog(catalog: &Catalog) -> Result<(), String> {
 /// # Errors
 ///
 /// A part of the catalog does not parse.
-pub fn enter_catalog(catalog: &Catalog) -> Result<CatalogScope, String> {
+pub fn enter_catalog(catalog: &Catalog) -> Result<CatalogScope, CatalogError> {
     let datasets = Datasets::of_workspace(catalog.visibility.as_deref())?;
     let fields = opentide_highlight::scope_tide_fields(catalog.fields.as_deref())
-        .map_err(|err| format!("fields.json: {err}"))?;
+        .map_err(CatalogError::Fields)?;
     Ok(CatalogScope {
         _datasets: datasets.enter(),
         _fields: fields,
@@ -683,10 +695,10 @@ pub struct CatalogScope {
 /// compiled into the engine, even after the language server's `initialize`
 /// finds no workspace catalog. A `None` part goes back to the bundled one. A
 /// part that does not parse is an error and changes nothing.
-pub fn set_default_catalog(catalog: &Catalog) -> Result<(), String> {
+pub fn set_default_catalog(catalog: &Catalog) -> Result<(), CatalogError> {
     let datasets = parse_visibility(catalog.visibility.as_deref())?;
     opentide_highlight::set_default_tide_fields(catalog.fields.as_deref())
-        .map_err(|err| format!("fields.json: {err}"))?;
+        .map_err(CatalogError::Fields)?;
     set_dataset_layer(false, datasets);
     Ok(())
 }

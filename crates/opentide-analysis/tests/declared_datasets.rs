@@ -3,7 +3,7 @@
 //! declarations win (#114).
 
 use opentide_analysis::{
-    Catalog, Declaration, declared_datasets, install_catalog, install_visibility,
+    Catalog, CatalogError, Declaration, declared_datasets, install_catalog, install_visibility,
     set_default_catalog,
 };
 
@@ -47,7 +47,8 @@ fn workspace_datasets_win_over_the_hosts_and_a_bad_file_changes_nothing() {
         ..Catalog::default()
     })
     .unwrap_err();
-    assert!(err.starts_with("visibility.toml:"), "{err}");
+    assert!(matches!(err, CatalogError::Visibility(_)), "{err}");
+    assert!(err.to_string().starts_with("visibility.toml: "), "{err}");
     assert_eq!(sentinel("NTANetAnalytics"), Declaration::Declared);
 
     // An edit applies alone, and keeps the Tide catalogs.
