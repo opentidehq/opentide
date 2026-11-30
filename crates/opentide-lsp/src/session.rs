@@ -201,8 +201,10 @@ impl Root {
     /// Read one object file again (a watcher event, or the editor closed
     /// it), or forget it when it is gone.
     pub(crate) fn refresh_object(&self, path: &str) {
-        self.disk.borrow_mut().refresh_path(path);
-        self.checks.borrow_mut().changed([PathBuf::from(path)]);
+        let names = self.disk.borrow_mut().refresh_path(path);
+        self.checks
+            .borrow_mut()
+            .changed(names.into_iter().map(PathBuf::from));
         self.drop_index();
     }
 
@@ -559,6 +561,9 @@ struct DiskObjects {
     /// The root as the walk spells it, and resolved: the files are keyed by
     /// the first, a link's target is known by the second.
     root: Option<(PathBuf, PathBuf)>,
+    /// The YAML links under `objects/` that lead to no file, by [`path_key`]:
+    /// no entry until the file they lead to comes ([`refresh_path`](Self::refresh_path)).
+    dangling: BTreeMap<String, String>,
 }
 
 impl DiskObjects {
@@ -582,7 +587,14 @@ impl DiskObjects {
     /// file on the first read).
     fn refresh(&mut self, root: &Path, fs: &dyn opentide_workspace::FileSystem) -> Vec<PathBuf> {
         self.root = Some((root.to_path_buf(), fs.resolve(root)));
-        let found: BTreeMap<String, (String, String, Option<String>)> = collect_objects(fs, root)
+        let walk = collect_objects(fs, root);
+        self.dangling = walk
+            .dangling
+            .into_iter()
+            .map(|path| (path_key(&path), path))
+            .collect();
+        let found: BTreeMap<String, (String, String, Option<String>)> = walk
+            .files
             .into_iter()
             .map(|file| {
                 let link = file.symlink.then(|| link_target(fs, Path::new(&file.path)));
@@ -650,14 +662,25 @@ impl DiskObjects {
     /// read again together with the entry for the file it leads to and the
     /// entries that are links to that file, looked up by the targets the
     /// links resolved to when they were read: no file is resolved per event.
-    fn refresh_path(&mut self, path: &str) {
+    /// The paths it read again.
+    fn refresh_path(&mut self, path: &str) -> Vec<String> {
         self.generation += 1;
-        for name in self.names_of_file_at(path) {
-            self.read_again(&name);
+        let names = self.names_of_file_at(path);
+        for name in &names {
+            self.read_again(name);
         }
+        names
     }
 
-    /// `path` and the paths of the other entries that name the same file.
+    /// `path` and the paths of the other entries that name the same file, or
+    /// that did and no longer do: a link to a link that was pointed elsewhere
+    /// (a link records the file it resolved to when it was read, so every
+    /// link is resolved again), and a link that led to no file, which `path`
+    /// may now be (#2318).
+    ///
+    /// shortcut: one resolve for each link under `objects/` for each event,
+    /// as links are few; index the links by each path of the chain when a
+    /// workspace has thousands of them.
     fn names_of_file_at(&self, path: &str) -> Vec<String> {
         let mut names = vec![path.to_owned()];
         // Resolved even when the file is gone: the links to it are too.
@@ -671,9 +694,24 @@ impl DiskObjects {
         names.extend(
             self.files
                 .iter()
-                .filter(|(key, file)| **key != own && file.link.as_deref() == Some(&target))
+                .filter(|(key, file)| {
+                    **key != own
+                        && file.link.as_deref().is_some_and(|recorded| {
+                            recorded == target
+                                || link_target(&opentide_workspace::OsFs, Path::new(&file.path))
+                                    != recorded
+                        })
+                })
                 .map(|(_, file)| file.path.clone()),
         );
+        names.extend(
+            self.dangling
+                .iter()
+                .filter(|(key, link)| **key != own && Path::new(link).metadata().is_ok())
+                .map(|(_, link)| link.clone()),
+        );
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|name| seen.insert(path_key(name)));
         names
     }
 
@@ -686,6 +724,7 @@ impl DiskObjects {
                 let link = std::fs::symlink_metadata(path)
                     .is_ok_and(|meta| meta.file_type().is_symlink())
                     .then(|| link_target(&opentide_workspace::OsFs, Path::new(path)));
+                self.dangling.remove(&path_key(path));
                 self.files.insert(
                     path_key(path),
                     DiskFile::new(path.to_owned(), text).linked(link),
@@ -693,6 +732,11 @@ impl DiskObjects {
             }
             Err(_) => {
                 self.files.remove(&path_key(path));
+                if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                    self.dangling.insert(path_key(path), path.to_owned());
+                } else {
+                    self.dangling.remove(&path_key(path));
+                }
             }
         }
     }

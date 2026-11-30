@@ -403,11 +403,16 @@ pub(crate) fn host_catalogs() -> bool {
 /// reads the same listings and files from). A root without `objects/` has
 /// none, and nothing else under it is read (a root of `/tmp` or a home
 /// directory once had every YAML file there indexed).
-pub(crate) fn collect_objects(
-    fs: &dyn opentide_workspace::FileSystem,
-    root: &Path,
-) -> Vec<ObjectFile> {
+pub(crate) fn collect_objects(fs: &dyn opentide_workspace::FileSystem, root: &Path) -> Walk {
     yaml_files_in(fs, &root.join("objects"))
+}
+
+/// What [`yaml_files_in`] found: the object files, and the YAML symbolic links
+/// that lead to no file (yet), which a file that appears may complete.
+#[derive(Default)]
+pub(crate) struct Walk {
+    pub(crate) files: Vec<ObjectFile>,
+    pub(crate) dangling: Vec<String>,
 }
 
 /// A YAML file [`yaml_files_in`] found: where it is, its text, and whether
@@ -459,12 +464,9 @@ pub fn yaml_files(dir: &Path) -> Vec<(String, String)> {
 /// [`Disk`](crate::checks::Disk)): the same files, but for an entry the
 /// listing cannot read, which leaves out its folder's listing (the
 /// workspace's discovery reads the same one).
-pub(crate) fn yaml_files_in(
-    fs: &dyn opentide_workspace::FileSystem,
-    dir: &Path,
-) -> Vec<ObjectFile> {
+pub(crate) fn yaml_files_in(fs: &dyn opentide_workspace::FileSystem, dir: &Path) -> Walk {
     use opentide_workspace::fs::EntryKind;
-    fn rec(fs: &dyn opentide_workspace::FileSystem, dir: &Path, out: &mut Vec<ObjectFile>) {
+    fn rec(fs: &dyn opentide_workspace::FileSystem, dir: &Path, out: &mut Walk) {
         let Ok(mut entries) = fs.read_dir(dir) else {
             return;
         };
@@ -485,18 +487,28 @@ pub(crate) fn yaml_files_in(
                         && let Ok(text) = String::from_utf8(bytes)
                     {
                         let text = opentide_core::strip_bom(&text).to_string();
-                        out.push(ObjectFile {
+                        out.files.push(ObjectFile {
                             path: path.display().to_string(),
                             text,
                             symlink: entry.symlink,
                         });
                     }
                 }
+                // A link to a file that is not there (yet).
+                EntryKind::Other
+                    if entry.symlink
+                        && matches!(
+                            path.extension().and_then(|s| s.to_str()),
+                            Some("yaml" | "yml")
+                        ) =>
+                {
+                    out.dangling.push(path.display().to_string());
+                }
                 _ => {}
             }
         }
     }
-    let mut out = Vec::new();
+    let mut out = Walk::default();
     rec(fs, dir, &mut out);
     out
 }
