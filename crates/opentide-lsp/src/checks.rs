@@ -363,12 +363,15 @@ impl RootChecks {
 
     /// `paths` changed on disk (a watcher's events). What [`Disk`] kept is
     /// read again: the session forgets it before each message that may say
-    /// the disk changed, and so does any change reported here.
+    /// the disk changed, and so does any change reported here. Each is handed
+    /// to the workspace with its folder resolved but not itself: a file that
+    /// is (or was, or became) a symbolic link is the link, which the
+    /// workspace reads again under both names (#1777).
     pub(crate) fn changed(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         self.fs.base.forget();
         let changes: Vec<Change> = paths
             .into_iter()
-            .map(|path| Change::changed(self.resolve(&path)))
+            .map(|path| Change::changed(self.resolve_folder(&path)))
             .collect();
         // Nothing the workspace parses reads a shard: `validate` scans them
         // on a full run only, so the kept findings scan them again.
@@ -378,6 +381,15 @@ impl RootChecks {
         self.reported
             .extend(changes.iter().map(|change| change.path.clone()));
         self.pending.extend(changes);
+    }
+
+    /// [`resolve`](Self::resolve) for `path`'s folder, with its own name kept.
+    fn resolve_folder(&self, path: &Path) -> PathBuf {
+        let path = workspace_path(&path.to_string_lossy());
+        match (path.parent(), path.file_name()) {
+            (Some(folder), Some(name)) => self.fs.resolve(folder).join(name),
+            _ => self.fs.resolve(&path),
+        }
     }
 
     /// The text of `path` as the workspace reads it (an open buffer, else the
@@ -1928,6 +1940,37 @@ mod tests {
         kept.changed([nested]);
         let found = kept.all_findings(&root, Buffers::default(), 2, 0);
         assert_eq!(found, fresh(&root), "the nested file went");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1777: an object file replaced by a symbolic link to another file is
+    /// read again under its own name: the watcher reports the link, which
+    /// resolves to a file the workspace never read.
+    #[cfg(unix)]
+    #[test]
+    fn kept_findings_follow_a_file_replaced_by_a_symbolic_link() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root =
+            std::env::temp_dir().join(format!("opentide-kept-relink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        let text = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let file = root.join("objects/rules/rule-1.0.yaml");
+        std::fs::write(&file, &text).unwrap();
+        let target = root.join("elsewhere/rule.yaml");
+        std::fs::write(&target, text.replace("severity: High", "severity: Nope")).unwrap();
+        let fresh =
+            |root: &Path| RootChecks::default().all_findings(root, Buffers::default(), 0, 0);
+        let mut kept = RootChecks::default();
+        let first = kept.all_findings(&root, Buffers::default(), 0, 0);
+        assert_eq!(first, fresh(&root));
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        kept.changed([file]);
+        let found = kept.all_findings(&root, Buffers::default(), 1, 0);
+        assert_eq!(found, fresh(&root));
+        assert_ne!(found, first, "the link's severity is a finding");
         let _ = std::fs::remove_dir_all(&root);
     }
 

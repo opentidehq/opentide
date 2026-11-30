@@ -126,8 +126,9 @@ pub struct Invalidation {
     /// file now shares. When it is not, an edit changes the findings of
     /// the files in `changed` alone, but for the cross-rule checks
     /// ([`cross_changed`](Self::cross_changed)). Also set when a nested file
-    /// came, went or changed: a host that keys findings by the file a path
-    /// resolves to checks every object again.
+    /// came, went or changed, or an object file became, stopped being or
+    /// retargeted a symbolic link: a host that keys findings by the file a
+    /// path resolves to checks every object again.
     pub identity_changed: bool,
     /// The platform blocks the cross-rule checks compare (Graylog titles,
     /// Exabeam and Google SecOps names), or the names they resolve to, are
@@ -565,7 +566,16 @@ impl Workspace {
                 forms
                     .iter()
                     .any(|path| self.parsed.contains_key(path) && self.fs.is_file(path))
+            })
+            // Each file is the link it was, to the file it was, or no link
+            // as it was (#1777): one that became or stopped being a link, or
+            // points elsewhere, is listed again, which records its link.
+            && forms.iter().all(|forms| match forms.as_slice() {
+                [resolved, entry] => self.links.get(entry) == Some(resolved),
+                [resolved] => !self.links.contains_key(resolved),
+                _ => false,
             });
+        let mut links_changed = false;
         let (before, mut reparsed) = if content_only {
             match self.reread_in_place(&stale) {
                 Ok(mut invalidation) => {
@@ -581,7 +591,11 @@ impl Workspace {
                 }
             }
         } else {
-            (Arc::clone(&self.index), self.refresh(&stale))
+            let before = Arc::clone(&self.index);
+            let links = self.links.clone();
+            let reparsed = self.refresh(&stale);
+            links_changed = links != self.links;
+            (before, reparsed)
         };
         reparsed.sort();
         // A file read for the first time, or one whose facts changed, may
@@ -601,9 +615,11 @@ impl Workspace {
         let (identity_changed, cross_changed) = what_others_read(&before, &self.index, &paths);
         // What the facts above cannot say, taken as a change of identity: the
         // checks of the other objects are made again, and the expected file
-        // names forgotten. So is a nested file that came, went or changed
-        // (#1777): the file the editor keys its finding by may be another.
+        // names forgotten. So is a nested file that came, went or changed, and
+        // a file a link names differently now (#1777): the file the editor
+        // keys its findings by may be another.
         let identity_changed = identity_changed
+            || links_changed
             || !nested.is_empty()
             || needs_every_check(&before, &self.index, &paths);
         if identity_changed {
