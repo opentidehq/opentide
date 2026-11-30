@@ -13,7 +13,7 @@ fn an_analysis_its_columns_and_its_hovers_parse_the_text_once() {
     let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
     let before = parse_count();
     let analysis = analyze_with_catalog(query, &catalog);
-    assert!(!analysis.tokens.is_empty());
+    assert!(!analysis.result.tokens.is_empty());
     let _ = columns(query, Dialect::Sentinel);
     for offset in [0, 10, 30, 60] {
         let _ = hover(query, offset, Dialect::Sentinel);

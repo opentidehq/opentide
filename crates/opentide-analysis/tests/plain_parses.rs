@@ -78,3 +78,29 @@ fn a_plain_parse_gives_the_verdict_of_debug_kinds() {
         }
     }
 }
+
+/// ES|QL's `parses` was a parse counter until #1953 made it the plain parse
+/// of the others (the counter is `parse_count`); its debug_kinds names its
+/// kinds as `&'static str`, so it cannot join the table above.
+#[test]
+fn esql_plain_parse_gives_the_verdict_of_debug_kinds() {
+    let texts = texts("esql");
+    assert!(texts.len() > 20, "esql: {} files", texts.len());
+    let mut accepted = 0;
+    let mut rejected = 0;
+    for (path, text) in texts {
+        let (error, _) = opentide_esql::debug_kinds(&text);
+        assert_eq!(
+            opentide_esql::parses(&text),
+            !error,
+            "esql: {}",
+            path.display()
+        );
+        if error {
+            rejected += 1;
+        } else {
+            accepted += 1;
+        }
+    }
+    assert!(accepted > 0 && rejected > 0, "{accepted} / {rejected}");
+}

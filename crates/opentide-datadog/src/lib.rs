@@ -54,14 +54,7 @@ impl Context {
     };
 }
 
-/// The diagnostics and the highlight of a query.
-#[derive(Debug, Clone, Default)]
-pub struct AnalyzeResult {
-    /// The first syntax error, or the checks' findings.
-    pub diagnostics: Vec<Diagnostic>,
-    /// The highlight tokens, in document order.
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// Analyzes a query on its own (a `.datadog` file): the `search` profile.
 #[must_use]
@@ -83,17 +76,13 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
+    ) -> AnalyzeResult {
         let ctx = if setting.profile == opentide_highlight::Profile::Rule {
             Context::RULE
         } else {
             Context::SEARCH
         };
-        let r = analyze_with(source, &ctx);
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+        analyze_with(source, &ctx)
     }
 
     fn highlight(&self, source: &str) -> Vec<HighlightToken> {

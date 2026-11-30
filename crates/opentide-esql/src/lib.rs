@@ -82,13 +82,7 @@ pub(crate) fn cut(text: &str, start: usize, end: usize) -> &str {
     piece.unwrap_or_default()
 }
 
-use opentide_core::Diagnostic;
-use opentide_highlight::HighlightToken;
-
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// The production names of the ES|QL tree's named nodes (`from_command`), for
 /// the corpus gate in `opentide-analysis`. Not API.
@@ -116,8 +110,17 @@ pub fn debug_error_kinds(source: &str) -> Vec<Vec<&'static str>> {
 /// How many times this thread has parsed an ES|QL query: one per call of an
 /// entry point (`tests/entry_points.rs`). Not API.
 #[doc(hidden)]
-pub fn parses() -> usize {
-    tree::parses()
+pub fn parse_count() -> usize {
+    tree::parse_count()
+}
+
+/// Whether `source` parses without an error: the parse alone, with no
+/// analysis, as the other query crates' `parses` do, for the throughput
+/// benchmark (`cargo bench --bench throughput`, ADR 0014). Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn parses(source: &str) -> bool {
+    !tree::parse(source).has_error()
 }
 
 /// The lossless tree of `source`, for the typed AST's tests
@@ -150,12 +153,8 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
-        let r = analyze_for(source, setting.stack.and_then(StackTarget::parse));
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+    ) -> AnalyzeResult {
+        analyze_for(source, setting.stack.and_then(StackTarget::parse))
     }
 
     fn hover(
