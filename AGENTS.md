@@ -225,8 +225,11 @@ fails when this table, its counts or those pages disagree with the registry.
    rendering set** ([`tests/golden/README.md`](tests/golden/README.md)). A new snapshot case runs
    in json mode; it is not a place to pin wording.
 2. `scripts/ci-local.sh --full` passes.
-3. User-visible change → `## [Unreleased]` in `CHANGELOG.md`, written to
-   [release-notes](.agents/skills/release-notes/SKILL.md); CLI/MCP/SDK surface change →
+3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the
+   engine's in `crates/changelog.d/`), written to
+   [release-notes](.agents/skills/release-notes/SKILL.md): never an edit of `CHANGELOG.md`, which
+   the release's notes PR folds the fragments into, so concurrent PRs never conflict on it
+   ([`changelog.d/README.md`](changelog.d/README.md)); CLI/MCP/SDK surface change →
    `docs/` ([docs-maintenance](.agents/skills/docs-maintenance/SKILL.md)).
 4. Mechanical refactors are proven behaviour-preserving with
    `uv run python scripts/ast_equivalence.py <base-rev>`.

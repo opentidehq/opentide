@@ -265,6 +265,8 @@ def test_a_change_that_can_alter_the_binary_runs_the_python_e2e(path: str) -> No
         # Docs and scripts alone.
         "docs/cli/serve.md",
         "CHANGELOG.md",
+        "changelog.d/2028-fragments.added.md",
+        "crates/changelog.d/2028-fragments.added.md",
         "scripts/engine/check-names.sh",
     ],
 )
@@ -272,6 +274,18 @@ def test_a_change_that_cannot_alter_the_binary_does_not_run_the_python_e2e(path:
     outputs = plan(path)
     assert outputs["python"] == "false"
     assert outputs["native"] == "false"
+
+
+@pytest.mark.parametrize(
+    "path", ["changelog.d/2028-fragments.fixed.md", "crates/changelog.d/2028-fragments.fixed.md"]
+)
+def test_a_changelog_fragment_alone_runs_the_docs_check_and_nothing_else(path: str) -> None:
+    """A fragment is a docs test (`test_changelog_fragments.py`), not a build."""
+    outputs = plan(path)
+    assert outputs["docs"] == "true"
+    assert outputs["rust"] == "false"
+    assert outputs["python"] == "false"
+    assert outputs["crates"] == ""
 
 
 def test_an_opentide_schema_change_runs_stubs_and_the_python_job() -> None:
@@ -311,6 +325,52 @@ def test_shared_configuration_and_unknown_paths_mark_everything(path: str) -> No
 )
 def test_release_pull_requests(base: str, head: str, labels: list[str], release: bool) -> None:
     assert changes.is_release_pr(base, head, labels) is release
+
+
+def test_a_merge_group_is_checked_where_it_changed_like_a_pull_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The queue's run (#2028): the group's diff from the base branch's tip, no labels, and the
+    base ref as GitHub names it in a merge_group payload (`refs/heads/development`)."""
+    seen: list[tuple[str, str]] = []
+
+    def changed_paths(base: str, head: str) -> list[str]:
+        seen.append((base, head))
+        return ["docs/usage/configuration.md"]
+
+    monkeypatch.setattr(changes, "changed_paths", changed_paths)
+    env = {
+        "EVENT": "merge_group",
+        "BASE_SHA": "aaa",
+        "HEAD_SHA": "bbb",
+        "BASE_REF": "refs/heads/development",
+        "HEAD_REF": "",
+        "LABELS": "null",
+    }
+    result: Any = changes.plan_run(env, metadata())
+    assert seen == [("aaa", "bbb")]
+    assert result.mode == "pr"
+    assert result.release is False
+    dirs, _ = changes.workspace_graph(metadata())
+    assert on(result.outputs(dirs)) == {"docs", "website"}
+
+
+def test_a_run_with_no_commits_to_diff_checks_everything_not_nothing() -> None:
+    """Empty SHAs make `git diff` answer with an empty list, which would run no job."""
+    assert changes.changed_paths("", "") is None
+    result: Any = changes.plan_run(
+        {"EVENT": "merge_group", "BASE_SHA": "", "HEAD_SHA": ""}, metadata()
+    )
+    assert set(result.crates) == set(MEMBERS)
+
+
+def test_a_merge_group_whose_change_git_cannot_read_checks_everything(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(changes, "changed_paths", lambda base, head: None)
+    result: Any = changes.plan_run({"EVENT": "merge_group"}, metadata())
+    assert result.mode == "pr"
+    assert set(result.crates) == set(MEMBERS)
 
 
 @pytest.mark.parametrize(

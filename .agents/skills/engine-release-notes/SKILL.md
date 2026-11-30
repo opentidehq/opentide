@@ -30,10 +30,17 @@ lockstep with opentide (one version, one tag, `vX.Y.Z`), and the `engine-v*` ser
 
 ## When they are written
 
-- Each pull request with a user-visible change adds its entries under `## [Unreleased]`, in the
-  right part.
+- Each pull request with a user-visible change adds its entries as a **fragment** in
+  `crates/changelog.d/`, not under `## [Unreleased]` ([`changelog.d/README.md`](../../../changelog.d/README.md),
+  #2028): one file, `<issue>-<slug>.<category>.md`, the category the part (`upgrade`, `breaking`,
+  `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`), starting with the crate's
+  heading (`#### `opentide-kql``, a crate the workspace publishes, or `#### Across crates`) above
+  the entries; one file may name several crates. Two fragments never share a name, so the file
+  never conflicts. `uv run python scripts/build/changelog.py check` checks them, and `fold` (the
+  notes PR) adds each to the end of its crate's group in its part and deletes the file. Entries
+  already written under `## [Unreleased]` keep working.
 - The release's notes pull request (`.agents/skills/release-management/SKILL.md`, Step 1)
-  renames the section `## [X.Y.Z] - YYYY-MM-DD` at opentide's version, keeps an empty
+  folds the fragments (`scripts/build/changelog.py fold`), then renames the section `## [X.Y.Z] - YYYY-MM-DD` at opentide's version, keeps an empty
   `## [Unreleased]` above it, writes the summary and updates the footer's compare links.
 - One line per list item and per paragraph, no hard wraps; nested items are indented two spaces.
 

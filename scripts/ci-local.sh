@@ -210,6 +210,9 @@ cargo run --quiet --locked -p opentide-lsp -- generate-highlights --check
 echo "==> Docs structure (validate-docs.sh, as ci.yml's docs job runs it)"
 bash scripts/validate-docs.sh
 
+echo "==> Changelog fragments (changelog.d/, crates/changelog.d/) are well formed"
+uv run python scripts/build/changelog.py check
+
 echo "==> The engine's bundled Tide catalog and the generated artifacts match the models"
 cargo xtask codegen --check
 

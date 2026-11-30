@@ -12,7 +12,9 @@ run-name: >-
 # run checks (scripts/ci/changes.py):
 #
 # - The PR gate, on a pull request into integration/unified-core,
-#   development or train/*: Linux only, and only what the change affects.
+#   development or train/*, and on a merge queue's group (`merge_group`: the
+#   queued pull request on top of those ahead of it): Linux only, and only
+#   what the change affects.
 #   The changed workspace crates and their reverse dependencies are built
 #   ONCE (`build`: their tests, which it runs), and the `_native` extension
 #   once (`native`), on which the Python suite and E2E run. Each
@@ -51,6 +53,12 @@ on:
   pull_request:
     # `labeled`: labelling a pull request `release` runs the release tier.
     types: [opened, synchronize, reopened, labeled]
+  # The merge queue (#2028): GitHub builds each queued pull request on top of the ones ahead of
+  # it and runs `PR gate` on that commit before merging, so a green pull request never has to be
+  # updated by hand. It does nothing until a repository admin enables the queue (.github/AGENTS.md,
+  # "The merge queue").
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       scope:
@@ -159,9 +167,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           SCOPE: ${{ inputs.scope }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           # The runner's stable cargo reads the manifests: no toolchain install.

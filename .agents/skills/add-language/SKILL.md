@@ -122,7 +122,8 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 - [ ] `LanguageId::<Id>` in `crates/opentide-core/src/lib.rs`: `as_str`, `parse`, `Display`, the
   serde rename, `from_extension` for each file suffix, and `QUERY_LANGUAGES`.
 - [ ] Its diagnostic codes in `opentide_core::codes`, prefixed `<id>_`, each a line of the `codes!`
-  table (constant, `codes::ALL` entry and `codes::describe` sentence at once); an unknown
+  table (constant, `codes::ALL` entry and `codes::describe` sentence at once) in a
+  `// --- <language>` section of its own; an unknown
   construct gets a stable code, not a free-form message.
 - [ ] `scripts/engine/check-names.sh` passes (`opentide`, never `otide`; no `opentide-sql`).
 
@@ -293,8 +294,8 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 - [ ] A platform's offline engine changed: the table in the root `AGENTS.md` "Platforms",
   `docs/cli/validate.md` and `docs/usage/concepts/platforms.md`. `docs/cli/diagnostics.md` comes
   from `cargo xtask codegen`.
-- [ ] `CHANGELOG.md` `## [Unreleased]` ([`release-notes`](../release-notes/SKILL.md)) and
-  `crates/CHANGELOG.md`, with the **Added** entry for the new `LanguageId` variant
+- [ ] A changelog fragment in `changelog.d/` ([`release-notes`](../release-notes/SKILL.md)) and one
+  in `crates/changelog.d/`, with the **Added** entry for the new `LanguageId` variant
   ([`engine-release-notes`](../engine-release-notes/SKILL.md)).
 - [ ] The new crate's name in [`docs/internal/publishing.md`](../../../docs/internal/publishing.md):
   its first publish to crates.io needs the maintainers' token.
@@ -314,7 +315,7 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 - `cargo nextest run --workspace --profile ci` and `cargo test --workspace --doc` pass
   ([`rust`](../rust/SKILL.md)); `cargo xtask throughput --check` passes with the new budgets;
   CI's `facade` job passes (`LanguageId` is non-exhaustive, so the new variant is no breaking
-  change), and `crates/CHANGELOG.md` has its **Added** entry; the minor bump comes with the release.
+  change), and `crates/changelog.d/` has its **Added** fragment; the minor bump comes with the release.
 - `scripts/ci-local.sh --full` passes (the root `AGENTS.md`, "Definition of done").
 - The parser had an independent adversarial review before merging ([`parser`](../parser/SKILL.md),
   "Tests"): the reviews found the 1 MB-stack and quadratic-on-broken-input bugs the corpus did not.

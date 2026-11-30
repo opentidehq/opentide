@@ -95,3 +95,6 @@ tests/fixtures/harfanglab/** -text
 data/catalogs/** -text
 highlights/** -text
 src/opentide/data/** -text
+# Changelog fragments are checked as LF text: a Windows checkout must not turn them to CRLF.
+changelog.d/** text eol=lf
+crates/changelog.d/** text eol=lf

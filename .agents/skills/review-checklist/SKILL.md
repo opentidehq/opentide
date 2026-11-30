@@ -150,7 +150,7 @@ Behaviour is held by unit and end-to-end tests. The Rust-owned snapshots hold th
 contract, the files a command writes, exit codes and a small rendering set; the rules:
 [`golden`](../golden/SKILL.md).
 
-- [ ] **A behaviour change is deliberate and in `CHANGELOG.md`**, with a test at the level it is
+- [ ] **A behaviour change is deliberate and in a changelog fragment**, with a test at the level it is
       used. A change to the `--json` document, a written file, an exit code or the rendering set
       also has its snapshot diff (`crates/opentide-cli/tests/cli_snapshots/`) in the same pull
       request, each changed line following from the change.
@@ -181,9 +181,12 @@ contract, the files a command writes, exit codes and a small rendering set; the 
    ([`rust`](../rust/SKILL.md)).
 3. No new `# noqa` / `# ty: ignore` without a reason on the same line; new and touched
    functions fully annotated.
-4. User-visible behaviour change → an entry under `## [Unreleased]` in `CHANGELOG.md`, in
-   the right part and the house style ([`release-notes`](../release-notes/SKILL.md): a bold
-   lead naming the change or the symptom it fixes, then the effect, then the issue link).
+4. User-visible behaviour change → a changelog fragment (`changelog.d/<issue>-<slug>.<category>.md`,
+   the engine's in `crates/changelog.d/`), in the right part and the house style
+   ([`release-notes`](../release-notes/SKILL.md): a bold lead naming the change or the symptom it
+   fixes, then the effect, then the issue link). A diff that edits `## [Unreleased]` in
+   `CHANGELOG.md` or `crates/CHANGELOG.md` instead is a finding: it conflicts with every other open
+   PR.
 5. CLI/MCP/SDK surface change → docs updated ([`docs-maintenance`](../docs-maintenance/SKILL.md)).
 6. Mechanical refactors (formatting, renames, lint autofixes, string splitting) are verified
    behaviour-preserving with `uv run python scripts/ast_equivalence.py <base-rev>`: it lists the
