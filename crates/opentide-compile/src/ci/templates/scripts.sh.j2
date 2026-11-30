@@ -202,6 +202,27 @@ if [ -n "${OPENTIDE_PUSH_SSH_KEY:-}" ]; then
 fi
 {%- endmacro %}
 
+{#- Azure's `opentide_push`: the push to the variable OPENTIDE_PUSH_URL (a
+    secret variable the step maps into its environment, for example an
+    HTTPS URL that carries a personal access token), or to `origin` when it is
+    unset: the build service token the checkout persists. The persisted token
+    is an `http.<origin url>.extraheader`, which git sends whatever
+    credentials the pushed URL carries, so the push resets it for this one
+    command; the fetches keep it. -#}
+{% macro azure_push_setup() -%}
+opentide_push() {
+  if [ -z "${OPENTIDE_PUSH_URL:-}" ]; then
+    git push origin "$@"
+    return
+  fi
+  reset_headers=()
+  while IFS= read -r header_key; do
+    reset_headers+=(-c "$header_key=")
+  done < <(git config --name-only --get-regexp '^http\..*\.extraheader$' || true)
+  git "${reset_headers[@]}" push "$OPENTIDE_PUSH_URL" "$@"
+}
+{%- endmacro %}
+
 {#- Azure Pipelines names no commit a branch held before a push: name the
     commit of this pipeline's last successful build of the branch, when it is
     an ancestor of HEAD, as `OPENTIDE_PUSH_BASE`; otherwise set nothing, and

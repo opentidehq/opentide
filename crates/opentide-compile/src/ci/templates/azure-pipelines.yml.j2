@@ -61,7 +61,8 @@
     [[ body | trim | indent(4) ]]
 {%- endmacro %}
 {% set identity = ['git config user.email "azure-pipelines@opentide.local"', 'git config user.name "azure-pipelines"'] %}
-{% set push = "git push origin HEAD:" ~ branch %}
+{% set push = "opentide_push HEAD:" ~ branch %}
+{% set push_secrets = ["OPENTIDE_PUSH_URL"] %}
 {% set fetch = "git fetch origin " ~ branch %}
 {% set validate %}
 [[ steps(["mkdir -p opentide-reports"] + validate_sarif, full_history=lint_changed, push_base=lint_changed) ]]
@@ -74,7 +75,7 @@
 {% endset %}
 {% set production %}
 [[ steps([skip_guard] + identity + [sh.overlay(fetch), dry_run, 'echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"', deploy], persist=true, full_history=true, secrets=credentials, push_base=true) ]]
-[[ script(identity + [sh.writeback(rules, push, fetch, 'git push origin "$state_commit:refs/opentide/deployment-state/$state_commit"')]) ]]
+[[ script([sh.azure_push_setup()] + identity + [sh.writeback(rules, push, fetch, 'opentide_push "$state_commit:refs/opentide/deployment-state/$state_commit"')], push_secrets) ]]
   displayName: Commit deployment write-backs
   condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))
 {% endset %}
@@ -151,8 +152,8 @@ stages:
       [[ job("deploy_staging", "Deploy Staging", steps([skip_guard] + restore + staging_commands, persist=true, full_history=true, secrets=credentials), premerge) | indent(6) ]]
 {% endif %}
 {% if inflight %}
-      [[ job("inflight_shards", "Inflight preview shards", steps([fetch, sh.default_branch_shards("origin/" ~ branch), 'export OPENTIDE_REPO_ROOT="$BUILD_SOURCESDIRECTORY"', "opentide generate inflight"] + identity + [sh.publish_shards(push, fetch)], persist=true, full_history=true), premerge) | indent(6) ]]
-      [[ job("inflight_prune", "Prune inflight preview shards", steps(['export OPENTIDE_REPO_ROOT="$BUILD_SOURCESDIRECTORY"', "opentide generate inflight prune"] + identity + [sh.commit_and_push("ci: prune inflight preview shards [skip ci]", "No inflight prune changes", push, fetch)], persist=true, full_history=true), on_default_branch) | indent(6) ]]
+      [[ job("inflight_shards", "Inflight preview shards", steps([fetch, sh.default_branch_shards("origin/" ~ branch), 'export OPENTIDE_REPO_ROOT="$BUILD_SOURCESDIRECTORY"', "opentide generate inflight"] + identity + [sh.azure_push_setup(), sh.publish_shards(push, fetch)], persist=true, full_history=true, secrets=push_secrets), premerge) | indent(6) ]]
+      [[ job("inflight_prune", "Prune inflight preview shards", steps(['export OPENTIDE_REPO_ROOT="$BUILD_SOURCESDIRECTORY"', "opentide generate inflight prune"] + identity + [sh.azure_push_setup(), sh.commit_and_push("ci: prune inflight preview shards [skip ci]", "No inflight prune changes", push, fetch)], persist=true, full_history=true, secrets=push_secrets), on_default_branch) | indent(6) ]]
 {% endif %}
       [[ job("deploy_production", "Deploy Production", production, on_default_branch) | indent(6) ]]
 

@@ -477,3 +477,213 @@ mod push_base_script {
         assert!(!out.contains("##vso"), "{out}");
     }
 }
+
+/// Every Azure step that pushes maps the secret variable `OPENTIDE_PUSH_URL`
+/// into its environment (the script unsets it when the pipeline defines none),
+/// pushes through `opentide_push`, and the file holds the name, never a value.
+#[test]
+fn azure_write_backs_push_to_the_push_url_variable() {
+    let written = render(&options(Provider::Azure)).unwrap();
+    let root = data(&written);
+    let mut pushing = Vec::new();
+    for stage in root.get("stages").and_then(Json::as_array).unwrap() {
+        for job in stage.get("jobs").and_then(Json::as_array).unwrap() {
+            let name = job.get("job").and_then(Json::as_str).unwrap().to_owned();
+            for step in steps(job) {
+                let Some(script) = step.get("script").and_then(Json::as_str) else {
+                    continue;
+                };
+                if !script.contains("opentide_push ") {
+                    assert!(!script.contains("git push"), "{name}: {script}");
+                    continue;
+                }
+                assert_eq!(
+                    step.get("env")
+                        .and_then(|env| env.get("OPENTIDE_PUSH_URL"))
+                        .and_then(Json::as_str),
+                    Some("$(OPENTIDE_PUSH_URL)"),
+                    "{name}"
+                );
+                assert!(
+                    script.contains("set -- OPENTIDE_PUSH_URL; for name; do"),
+                    "{name}: an undefined variable must not stay as the literal $(OPENTIDE_PUSH_URL)"
+                );
+                pushing.push(name.clone());
+            }
+        }
+    }
+    assert_eq!(
+        pushing,
+        ["inflight_shards", "inflight_prune", "deploy_production"]
+    );
+    // Only the fallback pushes to origin, and only inside the function.
+    assert_eq!(written.matches("git push origin").count(), 3, "{written}");
+    // The other providers do not have it.
+    for provider in [Provider::GitHub, Provider::GitLab] {
+        let other = render(&self::options(provider)).unwrap();
+        assert!(!other.contains("opentide_push"), "{}", provider.name());
+    }
+}
+
+#[cfg(unix)]
+mod push_url_script {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use super::*;
+
+    /// The `opentide_push` function the production write-back step defines.
+    fn function() -> String {
+        let written = render(&options(Provider::Azure)).unwrap();
+        let root = data(&written);
+        let stages = root.get("stages").and_then(Json::as_array).unwrap();
+        let production = stages
+            .iter()
+            .flat_map(|stage| stage.get("jobs").and_then(Json::as_array).unwrap())
+            .find(|job| job.get("job").and_then(Json::as_str) == Some("deploy_production"))
+            .unwrap();
+        let script = steps(production)
+            .iter()
+            .filter_map(|step| step.get("script").and_then(Json::as_str))
+            .find(|script| script.contains("opentide_push() {"))
+            .unwrap();
+        let (_, after) = script.split_once("opentide_push() {").unwrap();
+        let (body, _) = after.split_once("\n}\n").unwrap();
+        format!("opentide_push() {{{body}\n}}\n")
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let done = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    }
+
+    struct Scene {
+        _dir: tempfile::TempDir,
+        work: PathBuf,
+        origin: PathBuf,
+        other: PathBuf,
+        bin: PathBuf,
+        log: PathBuf,
+    }
+
+    /// A checkout with a bare `origin`, a second bare repository (the push
+    /// URL), the build service's persisted `extraheader`, and a `git` that
+    /// logs the arguments of a push before running the real one.
+    fn scene() -> Scene {
+        let dir = tempfile::tempdir().unwrap();
+        let (origin, other, work) = (
+            dir.path().join("origin.git"),
+            dir.path().join("other.git"),
+            dir.path().join("work"),
+        );
+        for bare in [&origin, &other] {
+            std::fs::create_dir(bare).unwrap();
+            git(bare, &["init", "-q", "--bare"]);
+        }
+        std::fs::create_dir(&work).unwrap();
+        git(&work, &["init", "-q", "-b", "main"]);
+        git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(
+            &work,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        git(
+            &work,
+            &[
+                "config",
+                "http.https://dev.azure.com/org/p/_git/repo.extraheader",
+                "AUTHORIZATION: bearer BUILDTOKEN",
+            ],
+        );
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let log = dir.path().join("git.args");
+        let real = String::from_utf8(Command::new("which").arg("git").output().unwrap().stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
+        let stub = bin.join("git");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\ncase \" $* \" in *\" push \"*) printf '%s\\n' \"$*\" >> \"{log}\";; esac\nexec \"{real}\" \"$@\"\n",
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Scene {
+            _dir: dir,
+            work,
+            origin,
+            other,
+            bin,
+            log,
+        }
+    }
+
+    fn push(scene: &Scene, url: Option<&str>) -> String {
+        let script = format!("{}\nopentide_push HEAD:main\n", function());
+        let mut command = Command::new("bash");
+        command
+            .args(["-e", "-c", &script])
+            .current_dir(&scene.work)
+            .env(
+                "PATH",
+                format!("{}:{}", scene.bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env_remove("OPENTIDE_PUSH_URL");
+        if let Some(url) = url {
+            command.env("OPENTIDE_PUSH_URL", url);
+        }
+        let done = command.output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+        std::fs::read_to_string(&scene.log).unwrap()
+    }
+
+    fn has_main(bare: &Path) -> bool {
+        !git(bare, &["branch", "--list", "main"]).is_empty()
+    }
+
+    #[test]
+    fn without_the_variable_it_pushes_to_origin_with_the_persisted_token() {
+        let scene = scene();
+        let calls = push(&scene, None);
+        assert!(has_main(&scene.origin));
+        assert!(!has_main(&scene.other));
+        assert_eq!(calls.trim(), "push origin HEAD:main", "{calls}");
+    }
+
+    #[test]
+    fn with_the_variable_it_pushes_there_and_resets_the_persisted_token() {
+        let scene = scene();
+        let url = scene.other.to_str().unwrap().to_owned();
+        let calls = push(&scene, Some(&url));
+        assert!(has_main(&scene.other));
+        assert!(!has_main(&scene.origin));
+        // Without the reset git sends the build service token whatever
+        // credentials the URL carries, so a personal access token is ignored.
+        assert_eq!(
+            calls.trim(),
+            format!(
+                "-c http.https://dev.azure.com/org/p/_git/repo.extraheader= push {url} HEAD:main"
+            ),
+            "{calls}"
+        );
+    }
+
+    #[test]
+    fn an_empty_variable_is_the_same_as_none() {
+        let scene = scene();
+        let calls = push(&scene, Some(""));
+        assert!(has_main(&scene.origin));
+        assert_eq!(calls.trim(), "push origin HEAD:main", "{calls}");
+    }
+}
