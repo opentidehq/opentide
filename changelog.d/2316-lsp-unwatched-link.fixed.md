@@ -1,0 +1,1 @@
+- **The editor follows a link that becomes a file when it watches no files** ([#2316](https://github.com/opentidehq/opentide/issues/2316)). An editor that pulls diagnostics but does not watch files kept the findings of an object file that had been a link to another file, after the link was replaced by a file with the same text. Findings such as `duplicate_id` were missing.
