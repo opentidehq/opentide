@@ -717,9 +717,16 @@ configurations:
     let at: Vec<(u64, &Value)> = found
         .iter()
         .filter(|d| d["code"] == "harfanglab_sigma_condition")
-        .map(|d| (d["range"]["start"]["line"].as_u64().unwrap(), &d["severity"]))
+        .map(|d| {
+            (
+                d["range"]["start"]["line"].as_u64().unwrap(),
+                &d["severity"],
+            )
+        })
         .collect();
     assert_eq!(at, [(line, &json!(1))], "{found:#?}");
+    // A session of its own: a second document republishes the first's.
+    let mut session = start(Value::Null);
     let valid = open(
         &mut session,
         "objects/rules/harfanglab-valid.yaml",
