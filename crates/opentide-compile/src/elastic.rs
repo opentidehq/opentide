@@ -414,7 +414,6 @@ fn strings(value: Option<&Json>) -> Vec<String> {
 }
 
 /// The Detection Engine body of `rule` for a tenant with `setup`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, CompileError> {
     let empty = Json::Object(Object::new());
     let block = rule.block("elastic").unwrap_or(&empty);
@@ -436,33 +435,13 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
         .find(|(name, _, _)| *name == level)
         .copied()
         .unwrap_or(("Informational", "low", 1));
-    let mut risk_score = Json::Int(default_risk);
     let risk = get(block, "risk");
-    match risk {
-        Some(Json::Int(score)) => risk_score = Json::Int(*score),
-        Some(Json::Object(risk)) => {
-            if let Some(score) = risk.get("score").filter(|score| !score.is_null()) {
-                risk_score = score.clone();
-            }
-        }
-        _ => {}
-    }
-    let scheduling = get(block, "scheduling")
-        .cloned()
-        .unwrap_or_else(|| empty.clone());
-    let interval = get(&scheduling, "interval")
-        .cloned()
-        .unwrap_or_else(|| "5m".into());
-    let lookback = get(&scheduling, "lookback")
-        .cloned()
-        .unwrap_or_else(|| "1m".into());
-    let interval = text_of(&interval, "scheduling.interval")?;
-    let lookback = text_of(&lookback, "scheduling.lookback")?;
-    let window = duration::elastic_format(
-        duration::elastic_seconds(interval, false)
-            .map_err(failed)?
-            .saturating_add(duration::elastic_seconds(lookback, true).map_err(failed)?),
-    );
+    let risk_score = risk_score_of(risk, default_risk);
+    let Schedule {
+        scheduling,
+        interval,
+        window,
+    } = schedule_of(block)?;
     let name = get(block, "name")
         .filter(|name| name.is_filled())
         .or_else(|| rule.data.get("name").filter(|name| name.is_filled()))
@@ -480,14 +459,92 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
     body.insert("risk_score".into(), risk_score);
     body.insert(
         "interval".into(),
-        duration::elastic_date_math(interval)
+        duration::elastic_date_math(&interval)
             .map_err(failed)?
             .into(),
     );
     body.insert("from".into(), format!("now-{window}").into());
     body.insert("to".into(), "now".into());
 
-    match rule_type.as_str() {
+    insert_query_fields(&mut body, block, &rule_type, setup)?;
+    insert_rule_type_fields(&mut body, block)?;
+    insert_threat_match_and_ml(&mut body, block);
+    insert_mappings_and_actions(&mut body, block, risk);
+    if let Some(max) = get(&scheduling, "max_alerts") {
+        body.insert("max_signals".into(), max.clone());
+    }
+    insert_suppression(&mut body, block, &rule_type, setup)?;
+    insert_description_fields(&mut body, block);
+    insert_provenance(&mut body, rule, block, setup);
+    insert_note(&mut body, rule, block);
+    let threat = threat(cx, rule);
+    if !threat.is_empty() {
+        body.insert("threat".into(), Json::Array(threat));
+    }
+    body.retain(|key, _| !SERVER_OWNED.contains(&key.as_str()));
+    Ok(Json::Object(body))
+}
+
+/// What a Detection Engine rule's block schedules.
+struct Schedule {
+    /// The block's `scheduling` table, or an empty one.
+    scheduling: Json,
+    /// The `interval`, as written (default `5m`).
+    interval: String,
+    /// The look-back window, interval and `lookback` together, in Kibana's form.
+    window: String,
+}
+
+/// The block's `scheduling`: its interval and the window it looks back over.
+fn schedule_of(block: &Json) -> Result<Schedule, CompileError> {
+    let empty = Json::Object(Object::new());
+    let scheduling = get(block, "scheduling")
+        .cloned()
+        .unwrap_or_else(|| empty.clone());
+    let interval = get(&scheduling, "interval")
+        .cloned()
+        .unwrap_or_else(|| "5m".into());
+    let lookback = get(&scheduling, "lookback")
+        .cloned()
+        .unwrap_or_else(|| "1m".into());
+    let interval = text_of(&interval, "scheduling.interval")?.to_owned();
+    let lookback = text_of(&lookback, "scheduling.lookback")?;
+    let window = duration::elastic_format(
+        duration::elastic_seconds(&interval, false)
+            .map_err(failed)?
+            .saturating_add(duration::elastic_seconds(lookback, true).map_err(failed)?),
+    );
+    Ok(Schedule {
+        scheduling,
+        interval,
+        window,
+    })
+}
+
+/// The `risk_score`: the block's `risk` as a number, or its `score`, else the
+/// severity's default.
+fn risk_score_of(risk: Option<&Json>, default_risk: i64) -> Json {
+    let mut risk_score = Json::Int(default_risk);
+    match risk {
+        Some(Json::Int(score)) => risk_score = Json::Int(*score),
+        Some(Json::Object(risk)) => {
+            if let Some(score) = risk.get("score").filter(|score| !score.is_null()) {
+                risk_score = score.clone();
+            }
+        }
+        _ => {}
+    }
+    risk_score
+}
+
+/// `language`, `query`, `data_view_id`, `index` and `filters`.
+fn insert_query_fields(
+    body: &mut Object,
+    block: &Json,
+    rule_type: &str,
+    setup: &Setup,
+) -> Result<(), CompileError> {
+    match rule_type {
         "eql" => {
             body.insert("language".into(), "eql".into());
         }
@@ -538,6 +595,11 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
             ),
         );
     }
+    Ok(())
+}
+
+/// The fields of a threshold, new-terms or EQL rule.
+fn insert_rule_type_fields(body: &mut Object, block: &Json) -> Result<(), CompileError> {
     if let Some(threshold) = get(block, "threshold") {
         let threshold = model_order(threshold, THRESHOLD);
         let mut out = Object::new();
@@ -586,6 +648,11 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
             }
         }
     }
+    Ok(())
+}
+
+/// The indicator-match (`threat_*`) and machine-learning fields.
+fn insert_threat_match_and_ml(body: &mut Object, block: &Json) {
     if let Some(threat) = get(block, "threat") {
         body.insert(
             "threat_index".into(),
@@ -653,6 +720,10 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
             ml.get("anomaly_threshold").cloned().unwrap_or(Json::Null),
         );
     }
+}
+
+/// The severity and risk mappings, the overrides and the actions.
+fn insert_mappings_and_actions(body: &mut Object, block: &Json, risk: Option<&Json>) {
     if let Some(Json::Object(severity)) = get(block, "severity")
         && let Some(Json::Array(mapping)) = severity.get("mapping")
         && !mapping.is_empty()
@@ -711,9 +782,15 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
             }
         }
     }
-    if let Some(max) = get(&scheduling, "max_alerts") {
-        body.insert("max_signals".into(), max.clone());
-    }
+}
+
+/// The alert suppression the tenant takes.
+fn insert_suppression(
+    body: &mut Object,
+    block: &Json,
+    rule_type: &str,
+    setup: &Setup,
+) -> Result<(), CompileError> {
     if let Some(suppression) = get(block, "suppression")
         && setup.suppression
     {
@@ -751,6 +828,12 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
         }
         body.insert("alert_suppression".into(), Json::Object(out));
     }
+    Ok(())
+}
+
+/// The investigation fields, the setup guide, the false positives, the
+/// building-block type and the exception lists.
+fn insert_description_fields(body: &mut Object, block: &Json) {
     if let Some(fields) = get(block, "highlighted_fields").filter(|value| value.is_filled()) {
         let mut investigation = Object::new();
         investigation.insert("field_names".into(), fields.clone());
@@ -819,6 +902,10 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
             body.insert("exceptions_list".into(), Json::Array(lists));
         }
     }
+}
+
+/// `tags`, `author` and `references`.
+fn insert_provenance(body: &mut Object, rule: &Rule, block: &Json, setup: &Setup) {
     let tags = text::unique(
         std::iter::once(MARKER_TAG.to_owned())
             .chain(setup.tags.iter().cloned())
@@ -855,6 +942,11 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
             Json::Array(keys.into_iter().map(|key| public[key].clone()).collect()),
         );
     }
+}
+
+/// The investigation `note`: the guide's, else the response procedure's.
+fn insert_note(body: &mut Object, rule: &Rule, block: &Json) {
+    let guide = get(block, "guide");
     let analysis = rule
         .response()
         .and_then(|response| response.get("procedure"))
@@ -868,12 +960,6 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
         let text = note.to_text();
         body.insert("note".into(), text.trim_end().into());
     }
-    let threat = threat(cx, rule);
-    if !threat.is_empty() {
-        body.insert("threat".into(), Json::Array(threat));
-    }
-    body.retain(|key, _| !SERVER_OWNED.contains(&key.as_str()));
-    Ok(Json::Object(body))
 }
 
 /// The rule's techniques, its own and those it inherits, de-duplicated.
