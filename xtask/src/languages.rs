@@ -472,12 +472,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         owner: "#2236",
         why: "checks match SyntaxKind and walk children by hand",
     },
-    Exception {
-        language: "kql",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "only the conformance hooks of src/inspect.rs read the generated AST",
-    },
     // ADR 0017's layout (#2239): each entry says where the role is today, or
     // "none" for a part the crate lacks. A crate's rename pull request removes
     // its entries.
