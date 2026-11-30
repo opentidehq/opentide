@@ -22,8 +22,8 @@
 //!   one seed alone, as the failure message names it
 //! - `OPENTIDE_DIFF_STEPS`: operations to a sequence (14)
 //!
-//! Restrictions: [`RESTRICTIONS`] lists what the generator leaves out because
-//! the server diverges there, each with its issue.
+//! The generator leaves nothing out: every operation is made to every kind of
+//! client, on any path, open or not.
 
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a panic is a failed test")]
@@ -33,34 +33,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-
-/// What the generator leaves out, with the issue that tracks each.
-const RESTRICTIONS: &[(&str, &str)] = &[
-    (
-        "#2314",
-        "visibility.toml is not written for a pulling client that does not watch files",
-    ),
-    (
-        "#2315",
-        "a file that two paths name (a link and its target) is not opened",
-    ),
-    (
-        "#2316",
-        "links are not made for a pulling client that does not watch files",
-    ),
-    (
-        "#2317",
-        "no rule has an Exabeam block (its name duplicate stays after the other rule goes)",
-    ),
-    (
-        "#2320",
-        "the first workspace pull waits for the load before the disk changes (a client that does not watch files)",
-    ),
-    (
-        "#2318",
-        "no link is made to a path another link names (a chain), and no path a link names is deleted or renamed away (a dangling link)",
-    ),
-];
 
 const OBJECTIVE: &str = "00000000-0000-4000-8002-000000000001";
 
@@ -109,7 +81,7 @@ struct Spec {
     /// The table the Sentinel query reads: 0 a known one, 1 an undeclared.
     table: u8,
     /// Platform blocks that compare names across rules: 0 none, 1 Graylog and
-    /// Google SecOps. (RESTRICTION #2317: never Exabeam.)
+    /// Google SecOps, 2 Exabeam.
     blocks: u8,
     /// A counter: what a keystroke changes.
     typed: u32,
@@ -123,7 +95,7 @@ impl Spec {
             uuid: Some(u8::try_from(rng.below(4)).unwrap()),
             name: u8::try_from(rng.below(3)).unwrap(),
             table: 0,
-            blocks: u8::try_from(rng.below(2)).unwrap(),
+            blocks: u8::try_from(rng.below(3)).unwrap(),
             typed: 0,
             broken: false,
         }
@@ -140,6 +112,7 @@ impl Spec {
         let table = ["SecurityEvent", "Contoso_Audit_CL"][usize::from(self.table)];
         let blocks = match self.blocks {
             1 => "  graylog:\n    enabled: true\n  google_secops:\n    enabled: true\n",
+            2 => "  exabeam:\n    enabled: true\n",
             _ => "",
         };
         format!(
@@ -159,7 +132,7 @@ impl Spec {
             2 => next.name = u8::try_from(rng.below(3)).unwrap(),
             3 => next.uuid = Some(u8::try_from(rng.below(4)).unwrap()),
             4 => next.table = 1 - next.table,
-            5 => next.blocks = u8::try_from(rng.below(2)).unwrap(),
+            5 => next.blocks = u8::try_from(rng.below(3)).unwrap(),
             6 => next.broken = !next.broken,
             _ => next.uuid = None,
         }
@@ -521,11 +494,7 @@ impl World {
                 specs.insert(index, spec);
             }
         }
-        let mut kept = Client::start(&root, pull, watch);
-        // RESTRICTION (#2320): the workspace loads on a thread of its own
-        // when the server starts; the first pull waits for it, so that the
-        // disk does not change under it.
-        kept.pull_all(&[]);
+        let kept = Client::start(&root, pull, watch);
         Self {
             root,
             open: BTreeMap::new(),
@@ -542,23 +511,6 @@ impl World {
 
     fn is_link(&self, index: usize) -> bool {
         std::fs::symlink_metadata(self.path(index)).is_ok_and(|m| m.file_type().is_symlink())
-    }
-
-    /// How many of the paths lead to the file `index` does: more than one
-    /// when a link names it, or it is a link.
-    fn names_of_file(&self, index: usize) -> usize {
-        let Ok(file) = std::fs::canonicalize(self.path(index)) else {
-            return 1;
-        };
-        (0..PATHS.len())
-            .filter(|i| std::fs::canonicalize(self.path(*i)).is_ok_and(|other| other == file))
-            .count()
-    }
-
-    /// Whether a link names this path's file: a path that is no link and has
-    /// another path that leads to it.
-    fn is_link_target(&self, index: usize) -> bool {
-        !self.is_link(index) && self.names_of_file(index) > 1
     }
 
     fn exists(&self, index: usize) -> bool {
@@ -641,10 +593,6 @@ impl World {
                 if self.open.contains_key(&path) || !self.exists(path) {
                     return false;
                 }
-                if self.names_of_file(path) > 1 {
-                    // RESTRICTION (#2315): an open document whose file two paths name.
-                    return false;
-                }
                 let p = self.path(path);
                 let text = std::fs::read_to_string(&p).unwrap();
                 self.open.insert(path, (text.clone(), 1));
@@ -672,10 +620,6 @@ impl World {
                 if !self.path(path).exists() && !self.is_link(path) {
                     return false;
                 }
-                if self.is_link_target(path) {
-                    // RESTRICTION (#2318): a path a link names is not deleted.
-                    return false;
-                }
                 let p = self.path(path);
                 std::fs::remove_file(&p).unwrap();
                 self.specs.remove(&path);
@@ -684,16 +628,6 @@ impl World {
             }
             Op::Rename { from, to } => {
                 if from == to || !self.exists(from) {
-                    return false;
-                }
-                if self.is_link_target(from) {
-                    // RESTRICTION (#2318): a path a link names is not moved.
-                    return false;
-                }
-                if self.is_link(from) && (self.open.contains_key(&to) || self.is_link_target(to)) {
-                    // RESTRICTIONS (#2315, #2318): a link is not moved over an
-                    // open file (it would name it twice) nor over a path
-                    // another link names (a chain).
                     return false;
                 }
                 let (a, b) = (self.path(from), self.path(to));
@@ -727,21 +661,6 @@ impl World {
             }
             Op::Link { path, to } => {
                 if path == to || !self.exists(to) || self.is_link(to) {
-                    return false;
-                }
-                if self.open.contains_key(&path) || self.open.contains_key(&to) {
-                    // RESTRICTION (#2315): a file that two paths name is not
-                    // open, so a link is not made to or over an open file.
-                    return false;
-                }
-                if self.is_link_target(path) {
-                    // RESTRICTION (#2318): a path a link names does not
-                    // become a link (a chain).
-                    return false;
-                }
-                if self.pull && !self.watch {
-                    // RESTRICTION (#2316): links with a pulling client that does
-                    // not watch files.
                     return false;
                 }
                 let (link, target) = (self.path(path), self.path(to));
@@ -787,11 +706,6 @@ impl World {
                 true
             }
             Op::Visibility { declared } => {
-                if self.pull && !self.watch {
-                    // RESTRICTION (#2314): visibility.toml with a pulling client
-                    // that does not watch files.
-                    return false;
-                }
                 let p = self.root.join(".opentide/configurations/visibility.toml");
                 let existed = p.exists();
                 let text = if declared {
@@ -928,8 +842,22 @@ fn sequence(seed: u64, steps: usize) -> (Vec<Op>, bool, bool) {
     (ops, kind != 0, kind != 2)
 }
 
+/// The server installs a workspace's declared datasets process-wide (#2360):
+/// two tests of this binary run at once under `cargo test` (one process,
+/// several threads), so each holds this lock and never sees the other's
+/// datasets. nextest runs each test in a process of its own, where it is free.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The lock, even after a test that held it failed.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[test]
 fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
+    let _serial = serial();
     let count = env("OPENTIDE_DIFF_SEQUENCES", 200);
     let first = env("OPENTIDE_DIFF_SEED", 1);
     let steps = usize::try_from(env("OPENTIDE_DIFF_STEPS", 14)).unwrap();
@@ -986,7 +914,7 @@ fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
     }
     assert!(
         failures.is_empty(),
-        "{} sequence(s) diverge (the first {MAX_FAILURES} are shown; restrictions: {RESTRICTIONS:?}):\n{}",
+        "{} sequence(s) diverge (the first {MAX_FAILURES} are shown):\n{}",
         failures.len(),
         failures.join("\n")
     );
@@ -998,6 +926,7 @@ fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
 /// nothing at all would pass the test above.
 #[test]
 fn the_harness_sees_a_known_fault() {
+    let _serial = serial();
     for seed in 0..3 {
         let (_, pull, watch) = sequence(seed, 0);
         let mut world = World::new("canary", seed, pull, watch);
