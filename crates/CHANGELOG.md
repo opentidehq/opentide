@@ -135,6 +135,10 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **`lint_owned` claims `microsoft_defender_nrt_query`** ([opentide#1890](https://github.com/opentidehq/opentide/issues/1890)), so `opentide lint` reports it and `validate` does not.
 - **`queries::engine_help(code, suggestion)` words the help from `codes::suggestion_kind` alone** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)) and no longer takes the message: drop the second argument. The `opentide` facade does not re-export it. One rule sets each code's kind: a near miss of a known name is a `Replacement` (`did you mean …?`), text the user should write is a `Step` (`try: …`). `kql_table_misspelt`, `kql_unknown_column`, `spl_unknown_datamodel`, `spl_unknown_datamodel_field`, `ecs_unknown_field`, `esql_unknown_type`, `cbc_unknown_field`, `falco_unknown_field`, `falco_unknown_macro`, `falco_unknown_rule`, `cql_unknown_event` and `cql_unknown_parameter` are now replacements; `esql_parse_error` and `esql_unavailable` now declare `Step`. `analysis::codes::suggestion_kind` returns these kinds.
 
+#### `opentide-compile`
+
+- **A compile failure's code is a `CompileCode`, and a dry run's usage failure's a `dry_run::UsageCode`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)). `CompileError.code`, `CompileError::new` and `bitdefender::target_error` take a `CompileCode` (`MissingField`, `Failed`, `DatadogTag`, ...) where they took a `&'static str`, and `dry_run::Usage.code` is a `UsageCode`; `as_str()` gives the code as before. The codes reports carry are unchanged. The `opentide` facade re-exports neither.
+
 ### Fixed
 
 #### `opentide-kql`
@@ -155,6 +159,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 
 #### `opentide-lsp`
 
+- **A file the watcher reports while the server starts is read again** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). The workspace the server loads on a thread of its own at start skipped a change to a file whose open buffer held what the disk did, assuming the load had read those bytes. A file changed on disk after the load read it, then opened, kept the old findings. A change the watcher reports is now never skipped.
 - **A watcher's event for an open file that became a link, or another link, is not ignored** ([opentide#2267](https://github.com/opentidehq/opentide/issues/2267)). `workspace/didChangeWatchedFiles` for an open object document was dropped. `RootChecks::names_another_file` asks whether the document's path now resolves to a file other than the one its buffer was put in place of; when it does, the workspace is told of the path and the document is checked again. Any other event for an open document (a save) is still dropped, so an open document costs no analysis on save.
 
 ## [1.1.0] - 2026-11-26
