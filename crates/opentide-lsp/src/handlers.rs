@@ -1296,7 +1296,8 @@ fn duplicates(
         .filter_map(|o| {
             let range = host
                 .with_text(&o.path, |text| {
-                    opentide_tide::uuid_span(text, &uuid).map(|span| span_range(text, span))
+                    opentide_analysis::tide::uuid_span(text, &uuid)
+                        .map(|span| span_range(text, span))
                 })
                 .flatten()?;
             Some(lsp::DiagnosticRelatedInformation {
@@ -1687,7 +1688,7 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
     // rule it does, as in a query file: `| ` lists the operators.
     if typed_space
         && doc.language == LanguageId::TideYaml
-        && opentide_tide::injection_at_offset(&doc.text, offset).is_none()
+        && opentide_analysis::tide::injection_at_offset(&doc.text, offset).is_none()
     {
         return None;
     }
@@ -1748,7 +1749,7 @@ fn handle_completion(session: &mut Session, params: lsp::CompletionParams) -> Op
             let resolvable = session.caps.resolve_completion_documentation
                 && field.is_some_and(|(schema, path)| {
                     opentide_highlight::tide_field_at(schema, path).is_some_and(|tide| {
-                        opentide_tide::vocab_value(tide, &c.label).is_some()
+                        opentide_analysis::tide::vocab_value(tide, &c.label).is_some()
                             || own_documentation(schema, path, &c.label) == c.documentation
                     })
                 });
@@ -1887,7 +1888,7 @@ fn handle_resolve(session: &mut Session, mut item: lsp::CompletionItem) -> lsp::
     // to a client that shows no `labelDetails`.
     let resolved_detail = named.map(|(schema, path)| {
         opentide_highlight::tide_field_at(schema, path)
-            .and_then(|field| opentide_tide::vocab_value(field, &item.label))
+            .and_then(|field| opentide_analysis::tide::vocab_value(field, &item.label))
             .map(|entry| entry.name)
             .filter(|name| !name.is_empty())
             .map_or_else(|| format!("{schema} {path}"), str::to_owned)
@@ -1912,7 +1913,7 @@ fn handle_resolve(session: &mut Session, mut item: lsp::CompletionItem) -> lsp::
 fn own_documentation(schema: &str, path: &str, label: &str) -> Option<String> {
     let field = opentide_highlight::tide_field_at(schema, path)?;
     // A vocabulary value: its entry's name, identifier and description.
-    if let Some(markdown) = opentide_tide::vocab_markdown(field, label) {
+    if let Some(markdown) = opentide_analysis::tide::vocab_markdown(field, label) {
         return Some(markdown.to_owned());
     }
     let index = field.enum_values.iter().position(|value| value == label)?;
@@ -1973,7 +1974,7 @@ pub(crate) fn uuid_at(text: &str, position: lsp::Position) -> Option<String> {
 fn object_location(host: &SessionHost<'_>, path: &str, uuid: &str) -> Option<lsp::Location> {
     let range = host
         .with_text(path, |source| {
-            opentide_tide::uuid_span(source, uuid).map(|span| span_range(source, span))
+            opentide_analysis::tide::uuid_span(source, uuid).map(|span| span_range(source, span))
         })
         .flatten()
         .unwrap_or_default();
@@ -2000,7 +2001,7 @@ fn handle_definition(
     };
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
-    let object = opentide_tide::definition(&workspace, &uuid)?;
+    let object = opentide_analysis::tide::definition(&workspace, &uuid)?;
     object_location(&host, &object.path, &uuid).map(lsp::GotoDefinitionResponse::Scalar)
 }
 
@@ -2036,12 +2037,13 @@ fn handle_references(
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
     Some(
-        opentide_tide::find_refs(&workspace, &uuid)
+        opentide_analysis::tide::find_refs(&workspace, &uuid)
             .into_iter()
             .filter_map(|o| {
                 let range = host
                     .with_text(&o.path, |source| {
-                        opentide_tide::uuid_span(source, &uuid).map(|span| span_range(source, span))
+                        opentide_analysis::tide::uuid_span(source, &uuid)
+                            .map(|span| span_range(source, span))
                     })
                     .flatten()?;
                 Some(lsp::Location {
@@ -2087,15 +2089,15 @@ fn handle_document_highlight(
     deprecated,
     reason = "`DocumentSymbol::deprecated`, superseded by tags, is still a field to fill"
 )]
-fn symbol(text: &str, node: &opentide_tide::OutlineNode) -> lsp::DocumentSymbol {
+fn symbol(text: &str, node: &opentide_analysis::tide::OutlineNode) -> lsp::DocumentSymbol {
     lsp::DocumentSymbol {
         name: node.name.clone(),
         detail: node.detail.clone(),
         kind: match node.kind {
-            opentide_tide::OutlineKind::Object => lsp::SymbolKind::CLASS,
-            opentide_tide::OutlineKind::Section => lsp::SymbolKind::NAMESPACE,
-            opentide_tide::OutlineKind::Platform => lsp::SymbolKind::OBJECT,
-            opentide_tide::OutlineKind::Query => lsp::SymbolKind::STRING,
+            opentide_analysis::tide::OutlineKind::Object => lsp::SymbolKind::CLASS,
+            opentide_analysis::tide::OutlineKind::Section => lsp::SymbolKind::NAMESPACE,
+            opentide_analysis::tide::OutlineKind::Platform => lsp::SymbolKind::OBJECT,
+            opentide_analysis::tide::OutlineKind::Query => lsp::SymbolKind::STRING,
         },
         tags: None,
         deprecated: None,
@@ -2118,7 +2120,7 @@ fn handle_document_symbol(
     let uri = params.text_document.uri.as_str();
     let doc = session.docs.get(uri)?;
     if doc.language == LanguageId::TideYaml {
-        let tree = opentide_tide::outline(&doc.text);
+        let tree = opentide_analysis::tide::outline(&doc.text);
         return Some(lsp::DocumentSymbolResponse::Nested(
             tree.iter().map(|node| symbol(&doc.text, node)).collect(),
         ));
@@ -2160,7 +2162,7 @@ fn handle_workspace_symbol(
     for root in roots {
         let host = session.host(root);
         let workspace = workspace_index(&host);
-        for o in opentide_tide::workspace_symbols(&workspace, &params.query) {
+        for o in opentide_analysis::tide::workspace_symbols(&workspace, &params.query) {
             if !seen.insert(crate::session::path_key(&o.path)) {
                 continue;
             }
@@ -2198,12 +2200,12 @@ fn handle_document_link(
     let workspace = workspace_index(&host);
     let lines = LineIndex::new(&doc.text);
     Some(
-        opentide_tide::document_links(&doc.text, &workspace)
+        opentide_analysis::tide::document_links(&doc.text, &workspace)
             .into_iter()
             .filter_map(|link| {
                 let target = match link.target {
-                    opentide_tide::LinkTarget::Url(url) => url.parse().ok()?,
-                    opentide_tide::LinkTarget::Object { path } => file_uri(&path)?,
+                    opentide_analysis::tide::LinkTarget::Url(url) => url.parse().ok()?,
+                    opentide_analysis::tide::LinkTarget::Object { path } => file_uri(&path)?,
                 };
                 Some(lsp::DocumentLink {
                     range: lsp_range(lines.range(link.span)),
@@ -2233,10 +2235,10 @@ fn handle_code_lens(
     }
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
-    let Some(lens) = opentide_tide::reference_lens(&doc.text, &workspace) else {
+    let Some(lens) = opentide_analysis::tide::reference_lens(&doc.text, &workspace) else {
         return Some(Vec::new());
     };
-    let schema = opentide_tide::document_schema_id(&doc.text);
+    let schema = opentide_analysis::tide::document_schema_id(&doc.text);
     let own_type = schema.split("::").next().unwrap_or("object");
     if lens.referenced_by.is_empty() && !matches!(own_type, "objective" | "threat") {
         return Some(Vec::new());
@@ -2891,7 +2893,7 @@ fn handle_inlay(
     let workspace = workspace_index(&host);
     let requested = params.range;
     Some(
-        opentide_tide::inlay_hints(&doc.text, &workspace)
+        opentide_analysis::tide::inlay_hints(&doc.text, &workspace)
             .into_iter()
             .filter(|h| {
                 h.position.line >= requested.start.line && h.position.line <= requested.end.line

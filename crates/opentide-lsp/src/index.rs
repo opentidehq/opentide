@@ -20,7 +20,7 @@ pub(crate) fn index_text(path: &str, text: &str) -> Option<IndexedObject> {
 
 /// The index entry of the object file at `path`, from its parse.
 pub(crate) fn index_document(path: &str, document: &Document) -> Option<IndexedObject> {
-    opentide_tide::index_value(path, document.source(), Arc::clone(document.root()?))
+    opentide_analysis::tide::index_value(path, document.source(), Arc::clone(document.root()?))
 }
 
 #[cfg(test)]

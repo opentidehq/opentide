@@ -793,7 +793,7 @@ fn family_of(text: &str) -> Option<String> {
             .value
             .as_str()?
             .to_owned(),
-        Err(_) => opentide_tide::document_schema_id(opentide_core::strip_bom(text)),
+        Err(_) => opentide_analysis::tide::document_schema_id(opentide_core::strip_bom(text)),
     };
     let family = schema.split("::").next()?.trim();
     (!family.is_empty()).then(|| family.to_string())

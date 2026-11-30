@@ -66,7 +66,7 @@ const CASES: &[Case] = &[
         // What the editor's hover and completion on a technique read: the Tide vocabularies.
         name: "tide-vocab-attack",
         run: || {
-            std::hint::black_box(opentide_tide::vocab_for_field("att&ck"));
+            std::hint::black_box(opentide_analysis::tide::vocab_for_field("att&ck"));
         },
     },
     Case {

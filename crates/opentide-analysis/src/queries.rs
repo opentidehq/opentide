@@ -4,7 +4,7 @@
 //! `validate query` reads.
 //!
 //! Each object's queries are found and checked by the injection table of
-//! `opentide-tide` (`docs/engine/ARCHITECTURE.md`, "Injection table"):
+//! `opentide-analysis`'s `tide` module (`docs/engine/ARCHITECTURE.md`, "Injection table"):
 //! Sentinel and Defender KQL, Splunk SPL, the Elastic languages by `type` and
 //! `language` (`threat.query` included), Carbon Black's Lucene, Sysdig's
 //! Falco conditions, macros, lists, outputs and exceptions, CrowdStrike CQL
@@ -999,7 +999,7 @@ fn one_secops_rule(checked: Vec<CheckedQuery>) -> Vec<CheckedQuery> {
         // ...` beside the template's written `outcome` counted as "1 query
         // valid"). Once `events` is written the rule is checked, and a
         // section still the stand-in keeps the parse error the engine finds
-        // in it (opentide-tide's `analyze_queries`): the rule cannot deploy.
+        // in it (the `tide` module's `analyze_queries`): the rule cannot deploy.
         let stand_in_events =
             query.placeholder && query.field_path.last().map(String::as_str) == Some("events");
         match rule {

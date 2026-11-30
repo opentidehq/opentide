@@ -68,7 +68,7 @@ fn warm_up() {
     let _ = std::thread::Builder::new()
         .name("opentide-lsp-warm-up".to_owned())
         .spawn(|| {
-            opentide_tide::bundled_vocabs();
+            opentide_analysis::tide::bundled_vocabs();
             opentide_workspace::validate::objects::warm_up("rule::1.1");
             // What the editor reads of the models until a root's workspace
             // has loaded, and the configuration files' schemas.

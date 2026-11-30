@@ -38,7 +38,6 @@ path = "src/main.rs"
 opentide-core = { workspace = true, features = ["markdown"] }
 opentide-analysis.workspace = true
 opentide-highlight.workspace = true
-opentide-tide.workspace = true
 # Tide diagnostics are `validate`'s, and configuration checks the models' (UC-2.6).
 opentide-workspace.workspace = true
 opentide-schema.workspace = true

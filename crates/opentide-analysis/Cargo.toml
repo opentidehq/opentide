@@ -32,26 +32,40 @@ opentide-datadog.workspace = true
 opentide-yara.workspace = true
 opentide-yaral.workspace = true
 opentide-ecs.workspace = true
-opentide-tide.workspace = true
+opentide-dataset.workspace = true
+# The Sysdig block's exception shape, which the model checks for `validate`
+# (`tide::falco::exception_diagnostics` leaves an exception it refuses to it).
+opentide-schema.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+# Floats printed as opentide 0.23.0's YAML loader printed them (`tide::yaml::number_text`).
+ryu.workspace = true
+toml.workspace = true
 regex.workspace = true
 toml_edit.workspace = true
 # `queries`: the queries checks of `validate` and `lint` on a Tide
 # workspace (`queries`, UC-2.5), which the command line and the facade's
 # `queries` feature run. Off for the language server and the browser build.
-opentide-schema = { workspace = true, optional = true }
 opentide-workspace = { workspace = true, optional = true }
 indexmap = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
 
 [features]
 # The queries checks on a workspace (`opentide_analysis::queries`).
-queries = ["dep:opentide-schema", "dep:opentide-workspace", "dep:indexmap", "dep:rayon"]
+queries = ["dep:opentide-workspace", "dep:indexmap", "dep:rayon"]
 
 [dev-dependencies]
 serde_json.workspace = true
-toml.workspace = true
 insta.workspace = true
+
+[build-dependencies]
+opentide-dataset = { workspace = true, features = ["encode"] }
+# The vocabularies are parsed once at build time (`build.rs`, #1743).
+serde.workspace = true
+toml.workspace = true
+
+[package.metadata.opentide]
+assets = ["src/opentide/data/vocabulary"]
 
 [[bench]]
 name = "analyze"
