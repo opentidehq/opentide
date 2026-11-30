@@ -15,7 +15,7 @@ use crate::deploy;
 use crate::duration;
 use crate::json::{Json, Object};
 use crate::kql;
-use crate::rule::{CompileError, Rule, codes};
+use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed;
 
@@ -97,7 +97,7 @@ fn missing(field: &str, requirement: &str) -> CompileError {
     let mut path = vec!["configurations", "sentinel"];
     path.extend(field.split('.'));
     CompileError::new(
-        codes::COMPILE_MISSING_FIELD,
+        CompileCode::MissingField,
         format!("configurations.sentinel.{field} is missing"),
         Some(requirement),
     )
@@ -107,7 +107,7 @@ fn missing(field: &str, requirement: &str) -> CompileError {
 /// A duration as the API takes it; a duration it cannot read refuses the rule
 /// ([`CompileError::invalid_rule`]), quoting the duration and what is accepted.
 fn iso(value: &str) -> Result<String, CompileError> {
-    duration::sentinel(value).map_err(CompileError::invalid_rule)
+    duration::sentinel(value).map_err(|error| CompileError::invalid_rule(error.to_string()))
 }
 
 /// The code of the warning a technique newer than ATT&CK v18 earns.
@@ -266,7 +266,7 @@ pub fn compile_with_warnings(
     let alert_severity = alert.severity.as_deref().filter(|text| !text.is_empty());
     if alert_severity.is_none() && rule.response().is_none() {
         return Err(CompileError::new(
-            codes::COMPILE_EMPTY_BLOCK,
+            CompileCode::EmptyBlock,
             "`response` is empty, so Sentinel cannot read `alert_severity`",
             Some("set response.alert_severity, or configurations.sentinel.alert.severity"),
         )
@@ -300,7 +300,7 @@ fn suppression(alert: &SentinelAlert, properties: &mut Object) -> Result<(), Com
             Ok(())
         }
         Suppression::Flag(true) => Err(CompileError::new(
-            codes::COMPILE_INVALID_VALUE,
+            CompileCode::InvalidValue,
             "configurations.sentinel.alert.suppression is true",
             Some("set it to false or a duration such as PT1H"),
         )
@@ -540,7 +540,7 @@ mod tests {
     /// The refusal of a block the model refuses: its code, field and reason.
     fn refusal(block: &str) -> CompileError {
         let error = block_of(&rule_of(block)).unwrap_err();
-        assert_eq!(error.code, codes::COMPILE_FAILED, "{error}");
+        assert_eq!(error.code, CompileCode::Failed, "{error}");
         assert_eq!(error.hint.as_deref(), Some(typed::REFUSED_HINT));
         // Nothing of an intermediate text or of serde's enum handling.
         assert!(!error.reason.contains("line 1"), "{error}");
@@ -609,7 +609,7 @@ mod tests {
         ))
         .unwrap();
         let error = iso(&config.scheduling.frequency.unwrap()).unwrap_err();
-        assert_eq!(error.code, codes::COMPILE_INVALID_RULE, "{error}");
+        assert_eq!(error.code, CompileCode::InvalidRule, "{error}");
         assert!(
             error.reason.starts_with("Duration \"bientôt\" is not"),
             "{error}"
@@ -634,7 +634,7 @@ mod tests {
     fn no_block_keeps_its_own_error() {
         assert_eq!(
             block_of(&rule_of("    {}\n")).unwrap_err().code,
-            codes::COMPILE_INVALID_RULE
+            CompileCode::InvalidRule
         );
     }
 

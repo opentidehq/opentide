@@ -33,6 +33,9 @@ exit: 0
     "splunk": [
       {
         "api_request": [],
+        "bodies": {
+          "lab": []
+        },
         "name": "Splunk retire rule",
         "tenant": "lab",
         "uuid": "00000000-0000-4000-8047-000000000042"

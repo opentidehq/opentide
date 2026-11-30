@@ -129,6 +129,44 @@ impl JsonSchema for PositiveFloat {
     }
 }
 
+/// A whole number from 0 (`ge=0`): `int_type`, then `greater_than_equal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct NonNegativeInt(pub i64);
+
+impl FromNode for NonNegativeInt {
+    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+        let number = i64::from_node(node, cx)?;
+        if number >= 0 {
+            return Some(Self(number));
+        }
+        cx.error(
+            ErrorKind::InvalidValue("greater_than_equal"),
+            "Input should be greater than or equal to 0",
+            node,
+        );
+        None
+    }
+
+    fn shape() -> Shape {
+        Shape::Integer
+    }
+}
+
+impl JsonSchema for NonNegativeInt {
+    fn schema_name() -> Cow<'static, str> {
+        "NonNegativeInt".into()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "integer", "minimum": 0})
+    }
+}
+
 /// A string that must match a pattern (`Field(pattern=...)`, searched from
 /// the start, with the `regex` crate).
 pub trait Pattern {

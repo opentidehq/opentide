@@ -1300,75 +1300,112 @@ pub fn name_findings<'r>(
     rules: &[(&'r str, &'r Node)],
     in_scope: impl IntoIterator<Item = &'r str>,
 ) -> Vec<NameFinding> {
-    let mut by_name: std::collections::BTreeMap<String, Vec<&str>> =
-        std::collections::BTreeMap::new();
+    NAME_STEPS.set(NAME_STEPS.get() + rules.len());
+    let table = NameTable::new(rules);
     // Each in-scope rule found by its UUID, not by a scan of `rules` (#1945):
     // the first rule of a UUID, as the scan found it.
-    let mut by_uuid: std::collections::HashMap<&str, &Node> =
-        std::collections::HashMap::with_capacity(rules.len());
-    NAME_STEPS.set(NAME_STEPS.get() + rules.len());
-    for (uuid, rule) in rules {
-        by_uuid.entry(*uuid).or_insert(*rule);
-        if let Some(name) = rule_exabeam_name(rule, true) {
-            by_name
-                .entry(caseless::default_case_fold_str(&name))
-                .or_default()
-                .push(uuid);
-        }
-    }
-    let mut findings = Vec::new();
-    for uuid in in_scope {
+    let in_scope = in_scope.into_iter().filter_map(|uuid| {
         NAME_STEPS.set(NAME_STEPS.get() + 1);
-        let Some(rule) = by_uuid.get(uuid).copied() else {
-            continue;
+        let (_, rule) = rules.get(table.first(uuid)?)?;
+        Some((uuid, *rule))
+    });
+    table.findings(in_scope)
+}
+
+/// The enabled Exabeam rule names of a workspace's rules, grouped under full
+/// case folding, and where the first rule of each UUID is: what
+/// [`name_findings`] builds from every rule, once. It owns what it holds,
+/// so a host can keep it for as long as no rule's name, block or UUID
+/// changes (#2122).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct NameTable {
+    by_name: std::collections::BTreeMap<String, Vec<String>>,
+    first: std::collections::HashMap<String, usize>,
+}
+
+impl NameTable {
+    /// Groups `rules` (UUID and document) by their enabled block's name.
+    pub fn new(rules: &[(&str, &Node)]) -> Self {
+        let mut table = Self {
+            by_name: std::collections::BTreeMap::new(),
+            first: std::collections::HashMap::with_capacity(rules.len()),
         };
-        if let Some(block) = rule_block(rule)
-            && text(field(block, "name")).is_none_or(str::is_empty)
-            && let Some(resolved) = rule_exabeam_name(rule, false)
-            && resolved.chars().count() > NAME_LIMIT
-        {
+        for (position, (uuid, rule)) in rules.iter().enumerate() {
+            table.first.entry((*uuid).to_owned()).or_insert(position);
+            if let Some(name) = rule_exabeam_name(rule, true) {
+                table
+                    .by_name
+                    .entry(caseless::default_case_fold_str(&name))
+                    .or_default()
+                    .push((*uuid).to_owned());
+            }
+        }
+        table
+    }
+
+    /// Where the first rule of `uuid` is in the rules the table was built
+    /// from.
+    pub fn first(&self, uuid: &str) -> Option<usize> {
+        self.first.get(uuid).copied()
+    }
+
+    /// [`name_findings`] for each of `in_scope`: a UUID and the document of
+    /// its first rule ([`Self::first`]).
+    pub fn findings<'r>(
+        &self,
+        in_scope: impl IntoIterator<Item = (&'r str, &'r Node)>,
+    ) -> Vec<NameFinding> {
+        let mut findings = Vec::new();
+        for (uuid, rule) in in_scope {
+            if let Some(block) = rule_block(rule)
+                && text(field(block, "name")).is_none_or(str::is_empty)
+                && let Some(resolved) = rule_exabeam_name(rule, false)
+                && resolved.chars().count() > NAME_LIMIT
+            {
+                findings.push(NameFinding {
+                    uuid: uuid.to_owned(),
+                    code: "exabeam_name_length",
+                    message: format!(
+                        "the Exabeam rule name (the rule name) is {} characters, more than {NAME_LIMIT}",
+                        resolved.chars().count()
+                    ),
+                    suggestion: "Set a shorter configurations.exabeam.name",
+                    value: None,
+                });
+            }
+            let Some(name) = rule_exabeam_name(rule, true) else {
+                continue;
+            };
+            let mut others: Vec<&str> = self
+                .by_name
+                .get(&caseless::default_case_fold_str(&name))
+                .map(|uuids| {
+                    uuids
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|other| *other != uuid)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if others.is_empty() {
+                continue;
+            }
+            others.sort_unstable();
             findings.push(NameFinding {
                 uuid: uuid.to_owned(),
-                code: "exabeam_name_length",
+                code: NAME_DUPLICATE,
                 message: format!(
-                    "the Exabeam rule name (the rule name) is {} characters, more than {NAME_LIMIT}",
-                    resolved.chars().count()
+                    "Exabeam rule name {} is also the name of rule(s) {}, compared \
+                     case-insensitively; Exabeam rule names are unique",
+                    repr::quote(&name),
+                    others.join(", ")
                 ),
-                suggestion: "Set a shorter configurations.exabeam.name",
-                value: None,
+                suggestion: "Set a distinct configurations.exabeam.name on one of the rules",
+                value: Some(name),
             });
         }
-        let Some(name) = rule_exabeam_name(rule, true) else {
-            continue;
-        };
-        let mut others: Vec<&str> = by_name
-            .get(&caseless::default_case_fold_str(&name))
-            .map(|uuids| {
-                uuids
-                    .iter()
-                    .copied()
-                    .filter(|other| *other != uuid)
-                    .collect()
-            })
-            .unwrap_or_default();
-        if others.is_empty() {
-            continue;
-        }
-        others.sort_unstable();
-        findings.push(NameFinding {
-            uuid: uuid.to_owned(),
-            code: NAME_DUPLICATE,
-            message: format!(
-                "Exabeam rule name {} is also the name of rule(s) {}, compared \
-                 case-insensitively; Exabeam rule names are unique",
-                repr::quote(&name),
-                others.join(", ")
-            ),
-            suggestion: "Set a distinct configurations.exabeam.name on one of the rules",
-            value: Some(name),
-        });
+        findings
     }
-    findings
 }
 
 // ---------------------------------------------------------------------------

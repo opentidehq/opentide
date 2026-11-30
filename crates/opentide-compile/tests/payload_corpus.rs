@@ -412,7 +412,8 @@ fn a_send_time_placeholder_stands_for_a_number_only() {
 /// (`preview::deployers()`), checked against those writes as
 /// [`preview::compile_tenant`] compiles them with the probe's clock and
 /// timestamp, which `tenant:<name>` holds to the recording. The entry is the
-/// first tenant's writes, named by `tenant`, with `<send-time:NAME>` where a
+/// first tenant's writes, named by `tenant`, and `bodies`, the writes of each
+/// tenant, with `<send-time:NAME>` where a
 /// number was sent; or, when a tenant cannot take the rule, the failure of
 /// the first such tenant, naming it. `None` when it is; else the problem.
 fn request_problem(
@@ -425,7 +426,7 @@ fn request_problem(
     if let Some((name, Err(error))) = tenants.iter().find(|(_, compiled)| compiled.is_err()) {
         let reason = format!("{} (tenant '{name}')", error.reason);
         return (text("status") != "failed"
-            || text("code") != error.code
+            || text("code") != error.code.as_str()
             || text("error") != reason)
             .then(|| format!("not the failure on tenant {name}: {reason}"));
     }
@@ -436,7 +437,7 @@ fn request_problem(
         Json::Object(entry) => entry.keys().map(String::as_str).collect(),
         _ => Vec::new(),
     };
-    if keys != ["uuid", "name", "api_request", "tenant"]
+    if keys != ["uuid", "name", "api_request", "tenant", "bodies"]
         || text("uuid") != rule.uuid
         || text("name") != rule.name
         || text("tenant") != name
@@ -444,8 +445,28 @@ fn request_problem(
         return Some(format!("not the entry of tenant {name}"));
     }
     let request = shown.get("api_request").unwrap_or(&Json::Null);
-    (!same_but_send_time(request, sent, placeholders))
-        .then(|| format!("not the writes to {name}: {}", sent.to_compact()))
+    if !same_but_send_time(request, sent, placeholders) {
+        return Some(format!("not the writes to {name}: {}", sent.to_compact()));
+    }
+    // `bodies` holds the writes of every tenant the run reaches, in order.
+    let bodies = shown.get("bodies").unwrap_or(&Json::Null);
+    let shown_names: Vec<&str> = match bodies {
+        Json::Object(members) => members.keys().map(String::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let sent_names: Vec<&str> = tenants.iter().map(|(name, _)| name.as_str()).collect();
+    if shown_names != sent_names {
+        return Some(format!("bodies name {shown_names:?}, not {sent_names:?}"));
+    }
+    for (name, compiled) in tenants {
+        let (Ok(sent), Some(shown)) = (compiled, bodies.get(name)) else {
+            return Some(format!("no body for tenant {name}"));
+        };
+        if !same_but_send_time(shown, sent, placeholders) {
+            return Some(format!("not the writes to {name}: {}", sent.to_compact()));
+        }
+    }
+    None
 }
 
 /// The rewrites of `tests/golden/payloads/APPROVED.toml` (`[[rewrite]]`):
@@ -1028,5 +1049,12 @@ fn the_documented_placeholders_are_those_a_dry_run_writes() {
     // A daily Splunk schedule, which the corpus does not hold, shows the hour.
     let daily = splunk::cron_to_timeframe("1d", "random", None, None).unwrap();
     placeholders_in(&Json::Str(daily), &mut written);
+    // Datadog's disable is the `version` the tenant holds, which the corpus
+    // (no Datadog rule is in it) does not show: `tests/dry_run_bodies.rs` holds
+    // the entry that carries it.
+    placeholders_in(
+        &Json::Str(opentide_compile::deploy::tenant_read("version")),
+        &mut written,
+    );
     assert_eq!(written, documented_placeholders());
 }

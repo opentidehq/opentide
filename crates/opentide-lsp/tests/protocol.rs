@@ -2012,6 +2012,90 @@ fn a_state_shards_findings_are_in_the_workspace_pull_and_clear_when_fixed() {
     );
 }
 
+/// A workspace pull: its full reports for `uri`, `(result id, codes)`, with
+/// `previous` as the result ids the client holds.
+fn reports_for(
+    lsp: &mut Lsp,
+    previous: &[(String, String)],
+    uri: &str,
+) -> Vec<(String, Vec<String>)> {
+    let previous: Vec<Value> = previous
+        .iter()
+        .map(|(uri, id)| json!({ "uri": uri, "value": id }))
+        .collect();
+    let report = lsp.request(
+        "workspace/diagnostic",
+        json!({ "previousResultIds": previous }),
+    );
+    report["result"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{report}"))
+        .iter()
+        .filter(|item| item["uri"] == uri && item["kind"] == "full")
+        .map(|item| {
+            (
+                item["resultId"].as_str().unwrap().to_string(),
+                codes_of(item["items"].as_array().unwrap_or(&Vec::new())),
+            )
+        })
+        .collect()
+}
+
+/// #1777: a closed object file the client holds findings of is cleared by
+/// an empty report when it is no longer an object the pull reports on (its
+/// UUID taken away, its YAML broken) and when it is deleted. A client keeps
+/// what a workspace pull reported on a file until a later pull reports the
+/// file again, so leaving it out left its findings on screen.
+#[test]
+fn a_closed_file_that_is_no_longer_an_object_or_is_gone_is_cleared() {
+    let scratch = workspace("workspace-cleared-files", false);
+    let root = &scratch.0;
+    let (mut lsp, _) =
+        start(json!({ "capabilities": watching_relative(), "rootUri": file_uri(root) }));
+    let rule = root.join("objects/rules/rule-1.0.yaml");
+    let uri = file_uri(&rule);
+    let text = fixture(RULE);
+    for (what, edit) in [
+        (
+            "its UUID taken away",
+            Some(text.replace("  uuid: 00000000-0000-4000-8003-000000000001\n", "")),
+        ),
+        ("its YAML broken", Some(format!("{text}\n\tbroken: [\n"))),
+        ("deleted", None),
+    ] {
+        std::fs::write(&rule, &text).unwrap();
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri, "type": 2 }] }),
+        );
+        // The rule names an objective the workspace does not hold.
+        let reports = reports_for(&mut lsp, &[], &uri);
+        assert_eq!(reports.len(), 1, "{what}: {reports:?}");
+        assert!(
+            reports[0].1.contains(&"invalid_ref".to_string()),
+            "{what}: {reports:?}"
+        );
+        let held = (uri.clone(), reports[0].0.clone());
+        let kind = match &edit {
+            Some(edited) => {
+                std::fs::write(&rule, edited).unwrap();
+                2
+            }
+            None => {
+                std::fs::remove_file(&rule).unwrap();
+                3
+            }
+        };
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri, "type": kind }] }),
+        );
+        let reports = reports_for(&mut lsp, std::slice::from_ref(&held), &uri);
+        assert_eq!(reports.len(), 1, "{what}: not cleared: {reports:?}");
+        assert!(reports[0].1.is_empty(), "{what}: {reports:?}");
+    }
+}
+
 /// Whether any of `codes` is a `deployment_state_*` code.
 fn has_state_code(codes: &[String]) -> bool {
     codes
@@ -4864,4 +4948,72 @@ fn elastic_tenants_changes_reach_an_open_elastic_rule_under_the_engine_cache() {
         !undeclared[0].1.contains("Elasticsearch 8.19 rejects it"),
         "{undeclared:?}"
     );
+}
+
+/// #2266: two object files under `objects/` can name one file: a link to
+/// another object file. A watcher reports one of the two paths (a write
+/// through the link reports the target, as VS Code's watcher does; a write
+/// to the target reports the target alone), and the workspace pull then
+/// reports both with the new text's findings, as a fresh server does.
+#[cfg(unix)]
+#[test]
+fn a_watcher_event_for_one_of_two_linked_object_files_reads_both_again() {
+    for reported in ["the link", "the target"] {
+        let scratch = workspace(&format!("linked-objects-{}", reported.len()), true);
+        let root = &scratch.0;
+        let objects = root.join("objects");
+        std::fs::remove_file(objects.join("rules/rule-1.0.yaml")).unwrap();
+        std::fs::create_dir_all(objects.join("linked")).unwrap();
+        let target = objects.join("linked/target.yaml");
+        let link = objects.join("rules/r1.yaml");
+        std::fs::write(&target, fixture(RULE)).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let (mut lsp, _) = start(json!({
+            "capabilities": watching_relative(),
+            "rootUri": file_uri(root)
+        }));
+        let (link_uri, target_uri) = (file_uri(&link), file_uri(&target));
+        let unknown = "kql_unknown_table".to_string();
+        let codes = |lsp: &mut Lsp, uri: &str| -> Vec<String> {
+            let items = workspace_pull_items(lsp);
+            let found: Vec<_> = items.iter().filter(|(item, _)| item == uri).collect();
+            assert_eq!(found.len(), 1, "{reported}: {uri}: {items:?}");
+            found[0].1.clone()
+        };
+        for uri in [&link_uri, &target_uri] {
+            assert!(!codes(&mut lsp, uri).contains(&unknown), "{reported}");
+        }
+
+        // The query reads a table nothing declares, written through the link.
+        let edited = fixture(RULE).replace("SecurityEvent", "Contoso_Audit_CL");
+        std::fs::write(&link, &edited).unwrap();
+        let uri = if reported == "the link" {
+            &link_uri
+        } else {
+            &target_uri
+        };
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri, "type": 2 }] }),
+        );
+        for (what, uri) in [("link", &link_uri), ("target", &target_uri)] {
+            assert!(
+                codes(&mut lsp, uri).contains(&unknown),
+                "reported {reported}: the {what} keeps the old analysis"
+            );
+        }
+
+        // And back: the table is declared nowhere, so it is the old text's.
+        std::fs::write(&target, fixture(RULE)).unwrap();
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": uri, "type": 2 }] }),
+        );
+        for (what, uri) in [("link", &link_uri), ("target", &target_uri)] {
+            assert!(
+                !codes(&mut lsp, uri).contains(&unknown),
+                "reported {reported}: the {what} keeps the new analysis"
+            );
+        }
+    }
 }

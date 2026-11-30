@@ -117,7 +117,7 @@ impl Sender<'_, '_> {
             Err(error) => {
                 let message = format!("{}: {}", error.code, error.reason);
                 tracing::error!(
-                    code = error.code,
+                    code = error.code.as_str(),
                     uuid = rule.uuid.as_str(),
                     tenant = tenant.as_str(),
                     name = rule.name.as_str(),

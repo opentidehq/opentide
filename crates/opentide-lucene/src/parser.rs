@@ -4,7 +4,8 @@
 //! precedence, so a run of clauses and operators is one flat n-ary
 //! `BooleanQuery`, however long.
 
-use crate::syntax::{SyntaxKind as K, SyntaxNode, lex};
+use crate::lexer::lex;
+use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Event, Grammar, Input, Marker, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
 };

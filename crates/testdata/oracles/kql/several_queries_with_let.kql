@@ -1,0 +1,1 @@
+SigninLogs | take 1; let n = 2; SecurityEvent | take n;

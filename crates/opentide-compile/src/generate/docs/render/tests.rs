@@ -388,3 +388,23 @@ fn statuses_take_their_strategys_colour_deeper_later() {
     assert_eq!(colours[0].1, "#84caff");
     assert_eq!(colours[5].1, "#2e90fa");
 }
+
+/// A page's refusal reads as the text the phase has always reported: the
+/// record's kind, or the relation walk's cause named by its object.
+#[test]
+fn render_errors_read_as_the_phase_reports_them() {
+    use crate::generate::Cause;
+    assert_eq!(
+        RenderError::WrongKind("an objective").to_string(),
+        "not an objective"
+    );
+    let missing = |uuid: &str| RenderError::Relation {
+        uuid: uuid.to_owned(),
+        cause: Cause::MissingKey("tlp".to_owned()),
+    };
+    assert_eq!(
+        missing("é😀").to_string(),
+        "missing key `tlp` while rendering é😀"
+    );
+    assert_eq!(missing("").to_string(), "missing key `tlp`");
+}

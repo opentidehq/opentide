@@ -10,9 +10,14 @@ the reference and the conformance results are [`docs/engine/DATADOG.md`](../../d
 | `src/lexer.rs` | The logos lexer: small pieces (words, escapes, phrases, punctuation) that the parser glues where they touch. Words, escapes and phrases are scanned by callbacks, never by a repeated regex class (the 1 MB stack) |
 | `src/parser.rs` | The grammar on `opentide-parse`: modifiers bind tightest, then AND (written or implied), then OR, the same inside a value group. Runs of AND and of OR are one flat node; only a group is a level of `MAX_DEPTH` (1,000) |
 | `src/datadog.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
-| `src/check.rs` | The checks of RFC §6.7 and the highlight of §6.8 in one walk (`walk`, ADR 0014 §5a); a node's children are read through the typed AST (`ast::`), never by kind |
+| `src/check.rs` | The checks of RFC §6.7 in one walk (`walk`, ADR 0014 §5a), which hands each token to the highlight; a node's children are read through the typed AST (`ast::`), never by kind |
+| `src/highlight.rs` | The highlight of §6.8: a token's capture from its kind and its parent's (`capture`) |
 | `src/catalog.rs` | The reserved and standard attributes (`data/catalogs/datadog/`, `scripts/engine/sync_datadog_catalog.py`), for hover and completion |
 | `src/assist.rs` | Hover and completion |
+
+The files are the roles of ADR 0017's layout
+([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
+and `cargo xtask check-languages` holds them there. The crate has no domain modules.
 
 ## Place
 
@@ -45,8 +50,10 @@ cargo test -p opentide-analysis --test corpus_gate --test parser_baseline --test
 `src/tests.rs` (the grammar, every code with its RFC example, the single walk's visit count),
 `tests/published.rs` (Datadog's 2,895 published queries: no error but `EXCEPTIONS.toml`'s, the
 count of each code pinned), `tests/parser_depth.rs` (a million characters of every token class
-on a 1 MB stack), `tests/long_runs.rs` (growth, never absolute time), `tests/trees.rs` and
-`tests/ast_conformance.rs`. The VRL oracle is `scripts/engine/oracles/datadog/`.
+on a 1 MB stack), `tests/long_runs.rs` (growth, never absolute time), `tests/lexer_corpus.rs`
+and `tests/parser_corpus.rs` (every fixture, published query and broken twin: the lexemes tile
+it, the tree holds every byte, no toolkit guard fires, a valid fixture parses clean),
+`tests/trees.rs` and `tests/ast_conformance.rs`. The VRL oracle is `scripts/engine/oracles/datadog/`.
 
 ## Do not
 

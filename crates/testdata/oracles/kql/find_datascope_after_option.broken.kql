@@ -1,0 +1,1 @@
+find kind=default datascope=all where Account == "a"

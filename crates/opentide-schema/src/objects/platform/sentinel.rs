@@ -368,7 +368,7 @@ pub struct SentinelScheduling {
 pub struct SentinelCustomDetails {
     /// Alert property name.
     pub key: String,
-    /// Result column.
+    /// Column of the query result that supplies its value.
     pub column: String,
 }
 
@@ -400,7 +400,7 @@ pub struct SentinelDynamicProperties {
     /// Sentinel alert property. `Tactics` and `Severity` are sent as the tactics and severity column
     /// overrides. Any other value is an alert dynamic property.
     pub property: String,
-    /// Result column.
+    /// Column of the query result that supplies its value.
     pub column: String,
 }
 
@@ -681,7 +681,7 @@ pub struct SentinelGrouping {
 pub struct SentinelMappingEntry {
     /// Entity identifier (`Name`, `Address`, …).
     pub identifier: String,
-    /// Result column.
+    /// Column of the query result that holds the identifier.
     pub column: String,
 }
 

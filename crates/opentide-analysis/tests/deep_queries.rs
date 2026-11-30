@@ -272,6 +272,16 @@ fn spl_nest_floor() {
     analyzes_cleanly("spl nest", q, |q| opentide_spl::analyze(q).diagnostics);
 }
 
+/// `tstats ... where` runs its own check over the clause's groups: walked by
+/// recursion, it overflowed 1 MB between 900 and 960 levels in a debug build.
+#[test]
+fn spl_tstats_where_nest_floor() {
+    let q = format!("| tstats count where {}", nest("a=1", SPL_NEST_FLOOR));
+    analyzes_cleanly("spl tstats where nest", q, |q| {
+        opentide_spl::analyze(q).diagnostics
+    });
+}
+
 #[test]
 fn cql_chain_floor() {
     let q = chain("a=1", " or ", CQL_CHAIN_FLOOR);

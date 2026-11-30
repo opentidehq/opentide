@@ -20,7 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::session::workspace_path;
+use crate::session::{path_key, workspace_path};
 
 /// The disk as the server reads it between two messages that may say it
 /// changed: what a folder lists and what a file holds, read once and kept
@@ -150,7 +150,13 @@ impl FileSystem for OverlayFs {
             return disk;
         }
         let mut entries: BTreeMap<String, DirEntry> = BTreeMap::new();
-        for entry in disk.into_iter().chain(buffers).flatten() {
+        for mut entry in disk.into_iter().chain(buffers).flatten() {
+            // A buffer in place of a link is still listed as the link: the
+            // workspace names each file by the link, and reads what it
+            // points at once (#2267).
+            if let Some(on_disk) = entries.get(&entry.name) {
+                entry.symlink |= on_disk.symlink;
+            }
             entries.insert(entry.name.clone(), entry);
         }
         Ok(entries.into_values().collect())
@@ -230,8 +236,17 @@ struct Kept {
 /// [`Workspace::invalidate`] before the next check.
 pub(crate) struct RootChecks {
     fs: Arc<OverlayFs>,
-    /// The buffers in [`OverlayFs`], by path.
+    /// The buffers the workspace reads, by the file each stands in place of
+    /// (its path resolved): one for each file, though two open documents may
+    /// name it ([`set_buffers`](Self::set_buffers)).
     buffers: BTreeMap<PathBuf, String>,
+    /// The file each open document's path resolved to when it was last put in
+    /// place ([`names_another_file`](Self::names_another_file)).
+    named: BTreeMap<PathBuf, PathBuf>,
+    /// What [`OverlayFs`] holds for them: each buffer under every name of its
+    /// file, the resolved path and the path of each open document that names
+    /// it, which the workspace reads a link by.
+    overlay: BTreeMap<PathBuf, String>,
     workspace: Option<Workspace>,
     /// The workspace being loaded on a thread of its own, for its root
     /// ([`prefetch`](Self::prefetch)).
@@ -242,6 +257,11 @@ pub(crate) struct RootChecks {
     )>,
     /// Paths changed since the workspace last saw them.
     pending: Vec<Change>,
+    /// The paths among [`pending`](Self::pending) a watcher reported: a
+    /// workspace loaded on a thread of its own may have read them before
+    /// they changed, so an open buffer that now holds what the disk does is
+    /// no reason to skip them.
+    reported: std::collections::BTreeSet<PathBuf>,
     /// The findings of the last run, by file, for the buffers and generation
     /// they were computed for.
     findings: Option<(u64, Vec<PathBuf>, Findings)>,
@@ -287,10 +307,13 @@ impl Default for RootChecks {
         Self {
             fs: Arc::new(OverlayFs::new()),
             buffers: BTreeMap::new(),
+            overlay: BTreeMap::new(),
+            named: BTreeMap::new(),
             workspace: None,
             #[cfg(not(any(target_family = "wasm", fuzzing)))]
             opening: None,
             pending: Vec::new(),
+            reported: std::collections::BTreeSet::new(),
             findings: None,
             all: None,
             memo: (0, ObjectMemo::default()),
@@ -357,19 +380,45 @@ impl RootChecks {
 
     /// `paths` changed on disk (a watcher's events). What [`Disk`] kept is
     /// read again: the session forgets it before each message that may say
-    /// the disk changed, and so does any change reported here.
+    /// the disk changed, and so does any change reported here. Each is handed
+    /// to the workspace with its folder resolved but not itself: a file that
+    /// is (or was, or became) a symbolic link is the link, which the
+    /// workspace reads again under both names (#1777).
     pub(crate) fn changed(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         self.fs.base.forget();
         let changes: Vec<Change> = paths
             .into_iter()
-            .map(|path| Change::changed(self.resolve(&path)))
+            .map(|path| Change::changed(self.resolve_folder(&path)))
             .collect();
         // Nothing the workspace parses reads a shard: `validate` scans them
         // on a full run only, so the kept findings scan them again.
         self.states_changed |= changes
             .iter()
             .any(|change| is_state_shard(&change.path.to_string_lossy().replace('\\', "/")));
+        self.reported
+            .extend(changes.iter().map(|change| change.path.clone()));
         self.pending.extend(changes);
+    }
+
+    /// [`resolve`](Self::resolve) for `path`'s folder, with its own name kept.
+    fn resolve_folder(&self, path: &Path) -> PathBuf {
+        let path = workspace_path(&path.to_string_lossy());
+        match (path.parent(), path.file_name()) {
+            (Some(folder), Some(name)) => self.fs.resolve(folder).join(name),
+            _ => self.fs.resolve(&path),
+        }
+    }
+
+    /// Whether the open document at `path` names another file than the one
+    /// its buffer was last put in place of ([`set_buffers`](Self::set_buffers)
+    /// keys each buffer by the file its path resolves to): the disk made the
+    /// path a link, pointed the link elsewhere, or made it a file again
+    /// (#2267). A watcher's event for an open document is otherwise nothing
+    /// to the workspace: the buffer is its text, saved or not.
+    pub(crate) fn names_another_file(&self, path: &Path) -> bool {
+        self.named
+            .get(&workspace_path(&path.to_string_lossy()))
+            .is_some_and(|file| *file != self.resolve(path))
     }
 
     /// The text of `path` as the workspace reads it (an open buffer, else the
@@ -382,31 +431,65 @@ impl RootChecks {
 
     /// Put `buffers` in place of their files: the ones that changed, came or
     /// went since the last call are changes for the workspace.
+    ///
+    /// A buffer stands in place of the file its path resolves to, so two open
+    /// documents (a link and the file it names) can name one file. The
+    /// workspace then reads the buffer of the one whose path sorts first,
+    /// byte by byte as [`path_key`] spells it, so that a server which kept the
+    /// documents open and one that starts with them agree, whichever was
+    /// opened first. It reads that buffer under every name of the file that
+    /// an open document gives it. When that document closes, the next one
+    /// takes over, and with none the file on disk is read (#2267).
     fn set_buffers(&mut self, buffers: BTreeMap<PathBuf, String>) {
-        let buffers: BTreeMap<PathBuf, String> = buffers
-            .into_iter()
-            .map(|(path, text)| (self.resolve(&path), text))
+        let named: BTreeMap<PathBuf, PathBuf> = buffers
+            .keys()
+            .map(|path| (workspace_path(&path.to_string_lossy()), self.resolve(path)))
             .collect();
-        if buffers == self.buffers {
+        let mut documents: Vec<(String, PathBuf, PathBuf, String)> = buffers
+            .into_iter()
+            .map(|(path, text)| {
+                let entry = self.resolve_folder(&path);
+                (
+                    path_key(&path.to_string_lossy()),
+                    self.resolve(&path),
+                    entry,
+                    text,
+                )
+            })
+            .collect();
+        documents.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut keyed: BTreeMap<PathBuf, String> = BTreeMap::new();
+        for (_, file, _, text) in &documents {
+            keyed.entry(file.clone()).or_insert_with(|| text.clone());
+        }
+        let mut overlay = keyed.clone();
+        for (_, file, entry, _) in &documents {
+            if let Some(text) = keyed.get(file) {
+                overlay.entry(entry.clone()).or_insert_with(|| text.clone());
+            }
+        }
+        self.named = named;
+        if overlay == self.overlay && keyed == self.buffers {
             return;
         }
-        for (path, text) in &self.buffers {
-            if buffers.get(path) != Some(text) {
-                if !buffers.contains_key(path) {
+        for (path, text) in &self.overlay {
+            if overlay.get(path) != Some(text) {
+                if !overlay.contains_key(path) {
                     self.fs.buffers.remove(path);
                 }
                 self.pending.push(Change::changed(path.clone()));
             }
         }
-        for (path, text) in &buffers {
-            if self.buffers.get(path) != Some(text) {
+        for (path, text) in &overlay {
+            if self.overlay.get(path) != Some(text) {
                 self.fs.buffers.write(path, text.as_bytes().to_vec());
-                if !self.buffers.contains_key(path) {
+                if !self.overlay.contains_key(path) {
                     self.pending.push(Change::changed(path.clone()));
                 }
             }
         }
-        self.buffers = buffers;
+        self.buffers = keyed;
+        self.overlay = overlay;
     }
 
     /// The workspace at `root` with `buffers` in place of their files,
@@ -474,15 +557,17 @@ impl RootChecks {
     }
 
     /// Whether `change` names an open buffer whose text is the file's on
-    /// disk: a workspace loaded meanwhile read the same bytes either way.
+    /// disk, and no watcher reported the file since: a workspace loaded
+    /// meanwhile read the same bytes either way.
     #[cfg(not(any(target_family = "wasm", fuzzing)))]
     fn is_unchanged_buffer(&self, change: &Change) -> bool {
-        self.buffers.get(&change.path).is_some_and(|text| {
-            self.fs
-                .base
-                .read(&change.path)
-                .is_ok_and(|bytes| bytes == text.as_bytes())
-        })
+        !self.reported.contains(&change.path)
+            && self.buffers.get(&change.path).is_some_and(|text| {
+                self.fs
+                    .base
+                    .read(&change.path)
+                    .is_ok_and(|bytes| bytes == text.as_bytes())
+            })
     }
 
     /// Hand what changed to the workspace, or load it.
@@ -508,6 +593,7 @@ impl RootChecks {
                     self.load(root, changes)
                 }
             };
+            self.reported.clear();
             match result {
                 Ok(()) => {
                     self.failure = None;
@@ -592,12 +678,16 @@ impl RootChecks {
                     .filter_map(|file| Some((file.clone(), kept.get(file)?.clone())))
                     .collect();
                 // `validate --file` files an open rule's shard finding on the
-                // rule; the kept findings, a full run's, have it on the shard.
+                // rule, among its errors; the kept findings, a full run's,
+                // have it on the shard.
                 if let Some(workspace) = self.workspace.as_ref() {
                     let fs = workspace.fs();
                     for finding in workspace.rule_shard_findings(&files) {
                         if let Some(file) = finding.file_path.as_deref() {
-                            found.entry(fs.resolve(file)).or_default().push(finding);
+                            let list = found.entry(fs.resolve(file)).or_default();
+                            let errors = list.iter().take_while(|d| d.is_error()).count();
+                            list.insert(errors, finding);
+                            opentide_workspace::validate::sort_errors(&mut list[..=errors]);
                         }
                     }
                 }
@@ -1845,6 +1935,257 @@ mod tests {
         kept.changed([target.clone()]);
         let found = kept.all_findings(&root, Buffers::default(), 9, 0);
         assert_eq!(found, fresh(&root), "mended through the target");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1777: a file a watcher reports changed after the workspace loading on
+    /// its own thread read it, then opened with what the disk now holds, is
+    /// read again: the buffer equals the disk, not what the load read.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    #[test]
+    fn a_file_changed_after_the_load_read_it_is_read_again_when_opened() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-prefetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        let mended = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let rule = root.join("objects/rules/rule-1.0.yaml");
+        std::fs::write(&rule, mended.replace("severity: High", "severity: Nope")).unwrap();
+
+        let mut kept = RootChecks::default();
+        kept.prefetch(&root);
+        assert!(kept.opening.is_some(), "the load is on a thread of its own");
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Mended on disk once the load read it, then opened.
+        std::fs::write(&rule, &mended).unwrap();
+        kept.changed([rule.clone()]);
+        let buffers = Buffers {
+            files: [(rule.clone(), mended)].into(),
+            stubs: Vec::new(),
+        };
+        let found = kept.findings(&root, buffers.clone(), vec![rule.clone()], 1, 0);
+        let fresh = RootChecks::default().findings(&root, buffers, vec![rule], 1, 0);
+        assert_eq!(*found, *fresh);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1777: a file that comes below a family's folder (no object: the
+    /// workspace lists it as nested) has the finding a fresh run has on it,
+    /// and loses it when it goes, with the findings of every object kept.
+    #[test]
+    fn kept_findings_follow_a_nested_file_that_comes_and_goes() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root =
+            std::env::temp_dir().join(format!("opentide-kept-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules/team")).unwrap();
+        let text = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        std::fs::write(root.join("objects/rules/rule-1.0.yaml"), &text).unwrap();
+        let nested = root.join("objects/rules/team/nested.yaml");
+        let fresh =
+            |root: &Path| RootChecks::default().all_findings(root, Buffers::default(), 0, 0);
+        let mut kept = RootChecks::default();
+        kept.all_findings(&root, Buffers::default(), 0, 0);
+        std::fs::write(&nested, &text).unwrap();
+        kept.changed([nested.clone()]);
+        let found = kept.all_findings(&root, Buffers::default(), 1, 0);
+        assert_eq!(found, fresh(&root), "the nested file came");
+        assert!(
+            found
+                .values()
+                .flatten()
+                .any(|d| d.code == "nested_object_file"),
+            "{found:?}"
+        );
+        std::fs::remove_file(&nested).unwrap();
+        kept.changed([nested]);
+        let found = kept.all_findings(&root, Buffers::default(), 2, 0);
+        assert_eq!(found, fresh(&root), "the nested file went");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1777: an object file replaced by a symbolic link to another file is
+    /// read again under its own name: the watcher reports the link, which
+    /// resolves to a file the workspace never read.
+    #[cfg(unix)]
+    #[test]
+    fn kept_findings_follow_a_file_replaced_by_a_symbolic_link() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root =
+            std::env::temp_dir().join(format!("opentide-kept-relink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        let text = std::fs::read_to_string(source.join("rules/rule-1.0.yaml")).unwrap();
+        let file = root.join("objects/rules/rule-1.0.yaml");
+        std::fs::write(&file, &text).unwrap();
+        let target = root.join("elsewhere/rule.yaml");
+        std::fs::write(&target, text.replace("severity: High", "severity: Nope")).unwrap();
+        let fresh =
+            |root: &Path| RootChecks::default().all_findings(root, Buffers::default(), 0, 0);
+        let mut kept = RootChecks::default();
+        let first = kept.all_findings(&root, Buffers::default(), 0, 0);
+        assert_eq!(first, fresh(&root));
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        kept.changed([file]);
+        let found = kept.all_findings(&root, Buffers::default(), 1, 0);
+        assert_eq!(found, fresh(&root));
+        assert_ne!(found, first, "the link's severity is a finding");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1777: an open rule's findings read from the kept findings of every
+    /// object, with its shard's finding added, are in the order a run
+    /// narrowed to the rule reports them: the shard's error among the errors.
+    #[test]
+    fn a_rules_shard_finding_is_among_its_errors_in_the_kept_findings() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!("opentide-kept-shard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join(".opentide/states/deployment")).unwrap();
+        let rule = root.join("objects/rules/rule-1.0.yaml");
+        std::fs::copy(source.join("rules/rule-1.0.yaml"), &rule).unwrap();
+        let uuid = "00000000-0000-4000-8003-000000000001";
+        std::fs::write(
+            root.join(format!(".opentide/states/deployment/{uuid}.json")),
+            format!(
+                r#"{{"schema":"deployment.state::1.0","object_uuid":"{uuid}","platforms":{{"sentinel":{{"prod":"12"}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let mut kept = RootChecks::default();
+        kept.all_findings(&root, Buffers::default(), 0, 0);
+        let found = kept.findings(&root, Buffers::default(), vec![rule.clone()], 0, 0);
+        let narrowed =
+            RootChecks::default().findings(&root, Buffers::default(), vec![rule.clone()], 0, 0);
+        let codes = |found: &Findings| -> Vec<String> {
+            found.values().flatten().map(|d| d.code.clone()).collect()
+        };
+        assert!(
+            codes(&narrowed)
+                .iter()
+                .any(|code| code.starts_with("deployment_state_")),
+            "{narrowed:?}"
+        );
+        assert_eq!(codes(&found), codes(&narrowed));
+        assert_eq!(*found, *narrowed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2267: an open document names another file than its buffer stands in
+    /// place of when the disk makes its path a link, points the link
+    /// elsewhere, or makes it a file again; a save changes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_document_names_another_file_when_the_disk_changes_what_its_path_leads_to() {
+        let root = std::env::temp_dir().join(format!("opentide-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join("objects/linked")).unwrap();
+        let (one, two) = (
+            root.join("objects/linked/one.yaml"),
+            root.join("objects/linked/two.yaml"),
+        );
+        let path = root.join("objects/rules/r0.yaml");
+        for file in [&one, &two, &path] {
+            std::fs::write(file, "name: x\n").unwrap();
+        }
+        let mut kept = RootChecks::default();
+        let open = |kept: &mut RootChecks| {
+            kept.set_buffers([(path.clone(), "name: y\n".to_string())].into());
+        };
+        // Nothing is open: nothing stands in place of anything.
+        assert!(!kept.names_another_file(&path));
+        open(&mut kept);
+        assert!(!kept.names_another_file(&path), "a file, as it was");
+        std::fs::write(&path, "name: saved\n").unwrap();
+        assert!(!kept.names_another_file(&path), "saved");
+        let link = |to: &Path| {
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(to, &path).unwrap();
+        };
+        link(&one);
+        assert!(kept.names_another_file(&path), "it became a link");
+        open(&mut kept);
+        kept.set_buffers([(path.clone(), "name: z\n".to_string())].into());
+        assert!(!kept.names_another_file(&path), "put in place of that file");
+        assert!(
+            !kept.names_another_file(&one),
+            "a link's target is the file"
+        );
+        link(&two);
+        assert!(
+            kept.names_another_file(&path),
+            "the link was pointed elsewhere"
+        );
+        kept.set_buffers([(path.clone(), "name: w\n".to_string())].into());
+        assert!(!kept.names_another_file(&path));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, "name: again\n").unwrap();
+        assert!(kept.names_another_file(&path), "it is a file again");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2267: of two open documents that name one file the workspace reads
+    /// the buffer of the one whose path sorts first, byte by byte: `a-b/c`
+    /// before `a/b`, where comparing the paths component by component puts
+    /// `a/b` first. It reads that buffer under both names.
+    #[cfg(unix)]
+    #[test]
+    fn of_two_buffers_naming_one_file_the_first_path_by_bytes_is_read() {
+        let root = std::env::temp_dir().join(format!("opentide-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for folder in ["objects/a", "objects/a-b", "objects/linked"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let target = root.join("objects/linked/t.yaml");
+        std::fs::write(&target, "name: disk\n").unwrap();
+        let (slash, dash) = (
+            root.join("objects/a/b.yaml"),
+            root.join("objects/a-b/c.yaml"),
+        );
+        for link in [&slash, &dash] {
+            std::os::unix::fs::symlink(&target, link).unwrap();
+        }
+        // By components `objects/a/b.yaml` sorts first; by bytes `-` (0x2D)
+        // sorts before `/` (0x2F).
+        assert!(slash < dash);
+        let mut kept = RootChecks::default();
+        let resolved = kept.resolve(&target);
+        for order in [[0, 1], [1, 0]] {
+            let documents = [
+                (slash.clone(), "name: slash\n".to_string()),
+                (dash.clone(), "name: dash\n".to_string()),
+            ];
+            kept.set_buffers(order.iter().map(|i| documents[*i].clone()).collect());
+            assert_eq!(
+                kept.buffers.get(&resolved).map(String::as_str),
+                Some("name: dash\n")
+            );
+            for name in [&slash, &dash, &resolved] {
+                let read = kept.fs.read(&kept.resolve_folder(name)).unwrap();
+                assert_eq!(read, b"name: dash\n", "{name:?}");
+            }
+        }
+        // The first closes: the other's buffer is the file's.
+        kept.set_buffers([(slash.clone(), "name: slash\n".to_string())].into());
+        assert_eq!(
+            kept.buffers.get(&resolved).map(String::as_str),
+            Some("name: slash\n")
+        );
+        // A name no open document gives the file reads the disk.
+        assert_eq!(
+            kept.fs.read(&kept.resolve_folder(&dash)).ok().as_deref(),
+            Some(&b"name: disk\n"[..])
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

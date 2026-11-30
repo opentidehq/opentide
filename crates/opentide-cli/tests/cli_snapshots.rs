@@ -42,7 +42,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
         29,
     ),
     ("explain", &["explain"], 7),
-    ("validate", &["validate"], 76),
+    ("validate", &["validate"], 77),
     // The read-only reports, and the protocol commands' help and refusals.
     (
         "reports_and_protocols",
@@ -112,7 +112,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
         84,
     ),
     // Dry runs, and sends to tenants served from cassettes.
-    ("deploy", &["deploy", "deploy.migrate-state"], 63),
+    ("deploy", &["deploy", "deploy.migrate-state"], 64),
     // Offline, and against tenants served from cassettes.
     ("query", &["query", "validate.query"], 72),
     // The MISP destinations served from cassettes.

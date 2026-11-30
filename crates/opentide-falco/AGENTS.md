@@ -6,6 +6,19 @@ checks (lists, macros, tunings, deprecated fields), output templates, highlighti
 completion. Catalogs: `data/catalogs/falco/` (`scripts/engine/sync_falco_catalog.py`). Design:
 `docs/engine/FALCO.md`.
 
+The files are the roles of ADR 0017's layout
+([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
+and `cargo xtask check-languages` holds them there. `lib.rs` is the API and its dispatch; the
+lexer is `lexer.rs`, `check.rs` runs the checks of a condition and of an output template,
+`highlight.rs` holds the capture rule and `assist.rs` hover and completion. Domain modules beside
+them: `loader.rs` (Falco's rule loader: list expansion and where a list or macro may stand),
+`event_types.rs` (the event types a syscall rule can narrow to, `LOAD_NO_EVTTYPE`), `compile.rs`
+(libsinsp's compiler rules), `exceptions.rs` (rule exceptions), `lower.rs` (the tree to libsinsp's
+AST) and `parser.rs` (the port of libsinsp's parser, a public module). The grammar on
+opentide-parse is `cst.rs`, not `parser.rs`. Beside the canonical tests: `tests/libsinsp_parser.rs`,
+`tests/libsinsp_compiler.rs`, `tests/lowering.rs`, `tests/tree_agreement.rs`, `tests/captures.rs`
+and `tests/linear_ranges.rs`.
+
 ## Place
 
 foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by opentide-tide and -analysis.
@@ -15,7 +28,7 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
 - One tree per analysis (#1612): the highlighting and the checks read `cst.rs`'s tree; the checks
   through the typed AST of `src/falco.ungram` (`cargo xtask codegen`), which `lower.rs` turns into
   libsinsp's AST. `parser` runs only where the tree cannot stand for it: the lexing differences
-  `lower.rs` lists, and, decided in `lib.rs`, a syntax error's message, a text list expansion
+  `lower.rs` lists, and, decided in `check.rs`, a syntax error's message, a text list expansion
   rewrote and a tuning's appended text. `tests/lowering.rs` holds the two to the same AST.
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
 - Falco findings are `opentide_core::Diagnostic`s with codes from `opentide_core::codes`; no error enum of its own.

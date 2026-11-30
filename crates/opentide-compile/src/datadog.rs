@@ -18,8 +18,8 @@
 
 use opentide_schema::objects::platform::datadog::{
     DEFAULT_KEEP_ALIVE, DEFAULT_MAX_DURATION, DEFAULT_METHOD, DEFAULT_NEW_VALUE_LEARNING,
-    DEFAULT_WINDOW, NOTIFICATION_ALIAS, anomaly_learning_hours, bucket_seconds, days,
-    default_query_name, tag_problem, window_seconds,
+    DEFAULT_WINDOW, anomaly_learning_hours, bucket_seconds, days, default_query_name, tag_problem,
+    window_seconds,
 };
 
 use crate::Context;
@@ -27,7 +27,7 @@ use crate::attack;
 use crate::deploy;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
-use crate::rule::{CompileError, Rule};
+use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 
 /// The platform's identifier.
@@ -249,7 +249,7 @@ fn notification(entry: &str, tenant: Option<&Json>, uuid: &str) -> Result<String
         .map(str::to_owned)
         .ok_or_else(|| {
             CompileError::new(
-                NOTIFICATION_ALIAS,
+                CompileCode::DatadogNotificationAlias,
                 format!(
                     "{DISPLAY}: rule {uuid}: the notification alias {entry:?} is not defined on \
                      tenant {}",
@@ -614,7 +614,7 @@ fn tags(
     // rewrites them after validation: they are checked as sent.
     if let Some(problem) = all.iter().find_map(|tag| tag_problem(tag)) {
         return Err(CompileError::new(
-            "datadog_tag",
+            CompileCode::DatadogTag,
             format!("{DISPLAY}: rule {}: tag {problem}", rule.uuid),
             Some("Fix the tag in the block's tags, or in the modifier that sets them"),
         ));
@@ -624,7 +624,7 @@ fn tags(
         for tag in deploy::strings(deploy::setup(tenant, "tags")) {
             if let Some(problem) = tag_problem(&tag) {
                 return Err(CompileError::new(
-                    "datadog_tag",
+                    CompileCode::DatadogTag,
                     format!(
                         "{DISPLAY}: tenant {}: tag {problem}",
                         deploy::tenant_name(tenant)
@@ -781,6 +781,15 @@ pub fn update_request(compiled: &DatadogRule, rule_id: &str, version: Json) -> J
         format!("{RULES_PATH}/{rule_id}"),
         update_body(compiled, version),
     )
+}
+
+/// The disable call (RFC §8.2): `PUT /security_monitoring/rules/{id}` with
+/// `isEnabled: false` and the `version` the `GET` returned, and nothing else.
+pub fn disable_request(rule_id: &str, version: Json) -> Json {
+    let mut body = Object::new();
+    body.insert("isEnabled".into(), Json::Bool(false));
+    body.insert("version".into(), version);
+    request("PUT", format!("{RULES_PATH}/{rule_id}"), Json::Object(body))
 }
 
 /// `at` as `YYYY-MM-DDThh:mm:ssZ`, in UTC.

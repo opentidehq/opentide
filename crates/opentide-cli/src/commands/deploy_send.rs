@@ -119,6 +119,9 @@ const VERBS: [(&str, &str); 6] = [
 const TENANTS_AT_ONCE: usize = 4;
 /// The action of a rule the tenant already held as the run would write it.
 const UNCHANGED: &str = "unchanged";
+/// `failure.code` of a deploy that would change more rules on a tenant than
+/// `max_changed_rules` allows.
+pub const BULK_REFUSED: &str = "deploy_bulk_refused";
 /// Codes that skip the rule on that tenant without failing the run.
 const WARNING_CODES: [&str; 1] = ["external_id_missing"];
 
@@ -151,6 +154,8 @@ pub struct Args {
     pub persist_state_externally: bool,
     /// `--prune`: retire the rules whose file is gone (#1713).
     pub prune: bool,
+    /// `--allow-bulk`.
+    pub allow_bulk: bool,
 }
 
 /// Where the run's lines go while it runs: the checklist's lines and steps
@@ -373,6 +378,35 @@ pub fn prune_refusal(
     }
 }
 
+/// A run that would change more rules on a tenant than `max_changed_rules`
+/// allows stops before it sends anything (`deploy_bulk_refused`, exit 2),
+/// unless it is asked to go on: a migration, rename or reformat that touches
+/// every rule file does not reach a tenant unnoticed. `failure.argument` is
+/// `--allow-bulk`, and `bulk` names each tenant over the `limit`, with the
+/// rules it would change.
+fn bulk_guard(
+    args: &Args,
+    cx: &Context<'_>,
+    owned: &opentide_compile::Owned,
+    changes: &[plan::Change],
+) -> Result<(), Box<CommandResult>> {
+    let counted = super::deploy::bulk_counted(args.allow_bulk, args.all, cx.env, changes);
+    let limit = plan::max_changed_rules(&owned.config);
+    let over = plan::bulk(&counted, limit);
+    if over.is_empty() {
+        return Ok(());
+    }
+    let mut result = usage(
+        &format!("Nothing was sent. {}", plan::bulk_message(&over, limit)),
+        BULK_REFUSED,
+        Some("--allow-bulk"),
+    );
+    result
+        .data
+        .insert("bulk".to_owned(), plan::bulk_json(&over, limit));
+    Err(Box::new(result))
+}
+
 /// A run that sends: checks the run's options, plans, compiles, sends each
 /// rule and builds the result. An `Err` is a result that ends the run
 /// before anything is sent.
@@ -424,6 +458,7 @@ fn deploy(
     for platform in found.platforms() {
         order.entry(platform).or_default();
     }
+    bulk_guard(args, cx, &owned, &changes)?;
     let tenant_count = tenant_count(&targets, &found);
     let started = Instant::now();
     header(cx, &runs, order.len(), tenant_count, &changes);

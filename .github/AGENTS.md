@@ -37,7 +37,7 @@ so a failure on a base branch names the pull request that brought it.
 
 | Tier | Trigger | What runs |
 |------|---------|-----------|
-| **PR gate** | `pull_request` into `development`, `train/*`, or the branch below a stacked pull request | Linux only; only the jobs the change needs (below). Target: 5 min warm, 8 cold |
+| **PR gate** | `pull_request` into `development`, `train/*`, or the branch below a stacked pull request; `merge_group` (the merge queue, once enabled: below) | Linux only; only the jobs the change needs (below). Target: 5 min warm, 8 cold |
 | **Full** | `push` to `main`, `development`, `train/*`; Run workflow `scope: full` | The gate's jobs with every path filter on, Linux only. Target: 10 min |
 | **Release** | A pull request into `development` from `release/*`, or labelled `release`; Run workflow `scope: release` | Everything, plus every package on every target, an install smoke test of each on its OS, the publish dry run and the docs. The only pull requests that run macOS and Windows |
 | **Nightly** | `schedule` (on `development`'s copy); Run workflow `scope: nightly` | Everything, plus the nightly set (below). Never gates; a failure opens or updates one issue labelled `nightly-failure` |
@@ -248,6 +248,38 @@ and add `PR gate` (it appears once it has run on a pull request; choose the GitH
 source); **Create**. For another base, such as a `train/*`, the same with that pattern. With classic
 branch protection: **Settings → Branches** → the rule → **Require status checks to pass before
 merging** → add `PR gate`, remove the others → **Save changes**.
+
+## The merge queue
+
+`ci.yml` runs on `merge_group` (#2028), so a repository admin can switch the queue on without a
+code change. GitHub then builds each queued pull request on top of the ones ahead of it and runs
+`PR gate` on that commit, and merges them in order: a reviewed, green pull request never has to
+be updated by hand. On a `merge_group` event `changes` diffs the group's commit from the base
+branch's tip (everything the queue holds ahead of the pull request, and the pull request), takes
+no labels, and runs the gate's tier; a release pull request runs its release tier on the pull
+request itself, before it is queued. No other workflow is a required check, so no other needs
+the event (`tests/test_ci/test_workflows.py`).
+
+To turn it on (a repository admin), on the `development` ruleset (Settings → Rules → Rulesets;
+with classic branch protection, Settings → Branches → the rule):
+
+1. Edit the ruleset, tick **Require merge queue**.
+2. **Merge method**: **Squash and merge**, the one `development` uses (single-parent commits titled `… (#N)`).
+3. **Build concurrency**: 1 to start (each group builds alone), more when the queue is long;
+   **Minimum group size** 1 and **Maximum group size** 5, **Wait time to meet minimum size**
+   5 minutes.
+4. **Status check timeout**: 30 minutes, above the gate's 8 minutes cold. **Merge requirements**:
+   GitHub's default (**Only merge non-failing pull requests**) is enough; **Require all queue
+   entries to pass required checks** is stricter.
+5. Leave **Require status checks to pass** as it is: `PR gate`, from GitHub Actions. The queue
+   runs it on the `merge_group` event; the check on the pull request's own head still has to pass
+   to enter the queue.
+6. Save. A pull request is queued with **Merge when ready**; the queue removes it, with the failing
+   check, when its group fails.
+
+Until it is on, the steward's loop in the [`orchestration`](../.agents/skills/orchestration/SKILL.md)
+skill applies unchanged. Turn it off by unticking **Require merge queue**; the `merge_group`
+trigger stays harmless.
 
 ## The other workflows
 

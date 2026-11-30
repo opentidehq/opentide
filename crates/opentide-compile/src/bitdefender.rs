@@ -19,7 +19,7 @@ use crate::Context;
 use crate::compiler::{self, Compiler};
 use crate::deploy::{Action, setup};
 use crate::json::{Json, Object};
-use crate::rule::{CompileError, Rule};
+use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 
 /// The platform's identifier.
@@ -49,9 +49,9 @@ pub const TAG_LIMIT: usize = 128;
 pub const TAG_MINIMUM: usize = 2;
 
 /// `bitdefender_target_unknown`: an alias the tenant's tables do not hold.
-pub const TARGET_UNKNOWN: &str = "bitdefender_target_unknown";
+pub const TARGET_UNKNOWN: &str = CompileCode::BitdefenderTargetUnknown.as_str();
 /// `bitdefender_targets_shape`: targets that hold no alias.
-pub const TARGETS_SHAPE: &str = "bitdefender_targets_shape";
+pub const TARGETS_SHAPE: &str = CompileCode::BitdefenderTargetsShape.as_str();
 
 /// `response.alert_severity` → `settings.severity` (bitdefender-1.0, Severity).
 fn alert_severity(severity: &str) -> Option<i64> {
@@ -90,12 +90,12 @@ pub struct GravityZoneRule {
 /// A `targets` the tenant cannot resolve: an
 /// unknown alias, or no alias at all. A deploy reports it, and a dry run's
 /// compile diagnostic reads it, under the same code.
-pub fn target_error(code: &'static str, reason: &str, tenant: Option<&str>) -> CompileError {
+pub fn target_error(code: CompileCode, reason: &str, tenant: Option<&str>) -> CompileError {
     let reason = match tenant {
         Some(tenant) => format!("tenant {tenant:?}: {reason}"),
         None => reason.to_owned(),
     };
-    let hint = if code == TARGET_UNKNOWN {
+    let hint = if code == CompileCode::BitdefenderTargetUnknown {
         "add the alias to the tenant's endpoint_tags or companies table, or change the block's \
          targets"
     } else {
@@ -360,7 +360,7 @@ pub fn resolve_targets(
     });
     if !shaped {
         return Err(target_error(
-            TARGETS_SHAPE,
+            CompileCode::BitdefenderTargetsShape,
             "targets sets exactly one of endpoint_tags and companies, a non-empty list of \
              aliases; leave targets out for the whole company",
             None,
@@ -376,7 +376,7 @@ pub fn resolve_targets(
             .collect();
         if !missing.is_empty() {
             return Err(target_error(
-                TARGET_UNKNOWN,
+                CompileCode::BitdefenderTargetUnknown,
                 &format!(
                     "endpoint tag alias(es) {} are not in the tenant's endpoint_tags table",
                     missing.join(", ")
@@ -409,7 +409,7 @@ pub fn resolve_targets(
             .collect();
         if !missing.is_empty() {
             return Err(target_error(
-                TARGET_UNKNOWN,
+                CompileCode::BitdefenderTargetUnknown,
                 &format!(
                     "company alias(es) {} are not in the tenant's companies table",
                     missing.join(", ")
@@ -447,7 +447,7 @@ fn block_targets(block: &BitdefenderConfig) -> Option<Json> {
 /// `"true"` included, is an error that names the key, not an off switch.
 pub fn automatic_actions_on(tenant: &Json) -> Result<bool, CompileError> {
     crate::deploy::setup_switch(tenant, "automatic_actions", true)
-        .map_err(|message| CompileError::failed(DISPLAY, &message))
+        .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
 
 /// What `rule` deploys under `strategy` on `tenant` (`compile_rule`). Without

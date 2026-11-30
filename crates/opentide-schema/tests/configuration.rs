@@ -510,6 +510,49 @@ fn the_retired_debug_keys_are_unknown_keys() {
     }
 }
 
+/// `[deployment] max_changed_rules` is a whole number from 0 (#740): 0 turns
+/// the guard off, and a negative number, a fraction or text is refused at the
+/// key. The key left out is the model's default, 50.
+#[test]
+fn the_bulk_limit_is_a_whole_number_from_zero() {
+    let path = "/w/.opentide/configurations/deployment.toml";
+    for ok in ["0", "1", "50", "100000"] {
+        let found = checks::text_issues(
+            path,
+            &format!("[deployment]\nmax_changed_rules = {ok}\n"),
+            &Layers::default(),
+        );
+        assert!(found.is_empty(), "{ok}: {found:?}");
+    }
+    for bad in ["-1", "1.5", "\"many\"", "true"] {
+        let found = checks::text_issues(
+            path,
+            &format!("[deployment]\nmax_changed_rules = {bad}\n"),
+            &Layers::default(),
+        );
+        assert_eq!(found.len(), 1, "{bad}: {found:?}");
+        assert_eq!(
+            found[0].field_path,
+            ["deployment", "max_changed_rules"],
+            "{bad}"
+        );
+    }
+    // The table, or the key, left out: no finding, and the default is 50.
+    for text in ["[deployment]\n", ""] {
+        let found = checks::text_issues(path, text, &Layers::default());
+        assert!(found.is_empty(), "{text:?}: {found:?}");
+    }
+    let unknown = checks::text_issues(path, "[deployment]\nmax_changed = 3\n", &Layers::default());
+    assert_eq!(unknown.len(), 1, "{unknown:?}");
+    assert_eq!(unknown[0].code, "unknown_key");
+    assert_eq!(
+        opentide_schema::configuration::models::DeploymentSettings::default()
+            .max_changed_rules
+            .0,
+        50
+    );
+}
+
 /// The template declares no alert handling team, not even as a commented
 /// example: the CSIRC and CATCH examples were one organisation's teams. The
 /// field stays unconstrained until an instance declares its own (#507).

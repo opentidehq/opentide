@@ -111,6 +111,7 @@ pub const FIXTURES: &[&str] = &[
     "tide-corpus-bad-values",
     "tide-corpus-defender-entity-identifier",
     "tide-corpus-defender-limits",
+    "tide-corpus-harfanglab-sigma",
     "tide-corpus-lint-code-note",
     "tide-corpus-lint-unknown-code",
     "tide-corpus-lint-engine-warning",
@@ -135,6 +136,7 @@ pub const FIXTURES: &[&str] = &[
     "live-tenants",
     "defender-output",
     "deploy-tenants",
+    "deploy-bodies",
     "deploy-tenants-sysdig",
     "deploy-push",
     "deploy-push-production",
@@ -224,6 +226,7 @@ pub fn fixture(name: &str, ws: &Path) {
         "live-tenants" => copy_tree(&repo().join("tests/golden/fixtures/live-tenants"), ws),
         "defender-output" => copy_tree(&repo().join("tests/golden/fixtures/defender-output"), ws),
         "deploy-tenants" => copy_tree(&repo().join("tests/golden/fixtures/deploy-tenants"), ws),
+        "deploy-bodies" => copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws),
         // Every platform but Sysdig disabled (UC-4.4c): a deploy without
         // --platform sends to Sysdig's stand-in alone.
         "deploy-tenants-sysdig" => {
@@ -331,7 +334,8 @@ pub fn fixture(name: &str, ws: &Path) {
         | "tide-corpus-lint-retired-code"
         | "tide-corpus-bad-values"
         | "tide-corpus-defender-entity-identifier"
-        | "tide-corpus-defender-limits" => {
+        | "tide-corpus-defender-limits"
+        | "tide-corpus-harfanglab-sigma" => {
             fixture("tide-corpus", ws);
             apply_edits(name, ws);
         }

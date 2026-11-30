@@ -347,7 +347,8 @@ enum Scoped {
     None,
     /// The host's or the bundled one, whatever is installed.
     Default,
-    /// A workspace's.
+    /// The workspace's own catalog, which wins over the thread's installed one, the host's
+    /// and the bundled one.
     Workspace(&'static TideCatalog),
 }
 

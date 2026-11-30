@@ -1424,6 +1424,7 @@ impl Run<'_> {
             skip_unconfigured: args.skip_unconfigured,
             persist_state_externally: args.persist_state_externally,
             prune: parsed.prune,
+            allow_bulk: parsed.allow_bulk,
         };
         let interrupt = &self.host.interrupt;
         let interrupted = || interrupt.requested();
