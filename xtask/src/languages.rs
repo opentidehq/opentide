@@ -466,12 +466,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         owner: "ADR 0012",
         why: "reads yara-x-parser's CST and AST: YARA-X is the language (#1225, decision 7.3)",
     },
-    Exception {
-        language: "spl",
-        artefact: Artefact::AstUsed,
-        owner: "#2236",
-        why: "checks match SyntaxKind and walk children by hand",
-    },
     // ADR 0017's layout (#2239): each entry says where the role is today, or
     // "none" for a part the crate lacks. A crate's rename pull request removes
     // its entries.
@@ -523,11 +517,8 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("yaral", "check", "src/analysis/checker.rs"),
     layout("yaral", "highlight", "src/analysis/highlight.rs"),
     layout("yaral", "assist", "src/editor.rs"),
-    layout("yaral", "ast conformance", "tests/ast_accessors.rs"),
     layout("yaral", "parser depth", "none in the crate"),
     layout("yaral", "keywords", "none"),
-    layout("datadog", "lexer corpus", "none"),
-    layout("datadog", "parser corpus", "tests/trees.rs"),
     // YARA's subset (ADR 0012 §7.3, ADR 0017 §4): its syntax, lexer, grammar
     // and their tests are yara-x-parser's. These entries stay.
     yara_x("syntax"),

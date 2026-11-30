@@ -225,6 +225,26 @@ To send only opentide's platform calls through the proxy while `pip` and `git` g
 
 On GitLab, `CI_SERVER_TLS_CA_FILE` holds the CA the runner trusts for the GitLab server when the runner sets `tls-ca-file`, so `GIT_SSL_CAINFO: $CI_SERVER_TLS_CA_FILE` reuses it. `GIT_SSL_NO_VERIFY` also gets `git` past a private CA, but it turns certificate checks off for the fetch and for the push that carries the job token, so anyone between the runner and GitLab can read that token. The generated file never sets it.
 
+### A slow tenant: the query check timeout
+
+Each query the live check sends to a tenant may take 120 seconds. A query with no answer by then fails its own check with `query_check_timeout`, and the generated query validation fails with it: the step **Validate splunk queries on reviewed tenants** on GitHub, the job `validate_query_splunk` on GitLab, **Validate query (splunk)** on Azure (each named for its platform). When the tenant is up and only slow, raise the timeout instead of editing the job: set `OPENTIDE_QUERY_CHECK_TIMEOUT` to a number of seconds, the same as `opentide validate query --live --check-timeout` ([Slow queries and timeouts](../../cli/validate.md#slow-queries-and-timeouts)). It applies to the query validation only; the other validate steps, lint and the deploy jobs do not read it. A blank value counts as unset, and anything else that is not a positive number fails the job with exit `2` before a query is sent. Keep the job's own time limit above it: a run that checks many rules may wait this long on each.
+
+| CI | Where to set it |
+|----|-----------------|
+| GitLab | A CI/CD variable of the project or group (**Settings → CI/CD → Variables**), which every job receives as an environment variable. Leave **Protect variable** off: merge request pipelines run on unprotected branches, and a protected variable is not exported to them |
+| Azure | A pipeline variable (not a secret one), or one in a [variable group](#library-variable-groups); each script step receives it as an environment variable |
+| GitHub | The workflow's `env:`. A job sees only what the workflow names, so a repository variable alone changes nothing: read it there, as the file reads `OPENTIDE_REPO_ROOT` |
+
+On GitHub, add one line to the `env:` block at the top of the generated workflow, and set the repository variable (**Settings → Secrets and variables → Actions → Variables**) to the seconds. While the variable is unset the line is blank, which opentide reads as the default:
+
+```yaml
+env:
+  OPENTIDE_REPO_ROOT: ${{ github.workspace }}
+  OPENTIDE_QUERY_CHECK_TIMEOUT: ${{ vars.OPENTIDE_QUERY_CHECK_TIMEOUT }}
+```
+
+`opentide setup ci` writes no timeout, on any CI, and replaces the workflow whole when you run it again ([setup ci](../../cli/setup.md#setup-ci)): the line is a hand edit, so add it again after a regenerate. A variable on GitLab or Azure survives it, being no part of the file.
+
 ## Stage 1 — validate every pull request
 
 This is the non-negotiable gate. Object validation needs no secrets. The live query check sends each changed rule's queries to its tenants, so it needs the platform credentials, and `--changed` diffs from the pull request's merge base, so the checkout needs full history. The sketches below are minimal: `opentide setup ci` is the source of truth. Among other things, it replaces `.opentide/configurations` with the default branch's copy before any step that uses a credential ([tenant configuration on pull requests](#tenant-configuration-on-pull-requests)), which these sketches do not.

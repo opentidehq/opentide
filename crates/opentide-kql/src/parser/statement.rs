@@ -1,7 +1,7 @@
 //! The statements: `let`, `declare query_parameters`, a function definition, a
 //! type, a control command.
 
-use super::{P, expr, tabular};
+use super::{P, expr, reserved, tabular};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::TokenSet;
 
@@ -222,6 +222,26 @@ pub(super) fn type_(p: &mut P<'_>) {
     } else if p.current() == K::DYNAMIC_KW {
         p.bump();
     } else {
+        scalar_type_name(p, false);
+    }
+    p.done(m, K::TYPE);
+}
+
+/// A scalar type's name, or "expected a name": `datatable(a: foo)` is an
+/// error, as Kusto knows no type `foo`; `find` takes a few more
+/// ([`reserved::is_type`]). The name is read either way.
+pub(super) fn scalar_type_name(p: &mut P<'_>, find: bool) {
+    if p.name_at(0) && !reserved::is_type(p.nth_text(0), find) {
+        let message = format!("`{}` is not a type", p.nth_text(0));
+        p.error(&message);
+    }
+    p.expect_name();
+}
+
+/// The type in `mv-expand x to typeof(t)`: any name, as Kusto parses it.
+pub(super) fn typeof_type(p: &mut P<'_>) {
+    let m = p.start();
+    if !p.eat(K::DYNAMIC_KW) {
         p.expect_name();
     }
     p.done(m, K::TYPE);

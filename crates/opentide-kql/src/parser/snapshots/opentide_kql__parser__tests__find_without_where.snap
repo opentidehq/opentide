@@ -1,0 +1,27 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"find in (T) x == 1\")"
+---
+SOURCE_FILE@0..18
+  QUERY@0..18
+    TABULAR_EXPRESSION@0..18
+      TABULAR_SOURCE@0..18
+        SEARCH_SOURCE@0..18
+          FIND_KW@0..4 "find"
+          WHITESPACE@4..5 " "
+          IN_KW@5..7 "in"
+          WHITESPACE@7..8 " "
+          L_PAREN@8..9 "("
+          IDENT@9..10 "T"
+          R_PAREN@10..11 ")"
+          WHITESPACE@11..12 " "
+          COMPARISON_EXPR@12..18
+            NAME_REF@12..13
+              IDENT@12..13 "x"
+            WHITESPACE@13..14 " "
+            CMP_OP@14..16 "=="
+            WHITESPACE@16..17 " "
+            LITERAL@17..18
+              NUMBER@17..18 "1"
+errors:
+11..12: expected `where` (expected `where`)
