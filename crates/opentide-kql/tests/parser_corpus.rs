@@ -1,5 +1,6 @@
 //! The parser over every `.kql` of `crates/testdata`: lossless on every file
-//! and prefix, and every valid tree conforms to `kql.ungram`.
+//! and prefix, and no deleted or doubled token breaks it. That every valid tree
+//! conforms to `kql.ungram` is `ast_conformance.rs`'s.
 
 #![expect(
     clippy::string_slice,
@@ -8,7 +9,7 @@
 
 mod common;
 use common::corpus;
-use opentide_kql::inspect::{conformance, lex_spans, parse_error_count, parse_is_lossless};
+use opentide_kql::inspect::{lex_spans, parse_is_lossless};
 
 /// Every corpus file, and its prefixes, parses without a panic and into a
 /// lossless tree (the debug assertions of the toolkit are on in tests).
@@ -59,29 +60,4 @@ fn a_deleted_or_doubled_token_never_breaks_the_parser() {
             );
         }
     }
-}
-
-/// Every tree of a corpus file that parses without error has the shape
-/// `kql.ungram` says: the typed AST reads it as the grammar spells it.
-#[test]
-fn every_valid_tree_conforms_to_the_ungram() {
-    let mut checked = 0;
-    let mut failures = Vec::new();
-    for path in corpus() {
-        let source = std::fs::read_to_string(&path).expect("corpus file");
-        if parse_error_count(&source) > 0 {
-            continue;
-        }
-        checked += 1;
-        for problem in conformance(&source) {
-            failures.push(format!("{}: {problem}", path.display()));
-        }
-    }
-    assert!(checked > 140, "{checked} files");
-    assert!(
-        failures.is_empty(),
-        "{} problems:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
 }

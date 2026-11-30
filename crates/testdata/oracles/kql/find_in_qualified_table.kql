@@ -1,0 +1,1 @@
+find in (database("d").SecurityEvent) where Account == "a"

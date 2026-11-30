@@ -1,0 +1,1 @@
+SecurityEvent | search in (database("d").SigninLogs) "mimikatz"

@@ -54,7 +54,8 @@ SOURCE_FILE@0..48
             TAKE_OPERATOR@38..44
               TAKE_KW@38..42 "take"
               WHITESPACE@42..43 " "
-              NUMBER@43..44 "1"
+              LITERAL@43..44
+                NUMBER@43..44 "1"
           R_PAREN@44..45 ")"
     SEMICOLON@45..46 ";"
   WHITESPACE@46..47 "\n"

@@ -14,9 +14,10 @@ SOURCE_FILE@0..12
       TAKE_OPERATOR@4..10
         TAKE_KW@4..8 "take"
         WHITESPACE@8..9 " "
-        NUMBER@9..10 "5"
+        LITERAL@9..10
+          NUMBER@9..10 "5"
   WHITESPACE@10..11 " "
   ERROR@11..12
     R_PAREN@11..12 ")"
 errors:
-10..11: unexpected input after the query (expected `|`)
+10..11: unexpected input after the query (expected `|`, `+`, `-`, `*`, `/`, `%`, `and`, `or`)
