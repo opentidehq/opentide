@@ -161,6 +161,11 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a table in another scope in a `search` or `find` `in (...)` list: `search in (cluster("c").database("d").T*) "x"`, a `QualifiedTable` there
   - `search *` and `make-graph ... with T on k` already parsed; they get probes
 - **KQL rejects a `top` without `by`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)), as Kusto does: `T | top 10` passed.
+- **KQL rejects what Kusto's parser rejects around names, types and `find`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `analyze` passed these, and now reports `kql_parse_error` on them:
+  - a word Kusto keeps, used as a bare name in an expression: `T | project long`, `T | where where`, `T | summarize count() by string`. A call (`long(1)`), a bracketed name (`['long']`) and the arguments of `typeof(...)` are still read.
+  - the same words as a `find … project` column, and also `kind`, `withsource` and the booleans there
+  - a type Kusto does not know where a column or parameter declares one: `datatable(a:foo)[]`, `(a: Long) { … }`, `parse … with a:foo`. `find … project a:type` also takes `float`, `int16` and the unsigned types, as Kusto does, and `mv-expand … to typeof(t)` takes any name.
+  - a `find` with an option or an `in (...)` list but no `where`, a `find` option Kusto does not know (`find foo=1`), a `datascope` after another option, and a `datascope` other than `all` or `hotcache`
 - **`analyze` no longer panics on a named `arg_max` with no columns** ([opentide#2272](https://github.com/opentidehq/opentide/issues/2272)). `T | summarize a = arg_max()`, `a = arg_min(`, `(a) = arg_max()` and `a = arg_max(*)` over an input with no known column indexed an empty list. The pass now leaves the `summarize` output open, as for an `arg_max` whose columns it cannot work out.
 
 #### `opentide-spl`

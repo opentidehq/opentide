@@ -2,7 +2,7 @@
 //! `* / %`, a sign, then a primary with its `.member` and `[index]`.
 //! A chain of `or` (or `and`, `+`, `*`) is one node with all its operands.
 
-use super::{P, tabular};
+use super::{P, reserved, tabular};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::CompletedMarker;
 
@@ -242,6 +242,8 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
             p.bump();
             p.done(m, K::STAR_EXPR)
         }
+        // `typeof(dynamic)`: a type's name.
+        K::DYNAMIC_KW if p.1.in_typeof => name_ref(p),
         // In an expression, `dynamic` and `toscalar` only open
         // `dynamic(...)` and `toscalar(...)`: never a column, as in the old
         // grammar (found by the switch's full differential, seed 3).
@@ -257,6 +259,12 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
         _ if p.name_at(0) => {
             if p.nth(1) == K::L_PAREN {
                 function_call(p)
+            } else if !p.1.in_typeof && reserved::in_expressions(p.nth_text(0)) {
+                // `T | project long`: Kusto reads no name there, and reports
+                // the expression missing; the word is left to what follows.
+                let message = reserved::keyword_message(p.nth_text(0));
+                p.error(&message);
+                return None;
             } else {
                 name_ref(p)
             }
@@ -326,9 +334,13 @@ pub(super) fn name_ref(p: &mut P<'_>) -> CompletedMarker {
 /// `name(arg, name = arg, *)`
 pub(super) fn function_call(p: &mut P<'_>) -> CompletedMarker {
     let m = p.start();
+    // `typeof(long)`, `typeof(a: string)`: the arguments name types.
+    let typeof_ = p.current() == K::TYPEOF_KW;
     p.bump_as(K::IDENT);
     p.bump();
+    let outer = std::mem::replace(&mut p.1.in_typeof, typeof_);
     call_arguments(p);
+    p.1.in_typeof = outer;
     p.done(m, K::FUNCTION_CALL)
 }
 

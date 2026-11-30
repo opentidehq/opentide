@@ -7,6 +7,7 @@
 //! word is one, and the parser relabels it `IDENT` ([`P::bump_name`]).
 
 mod expr;
+mod reserved;
 mod statement;
 mod tabular;
 #[cfg(test)]
@@ -105,6 +106,9 @@ pub(crate) struct Flood {
     /// Where a quoted name stands right after an expression, or a hyphen
     /// keyword starts one ([`parse`]): the places the lexer reads again.
     pub(crate) index_at: Vec<rowan::TextSize>,
+    /// Whether the parser is in the arguments of a `typeof(...)`, where a
+    /// type's name (`typeof(long)`) is no reserved word.
+    pub(crate) in_typeof: bool,
 }
 
 impl<'i> P<'i> {

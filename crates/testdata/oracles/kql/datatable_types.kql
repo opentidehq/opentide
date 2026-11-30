@@ -1,0 +1,1 @@
+datatable(a:guid, b:uniqueid, c:int8, d:boolean)[]
