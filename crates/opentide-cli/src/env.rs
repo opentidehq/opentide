@@ -142,6 +142,46 @@ impl Env {
 mod tests {
     use super::*;
 
+    /// The git lookups and subprocesses read the run's environment, never
+    /// the process's (#2279): a variable the run does not hold is not seen,
+    /// and a subprocess gets the run's three that steer git's search.
+    #[test]
+    fn the_runs_git_variables_reach_the_lookups_and_subprocesses() {
+        let env = Env::from_pairs([
+            ("GIT_CEILING_DIRECTORIES", "/ceiling"),
+            ("GIT_DIR", ".git"),
+            ("HOME", "/home/u"),
+        ]);
+        let lookup = env.os_lookup();
+        assert_eq!(
+            lookup("GIT_CEILING_DIRECTORIES"),
+            Some(std::ffi::OsString::from("/ceiling"))
+        );
+        assert_eq!(lookup("GIT_WORK_TREE"), None);
+        let mut command = std::process::Command::new("git");
+        command
+            .env("GIT_WORK_TREE", "/process")
+            .env("GIT_DIR", "/process");
+        env.steer_git(&mut command);
+        let set: std::collections::BTreeMap<_, _> = command
+            .get_envs()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.map(|value| value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert_eq!(set["GIT_DIR"].as_deref(), Some(".git"));
+        assert_eq!(set["GIT_CEILING_DIRECTORIES"].as_deref(), Some("/ceiling"));
+        // Unset in the run means removed for the subprocess, not inherited.
+        assert_eq!(set["GIT_WORK_TREE"], None);
+        assert!(
+            !set.contains_key("HOME"),
+            "only the three steering variables"
+        );
+    }
+
     /// Windows keeps the search path as `Path` (#1670 review): matched
     /// whatever its case there, and only as `PATH` elsewhere, where a
     /// `Path` variable is not the search path.

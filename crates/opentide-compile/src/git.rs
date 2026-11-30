@@ -2113,7 +2113,13 @@ fn config_file(
     env: OsEnv<'_>,
     conditional: bool,
 ) -> Option<gix_config::File> {
-    let mut var = |name: &str| env(name);
+    let mut var = |name: &str| {
+        env(name).or_else(|| {
+            (name == "HOME")
+                .then(|| home(env).map(PathBuf::into_os_string))
+                .flatten()
+        })
+    };
     let mut metas: Vec<gix_config::file::Metadata> = [
         gix_config::Source::GitInstallation,
         gix_config::Source::System,
@@ -2145,7 +2151,7 @@ fn config_file(
         }
     }
     metas.retain(|meta| meta.path.as_deref().is_some_and(Path::is_file));
-    let home = env("HOME").map(PathBuf::from);
+    let home = home(env);
     let includes = match git_dir {
         Some(git_dir) if conditional => gix_config::file::includes::Options::follow(
             gix_config::path::interpolate::Context {
@@ -2164,6 +2170,21 @@ fn config_file(
         ..Default::default()
     };
     gix_config::File::from_paths_metadata(metas, options).ok()?
+}
+
+/// The home folder in the run's environment: `HOME`, else what Windows sets
+/// (`USERPROFILE`, `HOMEDRIVE` and `HOMEPATH`), as `gix_path::env::home_dir`
+/// reads the process's.
+fn home(env: OsEnv<'_>) -> Option<PathBuf> {
+    let set = |name: &str| env(name).filter(|value| !value.is_empty());
+    set("HOME").or_else(|| set("USERPROFILE")).map_or_else(
+        || {
+            let mut path = set("HOMEDRIVE")?;
+            path.push(set("HOMEPATH")?);
+            Some(PathBuf::from(path))
+        },
+        |home| Some(PathBuf::from(home)),
+    )
 }
 
 /// `env` as discovery reads it: each value as an [`std::ffi::OsString`].
@@ -2533,7 +2554,10 @@ fn tree_entries(
 /// installation's, system, global and local files ([`config_file`], through
 /// `env`), then the `GIT_CONFIG_COUNT` overrides of `env`.
 fn full_config(git_dir: &Path, env: OsEnv<'_>) -> Option<gix_config::File> {
-    let mut config = config_file(Some(git_dir), env, true)?;
+    // No file at all still has the overrides.
+    let mut config = config_file(Some(git_dir), env, true).unwrap_or_else(|| {
+        gix_config::File::new(gix_config::file::Metadata::from(gix_config::Source::Api))
+    });
     if let Some(overrides) = config_overrides(env) {
         config.append(overrides).ok()?;
     }
@@ -2542,28 +2566,37 @@ fn full_config(git_dir: &Path, env: OsEnv<'_>) -> Option<gix_config::File> {
 
 /// The settings `GIT_CONFIG_COUNT` and its `GIT_CONFIG_KEY_<n>` and
 /// `GIT_CONFIG_VALUE_<n>` give in `env`, as a configuration file; `None`
-/// when there are none or one is malformed.
+/// when there are none. An entry that is missing a half or has no section is
+/// skipped.
 fn config_overrides(env: OsEnv<'_>) -> Option<gix_config::File> {
     let count: usize = env("GIT_CONFIG_COUNT")?.to_str()?.trim().parse().ok()?;
     let mut file = gix_config::File::new(gix_config::file::Metadata::from(
         gix_config::Source::EnvOverride,
     ));
     for index in 0..count {
-        let key = env(&format!("GIT_CONFIG_KEY_{index}"))?;
-        let value = env(&format!("GIT_CONFIG_VALUE_{index}"))?;
-        let key = key.to_str()?;
-        let (section, rest) = key.split_once('.')?;
+        let (Some(key), Some(value)) = (
+            env(&format!("GIT_CONFIG_KEY_{index}")),
+            env(&format!("GIT_CONFIG_VALUE_{index}")),
+        ) else {
+            continue;
+        };
+        let (Some(key), Some(value)) = (key.to_str(), value.to_str()) else {
+            continue;
+        };
+        let Some((section, rest)) = key.split_once('.') else {
+            continue;
+        };
         let (subsection, name) = match rest.rsplit_once('.') {
             Some((subsection, name)) => (Some(subsection), name),
             None => (None, rest),
         };
-        file.set_raw_value_by(
+        // A setting gix refuses is skipped, as an entry with no section is.
+        let _refused = file.set_raw_value_by(
             section,
             subsection.map(gix_object::bstr::BStr::new),
             name,
-            value.to_str()?,
-        )
-        .ok()?;
+            value,
+        );
     }
     Some(file)
 }
@@ -2577,7 +2610,7 @@ fn config_path(
     env: OsEnv<'_>,
 ) -> Option<PathBuf> {
     let configured = config.and_then(|config| config.path(key)).and_then(|path| {
-        let home = env("HOME").map(PathBuf::from);
+        let home = home(env);
         path.interpolate(gix_config::path::interpolate::Context {
             home_dir: home.as_deref(),
             ..Default::default()
@@ -2974,16 +3007,26 @@ const STATE_PROBES: [&str; 4] = [
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn state_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
     let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    // The checkout git itself would find from the workspace, `GIT_DIR`,
-    // `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES` included (#2279): a
-    // checkout above a ceiling is not this workspace's.
-    let found = discover_with(&root, env);
-    let top = found
-        .as_ref()
-        .map_or_else(|| root.clone(), |(top, _)| top.clone());
+    // The work tree is the nearest folder holding `.git`, not looking into a
+    // `GIT_CEILING_DIRECTORIES` entry above the workspace (#2279): a checkout
+    // above a ceiling is not this workspace's. `top` stays in `root`'s own
+    // spelling (verbatim on Windows), which the probes' prefix is cut from.
+    let ceilings = env("GIT_CEILING_DIRECTORIES")
+        .map(|dirs| ceiling_dirs(&dirs))
+        .unwrap_or_default();
+    let checkout_top = root
+        .ancestors()
+        .take_while(|candidate| {
+            *candidate == root.as_path() || !ceilings.contains(&simple((*candidate).to_path_buf()))
+        })
+        .find(|candidate| candidate.join(".git").exists())
+        .map(Path::to_path_buf);
+    let top = checkout_top.clone().unwrap_or_else(|| root.clone());
     let mut buf = Vec::new();
-    let globals = if found.is_some() {
-        found
+    let globals = if checkout_top.is_some() {
+        // Found from the top level, as before: a relative `GIT_DIR` is read
+        // against it, and git's own variables steer the rest.
+        discover_with(&top, env)
             .map(|(_, git_dir)| {
                 let common = match gix_discover::path::from_plain_file_relative_to_file(
                     &git_dir.join("commondir"),

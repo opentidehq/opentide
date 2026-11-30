@@ -718,7 +718,12 @@ impl Doctor<'_> {
     /// private folder.
     fn configuration_files(&self) -> Vec<PathBuf> {
         let mut folders = vec![self.workspace.join(OPENTIDE_DIR).join("configurations")];
-        if let Some(parent) = self.workspace.parent() {
+        let ceilings = super::ceilings(self.cx.env);
+        if let Some(parent) = self
+            .workspace
+            .parent()
+            .filter(|parent| !ceilings.iter().any(|ceiling| ceiling == parent))
+        {
             let theirs = parent.join(OPENTIDE_DIR).join("configurations");
             if !folders.contains(&theirs) {
                 folders.push(theirs);

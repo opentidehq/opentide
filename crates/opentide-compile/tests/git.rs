@@ -2396,6 +2396,19 @@ fn the_state_ignore_check_stops_at_the_runs_ceiling() {
     assert_eq!(git::state_ignore(&work, &env_of(&pairs)), None);
 }
 
+/// A nested workspace is probed under its own folder: a rule anchored to the
+/// checkout's top level (`/tmp/work/.opentide/states/`) hides it, a relative `GIT_DIR`
+/// (what a hook exports) is read against the top level, not the workspace.
+#[test]
+fn the_state_ignore_check_probes_a_nested_workspace_from_the_top_level() {
+    let (_dir, outer, work) = checkout_around_a_scratch_folder();
+    write(&outer, ".gitignore", "/tmp/work/.opentide/states/\n");
+    let rule = git::state_ignore(&work, &no_env).expect("the anchored rule hides the shards");
+    assert_eq!(rule.pattern, "/tmp/work/.opentide/states/");
+    let pairs = [("GIT_DIR", ".git".to_owned())];
+    assert!(git::state_ignore(&work, &env_of(&pairs)).is_some());
+}
+
 /// The configuration the ignore check reads is the run's: a global file and
 /// `GIT_CONFIG_COUNT` overrides in the run's environment, not the process's
 /// (#2279).
@@ -2425,6 +2438,36 @@ fn the_state_ignore_check_reads_the_runs_configuration() {
     ];
     let rule = git::state_ignore(&repo, &env_of(&pairs)).expect("the global excludes file counts");
     assert_eq!(rule.pattern, ".opentide/states/");
+    // The same file named by an override of the run's environment, with no
+    // configuration file at all (the overrides stand alone).
+    let bare = root.join("bare");
+    std::fs::create_dir_all(bare.join(".git/info")).unwrap();
+    std::fs::write(bare.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::create_dir_all(bare.join(".git/objects")).unwrap();
+    std::fs::create_dir_all(bare.join(".git/refs")).unwrap();
+    let alone = [
+        ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
+        ("GIT_CONFIG_COUNT", "2".to_owned()),
+        ("GIT_CONFIG_KEY_0", "malformed".to_owned()),
+        ("GIT_CONFIG_VALUE_0", "x".to_owned()),
+        ("GIT_CONFIG_KEY_1", "core.excludesFile".to_owned()),
+        ("GIT_CONFIG_VALUE_1", excludes.display().to_string()),
+    ];
+    assert!(git::state_ignore(&bare, &env_of(&alone)).is_some());
+    // The home folder reads as Windows spells it when `HOME` is unset.
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join(".gitconfig"),
+        "[core]\n\texcludesFile = ~/excludes\n",
+    )
+    .unwrap();
+    std::fs::copy(&excludes, home.join("excludes")).unwrap();
+    let profile = [
+        ("USERPROFILE", home.display().to_string()),
+        ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
+    ];
+    assert!(git::state_ignore(&repo, &env_of(&profile)).is_some());
     // The same file named by an override of the run's environment.
     let overridden = [
         ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),

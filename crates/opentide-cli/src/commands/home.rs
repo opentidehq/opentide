@@ -833,4 +833,32 @@ mod tests {
             Some("HEAD, 1 changed")
         );
     }
+
+    /// The home screen's git line follows the run's `GIT_CEILING_DIRECTORIES`
+    /// (#2279): a folder under a ceiling, inside a checkout, shows no line.
+    #[test]
+    fn the_git_line_stops_at_the_runs_ceiling() {
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(folder.path()).unwrap();
+        let outer = root.join("outer");
+        let inner = outer.join("tmp/run");
+        std::fs::create_dir_all(&inner).unwrap();
+        git_in(&outer, &["init", "-q", "-b", "main"]);
+        std::fs::write(outer.join("a.txt"), "a\n").unwrap();
+        git_in(&outer, &["add", "-A"]);
+        git_in(&outer, &["commit", "-q", "-m", "a"]);
+        let none = crate::env::Env::default();
+        assert_eq!(git_state(&inner, &none).as_deref(), Some("main, clean"));
+        let ceiling = outer.join("tmp");
+        let env =
+            crate::env::Env::from_pairs([("GIT_CEILING_DIRECTORIES", ceiling.to_string_lossy())]);
+        assert_eq!(git_state(&inner, &env), None);
+    }
 }

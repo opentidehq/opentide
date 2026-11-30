@@ -87,6 +87,10 @@ pub struct Roots {
     pub workspace: PathBuf,
     /// Whether `OPENTIDE_TIDE_WORKSPACE` placed it.
     pub tide_workspace: bool,
+    /// The folders the search did not go up into
+    /// ([`RootOptions::ceilings`]): the configuration of a parent instance
+    /// that is one of them is not read either.
+    pub ceilings: Vec<PathBuf>,
 }
 
 /// The variable that lists the folders a search does not go up into.
@@ -169,12 +173,14 @@ pub fn resolve(fs: &dyn FileSystem, options: &RootOptions) -> Roots {
             workspace: fs.resolve(&options.absolute(workspace)),
             repo,
             tide_workspace: true,
+            ceilings: options.ceilings.clone(),
         };
     }
     Roots {
         workspace: fs.resolve(&repo),
         repo,
         tide_workspace: false,
+        ceilings: options.ceilings.clone(),
     }
 }
 

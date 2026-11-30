@@ -497,6 +497,35 @@ mod loading {
         assert_eq!(workspace.index().rules().count(), 0);
     }
 
+    /// A parent instance that is a `GIT_CEILING_DIRECTORIES` entry is above
+    /// the ceiling: its configuration is not merged (#2279).
+    #[test]
+    fn a_parent_instance_that_is_a_ceiling_is_not_read() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.write(
+            "/.opentide/configurations/paths.toml",
+            "[paths.objects]\nrule = \"parent-rules/\"\n",
+        );
+        fs.write("/ws/parent-rules/r.yaml", object("r"));
+        fs.create_dir("/ws/objects");
+        let mut opts = options();
+        opts.roots.ceilings = vec![PathBuf::from("/")];
+        let workspace = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, opts).unwrap();
+        assert_eq!(workspace.index().rules().count(), 0);
+        assert!(workspace.roots().ceilings.contains(&PathBuf::from("/")));
+        assert!(
+            !workspace
+                .configuration()
+                .folders
+                .iter()
+                .any(|folder| folder.starts_with("/.opentide")),
+            "{:?}",
+            workspace.configuration().folders
+        );
+        // Without the ceiling the same parent is merged.
+        assert_eq!(open(&fs).index().rules().count(), 1);
+    }
+
     /// With `OPENTIDE_TIDE_WORKSPACE` set, the configuration is the
     /// workspace's own: the repository's
     /// `tests/fixtures/generation/configurations` is not merged over it.
