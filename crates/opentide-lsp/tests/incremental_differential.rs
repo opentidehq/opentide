@@ -842,8 +842,22 @@ fn sequence(seed: u64, steps: usize) -> (Vec<Op>, bool, bool) {
     (ops, kind != 0, kind != 2)
 }
 
+/// The server installs a workspace's declared datasets process-wide (#2360):
+/// two tests of this binary run at once under `cargo test` (one process,
+/// several threads), so each holds this lock and never sees the other's
+/// datasets. nextest runs each test in a process of its own, where it is free.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The lock, even after a test that held it failed.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[test]
 fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
+    let _serial = serial();
     let count = env("OPENTIDE_DIFF_SEQUENCES", 200);
     let first = env("OPENTIDE_DIFF_SEED", 1);
     let steps = usize::try_from(env("OPENTIDE_DIFF_STEPS", 14)).unwrap();
@@ -912,6 +926,7 @@ fn incremental_findings_equal_a_fresh_servers_after_any_edit_sequence() {
 /// nothing at all would pass the test above.
 #[test]
 fn the_harness_sees_a_known_fault() {
+    let _serial = serial();
     for seed in 0..3 {
         let (_, pull, watch) = sequence(seed, 0);
         let mut world = World::new("canary", seed, pull, watch);
