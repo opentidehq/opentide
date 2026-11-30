@@ -93,7 +93,8 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     (".agents/*", ("skills",), ()),
     (".claude/*", ("skills",), ()),
     # GitLab CI lint's own inputs (with opentide-cli's renderer, below).
-    ("scripts/install-gitlab-ci-linters.sh", ("gitlab",), ()),
+    # Its own tests (tests/test_scripts/test_install_gitlab_ci_linters.py) run in `python`.
+    ("scripts/install-gitlab-ci-linters.sh", ("gitlab", "python"), ()),
     ("tests/test_ci/test_gitlab_pipeline_lint.py", ("gitlab", "pylint"), ()),
     # The CI contracts and the docs tests run without a wheel; the two docs
     # tests that run the command line and the SDK need it.
