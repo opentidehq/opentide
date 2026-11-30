@@ -15,7 +15,8 @@ lockstep``)::
     uv run python scripts/build/release.py notes --internal v1.0.0-rc.1
 
 ``check`` refuses a release whose Step 1 (the release-management skill) is
-missing: the changelog section and its links, ``crates/CHANGELOG.md``'s
+missing: no changelog fragment left to fold (``changelog.d/``, ``crates/changelog.d/``:
+``changelog.py fold``), the changelog section and its links, ``crates/CHANGELOG.md``'s
 section (the language server's notes, which opentide.org reads), the GitHub
 Release notes file, the Usage → Releases section and the README install pin.
 That every docs page pins the same version is ``tests/test_docs/test_docs_version_claims.py``'s job.
@@ -36,9 +37,12 @@ on a registry: ``notes --internal`` says so.
 from __future__ import annotations
 
 import argparse
+import functools
+import importlib.util
 import re
 import sys
 from pathlib import Path
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "https://github.com/opentidehq/opentide"
@@ -62,6 +66,19 @@ _SINCE = re.compile(r"^##\s+Since\s+v?(\S+)\s*$", re.MULTILINE)
 
 class ReleaseError(Exception):
     """The tree does not say which version to release."""
+
+
+@functools.cache
+def _changelog() -> ModuleType:
+    """``changelog.py``, the fragments' fold, loaded from beside this file."""
+    spec = importlib.util.spec_from_file_location(
+        "changelog", Path(__file__).with_name("changelog.py")
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass finds its module here
+    spec.loader.exec_module(module)
+    return module
 
 
 def version(root: Path) -> str:
@@ -98,6 +115,7 @@ def problems(root: Path, tag: str) -> list[str]:
     for link in sorted(links):
         if not re.search(rf"^{re.escape(link)}\s*$", changelog, re.MULTILINE):
             found.append(f"CHANGELOG.md lacks the link {link}")
+    found.extend(_fragment_problems(root))
     found.extend(_engine_changelog_problems(root, release))
     notes = root / ".github" / "release-notes" / f"{tag}.md"
     if not notes.is_file() or not notes.read_text(encoding="utf-8").strip():
@@ -127,6 +145,19 @@ def problems(root: Path, tag: str) -> list[str]:
             "put the stable pin back first (the final release's notes PR)"
         )
     return found
+
+
+def _fragment_problems(root: Path) -> list[str]:
+    """A changelog fragment still on disk is an entry the release would leave out: the
+    notes PR folds them into ``## [Unreleased]`` before it cuts the section."""
+    left = _changelog().pending(root)
+    if not left:
+        return []
+    shown = ", ".join(left[:3]) + (f" and {len(left) - 3} more" if len(left) > 3 else "")
+    return [
+        f"{len(left)} changelog fragment(s) are not folded into CHANGELOG.md ({shown}): "
+        "run scripts/build/changelog.py fold in the notes PR"
+    ]
 
 
 def _engine_changelog_problems(root: Path, release: str) -> list[str]:
@@ -260,7 +291,12 @@ def notes(root: Path, tag: str, *, internal: bool = False) -> str:
         raise ReleaseError(f"{tag!r} is not a release candidate tag (vX.Y.Z-rc.N)")
     if match:
         changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = _section(changelog, "Unreleased") or "Nothing is listed under [Unreleased]."
+        # What the changelog will hold once the fragments are folded.
+        unreleased = (
+            _changelog().unreleased_with_fragments(root, _changelog().PRODUCTS[0])
+            or _section(changelog, "Unreleased")
+            or "Nothing is listed under [Unreleased]."
+        )
         if internal:
             where = (
                 f"Internal release candidate {match.group(2)} of {match.group(1)}, for testing "

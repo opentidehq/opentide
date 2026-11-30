@@ -801,6 +801,10 @@ pub mod codes {
     /// entry in [`ALL`], its sentence in [`describe`] (#1960) and, for a
     /// code whose findings carry a suggestion, its [`suggestion_kind`]
     /// (`suggests Replacement` or `suggests Step`, #1950).
+    ///
+    /// The table below has one `// --- <language or area>` section each, and a new code goes at
+    /// the end of its own section: two changes that add codes for different languages then touch
+    /// different lines, so they never conflict (#2028). [`ALL`] lists the codes in that order.
     macro_rules! codes {
         ($($(#[$meta:meta])* $name:ident = $code:literal $(suggests $kind:ident)? => $text:literal;)*) => {
             $($(#[$meta])* pub const $name: &str = $code;)*
@@ -832,6 +836,7 @@ pub mod codes {
     }
 
     codes! {
+        // --- Tide objects: the schema, the vocabularies, the references.
         SCHEMA_VALIDATION = "schema_validation"
             => "A Tide object does not match its schema: a required field is missing, or a value has the wrong shape.";
         VOCAB_UNKNOWN = "vocab_unknown" => "A value is not in the vocabulary its field draws from.";
@@ -841,9 +846,17 @@ pub mod codes {
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"
             => "A threat chaining relation is not in the chaining_relations vocabulary.";
         DEPRECATED_FIELD = "deprecated_field" => "The field is deprecated in its schema revision.";
+
+        // --- A query, whatever its language.
         // A query on its own at the `rule` position names no platform (#1993).
         QUERY_POSITION_NEEDS_PLATFORM = "query_position_needs_platform"
             => "A query on its own is to be checked as a rule's query, but no platform says whose rule block it is.";
+        /// A `//` comment in a query that YAML folds into one line, so the
+        /// comment swallows the lines after it.
+        QUERY_FOLDED_COMMENT = "query_folded_comment"
+            => "A `//` comment in a query that YAML folds into one line comments out the lines after it.";
+
+        // --- KQL (Kusto), Microsoft Sentinel and Defender queries.
         KQL_CONTROL_COMMAND_UNSUPPORTED = "kql_control_command_unsupported"
             => "A KQL control command (.show, .create, ...) is not a detection query; rules cannot run it.";
         KQL_UNKNOWN_OPERATOR = "kql_unknown_operator" suggests Replacement
@@ -880,10 +893,15 @@ pub mod codes {
             => "A Microsoft Sentinel analytics rule's query contains `union *`, which Microsoft does not allow in a scheduled rule.";
         KQL_RULE_TOO_LONG = "kql_rule_too_long"
             => "A Microsoft Sentinel analytics rule's query is longer than the 10,000 characters Microsoft allows.";
-        /// A `//` comment in a query that YAML folds into one line, so the
-        /// comment swallows the lines after it.
-        QUERY_FOLDED_COMMENT = "query_folded_comment"
-            => "A `//` comment in a query that YAML folds into one line comments out the lines after it.";
+        // Dataset knowledge (#110): known schemas, then visibility.toml, then warn.
+        KQL_TABLE_NOT_DECLARED = "kql_table_not_declared"
+            => "The engine knows the table, but the workspace, which declares its tables for the platform in visibility.toml, does not declare it.";
+        KQL_UNKNOWN_COLUMN = "kql_unknown_column" suggests Replacement
+            => "The column is not in the documented schema of the table or ASIM parser it comes from, or in the columns visibility.toml declares for the table.";
+        KQL_TYPE_MISMATCH = "kql_type_mismatch"
+            => "The operator cannot apply to the column's documented or declared type.";
+
+        // --- SPL (Splunk).
         SPL_UNKNOWN_COMMAND = "spl_unknown_command" suggests Replacement
             => "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command.";
         SPL_PARSE_ERROR = "spl_parse_error" => "The SPL search does not parse.";
@@ -906,6 +924,14 @@ pub mod codes {
         /// for the word.
         SPL_COMMAND_WITHOUT_PIPE = "spl_command_without_pipe" suggests Step
             => "The query starts with a command name but no |, so Splunk searches for the word instead of running the command.";
+        SPL_UNKNOWN_DATAMODEL = "spl_unknown_datamodel" suggests Replacement
+            => "The CIM data model or dataset is not one Splunk CIM defines.";
+        SPL_UNKNOWN_DATAMODEL_FIELD = "spl_unknown_datamodel_field" suggests Replacement
+            => "The field is not in the CIM data model the search reads.";
+        SPL_DATASET_NOT_DECLARED = "spl_dataset_not_declared"
+            => "The sourcetype is not one the workspace's Splunk log sources name in visibility.toml.";
+
+        // --- ES|QL.
         ESQL_PARSE_ERROR = "esql_parse_error" suggests Step => "The ES|QL query does not parse.";
         ESQL_UNKNOWN_COMMAND = "esql_unknown_command" suggests Replacement
             => "The ES|QL command is not one Elasticsearch knows.";
@@ -915,6 +941,17 @@ pub mod codes {
             => "The command, function or form is missing or in preview on a targeted stack version.";
         ESQL_METADATA_ID = "esql_metadata_id" suggests Step
             => "A non-aggregating ES|QL rule query has no METADATA _id, so alerts cannot be deduplicated.";
+        /// `::type` names no Elasticsearch release can cast to.
+        ESQL_UNKNOWN_TYPE = "esql_unknown_type" suggests Replacement
+            => "The ::type cast names a type no Elasticsearch release can cast to.";
+        ESQL_GROUP_BY_COLUMN = "esql_group_by_column"
+            => "A suppression group_by field is not a column the ES|QL query returns.";
+        ESQL_PATTERN = "esql_pattern"
+            => "A LIKE or RLIKE pattern escapes or matches differently than it reads.";
+        ESQL_EXPRESSION_DEPTH = "esql_expression_depth"
+            => "The expression nests deeper than Elasticsearch accepts.";
+
+        // --- EQL.
         EQL_PARSE_ERROR = "eql_parse_error" => "The EQL query does not parse.";
         EQL_UNKNOWN_FUNCTION = "eql_unknown_function" suggests Replacement
             => "The EQL function is not in the Elasticsearch function catalog.";
@@ -947,6 +984,9 @@ pub mod codes {
         EQL_REGEX = "eql_regex" => "The regular expression trips a Lucene RegExp pitfall.";
         EQL_MAXSPAN_MISSING = "eql_maxspan_missing"
             => "A sequence has no maxspan, so partial sequences are held until they expire.";
+        EQL_NOT_BOOLEAN = "eql_not_boolean" => "A string or number literal is used as a condition.";
+
+        // --- Kibana KQL (kuery).
         KUERY_PARSE_ERROR = "kuery_parse_error" suggests Step
             => "The Kibana KQL (kuery) query does not parse.";
         KUERY_LUCENE_SYNTAX = "kuery_lucene_syntax"
@@ -955,6 +995,14 @@ pub mod codes {
             => "A character needs escaping in Kibana KQL (kuery).";
         KUERY_QUOTED_WILDCARD = "kuery_quoted_wildcard"
             => "A wildcard inside quotes is a literal * in Kibana KQL (kuery).";
+        KUERY_QUESTION_MARK = "kuery_question_mark"
+            => "? is a literal in Kibana KQL (kuery), not a single-character wildcard.";
+        KUERY_FREE_TEXT = "kuery_free_text" => "A value with no field searches every field.";
+        KUERY_LOOKS_LIKE_LUCENE = "kuery_looks_like_lucene"
+            => "The query reads like Lucene; language: lucene may be meant.";
+        KUERY_RANGE_TYPE = "kuery_range_type" => "A range compares a value of the wrong type.";
+
+        // --- Lucene.
         LUCENE_PARSE_ERROR = "lucene_parse_error" suggests Step => "The Lucene query does not parse.";
         LUCENE_LOWERCASE_OPERATOR = "lucene_lowercase_operator" suggests Step
             => "Lucene operators are upper case; lowercase and/or/not are search terms.";
@@ -976,6 +1024,8 @@ pub mod codes {
             => "The query reads like Kibana KQL (kuery); language: kuery may be meant.";
         LUCENE_ELASTICSEARCH_ONLY = "lucene_elasticsearch_only"
             => "The syntax works in Elasticsearch but not in Carbon Black Cloud.";
+
+        // --- The Graylog dialect of Lucene.
         // The Graylog dialect of Lucene (graylog-1.0, "Query diagnostics").
         GRAYLOG_LEADING_WILDCARD = "graylog_leading_wildcard"
             => "A Graylog query term starts with `*` or `?`: Graylog refuses leading wildcards unless the server allows them; a regex with a leading `.*` is the portable form.";
@@ -991,12 +1041,32 @@ pub mod codes {
             => "A Graylog query holds four backslashes in a row: `\\\\` is already one literal backslash, so `\\\\\\\\` matches two.";
         GRAYLOG_ANALYZED_FIELD = "graylog_analyzed_field"
             => "A regex, wildcard, or range applies to Graylog's analysed `message` or `full_message` field, so it matches single lower-cased tokens, never the whole value.";
-        KUERY_QUESTION_MARK = "kuery_question_mark"
-            => "? is a literal in Kibana KQL (kuery), not a single-character wildcard.";
-        KUERY_FREE_TEXT = "kuery_free_text" => "A value with no field searches every field.";
-        KUERY_LOOKS_LIKE_LUCENE = "kuery_looks_like_lucene"
-            => "The query reads like Lucene; language: lucene may be meant.";
-        KUERY_RANGE_TYPE = "kuery_range_type" => "A range compares a value of the wrong type.";
+        // Graylog block codes (graylog-1.0, Constraints and Advisories), as
+        // opentide names them.
+        GRAYLOG_QUERY_BLANK = "graylog_query_blank"
+            => "A Graylog block's `query` is missing or blank.";
+        GRAYLOG_LIST_SHAPE = "graylog_list_shape"
+            => "A Graylog list field is not one string or a list of distinct non-blank strings.";
+        GRAYLOG_SCHEDULE = "graylog_schedule"
+            => "A Graylog `schedule` sets both `every` and `cron`, a duration that is not greater than zero, a cron that is not a 6- or 7-field Quartz expression, an unknown time zone, or `cron` without `window`.";
+        GRAYLOG_EVENT_LIMIT = "graylog_event_limit"
+            => "A Graylog `event_limit` is not an integer from 1 to 1,000, or is set on an aggregation.";
+        GRAYLOG_AGGREGATION = "graylog_aggregation"
+            => "A Graylog `aggregation.condition` is missing, does not parse under the condition grammar, or calls a function with the wrong arguments.";
+        GRAYLOG_EVENT_FIELD = "graylog_event_field"
+            => "A Graylog event field name is not `[A-Za-z0-9_.@-]+`, or its value is not a field name, a `${…}` template, `{template}`, or `{lookup}`.";
+        GRAYLOG_EVENT_KEY = "graylog_event_key"
+            => "A Graylog `event_key` item is not an `event_fields` name.";
+        GRAYLOG_PRIORITY = "graylog_priority"
+            => "A Graylog `priority` is not `Informational`, `Low`, `Medium`, `High`, or `Critical`.";
+        GRAYLOG_FIELD_NAME = "graylog_field_name"
+            => "A Graylog `aggregation.group_by` item is not a field name (`[A-Za-z0-9_.@-]+`).";
+        GRAYLOG_OVERLAPPING_WINDOW = "graylog_overlapping_window"
+            => "A Graylog filter searches a `window` longer than it runs `every`, so each message alerts once per overlapping run.";
+        GRAYLOG_ALL_STREAMS = "graylog_all_streams"
+            => "A Graylog definition names no stream, so it searches every stream the token's user can read.";
+
+        // --- Elastic rule blocks, and the ECS fields of its queries.
         // elastic-1.0 Advisories on the block itself (specifications#57).
         LOOKBACK_ZERO = "lookback_zero"
             => "The Elastic rule's lookback is zero, so events that arrive late are missed.";
@@ -1007,44 +1077,25 @@ pub mod codes {
         RISK_BAND = "risk_band" => "The risk score is outside the band of the rule's severity.";
         TECHNIQUE_NOT_ENTERPRISE = "technique_not_enterprise"
             => "The ATT&CK technique is not in the Enterprise matrix that Elastic maps.";
-        DEFENDER_OUTPUT_COLUMNS = "defender_output_columns"
-            => "A Defender custom detection must return the columns Defender requires.";
-        /// `::type` names no Elasticsearch release can cast to.
-        ESQL_UNKNOWN_TYPE = "esql_unknown_type" suggests Replacement
-            => "The ::type cast names a type no Elasticsearch release can cast to.";
-        ESQL_GROUP_BY_COLUMN = "esql_group_by_column"
-            => "A suppression group_by field is not a column the ES|QL query returns.";
-        EQL_NOT_BOOLEAN = "eql_not_boolean" => "A string or number literal is used as a condition.";
-        ESQL_PATTERN = "esql_pattern"
-            => "A LIKE or RLIKE pattern escapes or matches differently than it reads.";
-        ESQL_EXPRESSION_DEPTH = "esql_expression_depth"
-            => "The expression nests deeper than Elasticsearch accepts.";
-        // Dataset knowledge (#110): known schemas, then visibility.toml, then warn.
-        KQL_TABLE_NOT_DECLARED = "kql_table_not_declared"
-            => "The engine knows the table, but the workspace, which declares its tables for the platform in visibility.toml, does not declare it.";
-        KQL_UNKNOWN_COLUMN = "kql_unknown_column" suggests Replacement
-            => "The column is not in the documented schema of the table or ASIM parser it comes from, or in the columns visibility.toml declares for the table.";
-        KQL_TYPE_MISMATCH = "kql_type_mismatch"
-            => "The operator cannot apply to the column's documented or declared type.";
-        SPL_UNKNOWN_DATAMODEL = "spl_unknown_datamodel" suggests Replacement
-            => "The CIM data model or dataset is not one Splunk CIM defines.";
-        SPL_UNKNOWN_DATAMODEL_FIELD = "spl_unknown_datamodel_field" suggests Replacement
-            => "The field is not in the CIM data model the search reads.";
-        SPL_DATASET_NOT_DECLARED = "spl_dataset_not_declared"
-            => "The sourcetype is not one the workspace's Splunk log sources name in visibility.toml.";
         ECS_TYPE_MISMATCH = "ecs_type_mismatch"
             => "The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index.";
         ECS_UNKNOWN_FIELD = "ecs_unknown_field" suggests Replacement
             => "The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields.";
         ELASTIC_DATASET_NOT_DECLARED = "elastic_dataset_not_declared"
             => "The index pattern is not one the workspace's elastic log sources name, or cover, in visibility.toml.";
+
+        // --- Carbon Black Cloud.
         /// A Carbon Black Cloud query field one edit or two from a catalog field
         /// (#162).
         CBC_UNKNOWN_FIELD = "cbc_unknown_field" suggests Replacement
             => "A field in a Carbon Black Cloud query is a near miss of a process search field.";
+
+        // --- Configuration files.
         /// The host's configuration checker failed on a configuration file.
         CONFIG_CHECK_FAILED = "config_check_failed"
             => "opentide could not check this configuration file; the message says why. Its other findings are missing.";
+
+        // --- Falco and Sysdig.
         // Falco conditions (sysdig-1.0, "Falco language").
         FALCO_PARSE_ERROR = "falco_parse_error" => "The Falco condition does not parse.";
         FALCO_UNKNOWN_FIELD = "falco_unknown_field" suggests Replacement
@@ -1113,6 +1164,8 @@ pub mod codes {
             => "A block list name appears in an exception value where Falco's expansion would not produce a value list.";
         SYSDIG_LIST_SELF_REFERENCE = "sysdig_list_self_reference"
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
+
+        // --- Bitdefender GravityZone (YARA profile).
         // Bitdefender GravityZone block codes (bitdefender-1.0, Constraints and
         // Advisories), as opentide names them.
         BITDEFENDER_RULE_KIND = "bitdefender_rule_kind"
@@ -1141,30 +1194,12 @@ pub mod codes {
             => "A `contains` value has neither `*` nor `?`, so GravityZone matches it as written; the author most likely meant `*value*`.";
         BITDEFENDER_SEVERITY_COLLAPSED = "bitdefender_severity_collapsed"
             => "`response.alert_severity` is `Critical` or `Informational` and the block sets no `severity`: GravityZone has three levels, so it is sent as `High` or `Low`.";
-        // Graylog block codes (graylog-1.0, Constraints and Advisories), as
-        // opentide names them.
-        GRAYLOG_QUERY_BLANK = "graylog_query_blank"
-            => "A Graylog block's `query` is missing or blank.";
-        GRAYLOG_LIST_SHAPE = "graylog_list_shape"
-            => "A Graylog list field is not one string or a list of distinct non-blank strings.";
-        GRAYLOG_SCHEDULE = "graylog_schedule"
-            => "A Graylog `schedule` sets both `every` and `cron`, a duration that is not greater than zero, a cron that is not a 6- or 7-field Quartz expression, an unknown time zone, or `cron` without `window`.";
-        GRAYLOG_EVENT_LIMIT = "graylog_event_limit"
-            => "A Graylog `event_limit` is not an integer from 1 to 1,000, or is set on an aggregation.";
-        GRAYLOG_AGGREGATION = "graylog_aggregation"
-            => "A Graylog `aggregation.condition` is missing, does not parse under the condition grammar, or calls a function with the wrong arguments.";
-        GRAYLOG_EVENT_FIELD = "graylog_event_field"
-            => "A Graylog event field name is not `[A-Za-z0-9_.@-]+`, or its value is not a field name, a `${…}` template, `{template}`, or `{lookup}`.";
-        GRAYLOG_EVENT_KEY = "graylog_event_key"
-            => "A Graylog `event_key` item is not an `event_fields` name.";
-        GRAYLOG_PRIORITY = "graylog_priority"
-            => "A Graylog `priority` is not `Informational`, `Low`, `Medium`, `High`, or `Critical`.";
-        GRAYLOG_FIELD_NAME = "graylog_field_name"
-            => "A Graylog `aggregation.group_by` item is not a field name (`[A-Za-z0-9_.@-]+`).";
-        GRAYLOG_OVERLAPPING_WINDOW = "graylog_overlapping_window"
-            => "A Graylog filter searches a `window` longer than it runs `every`, so each message alerts once per overlapping run.";
-        GRAYLOG_ALL_STREAMS = "graylog_all_streams"
-            => "A Graylog definition names no stream, so it searches every stream the token's user can read.";
+        BITDEFENDER_YARA_ASCII = "bitdefender_yara_ascii"
+            => "A Bitdefender YARA signature holds a character that is not ASCII.";
+        BITDEFENDER_YARA_SIZE = "bitdefender_yara_size"
+            => "A Bitdefender YARA signature is longer than 30,000 characters.";
+
+        // --- CrowdStrike (CQL).
 
         // CrowdStrike Query Language (Falcon LogScale, Next-Gen SIEM).
         CQL_PARSE_ERROR = "cql_parse_error"
@@ -1207,6 +1242,8 @@ pub mod codes {
             => "A CQL regex with named groups is an operand of or, where LogScale extracts none of its fields.";
         CQL_CORRELATE_AGGREGATE = "cql_correlate_aggregate"
             => "A Next-Gen SIEM correlation rule combines correlate() with another aggregate function, which CrowdStrike does not allow.";
+
+        // --- YARA.
 
         // YARA (yara-1.0, #165). Errors are what YARA-X 1.x refuses (#1225),
         // and yara_x_only_syntax what a profile refuses; the warnings are
@@ -1260,6 +1297,8 @@ pub mod codes {
             => "The YARA module is known but not confirmed on the platform's agents.";
         YARA_META_MISSING = "yara_meta_missing"
             => "A non-private YARA rule lacks a meta key the platform profile recommends.";
+
+        // --- HarfangLab.
         // The YARA profiles of harfanglab-1.0 (1.2) and bitdefender-1.0.
         HARFANGLAB_RULE_KIND = "harfanglab_rule_kind"
             => "A HarfangLab block sets both sigma and yara; a block is one kind.";
@@ -1273,10 +1312,8 @@ pub mod codes {
             => "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
             => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf and file.macho.";
-        BITDEFENDER_YARA_ASCII = "bitdefender_yara_ascii"
-            => "A Bitdefender YARA signature holds a character that is not ASCII.";
-        BITDEFENDER_YARA_SIZE = "bitdefender_yara_size"
-            => "A Bitdefender YARA signature is longer than 30,000 characters.";
+
+        // --- Exabeam.
 
         // The Exabeam Query Language (specifications exabeam-1.0, language).
         EXABEAM_PARSE_ERROR = "exabeam_parse_error"
@@ -1379,6 +1416,8 @@ pub mod codes {
             => "An Exabeam rule's outcome is none and it sends no email, so it only writes a rule-trigger event.";
         EXABEAM_CORRELATION_WINDOW = "exabeam_correlation_window"
             => "An Exabeam correlation window is shorter than the longest sequence threshold window.";
+
+        // --- Google Security Operations (YARA-L).
         // YARA-L 2.0 (yara-l-1.0). Errors are what Google's compiler refuses;
         // the warnings are yaral_string_escape and yaral_deprecated_field
         // through yaral_reference_list_deprecated.
@@ -1462,11 +1501,17 @@ pub mod codes {
             => "The rule compares `detection.detection.rule_id` with a literal `ru_` id, which differs per tenant: match `detection.detection.rule_name` instead.";
         GOOGLE_SECOPS_LIVE_FREQUENCY_UNAVAILABLE = "google_secops_live_frequency_unavailable"
             => "`run_frequency` is `LIVE` on a multi-event rule: Google stores `LIVE_CUSTOMIZABLE`, so the block differs from the tenant on every deploy.";
+
+        // --- Microsoft Sentinel rule blocks.
         // The scheduled-rule bounds of sentinel-1.0 (#1916).
         SENTINEL_FREQUENCY = "sentinel_frequency"
             => "`scheduling.frequency` is shorter than 5 minutes or longer than 14 days.";
         SENTINEL_LOOKBACK = "sentinel_lookback"
             => "`scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than `frequency`.";
+
+        // --- Microsoft Defender rule blocks.
+        DEFENDER_OUTPUT_COLUMNS = "defender_output_columns"
+            => "A Defender custom detection must return the columns Defender requires.";
         // The constraints and advisory of microsoft-defender-1.0.
         MICROSOFT_DEFENDER_SCHEMA = "microsoft_defender_schema"
             => "`schema`, when set, is not `platform::microsoft_defender::1.0`.";
@@ -1518,6 +1563,8 @@ pub mod codes {
             => "`alert.title` or `alert.description` references more than the three `{{Column}}` columns Defender documents per field.";
         MICROSOFT_DEFENDER_NRT_QUERY = "microsoft_defender_nrt_query"
             => "A `frequency: NRT` rule's query is one Defender documents it cannot run continuously: it reads more than one table or a table outside the NRT list, joins, unions, uses externaldata, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`.";
+
+        // --- Datadog Cloud SIEM.
 
         // The Datadog search syntax (rfc-datadog-cloud-siem, §6.7). Errors are
         // datadog_parse_error through datadog_range (a range's mixed bounds are a

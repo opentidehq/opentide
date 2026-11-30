@@ -14,10 +14,11 @@ Usage (ci.yml sets the environment)::
 
 Environment:
 
-- ``EVENT``: the event that started the run (``pull_request``, ``push``,
+- ``EVENT``: the event that started the run (``pull_request``, ``merge_group``, ``push``,
   ``schedule``, ``workflow_dispatch``);
 - ``SCOPE``: Run workflow's ``scope`` input (``full``, ``nightly``, ``release``);
-- ``BASE_SHA`` and ``HEAD_SHA``: a pull request's base and head commits;
+- ``BASE_SHA`` and ``HEAD_SHA``: a pull request's base and head commits (a merge group's: the
+  base branch's tip and the group's commit, which holds the pull requests queued ahead);
 - ``BASE_REF``, ``HEAD_REF`` and ``LABELS`` (a JSON list of label names): a
   pull request's base and head branches and labels, which say whether it is a
   release pull request.
@@ -86,6 +87,8 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("AGENTS.md", ("docs",), ()),
     ("CLAUDE.md", ("docs",), ()),
     ("CHANGELOG.md", ("docs",), ()),
+    # Changelog fragments: a docs test checks them (tests/test_docs/test_changelog_fragments.py).
+    ("changelog.d/*", ("docs",), ()),
     # Agent skills: scripts/engine/validate-skills.sh.
     (".agents/*", ("skills",), ()),
     (".claude/*", ("skills",), ()),
@@ -573,10 +576,13 @@ def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
     members = list(dirs)
     event = env.get("EVENT", "")
     scope = env.get("SCOPE", "") or "full"
-    if event == "pull_request":
-        # toJSON of a missing list is `null`.
+    if event in ("pull_request", "merge_group"):
+        # toJSON of a missing list is `null`; a merge group has no labels, and its base ref is
+        # the full `refs/heads/<branch>`. The queue runs the gate on the group: a release pull
+        # request ran its own release tier before it was queued.
         labels = json.loads(env.get("LABELS", "[]") or "[]") or []
-        release = is_release_pr(env.get("BASE_REF", ""), env.get("HEAD_REF", ""), labels)
+        base_ref = env.get("BASE_REF", "").removeprefix("refs/heads/")
+        release = is_release_pr(base_ref, env.get("HEAD_REF", ""), labels)
         paths = changed_paths(env.get("BASE_SHA", ""), env.get("HEAD_SHA", ""))
         if paths is None:
             plan = everything(
