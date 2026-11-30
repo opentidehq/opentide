@@ -268,6 +268,7 @@ pub(crate) fn legacy_kind(kind: K) -> &'static str {
         K::TOP_HITTERS_OPERATOR => "top_hitters_operator",
         K::REDUCE_OPERATOR => "reduce_operator",
         K::SEARCH_OPERATOR => "search_operator",
+        K::FIND_OPERATOR => "find_operator",
         K::KEYWORD_OPERATOR => "keyword_operator",
         K::MAKE_GRAPH_OPERATOR => "make_graph_operator",
         K::GRAPH_MATCH_OPERATOR => "graph_match_operator",

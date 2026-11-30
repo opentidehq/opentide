@@ -9,7 +9,8 @@
 use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
-    Options, Provider, USER_BEGIN, USER_END, app_token, dropped_jobs, render, user_region,
+    Options, Provider, RegionError, USER_BEGIN, USER_END, app_token, dropped_jobs, render,
+    user_region,
 };
 
 fn options(provider: Provider) -> Options {
@@ -236,19 +237,24 @@ fn jobs_in_the_region_are_not_dropped() {
 #[test]
 fn a_region_that_cannot_be_read_is_an_error() {
     let begin = format!("a: 1\n  {USER_BEGIN}\n  x: 1\n");
-    assert!(
-        user_region(&begin)
-            .unwrap_err()
-            .contains("no `# opentide:user-end`")
+    assert_eq!(user_region(&begin), Err(RegionError::BeginWithoutEnd));
+    assert_eq!(
+        RegionError::BeginWithoutEnd.to_string(),
+        "`# opentide:user-begin` has no `# opentide:user-end` after it"
     );
     let end = format!("a: 1\n{USER_END}\n");
-    assert!(
-        user_region(&end)
-            .unwrap_err()
-            .contains("no `# opentide:user-begin`")
+    assert_eq!(user_region(&end), Err(RegionError::EndWithoutBegin));
+    assert_eq!(
+        RegionError::EndWithoutBegin.to_string(),
+        "`# opentide:user-end` has no `# opentide:user-begin` before it"
     );
     let twice = format!("{USER_BEGIN}\n{USER_END}\n{USER_BEGIN}\n{USER_END}\n");
-    assert!(user_region(&twice).unwrap_err().contains("more than one"));
+    assert_eq!(user_region(&twice), Err(RegionError::MoreThanOne));
+    assert_eq!(
+        RegionError::MoreThanOne.to_string(),
+        "it has more than one region (`# opentide:user-begin` and `# opentide:user-end` must \
+         each appear once)"
+    );
     // CRLF line endings are read as lines; blank content is no region.
     let crlf = format!("{USER_BEGIN}\r\n  a: 1\r\n{USER_END}\r\n");
     assert_eq!(user_region(&crlf), Ok(Some("  a: 1".to_owned())));

@@ -2676,8 +2676,8 @@ pub fn advisories(
     };
     let interval = text("interval", "5m");
     let lookback = text("lookback", "1m");
-    let interval_secs = elastic_seconds(&interval, false)?;
-    let lookback_secs = elastic_seconds(&lookback, true)?;
+    let interval_secs = elastic_seconds(&interval, false).map_err(|error| error.to_string())?;
+    let lookback_secs = elastic_seconds(&lookback, true).map_err(|error| error.to_string())?;
     let rule_type = block.get("type").and_then(Json::as_str).unwrap_or_default();
     if scheduling.is_some() && lookback_secs == 0 {
         warnings.push(opentide_core::codes::LOOKBACK_ZERO.to_owned());

@@ -1,0 +1,43 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T | take 1; let x = 1; x;\\nU\")"
+---
+SOURCE_FILE@0..27
+  QUERY@0..10
+    TABULAR_EXPRESSION@0..10
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      TAKE_OPERATOR@4..10
+        TAKE_KW@4..8 "take"
+        WHITESPACE@8..9 " "
+        LITERAL@9..10
+          NUMBER@9..10 "1"
+  SEMICOLON@10..11 ";"
+  WHITESPACE@11..12 " "
+  LET_STATEMENT@12..22
+    LET_KW@12..15 "let"
+    WHITESPACE@15..16 " "
+    IDENT@16..17 "x"
+    WHITESPACE@17..18 " "
+    EQ@18..19 "="
+    WHITESPACE@19..20 " "
+    LITERAL@20..21
+      NUMBER@20..21 "1"
+    SEMICOLON@21..22 ";"
+  WHITESPACE@22..23 " "
+  QUERY@23..24
+    TABULAR_EXPRESSION@23..24
+      TABULAR_SOURCE@23..24
+        TABLE_REF@23..24
+          IDENT@23..24 "x"
+  SEMICOLON@24..25 ";"
+  WHITESPACE@25..26 "\n"
+  QUERY@26..27
+    TABULAR_EXPRESSION@26..27
+      TABULAR_SOURCE@26..27
+        TABLE_REF@26..27
+          IDENT@26..27 "U"

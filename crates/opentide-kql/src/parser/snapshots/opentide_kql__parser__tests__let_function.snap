@@ -83,7 +83,8 @@ SOURCE_FILE@0..91
         TAKE_OPERATOR@74..80
           TAKE_KW@74..78 "take"
           WHITESPACE@78..79 " "
-          NUMBER@79..80 "5"
+          LITERAL@79..80
+            NUMBER@79..80 "5"
       WHITESPACE@80..81 " "
       R_BRACE@81..82 "}"
     SEMICOLON@82..83 ";"
