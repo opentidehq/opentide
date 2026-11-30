@@ -13,6 +13,8 @@
     reason = "a test helper: a broken fixture is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
 
@@ -61,7 +63,8 @@ fn opentide(cwd: &Path, words: &[&str], extra: &[(&str, &str)]) -> Ran {
     let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     let home = cwd.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let mut pairs = vec![("HOME".to_owned(), home.display().to_string())];
+    let mut pairs = isolate::env().to_vec();
+    pairs.push(("HOME".to_owned(), home.display().to_string()));
     pairs.extend(
         extra
             .iter()

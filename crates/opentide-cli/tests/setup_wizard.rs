@@ -13,6 +13,9 @@
     reason = "a test: a session that does not go as scripted is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::{Read as _, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,12 +68,17 @@ fn spawn_with(cwd: &Path, args: &[&str], env: &[(String, String)]) -> Session {
     command.cwd(cwd);
     command.env("OPENTIDE_OUTPUT", "human");
     command.env("TERM", "xterm");
-    command.env("GIT_CEILING_DIRECTORIES", cwd);
+    for (name, value) in isolate::env() {
+        command.env(name, value);
+    }
     for name in [
         "OPENTIDE_REPO_ROOT",
         "OPENTIDE_TIDE_WORKSPACE",
         "NO_PROXY",
         "no_proxy",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
     ] {
         command.env_remove(name);
     }
@@ -635,7 +643,7 @@ fn setup_without_a_terminal_refuses() {
             command.env_remove(name);
         }
     }
-    let mut child = command
+    let mut child = isolate::command(&mut command)
         .args([
             "--json",
             "--no-color",

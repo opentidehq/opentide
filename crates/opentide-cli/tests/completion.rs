@@ -8,6 +8,9 @@
     reason = "a test helper: a binary that does not start is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -52,6 +55,7 @@ fn complete(shell: &str, cwd: &Path, words: &[&str], env: &[(&str, &str)]) -> Ou
     ] {
         command.env_remove(name);
     }
+    isolate::command(&mut command);
     command.envs(env.iter().copied());
     command.output().unwrap()
 }

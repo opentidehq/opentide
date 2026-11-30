@@ -15,6 +15,8 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/tutorial.rs"]
 mod tutorial;
 
@@ -35,7 +37,11 @@ const LONG_RULE: &str = "LSASS memory read by an unsigned process from a user-wr
 fn launch(repo: &Path, cwd: &Path) -> Launch {
     Launch {
         repo: Some(repo.display().to_string()),
-        env: opentide_cli::env::Env::from_pairs([("HOME", cwd.display().to_string())]),
+        env: opentide_cli::env::Env::from_pairs(
+            isolate::env()
+                .into_iter()
+                .chain([("HOME".to_owned(), cwd.display().to_string())]),
+        ),
         cwd: cwd.to_path_buf(),
         version: "0.28.1".into(),
     }
@@ -793,10 +799,10 @@ fn configured() -> (tempfile::TempDir, std::path::PathBuf) {
 /// The UI on `repo`, `OPENTIDE_TEST_WORKSPACE_ID` set in its environment.
 fn open_configured(repo: &Path) -> App {
     let mut launch = launch(repo, repo);
-    launch.env = opentide_cli::env::Env::from_pairs([
-        ("HOME", repo.display().to_string()),
-        ("OPENTIDE_TEST_WORKSPACE_ID", VALUE.to_owned()),
-    ]);
+    launch.env = opentide_cli::env::Env::from_pairs(isolate::env().into_iter().chain([
+        ("HOME".to_owned(), repo.display().to_string()),
+        ("OPENTIDE_TEST_WORKSPACE_ID".to_owned(), VALUE.to_owned()),
+    ]));
     let mut app = App::new(launch);
     app.start_load();
     app.settle();
