@@ -1165,9 +1165,7 @@ impl Deployer for Graylog {
                     .with_field("platform", PLATFORM)
                     .with_field("tenant", tenant)
             };
-            let definition = definition_of(request).map_err(|message| {
-                DeployError::from(ConnectorError::refused(PLATFORM, tenant, message, None))
-            })?;
+            let definition = definition_of(request).map_err(|error| error.refusal(tenant))?;
             let version = match self.version {
                 Some(version) => version,
                 None => tenant_version(cx).await.map_err(|failure| match failure {
@@ -1262,17 +1260,42 @@ impl Deployer for Graylog {
     }
 }
 
+/// Why a deploy request's body holds no event definition: its text is the
+/// refusal the deploy reports.
+#[derive(Debug, thiserror::Error)]
+enum DefinitionError {
+    /// The body is not JSON.
+    #[error("the compiled body is not JSON: {0}")]
+    NotJson(serde_json::Error),
+    /// The body, or its `entity`, is not an object.
+    #[error("the compiled body carries no event definition")]
+    NoDefinition,
+}
+
+impl DefinitionError {
+    /// The tenant's refusal of the rule, in this error's words.
+    fn refusal(&self, tenant: &str) -> DeployError {
+        DeployError::from(ConnectorError::refused(
+            PLATFORM,
+            tenant,
+            self.to_string(),
+            None,
+        ))
+    }
+}
+
 /// The definition a request's body carries (flat, or wrapped in `entity`),
 /// without the `share_request` a 6.3 create body has beside it; a delete
 /// reads nothing from its body, as `opentide deploy`'s.
-fn definition_of(request: &DeployRequest) -> Result<opentide_compile::json::Object, String> {
+fn definition_of(
+    request: &DeployRequest,
+) -> Result<opentide_compile::json::Object, DefinitionError> {
     if request.operation == Operation::Delete {
         return Ok(opentide_compile::json::Object::new());
     }
-    let body: Json = serde_json::from_slice(&request.body)
-        .map_err(|error| format!("the compiled body is not JSON: {error}"))?;
+    let body: Json = serde_json::from_slice(&request.body).map_err(DefinitionError::NotJson)?;
     let Some(Json::Object(definition)) = body.get("entity").or(Some(&body)) else {
-        return Err("the compiled body carries no event definition".to_owned());
+        return Err(DefinitionError::NoDefinition);
     };
     let mut definition = definition.clone();
     definition.shift_remove("share_request");
@@ -1486,6 +1509,33 @@ impl Platform for Graylog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request body with no event definition is refused with the text the
+    /// deploy has always reported; a delete reads nothing from its body.
+    #[test]
+    fn a_body_with_no_definition_is_refused_in_words() {
+        let request = |operation, body: &str| DeployRequest::new("r", operation, body);
+        let refused = |body: &str| {
+            definition_of(&request(Operation::Create, body))
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refused("{").starts_with("the compiled body is not JSON: "));
+        assert_eq!(
+            refused("[]"),
+            "the compiled body carries no event definition"
+        );
+        assert!(
+            definition_of(&request(Operation::Delete, "{"))
+                .unwrap()
+                .is_empty()
+        );
+        let wrapped = request(
+            Operation::Create,
+            r#"{"entity": {"title": "t"}, "share_request": {}}"#,
+        );
+        assert_eq!(definition_of(&wrapped).unwrap().len(), 1);
+    }
 
     #[test]
     fn a_refused_call_does_not_quote_the_bearer() {
