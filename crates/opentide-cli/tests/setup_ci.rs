@@ -342,7 +342,7 @@ fn the_tenants_own_variables_are_mapped() {
     assert_eq!(code, 0, "{stdout}{stderr}");
     let azure = std::fs::read_to_string(ws.join("azure-pipelines.yml")).unwrap();
     assert!(azure.contains("#   FALCON_SECRET\n"), "{azure}");
-    let production = &azure[azure.find("- job: deploy_production").unwrap()..];
+    let production = &azure[azure.find("- deployment: deploy_production").unwrap()..];
     assert!(
         production.contains("            FALCON_SECRET: $(FALCON_SECRET)\n"),
         "{production}"
