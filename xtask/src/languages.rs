@@ -479,7 +479,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("kql", "assist", "src/lib.rs"),
     layout("kql", "catalog", "src/tables.rs"),
     layout("kql", "catalog model", "src/tables_model.rs"),
-    layout("kql", "ast conformance", "tests/ast_accessors.rs"),
     layout("kql", "parser depth", "none in the crate"),
     layout("kql", "long runs", "none"),
     layout("kql", "trees", "none"),
