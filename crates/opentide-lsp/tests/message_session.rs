@@ -667,6 +667,80 @@ fn a_uri_removed_and_added_in_one_change_is_there_with_its_new_text() {
     assert!(hover.to_string().contains("After"), "{hover}");
 }
 
+/// A HarfangLab Sigma condition that names a selection the block does not
+/// define (#1703): the editor shows `validate`'s error on `condition`, and
+/// shows nothing for a condition whose selections are all defined.
+#[test]
+fn a_harfanglab_sigma_condition_that_names_no_selection_is_shown() {
+    let mut session = start(Value::Null);
+    let text = |condition: &str| {
+        format!(
+            "name: HarfangLab rule
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000099
+  schema: rule::1.0
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+description: A HarfangLab rule.
+configurations:
+  harfanglab:
+    enabled: true
+    status: STAGING
+    sigma:
+      logsource:
+        category: process_creation
+        product: windows
+      selections:
+        - name: selection
+          field: Image
+          value: cmd.exe
+      condition: {condition}
+"
+        )
+    };
+    let broken = text("selection and not filter");
+    let found = open(
+        &mut session,
+        "objects/rules/harfanglab-broken.yaml",
+        "opentide-yaml",
+        &broken,
+    );
+    let line = u64::try_from(
+        broken
+            .lines()
+            .position(|l| l.contains("condition: selection"))
+            .unwrap(),
+    )
+    .unwrap();
+    let at: Vec<(u64, &Value)> = found
+        .iter()
+        .filter(|d| d["code"] == "harfanglab_sigma_condition")
+        .map(|d| {
+            (
+                d["range"]["start"]["line"].as_u64().unwrap(),
+                &d["severity"],
+            )
+        })
+        .collect();
+    assert_eq!(at, [(line, &json!(1))], "{found:#?}");
+    // A session of its own: a second document republishes the first's.
+    let mut session = start(Value::Null);
+    let valid = open(
+        &mut session,
+        "objects/rules/harfanglab-valid.yaml",
+        "opentide-yaml",
+        &text("1 of selection*"),
+    );
+    assert!(
+        valid
+            .iter()
+            .all(|d| d["code"] != "harfanglab_sigma_condition"),
+        "{valid:#?}"
+    );
+}
+
 /// A Sentinel schedule outside the bounds Microsoft documents (#1916): the
 /// editor shows `validate`'s errors, each on its key.
 #[test]
