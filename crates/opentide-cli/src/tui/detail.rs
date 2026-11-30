@@ -421,7 +421,7 @@ pub fn source_view(
     };
     let code = match std::fs::read(path)
         .map_err(|error| error.to_string())
-        .and_then(|bytes| crate::queries::decode(&bytes))
+        .and_then(|bytes| crate::queries::decode(&bytes).map_err(|error| error.to_string()))
     {
         Ok(code) => code,
         Err(error) => {
