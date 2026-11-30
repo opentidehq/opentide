@@ -9,6 +9,8 @@
     reason = "a test helper: a broken recording is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
 
@@ -69,7 +71,11 @@ fn a_watch_shows_a_pass_and_ctrl_c_exits_0() {
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let env = Env::from_pairs([("HOME".to_owned(), ws.display().to_string())]);
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("HOME".to_owned(), ws.display().to_string())]),
+    );
     let (mut out, mut err) = (Vec::new(), replay::Buffer::default());
     let code = run(&argv, &env, &host, &mut out, &mut err);
     let stdout = String::from_utf8(out).unwrap();
@@ -105,7 +111,11 @@ fn run_at(ws: &std::path::Path, words: &[&str]) -> (i32, String) {
     let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs([("HOME".to_owned(), home.display().to_string())]);
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("HOME".to_owned(), home.display().to_string())]),
+    );
     let (mut out, mut err) = (Vec::new(), replay::Buffer::default());
     let code = run(&argv, &env, &host, &mut out, &mut err);
     (code, String::from_utf8(out).unwrap())

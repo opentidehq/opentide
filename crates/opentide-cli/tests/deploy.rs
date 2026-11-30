@@ -12,6 +12,9 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_cli::logging::Sink;
@@ -88,8 +91,10 @@ fn workspace() -> PathBuf {
 fn deploy(ws: &Path, args: &[&str], env: &[(&str, String)]) -> Ran {
     let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let env = Env::from_pairs(
-        env.iter()
-            .map(|(key, value)| ((*key).to_owned(), value.clone())),
+        isolate::env().into_iter().chain(
+            env.iter()
+                .map(|(key, value)| ((*key).to_owned(), value.clone())),
+        ),
     );
     let stderr = Buffer::default();
     let sink: Sink = Arc::new(Mutex::new(stderr.clone()));

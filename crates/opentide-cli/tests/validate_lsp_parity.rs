@@ -14,6 +14,9 @@
     reason = "a test: a workspace that does not lay out is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -93,10 +96,10 @@ fn validate_and_the_language_server_report_the_same_codes_on_the_same_lines() {
             command.env_remove(name);
         }
     }
+    isolate::command(&mut command);
     let output = command
         .args(["--json", "--no-color", "validate", "--queries", "off"])
         .current_dir(&ws)
-        .env("GIT_CEILING_DIRECTORIES", &ws)
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();

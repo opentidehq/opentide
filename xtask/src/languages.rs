@@ -443,12 +443,6 @@ pub struct Exception {
 /// new language gets none.
 pub const EXCEPTIONS: &[Exception] = &[
     Exception {
-        language: "falco",
-        artefact: Artefact::Ungram,
-        owner: "#1612",
-        why: "a ported libsinsp verdict parser beside a rowan tree that only highlights",
-    },
-    Exception {
         language: "exabeam",
         artefact: Artefact::Ungram,
         owner: "#1612",
