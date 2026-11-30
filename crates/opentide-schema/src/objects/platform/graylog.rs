@@ -1012,37 +1012,48 @@ pub fn definition_title(rule: &Node) -> Option<&str> {
 /// Each call scans every rule: a check over many rules builds [`Titles`]
 /// once and asks it instead (#1945).
 pub fn title_duplicates<'r>(uuid: &str, title: &str, rules: &[(&'r str, &Node)]) -> Vec<&'r str> {
-    Titles::new(rules).duplicates(uuid, title)
+    let mut others: Vec<&str> = rules
+        .iter()
+        .filter(|(other, rule)| *other != uuid && definition_title(rule) == Some(title))
+        .map(|(other, _)| *other)
+        .collect();
+    others.sort_unstable();
+    others
 }
 
 /// The rules of each event definition title ([`definition_title`]), in the
-/// order given: built once for every [`Titles::duplicates`] of a run.
-#[derive(Debug, Default)]
-pub struct Titles<'r, 'n> {
-    by_title: HashMap<&'n str, Vec<&'r str>>,
+/// order given: built once for every [`Titles::duplicates`] of a run. It
+/// owns what it holds, so a host can keep it for as long as no rule's
+/// title or UUID changes (#2122).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Titles {
+    by_title: HashMap<String, Vec<String>>,
 }
 
-impl<'r, 'n> Titles<'r, 'n> {
+impl Titles {
     /// Groups `rules` (UUID and document) by their title.
-    pub fn new(rules: &[(&'r str, &'n Node)]) -> Self {
-        let mut by_title: HashMap<&str, Vec<&str>> = HashMap::new();
+    pub fn new(rules: &[(&str, &Node)]) -> Self {
+        let mut by_title: HashMap<String, Vec<String>> = HashMap::new();
         for (uuid, rule) in rules {
             if let Some(title) = definition_title(rule) {
-                by_title.entry(title).or_default().push(*uuid);
+                by_title
+                    .entry(title.to_owned())
+                    .or_default()
+                    .push((*uuid).to_owned());
             }
         }
         Self { by_title }
     }
 
     /// [`title_duplicates`]: the other rules of `title`, sorted.
-    pub fn duplicates(&self, uuid: &str, title: &str) -> Vec<&'r str> {
+    pub fn duplicates(&self, uuid: &str, title: &str) -> Vec<&str> {
         let mut others: Vec<&str> = self
             .by_title
             .get(title)
             .map(|uuids| {
                 uuids
                     .iter()
-                    .copied()
+                    .map(String::as_str)
                     .filter(|other| *other != uuid)
                     .collect()
             })

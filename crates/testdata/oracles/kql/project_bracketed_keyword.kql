@@ -1,0 +1,1 @@
+SigninLogs | extend ['long'] = 1 | project ['long'], UserPrincipalName

@@ -447,7 +447,7 @@ fn block_targets(block: &BitdefenderConfig) -> Option<Json> {
 /// `"true"` included, is an error that names the key, not an off switch.
 pub fn automatic_actions_on(tenant: &Json) -> Result<bool, CompileError> {
     crate::deploy::setup_switch(tenant, "automatic_actions", true)
-        .map_err(|message| CompileError::failed(DISPLAY, &message))
+        .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
 
 /// What `rule` deploys under `strategy` on `tenant` (`compile_rule`). Without

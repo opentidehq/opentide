@@ -138,6 +138,8 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 #### `opentide-compile`
 
 - **A compile failure's code is a `CompileCode`, and a dry run's usage failure's a `dry_run::UsageCode`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)). `CompileError.code`, `CompileError::new` and `bitdefender::target_error` take a `CompileCode` (`MissingField`, `Failed`, `DatadogTag`, ...) where they took a `&'static str`, and `dry_run::Usage.code` is a `UsageCode`; `as_str()` gives the code as before. The codes reports carry are unchanged. The `opentide` facade re-exports neither.
+- **Deploy compile's helpers return `thiserror` errors, not `String`** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)): `duration::{sentinel_seconds, sentinel, elastic_seconds, elastic_amount, elastic_date_math}` return a `duration::DurationError`, `deploy::setup_switch` a `deploy::SwitchError`, `strategy::parse_strategies` a `strategy::StrategyError`, `rule_query::rule_queries` a `rule_query::RuleQueryError`, `promotion::name_error` a `promotion::NameError` and `ci::user_region` a `ci::RegionError`. Each error's text is the message it returned before; call `to_string()` where you need it.
+- **Generation's helpers return typed errors too** ([opentide#1950](https://github.com/opentidehq/opentide/issues/1950)): `generate::docs::render::Pages::{rule, objective, threat, folder_index, root_index}` return a `RenderError` (`WrongKind`, `Relation { uuid, cause }`), `generate::docs::catalog::check_model` a `generate::PhaseError`, and `generate::visibility::declared` a `VisibilityError { at, message }`; `generate::inflight::vet` takes a check that returns a `PhaseError`. The texts are unchanged.
 
 ### Fixed
 
@@ -159,14 +161,27 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
   - a table in another scope in a `search` or `find` `in (...)` list: `search in (cluster("c").database("d").T*) "x"`, a `QualifiedTable` there
   - `search *` and `make-graph ... with T on k` already parsed; they get probes
 - **KQL rejects a `top` without `by`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)), as Kusto does: `T | top 10` passed.
+- **KQL rejects what Kusto's parser rejects around names, types and `find`** ([opentide#1650](https://github.com/opentidehq/opentide/issues/1650)). `analyze` passed these, and now reports `kql_parse_error` on them:
+  - a word Kusto keeps, used as a bare name in an expression: `T | project long`, `T | where where`, `T | summarize count() by string`. A call (`long(1)`), a bracketed name (`['long']`) and the arguments of `typeof(...)` are still read.
+  - the same words as a `find … project` column, and also `kind`, `withsource` and the booleans there
+  - a type Kusto does not know where a column or parameter declares one: `datatable(a:foo)[]`, `(a: Long) { … }`, `parse … with a:foo`. `find … project a:type` also takes `float`, `int16` and the unsigned types, as Kusto does, and `mv-expand … to typeof(t)` takes any name.
+  - a `find` with an option or an `in (...)` list but no `where`, a `find` option Kusto does not know (`find foo=1`), a `datascope` after another option, and a `datascope` other than `all` or `hotcache`
 - **`analyze` no longer panics on a named `arg_max` with no columns** ([opentide#2272](https://github.com/opentidehq/opentide/issues/2272)). `T | summarize a = arg_max()`, `a = arg_min(`, `(a) = arg_max()` and `a = arg_max(*)` over an input with no known column indexed an empty list. The pass now leaves the `summarize` output open, as for an `arg_max` whose columns it cannot work out.
+
+#### `opentide-spl`
+
+- **`analyze` no longer overflows the stack on a deeply grouped `tstats ... where`** ([opentide#2255](https://github.com/opentidehq/opentide/pull/2255)). A `| tstats count where` clause nested about 950 parentheses deep aborted the process on a 1 MB stack, the browser (WASM) module's. It takes the 1,000 levels the parser accepts, and deeper nesting is one syntax error.
+- **`analyze` takes linear time on a query of many argumentless commands** ([opentide#2285](https://github.com/opentidehq/opentide/pull/2285)). Each empty `where`, `search`, `fields`, `lookup`, `inputlookup` or `stats` re-read the whole query or subsearch it was in: 8,000 `| where` stages took 8.8 s in a debug build. They take 0.13 s.
 
 #### `opentide-workspace`
 
 - **`validate`'s `schema` check fails on a platform block's constraint codes** ([opentide#1893](https://github.com/opentidehq/opentide/issues/1893)). A report whose only errors were codes such as `microsoft_defender_severity`, `graylog_priority` or `exabeam_name_duplicate` had `checks.schema.status` `passed`; it is `failed`, and `VALIDATION_CODES` holds `exabeam_name_duplicate`.
+- **`Workspace::invalidate` reports a nested file that came, went or changed** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). A file below a family's folder (`Index::nested`) has no parse, so it was never in `Invalidation::changed`, and `identity_changed` stayed false: a host that keeps findings by file and checks only `changed` again (the language server) kept a stale `nested_object_file`, or never showed a new one. Such a file is now in `changed`, and `identity_changed` is set.
+- **`Workspace::invalidate` follows a file that became, stopped being or retargeted a symbolic link** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). An edit of a file the index held took the in-place path even when the file had become a link, or now pointed elsewhere, so the workspace kept the old link record: a later change reported through the new target did not read the link again. Such a change now lists the folders again, which records the link, and sets `identity_changed`.
 
 #### `opentide-lsp`
 
+- **A watcher's change to a symbolic link reaches the workspace as the link** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). `RootChecks::changed` resolved each path through its links before handing it to `Workspace::invalidate`, so a file replaced by a link (or a retargeted link) was named by a file the workspace never read, and its old text stayed. It now resolves the folder only, and the workspace matches the link and what it points at itself.
 - **A file the watcher reports while the server starts is read again** ([opentide#1777](https://github.com/opentidehq/opentide/issues/1777)). The workspace the server loads on a thread of its own at start skipped a change to a file whose open buffer held what the disk did, assuming the load had read those bytes. A file changed on disk after the load read it, then opened, kept the old findings. A change the watcher reports is now never skipped.
 
 ## [1.1.0] - 2026-11-26

@@ -1,0 +1,1 @@
+find in (SigninLogs) where ResultType == "0" project UserPrincipalName:string, Score:float, Id:uniqueid
