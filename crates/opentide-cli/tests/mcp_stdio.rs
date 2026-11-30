@@ -10,6 +10,9 @@
     reason = "a test: a server that does not answer as expected is a failure"
 )]
 
+#[path = "common/isolate.rs"]
+mod isolate;
+
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -47,6 +50,7 @@ fn start(cwd: &Path, args: &[&str], env: &[(&str, &Path)]) -> Client {
             command.env_remove(name);
         }
     }
+    isolate::command(&mut command);
     command.env("CI", "true").env("PWD", cwd);
     for name in [
         "HTTP_PROXY",
