@@ -11,16 +11,13 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::compiler::{
-    Bitdefender, Compiler, Datadog, Elastic, Exabeam, GoogleSecops, Graylog, GraylogTarget,
-    Harfanglab, Sentinel, Splunk, SplunkTarget, Sysdig,
+    self, Bitdefender, Compiler, Datadog, Elastic, Exabeam, GoogleSecops, Graylog, GraylogTarget,
+    Sentinel, Sysdig, TenantView,
 };
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
-use crate::{
-    Context, bitdefender, carbon_black, crowdstrike, datadog, deploy, exabeam, google_secops,
-    graylog, microsoft_defender, plan, sentinel_one, splunk,
-};
+use crate::{Context, bitdefender, datadog, deploy, exabeam, graylog, plan, splunk};
 
 /// The tenant a preview compiles for: exclusions scoped to a tenant name are
 /// left out, so the payload is the one any tenant without a tenant-specific
@@ -59,30 +56,16 @@ pub fn compile_offline(
     platform: PlatformId,
     rule: &Rule,
 ) -> Option<Result<Json, CompileError>> {
-    match platform {
-        PlatformId::Sentinel => Some(sentinel_body(cx, rule, PREVIEW_TENANT)),
-        PlatformId::Elastic => Some(Elastic::compile(cx, rule, None).map(|sent| sent.payload)),
-        PlatformId::Sysdig => {
-            Some(Sysdig::compile(cx, rule, None).map(|compiled| Sysdig::body(&compiled)))
-        }
-        PlatformId::Bitdefender => Some(bitdefender_request(cx, rule, None)),
-        PlatformId::Exabeam => Some(
-            Exabeam::compile(cx, rule, None).map(|compiled| exabeam::create_request(&compiled)),
-        ),
-        PlatformId::GoogleSecops => Some(google_secops::compile_offline(cx, rule)),
-        PlatformId::Graylog => Some(graylog_request(cx, rule, None)),
-        PlatformId::Datadog => Some(
-            Datadog::compile(cx, rule, None).map(|compiled| datadog::create_request(&compiled)),
-        ),
-        // Their body needs the tenant: [`compile_tenant`] builds it.
-        deployer!() => None,
-    }
+    platform
+        .spec()
+        .compiles_offline
+        .then(|| compiler::request(cx, platform, rule, None))
 }
 
 /// The `POST /api/events/definitions` request a deploy would send for
 /// `rule` on `tenant` (none: aliases left out), built for
 /// [`graylog::PREVIEW_VERSION`]: a preview asks no server.
-fn graylog_request(
+pub(crate) fn graylog_request(
     cx: &Context<'_>,
     rule: &Rule,
     tenant: Option<&Json>,
@@ -102,13 +85,17 @@ fn preview_target(tenant: Option<&Json>) -> GraylogTarget<'_> {
 
 /// The `alertRules` body a Sentinel deploy sends for `rule` to the tenant
 /// named `tenant`.
-fn sentinel_body(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Json, CompileError> {
+pub(crate) fn sentinel_body(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+) -> Result<Json, CompileError> {
     Sentinel::compile(cx, rule, tenant).map(|compiled| Sentinel::body(&compiled))
 }
 
 /// The `createCustomRule` request a deploy sends for `rule` on `tenant`;
 /// with none, without the tenant's targets, tags and `companyId`.
-fn bitdefender_request(
+pub(crate) fn bitdefender_request(
     cx: &Context<'_>,
     rule: &Rule,
     tenant: Option<&Json>,
@@ -170,30 +157,12 @@ pub fn compile_tenant(
     inputs: &Inputs,
 ) -> Result<Json, CompileError> {
     let known = deploy::tenant(cx, &platform.into(), tenant);
-    let empty = Json::Object(Object::new());
-    let config = known.unwrap_or(&empty);
-    let id = inputs.known.as_deref();
-    match platform {
-        deployer!() => tenant_writes(cx, platform, rule, tenant, config, inputs),
-        PlatformId::Sentinel => sentinel_body(cx, rule, tenant),
-        PlatformId::Sysdig => {
-            Sysdig::compile(cx, rule, known).map(|compiled| Sysdig::body(&compiled))
-        }
-        PlatformId::Bitdefender => bitdefender_tenant(cx, rule, config, id),
-        PlatformId::Exabeam => {
-            Exabeam::compile(cx, rule, known).map(|compiled| exabeam::create_request(&compiled))
-        }
-        // The text is the same on every tenant: the `rules.create` body,
-        // with what the deploy reads beside it (the run state).
-        PlatformId::GoogleSecops => {
-            GoogleSecops::compile(cx, rule, ()).map(|compiled| GoogleSecops::body(&compiled))
-        }
-        PlatformId::Graylog => graylog_request(cx, rule, known),
-        PlatformId::Datadog => {
-            Datadog::compile(cx, rule, known).map(|compiled| datadog::create_request(&compiled))
-        }
-        PlatformId::Elastic => Elastic::compile(cx, rule, known).map(|sent| sent.payload),
-    }
+    let view = TenantView {
+        name: tenant,
+        table: known,
+        inputs,
+    };
+    compiler::request(cx, platform, rule, Some(view))
 }
 
 /// The writes a deploy sends for `rule` on one of the [`deployers`] to the
@@ -207,23 +176,15 @@ fn tenant_writes(
     config: &Json,
     inputs: &Inputs,
 ) -> Result<Json, CompileError> {
-    let id = inputs.known.as_deref();
-    let writes = match platform {
-        PlatformId::MicrosoftDefender => microsoft_defender::compile(cx, rule, tenant),
-        PlatformId::SentinelOne => sentinel_one::compile(cx, rule, config, id),
-        PlatformId::Crowdstrike => crowdstrike::compile(cx, rule, config, id),
-        PlatformId::Harfanglab => {
-            Harfanglab::compile(cx, rule, config).map(|compiled| compiled.writes)
+    match platform {
+        deployer!() => {
+            let view = TenantView {
+                name: tenant,
+                table: Some(config),
+                inputs,
+            };
+            compiler::request(cx, platform, rule, Some(view))
         }
-        PlatformId::Splunk => Splunk::compile(
-            cx,
-            rule,
-            SplunkTarget {
-                tenant: config,
-                clock: inputs.clock,
-            },
-        ),
-        PlatformId::CarbonBlackCloud => carbon_black::compile(cx, rule, config, inputs.timestamp),
         // Not a deployer: a request, never writes (callers never send one).
         PlatformId::Sentinel
         | PlatformId::Elastic
@@ -232,9 +193,8 @@ fn tenant_writes(
         | PlatformId::Graylog
         | PlatformId::Exabeam
         | PlatformId::GoogleSecops
-        | PlatformId::Datadog => Ok(Vec::new()),
-    }?;
-    Ok(deploy::writes_json(&writes))
+        | PlatformId::Datadog => Ok(deploy::writes_json(&[])),
+    }
 }
 
 /// The `setup` keys of `platform` a deploy's requests carry, which a dry run
@@ -456,7 +416,7 @@ fn shown_keys<'k>(writes: &Json, keys: impl Iterator<Item = &'k str>) -> Vec<Jso
 /// The request a deploy sends for `rule` on the GravityZone `tenant`, under
 /// the action its status and the recorded id `known` make (`[]` when there
 /// is nothing to do).
-fn bitdefender_tenant(
+pub(crate) fn bitdefender_tenant(
     cx: &Context<'_>,
     rule: &Rule,
     tenant: &Json,
