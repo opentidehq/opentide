@@ -2202,6 +2202,57 @@ mod validate {
         assert!(on(&run(&fs, &Options::default()), "exabeam_name_duplicate").is_empty());
     }
 
+    /// #2317: a rule file that a later file with its UUID displaced has the
+    /// Exabeam finding a run over every object files on it (the UUID's first
+    /// file) when the run is narrowed to it, as a run narrowed to the file
+    /// that displaced it does.
+    #[test]
+    fn a_displaced_rule_file_has_the_exabeam_finding_a_full_run_gives_it() {
+        let fs = workspace();
+        let block = |name: &str| format!("    enabled: true\n    name: {name}\n");
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule_with(U1, "A", "exabeam", &block("Same")),
+        );
+        // `b.yaml` is the first file of U2, and `c.yaml` displaces it.
+        fs.write(
+            "/ws/objects/rules/b.yaml",
+            rule_with(U2, "B", "exabeam", &block("Same")),
+        );
+        fs.write(
+            "/ws/objects/rules/c.yaml",
+            rule_with(U2, "C", "exabeam", &block("Other")),
+        );
+        let full = run(&fs, &Options::default());
+        assert_eq!(on(&full, "exabeam_name_duplicate"), [U1, U2]);
+        let narrowed = |file: &str| {
+            let selection = Selection {
+                files: vec![file.to_owned()],
+                ..Selection::default()
+            };
+            let found = run(
+                &fs,
+                &Options {
+                    selection: Some(&selection),
+                    ..Options::default()
+                },
+            );
+            with_code(&found, "exabeam_name_duplicate")
+                .iter()
+                .map(|d| (d.object_uuid.clone(), d.file_path.clone()))
+                .collect::<Vec<_>>()
+        };
+        let on_b = (
+            U2.to_owned(),
+            Some(Path::new("/ws/objects/rules/b.yaml").to_owned()),
+        );
+        assert_eq!(
+            narrowed("/ws/objects/rules/b.yaml"),
+            std::slice::from_ref(&on_b)
+        );
+        assert_eq!(narrowed("/ws/objects/rules/c.yaml"), [on_b]);
+    }
+
     #[test]
     fn an_elastic_lookback_past_the_deployable_bound_fails_validate() {
         // #1982: its seconds saturated, `validate` passed it and deploy wrote
