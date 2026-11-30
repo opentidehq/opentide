@@ -17,6 +17,7 @@ pub mod deploy_retire;
 pub mod deploy_send;
 pub mod deploy_state;
 pub mod doctor;
+pub mod doctor_gitlab;
 pub mod doctor_network;
 pub mod explain;
 pub mod extract;

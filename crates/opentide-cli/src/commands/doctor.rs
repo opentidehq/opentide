@@ -42,6 +42,7 @@ use opentide_workspace::{OsFs, config};
 use serde_json::Value as JsonValue;
 use tokio_util::sync::CancellationToken;
 
+use super::doctor_gitlab as gitlab;
 use super::doctor_network as network;
 use super::generate::phase_outputs;
 use super::interrupt::watched;
@@ -381,6 +382,7 @@ pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
         checks[catalog_at] = doctor.lsp_catalog();
     }
     checks.push(doctor.proxy(offline));
+    checks.extend(doctor.gitlab_resource_group(offline));
     if configuration_failed {
         checks.push(skipped("vscode_settings"));
         checks.push(skipped("vscode_snippets"));
@@ -1441,6 +1443,111 @@ impl Doctor<'_> {
         }
     }
 
+    /// The `gitlab_resource_group` check (#2298): only for a workspace whose
+    /// pipeline is the generated GitLab one, so any other project's checklist
+    /// is unchanged. It reads, never writes, and is never a `fail`.
+    fn gitlab_resource_group(&self, offline: bool) -> Option<Check> {
+        const CODE: &str = "gitlab_resource_group";
+        let pipeline = std::fs::read_to_string(self.workspace.join(".gitlab-ci.yml")).ok()?;
+        if !pipeline.contains(&format!("resource_group: {}", gitlab::GROUP)) {
+            return None;
+        }
+        if offline {
+            return Some(Check::new(CODE, "skip", "Not checked: --offline"));
+        }
+        let token = self
+            .cx
+            .env
+            .get("OPENTIDE_GITLAB_TOKEN")
+            .map(str::trim)
+            .filter(|token| !token.is_empty());
+        let Some(token) = token else {
+            return Some(
+                Check::new(
+                    CODE,
+                    "skip",
+                    format!(
+                        "Not checked: OPENTIDE_GITLAB_TOKEN is not set, so the process mode of the resource group {} is not read",
+                        gitlab::GROUP
+                    ),
+                )
+                .fix("set OPENTIDE_GITLAB_TOKEN to a token with the read_api scope (and OPENTIDE_GITLAB_PROJECT, when origin is not the project)"),
+            );
+        };
+        let origin = opentide_compile::git::origin_url(&self.workspace, &self.cx.env.os_lookup());
+        let named = self.cx.env.get("OPENTIDE_GITLAB_PROJECT");
+        let Some(project) = gitlab::project_of(origin.as_deref(), named) else {
+            return Some(
+                Check::new(
+                    CODE,
+                    "skip",
+                    "Not checked: the GitLab project is unknown, origin does not name one",
+                )
+                .fix("set OPENTIDE_GITLAB_PROJECT to the project's id or path"),
+            );
+        };
+        let url = project.url();
+        let environment = opentide_connectors::Environment::from_pairs(self.cx.env.iter());
+        let set_it = format!(
+            "curl --request PUT --header \"PRIVATE-TOKEN: <token>\" \"{url}?process_mode={}\" (the token needs the api scope and Maintainer access)",
+            gitlab::WANTED
+        );
+        Some(
+            match gitlab::fetch(&url, token, &environment, self.cx.proxy) {
+                Ok(gitlab::Outcome::Ordered) => Check::new(
+                    CODE,
+                    "pass",
+                    format!(
+                        "Resource group {} runs production deploys {}",
+                        gitlab::GROUP,
+                        gitlab::WANTED
+                    ),
+                ),
+                Ok(gitlab::Outcome::Other(mode)) => Check::new(
+                    CODE,
+                    "warn",
+                    format!(
+                        "Resource group {} has process mode {mode}: two queued production deploys can run newest first, and GitLab then fails the older one as outdated, so its rules are not deployed",
+                        gitlab::GROUP
+                    ),
+                )
+                .fix(set_it),
+                Ok(gitlab::Outcome::Missing) => Check::new(
+                    CODE,
+                    "skip",
+                    format!(
+                        "Resource group {} does not exist yet: GitLab creates it with the first production job",
+                        gitlab::GROUP
+                    ),
+                )
+                .fix(format!("after that job has run: {set_it}")),
+                Ok(gitlab::Outcome::Refused(status)) => Check::new(
+                    CODE,
+                    "warn",
+                    format!(
+                        "GitLab refused OPENTIDE_GITLAB_TOKEN (HTTP {status}) for the resource group {}",
+                        gitlab::GROUP
+                    ),
+                )
+                .fix("use a token with the read_api scope that can read the project, or pass --offline to skip network checks"),
+                Ok(gitlab::Outcome::Unexpected(problem)) => Check::new(
+                    CODE,
+                    "warn",
+                    format!("Could not read the resource group {} ({problem})", gitlab::GROUP),
+                ),
+                Err(error) => Check::new(
+                    CODE,
+                    "warn",
+                    format!(
+                        "Could not ask GitLab for the resource group {} ({error})",
+                        gitlab::GROUP
+                    ),
+                )
+                .fix("check the network or --proxy, or pass --offline to skip network checks"),
+            },
+        )
+    }
+
     /// Whether the proxy the connectors' requests go through
     /// accepts a TCP connection.
     fn proxy(&self, offline: bool) -> Check {
@@ -2313,6 +2420,173 @@ mod tests {
         );
         std::fs::write(generated.join("fields.json"), r#"{"opentide": "9.9.9"}"#).unwrap();
         assert_eq!(doctor.lsp_catalog().status, "pass");
+    }
+
+    /// The `gitlab_resource_group` check of the workspace at `dir`.
+    fn resource_group_check(dir: &Path, env: &Env, offline: bool) -> Option<Check> {
+        let cx = context(env, dir);
+        let doctor = Doctor {
+            cx: &cx,
+            workspace: dir.to_path_buf(),
+            explicit: false,
+            cwd: dir.to_path_buf(),
+            tide_workspace: None,
+            config: None,
+            expected: None,
+        };
+        doctor.gitlab_resource_group(offline)
+    }
+
+    fn token_env(extra: &[(&str, &str)]) -> Env {
+        let mut pairs = vec![
+            ("OPENTIDE_GITLAB_TOKEN", "glpat-secret"),
+            ("NO_PROXY", "127.0.0.1"),
+        ];
+        pairs.extend_from_slice(extra);
+        Env::from_pairs(pairs)
+    }
+
+    const GENERATED_PIPELINE: &str =
+        "deploy_production:\n  resource_group: opentide-production\n  script: [true]\n";
+
+    /// The check is a no-op for a project without the generated GitLab
+    /// pipeline, skips with what to set, and never reaches GitLab offline
+    /// (#2298).
+    #[test]
+    fn the_gitlab_resource_group_check_runs_only_where_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = token_env(&[]);
+        // Not the generated pipeline: no row at all, whatever is set.
+        assert_eq!(resource_group_check(dir.path(), &env, false), None);
+        std::fs::write(
+            dir.path().join(".gitlab-ci.yml"),
+            "deploy:\n  script: [true]\n",
+        )
+        .unwrap();
+        assert_eq!(resource_group_check(dir.path(), &env, false), None);
+        std::fs::write(dir.path().join(".gitlab-ci.yml"), GENERATED_PIPELINE).unwrap();
+
+        let offline = resource_group_check(dir.path(), &env, true).unwrap();
+        assert_eq!(
+            (offline.status, offline.message.as_str()),
+            ("skip", "Not checked: --offline")
+        );
+        let unset = resource_group_check(dir.path(), &Env::default(), false).unwrap();
+        assert_eq!(unset.status, "skip");
+        assert!(
+            unset.message.contains("OPENTIDE_GITLAB_TOKEN is not set"),
+            "{}",
+            unset.message
+        );
+        // A token and no project to read it from.
+        let unknown = resource_group_check(dir.path(), &env, false).unwrap();
+        assert_eq!(unknown.status, "skip");
+        assert!(
+            unknown.message.contains("project is unknown"),
+            "{}",
+            unknown.message
+        );
+    }
+
+    /// The checklist holds the row only for a project with the generated
+    /// GitLab pipeline, so every other project's checklist is as it was.
+    #[test]
+    fn the_checklist_lists_the_resource_group_only_for_the_generated_pipeline() {
+        let env = token_env(&[]);
+        let dir = tempfile::tempdir().unwrap();
+        let rows = |dir: &Path| {
+            checks(&run(DoctorMode::Offline, &context(&env, dir)))
+                .into_iter()
+                .filter(|(code, ..)| code == "gitlab_resource_group")
+                .collect::<Vec<_>>()
+        };
+        assert!(rows(dir.path()).is_empty());
+        std::fs::write(dir.path().join(".gitlab-ci.yml"), GENERATED_PIPELINE).unwrap();
+        assert_eq!(
+            rows(dir.path()),
+            [(
+                "gitlab_resource_group".to_owned(),
+                "skip".to_owned(),
+                "Not checked: --offline".to_owned()
+            )]
+        );
+    }
+
+    /// What GitLab says of the group is a check's status: only `oldest_first`
+    /// passes, another mode warns with the fix, never with the token (#2298).
+    /// GitLab is a stand-in listener, and origin names it.
+    #[test]
+    fn the_gitlab_resource_group_must_be_oldest_first() {
+        use super::gitlab::tests::serve;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".gitlab-ci.yml"), GENERATED_PIPELINE).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap()
+        };
+        git(&["init", "-q"]);
+        let env = token_env(&[]);
+        for (status, body, expected, mentions) in [
+            (
+                "200 OK",
+                r#"{"process_mode": "unordered"}"#,
+                "warn",
+                "process mode unordered",
+            ),
+            (
+                "200 OK",
+                r#"{"process_mode": "oldest_first"}"#,
+                "pass",
+                "oldest_first",
+            ),
+            ("404 Not Found", "{}", "skip", "does not exist yet"),
+            (
+                "401 Unauthorized",
+                "{}",
+                "warn",
+                "refused OPENTIDE_GITLAB_TOKEN (HTTP 401)",
+            ),
+        ] {
+            let (port, asked) = serve(status, body);
+            git(&["remote", "remove", "origin"]);
+            let url = format!("http://127.0.0.1:{port}/detections/catalogue.git");
+            assert!(git(&["remote", "add", "origin", &url]).status.success());
+            let found = resource_group_check(dir.path(), &env, false).unwrap();
+            assert_eq!(found.status, expected, "{}", found.message);
+            assert!(found.message.contains(mentions), "{}", found.message);
+            if mentions.starts_with("process mode") {
+                // The fix names the call and the token's place, never the token.
+                let fix = found.fix.as_deref().unwrap();
+                assert!(fix.contains("--request PUT"), "{fix}");
+                assert!(
+                    fix.contains("projects/detections%2Fcatalogue/resource_groups/opentide-production?process_mode=oldest_first"),
+                    "{fix}"
+                );
+                assert!(fix.contains("<token>"), "{fix}");
+            }
+            for text in [&found.message, found.fix.as_deref().unwrap_or("")] {
+                assert!(!text.contains("glpat-secret"), "{text}");
+            }
+            let request = asked.join().unwrap().to_lowercase();
+            assert!(
+                request.starts_with(
+                    "get /api/v4/projects/detections%2fcatalogue/resource_groups/opentide-production "
+                ),
+                "{request}"
+            );
+        }
+        // OPENTIDE_GITLAB_PROJECT names the project when origin is an alias.
+        let (port, asked) = serve("200 OK", r#"{"process_mode": "oldest_first"}"#);
+        git(&["remote", "remove", "origin"]);
+        let url = format!("http://127.0.0.1:{port}/ignored.git");
+        git(&["remote", "add", "origin", &url]);
+        let named = token_env(&[("OPENTIDE_GITLAB_PROJECT", "1234")]);
+        let found = resource_group_check(dir.path(), &named, false).unwrap();
+        assert_eq!(found.status, "pass");
+        assert!(asked.join().unwrap().contains("/projects/1234/"));
     }
 
     /// The Python package spells a candidate `1.0.0rc1`, the crates and the

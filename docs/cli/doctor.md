@@ -16,7 +16,7 @@ opentide --json doctor
 
 | Option | Purpose |
 |--------|---------|
-| `--offline` | Skip the network checks (`opentide_latest`, and `proxy` reachability) |
+| `--offline` | Skip the network checks (`opentide_latest`, `proxy` reachability and `gitlab_resource_group`) |
 | `--live` | Reach each tenant whose credentials are set: the `connectivity` check. Refused with `--offline` (exit `2`) |
 
 The [global options](./global-options.md) apply: `--repo` picks the workspace to check, and `--proxy` is the proxy the network checks use.
@@ -43,6 +43,7 @@ Every check has a code that keeps its meaning. A check that repeats per platform
 | `credentials` | Per configured tenant of an enabled platform, whether every `$VARIABLE` its setup names is set | | A variable is unset or empty | The platform has no tenant |
 | `connectivity` | With `--live`, each tenant whose credential variables are all set can be reached with them ([Connectivity](#connectivity)) | A tenant with its credentials set refuses them or does not answer | | A tenant without its credentials, a platform with no read-only request, or no `--live` |
 | `proxy` | The proxy opentide's requests go through accepts a connection: the one an `https://` request uses, chosen as every command chooses it ([proxy precedence](../usage/configuration.md#proxy)), else the `http://` one | It does not | | No proxy is set, or `--offline` |
+| `gitlab_resource_group` | Only when the workspace's `.gitlab-ci.yml` is the one `setup ci gitlab` writes (it has `resource_group: opentide-production`): the production resource group's process mode, read from GitLab ([GitLab resource group](#gitlab-resource-group)) | | `process_mode` is not `oldest_first`; the token is refused; GitLab does not answer | `--offline`, no `OPENTIDE_GITLAB_TOKEN`, no project to read, or the group does not exist yet |
 | `vscode_settings` | `.vscode/extensions.json` recommends the opentide VS Code extension (`opentidehq.opentide`), and `.vscode/settings.json` maps no object files to opentide's schemas in `yaml.schemas` | | `settings.json` maps objects to opentide's schemas (a YAML extension would report them a second time), `extensions.json` does not recommend the extension, or either is not valid JSON | No `.vscode/extensions.json`, or it lists the extension under `unwantedRecommendations` |
 | `vscode_snippets` | The snippet file `opentide generate snippets` writes exists | | | It does not |
 | `mcp_config` | An MCP configuration from `opentide setup mcp` runs `opentide mcp start`, with the command on `PATH` (Claude Desktop's counts when its `OPENTIDE_REPO_ROOT` is this workspace); or `.vscode/extensions.json` recommends the opentide extension, which provides the server to VS Code (with both, the message says so) | | No file has such a server, or the command is not on `PATH` | No configuration, and the extension is not recommended |
@@ -66,6 +67,25 @@ A check that raises an unexpected error fails under its own codes with `The chec
 ### In the VS Code extension
 
 The extension runs the WASI build of opentide, which cannot start another program. There the `git` check passes when git is on `PATH` and says `git found; version not checked (no subprocesses under WASI)`, and `git_repository` reads the repository itself (its top level, origin's default branch, the current branch), so it reports what it reports elsewhere. The network checks fail with "this command needs the network" unless `--offline` skips them.
+
+### GitLab resource group
+
+The generated GitLab pipeline runs `deploy_production` in `resource_group: opentide-production`. A resource group is `unordered` by default, so two queued production jobs can run newest first, and GitLab's **Prevent outdated deployment jobs** setting then fails the older one: that push's rules are not deployed until it is retried or touched again. Only the API can set the group's `process_mode` to `oldest_first`; nothing in the pipeline file can. The `gitlab_resource_group` check reads it with `GET /projects/:id/resource_groups/opentide-production` and warns when it is not `oldest_first`, with the call that sets it.
+
+It runs only where it can, and is never a `fail`:
+
+| Needs | Where from |
+|-------|------------|
+| The generated pipeline | `.gitlab-ci.yml` in the workspace with `resource_group: opentide-production`. Any other project's checklist has no `gitlab_resource_group` row |
+| A token | `OPENTIDE_GITLAB_TOKEN`, with the `read_api` scope. Without it the row is a `skip` that says so. It is sent in the `PRIVATE-TOKEN` header and printed nowhere |
+| The project | The project path of the `origin` remote (`https://`, `ssh://` and `git@host:path` URLs), on the host `origin` names, over `https://` (the API of a GitLab at a sub-path is not found this way). `OPENTIDE_GITLAB_PROJECT` (the numeric id or the full path) replaces the path |
+
+The group exists only after the first production job has run, so before that GitLab answers 404 and the check is a `skip` that names the fix for after it. The check never changes the group: `doctor` and `setup ci` write no GitLab setting. The fix is yours to run, once, with a token that can change the project (the `api` scope, Maintainer):
+
+```bash
+curl --request PUT --header "PRIVATE-TOKEN: <token>" \
+  "https://gitlab.example.com/api/v4/projects/<id>/resource_groups/opentide-production?process_mode=oldest_first"
+```
 
 ### Connectivity
 

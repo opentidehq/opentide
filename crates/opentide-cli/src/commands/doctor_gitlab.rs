@@ -1,0 +1,355 @@
+//! `doctor`'s `gitlab_resource_group` check (#2298): the generated GitLab
+//! pipeline puts `deploy_production` in `resource_group: opentide-production`,
+//! whose process mode is `unordered` until someone sets `oldest_first`
+//! through the API (nothing in a pipeline file can). Two queued production
+//! jobs then run newest first, GitLab's "Prevent outdated deployment jobs"
+//! fails the older one, and that push's rules are not deployed. The check
+//! reads the mode with one `GET` and warns; it never writes (`PUT` would
+//! need a token that can change the project, and the group exists only after
+//! the first production job).
+
+use std::time::Duration;
+
+use opentide_connectors::{Environment, HttpClient, HttpSettings, TenantLabel};
+use tokio_util::sync::CancellationToken;
+
+/// The resource group the generated pipeline's production job is in.
+pub const GROUP: &str = "opentide-production";
+
+/// The one mode that deploys in pipeline order.
+pub const WANTED: &str = "oldest_first";
+
+/// Seconds the request may take to connect, and then to read.
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What GitLab said about the group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// `process_mode` is `oldest_first`.
+    Ordered,
+    /// Any other `process_mode`, or none the answer names.
+    Other(String),
+    /// No such group: it exists after the first production job.
+    Missing,
+    /// GitLab refused the token (401, 403) for this project.
+    Refused(u16),
+    /// Another answer, or one that is not what the API documents.
+    Unexpected(String),
+}
+
+/// What an answer of `status` with `body` says.
+pub fn outcome_of(status: u16, body: &[u8]) -> Outcome {
+    match status {
+        404 => Outcome::Missing,
+        401 | 403 => Outcome::Refused(status),
+        200 => match serde_json::from_slice::<serde_json::Value>(body)
+            .ok()
+            .as_ref()
+            .and_then(|parsed| parsed.get("process_mode"))
+            .and_then(serde_json::Value::as_str)
+        {
+            Some(WANTED) => Outcome::Ordered,
+            Some(mode) => Outcome::Other(mode.to_owned()),
+            None => Outcome::Unexpected("the answer has no `process_mode`".to_owned()),
+        },
+        other => Outcome::Unexpected(format!("GitLab answered HTTP {other}")),
+    }
+}
+
+/// Where a project is: the API's base URL and the project as the API's path
+/// takes it (its path with `/` as `%2F`, or the numeric id).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Project {
+    /// `https://gitlab.example.com/api/v4`.
+    pub api: String,
+    /// `group%2Fsubgroup%2Fproject`, or `1234`.
+    pub id: String,
+}
+
+impl Project {
+    /// The group's URL.
+    pub fn url(&self) -> String {
+        format!("{}/projects/{}/resource_groups/{GROUP}", self.api, self.id)
+    }
+}
+
+/// The project `origin` names, on the host `origin` is on: `https://host/g/p.git`,
+/// `ssh://git@host:2222/g/p.git` and `git@host:g/p.git` (the API is on
+/// https, on `https://` origin's own port). `project` (the id or the path)
+/// replaces the path `origin` names. None when neither names a project.
+pub fn project_of(origin: Option<&str>, project: Option<&str>) -> Option<Project> {
+    let (api, from_origin) = origin.and_then(read_origin).unzip();
+    let named = project.map(str::trim).filter(|text| !text.is_empty());
+    let path = named.map(str::to_owned).or(from_origin)?;
+    Some(Project {
+        api: api?,
+        id: encode(&path),
+    })
+}
+
+/// The API's base URL and the path of the project of an origin URL.
+fn read_origin(url: &str) -> Option<(String, String)> {
+    let url = url.trim();
+    let (scheme, rest) = match url.split_once("://") {
+        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+        None => ("ssh".to_owned(), url),
+    };
+    // `user:password@` is never kept.
+    let (host_part, path) = if scheme == "ssh" && !url.contains("://") {
+        // `git@host:group/project.git`: the colon ends the host.
+        let (host, path) = rest.split_once(':')?;
+        (host.rsplit_once('@').map_or(host, |(_, host)| host), path)
+    } else {
+        let (authority, path) = rest.split_once('/')?;
+        (
+            authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, host)| host),
+            path,
+        )
+    };
+    let host = if scheme == "http" || scheme == "https" {
+        host_part
+    } else {
+        // A port is the SSH server's, not the web server's.
+        host_part
+            .rsplit_once(':')
+            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
+            .map_or(host_part, |(host, _)| host)
+    };
+    let path = path
+        .trim_matches('/')
+        .trim_end_matches(".git")
+        .trim_end_matches('/');
+    if host.is_empty() || path.is_empty() || path.contains(char::is_whitespace) {
+        return None;
+    }
+    let web = if scheme == "http" { "http" } else { "https" };
+    Some((format!("{web}://{host}/api/v4"), path.to_owned()))
+}
+
+/// The API's spelling of a project path: a numeric id as it is, a path with
+/// its `/` as `%2F`.
+fn encode(project: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for byte in project.trim_matches('/').bytes() {
+        match byte {
+            b'/' => out.push_str("%2F"),
+            b'-' | b'_' | b'.' => out.push(char::from(byte)),
+            b if b.is_ascii_alphanumeric() => out.push(char::from(b)),
+            other => {
+                let _ = write!(out, "%{other:02X}");
+            }
+        }
+    }
+    out
+}
+
+/// The group's process mode from GitLab, through the proxy and CA bundles
+/// the environment names. The token goes in the `PRIVATE-TOKEN` header only
+/// and is in no message. `Err` says in words why GitLab was not asked or did
+/// not answer.
+pub fn fetch(
+    group_url: &str,
+    token: &str,
+    env: &Environment,
+    proxy: Option<&str>,
+) -> Result<Outcome, String> {
+    let settings = HttpSettings {
+        timeout: TIMEOUT,
+        ..HttpSettings::default()
+    };
+    let host = group_url
+        .split_once("://")
+        .map_or(group_url, |(_, rest)| rest)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("gitlab");
+    let label = TenantLabel::new("gitlab", host);
+    let client =
+        HttpClient::new(&label, &settings, env, proxy).map_err(|error| error.to_string())?;
+    let stopped = || "the request stopped unexpectedly".to_owned();
+    opentide_connectors::runtime::sync_call(|| {
+        opentide_connectors::runtime::block_on(async {
+            let cancel = CancellationToken::new();
+            let request = client
+                .request(opentide_connectors::transport::Method::GET, group_url)
+                .header("PRIVATE-TOKEN", token)
+                .build()
+                .map_err(|error| error.to_string())?;
+            let answer = client
+                .send(request, &cancel)
+                .await
+                .map_err(|error| error.to_string())?;
+            let status = answer.status().as_u16();
+            let body = client
+                .bytes(answer, &cancel)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(outcome_of(status, &body))
+        })
+        .unwrap_or_else(|_| Err(stopped()))
+    })
+    .unwrap_or_else(|_| Err(stopped()))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    #[test]
+    fn only_oldest_first_passes() {
+        let answer = |mode: &str| format!(r#"{{"id": 1, "key": "x", "process_mode": "{mode}"}}"#);
+        assert_eq!(
+            outcome_of(200, answer("oldest_first").as_bytes()),
+            Outcome::Ordered
+        );
+        for mode in ["unordered", "newest_first", "newest_ready_first"] {
+            assert_eq!(
+                outcome_of(200, answer(mode).as_bytes()),
+                Outcome::Other(mode.to_owned())
+            );
+        }
+        for body in ["{}", "[]", "<html>", r#"{"process_mode": 1}"#] {
+            assert!(matches!(
+                outcome_of(200, body.as_bytes()),
+                Outcome::Unexpected(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_missing_group_a_refused_token_and_other_statuses_are_told_apart() {
+        assert_eq!(outcome_of(404, b"{}"), Outcome::Missing);
+        assert_eq!(outcome_of(401, b""), Outcome::Refused(401));
+        assert_eq!(outcome_of(403, b""), Outcome::Refused(403));
+        assert_eq!(
+            outcome_of(502, b""),
+            Outcome::Unexpected("GitLab answered HTTP 502".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_project_is_read_from_origin_in_every_spelling() {
+        let api = "https://gitlab.example.com/api/v4";
+        for origin in [
+            "https://gitlab.example.com/detections/catalogue.git",
+            "https://user:secret@gitlab.example.com/detections/catalogue",
+            "git@gitlab.example.com:detections/catalogue.git",
+            "ssh://git@gitlab.example.com:2222/detections/catalogue.git",
+            "https://gitlab.example.com/detections/catalogue/",
+        ] {
+            assert_eq!(
+                project_of(Some(origin), None),
+                Some(Project {
+                    api: api.to_owned(),
+                    id: "detections%2Fcatalogue".to_owned()
+                }),
+                "{origin}"
+            );
+        }
+        // A subgroup keeps every segment; an https port stays; http stays http.
+        assert_eq!(
+            project_of(Some("http://gitlab.local:8080/a/b/c.git"), None),
+            Some(Project {
+                api: "http://gitlab.local:8080/api/v4".to_owned(),
+                id: "a%2Fb%2Fc".to_owned()
+            })
+        );
+        // The named project replaces origin's path, not its host.
+        assert_eq!(
+            project_of(Some("git@gitlab.example.com:old/name.git"), Some(" 4321 ")),
+            Some(Project {
+                api: api.to_owned(),
+                id: "4321".to_owned()
+            })
+        );
+        assert_eq!(project_of(None, Some("a/b")), None);
+        assert_eq!(project_of(Some("not a url"), None), None);
+        assert_eq!(project_of(Some("https://host/"), None), None);
+    }
+
+    #[test]
+    fn the_group_url_is_the_documented_endpoint() {
+        let project = project_of(Some("git@gitlab.example.com:g/p.git"), None).unwrap();
+        assert_eq!(
+            project.url(),
+            "https://gitlab.example.com/api/v4/projects/g%2Fp/resource_groups/opentide-production"
+        );
+    }
+
+    /// One answer from a listener on a free port: the port, and what was asked.
+    pub(crate) fn serve(status: &str, body: &str) -> (u16, std::thread::JoinHandle<String>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let answer = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !asked.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                asked.extend_from_slice(&chunk[..read]);
+            }
+            stream.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8_lossy(&asked).into_owned()
+        });
+        (port, handle)
+    }
+
+    fn group_url(port: u16) -> String {
+        format!("http://127.0.0.1:{port}/api/v4/projects/7/resource_groups/opentide-production")
+    }
+
+    #[test]
+    fn the_mode_is_read_with_the_token_in_a_header() {
+        let environment = Environment::from_pairs([("NO_PROXY", "127.0.0.1")]);
+        for (status, body, expected) in [
+            (
+                "200 OK",
+                r#"{"process_mode": "unordered"}"#,
+                Outcome::Other("unordered".to_owned()),
+            ),
+            (
+                "200 OK",
+                r#"{"process_mode": "oldest_first"}"#,
+                Outcome::Ordered,
+            ),
+            (
+                "404 Not Found",
+                r#"{"message": "404 Not found"}"#,
+                Outcome::Missing,
+            ),
+        ] {
+            let (port, asked) = serve(status, body);
+            let outcome = fetch(&group_url(port), "glpat-secret", &environment, None).unwrap();
+            assert_eq!(outcome, expected);
+            let request = asked.join().unwrap().to_lowercase();
+            assert!(
+                request.starts_with("get /api/v4/projects/7/resource_groups/opentide-production ")
+            );
+            assert!(request.contains("private-token: glpat-secret"), "{request}");
+        }
+    }
+
+    #[test]
+    fn an_unreachable_gitlab_is_an_error_that_does_not_quote_the_token() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/api/v4/projects/7/resource_groups/opentide-production",
+            listener.local_addr().unwrap().port()
+        );
+        drop(listener);
+        let environment = Environment::from_pairs([("NO_PROXY", "127.0.0.1")]);
+        let error = fetch(&url, "glpat-secret", &environment, None).unwrap_err();
+        assert!(!error.contains("glpat-secret"), "{error}");
+    }
+}
