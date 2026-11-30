@@ -801,6 +801,10 @@ pub mod codes {
     /// entry in [`ALL`], its sentence in [`describe`] (#1960) and, for a
     /// code whose findings carry a suggestion, its [`suggestion_kind`]
     /// (`suggests Replacement` or `suggests Step`, #1950).
+    ///
+    /// The table below has one `// --- <language or area>` section each, and a new code goes at
+    /// the end of its own section: two changes that add codes for different languages then touch
+    /// different lines, so they never conflict (#2028). [`ALL`] lists the codes in that order.
     macro_rules! codes {
         ($($(#[$meta:meta])* $name:ident = $code:literal $(suggests $kind:ident)? => $text:literal;)*) => {
             $($(#[$meta])* pub const $name: &str = $code;)*
