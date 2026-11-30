@@ -231,6 +231,73 @@ mod tests {
     }
 
     #[test]
+    fn arg_max_star_follows_kustos_naming_of_the_by_keys() {
+        // Measured with Microsoft's own KQL parser (12.4.1, analysing a
+        // table of these columns, 2026-11-30, #1892):
+        // a `by` key that is a column, aliased or not, is left out of the
+        // `*`; a computed key is not, and neither is a column the aggregate
+        // names itself.
+        let table = "datatable(Timestamp: datetime, DeviceId: string, DeviceName: string, \
+                     ReportId: long, FileName: string) [] | summarize ";
+        for (tail, expected) in [
+            (
+                "arg_max(Timestamp, *) by DeviceId",
+                "DeviceId, Timestamp, DeviceName, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, *) by DeviceId, DeviceName",
+                "DeviceId, DeviceName, Timestamp, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, *) by Dev = DeviceId",
+                "Dev, Timestamp, DeviceName, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, *) by Dev = (DeviceId)",
+                "Dev, Timestamp, DeviceName, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, *) by Dev = tostring(DeviceId)",
+                "Dev, Timestamp, DeviceName, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, *) by Dev = toupper(DeviceId)",
+                "Dev, Timestamp, DeviceId, DeviceName, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, *) by Dev = DeviceId, Name = DeviceName",
+                "Dev, Name, Timestamp, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, *) by Hour = bin(Timestamp, 1h)",
+                "Hour, Timestamp, DeviceId, DeviceName, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, *) by bin(Timestamp, 1h)",
+                "Timestamp, Timestamp1, DeviceId, DeviceName, ReportId, FileName",
+            ),
+            (
+                "arg_max(Timestamp, DeviceId) by DeviceId",
+                "DeviceId, Timestamp, DeviceId1",
+            ),
+            (
+                "C = count(), arg_max(Timestamp, *) by DeviceId",
+                "DeviceId, C, Timestamp, DeviceName, ReportId, FileName",
+            ),
+            (
+                "arg_min(Timestamp, *) by DeviceId",
+                "DeviceId, Timestamp, DeviceName, ReportId, FileName",
+            ),
+        ] {
+            assert_eq!(
+                exactly(&format!("{table}{tail}")).join(", "),
+                expected,
+                "{tail}"
+            );
+        }
+    }
+
+    #[test]
     fn arg_max_star_leaves_out_the_by_keys_and_is_as_sure_as_its_input() {
         // Kusto's arg_max example: `arg_max(Version, *) by Fruit` returns
         // Fruit, Version, Color, with no Fruit1.
