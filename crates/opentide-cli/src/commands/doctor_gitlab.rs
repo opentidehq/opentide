@@ -165,9 +165,11 @@ fn encode(project: &str) -> String {
 }
 
 /// The group's process mode from GitLab, through the proxy and CA bundles
-/// the environment names. The token goes in the `PRIVATE-TOKEN` header only
-/// and is in no message. `Err` says in words why GitLab was not asked or did
-/// not answer.
+/// the environment names, except that a request to this machine goes direct:
+/// a proxy would receive the token in clear over `http://`, and could not
+/// reach this machine's listener anyway. The token goes in the
+/// `PRIVATE-TOKEN` header only and is in no message. `Err` says in words why
+/// GitLab was not asked or did not answer.
 pub fn fetch(
     group_url: &str,
     token: &str,
@@ -178,20 +180,23 @@ pub fn fetch(
         timeout: TIMEOUT,
         ..HttpSettings::default()
     };
-    let host = group_url
-        .split_once("://")
-        .map_or(group_url, |(_, rest)| rest)
-        .split(['/', ':'])
-        .next()
-        .unwrap_or("gitlab");
-    let label = TenantLabel::new("gitlab", host);
-    let client =
-        HttpClient::new(&label, &settings, env, proxy).map_err(|error| error.to_string())?;
-    if group_url.starts_with("http://") && !is_loopback(host) {
+    let parsed =
+        url::Url::parse(group_url).map_err(|_| "the GitLab URL is not valid".to_owned())?;
+    // `host_str` keeps an IPv6 address's brackets (`[::1]`), as `is_loopback` reads it.
+    let host = parsed.host_str().unwrap_or("gitlab");
+    let loopback = is_loopback(host);
+    if parsed.scheme() == "http" && !loopback {
         return Err(format!(
             "not sending the token to {host} over http: the API is read over https"
         ));
     }
+    let label = TenantLabel::new("gitlab", host);
+    let client = if loopback {
+        HttpClient::direct(&label, &settings, env)
+    } else {
+        HttpClient::new(&label, &settings, env, proxy)
+    }
+    .map_err(|error| error.to_string())?;
     let stopped = || "the request stopped unexpectedly".to_owned();
     opentide_connectors::runtime::sync_call(|| {
         opentide_connectors::runtime::block_on(async {
@@ -379,6 +384,73 @@ pub(crate) mod tests {
             );
             assert!(request.contains("private-token: glpat-secret"), "{request}");
         }
+    }
+
+    /// A request to this machine never goes through a proxy, whether the
+    /// environment or `--proxy` names it: the stand-in proxy is not asked,
+    /// and the token reaches GitLab's listener in its header.
+    #[test]
+    fn a_loopback_origin_bypasses_every_proxy() {
+        for (variable, explicit) in [
+            ("HTTP_PROXY", false),
+            ("http_proxy", false),
+            ("ALL_PROXY", false),
+            ("OPENTIDE_PROXY", false),
+            ("HTTP_PROXY", true),
+        ] {
+            let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            proxy.set_nonblocking(true).unwrap();
+            let proxy_url = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
+            let environment = if explicit {
+                Environment::from_pairs([("HTTP_PROXY", "http://127.0.0.1:9")])
+            } else {
+                Environment::from_pairs([(variable, proxy_url.as_str())])
+            };
+            let (port, asked) = serve("200 OK", r#"{"process_mode": "unordered"}"#);
+            let outcome = fetch(
+                &group_url(port),
+                "glpat-secret",
+                &environment,
+                explicit.then_some(proxy_url.as_str()),
+            );
+            assert_eq!(
+                outcome,
+                Ok(Outcome::Other("unordered".to_owned())),
+                "{variable} explicit={explicit}"
+            );
+            assert!(
+                proxy.accept().is_err(),
+                "the proxy was asked ({variable}, explicit={explicit})"
+            );
+            let request = asked.join().unwrap().to_lowercase();
+            assert!(request.contains("private-token: glpat-secret"), "{request}");
+        }
+    }
+
+    /// `http://[::1]` is this machine: the host is `[::1]`, not `[`, so the
+    /// token is not refused as going to another host. Nothing listens, so the
+    /// answer is a failed connection.
+    #[test]
+    fn a_bracketed_ipv6_loopback_origin_is_this_machine() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let url =
+            format!("http://[::1]:{port}/api/v4/projects/7/resource_groups/opentide-production");
+        let environment = Environment::from_pairs([("NO_PROXY", "*")]);
+        let error = fetch(&url, "glpat-secret", &environment, None).unwrap_err();
+        assert!(!error.contains("over http"), "{error}");
+        assert!(!error.contains("glpat-secret"), "{error}");
+        // Another IPv6 host is still another host.
+        let error = fetch(
+            "http://[2001:db8::1]/api/v4/projects/7/resource_groups/opentide-production",
+            "glpat-secret",
+            &environment,
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("over http"), "{error}");
+        assert!(error.contains("[2001:db8::1]"), "{error}");
     }
 
     #[test]
