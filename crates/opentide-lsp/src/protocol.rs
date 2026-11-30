@@ -457,7 +457,7 @@ pub(crate) fn run(
     source: &mut dyn Source,
     writer: &mut dyn Write,
     session: &mut Session,
-) -> anyhow::Result<bool> {
+) -> io::Result<bool> {
     let mut driver = Driver::default();
     session.set_input_probe(source.probe());
     while let Some(batch) = source.next_batch()? {
