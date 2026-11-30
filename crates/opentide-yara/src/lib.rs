@@ -153,10 +153,7 @@ impl Finding {
     }
 }
 
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 #[cfg(debug_assertions)]
 thread_local! {
@@ -211,15 +208,11 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
+    ) -> AnalyzeResult {
         let ctx = Dialect::for_platform(setting.platform)
             .map(Context::for_profile)
             .unwrap_or_default();
-        let r = analyze_with(source, &ctx);
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+        analyze_with(source, &ctx)
     }
 
     fn highlight(&self, source: &str) -> Vec<HighlightToken> {

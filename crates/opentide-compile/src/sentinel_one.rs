@@ -88,16 +88,17 @@ pub fn without_nulls(value: Json) -> Json {
 
 /// The rule body `rule` deploys to `tenant` (`DetectionRule`: `data` and
 /// `filter`), `null` values left out.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, CompileError> {
     let Some(block) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Err(bare());
     };
-    let mut name = Json::Str(rule.name.clone());
-    let mut description = Json::Str(rule.description().to_owned());
-    let mut expiration_mode = "Permanent";
-    let mut rule_severity = Json::Str(severity(rule.alert_severity())?.to_owned());
-    let mut expiration = Json::Null;
+    let mut basics = Basics {
+        name: Json::Str(rule.name.clone()),
+        description: Json::Str(rule.description().to_owned()),
+        expiration_mode: "Permanent",
+        severity: Json::Str(severity(rule.alert_severity())?.to_owned()),
+        expiration: Json::Null,
+    };
     let status = block
         .get("status")
         .and_then(Json::as_str)
@@ -108,21 +109,69 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, Compil
         "Active"
     };
     if let Some(details) = block.get("details").filter(|details| details.is_filled()) {
+        basics.apply(details);
+    }
+    let (treat_as_threat, network_quarantine) = response_settings(block);
+    let condition = block.get("condition");
+    let mut cool_off = Json::Null;
+    if let Some(span) = text(condition, "cool_off") {
+        let mut settings = Object::new();
+        settings.insert("renotifyMinutes".into(), Json::Int(minutes(span)?));
+        cool_off = Json::Object(settings);
+    }
+    let mut data = Object::new();
+    data.insert("expirationMode".into(), basics.expiration_mode.into());
+    data.insert("name".into(), basics.name);
+    data.insert("description".into(), basics.description);
+    let (s1ql, correlation_params) = condition_fields(condition, &mut data)?;
+    data.insert("severity".into(), basics.severity);
+    data.insert("status".into(), rule_status.into());
+    data.insert("networkQuarantine".into(), network_quarantine);
+    data.insert("treatAsThreat".into(), treat_as_threat);
+    data.insert("queryLang".into(), "2.0".into());
+    data.insert("s1ql".into(), s1ql);
+    data.insert("expiration".into(), basics.expiration);
+    data.insert("coolOffSetting".into(), cool_off);
+    data.insert("correlationParams".into(), correlation_params);
+    let filter = target_filter(tenant)?;
+    let mut body = Object::new();
+    body.insert("data".into(), Json::Object(data));
+    body.insert("filter".into(), Json::Object(filter));
+    Ok(without_nulls(Json::Object(body)))
+}
+
+/// What a rule's `details` may override of its own name, description and
+/// severity, and the expiration it sets.
+struct Basics {
+    name: Json,
+    description: Json,
+    expiration_mode: &'static str,
+    severity: Json,
+    expiration: Json,
+}
+
+impl Basics {
+    /// The filled members of the block's `details`.
+    fn apply(&mut self, details: &Json) {
         if let Some(value) = details.get("name").filter(|value| value.is_filled()) {
-            name = value.clone();
+            self.name = value.clone();
         }
         if let Some(value) = details.get("description").filter(|value| value.is_filled()) {
-            description = value.clone();
+            self.description = value.clone();
         }
         if let Some(value) = details.get("severity").filter(|value| value.is_filled()) {
-            rule_severity = value.clone();
+            self.severity = value.clone();
         }
         if let Some(value) = details.get("expiration").filter(|value| value.is_filled()) {
-            expiration_mode = "Temporary";
-            expiration = value.clone();
+            self.expiration_mode = "Temporary";
+            self.expiration = value.clone();
         }
     }
-    let (treat_as_threat, network_quarantine) = match block
+}
+
+/// `treatAsThreat` and `networkQuarantine`, from the block's `response`.
+fn response_settings(block: &Json) -> (Json, Json) {
+    match block
         .get("response")
         .filter(|response| response.is_filled())
     {
@@ -141,21 +190,18 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, Compil
             )
         }
         None => (Json::Null, Json::Null),
-    };
-    let condition = block.get("condition");
-    let mut cool_off = Json::Null;
-    if let Some(span) = text(condition, "cool_off") {
-        let mut settings = Object::new();
-        settings.insert("renotifyMinutes".into(), Json::Int(minutes(span)?));
-        cool_off = Json::Object(settings);
     }
+}
+
+/// `queryType` (put in `data`) and the query of a single-event or a
+/// correlation condition: `s1ql` and `correlationParams`.
+fn condition_fields(
+    condition: Option<&Json>,
+    data: &mut Object,
+) -> Result<(Json, Json), CompileError> {
     let kind = condition
         .and_then(|condition| condition.get("type"))
         .and_then(Json::as_str);
-    let mut data = Object::new();
-    data.insert("expirationMode".into(), expiration_mode.into());
-    data.insert("name".into(), name);
-    data.insert("description".into(), description);
     let mut s1ql = Json::Null;
     let mut correlation_params = Json::Null;
     match kind {
@@ -216,15 +262,11 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, Compil
         }
         _ => return Err(bare()),
     }
-    data.insert("severity".into(), rule_severity);
-    data.insert("status".into(), rule_status.into());
-    data.insert("networkQuarantine".into(), network_quarantine);
-    data.insert("treatAsThreat".into(), treat_as_threat);
-    data.insert("queryLang".into(), "2.0".into());
-    data.insert("s1ql".into(), s1ql);
-    data.insert("expiration".into(), expiration);
-    data.insert("coolOffSetting".into(), cool_off);
-    data.insert("correlationParams".into(), correlation_params);
+    Ok((s1ql, correlation_params))
+}
+
+/// The tenant's `filter`: its site, else its account.
+fn target_filter(tenant: &Json) -> Result<Object, CompileError> {
     let mut filter = Object::new();
     if let Some(site) = deploy::setup(tenant, "site_id").filter(|site| site.is_filled()) {
         filter.insert("accountIds".into(), Json::Null);
@@ -244,10 +286,7 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, Compil
             "the tenant sets neither site_id nor account_id",
         ));
     }
-    let mut body = Object::new();
-    body.insert("data".into(), Json::Object(data));
-    body.insert("filter".into(), Json::Object(filter));
-    Ok(without_nulls(Json::Object(body)))
+    Ok(filter)
 }
 
 /// The id the deployment state records, which must be an integer.

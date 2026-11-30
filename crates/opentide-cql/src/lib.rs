@@ -42,7 +42,7 @@ pub use syntax::{Lang, SyntaxKind, SyntaxNode, SyntaxToken};
 pub use assist::{completions, hover, signature_help};
 
 use opentide_core::{ByteSpan, Diagnostic, Range, codes, span_to_range};
-use opentide_highlight::{HighlightSpec, HighlightToken};
+use opentide_highlight::HighlightSpec;
 use opentide_parse::{ErrorKind, SyntaxError};
 use rowan::TextRange;
 use syntax::SyntaxKind as K;
@@ -73,11 +73,7 @@ impl Profile {
     };
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// Whether `source` parses without an error: the parse alone, with no
 /// analysis, for the throughput benchmark (`cargo bench --bench throughput`, ADR
@@ -152,17 +148,13 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
+    ) -> AnalyzeResult {
         let profile = if setting.profile == opentide_highlight::Profile::Rule {
             Profile::CORRELATION_RULE
         } else {
             Profile::default()
         };
-        let r = analyze_with(source, &profile);
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+        analyze_with(source, &profile)
     }
 
     fn hover(

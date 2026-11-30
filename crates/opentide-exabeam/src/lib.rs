@@ -56,11 +56,7 @@ impl Context {
     };
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// The codes exabeam-1.0 lists as warnings; every other `exabeam_*` code of
 /// the language is an error.
@@ -100,17 +96,13 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
+    ) -> AnalyzeResult {
         let ctx = if setting.profile == opentide_highlight::Profile::Rule {
             Context::RULE
         } else {
             Context::SEARCH
         };
-        let r = analyze_with(source, &ctx);
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+        analyze_with(source, &ctx)
     }
 
     fn highlight(&self, source: &str) -> Vec<HighlightToken> {

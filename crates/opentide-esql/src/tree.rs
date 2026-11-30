@@ -148,12 +148,12 @@ pub(crate) fn token_name(kind: K, text: &str) -> &'static str {
 }
 
 thread_local! {
-    /// The parses on this thread: [`parses`].
+    /// The parses on this thread: [`parse_count`].
     static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many queries this thread has parsed.
-pub(crate) fn parses() -> usize {
+pub(crate) fn parse_count() -> usize {
     PARSES.get()
 }
 

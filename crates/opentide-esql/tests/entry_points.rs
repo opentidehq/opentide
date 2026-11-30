@@ -181,9 +181,9 @@ fn an_unknown_name_is_suggested_once_per_query() {
 fn every_entry_point_parses_once() {
     let source = "FROM logs-* | WHERE a.b == \"x\" | EVAL c = TO_LOWER(a.b) | KEEP a.*, c";
     let parses = |run: &dyn Fn()| {
-        let before = opentide_esql::parses();
+        let before = opentide_esql::parse_count();
         run();
-        opentide_esql::parses() - before
+        opentide_esql::parse_count() - before
     };
     let entry_points: [(&str, &dyn Fn()); 8] = [
         ("analyze", &|| drop(analyze(source))),
@@ -215,18 +215,18 @@ fn every_entry_point_parses_once() {
 #[test]
 fn one_text_is_parsed_once_across_entry_points() {
     let source = "FROM logs-* | WHERE host.name == \"a\" | KEEP host.*";
-    let before = opentide_esql::parses();
+    let before = opentide_esql::parse_count();
     analyze(source);
     output_columns(source);
     ecs_diagnostics(source);
     hover(source, 25);
     completions(source, source.len());
-    assert_eq!(opentide_esql::parses() - before, 1);
+    assert_eq!(opentide_esql::parse_count() - before, 1);
     // A different text: its own tree, never the last one's.
     assert_eq!(
         source_indices("FROM other-index"),
         Some(vec!["other-index".to_string()])
     );
-    assert_eq!(opentide_esql::parses() - before, 2);
+    assert_eq!(opentide_esql::parse_count() - before, 2);
     assert_eq!(source_indices(source), Some(vec!["logs-*".to_string()]));
 }
