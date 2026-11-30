@@ -41,6 +41,22 @@ request:
    (exit code, error code, the fields of a JSON envelope, the files written) is still there.
 4. A user-visible change has its `CHANGELOG.md` entry ([`release-notes`](../release-notes/SKILL.md)).
 
+### A new diagnostic code
+
+A code added to `opentide_core::codes` moves two generated lists, which every change that adds a
+code regenerates, so a conflict in either is one command away from resolved (#2028): the
+diagnostics reference, `docs/cli/diagnostics.md`, and the `opentide explain` list snapshot
+(`cli_snapshots/explain/json__none__list.snap`, which holds every code, sorted). After a merge
+or a rebase that conflicted in either file, take the base's version of both and run
+
+```bash
+cargo xtask codegen
+INSTA_UPDATE=always cargo test -p opentide-cli --test cli_snapshots -- explain
+git diff --stat   # only the two files, and only the lines of your codes
+```
+
+then read the diff as in step 2 above: each added line is one of your codes.
+
 The cases on the generated workspaces (`fault`, `fault-lint`, `heavy-small`) need
 `OPENTIDE_REPLAY_FIXTURES`: the README's "Snapshots" section has the commands.
 

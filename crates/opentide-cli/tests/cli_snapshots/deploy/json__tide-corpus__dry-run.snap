@@ -253,6 +253,64 @@ exit: 0
             "type": "query"
           }
         },
+        "bodies": {
+          "staging": {
+            "block": {
+              "building_block": false,
+              "enabled": true,
+              "index": [
+                "logs-*"
+              ],
+              "language": "kuery",
+              "name": "",
+              "query": "process.name: \"powershell.exe\"\n",
+              "scheduling": {
+                "interval": "5m",
+                "lookback": "1m"
+              },
+              "schema": "platform::elastic::1.0",
+              "status": "STAGING",
+              "type": "query"
+            },
+            "payload": {
+              "description": "Simulated Elastic rule for CLI E2E corpus.",
+              "enabled": true,
+              "from": "now-6m",
+              "index": [
+                "logs-*"
+              ],
+              "interval": "5m",
+              "language": "kuery",
+              "name": "Elastic KQL Rule",
+              "query": "process.name: \"powershell.exe\"",
+              "risk_score": 73,
+              "rule_id": "00000000-0000-4000-8003-000000000009",
+              "severity": "high",
+              "tags": [
+                "opentide"
+              ],
+              "threat": [
+                {
+                  "framework": "MITRE ATT&CK",
+                  "tactic": {
+                    "id": "TA0002",
+                    "name": "Execution",
+                    "reference": "https://attack.mitre.org/tactics/TA0002/"
+                  },
+                  "technique": [
+                    {
+                      "id": "T1059",
+                      "name": "Command and Scripting Interpreter",
+                      "reference": "https://attack.mitre.org/techniques/T1059"
+                    }
+                  ]
+                }
+              ],
+              "to": "now",
+              "type": "query"
+            }
+          }
+        },
         "name": "Elastic KQL Rule",
         "tenant": "staging",
         "uuid": "00000000-0000-4000-8003-000000000009"
@@ -537,6 +595,31 @@ exit: 0
             "mitre_execution",
             "maturity_incubating"
           ]
+        },
+        "bodies": {
+          "staging": {
+            "description": "Simulated Sysdig Secure Falco rule for CLI E2E corpus: a shell spawned in a container.",
+            "details": {
+              "append": false,
+              "condition": {
+                "components": [],
+                "condition": "spawned_process and container and proc.name in ( bash, sh, zsh )"
+              },
+              "output": "Sysdig Falco Rule | evt_type=%evt.type user=%user.name user_uid=%user.uid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname command=%proc.cmdline terminal=%proc.tty container_id=%container.id container_name=%container.name image=%container.image.repository",
+              "priority": "warning",
+              "ruleType": "FALCO",
+              "source": "syscall"
+            },
+            "name": "Sysdig Falco Rule",
+            "tags": [
+              "container",
+              "shell",
+              "T1059.004",
+              "T1059",
+              "mitre_execution",
+              "maturity_incubating"
+            ]
+          }
         },
         "name": "Sysdig Falco Rule",
         "tenant": "staging",

@@ -17,8 +17,8 @@ use super::sharing::REDACTION_MARKER;
 use super::types::{
     ElasticVersionPattern, EnvPlaceholder, GravityZoneIdPattern, GraylogIdPattern,
     GraylogNamePattern, HttpUrlPattern, HttpsUrlPattern, Matching, MispNamePattern, NonEmptyList,
-    NonEmptyString, OrganisationUuidPattern, PositiveFloat, RunStrategyName, SslWordPattern,
-    StatusStrategyName, TargetAliasPattern,
+    NonEmptyString, NonNegativeInt, OrganisationUuidPattern, PositiveFloat, RunStrategyName,
+    SslWordPattern, StatusStrategyName, TargetAliasPattern,
 };
 use crate::FromNode;
 use crate::error::{ErrorKind, PathSegment};
@@ -94,6 +94,35 @@ impl Default for PromotionSettings {
     }
 }
 
+/// The most rules a deploy changes on one tenant without being asked
+/// (`--allow-bulk`).
+pub const DEFAULT_MAX_CHANGED_RULES: i64 = 50;
+
+fn max_changed_rules() -> NonNegativeInt {
+    NonNegativeInt(DEFAULT_MAX_CHANGED_RULES)
+}
+
+/// `[deployment]`.
+#[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeploymentSettings {
+    /// The most rules a deploy may create, update, disable or delete on one
+    /// tenant unless `--allow-bulk` (or `OPENTIDE_ALLOW_BULK=1`) is given: a
+    /// migration or reformat that touches every rule file stops before it
+    /// reaches a tenant. `0` turns the guard off. A run with `--all` is
+    /// exempt.
+    #[serde(default = "max_changed_rules")]
+    pub max_changed_rules: NonNegativeInt,
+}
+
+impl Default for DeploymentSettings {
+    fn default() -> Self {
+        Self {
+            max_changed_rules: max_changed_rules(),
+        }
+    }
+}
+
 /// `[debug]`: no key. `mdr_test_uuids` and `ssl_enabled` were retired, as
 /// `proxy_enabled` was before them: nothing read them, so each is an unknown
 /// key.
@@ -113,6 +142,9 @@ pub struct DeploymentConfiguration {
     /// Status promotion on deploy.
     #[serde(default)]
     pub promotion: PromotionSettings,
+    /// What a deploy does on its own.
+    #[serde(default)]
+    pub deployment: DeploymentSettings,
     /// Settings read in debug mode.
     #[serde(default)]
     pub debug: DebugSettings,

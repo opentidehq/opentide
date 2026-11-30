@@ -37,6 +37,9 @@ Serial output is easier to read: `PYTEST_WORKERS=0 scripts/ci-local.sh`.
 - **ty after a ty bump** — usually a rule rename; see [`uv`](../uv/SKILL.md) "Dependency upgrades".
 - **Vocab drift gate** — bundled vocabulary is generated from `opentidehq/specifications`;
   fix it upstream and re-sync with `cargo xtask vocab sync`, never by hand.
+- **Changelog fragments** (the docs job's `tests/test_docs/test_changelog_fragments.py`): `uv run
+  python scripts/build/changelog.py check` names the file and line; the rules are in
+  `changelog.d/README.md`.
 - **Fails on `development` too** — not this PR's. Say so once on the PR with the failing
   check and link the fix if one exists; port the fix into this PR when it is small.
 
@@ -56,8 +59,9 @@ runner lost) and treat a second failure as real.
 1. `scripts/ci-local.sh --full` green (it is the pre-push hook; cloud sessions don't install it).
 2. The diff passes [`review-checklist`](../review-checklist/SKILL.md), including a regression
    test that fails without the fix.
-3. User-visible change → `## [Unreleased]` in `CHANGELOG.md`
-   ([`release-notes`](../release-notes/SKILL.md)); CLI/MCP/SDK surface change →
+3. User-visible change → a changelog fragment in `changelog.d/` (`crates/changelog.d/` for the
+   engine), never an edit of `CHANGELOG.md` ([`release-notes`](../release-notes/SKILL.md)); run
+   `uv run python scripts/build/changelog.py check`; CLI/MCP/SDK surface change →
    `docs/` ([`docs-maintenance`](../docs-maintenance/SKILL.md)).
 4. Conventional Commit subject (`fix(scope): …`), body explains the failure a user saw.
 
@@ -73,6 +77,18 @@ before building anything for it, and say why when you decline.
 A conflict with `development`: merge `origin/development` into the branch, regenerate
 `uv.lock` with `uv lock` if it conflicts, re-run `scripts/ci-local.sh`, push. Stacked PRs
 (base is another branch) merge in the order the stack comment shows.
+
+A conflict in `CHANGELOG.md` or `crates/CHANGELOG.md` means the PR edited `## [Unreleased]`
+directly: take the base's file, and move the PR's entries into fragments (`changelog.d/`,
+`crates/changelog.d/`). Fragments never conflict, because each PR owns its file names. A
+conflict in `codes::ALL` (`crates/opentide-core/src/lib.rs`) keeps both sides' lines, each in its
+language's section; one in `docs/cli/diagnostics.md` or the `explain` list snapshot is regenerated
+([`golden`](../golden/SKILL.md), "A new diagnostic code").
+
+With the merge queue on (`.github/AGENTS.md`, "The merge queue"), a green, reviewed PR is queued
+with **Merge when ready** and needs no update: the queue builds it on top of the PRs ahead and
+runs `PR gate` there. A failed group comes back as a failed check on the PR; fix it as any red
+check.
 
 When several sessions feed one base, the steward's loop (update one PR at a time, merge,
 message every owner the merge unblocks, close an issue the PR fully fixes) is in

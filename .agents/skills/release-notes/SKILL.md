@@ -1,8 +1,8 @@
 ---
 name: release-notes
 description: >-
-  Write and review opentide's release notes: the CHANGELOG.md entries a user-visible change adds
-  under [Unreleased], and at a release the public notes in docs/usage/releases.md and the GitHub
+  Write and review opentide's release notes: the changelog fragments (changelog.d/) a user-visible
+  change adds, which the notes PR folds into CHANGELOG.md's [Unreleased], and at a release the public notes in docs/usage/releases.md and the GitHub
   Release body in .github/release-notes/. Covers the headline, Upgrade and Breaking, the Keep a
   Changelog categories in a fixed order, entries with a bold lead, and what opentide.org/releases
   shows. Use when a change needs a changelog entry, when preparing a release's notes, or when
@@ -21,7 +21,7 @@ the same order; how each file is laid out is under [The files in detail](#the-fi
 
 | File | Written | For | Detail |
 |------|---------|-----|--------|
-| `CHANGELOG.md` | In each pull request with a user-visible change, under `## [Unreleased]` (AGENTS.md, definition of done) | Maintainers, and users who want the whole record | Every change, with its engineering detail and its issue link |
+| `CHANGELOG.md` | One fragment per change in each pull request with a user-visible change (`changelog.d/`), folded under `## [Unreleased]` by the release's notes PR (AGENTS.md, definition of done) | Maintainers, and users who want the whole record | Every change, with its engineering detail and its issue link |
 | `docs/usage/releases.md` | At the release (release-management, Step 1) | Everyone: [opentide.org/releases](https://opentide.org/releases/) renders it | The digest: the headline, the upgrade steps and the changes users notice, about 40 words each |
 | `.github/release-notes/vX.Y.Z.md` | At the release | GitHub Release readers | The digest, with the upgrade commands as a fence, a Before/Now table where behaviour changed, and Verify |
 
@@ -169,9 +169,21 @@ short category.
 - **`opentide serve` answers CLI commands from one warm process** ([#750](https://github.com/opentidehq/opentide/issues/750)). …
 ```
 
-- Add entries under `## [Unreleased]`, in the right part, in the pull request that makes the
-  change. Keep every part's list free of blank lines
-  (`test_the_unreleased_lists_hold_no_blank_lines`).
+That section is what the file holds once the fragments are folded. Its two entries are two files:
+`changelog.d/540-plan-removed.breaking.md` holds the `--plan` item (just the list item) and
+`changelog.d/750-serve.added.md` the `serve` one.
+
+- Add the entry as a **fragment**, in the pull request that makes the change: one file,
+  `changelog.d/<issue>-<slug>.<category>.md`, whose `<category>` is the part (`upgrade`,
+  `breaking`, `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`) and whose text is
+  the entry as it will read, in the house style below. A change in two parts is two files. Do not
+  edit `CHANGELOG.md`: every pull request used to add its entry at the same spot, so each merge
+  made the others conflict (#2028); two fragments never share a name. The format and the check
+  (`uv run python scripts/build/changelog.py check`, which CI runs) are in
+  [`changelog.d/README.md`](../../../changelog.d/README.md). The release's notes PR folds the
+  fragments into `## [Unreleased]`, in the parts' fixed order and in file-name order, and deletes
+  them; entries already written under `## [Unreleased]` keep working. Keep every part's list free
+  of blank lines.
 - The record may carry the detail the digest leaves out, but each entry still starts with a bold
   lead, sits in one part, and links its issue.
 - At the release the section becomes `## [X.Y.Z] — YYYY-MM-DD` with its headline paragraph, and

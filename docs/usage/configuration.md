@@ -23,7 +23,7 @@ You only ever edit **layer 3** — your workspace. You override just the keys yo
 ```
 .opentide/configurations/
 ├── paths.toml              # workspace directory layout
-├── deployment.toml         # statuses + promotion
+├── deployment.toml         # statuses, promotion + the bulk-change guard
 ├── visibility.toml         # what is exposed/deployed
 ├── documentation.toml      # `opentide generate docs` settings
 ├── lint.toml               # `opentide lint` checks and required metadata
@@ -168,6 +168,18 @@ strategies = ["PREVIEW"]
 name = "Primary"
 strategies = ["RELEASE"]
 ```
+
+## Bulk changes
+
+`[deployment]` holds what a deploy does on its own. Today that is one key, `max_changed_rules`: the most rules one deploy may create, update, disable or delete on one tenant. A deploy over it stops before it sends anything, so a migration or reformat that changes every rule file does not reach a tenant unnoticed. The default is 50, and `0` turns the guard off.
+
+```toml
+# .opentide/configurations/deployment.toml
+[deployment]
+max_changed_rules = 50
+```
+
+`opentide deploy --allow-bulk` or `OPENTIDE_ALLOW_BULK=1` goes on anyway, and `--all` is exempt, except for its `--prune` retirements; see [Bulk changes](../cli/deploy.md#bulk-changes).
 
 ## Promotion
 

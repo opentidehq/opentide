@@ -125,6 +125,24 @@ What the three notes files say, and how, is the [`release-notes`](../release-not
 the parts of a version (headline, Upgrade, Breaking, Added, Changed, Deprecated, Removed, Fixed,
 Security, in that order) and how to write each entry. This step is where they go.
 
+#### 0. Fold the changelog fragments
+
+Pull requests add their entries as fragments (`changelog.d/`, `crates/changelog.d/`: one file per
+change, [`changelog.d/README.md`](../../../changelog.d/README.md), #2028), so none conflicts on
+`CHANGELOG.md`. The notes PR starts by folding them into `## [Unreleased]` of `CHANGELOG.md` and
+`crates/CHANGELOG.md`, which also deletes them:
+
+```bash
+uv run python scripts/build/changelog.py check   # every fragment is well formed
+uv run python scripts/build/changelog.py fold    # --dry-run names the files and writes nothing
+```
+
+Each fragment's entries go to the end of their part, in the parts' fixed order and in file-name
+order; entries already under `## [Unreleased]` stay. Read the result as a whole before the next
+step: the order within a part is the files' names, so reorder by hand where the entries read
+better another way. `release.py check` (the guard) refuses a release while a fragment is left, and
+an internal or public candidate's notes quote `[Unreleased]` with the fragments not yet folded in.
+
 #### 1. `CHANGELOG.md` (Keep a Changelog)
 
 Move `[Unreleased]` into a dated version section. Keep an empty `[Unreleased]` heading above it.
@@ -215,6 +233,7 @@ workflow's checkout only.
 ```bash
 scripts/ci-local.sh --quick
 scripts/validate-docs.sh   # if docs changed
+uv run python scripts/build/changelog.py check        # no fragment is left once folded (step 0)
 uv run python scripts/build/release.py check v0.x.y   # what the release guard checks
 python3 scripts/engine/release.py lockstep 0.x.y      # the crates are at the version (Step 0)
 ```
@@ -264,7 +283,7 @@ Run **Publish** on `development` with no inputs:
 
 The run:
 
-1. **Release guard** reads the version from the newest dated `CHANGELOG.md` heading, runs `scripts/build/release.py check v0.x.y` (changelog section and links, `crates/CHANGELOG.md`'s section, `.github/release-notes/v0.x.y.md`, top of `docs/usage/releases.md`, README pin) and `scripts/engine/release.py lockstep 0.x.y`. It refuses a tag or Release that already exists and a run from another branch. For a release or a public candidate it also checks, **before anything is built or published**, that every one of the eleven npm packages exists on registry.npmjs.org (the registry's package document, no authentication): a missing one fails the run with its name and a pointer to publishing.md step 10.5, so PyPI and crates.io never publish for a run npm would then fail. It cannot see npm's trusted-publisher configuration (a signed-in maintainer's, `npm trust list <package>`, expiring after two days without a publish): the step says so.
+1. **Release guard** reads the version from the newest dated `CHANGELOG.md` heading, runs `scripts/build/release.py check v0.x.y` (no changelog fragment left unfolded, changelog section and links, `crates/CHANGELOG.md`'s section, `.github/release-notes/v0.x.y.md`, top of `docs/usage/releases.md`, README pin) and `scripts/engine/release.py lockstep 0.x.y`. It refuses a tag or Release that already exists and a run from another branch. For a release or a public candidate it also checks, **before anything is built or published**, that every one of the eleven npm packages exists on registry.npmjs.org (the registry's package document, no authentication): a missing one fails the run with its name and a pointer to publishing.md step 10.5, so PyPI and crates.io never publish for a run npm would then fail. It cannot see npm's trusted-publisher configuration (a signed-in maintainer's, `npm trust list <package>`, expiring after two days without a publish): the step says so.
 2. **Checks**: every crate built from its package (`cargo package`), the licence scan.
 3. **Builds**: the wheels, the sdist, the npm native packages and tarballs, the GitHub Release's assets (binaries, installers, engine assets, the command line's WASI module `opentide-wasm32-wasip1.wasm` (smoke-tested under wasmtime: `--version` is the release's), SBOMs, `SHA256SUMS`).
 4. **Smoke tests**: `pip install` the wheel and `opentide --version` (Linux, macOS, Windows); a build from the sdist; the npm tarballs published to a throwaway local registry and `npm install @opentide/opentide` in a clean project, which must pick the host's native package, run `npx opentide --version`, load the SDK and type-check (`scripts/engine/npm-local-registry/test.mjs`; Linux, macOS, Windows); `cargo install opentide --features cli` from the crates' packages; the binary installers.
@@ -369,6 +388,7 @@ Link that pull request from the tracking issue in Step 4.
 | Symptom | Cause / fix |
 |--------|-------------|
 | Guard: `v0.x.y is already tagged` | That version is out. Merge the next version's notes PR; to finish publishing the existing tag, run with `checkout_ref=v0.x.y` |
+| Guard: `N changelog fragment(s) are not folded into CHANGELOG.md` | The notes PR skipped step 0 of Step 1, or a PR merged a fragment after it. Run `uv run python scripts/build/changelog.py fold` on a branch from `development`, merge, run again |
 | Guard: `CHANGELOG.md's newest version is …` / `… is missing` / `crates/CHANGELOG.md has no ## [X.Y.Z] …` | The notes PR has not merged, or misses a piece (`release.py check` names it). Fix it on `development` and run again |
 | Guard: `the workspace version in Cargo.toml is …, not 0.x.y` | Step 0: `release.py bump 0.x.y` in a pull request, merged |
 | Guard: `… is not newer than …, the last release` (a candidate) | Bump the workspace past the last release first (Step 0) |
