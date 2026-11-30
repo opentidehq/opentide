@@ -1,4 +1,4 @@
-//! The correctness oracle for the language server's incremental analysis
+//! The correctness check of the language server's incremental analysis
 //! (#1777): after any sequence of edits, what a server that was told of each
 //! change publishes is what a server that starts on the disk as it is now,
 //! with the same documents open, publishes.
@@ -372,7 +372,7 @@ impl Client {
             .into_iter()
             .find(|m| m.get("id") == Some(&json!(id)) && m.get("method").is_none())
             .unwrap_or_else(|| panic!("{method}: no response"));
-        // An error is an answer the oracle cannot compare: it would be the
+        // An error is an answer the comparison cannot use: it would be the
         // same on both servers. (`opentide/__catalogs` is debug-only.)
         assert!(
             response.get("error").is_none() || method == "opentide/__catalogs",
