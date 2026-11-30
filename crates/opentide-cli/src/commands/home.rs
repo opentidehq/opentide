@@ -98,14 +98,14 @@ pub fn gather(version: &str, cwd: &Path, env: &crate::env::Env) -> Facts {
     let repo_root = env.get("OPENTIDE_REPO_ROOT");
     let root = match repo_root.filter(|root| !root.is_empty()) {
         Some(root) => cwd.join(root),
-        None => find_workspace_root(&fs, cwd),
+        None => find_workspace_root(&fs, cwd, &super::ceilings(env)),
     };
     // A workspace when the repository root or the tide workspace holds a
     // marker, the test every command applies (#1996).
     if super::unplaced_root(None, env, cwd).is_some() {
         return Facts {
             version: version.to_owned(),
-            git: git_state(&root),
+            git: git_state(&root, env),
             ..Facts::default()
         };
     }
@@ -146,7 +146,7 @@ pub fn gather(version: &str, cwd: &Path, env: &crate::env::Env) -> Facts {
     });
     Facts {
         version: version.to_owned(),
-        git: git_state(&root),
+        git: git_state(&root, env),
         workspace: Some(root),
         catalogue,
         schemas,
@@ -240,8 +240,8 @@ const GIT_STATUS_POLL: std::time::Duration = std::time::Duration::from_millis(10
 /// The branch and the state of the work tree at `path` (`main, clean`,
 /// `main, 3 changed`); `None` outside a checkout or before its first
 /// commit.
-fn git_state(path: &Path) -> Option<String> {
-    git_state_with(path, std::ffi::OsStr::new("git"))
+fn git_state(path: &Path, env: &crate::env::Env) -> Option<String> {
+    git_state_with(path, std::ffi::OsStr::new("git"), env)
 }
 
 /// [`git_state`], `program` counting the changes. The branch is read with
@@ -249,9 +249,9 @@ fn git_state(path: &Path) -> Option<String> {
 /// work-tree status (the index against HEAD and the disk, untracked files
 /// with the ignore rules), which `program status --porcelain` gives. When
 /// it is missing or slower than [`GIT_STATUS_TIMEOUT`], the branch alone.
-fn git_state_with(path: &Path, program: &std::ffi::OsStr) -> Option<String> {
-    let name = opentide_compile::git::head_name(path)?;
-    let Some(status) = git(program, path, &["status", "--porcelain"]) else {
+fn git_state_with(path: &Path, program: &std::ffi::OsStr, env: &crate::env::Env) -> Option<String> {
+    let name = opentide_compile::git::head_name(path, &env.os_lookup())?;
+    let Some(status) = git(program, path, env, &["status", "--porcelain"]) else {
         // git did not answer: nothing about the tree.
         return Some(name);
     };
@@ -269,8 +269,15 @@ fn git_state_with(path: &Path, program: &std::ffi::OsStr) -> Option<String> {
 
 /// What `program <args>` prints in `path`, if it exits 0 within
 /// [`GIT_STATUS_TIMEOUT`].
-fn git(program: &std::ffi::OsStr, path: &Path, args: &[&str]) -> Option<String> {
-    let mut child = std::process::Command::new(program)
+fn git(
+    program: &std::ffi::OsStr,
+    path: &Path,
+    env: &crate::env::Env,
+    args: &[&str],
+) -> Option<String> {
+    let mut command = std::process::Command::new(program);
+    let mut child = env
+        .steer_git(&mut command)
         .args(args)
         .current_dir(path)
         .stdin(std::process::Stdio::null())
@@ -790,27 +797,40 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let outside = folder.path().join("ailleurs");
         std::fs::create_dir_all(&outside).unwrap();
-        assert_eq!(git_state(&outside), None);
+        assert_eq!(git_state(&outside, &crate::env::Env::default()), None);
         let repo = folder.path().join("dépôt");
         std::fs::create_dir_all(&repo).unwrap();
         git_in(&repo, &["init", "-q", "-b", "fonctionnalité/é"]);
-        assert_eq!(git_state(&repo), None, "no commit yet");
+        assert_eq!(
+            git_state(&repo, &crate::env::Env::default()),
+            None,
+            "no commit yet"
+        );
         std::fs::write(repo.join("a 😀.txt"), "a\n").unwrap();
         git_in(&repo, &["add", "-A"]);
         git_in(&repo, &["commit", "-q", "-m", "a"]);
         let missing = std::ffi::OsStr::new("no-such-git-é");
         assert_eq!(
-            git_state_with(&repo, missing).as_deref(),
+            git_state_with(&repo, missing, &crate::env::Env::default()).as_deref(),
             Some("fonctionnalité/é")
         );
-        assert_eq!(git_state(&repo).as_deref(), Some("fonctionnalité/é, clean"));
+        assert_eq!(
+            git_state(&repo, &crate::env::Env::default()).as_deref(),
+            Some("fonctionnalité/é, clean")
+        );
         std::fs::write(repo.join("b.txt"), "b\n").unwrap();
         assert_eq!(
-            git_state(&repo).as_deref(),
+            git_state(&repo, &crate::env::Env::default()).as_deref(),
             Some("fonctionnalité/é, 1 changed")
         );
         git_in(&repo, &["checkout", "-q", "--detach"]);
-        assert_eq!(git_state_with(&repo, missing).as_deref(), Some("HEAD"));
-        assert_eq!(git_state(&repo).as_deref(), Some("HEAD, 1 changed"));
+        assert_eq!(
+            git_state_with(&repo, missing, &crate::env::Env::default()).as_deref(),
+            Some("HEAD")
+        );
+        assert_eq!(
+            git_state(&repo, &crate::env::Env::default()).as_deref(),
+            Some("HEAD, 1 changed")
+        );
     }
 }

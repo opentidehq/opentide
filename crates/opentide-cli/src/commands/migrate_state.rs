@@ -548,13 +548,17 @@ pub fn run(repo: Option<&str>, env: &Env, cwd: &Path) -> Report {
     let roots = root::resolve(&OsFs, &options);
     let workspace = roots.workspace.clone();
     let rules = rules_dir(&roots);
-    migrate(&workspace, &rules)
+    migrate(&workspace, &rules, &env.os_lookup())
 }
 
 /// Moves every vendor id under `rules_dir` into shards.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-pub fn migrate(workspace: &Path, rules_dir: &Path) -> Report {
-    if let Some(rule) = opentide_compile::git::state_ignore(workspace) {
+pub fn migrate(
+    workspace: &Path,
+    rules_dir: &Path,
+    git_env: opentide_compile::git::OsEnv<'_>,
+) -> Report {
+    if let Some(rule) = opentide_compile::git::state_ignore(workspace, git_env) {
         return refused(&rule);
     }
     let mut migrated: Vec<Json> = Vec::new();
@@ -859,7 +863,7 @@ mod tests {
             "  sentinel_one:\n    rule_id::prod: 12345\n    rule_id_bundle:\n      lab: '678'\n    query: q\n  sentinel:\n    rule_id::soc: abc\n    query: |\n      x\n",
         );
         let dir = workspace(&[("objects/rules/r.yaml", &text)]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
         assert_eq!(
             report.outcome.message,
@@ -882,7 +886,7 @@ mod tests {
         assert_eq!(shard.get("sentinel_one", "lab"), Some("678"));
         assert_eq!(data(&report, "shards_written"), &Json::Int(1));
         // A second run finds nothing left.
-        let again = migrate(dir.path(), &rules(&dir));
+        let again = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(again.outcome.message, "No vendor rule ids left on rules");
         assert_eq!(again.outcome.exit_code, ExitCode::Success);
     }
@@ -892,7 +896,7 @@ mod tests {
         // #1946: the tenant is what follows `rule_id::`, multi-byte or not.
         let text = rule("  sentinel_one:\n    rule_id::prodé😀: 12345\n    query: é😀\n");
         let dir = workspace(&[("objects/rules/é😀.yaml", &text)]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
         let shard = Shard::load(dir.path(), UUID).unwrap();
         assert_eq!(shard.get("sentinel_one", "prodé😀"), Some("12345"));
@@ -907,7 +911,7 @@ mod tests {
             rule("  crowdstrike:\n    rule_id::us: abc\n    query: q\n").replace('\n', "\r\n")
         );
         let dir = workspace(&[("objects/rules/r.yml", &text)]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
         let edited = std::fs::read_to_string(dir.path().join("objects/rules/r.yml")).unwrap();
         assert_eq!(
@@ -923,7 +927,7 @@ mod tests {
     fn a_bad_id_fails_the_rule_and_leaves_it_alone() {
         let text = rule("  sentinel_one:\n    rule_id::lab: \"007\"\n    query: q\n");
         let dir = workspace(&[("objects/rules/r.yaml", &text)]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Failure);
         assert_eq!(report.outcome.status, Status::Failed);
         assert_eq!(
@@ -990,7 +994,7 @@ mod tests {
         ];
         for (configurations, code, message) in cases {
             let dir = workspace(&[("objects/rules/r.yaml", &rule(configurations))]);
-            let report = migrate(dir.path(), &rules(&dir));
+            let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
             assert_eq!(
                 report.outcome.exit_code,
                 ExitCode::Failure,
@@ -1019,7 +1023,7 @@ mod tests {
     fn a_rule_without_a_uuid_cannot_name_a_shard() {
         let text = "name: R\nconfigurations:\n  crowdstrike:\n    rule_id::us: a\n";
         let dir = workspace(&[("objects/rules/r.yaml", text)]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert!(
             report
                 .outcome
@@ -1034,7 +1038,7 @@ mod tests {
         // Another platform's id needs no shard: it is dropped and reported.
         let text = "name: R\nmetadata:\n  uuid: 7\nconfigurations:\n  splunk:\n    rule_id::us: a\n    query: q\n";
         let dir = workspace(&[("objects/rules/r.yaml", text)]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Success);
         let Json::Array(unused) = data(&report, "unused") else {
             panic!("unused")
@@ -1058,7 +1062,7 @@ mod tests {
             ),
             (&format!(".opentide/states/deployment/{UUID}.json"), &shard),
         ]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Failure);
         let Json::Str(detail) = data(&report, "detail") else {
             panic!("detail")
@@ -1078,7 +1082,7 @@ mod tests {
             ),
             (&format!(".opentide/states/deployment/{UUID}.json"), &shard),
         ]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
         assert_eq!(data(&report, "shards_written"), &Json::Int(0));
     }
@@ -1091,7 +1095,7 @@ mod tests {
             ("objects/rules/c.yaml", "# rule_id only in a comment\n"),
         ]);
         std::fs::write(dir.path().join("objects/rules/d.yaml"), b"rule_id: \xff\n").unwrap();
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         let Json::Array(errors) = data(&report, "errors") else {
             panic!("errors")
         };
@@ -1104,7 +1108,7 @@ mod tests {
         let text = rule("  crowdstrike:\n    rule_id::us: a\n    query: q\n")
             .replace("# keep me\n", "# keep\rme\n");
         let dir = workspace(&[("objects/rules/r.yaml", &text)]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Failure);
         assert!(unsupported_breaks("a\u{2028}b"));
         assert!(!unsupported_breaks("a\r\nb\n"));
@@ -1113,7 +1117,7 @@ mod tests {
     #[test]
     fn a_missing_rules_folder_is_a_clean_run() {
         let dir = workspace(&[]);
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.message, "No vendor rule ids left on rules");
         assert_eq!(report.outcome.exit_code, ExitCode::Success);
     }
@@ -1134,7 +1138,7 @@ mod tests {
         if !git.is_ok_and(|status| status.success()) {
             return;
         }
-        let report = migrate(dir.path(), &rules(&dir));
+        let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Failure);
         assert_eq!(
             data(&report, "code"),

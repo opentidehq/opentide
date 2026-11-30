@@ -1178,7 +1178,7 @@ impl Sender<'_, '_> {
     /// Why a rule whose remote copy is gone must not be created again: the
     /// deployment state is ignored by git, or this run does not persist it.
     fn recreate_refusal(&self, uuid: &str, platform: &str, tenant: &str) -> Option<StateError> {
-        match opentide_compile::git::state_ignore(self.workspace.root()) {
+        match opentide_compile::git::state_ignore(self.workspace.root(), &self.cx.env.os_lookup()) {
             Some(ignore) => Some(StateError {
                 code: "deployment_state_ignored",
                 message: deploy_state::ignored_message(&ignore),
@@ -1237,7 +1237,8 @@ impl Sender<'_, '_> {
         let root = self.workspace.root().to_path_buf();
         let shard = deploy_state::Shard::load(&root, uuid)?;
         if let Some(id) = shard.get(platform, tenant) {
-            if let Some(rule) = opentide_compile::git::state_ignore(&root) {
+            if let Some(rule) = opentide_compile::git::state_ignore(&root, &self.cx.env.os_lookup())
+            {
                 self.warned = true;
                 tracing::warn!(
                     detail = deploy_state::ignored_message(&rule).as_str(),
@@ -1270,7 +1271,7 @@ impl Sender<'_, '_> {
                 ),
             });
         }
-        if let Some(rule) = opentide_compile::git::state_ignore(&root) {
+        if let Some(rule) = opentide_compile::git::state_ignore(&root, &self.cx.env.os_lookup()) {
             return Err(StateError {
                 code: "deployment_state_ignored",
                 message: deploy_state::ignored_message(&rule),

@@ -290,7 +290,7 @@ pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
     let (shown, options) = placement(cx.repo, cx.env, cx.cwd);
     let cwd = resolve(cx.cwd);
     let workspace = resolve(&cx.cwd.join(&shown));
-    let discovered = resolve(&root::find_workspace_root(&OsFs, cx.cwd));
+    let discovered = resolve(&root::find_workspace_root(&OsFs, cx.cwd, &options.ceilings));
     let explicit = cx.repo.is_some() || workspace != discovered;
     let tide_workspace = options
         .tide_workspace_env
@@ -445,6 +445,7 @@ fn options_for(options: &RootOptions) -> RootOptions {
         repo_root_env: options.repo_root_env.clone(),
         tide_workspace_env: options.tide_workspace_env.clone(),
         cwd: options.cwd.clone(),
+        ceilings: options.ceilings.clone(),
     }
 }
 
@@ -568,7 +569,11 @@ impl Doctor<'_> {
 
     /// `git <args>` in the workspace: its trimmed output when it exits 0.
     fn git_output(&self, git: &Path, args: &[&str]) -> Option<String> {
-        let output = Command::new(git)
+        let mut command = Command::new(git);
+        let output = self
+            .cx
+            .env
+            .steer_git(&mut command)
             .args(args)
             .current_dir(&self.workspace)
             .stdin(std::process::Stdio::null())
@@ -666,7 +671,9 @@ impl Doctor<'_> {
     /// read with gix, saying what `git` itself would.
     fn git_checkout(&self) -> Vec<Check> {
         let mut checks = vec![Check::new("git", "pass", GIT_VERSION_NOT_CHECKED)];
-        let Some(checkout) = opentide_compile::git::checkout(&self.workspace) else {
+        let Some(checkout) =
+            opentide_compile::git::checkout(&self.workspace, &self.cx.env.os_lookup())
+        else {
             let workspace = self.shown(&self.workspace, None);
             checks.push(
                 Check::new(

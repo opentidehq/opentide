@@ -77,7 +77,7 @@ pub struct Context<'a> {
 fn changed_files(root: &Path, cwd: &Path, env: &Env, objects: &[PathBuf]) -> Changed {
     let lookup = |name: &str| env.get(name).map(str::to_owned);
     let workspace = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let Some(worktree) = opentide_compile::git::worktree(&workspace) else {
+    let Some(worktree) = opentide_compile::git::worktree(&workspace, &env.os_lookup()) else {
         return Changed::Failed {
             message: format!(
                 "--changed needs a git checkout; no .git was found from {}",

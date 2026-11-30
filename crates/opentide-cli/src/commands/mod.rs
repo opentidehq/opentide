@@ -362,6 +362,15 @@ pub fn json<T: serde::Serialize>(value: &T) -> Json {
         .unwrap_or(Json::Null)
 }
 
+/// The folders the run's search for a workspace does not go up into: the
+/// entries of `GIT_CEILING_DIRECTORIES` in `env`, read as git reads them
+/// (#2279).
+pub fn ceilings(env: &Env) -> Vec<PathBuf> {
+    env.get(root::CEILING_VARIABLE)
+        .map(|value| root::ceiling_directories(&OsFs, std::ffi::OsStr::new(value)))
+        .unwrap_or_default()
+}
+
 /// Where a run's workspace is: the repository (`--repo`, else
 /// `OPENTIDE_REPO_ROOT`, else the nearest workspace root) as it prints it,
 /// and the options that open it: `OPENTIDE_REPO_ROOT` is the repository, and
@@ -370,9 +379,10 @@ pub fn json<T: serde::Serialize>(value: &T) -> Json {
 pub fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, RootOptions) {
     let from_env = |name: &str| env.get(name).filter(|value| !value.is_empty());
     let given = repo.or_else(|| from_env("OPENTIDE_REPO_ROOT"));
+    let ceilings = ceilings(env);
     let shown = match given {
         Some(text) => text.to_owned(),
-        None => root::find_workspace_root(&OsFs, cwd)
+        None => root::find_workspace_root(&OsFs, cwd, &ceilings)
             .to_string_lossy()
             .into_owned(),
     };
@@ -387,6 +397,7 @@ pub fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, RootOpti
         repo_root_env: Some(repo_path),
         tide_workspace_env: tide_workspace,
         cwd: cwd.to_path_buf(),
+        ceilings,
     };
     (shown, options)
 }
@@ -588,6 +599,28 @@ mod tests {
     fn counts() {
         assert_eq!(counted(1, "rule"), "1 rule");
         assert_eq!(counted(0, "rule"), "0 rules");
+    }
+
+    /// The workspace search stops at the first `GIT_CEILING_DIRECTORIES`
+    /// entry above the working directory, read from the run's `Env`, never
+    /// the process's (#2279): a workspace above a ceiling is not found.
+    #[test]
+    fn the_run_s_ceiling_stops_the_workspace_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(outer.join(".opentide")).unwrap();
+        let run = outer.join("tmp/run");
+        std::fs::create_dir_all(&run).unwrap();
+        let (shown, options) = placement(None, &Env::default(), &run);
+        assert_eq!(PathBuf::from(&shown), outer);
+        assert!(options.ceilings.is_empty());
+        let ceiling = outer.join("tmp");
+        let env = Env::from_pairs([("GIT_CEILING_DIRECTORIES", ceiling.to_string_lossy())]);
+        let (shown, options) = placement(None, &env, &run);
+        assert_eq!(PathBuf::from(&shown), run);
+        assert_eq!(options.ceilings, [ceiling]);
+        // The roots a command opens are the same: nothing above the ceiling.
+        assert_eq!(root::resolve(&OsFs, &options).repo, run);
     }
 
     #[test]

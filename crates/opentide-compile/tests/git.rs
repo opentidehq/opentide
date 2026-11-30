@@ -523,7 +523,7 @@ fn the_checkout_is_found_from_a_subfolder_and_a_bare_repository_is_none() {
     let env = |_: &str| None::<String>;
     let got = git::changed_paths(&below, &below, &env, DiffSource::LastCommit).unwrap();
     assert_eq!(got, ["objects/rules/r2.yaml"]);
-    assert_eq!(git::worktree(&below), Some(h.root.clone()));
+    assert_eq!(git::worktree(&below, &no_env), Some(h.root.clone()));
     let bare = h.root.join("bare.git");
     git_cmd(
         &h.root,
@@ -532,14 +532,14 @@ fn the_checkout_is_found_from_a_subfolder_and_a_bare_repository_is_none() {
     let inside = bare.join("refs");
     // The bare repository sits inside the checkout: discovery passes it by
     // and finds the checkout above.
-    assert_eq!(git::worktree(&inside), Some(h.root.clone()));
+    assert_eq!(git::worktree(&inside, &no_env), Some(h.root.clone()));
     let lone = tempfile::tempdir().unwrap();
     let lone_bare = dunce::canonicalize(lone.path()).unwrap().join("b.git");
     git_cmd(
         &h.root,
         &["clone", "-q", "--bare", ".", lone_bare.to_str().unwrap()],
     );
-    assert_eq!(git::worktree(&lone_bare), None);
+    assert_eq!(git::worktree(&lone_bare, &no_env), None);
     assert_eq!(
         git::changed_paths(&lone_bare, &lone_bare, &env, DiffSource::LastCommit),
         Err(GitError::MissingCheckout(lone_bare.clone()))
@@ -582,7 +582,8 @@ fn docs_read_the_object_files_changed_against_the_default_branch() {
             .extension()
             .is_some_and(|ext| ext == "yaml")
     };
-    let changed = git::changed_in_folders(&root, &[root.join("objects/rules")], &keep).unwrap();
+    let changed =
+        git::changed_in_folders(&root, &no_env, &[root.join("objects/rules")], &keep).unwrap();
     let found: Vec<(&str, Option<&[u8]>)> = changed
         .iter()
         .map(|file| (file.relative.as_str(), file.baseline.as_deref()))
@@ -621,12 +622,12 @@ fn docs_on_a_lone_branch_compare_with_head() {
     commit(&root, "b");
     let keep = |_: &str| true;
     assert!(
-        git::changed_in_folders(&root, &[root.join("rules")], &keep)
+        git::changed_in_folders(&root, &no_env, &[root.join("rules")], &keep)
             .unwrap()
             .is_empty()
     );
     write(&root, "rules/b.yaml", "b: 2\n");
-    let changed = git::changed_in_folders(&root, &[root.join("rules")], &keep).unwrap();
+    let changed = git::changed_in_folders(&root, &no_env, &[root.join("rules")], &keep).unwrap();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0].relative, "rules/b.yaml");
 }
@@ -637,10 +638,12 @@ fn docs_changes_need_a_commit() {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     let keep = |_: &str| true;
-    let error = git::changed_in_folders(&root, std::slice::from_ref(&root), &keep).unwrap_err();
+    let error =
+        git::changed_in_folders(&root, &no_env, std::slice::from_ref(&root), &keep).unwrap_err();
     assert_eq!(error.message(), git::NO_GIT_MESSAGE);
     git_cmd(&root, &["init", "-q", "-b", "main"]);
-    let error = git::changed_in_folders(&root, std::slice::from_ref(&root), &keep).unwrap_err();
+    let error =
+        git::changed_in_folders(&root, &no_env, std::slice::from_ref(&root), &keep).unwrap_err();
     assert_eq!(error.message(), git::NO_GIT_MESSAGE);
 }
 
@@ -650,7 +653,7 @@ fn the_origin_url_is_read_from_the_configuration() {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     git_cmd(&root, &["init", "-q", "-b", "main"]);
-    assert_eq!(git::origin_url(&root), None);
+    assert_eq!(git::origin_url(&root, &no_env), None);
     git_cmd(
         &root,
         &[
@@ -662,7 +665,7 @@ fn the_origin_url_is_read_from_the_configuration() {
     );
     std::fs::create_dir_all(root.join("nested")).unwrap();
     assert_eq!(
-        git::origin_url(&root.join("nested")).as_deref(),
+        git::origin_url(&root.join("nested"), &no_env).as_deref(),
         Some("git@gitlab.example.org:team/detections.git")
     );
 }
@@ -689,7 +692,7 @@ fn docs_on_a_pushed_feature_branch_compare_with_the_default_branch() {
         &["config", "branch.feature.merge", "refs/heads/feature"],
     );
     let keep = |_: &str| true;
-    let changed = git::changed_in_folders(&root, &[root.join("rules")], &keep).unwrap();
+    let changed = git::changed_in_folders(&root, &no_env, &[root.join("rules")], &keep).unwrap();
     assert_eq!(changed.len(), 1, "{changed:?}");
     assert_eq!(changed[0].baseline.as_deref(), Some(b"a: 1\n".as_slice()));
 }
@@ -699,7 +702,7 @@ fn yaml(name: &str) -> bool {
 }
 
 fn changed_names(root: &Path, folder: &str) -> Vec<String> {
-    git::changed_in_folders(root, &[root.join(folder)], &yaml)
+    git::changed_in_folders(root, &no_env, &[root.join(folder)], &yaml)
         .unwrap()
         .into_iter()
         .map(|file| file.relative)
@@ -838,7 +841,7 @@ fn docs_compare_with_the_merge_base_of_an_advanced_default_branch() {
     write(&root, "rules/c.yaml", "c: 1\n");
     commit(&root, "on main");
     git_cmd(&root, &["checkout", "-q", "feature"]);
-    let changed = git::changed_in_folders(&root, &[root.join("rules")], &yaml).unwrap();
+    let changed = git::changed_in_folders(&root, &no_env, &[root.join("rules")], &yaml).unwrap();
     let found: Vec<(&str, Option<&[u8]>)> = changed
         .iter()
         .map(|file| (file.relative.as_str(), file.baseline.as_deref()))
@@ -1127,7 +1130,7 @@ fn a_checkout_is_read_as_git_reads_it() {
     let history = history();
     let root = &history.root;
     let nested = root.join("objects/rules");
-    let found = git::checkout(&nested).unwrap();
+    let found = git::checkout(&nested, &no_env).unwrap();
     assert_eq!(found.top, *root);
     assert_eq!(
         (
@@ -1145,7 +1148,7 @@ fn a_checkout_is_read_as_git_reads_it() {
         root,
         &["update-ref", "refs/remotes/origin/main", &history.m],
     );
-    let found = git::checkout(root).unwrap();
+    let found = git::checkout(root, &no_env).unwrap();
     assert_eq!((found.default_branch, found.has_origin), (None, true));
     git_cmd(
         root,
@@ -1156,13 +1159,16 @@ fn a_checkout_is_read_as_git_reads_it() {
         ],
     );
     assert_eq!(
-        git::checkout(root).unwrap().default_branch.as_deref(),
+        git::checkout(root, &no_env)
+            .unwrap()
+            .default_branch
+            .as_deref(),
         Some("main")
     );
     git_cmd(root, &["checkout", "-q", "--detach", "HEAD"]);
-    assert_eq!(git::checkout(root).unwrap().current_branch, None);
+    assert_eq!(git::checkout(root, &no_env).unwrap().current_branch, None);
     let outside = tempfile::tempdir().unwrap();
-    assert_eq!(git::checkout(outside.path()), None);
+    assert_eq!(git::checkout(outside.path(), &no_env), None);
 }
 
 /// A repository's first commit has no parent: it added every file it holds,
@@ -1673,7 +1679,7 @@ fn docs_changes_fail_on_a_baseline_object_that_cannot_be_read() {
     // The edited file's committed text cannot be read: not an added file.
     let blob = git_cmd(&root, &["rev-parse", "HEAD:rules/edited.yaml"]);
     corrupt_object(&root, &blob);
-    let error = git::changed_in_folders(&root, &[root.join("rules")], &keep).unwrap_err();
+    let error = git::changed_in_folders(&root, &no_env, &[root.join("rules")], &keep).unwrap_err();
     assert!(
         matches!(&error, GitError::Failed(message) if message.starts_with(&format!("Could not find git object {blob}"))),
         "{error:?}"
@@ -1681,7 +1687,7 @@ fn docs_changes_fail_on_a_baseline_object_that_cannot_be_read() {
     // The folder's tree cannot be read: not an empty folder whose files are all new.
     let tree = git_cmd(&root, &["rev-parse", "HEAD:rules"]);
     corrupt_object(&root, &tree);
-    let error = git::changed_in_folders(&root, &[root.join("rules")], &keep).unwrap_err();
+    let error = git::changed_in_folders(&root, &no_env, &[root.join("rules")], &keep).unwrap_err();
     assert!(
         matches!(&error, GitError::Failed(message) if message.starts_with(&format!("Could not find git object {tree}"))),
         "{error:?}"
@@ -1724,7 +1730,8 @@ fn docs_changes_in_a_shallow_clone_without_the_merge_base_say_to_fetch_history()
         ],
     );
     let keep = |_: &str| true;
-    let error = git::changed_in_folders(&shallow, &[shallow.join("rules")], &keep).unwrap_err();
+    let error =
+        git::changed_in_folders(&shallow, &no_env, &[shallow.join("rules")], &keep).unwrap_err();
     assert!(
         matches!(&error, GitError::Failed(message) if message.contains("the checkout is shallow") && message.contains("fetch-depth: 0")),
         "{error:?}"
@@ -1765,7 +1772,8 @@ fn docs_changes_in_a_shallow_single_branch_clone_say_to_fetch_history() {
         ],
     );
     let keep = |_: &str| true;
-    let error = git::changed_in_folders(&shallow, &[shallow.join("rules")], &keep).unwrap_err();
+    let error =
+        git::changed_in_folders(&shallow, &no_env, &[shallow.join("rules")], &keep).unwrap_err();
     assert!(
         matches!(&error, GitError::Failed(message) if message.contains("the checkout is shallow") && message.contains("fetch-depth: 0")),
         "{error:?}"
@@ -1855,13 +1863,13 @@ fn configuration_and_branches_are_read_as_git_reads_them() {
         git::config_value(&outside, "init.defaultBranch", &env).as_deref(),
         Some("included")
     );
-    assert!(!git::in_repository(&outside));
-    assert!(git::local_branches(&outside).is_empty());
+    assert!(!git::in_repository(&outside, &no_env));
+    assert!(git::local_branches(&outside, &no_env).is_empty());
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git_cmd(&repo, &["init", "-q", "-b", "main"]);
     git_cmd(&repo, &["config", "init.defaultBranch", "local"]);
-    assert!(git::in_repository(&repo));
+    assert!(git::in_repository(&repo, &no_env));
     assert_eq!(
         git::config_value(&repo, "init.defaultBranch", &env).as_deref(),
         Some("local")
@@ -1883,7 +1891,10 @@ fn configuration_and_branches_are_read_as_git_reads_them() {
     git_cmd(&repo, &["branch", "feature/x"]);
     git_cmd(&repo, &["pack-refs", "--all"]);
     git_cmd(&repo, &["branch", "loose"]);
-    assert_eq!(git::local_branches(&repo), ["feature/x", "loose", "main"]);
+    assert_eq!(
+        git::local_branches(&repo, &no_env),
+        ["feature/x", "loose", "main"]
+    );
 }
 
 /// What `git rev-parse --show-toplevel --git-path hooks --git-common-dir`
@@ -2287,4 +2298,139 @@ fn a_revision_that_names_no_commit_is_refused_with_the_reason() {
         let error = sides(&root, rev).unwrap_err();
         assert!(error.message().contains(reason), "{rev}: {error:?}");
     }
+}
+
+/// An environment of the variables `pairs` name, as a run holds them (#2279).
+fn env_of<'a>(pairs: &'a [(&'a str, String)]) -> impl Fn(&str) -> Option<std::ffi::OsString> + 'a {
+    move |name| {
+        pairs
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| std::ffi::OsString::from(value))
+    }
+}
+
+/// An outer checkout with a commit, an `origin` and a plain folder
+/// `outer/tmp/work` inside it: the shape of a run whose scratch folder sits
+/// in a checkout (`TMPDIR` under a worktree).
+fn checkout_around_a_scratch_folder() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let outer = root.join("outer");
+    let work = outer.join("tmp/work");
+    std::fs::create_dir_all(&work).unwrap();
+    git_cmd(&outer, &["init", "-q", "-b", "main"]);
+    git_cmd(
+        &outer,
+        &["remote", "add", "origin", "https://example.invalid/o.git"],
+    );
+    write(&outer, "a.txt", "a");
+    commit(&outer, "first");
+    (dir, outer, work)
+}
+
+/// A ceiling in the run's environment (`GIT_CEILING_DIRECTORIES`) hides an
+/// outer checkout from every lookup, as it hides it from `git`, and the same
+/// lookups with no ceiling find it (#2279). Each took the process's
+/// environment, which the run's never reached.
+#[test]
+fn an_outer_checkout_above_the_runs_ceiling_is_found_by_no_lookup() {
+    let (_dir, outer, work) = checkout_around_a_scratch_folder();
+    let ceiling = outer.join("tmp").display().to_string();
+    let pairs = [("GIT_CEILING_DIRECTORIES", ceiling)];
+    let hidden = env_of(&pairs);
+
+    assert_eq!(git::worktree(&work, &no_env), Some(outer.clone()));
+    assert_eq!(git::worktree(&work, &hidden), None);
+    assert!(git::in_repository(&work, &no_env));
+    assert!(!git::in_repository(&work, &hidden));
+    assert_eq!(
+        git::origin_url(&work, &no_env).as_deref(),
+        Some("https://example.invalid/o.git")
+    );
+    assert_eq!(git::origin_url(&work, &hidden), None);
+    assert_eq!(git::checkout(&work, &no_env).unwrap().top, outer);
+    assert_eq!(git::checkout(&work, &hidden), None);
+    assert_eq!(git::local_branches(&work, &no_env), ["main"]);
+    assert!(git::local_branches(&work, &hidden).is_empty());
+    assert_eq!(git::head_name(&work, &no_env).as_deref(), Some("main"));
+    assert_eq!(git::head_name(&work, &hidden), None);
+    let keep = |_: &str| true;
+    assert!(git::changed_in_folders(&work, &no_env, std::slice::from_ref(&work), &keep).is_ok());
+    assert!(
+        git::changed_in_folders(&work, &hidden, std::slice::from_ref(&work), &keep).is_err(),
+        "the checkout above the ceiling must not be read"
+    );
+    // The lookups that take the run's string environment.
+    let strings = |name: &str| (name == "GIT_CEILING_DIRECTORIES").then(|| ceiling_text(&outer));
+    let open = |_: &str| None::<String>;
+    assert!(git::changed_paths(&work, &work, &open, DiffSource::LastCommit).is_ok());
+    assert_eq!(
+        git::changed_paths(&work, &work, &strings, DiffSource::LastCommit),
+        Err(GitError::MissingCheckout(work.clone()))
+    );
+    assert_eq!(
+        git::no_commits_warning(&work, &strings, "advice"),
+        None,
+        "no checkout, so no warning about its commits"
+    );
+}
+
+fn ceiling_text(outer: &Path) -> String {
+    outer.join("tmp").display().to_string()
+}
+
+/// The deployment-state ignore check reads the checkout git would find from
+/// the run's environment (#2279): an outer checkout's `.gitignore` above a
+/// ceiling does not hide the workspace's shards.
+#[test]
+fn the_state_ignore_check_stops_at_the_runs_ceiling() {
+    let (_dir, outer, work) = checkout_around_a_scratch_folder();
+    // Not anchored (a pattern with a slash in it is): the workspace is
+    // `outer/tmp/work`, below the `.gitignore`.
+    write(&outer, ".gitignore", "states/\n");
+    let ceiling = outer.join("tmp").display().to_string();
+    let pairs = [("GIT_CEILING_DIRECTORIES", ceiling)];
+    let rule = git::state_ignore(&work, &no_env).expect("the outer .gitignore hides the shards");
+    assert_eq!(rule.pattern, "states/");
+    assert_eq!(git::state_ignore(&work, &env_of(&pairs)), None);
+}
+
+/// The configuration the ignore check reads is the run's: a global file and
+/// `GIT_CONFIG_COUNT` overrides in the run's environment, not the process's
+/// (#2279).
+#[test]
+fn the_state_ignore_check_reads_the_runs_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_cmd(&repo, &["init", "-q", "-b", "main"]);
+    let excludes = root.join("excludes");
+    std::fs::write(&excludes, ".opentide/states/\n").unwrap();
+    let global = root.join("gitconfig");
+    std::fs::write(
+        &global,
+        format!(
+            "[core]\n\texcludesFile = {}\n",
+            excludes.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    // No configuration in the run's environment: the shards are kept.
+    assert_eq!(git::state_ignore(&repo, &no_env), None);
+    let pairs = [
+        ("GIT_CONFIG_GLOBAL", global.display().to_string()),
+        ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
+    ];
+    let rule = git::state_ignore(&repo, &env_of(&pairs)).expect("the global excludes file counts");
+    assert_eq!(rule.pattern, ".opentide/states/");
+    // The same file named by an override of the run's environment.
+    let overridden = [
+        ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
+        ("GIT_CONFIG_COUNT", "1".to_owned()),
+        ("GIT_CONFIG_KEY_0", "core.excludesFile".to_owned()),
+        ("GIT_CONFIG_VALUE_0", excludes.display().to_string()),
+    ];
+    assert!(git::state_ignore(&repo, &env_of(&overridden)).is_some());
 }

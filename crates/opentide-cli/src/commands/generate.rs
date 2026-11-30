@@ -648,7 +648,10 @@ fn docs_phase(
     let resolved = &workspace.configuration().resolved;
     let root = workspace.root();
     let env = |name: &str| cx.env.get(name).map(str::to_owned);
-    let hints = FlavorHints::new(&env, opentide_compile::git::origin_url(root));
+    let hints = FlavorHints::new(
+        &env,
+        opentide_compile::git::origin_url(root, &cx.env.os_lookup()),
+    );
     let mut settings = DocsSettings::resolve(
         resolved,
         &output_base(workspace),
@@ -704,7 +707,7 @@ fn docs_phase(
         .scope
         .or_else(|| flagged.first().map(|scope| DocsScope::Objects(*scope)));
     if args.changed {
-        return changed_phase(workspace, &pages_of, output_text, run, changes);
+        return changed_phase(workspace, cx, &pages_of, output_text, run, changes);
     }
     match scope {
         Some(DocsScope::Index) => {
@@ -775,6 +778,7 @@ fn docs_phase(
 /// their referrers' and the index.
 fn changed_phase(
     workspace: &Workspace,
+    cx: &Context<'_>,
     pages_of: &Pages<'_, '_>,
     output_text: Json,
     run: &mut DocsRun,
@@ -783,6 +787,7 @@ fn changed_phase(
     let folders = changed::folders(workspace.configuration());
     let files = match opentide_compile::git::changed_in_folders(
         workspace.root(),
+        &cx.env.os_lookup(),
         &folders,
         &changed::is_object_file,
     ) {
@@ -1110,7 +1115,7 @@ fn changed_object_files(root: &Path, cx: &Context<'_>) -> Vec<PathBuf> {
     }
     let env = |name: &str| cx.env.get(name).map(str::to_owned);
     if git::ci(&env) == git::Ci::Local {
-        let local = work_tree_changes(root);
+        let local = work_tree_changes(root, cx.env);
         if local.is_empty() {
             tracing::warn!("inflight_no_local_git_diff_found");
         }
@@ -1124,7 +1129,7 @@ fn changed_object_files(root: &Path, cx: &Context<'_>) -> Vec<PathBuf> {
             .collect(),
         Err(error) => {
             tracing::warn!(detail = error.message().as_str(), "inflight_ci_diff_failed");
-            work_tree_changes(root)
+            work_tree_changes(root, cx.env)
         }
     }
 }
@@ -1134,7 +1139,7 @@ fn changed_object_files(root: &Path, cx: &Context<'_>) -> Vec<PathBuf> {
 /// each `objects/<family>/` folder that differ from the default branch's
 /// baseline, sorted by path. Read with gix, as `generate docs --changed`
 /// reads it, so the `git` program is not needed (#1955).
-fn work_tree_changes(root: &Path) -> Vec<PathBuf> {
+fn work_tree_changes(root: &Path, env: &Env) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root.join("objects")) else {
         return Vec::new();
     };
@@ -1152,7 +1157,7 @@ fn work_tree_changes(root: &Path) -> Vec<PathBuf> {
     let Some(canonical_root) = canonical(root) else {
         return Vec::new();
     };
-    match git::changed_in_folders(root, &folders, &|_| true) {
+    match git::changed_in_folders(root, &env.os_lookup(), &folders, &|_| true) {
         Ok(files) => files
             .into_iter()
             .filter_map(|file| {
@@ -1690,7 +1695,7 @@ mod tests {
         git(&["commit", "-qm", "work"]);
         write("objects/rules/untracked.yaml", "a: 1\n");
         write("notes/outside.yaml", "a: 1\n");
-        let read = work_tree_changes(&root);
+        let read = work_tree_changes(&root, &Env::default());
         let names = |paths: &[PathBuf]| {
             let mut names: Vec<String> = paths
                 .iter()
@@ -1744,7 +1749,7 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         assert_eq!(
-            work_tree_changes(&link),
+            work_tree_changes(&link, &Env::default()),
             [link.join("objects/rules/new.yaml")]
         );
     }

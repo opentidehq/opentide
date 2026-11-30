@@ -36,6 +36,30 @@ impl Env {
         self.vars.get(name).map(String::as_str)
     }
 
+    /// Makes a `git` subprocess find the checkout this environment names:
+    /// `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES` as the run
+    /// holds them (unset here means unset there), not as the process does
+    /// (#2279).
+    pub fn steer_git<'c>(
+        &self,
+        command: &'c mut std::process::Command,
+    ) -> &'c mut std::process::Command {
+        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES"] {
+            match self.get(name) {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command
+    }
+
+    /// The lookup the git functions of `opentide_compile` take
+    /// (`opentide_compile::git::OsEnv`): this environment, never the
+    /// process's (#2279).
+    pub fn os_lookup(&self) -> impl Fn(&str) -> Option<std::ffi::OsString> + '_ {
+        move |name| self.get(name).map(std::ffi::OsString::from)
+    }
+
     /// The program search path, `PATH`. Windows names variables in any
     /// case and keeps the one it was given (`Path`), so there the name is
     /// matched whatever its case.
