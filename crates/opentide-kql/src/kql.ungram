@@ -21,8 +21,9 @@
 // - Comments and whitespace are trivia tokens, in no rule.
 // - Broken input is an `Error` node in place, in no rule.
 
-// A `;` after the query is accepted, as Kusto accepts it.
-SourceFile = (LetStatement | QueryParametersStatement)* (Query ';'? | ControlCommand)?
+// Kusto takes several queries (`T; U`), each ended by a `;` when a statement
+// follows it, and one `;` after the last.
+SourceFile = (LetStatement | QueryParametersStatement | Query ';'?)* ControlCommand?
 
 LetStatement = 'let' name:'ident' '=' value:LetValue ';'?
 
@@ -69,6 +70,10 @@ TabularPrimary =
 | FunctionCall
 | MaterializeExpression
 | SearchSource
+| ScalarSource
+
+// `2 * 3`, `-1`, `T + 1`: Kusto reads any expression as a query.
+ScalarSource = Expr
 
 TableRef = '['? table:('ident' | 'quoted_ident' | 'string') ']'?
 // A table in another scope: `cluster("c").database("d").T`, `workspace("w").['T']`.
@@ -77,10 +82,11 @@ QualifiedTable = FunctionCall ('.' FunctionCall)* '.' (TableRef | TablePattern)
 TablePattern = pieces:('ident' | 'number' | 'timespan' | '*')*
 ParenTabular = '(' TabularExpression ')'
 
-// `search "x"`, `search in (A, B) Account == "a"`, `find in (T) where x`.
+// `search "x"`, `search in (A, B) Account == "a"`, `find in (T) where x`,
+// `search in (database("d").T) "x"`.
 SearchSource =
   name:('search' | 'find') OperatorOption*
-  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern) (',' (table:('ident' | 'quoted_ident') | TablePattern))* ')')? 'where'? predicate:Expr
+  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? 'where'? predicate:Expr
   FindProject?
 // `find … project a, b:long` or `find … project-smart`.
 FindProject = 'project' (FindColumn (',' FindColumn)* | '-' smart:'ident')
@@ -147,6 +153,7 @@ TabularOperator =
 | TopHittersOperator
 | ReduceOperator
 | SearchOperator
+| FindOperator
 | MakeGraphOperator
 | GraphMatchOperator
 | GraphShortestPathsOperator
@@ -213,10 +220,10 @@ ParseKvOperator =
   ('as' '(' DatatableColumn (',' DatatableColumn)* ','? ')')?
   ('with' '(' OperatorOption (',' OperatorOption)* ')')?
 
-// The count may carry a sign: `take -1` parses in Kusto.
-TakeOperator = 'take' sign:('-' | '+')? count:'number'
-LimitOperator = 'limit' sign:('-' | '+')? count:'number'
-TopOperator = 'top' count:'number' ('by' SortItem (',' SortItem)*)?
+// The count is an expression: `take -1`, `take 1 + 1`, `top n by x`.
+TakeOperator = 'take' count:Expr
+LimitOperator = 'limit' count:Expr
+TopOperator = 'top' count:Expr 'by' SortItem (',' SortItem)*
 CountOperator = 'count'
 
 SortOperator = name:('sort' | 'order') 'by'? SortItem (',' SortItem)*
@@ -304,12 +311,18 @@ ReduceOperator =
 // `T | search kind=case_sensitive in (U) "x"`.
 SearchOperator =
   'search' OperatorOption*
-  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern) (',' (table:('ident' | 'quoted_ident') | TablePattern))* ')')? predicate:Expr
+  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? predicate:Expr
+
+// `T | find in (U) where x == 1 project a`: a `find` source's grammar.
+FindOperator =
+  'find' OperatorOption*
+  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? 'where'? predicate:Expr
+  FindProject?
 
 // `invoke`, `getschema`, `sample`, `consume`, ...: an operator that takes at
 // most one argument.
 KeywordOperator =
-  name:('find' | 'invoke' | 'getschema' | 'sample'
+  name:('invoke' | 'getschema' | 'sample'
       | 'externaldata' | 'consume')
   args:Expr?
 

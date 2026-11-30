@@ -10,6 +10,23 @@ hover, completion and signature help.
 
 foundation, tier 4: depends on opentide-core, -ecs, -lucene, -syntax, -highlight. Used by opentide-tide and -analysis.
 
+## Layout
+
+ADR 0017's layout (`docs/internal/adr/0017-language-crate-layout.md`): `src/lib.rs` (the API and
+`Engine`), `src/check/mod.rs` (the one walk and its checks), `src/highlight.rs` (a token's capture,
+and the expression-depth pre-scan), `src/assist.rs` (hover, completion, signature help),
+`src/catalog.rs` and `src/catalog_model.rs` (`data/catalogs/eql/`), `src/tests.rs` (the unit
+tests). Domain modules:
+
+- `src/builder.rs`: the checks of Elasticsearch's `LogicalPlanBuilder` and `AbstractBuilder`.
+- `src/check/semantics.rs`: the Verifier's literal type checks and the field-versus-field
+  comparisons, with the operand typing `ecs.rs` shares.
+- `src/regex.rs`: `regex` and `regex~` patterns, compiled as Elasticsearch's Lucene `RegExp`.
+- `src/ecs.rs`: the ECS checks of a query that reads ECS indices.
+- `src/lexical.rs`: where Elasticsearch's lexer differs from the grammar (below).
+- `src/parsed.rs`, `src/nav.rs`, `src/ast_ext.rs`: the parse the analysis reads, and helpers on its
+  tree and typed AST.
+
 ## Invariants
 
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
@@ -21,6 +38,8 @@ foundation, tier 4: depends on opentide-core, -ecs, -lucene, -syntax, -highlight
 ```bash
 cargo nextest run --profile fast -p opentide-eql
 ```
+
+`tests/trees.rs` snapshots the tree of each corpus query (`tests/snapshots/`).
 
 The engine's EQL corpus tests are in `opentide-analysis` (`elastic_corpus`, `external_elastic`).
 

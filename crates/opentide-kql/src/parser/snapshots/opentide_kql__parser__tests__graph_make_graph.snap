@@ -53,7 +53,8 @@ SOURCE_FILE@0..82
                   TAKE_OPERATOR@42..48
                     TAKE_KW@42..46 "take"
                     WHITESPACE@46..47 " "
-                    NUMBER@47..48 "1"
+                    LITERAL@47..48
+                      NUMBER@47..48 "1"
                 R_PAREN@48..49 ")"
             WHITESPACE@49..50 " "
             ON_KW@50..52 "on"
@@ -73,5 +74,6 @@ SOURCE_FILE@0..82
             TAKE_OPERATOR@75..81
               TAKE_KW@75..79 "take"
               WHITESPACE@79..80 " "
-              NUMBER@80..81 "1"
+              LITERAL@80..81
+                NUMBER@80..81 "1"
           R_PAREN@81..82 ")"

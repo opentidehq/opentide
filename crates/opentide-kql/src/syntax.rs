@@ -289,6 +289,8 @@ pub enum SyntaxKind {
     GRAPH_TO_TABLE_ITEM,
     GRAPH_MARK_COMPONENTS_OPERATOR,
     GRAPH_PROJECT,
+    SCALAR_SOURCE,
+    FIND_OPERATOR,
 }
 
 use SyntaxKind as K;
@@ -342,6 +344,7 @@ pub(crate) const ALL: &[SyntaxKind] = &[
     K::TOSCALAR_EXPR, K::PAREN_EXPR, K::NAME_REF, K::LITERAL, K::DYNAMIC_LITERAL, K::JSON_ARRAY,
     K::JSON_OBJECT, K::JSON_PROPERTY, K::JSON_SCALAR,
     K::MAKE_GRAPH_OPERATOR, K::MAKE_GRAPH_ARROW, K::MAKE_GRAPH_NODES, K::MAKE_GRAPH_NODE_TABLE, K::MAKE_GRAPH_PARTITION, K::GRAPH_MATCH_OPERATOR, K::GRAPH_SHORTEST_PATHS_OPERATOR, K::GRAPH_PATTERN, K::GRAPH_PATH, K::GRAPH_NODE, K::GRAPH_EDGE, K::GRAPH_RANGE, K::GRAPH_TO_TABLE_OPERATOR, K::GRAPH_TO_TABLE_ITEM, K::GRAPH_MARK_COMPONENTS_OPERATOR, K::GRAPH_PROJECT,
+    K::SCALAR_SOURCE, K::FIND_OPERATOR,
 ];
 
 impl SyntaxKind {
@@ -650,10 +653,10 @@ mod tests {
         }
         assert_eq!(
             ALL.last().copied(),
-            Some(K::GRAPH_PROJECT),
+            Some(K::FIND_OPERATOR),
             "a kind is missing from ALL"
         );
-        assert_eq!(ALL.len(), K::GRAPH_PROJECT as usize + 1);
+        assert_eq!(ALL.len(), K::FIND_OPERATOR as usize + 1);
         assert!(!K::ERROR.is_token() && K::REGEX_KW.is_token());
         assert!((K::LET_KW as usize..=K::REGEX_KW as usize).all(|i| ALL[i].is_word()));
     }

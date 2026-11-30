@@ -115,24 +115,43 @@ impl std::fmt::Display for Error {
     }
 }
 
+/// A rule file that is not a mapping with a `name` ([`name_error`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NameError {
+    /// The file holds no document.
+    #[error("rule file is empty, not a mapping with a name")]
+    Empty,
+    /// A mapping without `name`.
+    #[error("rule has no name")]
+    NoName,
+    /// Not a mapping: what it holds instead (`sequence`, `string`, ...).
+    #[error("rule file holds {} {kind}, not a mapping with a name", article(kind))]
+    NotMapping {
+        /// What the root holds, as [`Value::type_name`] names it.
+        kind: &'static str,
+    },
+}
+
+/// The indefinite article of `word`.
+fn article(word: &str) -> &'static str {
+    if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    }
+}
+
 /// Whether a rule file read as `root` is a mapping with a `name`, the error
 /// saying what it is instead.
-pub fn name_error(root: Option<&Node>) -> Result<(), String> {
+pub fn name_error(root: Option<&Node>) -> Result<(), NameError> {
     match root.map(|root| (root, &root.value)) {
-        None => Err("rule file is empty, not a mapping with a name".to_owned()),
+        None => Err(NameError::Empty),
         Some((root, Value::Map(_))) if root.get("name").is_some() => Ok(()),
-        Some((_, Value::Map(_))) => Err("rule has no name".to_owned()),
-        Some((_, other)) => {
-            let kind = other.type_name();
-            let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
-                "an"
-            } else {
-                "a"
-            };
-            Err(format!(
-                "rule file holds {article} {kind}, not a mapping with a name"
-            ))
-        }
+        Some((_, Value::Map(_))) => Err(NameError::NoName),
+        Some((_, other)) => Err(NameError::NotMapping {
+            kind: other.type_name(),
+        }),
     }
 }
 
@@ -660,15 +679,16 @@ mod tests {
             ]
         );
         assert_eq!(name_error(Some(root)), Ok(()));
+        let empty = name_error(None).unwrap_err();
+        assert_eq!(empty, NameError::Empty);
         assert_eq!(
-            name_error(None),
-            Err("rule file is empty, not a mapping with a name".into())
+            empty.to_string(),
+            "rule file is empty, not a mapping with a name"
         );
         let nameless = node::load("a: 1\n").unwrap();
-        assert_eq!(
-            name_error(nameless.root().map(AsRef::as_ref)),
-            Err("rule has no name".into())
-        );
+        let nameless = name_error(nameless.root().map(AsRef::as_ref)).unwrap_err();
+        assert_eq!(nameless, NameError::NoName);
+        assert_eq!(nameless.to_string(), "rule has no name");
         // A root that is no mapping: what it holds instead.
         for (text, kind) in [
             ("- a\n", "a sequence"),
@@ -680,9 +700,11 @@ mod tests {
             ("~\n", "a null"),
         ] {
             let document = node::load(text).unwrap();
+            let error = name_error(document.root().map(AsRef::as_ref)).unwrap_err();
+            assert!(matches!(error, NameError::NotMapping { .. }), "{text:?}");
             assert_eq!(
-                name_error(document.root().map(AsRef::as_ref)),
-                Err(format!("rule file holds {kind}, not a mapping with a name")),
+                error.to_string(),
+                format!("rule file holds {kind}, not a mapping with a name"),
                 "{text:?}"
             );
         }
