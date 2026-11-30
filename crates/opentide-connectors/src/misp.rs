@@ -317,7 +317,7 @@ impl MispClient {
             let body = self.http.bytes(response, &cancel).await?;
             Ok::<_, crate::ConnectorError>((status, body))
         })
-        .map_err(|refused| connectivity().with_detail(refused))?
+        .map_err(|refused| connectivity().with_detail(refused.to_string()))?
         .map_err(|error| {
             // The transport's reason is kept, not swallowed (#1142).
             let detail = error.to_string();

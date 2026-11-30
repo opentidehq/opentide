@@ -73,6 +73,21 @@ thread_local! {
 pub const INSIDE_THE_RUNTIME: &str = "cannot block on the network runtime from a thread that \
      drives asynchronous work; await the work there, or call it through spawn_blocking";
 
+/// Why the network runtime cannot run some work: its text is the failure's
+/// message wherever a caller reports it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RuntimeError {
+    /// The runtime cannot start: the operating system's reason.
+    #[error("cannot start the network runtime: {0}")]
+    Start(String),
+    /// The calling thread may be driving async work: [`INSIDE_THE_RUNTIME`].
+    #[error("{INSIDE_THE_RUNTIME}")]
+    InsideTheRuntime,
+    /// The thread [`block_on_anywhere`] handed the work to panicked.
+    #[error("the network work stopped unexpectedly")]
+    Stopped,
+}
+
 /// Runs *work* to completion on the [`shared`] runtime, driven from this
 /// thread: the main thread, a rayon thread, a `spawn_blocking` thread of the
 /// runtime.
@@ -85,10 +100,10 @@ pub const INSIDE_THE_RUNTIME: &str = "cannot block on the network runtime from a
 /// runtime (an embedder's, or the MCP server's on WASI), which tokio cannot
 /// tell from one that drives it. [`block_on_anywhere`] serves that last
 /// caller.
-pub fn block_on<F: Future>(work: F) -> Result<F::Output, String> {
+pub fn block_on<F: Future>(work: F) -> Result<F::Output, RuntimeError> {
     let runtime = shared()?;
     if ASYNC_THREAD.get() || in_another_runtime() {
-        return Err(INSIDE_THE_RUNTIME.into());
+        return Err(RuntimeError::InsideTheRuntime);
     }
     Ok(drive(runtime, work))
 }
@@ -102,23 +117,22 @@ pub fn block_on<F: Future>(work: F) -> Result<F::Output, String> {
 ///
 /// As [`block_on`]'s, but inside another runtime only on WASI (no thread to
 /// hand the work to); or *work* panicked on that thread.
-pub fn block_on_anywhere<F: Future + Send>(work: F) -> Result<F::Output, String>
+pub fn block_on_anywhere<F: Future + Send>(work: F) -> Result<F::Output, RuntimeError>
 where
     F::Output: Send,
 {
     let runtime = shared()?;
     if ASYNC_THREAD.get() {
-        return Err(INSIDE_THE_RUNTIME.into());
+        return Err(RuntimeError::InsideTheRuntime);
     }
     if in_another_runtime() {
         #[cfg(target_os = "wasi")]
         {
             drop(work);
-            return Err(INSIDE_THE_RUNTIME.into());
+            return Err(RuntimeError::InsideTheRuntime);
         }
         #[cfg(not(target_os = "wasi"))]
-        return apart(|| drive(runtime, work))
-            .map_err(|_| "the network work stopped unexpectedly".to_owned());
+        return apart(|| drive(runtime, work)).map_err(|_| RuntimeError::Stopped);
     }
     Ok(drive(runtime, work))
 }
@@ -163,14 +177,14 @@ pub fn started() -> usize {
 /// # Errors
 ///
 /// The runtime cannot start.
-pub fn shared() -> Result<&'static tokio::runtime::Runtime, String> {
-    static SHARED: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+pub fn shared() -> Result<&'static tokio::runtime::Runtime, RuntimeError> {
+    static SHARED: OnceLock<Result<tokio::runtime::Runtime, RuntimeError>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
             let runtime = builder()
                 .enable_all()
                 .build()
-                .map_err(|error| format!("cannot start the network runtime: {error}"))?;
+                .map_err(|error| RuntimeError::Start(error.to_string()))?;
             STARTED.fetch_add(1, Ordering::Relaxed);
             Ok(runtime)
         })
@@ -382,6 +396,25 @@ fn panic_message(failure: tokio::task::JoinError) -> String {
 mod tests {
     use super::*;
 
+    /// The text a caller reports is the failure's message: the strings the
+    /// functions returned before the error was typed.
+    #[test]
+    fn each_error_reads_as_its_message_always_did() {
+        assert_eq!(
+            RuntimeError::InsideTheRuntime.to_string(),
+            "cannot block on the network runtime from a thread that drives \
+             asynchronous work; await the work there, or call it through spawn_blocking"
+        );
+        assert_eq!(
+            RuntimeError::Stopped.to_string(),
+            "the network work stopped unexpectedly"
+        );
+        assert_eq!(
+            RuntimeError::Start("out of threads".into()).to_string(),
+            "cannot start the network runtime: out of threads"
+        );
+    }
+
     #[test]
     fn work_runs_on_the_one_runtime() {
         assert_eq!(block_on(async { 7 }), Ok(7));
@@ -394,7 +427,7 @@ mod tests {
     #[test]
     fn a_call_inside_another_is_refused_not_a_panic() {
         let inner = block_on(async { block_on(async { 1 }) });
-        assert_eq!(inner, Ok(Err(INSIDE_THE_RUNTIME.to_owned())));
+        assert_eq!(inner, Ok(Err(RuntimeError::InsideTheRuntime)));
         assert_eq!(block_on(async { 2 }), Ok(2));
     }
 
@@ -420,7 +453,7 @@ mod tests {
         let answer = block_on(async { tokio::spawn(async { block_on(async { 4 }) }).await });
         assert_eq!(
             answer.map(Result::ok),
-            Ok(Some(Err(INSIDE_THE_RUNTIME.to_owned())))
+            Ok(Some(Err(RuntimeError::InsideTheRuntime)))
         );
     }
 
@@ -434,7 +467,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         let (refused, served) =
             embedder.block_on(async { (block_on(async { 5 }), block_on_anywhere(async { 6 })) });
-        assert_eq!(refused, Err(INSIDE_THE_RUNTIME.to_owned()));
+        assert_eq!(refused, Err(RuntimeError::InsideTheRuntime));
         assert_eq!(served, Ok(6));
     }
 
@@ -443,9 +476,9 @@ mod tests {
     async fn on_wasi_a_call_inside_any_runtime_is_refused() {
         assert_eq!(
             block_on_anywhere(async { 7 }),
-            Err(INSIDE_THE_RUNTIME.to_owned())
+            Err(RuntimeError::InsideTheRuntime)
         );
-        assert_eq!(block_on(async { 7 }), Err(INSIDE_THE_RUNTIME.to_owned()));
+        assert_eq!(block_on(async { 7 }), Err(RuntimeError::InsideTheRuntime));
     }
 
     #[test]

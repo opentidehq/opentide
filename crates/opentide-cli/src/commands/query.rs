@@ -677,27 +677,28 @@ fn run_on_tenant(
         return finish(outcome);
     };
     let interrupted = cx.interrupted;
-    let ran: std::thread::Result<Result<Result<QueryOutcome, ConnectorError>, String>> =
-        opentide_connectors::runtime::sync_call(|| {
-            opentide_connectors::runtime::block_on(async {
-                let cancel = CancellationToken::new();
-                let context = TenantContext {
-                    tenant: &tenant,
-                    http: &http,
-                    cancel: &cancel,
-                };
-                let work = runner.run(context, request);
-                // Ctrl-C stops the search, which the runner stops on the
-                // tenant where the API allows it.
-                watched(work, &cancel, interrupted).await
-            })
-        });
+    let ran: std::thread::Result<
+        Result<Result<QueryOutcome, ConnectorError>, opentide_connectors::runtime::RuntimeError>,
+    > = opentide_connectors::runtime::sync_call(|| {
+        opentide_connectors::runtime::block_on(async {
+            let cancel = CancellationToken::new();
+            let context = TenantContext {
+                tenant: &tenant,
+                http: &http,
+                cancel: &cancel,
+            };
+            let work = runner.run(context, request);
+            // Ctrl-C stops the search, which the runner stops on the
+            // tenant where the API allows it.
+            watched(work, &cancel, interrupted).await
+        })
+    });
     let result = match ran {
         Ok(Ok(result)) => result,
         Ok(Err(message)) => Err(ConnectorError::Crashed {
             platform: platform.to_owned(),
             tenant: configured.name.clone(),
-            message,
+            message: message.to_string(),
         }),
         Err(_) => Err(ConnectorError::Crashed {
             platform: platform.to_owned(),
