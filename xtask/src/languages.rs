@@ -520,7 +520,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("yaral", "check", "src/analysis/checker.rs"),
     layout("yaral", "highlight", "src/analysis/highlight.rs"),
     layout("yaral", "assist", "src/editor.rs"),
-    layout("yaral", "ast conformance", "tests/ast_accessors.rs"),
     layout("yaral", "parser depth", "none in the crate"),
     layout("yaral", "keywords", "none"),
     layout("datadog", "lexer corpus", "none"),
