@@ -16,7 +16,6 @@ use opentide_core::{
     CompletionItem, Diagnostic, ParameterInformation, Range, SignatureHelp, SignatureInformation,
     codes, suggest,
 };
-use opentide_highlight::HighlightToken;
 mod cim;
 mod declared;
 mod perf;
@@ -303,10 +302,7 @@ fn only_swaps(a: &str, b: &str) -> bool {
     true
 }
 
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// Analyzes `source`: syntax errors, the catalog checks, and highlighting,
 /// on the pure-Rust parser (`syntax`).
@@ -328,12 +324,8 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         _setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
-        let r = analyze(source);
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+    ) -> AnalyzeResult {
+        analyze(source)
     }
 
     fn hover(

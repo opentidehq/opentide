@@ -84,6 +84,26 @@ mod tests {
         );
     }
 
+    /// Every query crate's `analyze` returns the one
+    /// [`opentide_highlight::AnalyzeResult`] (#1953): a crate that declared
+    /// a struct of its own would not compile here.
+    #[test]
+    fn every_crate_analyzes_into_the_shared_result() {
+        use opentide_highlight::AnalyzeResult;
+        let _: [AnalyzeResult; 10] = [
+            opentide_cql::analyze(""),
+            opentide_datadog::analyze(""),
+            opentide_eql::analyze(""),
+            opentide_esql::analyze(""),
+            opentide_kql::analyze("", opentide_kql::Dialect::Sentinel),
+            opentide_kuery::analyze("", opentide_lucene::parses),
+            opentide_lucene::analyze(""),
+            opentide_spl::analyze(""),
+            opentide_yara::analyze(""),
+            opentide_yaral::analyze(""),
+        ];
+    }
+
     use opentide_highlight::{Profile, Setting};
 
     /// What `language`'s engine finds on each of `sources` under `setting`,
