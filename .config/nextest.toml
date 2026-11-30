@@ -33,7 +33,8 @@ threads-required = 2
 
 [profile.fast]
 # Leaves out what spawns a server, runs Python or walks a long corpus: the
-# language server over stdio, the comparisons with outside tools (`external_*`;
+# language server over stdio, its randomised differential test (about half a
+# minute), the comparisons with outside tools (`external_*`;
 # `external_difflib` runs CPython), the deep-nesting stack test, the public
 # detection corpora and the binary's E2E tests on scratch git repositories
 # (`opentide-cli::workspace_e2e`). `-p <crate>` narrows it further;
@@ -42,6 +43,7 @@ default-filter = """
 not (
     binary_id(opentide-lsp::catalog)
     | binary_id(opentide-lsp::e2e_stdio)
+    | binary_id(opentide-lsp::incremental_differential)
     | binary_id(opentide-lsp::protocol)
     | binary_id(opentide-analysis::tide_corpus)
     | binary_id(opentide-analysis::deep_queries)
