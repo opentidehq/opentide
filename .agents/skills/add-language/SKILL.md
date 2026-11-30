@@ -76,18 +76,21 @@ adds none.
 adds MCP's manifest lists) lists, with its file, every artefact a query language is missing:
 its crate, `AGENTS.md`, workspace entry and layer, `PARSER_CRATES`, `check-io-free.sh`, the
 `.ungram`, its generated AST, a use of that AST outside `generated/` and its conformance test,
-codes, `ENGINE_REFERENCES`, the analysis dispatch, the `KEYWORDS` file and TextMate grammar, the
+codes, `ENGINE_REFERENCES`, its row in the engine registry, the `KEYWORDS` file and TextMate grammar, the
 registry's offline languages and suffixes, the output schema, the Python stub, the npm client,
 the WASM smoke sample, the editors, the corpus and its `LANGUAGE.md` section, the corpus gate's
 arm, the depth floors, a 1 MB-stack test, the parser baseline, the external test or oracles
 README row, the throughput rows and budgets, and the fuzz target, matrix, script and seeds; MCP's
 `default_language` has its own test. Run it after step 1 and again at the end. It does not see
 the corpus gate's tags and lists, `tests/long_runs.rs`, the keyword test, the goldens, the Tide
-and highlight injection tables, which arms of the dispatch (`analyze_query`, `hover`, ...), the
-docs and changelogs, or the companions: read those boxes with care. Steps 1 to 5
-add arms to `match`es across the workspace. Outside `opentide-core` those `match`es have a
-wildcard arm (`LanguageId` is non-exhaustive), so the compiler does not point at them: the
-wiring test and `default_language` do, and the language works only at the end of step 5. Work
+and highlight injection tables, the engine's `Setting` mapping and editor hooks, the docs and
+changelogs, or the companions: read those boxes with care. Steps 1 to 5
+add arms to `match`es across the workspace (the id, the keywords and TextMate tables, Tide's
+platform tables). Outside `opentide-core` those `match`es have a wildcard arm (`LanguageId` is
+non-exhaustive), so the compiler does not point at them: the wiring test and `default_language`
+do. The analysis, hover, completion and signature help of the language are not among them: they
+read the engine registry (step 5), and a language with no row there fails its test. The language
+works only at the end of step 5. Work
 them on one branch and check each crate as you go (`cargo check -p <crate>`). Step 6's proofs run once it builds.
 
 ### 0. Decide what the language is
@@ -195,18 +198,37 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 
 ### 5. Wiring
 
-- [ ] **Analysis.** `crates/opentide-analysis`: the dependency, and `LanguageId::<Id>` in
-  `src/lib.rs`'s `analyze`, `analyze_query` (the CLI's, with a platform profile), `hover`,
-  `completions` and `signature_help`. the `tide` module (`src/tide/`) holds no hover, completion or
+- [ ] **The engine and its registry row** (#1953). In the crate, `src/lib.rs` re-exports
+  `opentide_highlight::AnalyzeResult` (never a struct of its own; a result with more than a
+  diagnostics and tokens, as Kusto's HIR, goes on another type) and has an `Engine`
+  implementing `opentide_highlight::QueryEngine`:
+  - `language()` and `analyze_for(source, &Setting)`, the one required method. It maps the
+    `Setting` onto the crate's own types (`platform` picks the dialect through the crate's one
+    `Dialect::for_platform`, `profile` is `File`, `Search` or `Rule`, `stack` is for ES|QL) and
+    ignores what the language lacks. A file on its own is `Setting::default()`.
+  - `highlight`, `hover`, `completions` and `signature_help` are optional. The defaults are the
+    analysis's tokens and no hover, completion or signature help: override what the crate has.
+  - What only a Tide object supplies (ECS indices, Falco's block context, a YARA-L rule's
+    assembled sections) stays out of the engine, in `analyze_injections`.
+
+  Then one row, `&opentide_<id>::Engine`, in `ENGINES` in
+  `crates/opentide-analysis/src/tide/engines.rs` (and the crate in `opentide-analysis`'s `Cargo.toml`).
+  `opentide_analysis::{analyze, analyze_query, hover, completions, signature_help}`, Tide's
+  injections and so the language server, the CLI, MCP, the WASM build and the Python binding
+  look the language up there: there is no arm to add in `opentide-analysis`. Add the language's valid and broken query to `samples` in
+  `crates/opentide-analysis/src/lib.rs`'s tests (`every_query_language_is_analysed`) and a case
+  to the registry's tests in `engines.rs`. The `tide` module holds no hover, completion or
   signature help of its own: it only runs the engine on injected text and remaps the result.
+  A language Elastic reads (ES|QL, EQL, Kibana KQL, Lucene in its Elastic dialect) also gets the
+  ECS fallback for its hover and completion, `ecs_applies` in `opentide-analysis`.
 - [ ] **`ENGINE_REFERENCES`** in `crates/opentide-analysis/src/queries.rs`: the code prefix and its
   reference. It decides that `opentide lint` reports the language's findings, and the reference
   each `opentide explain` page and code frame cites; no test fails without it.
 - [ ] **Tide.** If a platform embeds the language: `crates/opentide-analysis/src/tide/` (the module
   of the same crate, so no dependency to add; `platform_field_language` in `mod.rs` for the block's
-  query fields; `analyze_injections` in
-  `mod.rs`, which runs the language on each injected query with its block or hunt context, the
-  one place Tide calls an engine; `hunt_query_language` in `injection.rs` for a hunt's
+  query fields; `analyze_injections` in `mod.rs`, which runs the language's registry engine on each
+  injected query with its block or hunt context as a `Setting`, and adds what only Tide knows;
+  `hunt_query_language` in `injection.rs` for a hunt's
   `system`; the docs table there), `crates/opentide-highlight`'s `EMBEDDED_QUERIES` (the TextMate
   grammar's injections), the injection table in
   [`docs/engine/ARCHITECTURE.md`](../../../docs/engine/ARCHITECTURE.md), and tokens remapped onto
@@ -323,9 +345,9 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 
 ## Dispatch
 
-`Session::language_for` selects the engine from a reported language id, then from the URI suffix
-(`LanguageId::from_extension`). A reported id the parser does not know is ignored and the suffix is
-used. Raw query files are first-class documents with an empty Tide workspace;
+`Session::language_for` selects the `LanguageId` from a reported language id, then from the URI
+suffix (`LanguageId::from_extension`); the engine is the language's row in `ENGINES`. A reported
+id the parser does not know is ignored and the suffix is used. Raw query files are first-class documents with an empty Tide workspace;
 `crates/opentide-analysis/tests/raw_query_composability.rs` holds a raw file and the same text in a
 Tide block to the same finding.
 

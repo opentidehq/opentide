@@ -33,6 +33,7 @@ fn analyze_small(source: String) -> Vec<String> {
     on_stack(1 << 20, move || {
         let catalog = Catalog::for_workspace(Dialect::Sentinel, &source);
         let codes = analyze_with_catalog(&source, &catalog)
+            .result
             .diagnostics
             .into_iter()
             .map(|d| d.code)

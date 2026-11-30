@@ -87,7 +87,28 @@ pub enum ErrorKind {
     Limit,
 }
 
+/// The error `type`s that say a name list is laid out wrongly: not a list of
+/// names, or several names packed into one with `;`.
+const VOCABULARY_LAYOUT: [&str; 2] = ["vocab_list_type", "vocab_packed_names"];
+
 impl ErrorKind {
+    /// Whether the value is of the right type but outside a closed set: a
+    /// literal or an enumeration that does not hold it (`literal_error`,
+    /// `enum`), as opposed to a value a constraint or a check refuses.
+    pub fn refuses_a_closed_set(self) -> bool {
+        matches!(self, Self::InvalidValue("literal_error" | "enum"))
+    }
+
+    /// Whether the error is about how a vocabulary's names are laid out
+    /// (`vocab_list_type`, `vocab_packed_names`): a suggestion would
+    /// recommend dropping the other names.
+    pub fn is_vocabulary_layout(self) -> bool {
+        matches!(
+            self,
+            Self::InvalidType(kind) | Self::InvalidValue(kind) if VOCABULARY_LAYOUT.contains(&kind)
+        )
+    }
+
     /// The error `type` for this kind, as `ValidationError.errors()` reports
     /// it, or `None` for [`ErrorKind::Syntax`] and [`ErrorKind::Limit`]: the
     /// loader reports those before validation runs.
@@ -201,6 +222,42 @@ mod tests {
             vec![PathSegment::Key("examples".into()), PathSegment::Index(0)],
             "m",
         )
+    }
+
+    /// What a caller asks of a kind instead of reading its `type` text.
+    #[test]
+    fn a_kind_answers_what_callers_ask_of_it() {
+        for kind in ["literal_error", "enum"] {
+            assert!(
+                ErrorKind::InvalidValue(kind).refuses_a_closed_set(),
+                "{kind}"
+            );
+        }
+        for kind in [
+            ErrorKind::InvalidValue("value_error"),
+            ErrorKind::InvalidValue("too_short"),
+            ErrorKind::InvalidType("enum"),
+            ErrorKind::Constraint("enum"),
+            ErrorKind::Missing,
+            ErrorKind::UnknownKey,
+        ] {
+            assert!(!kind.refuses_a_closed_set(), "{kind:?}");
+        }
+        for kind in [
+            ErrorKind::InvalidValue("vocab_list_type"),
+            ErrorKind::InvalidValue("vocab_packed_names"),
+            ErrorKind::InvalidType("vocab_list_type"),
+        ] {
+            assert!(kind.is_vocabulary_layout(), "{kind:?}");
+        }
+        for kind in [
+            ErrorKind::InvalidValue("value_error"),
+            ErrorKind::InvalidType("list_type"),
+            ErrorKind::Constraint("vocab_list_type"),
+            ErrorKind::Missing,
+        ] {
+            assert!(!kind.is_vocabulary_layout(), "{kind:?}");
+        }
     }
 
     #[test]

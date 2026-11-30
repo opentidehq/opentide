@@ -3,7 +3,7 @@
 //! false the command line's own `deploy --uuid` for that rule, run in this
 //! process with the run strategies the rule's platform status maps to.
 
-use opentide_compile::strategy::{Statuses, deployed_by};
+use opentide_compile::strategy::{StatusStrategy, Statuses, deployed_by};
 use opentide_schema::node::Value;
 use opentide_workspace::{Workspace, fields};
 
@@ -199,32 +199,40 @@ fn platform_enabled(workspace: &Workspace, platform: &str) -> bool {
         .platform_enabled(platform)
 }
 
-/// `deploy_rule`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-pub fn deploy_rule(
+/// What a deploy of one rule resolves to before anything runs.
+struct Resolved {
+    platform: String,
+    status: String,
+    strategy: StatusStrategy,
+}
+
+/// The rule's platform and status, and the strategy the status maps to; or
+/// the answer a call that cannot go further gets (the rule is not found, the
+/// platform is unknown, has no tenants or no status, or is not enabled). A
+/// status the deployment configuration does not define is the outer error.
+fn resolve(
+    workspace: &Workspace,
     uuid: &str,
     platform: Option<&str>,
     dry_run: bool,
-    context: &Context<'_>,
-) -> Result<Json, String> {
-    let workspace = require(context)?;
+) -> Result<Result<Resolved, Json>, String> {
     let index = workspace.index();
     let Some(rule) = index
         .objects
         .get("rule")
         .and_then(|bucket| bucket.get(uuid))
     else {
-        return Ok(error(uuid, "not_found", dry_run, Object::new()));
+        return Ok(Err(error(uuid, "not_found", dry_run, Object::new())));
     };
     let platform = match platform.filter(|name| !name.is_empty()) {
         Some(name) => name,
         None => match only_platform(rule, uuid, dry_run) {
             Ok(name) => name,
-            Err(refusal) => return Ok(refusal),
+            Err(refusal) => return Ok(Err(refusal)),
         },
     };
     if !known_platform(platform) {
-        return Ok(error(
+        return Ok(Err(error(
             uuid,
             "unknown_platform",
             dry_run,
@@ -235,10 +243,10 @@ pub fn deploy_rule(
                     Json::Str(format!("Unknown platform {platform:?}")),
                 ),
             ]),
-        ));
+        )));
     }
-    if !dry_run && let Some(missing) = missing_tenants(&workspace, uuid, platform) {
-        return Ok(missing);
+    if !dry_run && let Some(missing) = missing_tenants(workspace, uuid, platform) {
+        return Ok(Err(missing));
     }
     let block_status = rule
         .root()
@@ -257,7 +265,7 @@ pub fn deploy_rule(
                 other => other.to_string().into(),
             })
             .unwrap_or_default();
-        return Ok(error(
+        return Ok(Err(error(
             uuid,
             "error",
             dry_run,
@@ -268,7 +276,7 @@ pub fn deploy_rule(
                     Json::Str(format!("Rule {name:?} has no {platform} status to deploy")),
                 ),
             ]),
-        ));
+        )));
     };
     // The status resolves to its strategy before the dry run returns too: a
     // status the deployment configuration does not define is refused either way.
@@ -276,9 +284,9 @@ pub fn deploy_rule(
     let strategy = statuses
         .strategy(&status)
         .map_err(|problem| problem.to_string())?;
-    if dry_run && !platform_enabled(&workspace, platform) {
+    if dry_run && !platform_enabled(workspace, platform) {
         let flag = platform.replace('_', "-");
-        return Ok(preview(
+        return Ok(Err(preview(
             uuid,
             &status,
             platform,
@@ -287,8 +295,104 @@ pub fn deploy_rule(
                  with `opentide setup platforms --{flag}`"
             ),
             None,
-        ));
+        )));
     }
+    Ok(Ok(Resolved {
+        platform: platform.to_owned(),
+        status,
+        strategy,
+    }))
+}
+
+/// The command line's own `deploy`, run in this process for `uuid` on
+/// `platform` with `runs`, and the document it printed.
+fn run_deploy(
+    context: &Context<'_>,
+    uuid: &str,
+    platform: &str,
+    dry_run: bool,
+    runs: &[StatusStrategy],
+) -> (crate::embed::Captured, Option<Json>) {
+    let mut argv = vec!["--json".to_owned()];
+    if let Some(repo) = context.repo {
+        argv.extend(["--repo".to_owned(), repo.to_owned()]);
+    }
+    argv.push("deploy".to_owned());
+    if dry_run {
+        argv.push("--dry-run".to_owned());
+    }
+    argv.extend([
+        "--uuid".to_owned(),
+        uuid.to_owned(),
+        "--platform".to_owned(),
+        platform.to_owned(),
+    ]);
+    for run in runs {
+        argv.extend(["--strategy".to_owned(), run.name().to_owned()]);
+    }
+    let cwd = context.cwd.map_or_else(
+        || std::path::PathBuf::from("."),
+        std::path::Path::to_path_buf,
+    );
+    let run = crate::embed::run_interruptible(
+        &argv,
+        context.env,
+        &cwd,
+        context.version,
+        false,
+        context.interrupt.cloned().unwrap_or_default(),
+    );
+    let document = Json::parse(String::from_utf8_lossy(&run.stdout).trim()).ok();
+    (run, document)
+}
+
+/// The answer to a deploy the command line failed, its cause and advice
+/// read from the document it printed.
+fn deployment_failed(uuid: &str, platform: &str, document: Option<&Json>, message: &str) -> Json {
+    let cause = failure_cause(document, message);
+    let mut rest = Object::from([
+        ("platform".to_owned(), Json::str(platform)),
+        (
+            "message".to_owned(),
+            Json::Str(if !cause.is_empty() {
+                cause
+            } else if message.is_empty() {
+                "Deployment failed: the deployer reported a rule error (see the log for its \
+                     code, for example external_id_in_rule)"
+                    .to_owned()
+            } else {
+                format!("Deployment failed: {message}")
+            }),
+        ),
+        ("error".to_owned(), Json::str("deployment_failed")),
+    ]);
+    if let Some(advice) = document
+        .and_then(|document| document.get("failure"))
+        .and_then(|failure| failure.get("advice"))
+        .filter(|advice| !matches!(advice, Json::Null))
+    {
+        rest.insert("advice".to_owned(), advice.clone());
+    }
+    error(uuid, "failed", false, rest)
+}
+
+/// `deploy_rule`.
+pub fn deploy_rule(
+    uuid: &str,
+    platform: Option<&str>,
+    dry_run: bool,
+    context: &Context<'_>,
+) -> Result<Json, String> {
+    let workspace = require(context)?;
+    let Resolved {
+        platform,
+        status,
+        strategy,
+    } = match resolve(&workspace, uuid, platform, dry_run)? {
+        Ok(resolved) => resolved,
+        Err(answer) => return Ok(answer),
+    };
+    let platform = platform.as_str();
     let runs = deployed_by(strategy);
     let deployed = |message: &str| {
         Json::object([
@@ -314,36 +418,7 @@ pub fn deploy_rule(
             deployed(&message)
         });
     }
-    let mut argv = vec!["--json".to_owned()];
-    if let Some(repo) = context.repo {
-        argv.extend(["--repo".to_owned(), repo.to_owned()]);
-    }
-    argv.push("deploy".to_owned());
-    if dry_run {
-        argv.push("--dry-run".to_owned());
-    }
-    argv.extend([
-        "--uuid".to_owned(),
-        uuid.to_owned(),
-        "--platform".to_owned(),
-        platform.to_owned(),
-    ]);
-    for run in &runs {
-        argv.extend(["--strategy".to_owned(), run.name().to_owned()]);
-    }
-    let cwd = context.cwd.map_or_else(
-        || std::path::PathBuf::from("."),
-        std::path::Path::to_path_buf,
-    );
-    let run = crate::embed::run_interruptible(
-        &argv,
-        context.env,
-        &cwd,
-        context.version,
-        false,
-        context.interrupt.cloned().unwrap_or_default(),
-    );
-    let document = Json::parse(String::from_utf8_lossy(&run.stdout).trim()).ok();
+    let (run, document) = run_deploy(context, uuid, platform, dry_run, &runs);
     let text_of = |key: &str| {
         document
             .as_ref()
@@ -380,32 +455,12 @@ pub fn deploy_rule(
         );
     }
     if run.exit_code != 0 {
-        let cause = failure_cause(document.as_ref(), &message);
-        let mut rest = Object::from([
-            ("platform".to_owned(), Json::str(platform)),
-            (
-                "message".to_owned(),
-                Json::Str(if !cause.is_empty() {
-                    cause
-                } else if message.is_empty() {
-                    "Deployment failed: the deployer reported a rule error (see the log for its \
-                     code, for example external_id_in_rule)"
-                        .to_owned()
-                } else {
-                    format!("Deployment failed: {message}")
-                }),
-            ),
-            ("error".to_owned(), Json::str("deployment_failed")),
-        ]);
-        if let Some(advice) = document
-            .as_ref()
-            .and_then(|document| document.get("failure"))
-            .and_then(|failure| failure.get("advice"))
-            .filter(|advice| !matches!(advice, Json::Null))
-        {
-            rest.insert("advice".to_owned(), advice.clone());
-        }
-        return Ok(error(uuid, "failed", false, rest));
+        return Ok(deployment_failed(
+            uuid,
+            platform,
+            document.as_ref(),
+            &message,
+        ));
     }
     Ok(deployed(&message))
 }

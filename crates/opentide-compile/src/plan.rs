@@ -279,8 +279,199 @@ fn object_uuid(rule: &Json) -> Option<String> {
         .map(Json::to_text)
 }
 
+/// The run strategies' names for a log line (`none` with no run).
+fn run_names(options: &SelectOptions<'_>) -> String {
+    let names: Vec<&str> = options.runs.iter().map(|run| run.name()).collect();
+    if names.is_empty() {
+        "none".to_owned()
+    } else {
+        names.join(", ")
+    }
+}
+
+/// The rule file at `path`, read: its document, name and uuid.
+fn read_rule(
+    read: &dyn Fn(&Path) -> Result<Node, String>,
+    path: &Path,
+) -> Result<(Json, String, String), PlanError> {
+    let root = read(path).map_err(|problem| PlanError::ObjectFile {
+        path: path.to_path_buf(),
+        problem,
+    })?;
+    if !matches!(root.value, Value::Map(_)) {
+        return Err(PlanError::ObjectFile {
+            path: path.to_path_buf(),
+            problem: format!(
+                "the file holds a {}, not one mapping of keys",
+                root.value.type_name()
+            ),
+        });
+    }
+    let data = Json::from_node(&root);
+    let name = match data.get("name") {
+        Some(Json::Str(name)) => name.clone(),
+        Some(other) => other.to_compact(),
+        None => {
+            return Err(PlanError::Failed(format!(
+                "{}: rule has no name",
+                path.display()
+            )));
+        }
+    };
+    let uuid = object_uuid(&data)
+        .ok_or_else(|| PlanError::Failed(format!("{}: rule has no uuid", path.display())))?;
+    Ok((data, name, uuid))
+}
+
+/// The platforms of a rule's `configurations` the run deploys it to; the
+/// ones it skips for its strategy are noted in `selection`.
+fn chosen_platforms(
+    statuses: &Statuses,
+    options: &SelectOptions<'_>,
+    run_names: &str,
+    (data, name, uuid): (&Json, &str, &str),
+    selection: &mut Selection,
+) -> Result<Vec<String>, PlanError> {
+    let mut chosen: Vec<String> = Vec::new();
+    if let Some(Json::Object(configurations)) = data.get("configurations") {
+        for (platform, block) in configurations {
+            let status = block
+                .get("status")
+                .filter(|status| status.is_filled())
+                .map(Json::to_text)
+                .ok_or_else(|| {
+                    // Logged with its fix (`platform_status_missing`),
+                    // then the plan fails.
+                    let detail = format!(
+                        "Rule {name:?} ({uuid}) has no 'status' in its {platform} \
+                         configuration block. Add a status, e.g. 'status: STAGING', then \
+                         re-run 'opentide validate'."
+                    );
+                    tracing::error!(
+                        detail = detail.as_str(),
+                        system = platform.as_str(),
+                        rule = name,
+                        uuid = uuid,
+                        "platform_status_missing"
+                    );
+                    PlanError::Failed(format!(
+                        "{name:?} ({uuid}): configurations.{platform}.status is required for \
+                         deployment"
+                    ))
+                })?;
+            if !options.enabled.iter().any(|known| known == platform) {
+                // Logged whatever `log` says: every caller of the plan,
+                // a deploy too, gets the warning.
+                tracing::warn!(
+                    system = platform.to_uppercase().as_str(),
+                    rule = name,
+                    advice = format!(
+                        "enable it with 'opentide setup platforms --{}'",
+                        platform.replace('_', "-")
+                    )
+                    .as_str(),
+                    "system_disabled_for_deploy"
+                );
+                continue;
+            }
+            let strategy = statuses.strategy(&status).map_err(|error| {
+                PlanError::Failed(match error {
+                    StatusError::Invalid(message) | StatusError::Unknown(message) => message,
+                })
+            })?;
+            if !options.keep_deprecated
+                && matches!(
+                    strategy,
+                    StatusStrategy::Deletion | StatusStrategy::Disablement
+                )
+            {
+                continue;
+            }
+            if options.wide || options.runs.iter().any(|run| deploys(strategy, *run)) {
+                chosen.push(platform.clone());
+            } else {
+                if options.log {
+                    let deployed: Vec<&str> = crate::strategy::deployed_by(strategy)
+                        .iter()
+                        .map(|run| run.name())
+                        .collect();
+                    let deployed = if deployed.is_empty() {
+                        "no run".to_owned()
+                    } else {
+                        deployed.join(", ")
+                    };
+                    tracing::warn!(
+                        system = platform.to_uppercase().as_str(),
+                        status = status.as_str(),
+                        strategy = strategy.name(),
+                        run_strategies = run_names,
+                        deployed_by = deployed.as_str(),
+                        rule = name,
+                        "rule_skipped_for_strategy"
+                    );
+                }
+                selection.skipped.push(Skipped {
+                    rule: name.to_owned(),
+                    uuid: uuid.to_owned(),
+                    platform: platform.clone(),
+                    status: status.clone(),
+                    strategy: strategy.name().to_owned(),
+                });
+            }
+        }
+    }
+    Ok(chosen)
+}
+
+/// Whether the rule is refused because it still carries vendor ids, which a
+/// deploy reads only from the deployment state: logged and noted in
+/// `selection`.
+fn refused_for_vendor_ids(
+    options: &SelectOptions<'_>,
+    data: &Json,
+    uuid: &str,
+    path: &Path,
+    chosen: &[String],
+    selection: &mut Selection,
+) -> bool {
+    if !chosen.is_empty() {
+        let legacy = legacy_keys(data);
+        if !legacy.is_empty() {
+            let keys: Vec<String> = legacy
+                .iter()
+                .map(|(platform, key)| format!("configurations.{platform}.{key}"))
+                .collect();
+            if options.log {
+                let detail = format!(
+                    "rule {uuid} still carries vendor ids on the rule ({}); deploy reads \
+                     them only from .opentide/states/deployment/",
+                    keys.join(", ")
+                );
+                tracing::error!(
+                    detail = detail.as_str(),
+                    code = "external_id_in_rule",
+                    uuid = uuid,
+                    platform = "*",
+                    tenant = "",
+                    advice = MIGRATE_ADVICE,
+                    "external_id_in_rule"
+                );
+            }
+            selection.warnings.push(format!(
+                "external_id_in_rule: rule {uuid} still carries vendor ids on the rule ({}); \
+                 deploy reads them only from .opentide/states/deployment/ -- {} was not \
+                 deployed to any platform",
+                keys.join(", "),
+                path.display()
+            ));
+            selection.refused.push(uuid.to_owned());
+            return true;
+        }
+    }
+    false
+}
+
 /// The rule files of `scope`, read with `read`, selected for the run.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn select(
     statuses: &Statuses,
     scope: &Scope,
@@ -288,14 +479,7 @@ pub fn select(
     options: &SelectOptions<'_>,
 ) -> Result<Selection, PlanError> {
     let mut selection = Selection::default();
-    let run_names = {
-        let names: Vec<&str> = options.runs.iter().map(|run| run.name()).collect();
-        if names.is_empty() {
-            "none".to_owned()
-        } else {
-            names.join(", ")
-        }
-    };
+    let run_names = run_names(options);
     if options.log && options.wide {
         tracing::warn!(
             detail = "Assembling plan without status filtering.",
@@ -316,153 +500,16 @@ pub fn select(
             .push(nested_warning(&scope.nested, options.folder));
     }
     for path in &scope.files {
-        let root = read(path).map_err(|problem| PlanError::ObjectFile {
-            path: path.clone(),
-            problem,
-        })?;
-        if !matches!(root.value, Value::Map(_)) {
-            return Err(PlanError::ObjectFile {
-                path: path.clone(),
-                problem: format!(
-                    "the file holds a {}, not one mapping of keys",
-                    root.value.type_name()
-                ),
-            });
-        }
-        let data = Json::from_node(&root);
-        let name = match data.get("name") {
-            Some(Json::Str(name)) => name.clone(),
-            Some(other) => other.to_compact(),
-            None => {
-                return Err(PlanError::Failed(format!(
-                    "{}: rule has no name",
-                    path.display()
-                )));
-            }
-        };
-        let uuid = object_uuid(&data)
-            .ok_or_else(|| PlanError::Failed(format!("{}: rule has no uuid", path.display())))?;
-        let mut chosen: Vec<String> = Vec::new();
-        if let Some(Json::Object(configurations)) = data.get("configurations") {
-            for (platform, block) in configurations {
-                let status = block
-                    .get("status")
-                    .filter(|status| status.is_filled())
-                    .map(Json::to_text)
-                    .ok_or_else(|| {
-                        // Logged with its fix (`platform_status_missing`),
-                        // then the plan fails.
-                        let detail = format!(
-                            "Rule {name:?} ({uuid}) has no 'status' in its {platform} \
-                             configuration block. Add a status, e.g. 'status: STAGING', then \
-                             re-run 'opentide validate'."
-                        );
-                        tracing::error!(
-                            detail = detail.as_str(),
-                            system = platform.as_str(),
-                            rule = name.as_str(),
-                            uuid = uuid.as_str(),
-                            "platform_status_missing"
-                        );
-                        PlanError::Failed(format!(
-                            "{name:?} ({uuid}): configurations.{platform}.status is required for \
-                             deployment"
-                        ))
-                    })?;
-                if !options.enabled.iter().any(|known| known == platform) {
-                    // Logged whatever `log` says: every caller of the plan,
-                    // a deploy too, gets the warning.
-                    tracing::warn!(
-                        system = platform.to_uppercase().as_str(),
-                        rule = name.as_str(),
-                        advice = format!(
-                            "enable it with 'opentide setup platforms --{}'",
-                            platform.replace('_', "-")
-                        )
-                        .as_str(),
-                        "system_disabled_for_deploy"
-                    );
-                    continue;
-                }
-                let strategy = statuses.strategy(&status).map_err(|error| {
-                    PlanError::Failed(match error {
-                        StatusError::Invalid(message) | StatusError::Unknown(message) => message,
-                    })
-                })?;
-                if !options.keep_deprecated
-                    && matches!(
-                        strategy,
-                        StatusStrategy::Deletion | StatusStrategy::Disablement
-                    )
-                {
-                    continue;
-                }
-                if options.wide || options.runs.iter().any(|run| deploys(strategy, *run)) {
-                    chosen.push(platform.clone());
-                } else {
-                    if options.log {
-                        let deployed: Vec<&str> = crate::strategy::deployed_by(strategy)
-                            .iter()
-                            .map(|run| run.name())
-                            .collect();
-                        let deployed = if deployed.is_empty() {
-                            "no run".to_owned()
-                        } else {
-                            deployed.join(", ")
-                        };
-                        tracing::warn!(
-                            system = platform.to_uppercase().as_str(),
-                            status = status.as_str(),
-                            strategy = strategy.name(),
-                            run_strategies = run_names.as_str(),
-                            deployed_by = deployed.as_str(),
-                            rule = name.as_str(),
-                            "rule_skipped_for_strategy"
-                        );
-                    }
-                    selection.skipped.push(Skipped {
-                        rule: name.clone(),
-                        uuid: uuid.clone(),
-                        platform: platform.clone(),
-                        status: status.clone(),
-                        strategy: strategy.name().to_owned(),
-                    });
-                }
-            }
-        }
-        if !chosen.is_empty() {
-            let legacy = legacy_keys(&data);
-            if !legacy.is_empty() {
-                let keys: Vec<String> = legacy
-                    .iter()
-                    .map(|(platform, key)| format!("configurations.{platform}.{key}"))
-                    .collect();
-                if options.log {
-                    let detail = format!(
-                        "rule {uuid} still carries vendor ids on the rule ({}); deploy reads \
-                         them only from .opentide/states/deployment/",
-                        keys.join(", ")
-                    );
-                    tracing::error!(
-                        detail = detail.as_str(),
-                        code = "external_id_in_rule",
-                        uuid = uuid.as_str(),
-                        platform = "*",
-                        tenant = "",
-                        advice = MIGRATE_ADVICE,
-                        "external_id_in_rule"
-                    );
-                }
-                selection.warnings.push(format!(
-                    "external_id_in_rule: rule {uuid} still carries vendor ids on the rule ({}); \
-                     deploy reads them only from .opentide/states/deployment/ -- {} was not \
-                     deployed to any platform",
-                    keys.join(", "),
-                    path.display()
-                ));
-                selection.refused.push(uuid);
-                continue;
-            }
+        let (data, name, uuid) = read_rule(read, path)?;
+        let chosen = chosen_platforms(
+            statuses,
+            options,
+            &run_names,
+            (&data, &name, &uuid),
+            &mut selection,
+        )?;
+        if refused_for_vendor_ids(options, &data, &uuid, path, &chosen, &mut selection) {
+            continue;
         }
         for platform in chosen {
             selection

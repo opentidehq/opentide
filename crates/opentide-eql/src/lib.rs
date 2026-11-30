@@ -52,8 +52,7 @@ pub use catalog::Catalog;
 pub use catalog_model::{FunctionRow, ParamRow, PipeRow};
 pub use ecs::ecs_diagnostics;
 
-use opentide_core::{ByteSpan, Diagnostic};
-use opentide_highlight::HighlightToken;
+use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 
 /// `text[start..end]`, a range this crate computes: a token's bounds, a
@@ -85,10 +84,7 @@ const KEYWORD_WORDS: &[&str] = &[
 ];
 const MAX_SAMPLE_QUERIES: usize = 5;
 
-pub struct AnalyzeResult {
-    pub diagnostics: Vec<Diagnostic>,
-    pub tokens: Vec<HighlightToken>,
-}
+pub use opentide_highlight::AnalyzeResult;
 
 /// Parses `source` as Elasticsearch reads it (the lexer ends a block comment where its lexer
 /// does, nested ones too), with what `lexical` finds about its comments.
@@ -155,12 +151,8 @@ impl opentide_highlight::QueryEngine for Engine {
         &self,
         source: &str,
         _setting: &opentide_highlight::Setting<'_>,
-    ) -> opentide_highlight::AnalyzeResult {
-        let r = analyze(source);
-        opentide_highlight::AnalyzeResult {
-            diagnostics: r.diagnostics,
-            tokens: r.tokens,
-        }
+    ) -> AnalyzeResult {
+        analyze(source)
     }
 
     fn hover(

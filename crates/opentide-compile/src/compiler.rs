@@ -50,6 +50,32 @@ pub trait Compiler {
 
     /// The body a deploy sends to create the rule, which the dry run shows.
     fn body(compiled: &Self::Compiled) -> Json;
+
+    /// What the dry run shows of the rule's request: the compile of
+    /// [`Compiler::compile`] for `tenant`, or, with none, as far as the rule
+    /// alone goes (a platform whose body needs the tenant, a deployer, is then
+    /// compiled for an empty one: [`request`] asks only the platforms that
+    /// [`compile_offline`](crate::preview::compile_offline) serves).
+    ///
+    /// # Errors
+    ///
+    /// The platform cannot take the rule ([`Compiler::compile`]'s).
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError>;
+}
+
+/// The tenant a dry run's request is compiled for.
+#[derive(Debug, Clone, Copy)]
+pub struct TenantView<'t> {
+    /// The tenant's name.
+    pub name: &'t str,
+    /// Its table in the configuration, `None` when it names none.
+    pub table: Option<&'t Json>,
+    /// What the deployers' bodies depend on besides the rule and the tenant.
+    pub inputs: &'t preview::Inputs,
 }
 
 /// Microsoft Sentinel: the `alertRules` body for one tenant, whose name
@@ -75,6 +101,15 @@ impl Compiler for Sentinel {
 
     fn body(compiled: &sentinel::Compiled) -> Json {
         compiled.0.clone()
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        let tenant = tenant.map_or(preview::PREVIEW_TENANT, |tenant| tenant.name);
+        preview::sentinel_body(cx, rule, tenant)
     }
 }
 
@@ -115,6 +150,14 @@ impl Compiler for Graylog {
     fn body(compiled: &graylog::CompiledDefinition) -> Json {
         graylog::create_body(compiled)
     }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        preview::graylog_request(cx, rule, tenant.and_then(|tenant| tenant.table))
+    }
 }
 
 /// Exabeam: the correlation rule for one tenant, whose `test_mode` the body
@@ -141,6 +184,15 @@ impl Compiler for Exabeam {
 
     fn body(compiled: &exabeam::ExabeamRule) -> Json {
         compiled.body.clone()
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        Self::compile(cx, rule, tenant.and_then(|tenant| tenant.table))
+            .map(|compiled| exabeam::create_request(&compiled))
     }
 }
 
@@ -175,6 +227,15 @@ impl Compiler for Datadog {
     fn body(compiled: &datadog::DatadogRule) -> Json {
         compiled.body.clone()
     }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        Self::compile(cx, rule, tenant.and_then(|tenant| tenant.table))
+            .map(|compiled| datadog::create_request(&compiled))
+    }
 }
 
 /// Google SecOps: what a deploy of the rule reads, the same on every tenant:
@@ -199,6 +260,19 @@ impl Compiler for GoogleSecops {
 
     fn body(compiled: &Json) -> Json {
         compiled.clone()
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        match tenant {
+            // The text is the same on every tenant: the `rules.create` body,
+            // with what the deploy reads beside it (the run state).
+            Some(_) => Self::compile(cx, rule, ()).map(|compiled| Self::body(&compiled)),
+            None => google_secops::compile_offline(cx, rule),
+        }
     }
 }
 
@@ -226,6 +300,15 @@ impl Compiler for Sysdig {
 
     fn body(compiled: &sysdig::SysdigRule) -> Json {
         compiled.body.clone()
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        Self::compile(cx, rule, tenant.and_then(|tenant| tenant.table))
+            .map(|compiled| Self::body(&compiled))
     }
 }
 
@@ -257,6 +340,22 @@ impl Compiler for Bitdefender {
 
     fn body(compiled: &bitdefender::GravityZoneRule) -> Json {
         bitdefender::create_params(compiled)
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        match tenant {
+            None => preview::bitdefender_request(cx, rule, None),
+            Some(tenant) => preview::bitdefender_tenant(
+                cx,
+                rule,
+                tenant.table.unwrap_or(&empty_table()),
+                tenant.inputs.known.as_deref(),
+            ),
+        }
     }
 }
 
@@ -301,6 +400,15 @@ impl Compiler for Elastic {
     fn body(compiled: &elastic::ElasticRule) -> Json {
         elastic::deploy_body(compiled)
     }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        Self::compile(cx, rule, tenant.and_then(|tenant| tenant.table))
+            .map(|compiled| compiled.payload)
+    }
 }
 
 /// Microsoft Defender: the custom detection rule's update body for one
@@ -328,6 +436,15 @@ impl Compiler for MicrosoftDefender {
 
     fn body(compiled: &microsoft_defender::Compiled) -> Json {
         compiled.0.clone()
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        let name = tenant.map_or(preview::PREVIEW_TENANT, |tenant| tenant.name);
+        microsoft_defender::compile(cx, rule, name).map(|writes| deploy::writes_json(&writes))
     }
 }
 
@@ -368,6 +485,23 @@ impl Compiler for Splunk {
     fn body(compiled: &splunk::Compiled) -> Json {
         splunk::settings_body(compiled)
     }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        let (config, clock) = deployer_inputs(tenant);
+        Self::compile(
+            cx,
+            rule,
+            SplunkTarget {
+                tenant: &config,
+                clock,
+            },
+        )
+        .map(|writes| deploy::writes_json(&writes))
+    }
 }
 
 /// SentinelOne: the detection rule's body (`data` and `filter`) for one
@@ -392,6 +526,16 @@ impl Compiler for SentinelOne {
     fn body(compiled: &Json) -> Json {
         compiled.clone()
     }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        let (config, _) = deployer_inputs(tenant);
+        let id = tenant.and_then(|tenant| tenant.inputs.known.as_deref());
+        sentinel_one::compile(cx, rule, &config, id).map(|writes| deploy::writes_json(&writes))
+    }
 }
 
 /// CrowdStrike Falcon: the correlation rule's body for one tenant, whose
@@ -415,6 +559,16 @@ impl Compiler for Crowdstrike {
 
     fn body(compiled: &Json) -> Json {
         compiled.clone()
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        let (config, _) = deployer_inputs(tenant);
+        let id = tenant.and_then(|tenant| tenant.inputs.known.as_deref());
+        crowdstrike::compile(cx, rule, &config, id).map(|writes| deploy::writes_json(&writes))
     }
 }
 
@@ -448,6 +602,15 @@ impl Compiler for Harfanglab {
     fn body(compiled: &harfanglab::Compiled) -> Json {
         harfanglab::deploy_body(compiled)
     }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        let (config, _) = deployer_inputs(tenant);
+        Self::compile(cx, rule, &config).map(|compiled| deploy::writes_json(&compiled.writes))
+    }
 }
 
 /// Carbon Black Cloud: the watchlist report a deploy hands the Deployer for
@@ -477,5 +640,58 @@ impl Compiler for CarbonBlack {
 
     fn body(compiled: &carbon_black::Compiled) -> Json {
         carbon_black::deploy_body(compiled)
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        let (config, _) = deployer_inputs(tenant);
+        let timestamp = tenant.and_then(|tenant| tenant.inputs.timestamp);
+        carbon_black::compile(cx, rule, &config, timestamp)
+            .map(|writes| deploy::writes_json(&writes))
+    }
+}
+
+/// An empty tenant table.
+fn empty_table() -> Json {
+    Json::Object(crate::json::Object::new())
+}
+
+/// A deployer's tenant table (an empty one when the tenant names none) and
+/// Splunk's clock.
+fn deployer_inputs(tenant: Option<TenantView<'_>>) -> (Json, Option<splunk::Clock>) {
+    let config = tenant
+        .and_then(|tenant| tenant.table)
+        .cloned()
+        .unwrap_or_else(empty_table);
+    (config, tenant.and_then(|tenant| tenant.inputs.clock))
+}
+
+/// The request a dry run shows for `rule` on `platform`: the one registry of
+/// the platforms' [`Compiler::request`], exhaustive on [`PlatformId`], that
+/// [`preview::compile_offline`] and [`preview::compile_tenant`] ask.
+pub fn request(
+    cx: &Context<'_>,
+    platform: PlatformId,
+    rule: &Rule,
+    tenant: Option<TenantView<'_>>,
+) -> Result<Json, CompileError> {
+    match platform {
+        PlatformId::Sentinel => Sentinel::request(cx, rule, tenant),
+        PlatformId::MicrosoftDefender => MicrosoftDefender::request(cx, rule, tenant),
+        PlatformId::Splunk => Splunk::request(cx, rule, tenant),
+        PlatformId::SentinelOne => SentinelOne::request(cx, rule, tenant),
+        PlatformId::Crowdstrike => Crowdstrike::request(cx, rule, tenant),
+        PlatformId::Harfanglab => Harfanglab::request(cx, rule, tenant),
+        PlatformId::CarbonBlackCloud => CarbonBlack::request(cx, rule, tenant),
+        PlatformId::Elastic => Elastic::request(cx, rule, tenant),
+        PlatformId::Sysdig => Sysdig::request(cx, rule, tenant),
+        PlatformId::Bitdefender => Bitdefender::request(cx, rule, tenant),
+        PlatformId::Graylog => Graylog::request(cx, rule, tenant),
+        PlatformId::Exabeam => Exabeam::request(cx, rule, tenant),
+        PlatformId::GoogleSecops => GoogleSecops::request(cx, rule, tenant),
+        PlatformId::Datadog => Datadog::request(cx, rule, tenant),
     }
 }
