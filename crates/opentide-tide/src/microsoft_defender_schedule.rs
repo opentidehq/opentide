@@ -12,8 +12,12 @@
 //! three, four hours for hourly ([`FREQUENCIES`]). Only a rule on Microsoft
 //! Sentinel data sets its own lookback.
 //!
-//! A query that names a Defender XDR table
-//! ([`defender_xdr_tables_in_query`]) includes Defender XDR data. Then
+//! A query that reads a Defender XDR table includes Defender XDR data: the
+//! tables are the ones the parsed query reads ([`opentide_kql::shape`]), so
+//! a `let DeviceEvents = ...` alias, a column named `DeviceInfo` and a word in
+//! a comment or a string are not tables. `IdentityInfo` is left out of
+//! [`DEFENDER_XDR_TABLES`]' reading: Microsoft Sentinel has a table of that
+//! name too, so a query that reads it may be on Sentinel data only. Then
 //! `microsoft_defender_xdr_schedule` (a warning) is reported on
 //! `schedule.frequency` when it is none of those, and on `schedule.lookback`
 //! when it is not the one Defender applies. A query that names no such table
@@ -28,13 +32,23 @@
 use opentide_core::node::Node;
 use opentide_core::{Diagnostic, codes};
 use opentide_schema::objects::platform::microsoft_defender::Duration;
-use opentide_schema::objects::platform::microsoft_defender::required_columns::defender_xdr_tables_in_query;
+use opentide_schema::objects::platform::microsoft_defender::required_columns::DEFENDER_XDR_TABLES;
 
 use crate::InjectedQuery;
 
 /// The frequencies Defender runs a rule on Defender XDR data at, in hours,
 /// each with the lookback it applies, in hours.
 pub(crate) const FREQUENCIES: [(u64, u64); 4] = [(1, 4), (3, 12), (12, 48), (24, 30 * 24)];
+
+/// Whether the query `text` reads a Defender XDR table, as its parse says.
+/// An unparseable query reads none.
+fn reads_defender_xdr(text: &str) -> bool {
+    opentide_kql::shape::shape(text).is_some_and(|shape| {
+        shape.tables.iter().any(|(table, _)| {
+            table != "IdentityInfo" && DEFENDER_XDR_TABLES.iter().any(|(xdr, _)| xdr == table)
+        })
+    })
+}
 
 /// The block's `schedule.<field>` as written.
 fn written<'n>(block: &'n Node, field: &str) -> Option<&'n str> {
@@ -52,7 +66,7 @@ pub(crate) fn schedule_findings(
     block: &Node,
     query: &InjectedQuery,
 ) -> Vec<Diagnostic> {
-    if defender_xdr_tables_in_query(&query.inner).is_empty() {
+    if !reads_defender_xdr(&query.inner) {
         return Vec::new();
     }
     let Some((text, frequency)) = written(block, "frequency")
@@ -161,6 +175,37 @@ mod tests {
         let schedule = "      frequency: 6H\n      lookback: 7D\n";
         assert_eq!(found(schedule, "SigninLogs | take 1"), []);
         assert_eq!(found(schedule, "let x = 1; print x"), []);
+    }
+
+    #[test]
+    fn a_word_that_is_not_a_table_the_query_reads_is_not_one() {
+        let schedule = "      frequency: 6H\n      lookback: 7D\n";
+        // A `let` alias of an XDR table's name over a Sentinel table.
+        assert_eq!(
+            found(
+                schedule,
+                "'let DeviceEvents = SigninLogs; DeviceEvents | take 1'"
+            ),
+            []
+        );
+        // Columns named like XDR tables, and the Observation* columns.
+        assert_eq!(
+            found(
+                schedule,
+                "'SigninLogs | where DeviceInfo == \"x\" or ObservationTime > ago(1d) | project ObservationCount'"
+            ),
+            []
+        );
+        // A comment and a string.
+        assert_eq!(
+            found(
+                schedule,
+                "'SigninLogs | where Note == \"DeviceEvents\" // DeviceInfo'"
+            ),
+            []
+        );
+        // A table Sentinel has as well as Defender.
+        assert_eq!(found(schedule, "IdentityInfo | take 1"), []);
         // A frequency or lookback the schema refuses is its finding.
         assert_eq!(found("      frequency: 1h\n", XDR), []);
         assert_eq!(
