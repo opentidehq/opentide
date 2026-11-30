@@ -21,6 +21,8 @@ use opentide_cli::env::Env;
 use opentide_cli::logging::Sink;
 use opentide_cli::{Host, run};
 
+#[path = "common/isolate.rs"]
+mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
 use replay::{Buffer, fixture};
@@ -54,7 +56,11 @@ fn exports_are_not_written_when_one_fails() {
         .collect();
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs([("HOME".to_owned(), home.display().to_string())]);
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("HOME".to_owned(), home.display().to_string())]),
+    );
     let (mut out, mut err) = (Vec::new(), Buffer::default());
     let exit_code = run(&argv, &env, &host, &mut out, &mut err);
     let stdout = String::from_utf8(out).unwrap();
@@ -93,18 +99,17 @@ fn run_json_with(ws: &Path, words: &[&str], extra: &[(&str, &str)]) -> (i32, Str
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
     let env = Env::from_pairs(
-        [
-            ("HOME".to_owned(), home.display().to_string()),
-            ("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
-            ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
-            ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
-        ]
-        .into_iter()
-        .chain(
-            extra
-                .iter()
-                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
-        ),
+        isolate::env()
+            .into_iter()
+            .chain([
+                ("HOME".to_owned(), home.display().to_string()),
+                ("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
+            ])
+            .chain(
+                extra
+                    .iter()
+                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
+            ),
     );
     let (mut out, mut err) = (Vec::new(), Buffer::default());
     let exit_code = run(&argv, &env, &host, &mut out, &mut err);
@@ -385,16 +390,17 @@ fn a_failed_docs_run_leaves_the_previous_pages() {
     }
 }
 
-/// Runs git in `dir`, without the host's configuration.
+/// Runs git in `dir`, without the host's configuration or a repository
+/// above the scratch folders.
 fn git(dir: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .status()
-        .unwrap();
+    let status = isolate::command(
+        std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(dir),
+    )
+    .status()
+    .unwrap();
     assert!(status.success(), "git {args:?}");
 }
 
@@ -1036,6 +1042,64 @@ fn setup_hooks_reads_the_layout_without_git() {
     assert!(!root.join("partagés/pre-commit").exists());
 }
 
+/// Scratch folders inside another checkout (`TMPDIR` under a worktree) keep
+/// a test off it once the ceiling of `common/isolate.rs` is set: `setup
+/// hooks` in a workspace with no repository of its own installs nothing in
+/// the checkout above, and git run there finds no repository. Without the
+/// ceiling both find the checkout, and the hook lands in its `.git/hooks`,
+/// which every worktree of a clone shares.
+#[test]
+fn setup_hooks_and_git_stay_below_the_scratch_folders() {
+    if !has_git() {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let outer = std::fs::canonicalize(scratch.path()).unwrap().join("outer");
+    std::fs::create_dir_all(&outer).unwrap();
+    git(&outer, &["init", "-q", "-b", "main"]);
+    // The scratch folders, as `TMPDIR` inside the checkout places them.
+    let temp = outer.join("tmp");
+    let repo = temp.join(".tmp0/repo");
+    let ws = repo.join("détection");
+    fixture("tide-corpus", &ws);
+    let hook = outer.join(".git/hooks/pre-commit");
+    let ceiling = isolate::env_at(&temp.display().to_string());
+    let below: Vec<(&str, &str)> = ceiling
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let (code, stdout) = run_json_with(&ws, &["setup", "hooks", "--yes"], &below);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(!hook.exists(), "{stdout}");
+    assert!(ws.join(".opentide/hooks/pre-commit").is_file(), "{stdout}");
+    let top = |command: &mut std::process::Command| {
+        command
+            .args(["rev-parse", "--show-toplevel"])
+            .current_dir(&repo)
+            .output()
+            .unwrap()
+    };
+    let found = top(isolate::command_at(
+        &mut std::process::Command::new("git"),
+        &temp.display().to_string(),
+    ));
+    assert!(!found.status.success(), "{found:?}");
+    // The hazard the ceiling stops: from the same folders, with the ceiling
+    // above the checkout, both find it.
+    let (code, stdout) = run_json_with(&ws, &["setup", "hooks", "--yes"], &[]);
+    assert_eq!(code, 0, "{stdout}");
+    let script = std::fs::read_to_string(&hook).unwrap();
+    assert!(
+        script.contains("# opentide-workspace: \"tmp/.tmp0/repo/détection\""),
+        "{script}"
+    );
+    let found = top(isolate::command(&mut std::process::Command::new("git")));
+    assert_eq!(
+        String::from_utf8_lossy(&found.stdout).trim(),
+        outer.display().to_string()
+    );
+}
+
 /// `setup hooks` finds the repository through the run's `GIT_DIR` and
 /// `GIT_WORK_TREE`, as `git rev-parse` did (#1955): the work tree has no
 /// `.git`, so without them there is no repository to install into.
@@ -1143,18 +1207,22 @@ fn run_at(ws: &Path, words: &[&str]) -> (i32, String) {
     let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs([("HOME".to_owned(), home.display().to_string())]);
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("HOME".to_owned(), home.display().to_string())]),
+    );
     let (mut out, mut err) = (Vec::new(), Buffer::default());
     let exit_code = run(&argv, &env, &host, &mut out, &mut err);
     (exit_code, String::from_utf8(out).unwrap())
 }
 
-/// Runs git in `ws`, with no system configuration and `ws` as its home.
+/// Runs git in `ws`, with no system configuration, `ws` as its home and no
+/// repository above the scratch folders.
 fn git_at(ws: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+    let status = isolate::command(&mut std::process::Command::new("git"))
         .args(args)
         .current_dir(ws)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         // No automatic maintenance or gc: either works in `.git` in the
         // background after a commit, while the test reads the repository (#934).
         .env("GIT_CONFIG_COUNT", "2")
@@ -1822,7 +1890,11 @@ fn run_plain(ws: &Path, words: &[&str]) -> (i32, String) {
     let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs([("HOME".to_owned(), home.display().to_string())]);
+    let env = Env::from_pairs(
+        isolate::env()
+            .into_iter()
+            .chain([("HOME".to_owned(), home.display().to_string())]),
+    );
     let err = Buffer::default();
     let mut out = Vec::new();
     let exit_code = run(&argv, &env, &host, &mut out, &mut err.clone());
@@ -1860,10 +1932,10 @@ fn the_full_pipeline_names_the_nested_files_it_skipped() {
     };
     let home = ws.with_file_name("home");
     std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs([
+    let env = Env::from_pairs(isolate::env().into_iter().chain([
         ("HOME".to_owned(), home.display().to_string()),
         ("OPENTIDE_PROGRESS".to_owned(), "json".to_owned()),
-    ]);
+    ]));
     let mut out = Vec::new();
     let mut err = stderr.clone();
     let exit_code = run(&["generate".to_owned()], &env, &host, &mut out, &mut err);
