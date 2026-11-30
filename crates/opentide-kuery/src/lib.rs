@@ -155,3 +155,36 @@ pub fn debug_error_kinds(source: &str) -> Vec<Vec<String>> {
 pub fn debug_node_kinds() -> Vec<String> {
     syntax::node_kinds()
 }
+
+/// The lexemes of `source` as [`parses`] lexes it: each one's kind, by its
+/// `Debug` name, and its byte range. What `tests/lexer_corpus.rs` reads. Not
+/// part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_lex(source: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    lexer::lex(source, false)
+        .iter()
+        .map(|l| {
+            let kind = syntax::SyntaxKind::from_raw(l.kind);
+            (format!("{kind:?}"), l.range.into())
+        })
+        .collect()
+}
+
+/// The text of the tree [`parses`] builds of `source`, and the kind of each
+/// of its errors: what `tests/parser_corpus.rs` and `tests/parser_depth.rs`
+/// read. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::ErrorKind>) {
+    let (root, parse) = parser::parse(source, false);
+    (
+        root.to_string(),
+        parse.errors.iter().map(|e| e.kind).collect(),
+    )
+}
+
+/// The grammar's nesting limit (`(`, `field:(`, `field:{`): deeper is one
+/// `TooDeep` error. Not part of the API.
+#[doc(hidden)]
+pub const DEBUG_MAX_DEPTH: u32 = parser::MAX_DEPTH;
