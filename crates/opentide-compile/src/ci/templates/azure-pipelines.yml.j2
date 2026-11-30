@@ -60,6 +60,24 @@
   steps:
     [[ body | trim | indent(4) ]]
 {%- endmacro %}
+{#- A deployment job: Azure records its runs in the environment's deployment
+    history, and the environment's approvals and checks apply to the stage
+    that holds it. A deployment job downloads the pipeline's artifacts unless
+    told not to, and these jobs read none. -#}
+{% macro deployment(id, name, environment, body, condition=none) -%}
+- deployment: [[ id ]]
+  displayName: [[ name ]]
+{% if condition %}
+  condition: [[ condition ]]
+{% endif %}
+  environment: [[ environment ]]
+  strategy:
+    runOnce:
+      deploy:
+        steps:
+          - download: none
+          [[ body | trim | indent(10) ]]
+{%- endmacro %}
 {% set identity = ['git config user.email "azure-pipelines@opentide.local"', 'git config user.name "azure-pipelines"'] %}
 {% set push = "opentide_push HEAD:" ~ branch %}
 {% set push_secrets = ["OPENTIDE_PUSH_URL"] %}
@@ -149,13 +167,13 @@ stages:
     dependsOn: Generate
     jobs:
 {% if staging %}
-      [[ job("deploy_staging", "Deploy Staging", steps([skip_guard] + restore + staging_commands, persist=true, full_history=true, secrets=credentials), premerge) | indent(6) ]]
+      [[ deployment("deploy_staging", "Deploy Staging", "staging", steps([skip_guard] + restore + staging_commands, persist=true, full_history=true, secrets=credentials), premerge) | indent(6) ]]
 {% endif %}
 {% if inflight %}
       [[ job("inflight_shards", "Inflight preview shards", steps([fetch, sh.default_branch_shards("origin/" ~ branch), 'export OPENTIDE_REPO_ROOT="$BUILD_SOURCESDIRECTORY"', "opentide generate inflight"] + identity + [sh.azure_push_setup(), sh.publish_shards(push, fetch)], persist=true, full_history=true, secrets=push_secrets), premerge) | indent(6) ]]
       [[ job("inflight_prune", "Prune inflight preview shards", steps(['export OPENTIDE_REPO_ROOT="$BUILD_SOURCESDIRECTORY"', "opentide generate inflight prune"] + identity + [sh.azure_push_setup(), sh.commit_and_push("ci: prune inflight preview shards [skip ci]", "No inflight prune changes", push, fetch)], persist=true, full_history=true, secrets=push_secrets), on_default_branch) | indent(6) ]]
 {% endif %}
-      [[ job("deploy_production", "Deploy Production", production, on_default_branch) | indent(6) ]]
+      [[ deployment("deploy_production", "Deploy Production", "production", production, on_default_branch) | indent(6) ]]
 
 {% if sharing %}
   - stage: Share

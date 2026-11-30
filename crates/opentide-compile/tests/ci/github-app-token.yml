@@ -209,6 +209,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: generate
     if: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !contains(github.event.head_commit.message, '[skip deploy]') && !contains(github.event.pull_request.title, '[skip deploy]') && !contains(github.event.pull_request.labels.*.name, 'skip-deploy') }}
+    environment: staging
     concurrency:
       group: opentide-deploy-staging
       cancel-in-progress: false
@@ -317,6 +318,7 @@ jobs:
     name: Prune inflight preview shards
     needs: generate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -366,6 +368,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: generate
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip deploy]') && !contains(github.event.pull_request.title, '[skip deploy]') && !contains(github.event.pull_request.labels.*.name, 'skip-deploy') }}
+    environment: production
     concurrency:
       group: opentide-deploy-production
       cancel-in-progress: false

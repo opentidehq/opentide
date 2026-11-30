@@ -125,6 +125,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: generate
     if: ${{ [[ premerge ]] && [[ not_skipped ]] }}
+    environment: staging
     concurrency:
       group: opentide-deploy-staging
       cancel-in-progress: false
@@ -170,6 +171,9 @@ jobs:
     name: Prune inflight preview shards
     needs: generate
     if: [[ production ]]
+{% if app_token %}
+    environment: production
+{% endif %}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -201,6 +205,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: generate
     if: ${{ [[ production ]] && [[ not_skipped ]] }}
+    environment: production
     concurrency:
       group: opentide-deploy-production
       cancel-in-progress: false

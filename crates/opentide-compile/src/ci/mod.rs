@@ -754,7 +754,15 @@ pub fn dropped_jobs(provider: Provider, before: &str, after: &str) -> Vec<String
         entries
             .iter()
             .filter(|entry| {
-                !kept.contains(entry)
+                // A `job:` that the new pipeline writes as a `deployment:` of
+                // the same name (the deploy jobs, #2297) is kept, not dropped.
+                let same = |other: &&Entry| {
+                    other.stage == entry.stage
+                        && other.name == entry.name
+                        && (other.kind == entry.kind
+                            || (other.kind != "template" && entry.kind != "template"))
+                };
+                !kept.iter().any(|other| same(&other))
                     && entry
                         .stage
                         .as_ref()
@@ -1177,6 +1185,13 @@ mod tests {
             ["job b"]
         );
         assert!(dropped_jobs(Provider::GitHub, "not: [yaml", "jobs: {}\n").is_empty());
+        // A job the new pipeline writes as a deployment (or the other way
+        // round) is the same job, so a regenerate does not report it dropped.
+        let job = "stages:\n  - stage: Deploy\n    jobs:\n      - job: deploy_production\n";
+        let deployment =
+            "stages:\n  - stage: Deploy\n    jobs:\n      - deployment: deploy_production\n";
+        assert!(dropped_jobs(Provider::Azure, job, deployment).is_empty());
+        assert!(dropped_jobs(Provider::Azure, deployment, job).is_empty());
 
         let groups = "variables:\n  - group: a\n  - name: X\n    value: y\n  - group: b c\n";
         assert_eq!(variable_groups(groups), ["a", "b c"]);
@@ -1378,7 +1393,7 @@ mod tests {
                 assert!(!job.contains(name), "{name} in {job}");
             }
         }
-        let deploy = part(&written, "- job: deploy_production\n", "- stage:");
+        let deploy = part(&written, "- deployment: deploy_production\n", "- stage:");
         for name in sentinel.iter().chain(&splunk) {
             assert!(
                 deploy.contains(&format!("{name}: $({name})")),
