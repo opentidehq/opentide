@@ -42,7 +42,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
         29,
     ),
     ("explain", &["explain"], 7),
-    ("validate", &["validate"], 76),
+    ("validate", &["validate"], 77),
     // The read-only reports, and the protocol commands' help and refusals.
     (
         "reports_and_protocols",

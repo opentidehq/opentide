@@ -14,6 +14,9 @@
 pub mod sigma;
 pub mod yara;
 
+#[cfg(test)]
+mod tests;
+
 /// Every code the HarfangLab models report as an error typed by its own code
 /// ([`ErrorKind::Constraint`](crate::error::ErrorKind::Constraint)).
 pub const CONSTRAINT_CODES: [&str; 1] = sigma::CONSTRAINT_CODES;
