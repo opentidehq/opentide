@@ -1,0 +1,1 @@
+- **The editor no longer stalls on a YARA-L rule with a run of unclosed strings, regular expressions or comments** ([#2388](https://github.com/opentidehq/opentide/issues/2388)). A long run of escaped quotes or slashes with no close froze the check, and the wait grew with the square of the text.
