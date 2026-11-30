@@ -62,7 +62,9 @@ def test_this_repository_can_release_its_newest_version() -> None:
     # Every merged notes PR leaves the tree releasable: the newest dated
     # changelog version always has its links, notes, releases page and pin.
     script = _script()
-    assert script.problems(ROOT, f"v{script.version(ROOT)}") == []
+    # Without the fragments check: a pull request on this tree holds its own fragments
+    # (changelog.d/), which the release's notes PR folds; the guard asks for that.
+    assert script.problems(ROOT, f"v{script.version(ROOT)}", fragments=False) == []
 
 
 def test_version_is_the_newest_dated_heading_not_unreleased(repo: Path) -> None:
@@ -112,6 +114,14 @@ def test_each_missing_piece_of_the_notes_pr_is_named(repo: Path) -> None:
         ".github/release-notes/v1.2.0.md is missing or empty: the Release body",
         "README.md pins opentide==1.1.0, not 1.2.0",
     ]
+
+
+def test_a_tree_with_fragments_can_still_be_asked_whether_it_could_release(repo: Path) -> None:
+    """The repository's own test runs on every pull request, and a pull request holds fragments."""
+    _write(repo / "changelog.d/1-a.added.md", "- **An entry.** e.\n")
+    script = _script()
+    assert script.problems(repo, "v1.2.0", fragments=False) == []
+    assert len(script.problems(repo, "v1.2.0")) == 1
 
 
 def test_a_release_refuses_changelog_fragments_not_yet_folded(repo: Path) -> None:
