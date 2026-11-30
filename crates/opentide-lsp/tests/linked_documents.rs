@@ -30,7 +30,8 @@ fn rule(n: u32) -> String {
     .replace("name: ", &format!("name: Rule {n} "))
 }
 
-/// The codes last published for each document.
+/// What was last published for each document: its codes, and the message of
+/// `filename_mismatch`, which names the name of the text it was read from.
 type Published = BTreeMap<String, Vec<String>>;
 
 /// Read what the server publishes for the batches sent so far into
@@ -52,7 +53,17 @@ fn settle(lsp: &mut Lsp, published: &mut Published) -> usize {
             if message["method"] == "textDocument/publishDiagnostics" {
                 let uri = message["params"]["uri"].as_str().unwrap().to_string();
                 let diagnostics = message["params"]["diagnostics"].as_array().unwrap();
-                published.insert(uri, codes_of(diagnostics));
+                let found = diagnostics
+                    .iter()
+                    .filter_map(|d| {
+                        let code = d["code"].as_str()?;
+                        Some(match code {
+                            "filename_mismatch" => format!("{code}: {}", d["message"]),
+                            _ => code.to_string(),
+                        })
+                    })
+                    .collect();
+                published.insert(uri, found);
                 count += 1;
             }
         }
@@ -185,63 +196,6 @@ fn an_open_document_whose_file_is_replaced_by_a_link_reads_the_files_it_names() 
     .kept_equals_fresh();
 }
 
-/// A link an open document stands on is pointed at another file.
-#[cfg(unix)]
-#[test]
-fn an_open_document_whose_link_is_pointed_elsewhere_reads_the_new_file() {
-    Scene {
-        name: "linked-docs-retarget",
-        setup: |root| {
-            std::fs::write(root.join("objects/linked/one.yaml"), rule(2)).unwrap();
-            std::fs::write(root.join("objects/linked/two.yaml"), rule(3)).unwrap();
-            std::fs::write(root.join("objects/rules/other.yaml"), rule(3)).unwrap();
-            link(
-                &root.join("objects/linked/one.yaml"),
-                &root.join("objects/rules/r0.yaml"),
-            );
-        },
-        documents: |root| vec![(root.join("objects/rules/r0.yaml"), rule(2))],
-        change: |root| {
-            let r0 = root.join("objects/rules/r0.yaml");
-            link(&root.join("objects/linked/two.yaml"), &r0);
-            vec![(r0, 2)]
-        },
-    }
-    .kept_equals_fresh();
-}
-
-/// A link an open document stands on is replaced by a file of its own: the
-/// buffer no longer stands over the file the link named, which holds the
-/// UUID of another open document.
-#[cfg(unix)]
-#[test]
-fn an_open_document_whose_link_is_replaced_by_a_file_stops_hiding_the_file_it_named() {
-    Scene {
-        name: "linked-docs-unlink",
-        setup: |root| {
-            std::fs::write(root.join("objects/linked/one.yaml"), rule(3)).unwrap();
-            std::fs::write(root.join("objects/rules/other.yaml"), rule(3)).unwrap();
-            link(
-                &root.join("objects/linked/one.yaml"),
-                &root.join("objects/rules/r0.yaml"),
-            );
-        },
-        documents: |root| {
-            vec![
-                (root.join("objects/rules/r0.yaml"), rule(2)),
-                (root.join("objects/rules/other.yaml"), rule(3)),
-            ]
-        },
-        change: |root| {
-            let r0 = root.join("objects/rules/r0.yaml");
-            std::fs::remove_file(&r0).unwrap();
-            std::fs::write(&r0, rule(2)).unwrap();
-            vec![(r0, 2)]
-        },
-    }
-    .kept_equals_fresh();
-}
-
 /// Saving an open document that is no link, or a link that stays one, is no
 /// change to the workspace: its event costs no analysis, and nothing is
 /// published again.
@@ -276,33 +230,72 @@ fn saving_an_open_document_publishes_nothing_again() {
     }
 }
 
-/// Two open documents that name one file (a link and the file it names) are
-/// read as one text, which is the one whose path sorts last, whichever was
-/// opened first: a server that starts on them and one that had them opened in
-/// the other order publish the same.
+/// Two open documents that name one file (a link and the file it names): the
+/// workspace reads the buffer of the one whose path sorts first, under both
+/// names, whichever was opened first; when that one closes the other's is
+/// read. A server that started on the documents publishes the same.
 #[cfg(unix)]
 #[test]
-fn two_open_documents_naming_one_file_are_read_the_same_whichever_opened_first() {
+fn of_two_open_documents_naming_one_file_the_first_path_is_read() {
     let scratch = Scratch::new("linked-docs-two");
     let root = &scratch.0;
     std::fs::create_dir_all(root.join("objects/rules")).unwrap();
     std::fs::create_dir_all(root.join("objects/linked")).unwrap();
+    // `linked/target.yaml` sorts before `rules/alias.yaml`.
     let (target, alias) = (
         root.join("objects/linked/target.yaml"),
         root.join("objects/rules/alias.yaml"),
     );
     std::fs::write(&target, rule(2)).unwrap();
     link(&target, &alias);
-    // Their buffers differ: which one the workspace reads shows.
+    // Their buffers differ in name, which `filename_mismatch` shows.
     let documents = [(&alias, rule(3)), (&target, rule(4))];
-    let found = |order: [usize; 2]| {
+    let names = |published: &Published| -> Vec<String> {
+        [&alias, &target]
+            .into_iter()
+            .map(|path| {
+                published[&file_uri(path)]
+                    .iter()
+                    .find(|found| found.starts_with("filename_mismatch"))
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect()
+    };
+    let mut seen = Vec::new();
+    for order in [[0, 1], [1, 0]] {
         let mut lsp = start(root);
         let mut published = Published::new();
         for i in order {
             open(&mut lsp, documents[i].0, &documents[i].1);
             settle(&mut lsp, &mut published);
         }
-        published
-    };
-    assert_eq!(found([0, 1]), found([1, 0]));
+        for found in names(&published) {
+            assert!(found.contains("rule-4-"), "{order:?}: {found}");
+        }
+        seen.push(published.clone());
+        // The first path closes: the other's buffer is the file's.
+        lsp.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": file_uri(&target) } }),
+        );
+        settle(&mut lsp, &mut published);
+        assert!(
+            published[&file_uri(&alias)]
+                .iter()
+                .any(|found| found.contains("rule-3-")),
+            "{order:?}: {published:?}"
+        );
+        // And a server that starts with only that one open agrees.
+        let mut fresh = start(root);
+        let mut alone = Published::new();
+        open(&mut fresh, &alias, &documents[0].1);
+        settle(&mut fresh, &mut alone);
+        assert_eq!(
+            published[&file_uri(&alias)],
+            alone[&file_uri(&alias)],
+            "{order:?}"
+        );
+    }
+    assert_eq!(seen[0], seen[1]);
 }

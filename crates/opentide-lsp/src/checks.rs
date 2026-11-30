@@ -20,7 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::session::workspace_path;
+use crate::session::{path_key, workspace_path};
 
 /// The disk as the server reads it between two messages that may say it
 /// changed: what a folder lists and what a file holds, read once and kept
@@ -150,7 +150,13 @@ impl FileSystem for OverlayFs {
             return disk;
         }
         let mut entries: BTreeMap<String, DirEntry> = BTreeMap::new();
-        for entry in disk.into_iter().chain(buffers).flatten() {
+        for mut entry in disk.into_iter().chain(buffers).flatten() {
+            // A buffer in place of a link is still listed as the link: the
+            // workspace names each file by the link, and reads what it
+            // points at once (#2267).
+            if let Some(on_disk) = entries.get(&entry.name) {
+                entry.symlink |= on_disk.symlink;
+            }
             entries.insert(entry.name.clone(), entry);
         }
         Ok(entries.into_values().collect())
@@ -230,8 +236,14 @@ struct Kept {
 /// [`Workspace::invalidate`] before the next check.
 pub(crate) struct RootChecks {
     fs: Arc<OverlayFs>,
-    /// The buffers in [`OverlayFs`], by path.
+    /// The buffers the workspace reads, by the file each stands in place of
+    /// (its path resolved): one for each file, though two open documents may
+    /// name it ([`set_buffers`](Self::set_buffers)).
     buffers: BTreeMap<PathBuf, String>,
+    /// What [`OverlayFs`] holds for them: each buffer under every name of its
+    /// file, the resolved path and the path of each open document that names
+    /// it, which the workspace reads a link by.
+    overlay: BTreeMap<PathBuf, String>,
     workspace: Option<Workspace>,
     /// The workspace being loaded on a thread of its own, for its root
     /// ([`prefetch`](Self::prefetch)).
@@ -292,6 +304,7 @@ impl Default for RootChecks {
         Self {
             fs: Arc::new(OverlayFs::new()),
             buffers: BTreeMap::new(),
+            overlay: BTreeMap::new(),
             workspace: None,
             #[cfg(not(any(target_family = "wasm", fuzzing)))]
             opening: None,
@@ -380,6 +393,16 @@ impl RootChecks {
         self.pending.extend(changes);
     }
 
+    /// `path` as the workspace lists it: its folder resolved, its own name
+    /// kept, so a link is named by the link and not by what it points at.
+    fn entry(&self, path: &Path) -> PathBuf {
+        let path = workspace_path(&path.to_string_lossy());
+        match (path.parent(), path.file_name()) {
+            (Some(folder), Some(name)) => self.fs.resolve(folder).join(name),
+            _ => self.fs.resolve(&path),
+        }
+    }
+
     /// Whether the open document at `path` names another file than the one
     /// its buffer was last put in place of ([`set_buffers`](Self::set_buffers)
     /// keys each buffer by the file its path resolves to): the disk made the
@@ -400,31 +423,60 @@ impl RootChecks {
 
     /// Put `buffers` in place of their files: the ones that changed, came or
     /// went since the last call are changes for the workspace.
+    ///
+    /// A buffer stands in place of the file its path resolves to, so two open
+    /// documents (a link and the file it names) can name one file. The
+    /// workspace then reads the buffer of the one whose path sorts first,
+    /// byte by byte as [`path_key`] spells it, so that a server which kept the
+    /// documents open and one that starts with them agree, whichever was
+    /// opened first. It reads that buffer under every name of the file that
+    /// an open document gives it. When that document closes, the next one
+    /// takes over, and with none the file on disk is read (#2267).
     fn set_buffers(&mut self, buffers: BTreeMap<PathBuf, String>) {
-        let buffers: BTreeMap<PathBuf, String> = buffers
+        let mut documents: Vec<(String, PathBuf, PathBuf, String)> = buffers
             .into_iter()
-            .map(|(path, text)| (self.resolve(&path), text))
+            .map(|(path, text)| {
+                let entry = self.entry(&path);
+                (
+                    path_key(&path.to_string_lossy()),
+                    self.resolve(&path),
+                    entry,
+                    text,
+                )
+            })
             .collect();
-        if buffers == self.buffers {
+        documents.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut keyed: BTreeMap<PathBuf, String> = BTreeMap::new();
+        for (_, file, _, text) in &documents {
+            keyed.entry(file.clone()).or_insert_with(|| text.clone());
+        }
+        let mut overlay = keyed.clone();
+        for (_, file, entry, _) in &documents {
+            if let Some(text) = keyed.get(file) {
+                overlay.entry(entry.clone()).or_insert_with(|| text.clone());
+            }
+        }
+        if overlay == self.overlay && keyed == self.buffers {
             return;
         }
-        for (path, text) in &self.buffers {
-            if buffers.get(path) != Some(text) {
-                if !buffers.contains_key(path) {
+        for (path, text) in &self.overlay {
+            if overlay.get(path) != Some(text) {
+                if !overlay.contains_key(path) {
                     self.fs.buffers.remove(path);
                 }
                 self.pending.push(Change::changed(path.clone()));
             }
         }
-        for (path, text) in &buffers {
-            if self.buffers.get(path) != Some(text) {
+        for (path, text) in &overlay {
+            if self.overlay.get(path) != Some(text) {
                 self.fs.buffers.write(path, text.as_bytes().to_vec());
-                if !self.buffers.contains_key(path) {
+                if !self.overlay.contains_key(path) {
                     self.pending.push(Change::changed(path.clone()));
                 }
             }
         }
-        self.buffers = buffers;
+        self.buffers = keyed;
+        self.overlay = overlay;
     }
 
     /// The workspace at `root` with `buffers` in place of their files,
@@ -1903,6 +1955,115 @@ mod tests {
         let found = kept.findings(&root, buffers.clone(), vec![rule.clone()], 1, 0);
         let fresh = RootChecks::default().findings(&root, buffers, vec![rule], 1, 0);
         assert_eq!(*found, *fresh);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2267: an open document names another file than its buffer stands in
+    /// place of when the disk makes its path a link, points the link
+    /// elsewhere, or makes it a file again; a save changes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_document_names_another_file_when_the_disk_changes_what_its_path_leads_to() {
+        let root = std::env::temp_dir().join(format!("opentide-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join("objects/linked")).unwrap();
+        let (one, two) = (
+            root.join("objects/linked/one.yaml"),
+            root.join("objects/linked/two.yaml"),
+        );
+        let path = root.join("objects/rules/r0.yaml");
+        for file in [&one, &two, &path] {
+            std::fs::write(file, "name: x\n").unwrap();
+        }
+        let mut kept = RootChecks::default();
+        let open = |kept: &mut RootChecks| {
+            kept.set_buffers([(path.clone(), "name: y\n".to_string())].into());
+        };
+        // Nothing is open: nothing stands in place of anything.
+        assert!(!kept.names_another_file(&path));
+        open(&mut kept);
+        assert!(!kept.names_another_file(&path), "a file, as it was");
+        std::fs::write(&path, "name: saved\n").unwrap();
+        assert!(!kept.names_another_file(&path), "saved");
+        let link = |to: &Path| {
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(to, &path).unwrap();
+        };
+        link(&one);
+        assert!(kept.names_another_file(&path), "it became a link");
+        open(&mut kept);
+        kept.set_buffers([(path.clone(), "name: z\n".to_string())].into());
+        assert!(!kept.names_another_file(&path), "put in place of that file");
+        assert!(
+            !kept.names_another_file(&one),
+            "a link's target is the file"
+        );
+        link(&two);
+        assert!(
+            kept.names_another_file(&path),
+            "the link was pointed elsewhere"
+        );
+        kept.set_buffers([(path.clone(), "name: w\n".to_string())].into());
+        assert!(!kept.names_another_file(&path));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, "name: again\n").unwrap();
+        assert!(kept.names_another_file(&path), "it is a file again");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2267: of two open documents that name one file the workspace reads
+    /// the buffer of the one whose path sorts first, byte by byte: `a-b/c`
+    /// before `a/b`, where comparing the paths component by component puts
+    /// `a/b` first. It reads that buffer under both names.
+    #[cfg(unix)]
+    #[test]
+    fn of_two_buffers_naming_one_file_the_first_path_by_bytes_is_read() {
+        let root = std::env::temp_dir().join(format!("opentide-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for folder in ["objects/a", "objects/a-b", "objects/linked"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let target = root.join("objects/linked/t.yaml");
+        std::fs::write(&target, "name: disk\n").unwrap();
+        let (slash, dash) = (
+            root.join("objects/a/b.yaml"),
+            root.join("objects/a-b/c.yaml"),
+        );
+        for link in [&slash, &dash] {
+            std::os::unix::fs::symlink(&target, link).unwrap();
+        }
+        // By components `objects/a/b.yaml` sorts first; by bytes `-` (0x2D)
+        // sorts before `/` (0x2F).
+        assert!(slash < dash);
+        let mut kept = RootChecks::default();
+        let resolved = kept.resolve(&target);
+        for order in [[0, 1], [1, 0]] {
+            let documents = [
+                (slash.clone(), "name: slash\n".to_string()),
+                (dash.clone(), "name: dash\n".to_string()),
+            ];
+            kept.set_buffers(order.iter().map(|i| documents[*i].clone()).collect());
+            assert_eq!(
+                kept.buffers.get(&resolved).map(String::as_str),
+                Some("name: dash\n")
+            );
+            for name in [&slash, &dash, &resolved] {
+                let read = kept.fs.read(&kept.entry(name)).unwrap();
+                assert_eq!(read, b"name: dash\n", "{name:?}");
+            }
+        }
+        // The first closes: the other's buffer is the file's.
+        kept.set_buffers([(slash.clone(), "name: slash\n".to_string())].into());
+        assert_eq!(
+            kept.buffers.get(&resolved).map(String::as_str),
+            Some("name: slash\n")
+        );
+        // A name no open document gives the file reads the disk.
+        assert_eq!(
+            kept.fs.read(&kept.entry(&dash)).ok().as_deref(),
+            Some(&b"name: disk\n"[..])
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
