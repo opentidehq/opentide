@@ -98,7 +98,8 @@ impl Tenant {
         }
         let mut http = defaults.clone();
         if let Some(value) = setup.get("ssl").filter(|value| !value.is_null()) {
-            http.tls.verify = ssl(value, env, mode).map_err(setup_error)?;
+            http.tls.verify =
+                ssl(value, env, mode).map_err(|error| setup_error(error.to_string()))?;
         }
         let mut values = BTreeMap::new();
         let mut legacy_variables = Vec::new();
@@ -237,8 +238,34 @@ fn float_text(number: f64) -> String {
     }
 }
 
+/// Why a tenant's `ssl` is not a verify flag; its text is the tenant's setup
+/// failure.
+#[derive(Debug, thiserror::Error)]
+enum SslError {
+    /// The variable the setting names holds neither word.
+    #[error("ssl must be true or false, got {found:?} from {variable}")]
+    Variable {
+        /// What the variable holds.
+        found: String,
+        /// Its name.
+        variable: String,
+    },
+    /// The variable the setting names is not set, and the run sends.
+    #[error("ssl is unset ({reference}). Set that environment variable to true or false.")]
+    Unset {
+        /// The setting as written (`$NAME`).
+        reference: String,
+    },
+    /// A text that is neither word.
+    #[error("ssl must be true or false, got {0:?}")]
+    Word(String),
+    /// Neither a boolean nor a text.
+    #[error("ssl must be true or false, got {0}")]
+    Other(String),
+}
+
 /// A tenant's `ssl` as the verify flag.
-fn ssl(value: &Json, env: &Environment, mode: Mode) -> Result<bool, String> {
+fn ssl(value: &Json, env: &Environment, mode: Mode) -> Result<bool, SslError> {
     let word = |text: &str| {
         let lowered = text.trim().to_lowercase();
         if SSL_TRUE_WORDS.contains(&lowered.as_str()) {
@@ -254,22 +281,20 @@ fn ssl(value: &Json, env: &Environment, mode: Mode) -> Result<bool, String> {
         Json::Str(text) => {
             if let Some(variable) = opentide_workspace::info::env_reference(text) {
                 return match env.raw(variable) {
-                    Some(found) => word(found).ok_or_else(|| {
-                        format!("ssl must be true or false, got {found:?} from {variable}")
+                    Some(found) => word(found).ok_or_else(|| SslError::Variable {
+                        found: found.to_owned(),
+                        variable: variable.to_owned(),
                     }),
                     // A run that sends nothing keeps verifying.
                     None if mode == Mode::Counting => Ok(true),
-                    None => Err(format!(
-                        "ssl is unset ({text}). Set that environment variable to true or false."
-                    )),
+                    None => Err(SslError::Unset {
+                        reference: text.clone(),
+                    }),
                 };
             }
-            word(text).ok_or_else(|| format!("ssl must be true or false, got {text:?}"))
+            word(text).ok_or_else(|| SslError::Word(text.clone()))
         }
-        other => Err(format!(
-            "ssl must be true or false, got {}",
-            scalar_text(other)
-        )),
+        other => Err(SslError::Other(scalar_text(other))),
     }
 }
 
@@ -321,6 +346,32 @@ mod tests {
             Some("https://api.loganalytics.io")
         );
         assert_eq!(default_host(PlatformId::Elastic), None);
+    }
+
+    /// Each way a tenant's `ssl` is refused says what it always said: the
+    /// text is the tenant's setup failure.
+    #[test]
+    fn a_refused_ssl_reads_as_it_always_did() {
+        let env = Environment::from_pairs([("MOCK_SSL", "maybe")]);
+        let refused = |value: Json, mode| ssl(&value, &env, mode).unwrap_err().to_string();
+        assert_eq!(
+            refused("$MOCK_SSL".into(), Mode::Required),
+            "ssl must be true or false, got \"maybe\" from MOCK_SSL"
+        );
+        assert_eq!(
+            refused("$NOT_SET".into(), Mode::Required),
+            "ssl is unset ($NOT_SET). Set that environment variable to true or false."
+        );
+        assert_eq!(
+            refused("nope".into(), Mode::Required),
+            "ssl must be true or false, got \"nope\""
+        );
+        assert_eq!(
+            refused(Json::Int(2), Mode::Required),
+            "ssl must be true or false, got 2"
+        );
+        // A run that sends nothing keeps verifying.
+        assert!(ssl(&"$NOT_SET".into(), &env, Mode::Counting).unwrap());
     }
 
     /// A setup's numbers and booleans reach a credential as the text the
