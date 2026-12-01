@@ -5,8 +5,8 @@
 //! detection needs.
 //!
 //! The client signs in to Entra ID with the tenant's app registration
-//! ([`crate::entra`]: `tenant_id`, `client_id`, `client_secret`, scope
-//! Graph's), keeps the token until it is due for renewal (a `401` gets one
+//! ([`crate::entra`]: `tenant_id`, `client_id`, `client_secret` or an
+//! OpenID Connect token in its place, scope Graph's), keeps the token until it is due for renewal (a `401` gets one
 //! new token and one resend), and sends every call to Graph's beta security
 //! API with the bearer token and `Content-Type: application/json`.
 //!
@@ -31,7 +31,7 @@ use crate::connector::{
     Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Row,
     TenantContext, kql_with_limit, probe_verdict, utc_z,
 };
-use crate::entra::CredentialNames;
+use crate::entra::{CredentialNames, FederationNames};
 use crate::error::ConnectorError;
 use crate::retry::RetryPolicy;
 use crate::tenant::GRAPH_HOST;
@@ -43,9 +43,17 @@ pub const PLATFORM: &str = opentide_schema::objects::platform::microsoft_defende
 
 /// The tenant setup's names for the app registration.
 pub const CREDENTIALS: CredentialNames = CredentialNames {
+    auth: "auth",
     tenant_id: "tenant_id",
     client_id: "client_id",
     client_secret: "client_secret",
+    federation: FederationNames {
+        token: "federated_token",
+        token_file: "federated_token_file",
+        request_url: "oidc_request_url",
+        request_token: "oidc_request_token",
+        audience: "oidc_audience",
+    },
 };
 /// Graph's security API.
 pub const GRAPH_API_ENDPOINT: &str = "https://graph.microsoft.com/beta/security";
@@ -270,9 +278,10 @@ impl MicrosoftDefender {
                 None,
             ));
         }
-        for key in ["tenant_id", "client_id", "client_secret"] {
+        for key in [CREDENTIALS.tenant_id, CREDENTIALS.client_id] {
             cx.tenant.secret(key)?;
         }
+        crate::entra::source(cx, CREDENTIALS)?;
         let sent = kql_with_limit(&request.text, request.limit);
         let mut body = Object::new();
         body.insert("Query".into(), Json::Str(sent.clone()));

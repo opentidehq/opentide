@@ -825,7 +825,12 @@ fn pipeline_variables(
             continue;
         };
         let names = ci::tenant_variables(&text);
-        for name in names.iter().filter(|name| ci::runner_owned(name)) {
+        // The OpenID Connect token request is the runner's too, and named on
+        // purpose: no warning, and the pipeline still does not map it.
+        for name in names
+            .iter()
+            .filter(|name| ci::runner_owned(name) && !ci::identity_token_request(name))
+        {
             warnings.push(runner_owned_warning(
                 &format!(".opentide/configurations/platforms/{platform}.toml"),
                 name,

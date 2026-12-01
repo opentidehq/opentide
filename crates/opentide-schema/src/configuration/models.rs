@@ -775,7 +775,7 @@ macro_rules! platform {
 /// `[tenants.setup]` for Microsoft Sentinel.
 #[derive(Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[from_node(model = "SentinelSetup")]
+#[from_node(model = "SentinelSetup", after = "sentinel_credential")]
 pub struct SentinelSetup {
     /// Verify the tenant's TLS certificate.
     #[serde(default = "ssl_true")]
@@ -792,9 +792,36 @@ pub struct SentinelSetup {
     pub azure_subscription_id: String,
     /// App registration client ID.
     pub azure_client_id: String,
-    /// App registration client secret.
-    #[serde(skip_serializing)]
-    pub azure_client_secret: String,
+    /// App registration client secret, for `auth = "client_secret"` (required there).
+    #[serde(default, skip_serializing)]
+    pub azure_client_secret: Option<String>,
+    /// Sign in with the client secret (`client_secret`, the default) or with an
+    /// OpenID Connect token (`oidc`), which stores no secret. `oidc` takes exactly one of
+    /// `azure_federated_token`, `azure_federated_token_file`, or
+    /// `azure_oidc_request_url` with `azure_oidc_request_token`.
+    #[serde(default = "client_secret_auth")]
+    pub auth: EntraAuth,
+    /// For `auth = "oidc"`: an OpenID Connect token (a JWT) the app registration trusts,
+    /// from a variable (GitLab's `id_tokens`).
+    #[serde(default, skip_serializing)]
+    pub azure_federated_token: Option<String>,
+    /// For `auth = "oidc"`: a file that holds an OpenID Connect token, read at every
+    /// sign-in (Kubernetes workload identity's `$AZURE_FEDERATED_TOKEN_FILE`).
+    #[serde(default)]
+    pub azure_federated_token_file: Option<String>,
+    /// For `auth = "oidc"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_URL` (the job needs
+    /// `id-token: write`). opentide requests an OpenID Connect token from it at every
+    /// sign-in. Set with `azure_oidc_request_token`.
+    #[serde(default)]
+    pub azure_oidc_request_url: Option<String>,
+    /// For `auth = "oidc"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_TOKEN`. Set with
+    /// `azure_oidc_request_url`.
+    #[serde(default, skip_serializing)]
+    pub azure_oidc_request_token: Option<String>,
+    /// For `auth = "oidc"` with GitHub: the audience asked of GitHub;
+    /// `api://AzureADTokenExchange` when left out.
+    #[serde(default)]
+    pub azure_oidc_audience: Option<String>,
 }
 debug_redacting!(SentinelSetup {
     ssl,
@@ -804,8 +831,143 @@ debug_redacting!(SentinelSetup {
     azure_tenant_id,
     azure_subscription_id,
     azure_client_id,
-    azure_client_secret: redacted
+    azure_client_secret: redacted,
+    auth,
+    azure_federated_token: redacted,
+    azure_federated_token_file,
+    azure_oidc_request_url,
+    azure_oidc_request_token: redacted,
+    azure_oidc_audience
 });
+
+crate::objects::platform::literal_enum! {
+    /// How a tenant signs in to Entra ID: `client_secret` (the app registration's
+    /// secret) or `oidc` (an OpenID Connect token, workload identity federation).
+    EntraAuth { ClientSecret = "client_secret", Oidc = "oidc", }
+}
+
+fn client_secret_auth() -> EntraAuth {
+    EntraAuth::ClientSecret
+}
+
+/// The keys of an Entra ID credential a tenant sets (`SentinelSetup`,
+/// `MicrosoftDefenderSetup`): each key's name and whether the setup has it.
+struct CredentialKeys {
+    auth: (&'static str, EntraAuth),
+    secret: (&'static str, bool),
+    token: (&'static str, bool),
+    token_file: (&'static str, bool),
+    request_url: (&'static str, bool),
+    request_token: (&'static str, bool),
+    audience: (&'static str, bool),
+}
+
+impl CredentialKeys {
+    /// What is wrong with the credential, or `None`. `client_secret` takes
+    /// the secret and none of the OpenID Connect keys; `oidc` takes none
+    /// of the secret and exactly one token: the token, the token file, or
+    /// GitHub's URL with its request token (both, with an optional audience).
+    fn problem(&self) -> Option<String> {
+        let (auth, kind) = self.auth;
+        let federated = [
+            self.token,
+            self.token_file,
+            self.request_url,
+            self.request_token,
+            self.audience,
+        ];
+        if kind == EntraAuth::ClientSecret {
+            if !self.secret.1 {
+                return Some(format!(
+                    "{} is missing: set it, or set {auth} = \"oidc\" to sign in with an \
+                     OpenID Connect token",
+                    self.secret.0
+                ));
+            }
+            return federated.into_iter().find(|key| key.1).map(|(key, _)| {
+                format!(
+                    "{key} is an OpenID Connect setting: set {auth} = \"oidc\" to use it, \
+                     or remove it"
+                )
+            });
+        }
+        if self.secret.1 {
+            return Some(format!(
+                "{} is set with {auth} = \"oidc\": remove it, or use \"client_secret\"",
+                self.secret.0
+            ));
+        }
+        if self.request_url.1 != self.request_token.1 {
+            let (set, missing) = if self.request_url.1 {
+                (self.request_url.0, self.request_token.0)
+            } else {
+                (self.request_token.0, self.request_url.0)
+            };
+            return Some(format!(
+                "{set} is set without {missing}: GitHub Actions' OpenID Connect token needs both"
+            ));
+        }
+        if self.audience.1 && !self.request_url.1 {
+            return Some(format!(
+                "{} is the audience of GitHub Actions' OpenID Connect token: set it with {} \
+                 and {}",
+                self.audience.0, self.request_url.0, self.request_token.0
+            ));
+        }
+        let set: Vec<&str> = [self.token, self.token_file, self.request_url]
+            .into_iter()
+            .filter_map(|(key, set)| set.then_some(key))
+            .collect();
+        match set.len() {
+            1 => None,
+            0 => Some(format!(
+                "{auth} = \"oidc\" needs a token: set {}, {}, or {} with {}",
+                self.token.0, self.token_file.0, self.request_url.0, self.request_token.0
+            )),
+            _ => Some(format!(
+                "{auth} = \"oidc\" sets more than one token ({}): keep one",
+                set.join(", ")
+            )),
+        }
+    }
+}
+
+/// Reports a credential's problem on the setup table (`after`).
+fn credential_problem(problem: Option<String>, node: &Node, cx: &mut Context) -> bool {
+    let Some(message) = problem else { return true };
+    value_error(cx, message, node);
+    false
+}
+
+/// `[tenants.setup]` of Sentinel: one credential (after the fields).
+fn sentinel_credential(setup: &SentinelSetup, node: &Node, cx: &mut Context) -> bool {
+    credential_problem(
+        CredentialKeys {
+            auth: ("auth", setup.auth),
+            secret: ("azure_client_secret", setup.azure_client_secret.is_some()),
+            token: (
+                "azure_federated_token",
+                setup.azure_federated_token.is_some(),
+            ),
+            token_file: (
+                "azure_federated_token_file",
+                setup.azure_federated_token_file.is_some(),
+            ),
+            request_url: (
+                "azure_oidc_request_url",
+                setup.azure_oidc_request_url.is_some(),
+            ),
+            request_token: (
+                "azure_oidc_request_token",
+                setup.azure_oidc_request_token.is_some(),
+            ),
+            audience: ("azure_oidc_audience", setup.azure_oidc_audience.is_some()),
+        }
+        .problem(),
+        node,
+        cx,
+    )
+}
 tenant!(
     /// `[[tenants]]` for Microsoft Sentinel.
     SentinelTenant, "SentinelTenant", SentinelSetup
@@ -964,7 +1126,7 @@ platform!(
 /// `[tenants.setup]` for Microsoft Defender.
 #[derive(Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[from_node(model = "MicrosoftDefenderSetup")]
+#[from_node(model = "MicrosoftDefenderSetup", after = "defender_credential")]
 pub struct MicrosoftDefenderSetup {
     /// Verify the tenant's TLS certificate.
     #[serde(default = "ssl_true")]
@@ -973,16 +1135,67 @@ pub struct MicrosoftDefenderSetup {
     pub tenant_id: String,
     /// App registration client ID.
     pub client_id: String,
-    /// App registration client secret.
-    #[serde(skip_serializing)]
-    pub client_secret: String,
+    /// App registration client secret, for `auth = "client_secret"` (required there).
+    #[serde(default, skip_serializing)]
+    pub client_secret: Option<String>,
+    /// Sign in with the client secret (`client_secret`, the default) or with an
+    /// OpenID Connect token (`oidc`), which stores no secret. `oidc` takes exactly one of
+    /// `federated_token`, `federated_token_file`, or `oidc_request_url` with
+    /// `oidc_request_token`.
+    #[serde(default = "client_secret_auth")]
+    pub auth: EntraAuth,
+    /// For `auth = "oidc"`: an OpenID Connect token (a JWT) the app registration trusts,
+    /// from a variable (GitLab's `id_tokens`).
+    #[serde(default, skip_serializing)]
+    pub federated_token: Option<String>,
+    /// For `auth = "oidc"`: a file that holds an OpenID Connect token, read at every
+    /// sign-in (Kubernetes workload identity's `$AZURE_FEDERATED_TOKEN_FILE`).
+    #[serde(default)]
+    pub federated_token_file: Option<String>,
+    /// For `auth = "oidc"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_URL` (the job needs
+    /// `id-token: write`). opentide requests an OpenID Connect token from it at every
+    /// sign-in. Set with `oidc_request_token`.
+    #[serde(default)]
+    pub oidc_request_url: Option<String>,
+    /// For `auth = "oidc"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_TOKEN`. Set with
+    /// `oidc_request_url`.
+    #[serde(default, skip_serializing)]
+    pub oidc_request_token: Option<String>,
+    /// For `auth = "oidc"` with GitHub: the audience asked of GitHub;
+    /// `api://AzureADTokenExchange` when left out.
+    #[serde(default)]
+    pub oidc_audience: Option<String>,
 }
 debug_redacting!(MicrosoftDefenderSetup {
     ssl,
     tenant_id,
     client_id,
-    client_secret: redacted
+    client_secret: redacted,
+    auth,
+    federated_token: redacted,
+    federated_token_file,
+    oidc_request_url,
+    oidc_request_token: redacted,
+    oidc_audience
 });
+
+/// `[tenants.setup]` of Microsoft Defender: one credential (after the fields).
+fn defender_credential(setup: &MicrosoftDefenderSetup, node: &Node, cx: &mut Context) -> bool {
+    credential_problem(
+        CredentialKeys {
+            auth: ("auth", setup.auth),
+            secret: ("client_secret", setup.client_secret.is_some()),
+            token: ("federated_token", setup.federated_token.is_some()),
+            token_file: ("federated_token_file", setup.federated_token_file.is_some()),
+            request_url: ("oidc_request_url", setup.oidc_request_url.is_some()),
+            request_token: ("oidc_request_token", setup.oidc_request_token.is_some()),
+            audience: ("oidc_audience", setup.oidc_audience.is_some()),
+        }
+        .problem(),
+        node,
+        cx,
+    )
+}
 
 /// `[tenants.parameters]` for Microsoft Defender.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]

@@ -98,6 +98,53 @@ The proxy of a request is, in this order: `--proxy`, `OPENTIDE_PROXY`, the varia
 opentide --proxy http://user:pass@proxy.internal:8080 validate --strict
 ```
 
+### Microsoft Entra ID: a client secret or OpenID Connect
+
+A Sentinel or Microsoft Defender tenant signs in to Entra ID with its app registration, and `auth` chooses how it proves who it is. Both are supported equally; pick the one your pipeline can offer.
+
+| `auth` | The tenant proves itself with | Keys (Sentinel, with `azure_` before each; Defender as written) |
+|--------|-------------------------------|------|
+| `client_secret` (the default) | The app registration's client secret | `client_secret` |
+| `oidc` | An OpenID Connect token an identity provider issues, so no secret is stored (workload identity federation) | exactly one of `federated_token`, `federated_token_file`, or `oidc_request_url` with `oidc_request_token`; `oidc_audience` is optional |
+
+Leave `auth` out and a tenant signs in with its secret, as before. A key of the other choice is an error (`opentide validate` names it), so a tenant never has two credentials in play.
+
+For `auth = "oidc"`, the token comes from where your CI system or platform puts it:
+
+| Key | Where the token is | Typical use |
+|-----|--------------------|-------------|
+| `oidc_request_url` and `oidc_request_token` | GitHub Actions' OIDC endpoint. opentide requests a token from it at every sign-in, for the audience `api://AzureADTokenExchange` unless `oidc_audience` says another | GitHub Actions, set from the job's `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`; the job needs `permissions: id-token: write` |
+| `federated_token` | The token itself, in a variable | GitLab CI's `id_tokens`, or any identity provider that hands your job a token |
+| `federated_token_file` | A file that holds the token, read again at every sign-in | Kubernetes workload identity (`AZURE_FEDERATED_TOKEN_FILE`) |
+
+```toml
+# .opentide/configurations/platforms/sentinel.toml, in a GitHub Actions job
+[tenants.setup]
+resource_group = "rg-soc"
+workspace_name = "soc-sentinel"
+workspace_id = "$AZURE_WORKSPACE_ID"
+azure_tenant_id = "$AZURE_TENANT_ID"
+azure_subscription_id = "$AZURE_SUBSCRIPTION_ID"
+azure_client_id = "$AZURE_CLIENT_ID"
+auth = "oidc"
+azure_oidc_request_url = "$ACTIONS_ID_TOKEN_REQUEST_URL"
+azure_oidc_request_token = "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+```
+
+```toml
+# .opentide/configurations/platforms/microsoft_defender.toml
+[tenants.setup]
+tenant_id = "$AZURE_TENANT_ID"
+client_id = "$AZURE_CLIENT_ID"
+auth = "oidc"
+oidc_request_url = "$ACTIONS_ID_TOKEN_REQUEST_URL"
+oidc_request_token = "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+```
+
+The identity ids are not secrets. opentide exchanges the token for an access token the same way for every platform, over the tenant's own client (its `ssl` setting, CA bundle and proxy). The GitHub request URL must be `https`, because the request token is sent to it. The access token is kept until shortly before it expires, as with a secret; the OpenID Connect token is requested or read again only when a new access token is needed, so a renewed file is picked up.
+
+On the Entra side, add a **federated credential** to the app registration the tenant names (Entra admin center, the app, *Certificates & secrets*, *Federated credentials*), with the identity provider's issuer, the subject your job presents and the audience `api://AzureADTokenExchange`. For GitHub Actions the issuer is `https://token.actions.githubusercontent.com` and the subject is `repo:<owner>/<repo>:ref:refs/heads/main` for a branch, `repo:<owner>/<repo>:pull_request` for a pull request, or `repo:<owner>/<repo>:environment:<name>` for a job with an `environment:`. A federated credential holds one exact subject, so add one per subject a job can present, and check the token's real `sub` claim before you add them (an organisation can customise it). The app registration needs the same role assignments and API permissions it needs with a secret: nothing about the permissions changes with `auth`. When Entra refuses the token (`AADSTS70025`, for one, means the app has no federated credential), the error says to check the credential's issuer, subject and audience.
+
 ### TLS verification
 
 Each tenant's `ssl` decides whether opentide verifies that tenant's TLS certificate. It defaults to `true`. Set `ssl = false` for a tenant whose certificate your machine does not trust, such as an on-premises Splunk with a self-signed certificate; prefer trusting its CA (see [CI/CD → Behind a proxy or a private CA](./workflows/ci-cd.md#behind-a-proxy-or-a-private-ca)) and keeping `ssl = true`. The setting is per tenant and covers every request opentide makes to that tenant, sign-in included (the Entra ID token request for Sentinel and Defender, the OAuth token for CrowdStrike), so one run can reach a cloud tenant with verification and an internal one without.

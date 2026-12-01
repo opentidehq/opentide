@@ -1,0 +1,6 @@
+- **Sentinel and Microsoft Defender can sign in with OpenID Connect, with no client secret** ([#2420](https://github.com/opentidehq/opentide/issues/2420)). A tenant's new `auth` setting chooses how it proves itself to Entra ID: `client_secret` (the default, so no existing setup changes) or `oidc` (workload identity federation). Both are supported equally. `opentide validate` names a key that belongs to the other choice.
+  - `auth = "oidc"` with `azure_oidc_request_url` and `azure_oidc_request_token` (Defender: `oidc_request_url`, `oidc_request_token`): GitHub Actions. opentide asks the job's OIDC endpoint for a token at every sign-in, so the job needs `permissions: id-token: write`. `setup ci` does not warn about the two `ACTIONS_ID_TOKEN_REQUEST_*` variables the runner sets.
+  - `azure_federated_token`: a token in a variable, such as GitLab CI's `id_tokens`.
+  - `azure_federated_token_file`: a file that holds the token and is read at every sign-in, such as Kubernetes workload identity's `AZURE_FEDERATED_TOKEN_FILE`.
+  - Add a federated credential to the app registration for the identity provider's issuer, subject and audience `api://AzureADTokenExchange`; see Configuration → Microsoft Entra ID.
+  - A tenant that sets no `azure_client_secret` (`client_secret`) is now reported after its other missing keys are fixed, not alongside them.
