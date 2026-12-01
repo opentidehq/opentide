@@ -510,7 +510,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("spl", "parser depth", "tests/depth.rs"),
     layout("spl", "long runs", "none"),
     layout("spl", "trees", "tests/*_parse.rs"),
-    layout("esql", "keywords", "none"),
     layout("lucene", "lexer corpus", "none"),
     layout("lucene", "parser depth", "none in the crate"),
     layout("lucene", "keywords", "none"),
