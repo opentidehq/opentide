@@ -144,3 +144,60 @@ fn a_tenant_with_no_watchlist_is_refused() {
     assert_eq!(error.code, CompileCode::Failed);
     assert!(error.reason.contains("nonexistent Watchlist"), "{error}");
 }
+
+/// #1951: the block is read by `CarbonBlackConfig`, the model `validate`
+/// checks it with. A block whose shape the model refuses fails with
+/// `compile_failed` at the field the rule got wrong, where it used to
+/// deploy with the value dropped (an unknown key) or read as text (a `tags`
+/// that is not a list of strings, a `watchlist` that is a list).
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    for (block, field, reason) in [
+        (
+            format!("{QUERY}    surprise: 1\n"),
+            "surprise",
+            "Extra inputs are not permitted",
+        ),
+        (
+            format!("{QUERY}    tags: one\n"),
+            "tags",
+            "Input should be a valid list",
+        ),
+        (
+            format!("{QUERY}    tags:\n      - 1\n"),
+            "tags.0",
+            "Input should be a valid string",
+        ),
+        (
+            format!("{QUERY}    watchlist:\n      - a\n"),
+            "watchlist",
+            "Input should be a valid string",
+        ),
+        (
+            format!("{QUERY}    organizations: org\n"),
+            "organizations",
+            "Input should be a valid list",
+        ),
+    ] {
+        let error = report(&rule("", &block)).unwrap_err();
+        let at: Vec<&str> = ["configurations", "carbon_black_cloud"]
+            .into_iter()
+            .chain(field.split('.'))
+            .collect();
+        assert_eq!(error.code, CompileCode::Failed, "{field}: {error}");
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error.reason.contains(&format!(
+                "configurations.carbon_black_cloud.{field}: {reason}"
+            )),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
+    }
+}
