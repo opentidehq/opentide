@@ -67,7 +67,6 @@ crates/opentide-compile/src/git.rs diff_range
 crates/opentide-compile/src/git.rs open
 crates/opentide-compile/src/git.rs state_ignore
 crates/opentide-compile/src/graylog.rs compile_definition
-crates/opentide-compile/src/harfanglab.rs sigma
 crates/opentide-compile/src/promotion.rs promote_block_statuses
 crates/opentide-compile/tests/generate_docs.rs the_flavour_comes_from_ci_then_origin_then_the_configuration
 crates/opentide-compile/tests/payload_corpus.rs the_compile_corpus_compiles_as_recorded
