@@ -197,6 +197,13 @@ plan_s = 2.20
 baseline_s = 2.223
 baseline_rss_mib = 120.6
 target_s = 0.3
+# Each entry carries every tenant's body beside api_request (#2310): about
+# 10 MB more heap and a 49% larger answer on the heavy workspace.
+accepted = "#2310, the dry run carries each tenant's body beside api_request"
+accepted_engine = "rust"
+accepted_unix = 1796024142
+accepted_s = 0.208
+accepted_rss_mib = 74.2
 
 [commands.generate_docs]
 label = "generate docs"
