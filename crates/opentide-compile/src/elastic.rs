@@ -2,7 +2,7 @@
 //! `threat` included, with its keys in a fixed order.
 //!
 //! The block is read by `ElasticConfig`, the model `opentide validate` checks
-//! it with (#1951; [`crate::typed::read_block`]), and the body is built from
+//! it with (#1951; `typed::read_block`), and the body is built from
 //! the model's fields: their defaults are present, a field the block leaves
 //! out is left out, and the keys of a nested object are in the model's field
 //! order whatever order the file writes them in, so the body does not depend
@@ -348,7 +348,7 @@ fn strings(value: Option<&Json>) -> Vec<String> {
 /// The Detection Engine body of `rule` for a tenant with `setup`.
 ///
 /// A block the model refuses fails with `compile_failed` at the field it
-/// names ([`typed::read_block`]); a block with no `elastic` table is read as
+/// names (`typed::read_block`); a block with no `elastic` table is read as
 /// an empty one, which the model refuses for its `status`.
 pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, CompileError> {
     let empty = Json::Object(Object::new());
