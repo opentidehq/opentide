@@ -2,14 +2,13 @@
 //! diagnostics, the highlight tokens and what the editor reads from the tree.
 
 pub(crate) mod checker;
-mod highlight;
 mod nav;
 mod nodes;
 mod support;
 
 pub(crate) use nav::field_segments;
 
-pub(crate) use highlight::highlight;
+use crate::highlight;
 
 use crate::parser::parse;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
@@ -330,7 +329,7 @@ mod walk_tests {
                 );
                 assert_eq!(
                     format!("{tokens:?}"),
-                    format!("{:?}", highlight(&root, &source)),
+                    format!("{:?}", highlight::highlight(&root, &source)),
                     "{source:?}"
                 );
             }

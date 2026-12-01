@@ -110,7 +110,7 @@ no canonical role lives in one of them, and none walks the tree a second time.
 Every new language has a `.ungram` and the typed AST `cargo xtask codegen` generates from it,
 with no exemption for a tree that only highlights. The analysis navigates the tree through the
 generated accessors (`WhereOp::predicate()`), not by walking children by kind: `opentide-eql`
-(`src/semantics.rs`) and `opentide-yaral` (`src/analysis/`) are the precedent. A generated AST
+(`src/semantics.rs`) and `opentide-yaral` (`src/check/`) are the precedent. A generated AST
 that only the conformance hooks (`ast::RULES`, `ast::exercise`) read is dead code: `cargo xtask
 check-languages` fails a crate that uses no generated node outside `generated/`.
 `crates/opentide-parse/AGENTS.md` ("The typed AST") has the generator's rules: label a node type

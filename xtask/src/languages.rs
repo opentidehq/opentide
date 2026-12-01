@@ -528,11 +528,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("exabeam", "lexer corpus", "none"),
     layout("exabeam", "parser corpus", "tests/trees.rs"),
     layout("exabeam", "parser depth", "none in the crate"),
-    layout("yaral", "check", "src/analysis/checker.rs"),
-    layout("yaral", "highlight", "src/analysis/highlight.rs"),
-    layout("yaral", "assist", "src/editor.rs"),
-    layout("yaral", "parser depth", "none in the crate"),
-    layout("yaral", "keywords", "none"),
     // YARA's subset (ADR 0012 §7.3, ADR 0017 §4): its syntax, lexer, grammar
     // and their tests are yara-x-parser's. These entries stay.
     yara_x("syntax"),

@@ -20,7 +20,7 @@ impl Checker<'_> {
         for element in root.descendants_with_tokens() {
             super::count_visit();
             if let (Some(spans), NodeOrToken::Token(t)) = (&mut self.spans, &element) {
-                spans.extend(super::highlight::span(t));
+                spans.extend(crate::highlight::span(t));
             }
             match element {
                 NodeOrToken::Node(n) => self.node(&n),

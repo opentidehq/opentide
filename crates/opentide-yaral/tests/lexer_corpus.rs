@@ -1,6 +1,6 @@
-//! The lexer over every YARA-L file of the corpora: it tiles them, a valid one
-//! has no error token, and the highlight keyword table names every reserved
-//! word.
+//! The lexer over every YARA-L file of the corpora: it tiles them, and a valid
+//! one has no error token. The `KEYWORDS` table against the lexer is
+//! `keywords.rs`'s.
 
 #![expect(
     clippy::string_slice,
@@ -55,22 +55,5 @@ fn lexemes_tile_every_corpus_file_and_valid_ones_have_no_error_token() {
             .filter(|l| l.kind == K::ERROR_TOKEN.raw())
             .count();
         assert!(broken || errors == 0, "{name}: {errors} error tokens");
-    }
-}
-
-/// The table of `opentide-highlight` names every token the lexer reads as a
-/// keyword or punctuation, so the generated grammars colour what the parser
-/// will.
-#[test]
-fn the_keywords_table_names_every_reserved_word() {
-    let table = opentide_highlight::keywords(opentide_core::LanguageId::Yaral).unwrap();
-    let tokens: Vec<&str> = table.iter().map(|(token, _)| *token).collect();
-    for (word, kind) in syntax::KEYWORDS.iter().chain(syntax::CONTEXTUAL) {
-        // `true`, `false` and the window bounds are literals and constants, not keywords.
-        let literal = matches!(
-            kind,
-            K::TRUE_KW | K::FALSE_KW | K::WINDOW_START_KW | K::WINDOW_END_KW
-        );
-        assert_eq!(tokens.contains(word), !literal, "{word}");
     }
 }

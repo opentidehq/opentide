@@ -5,9 +5,25 @@ The YARA-L 2.0 engine (Google Security Operations: `configurations.google_secops
 compiler, so the engine approximates the tenant's compiler (`verifyRuleText`): it reports what
 Google's pages say the compiler refuses and never claims a compile. A text goes through the
 pure-Rust parser (`lexer`, `parser/`, `yaral.ungram`, on opentide-parse: a lossless rowan tree,
-ADR 0012) and `analysis::checker::Checker` on the typed tree. Two profiles: a rule and a search
+ADR 0012) and `check::checker::Checker` on the typed tree. Two profiles: a rule and a search
 (a hunt). Catalogs (UDM, functions): `data/catalogs/yaral/` (`scripts/engine/sync_yaral_catalogs.py`).
 Design, and each code with Google's page and its test: `docs/engine/YARAL.md`.
+
+## Layout
+
+ADR 0017's layout (`docs/internal/adr/0017-language-crate-layout.md`): `src/lib.rs` (the API and
+`Engine`), `src/syntax.rs`, `src/lexer.rs`, `src/parser/` (with its unit tests,
+`src/parser/tests.rs`), `src/yaral.ungram` and `src/generated/ast.rs`, `src/check/mod.rs` (the one
+walk: the diagnostics and each token's capture handed to the highlight), `src/highlight.rs` (a
+token's capture), `src/assist.rs` (hover, completion, signature help; also public as `editor`, its
+old path), `src/catalog.rs` and `src/catalog_model.rs`. Domain modules:
+
+- `src/check/checker.rs`: `Checker`, the checks on the typed tree (sections, scope, windows,
+  outcomes, condition, options, the catalogues).
+- `src/check/nodes.rs`: the walk's step per node kind.
+- `src/check/nav.rs`: the tree helpers the checks and the assists read (`field_segments`).
+- `src/check/support.rs`: the checks' tables and helpers (section order and profiles, limits,
+  durations, grouped fields, closest names, regex problems).
 
 ## Place
 
@@ -33,12 +49,15 @@ engine (`xtask/layers.toml`). Used by opentide-analysis.
 cargo nextest run --profile fast -p opentide-yaral
 ```
 
-`tests/parser_corpus.rs`, `tests/trees.rs` (snapshots), `tests/parser_mutations.rs` and
-`tests/parser_verdicts.rs` (the verdicts of the tree-sitter grammar the parser replaced) hold the
-parser; `tests/codes.rs` the checker; `tests/google_examples.rs` Google's own examples
+`tests/lexer_corpus.rs` the lexer; `tests/keywords.rs` the `KEYWORDS` table of opentide-highlight
+against the lexer and the highlight; `tests/parser_corpus.rs`, `tests/trees.rs` (snapshots),
+`tests/parser_mutations.rs` and `tests/parser_verdicts.rs` (the verdicts of the tree-sitter grammar
+the parser replaced) hold the parser; `tests/ast_conformance.rs` and `tests/ast_accessors.rs` the
+`.ungram` and its typed AST; `tests/parser_depth.rs` the parser's `max_depth` and `TooDeep`;
+`tests/codes.rs` the checker; `tests/google_examples.rs` Google's own examples
 (`crates/testdata/conformance/google-yaral/`, each with its codes); `tests/external_corpus.rs`
 chronicle/detection-rules' community rules (left out of the fast profile); `tests/long_runs.rs` the
-depth and length guards.
+analysis's depth and length guards.
 
 ## Do not
 

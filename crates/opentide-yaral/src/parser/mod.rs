@@ -19,7 +19,7 @@ use opentide_parse::{CompletedMarker, Grammar, Input, Marker, Parse, Parser, Tok
 /// The deepest nesting of expressions the parser takes: a thousand
 /// parentheses (the floor of `deep_queries`) and the statement around them.
 /// Past it: one error and the rest of the input in one error node.
-const MAX_DEPTH: u32 = 1_100;
+pub(crate) const MAX_DEPTH: u32 = 1_100;
 
 pub(crate) const GRAMMAR: Grammar = Grammar {
     eof: K::EOF.raw(),
