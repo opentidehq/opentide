@@ -76,7 +76,6 @@ crates/opentide-connectors/src/carbon_black.rs run
 crates/opentide-connectors/src/elastic.rs kuery_preview
 crates/opentide-connectors/src/entra.rs sign_in_at
 crates/opentide-connectors/src/microsoft_defender.rs run
-crates/opentide-connectors/src/sentinel_one.rs run
 crates/opentide-connectors/tests/crowdstrike.rs crowdstrike_query_jobs_run_and_stop_with_the_documented_requests
 crates/opentide-connectors/tests/framework.rs framework_proxy_per_tenant_no_proxy_and_explicit_proxy
 crates/opentide-connectors/tests/harfanglab.rs harfanglab_telemetry_search_sends_the_documented_requests

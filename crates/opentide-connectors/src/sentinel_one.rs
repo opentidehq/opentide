@@ -12,6 +12,7 @@
 use std::time::{Duration, Instant};
 
 use opentide_compile::json::{Json, Object};
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -20,6 +21,7 @@ use crate::connector::{
     QueryRunner, Row, TenantContext, TimeWindow, kql_code, probe_verdict, utc_z,
 };
 use crate::error::ConnectorError;
+use crate::reply::{Lenient, Member, Obj, lenient, object};
 use crate::retry::RetryPolicy;
 use crate::{HttpSettings, Secret};
 
@@ -337,7 +339,6 @@ impl SentinelOne {
 
     /// Runs a PowerQuery over the request's window and polls it until it
     /// finishes.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub async fn run(
         &self,
         cx: TenantContext<'_>,
@@ -450,67 +451,149 @@ fn seconds_text(timeout: Duration) -> String {
     }
 }
 
+/// What the rules API answers to a create or an update.
+#[derive(Default, Deserialize)]
+struct Created {
+    #[serde(default, deserialize_with = "object")]
+    data: CreatedData,
+}
+
+/// The `data` of a [`Created`].
+#[derive(Default, Deserialize)]
+struct CreatedData {
+    #[serde(default)]
+    id: Member,
+}
+
 /// The id of the rule a 200 answer of the rules API names: `data.id`, an
 /// integer or the text of one.
 fn created_id(answer: &Answer) -> Option<i64> {
-    answer
-        .json()
-        .as_ref()
-        .and_then(|body| body.get("data"))
-        .and_then(|data| data.get("id"))
-        .and_then(|id| match id {
-            Json::Str(text) => text.trim().parse::<i64>().ok(),
-            Json::Int(id) => Some(*id),
-            _ => None,
-        })
+    let created: Created = answer.read()?;
+    match created.data.id.get()? {
+        Json::Str(text) => text.trim().parse::<i64>().ok(),
+        Json::Int(id) => Some(*id),
+        _ => None,
+    }
+}
+
+/// What the API answers to a PowerQuery call.
+#[derive(Default, Deserialize)]
+struct Reply {
+    /// The refusals of an answer that is not a 200.
+    #[serde(default, deserialize_with = "lenient")]
+    errors: Vec<Lenient<Option<Obj<ErrorItem>>>>,
+    #[serde(default, deserialize_with = "object")]
+    data: Data,
+}
+
+/// One of an answer's `errors`.
+#[derive(Default, Deserialize)]
+struct ErrorItem {
+    #[serde(default)]
+    detail: Member,
+    #[serde(default)]
+    title: Member,
+}
+
+impl Reply {
+    /// The first of the `errors`, when it is an object.
+    fn first_error(&self) -> Option<&ErrorItem> {
+        self.errors
+            .first()
+            .and_then(|error| error.0.as_ref())
+            .map(|error| &error.0)
+    }
+}
+
+/// The `data` of a PowerQuery answer: its progress, and its result.
+#[derive(Default, Deserialize)]
+struct Data {
+    #[serde(default)]
+    status: Member,
+    #[serde(default, rename = "queryId")]
+    query_id: Member,
+    /// What `finished` copies into the refusal it raises.
+    #[serde(default, rename = "responseError")]
+    response_error: Member,
+    #[serde(default)]
+    error: Member,
+    #[serde(default, deserialize_with = "lenient")]
+    columns: Vec<Column>,
+    /// Each row a list of cells; anything else is not a row.
+    #[serde(default, rename = "data", deserialize_with = "lenient")]
+    rows: Vec<Lenient<Option<Vec<Json>>>>,
+    #[serde(default, deserialize_with = "lenient")]
+    recommendations: Vec<Json>,
+}
+
+/// A column: an object with a `name`, or whatever else the API wrote.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Column {
+    /// An object: its `name`, else its `title`.
+    Named(Obj<ColumnName>),
+    /// Anything else, named as its text.
+    Other(Json),
+}
+
+/// The names of a column that is an object.
+#[derive(Default, Deserialize)]
+struct ColumnName {
+    #[serde(default)]
+    name: Member,
+    #[serde(default)]
+    title: Member,
 }
 
 /// The id a PowerQuery answers with, to poll it by.
-fn query_id_of(data: &Json) -> Option<String> {
-    data.get("queryId")
+fn query_id_of(data: &Data) -> Option<String> {
+    data.query_id
+        .get()
         .filter(|id| id.is_filled())
         .map(Json::to_text)
         .filter(|id| !id.is_empty())
 }
 
 /// The names of a finished PowerQuery's columns.
-fn names_of(data: &Json) -> Vec<String> {
-    match data.get("columns") {
-        Some(Json::Array(columns)) => columns.iter().map(column_name).collect(),
-        _ => Vec::new(),
-    }
+fn names_of(data: &Data) -> Vec<String> {
+    data.columns
+        .iter()
+        .map(|column| match column {
+            Column::Named(Obj(names)) => names
+                .name
+                .get()
+                .filter(|value| value.is_filled())
+                .or_else(|| names.title.get())
+                .filter(|value| value.is_filled())
+                .map(Json::to_text)
+                .unwrap_or_default(),
+            Column::Other(other) => Json::to_text(other),
+        })
+        .collect()
 }
 
 /// A finished PowerQuery's rows, each cell under its column's name.
-fn rows_of(data: &Json, names: &[String]) -> Vec<Row> {
-    match data.get("data") {
-        Some(Json::Array(rows)) => rows
-            .iter()
-            .filter_map(|row| match row {
-                Json::Array(values) => Some(
-                    names
-                        .iter()
-                        .cloned()
-                        .zip(values.iter().cloned())
-                        .collect::<Object>(),
-                ),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+fn rows_of(data: &Data, names: &[String]) -> Vec<Row> {
+    data.rows
+        .iter()
+        .filter_map(|row| row.0.as_ref())
+        .map(|values| {
+            names
+                .iter()
+                .cloned()
+                .zip(values.iter().cloned())
+                .collect::<Object>()
+        })
+        .collect()
 }
 
 /// What a PowerQuery recommends: each filled item, as text.
-fn warnings_of(data: &Json) -> Vec<String> {
-    match data.get("recommendations") {
-        Some(Json::Array(items)) => items
-            .iter()
-            .filter(|item| item.is_filled())
-            .map(Json::to_text)
-            .collect(),
-        _ => Vec::new(),
-    }
+fn warnings_of(data: &Data) -> Vec<String> {
+    data.recommendations
+        .iter()
+        .filter(|item| item.is_filled())
+        .map(Json::to_text)
+        .collect()
 }
 
 /// *value* as a JSON request body.
@@ -525,14 +608,15 @@ fn write(cx: TenantContext<'_>, value: &Json) -> Result<Vec<u8>, ConnectorError>
 /// The first error's `detail` of a `400` to a PowerQuery check, else the
 /// whole body.
 fn refusal_detail(answer: &Answer) -> String {
-    let body = answer.quotable_json().unwrap_or(Json::Null);
-    body.get("errors")
-        .and_then(|errors| match errors {
-            Json::Array(items) => items.first(),
-            _ => None,
-        })
-        .and_then(|error| error.get("detail"))
-        .map_or_else(|| Json::to_text(&body), Json::to_text)
+    let said = answer.read::<Reply>().and_then(|reply| {
+        reply
+            .first_error()
+            .and_then(|error| error.detail.get().cloned())
+    });
+    match said {
+        Some(detail) => Json::to_text(&answer.quoted(&detail)),
+        None => Json::to_text(&answer.quotable_json().unwrap_or(Json::Null)),
+    }
 }
 
 /// The error of a STAR rule call that did not answer 200.
@@ -567,17 +651,19 @@ pub fn powerquery_with_limit(query: &str, limit: usize) -> String {
 }
 
 /// Whether a PowerQuery is done; a failed one is a refusal.
-fn finished(data: &Json, tenant: &str) -> Result<bool, ConnectorError> {
+fn finished(data: &Data, tenant: &str) -> Result<bool, ConnectorError> {
     let status = data
-        .get("status")
+        .status
+        .get()
         .map(Json::to_text)
         .unwrap_or_default()
         .to_uppercase();
     if ["FAILED", "FAILED_CLIENT", "TIMED_OUT", "CANCELLED"].contains(&status.as_str()) {
         let detail = data
-            .get("responseError")
+            .response_error
+            .get()
             .filter(|value| value.is_filled())
-            .or_else(|| data.get("error"))
+            .or_else(|| data.error.get())
             .filter(|value| value.is_filled())
             .map(Json::to_text)
             .filter(|text| !text.is_empty());
@@ -592,8 +678,8 @@ fn finished(data: &Json, tenant: &str) -> Result<bool, ConnectorError> {
 }
 
 /// The `data` of a PowerQuery answer, or the refusal it is.
-fn data(answer: &Answer, tenant: &str) -> Result<Json, ConnectorError> {
-    let Some(body) = answer.json() else {
+fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
+    let Some(reply) = answer.read::<Reply>() else {
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
@@ -602,21 +688,17 @@ fn data(answer: &Answer, tenant: &str) -> Result<Json, ConnectorError> {
         ));
     };
     if answer.status != 200 {
-        let body = answer.quotable_json().unwrap_or(body);
-        let detail = body
-            .get("errors")
-            .and_then(|errors| match errors {
-                Json::Array(items) => items.first().filter(|first| first.as_object().is_some()),
-                _ => None,
-            })
+        let detail = reply
+            .first_error()
             .and_then(|error| {
                 error
-                    .get("detail")
+                    .detail
+                    .get()
                     .filter(|value| value.is_filled())
-                    .or_else(|| error.get("title"))
+                    .or_else(|| error.title.get())
             })
             .filter(|value| value.is_filled())
-            .map(Json::to_text)
+            .map(|value| Json::to_text(&answer.quoted(value)))
             .filter(|text| !text.is_empty());
         let text: String = answer.text().chars().take(500).collect();
         let detail = detail.or((!text.is_empty()).then_some(text));
@@ -641,34 +723,15 @@ fn data(answer: &Answer, tenant: &str) -> Result<Json, ConnectorError> {
             detail,
         ));
     }
-    Ok(match body.get("data") {
-        Some(Json::Object(members)) => {
-            // `finished` copies these two into the refusal it raises.
-            let mut members = members.clone();
-            for key in ["responseError", "error"] {
-                if let Some(value) = members.get_mut(key) {
-                    *value = answer.quoted(value);
-                }
-            }
-            Json::Object(members)
+    // `finished` copies these two into the refusal it raises: the request's
+    // credentials are masked in them, and in nothing else (rows are data).
+    let mut data = reply.data;
+    for member in [&mut data.response_error, &mut data.error] {
+        if let Member::Present(value) = member {
+            *value = answer.quoted(value);
         }
-        _ => Json::Object(Object::new()),
-    })
-}
-
-/// A column's `name`, else its `title`, else empty; a column that is not an
-/// object, as text.
-fn column_name(column: &Json) -> String {
-    match column {
-        Json::Object(_) => column
-            .get("name")
-            .filter(|value| value.is_filled())
-            .or_else(|| column.get("title"))
-            .filter(|value| value.is_filled())
-            .map(Json::to_text)
-            .unwrap_or_default(),
-        other => Json::to_text(other),
     }
+    Ok(data)
 }
 
 /// A deployment-state id as the integer STAR rule id.
@@ -825,7 +888,7 @@ mod tests {
         let mut answer = answer_to_bearer(&format!(
             r#"{{"errors":[{{"detail":"bad {TEST_BEARER}","title":"t"}}]}}"#
         ));
-        let refused = |answer: &Answer| match data(answer, "t").unwrap_err() {
+        let refused = |answer: &Answer| match data(answer, "t").err().unwrap() {
             ConnectorError::Refused { detail, .. } => detail.unwrap(),
             other => panic!("{other:?}"),
         };
@@ -841,7 +904,8 @@ mod tests {
             panic!("a failed query is a refusal");
         };
         assert_eq!(detail.as_deref(), Some("no ***"));
-        assert!(data.to_compact().contains(TEST_BEARER), "rows are data");
+        let rows = rows_of(&data, &["c".to_owned()]);
+        assert_eq!(rows[0].get("c").and_then(Json::as_str), Some(TEST_BEARER));
     }
 
     /// An answer with `body`, status `status`.
