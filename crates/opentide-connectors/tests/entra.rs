@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode;
-use opentide_connectors::entra::{self, CredentialNames};
+use opentide_connectors::entra::{self, CredentialNames, FederationNames};
 use opentide_connectors::token::TokenCache;
 use opentide_connectors::{
     ConnectorError, Environment, HttpClient, HttpSettings, Tenant, microsoft_defender, sentinel,
@@ -180,17 +180,33 @@ fn each_resource_has_its_scope_and_each_platform_its_names() {
     assert_eq!(
         sentinel::CREDENTIALS,
         CredentialNames {
+            auth: "auth",
             tenant_id: "azure_tenant_id",
             client_id: "azure_client_id",
             client_secret: "azure_client_secret",
+            federation: FederationNames {
+                token: "azure_federated_token",
+                token_file: "azure_federated_token_file",
+                request_url: "azure_oidc_request_url",
+                request_token: "azure_oidc_request_token",
+                audience: "azure_oidc_audience",
+            },
         }
     );
     assert_eq!(
         microsoft_defender::CREDENTIALS,
         CredentialNames {
+            auth: "auth",
             tenant_id: "tenant_id",
             client_id: "client_id",
             client_secret: "client_secret",
+            federation: FederationNames {
+                token: "federated_token",
+                token_file: "federated_token_file",
+                request_url: "oidc_request_url",
+                request_token: "oidc_request_token",
+                audience: "oidc_audience",
+            },
         }
     );
 }
