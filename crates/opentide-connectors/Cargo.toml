@@ -21,7 +21,7 @@ tracing.workspace = true
 # `$NAME` and `${NAME}` placeholders: the one parser the workspace's `info` uses.
 opentide-workspace.workspace = true
 # Elastic's advisory codes (UC-4.2b) and Python's float `repr` in messages.
-opentide-core.workspace = true
+opentide-core = { workspace = true, features = ["digest"] }
 opentide-schema.workspace = true
 # The request and answer types under the transport (src/transport.rs): reqwest's own.
 http = "1"
@@ -45,6 +45,8 @@ percent-encoding.workspace = true
 # Splunk's XML: the error body's message and the Atom feed of saved searches.
 roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 shlex.workspace = true
+# `share`: a document's path resolved through its links where it exists.
+soft-canonicalize = { version = "0.5", default-features = false, features = ["dunce"] }
 # Exabeam's rule names compare as `str.casefold()` does: full Unicode case
 # folding, the crate opentide-compile sorts exported names with.
 caseless.workspace = true

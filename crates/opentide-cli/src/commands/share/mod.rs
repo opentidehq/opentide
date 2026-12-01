@@ -12,10 +12,9 @@
 //! output: every string is redacted with the blocks' keys.
 
 pub mod config;
-pub mod document;
 pub mod engine;
-pub mod event;
-pub mod ledger;
+
+pub use opentide_connectors::share::{OBJECT_FAMILIES, document, event, ledger};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -199,8 +198,6 @@ pub struct Context<'a> {
     pub version: &'a str,
 }
 
-/// The object families sharing knows (`OBJECT_FAMILIES`).
-pub const OBJECT_FAMILIES: [&str; 3] = ["threat", "objective", "rule"];
 /// The TLP ceiling's order (`TLP_ORDER`).
 pub const TLP_ORDER: [&str; 5] = ["clear", "green", "amber", "amber+strict", "red"];
 /// What replaces a secret (`REDACTION_MARKER`).
