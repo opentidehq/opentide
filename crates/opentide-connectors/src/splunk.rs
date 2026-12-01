@@ -1017,18 +1017,7 @@ impl Splunk {
                 Some(errors),
             ));
         }
-        let rows: Vec<Row> = match body.get("results") {
-            Some(Json::Array(items)) => items.iter().filter_map(Json::as_object).cloned().collect(),
-            _ => Vec::new(),
-        };
-        let names: Vec<String> = match body.get("fields") {
-            Some(Json::Array(fields)) => fields
-                .iter()
-                .filter_map(|field| field.get("name"))
-                .filter_map(|name| name.as_str().map(str::to_owned))
-                .collect(),
-            _ => Vec::new(),
-        };
+        let (rows, names) = results(&body);
         let columns = if names.is_empty() {
             columns_of(&rows)
         } else {
@@ -1091,6 +1080,24 @@ impl Splunk {
         // passes, with no error and no warning.
         Ok(LiveCheck::default())
     }
+}
+
+/// A search's result rows (the entries of `results` that are objects), and the
+/// names of its `fields` (the text of each one's `name`).
+fn results(body: &Object) -> (Vec<Row>, Vec<String>) {
+    let rows: Vec<Row> = match body.get("results") {
+        Some(Json::Array(items)) => items.iter().filter_map(Json::as_object).cloned().collect(),
+        _ => Vec::new(),
+    };
+    let names: Vec<String> = match body.get("fields") {
+        Some(Json::Array(fields)) => fields
+            .iter()
+            .filter_map(|field| field.get("name"))
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    };
+    (rows, names)
 }
 
 /// Every message's text, whatever its type, joined by `; ` (the parser's
@@ -1554,6 +1561,105 @@ mod tests {
             Some("/services/server/info/server-info")
         );
         assert_eq!(SavedSearch::from_entry(&found[1]), None);
+    }
+
+    fn body_of(text: &str) -> Object {
+        parse(text.as_bytes())
+    }
+
+    #[test]
+    fn a_body_that_is_not_json_is_one_error_message_holding_its_text() {
+        let plain = body_of("boom: no JSON here");
+        assert_eq!(messages(&plain, &["ERROR"]), "boom: no JSON here");
+        assert_eq!(messages(&plain, &["WARN", "FATAL"]), "");
+        assert_eq!(all_messages(&plain), "boom: no JSON here");
+        assert_eq!(
+            messages(&body_of("bad \u{fffd}\u{e9} {"), &["ERROR"]),
+            "bad \u{fffd}\u{e9} {"
+        );
+        assert_eq!(
+            parse(b"bad \xff byte")
+                .get("messages")
+                .map(Json::to_compact),
+            Some(format!(
+                r#"[{{"type":"ERROR","text":"bad {} byte"}}]"#,
+                '\u{fffd}'
+            ))
+        );
+        for text in [
+            "",
+            "{}",
+            "[]",
+            "null",
+            "7",
+            r#""x""#,
+            "true",
+            r#"[{"messages":[]}]"#,
+        ] {
+            let body = body_of(text);
+            assert_eq!(messages(&body, &["ERROR"]), "", "{text}");
+            assert_eq!(all_messages(&body), "", "{text}");
+        }
+    }
+
+    #[test]
+    fn the_messages_are_the_objects_of_a_list_read_by_their_kind() {
+        let body = body_of(
+            r#"{"messages":[
+                {"type":"ERROR","text":"e1"}, {"type":"error","text":"e2"}, {"type":"FATAL","text":"f"},
+                {"type":"WARN","text":"w"}, {"type":"INFO","text":"i"}, {"type":null,"text":"n"},
+                {"text":"no kind"}, {"type":["ERROR"],"text":"list kind"}, {"type":"ERROR"},
+                {"type":"ERROR","text":""}, {"type":"ERROR","text":null}, {"type":"ERROR","text":7},
+                {"type":"ERROR","text":["a",1]}, "ERROR", 3, null, ["ERROR"]
+            ]}"#,
+        );
+        assert_eq!(
+            messages(&body, &["ERROR", "FATAL"]),
+            r#"e1; e2; f; null; 7; ["a",1]"#
+        );
+        assert_eq!(messages(&body, &["WARN"]), "w");
+        assert_eq!(messages(&body, &["NULL"]), "n");
+        assert_eq!(
+            all_messages(&body),
+            r#"e1; e2; f; w; i; n; no kind; list kind; null; 7; ["a",1]"#
+        );
+        for messages_member in ["{}", r#"{"a":1}"#, r#""x""#, "null", "7", "true"] {
+            let body = body_of(&format!(r#"{{"messages":{messages_member}}}"#));
+            assert_eq!(messages(&body, &["ERROR"]), "", "{messages_member}");
+            assert_eq!(all_messages(&body), "", "{messages_member}");
+        }
+    }
+
+    #[test]
+    fn the_results_are_the_objects_of_a_list_and_the_fields_the_names_that_are_text() {
+        let rows = |body: &str| {
+            let (rows, names) = results(&body_of(body));
+            (
+                rows.iter()
+                    .map(|row| Json::Object(row.clone()).to_compact())
+                    .collect::<Vec<_>>(),
+                names,
+            )
+        };
+        assert_eq!(
+            rows(
+                r#"{"results":[{"b":1,"a":{"c":[2]}},3,null,"x",[1],{}],
+                    "fields":[{"name":"b"},{"name":7},{"name":null},{"x":1},"a",null,{"name":"é"},[1],{"name":""}]}"#
+            ),
+            (
+                vec![r#"{"b":1,"a":{"c":[2]}}"#.to_owned(), "{}".to_owned()],
+                vec!["b".to_owned(), "é".to_owned(), String::new()]
+            )
+        );
+        for member in ["{}", r#"{"a":1}"#, r#""x""#, "null", "7", "true"] {
+            assert_eq!(
+                rows(&format!(r#"{{"results":{member},"fields":{member}}}"#)),
+                (Vec::new(), Vec::new()),
+                "{member}"
+            );
+        }
+        assert_eq!(rows("[1]"), (Vec::new(), Vec::new()));
+        assert_eq!(rows("<html>").0, Vec::<String>::new());
     }
 
     #[test]
