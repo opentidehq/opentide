@@ -392,7 +392,7 @@ jobs:
           # ACTIONS_ID_TOKEN_REQUEST_URL and ACTIONS_ID_TOKEN_REQUEST_TOKEN are set by the runner
 ```
 
-The ids are not secrets, so they can be repository variables. `setup ci` does not write `id-token: write` or this mapping yet, so add them to the job; a regenerate rewrites the generated jobs, so apply them again after one, or run the deploy from a job of your own in [the user-owned region](#your-own-jobs-the-user-owned-region). The runner sets the two `ACTIONS_ID_TOKEN_*` variables itself, so the pipeline never maps them from secrets, and `setup ci` does not warn that a tenant names them, as it does for any other variable the runner sets. A pull request from a fork gets no token, as it gets no secrets. GitLab CI gives a job an `id_tokens` variable to set `federated_token` from, and Kubernetes a token file for `federated_token_file`.
+The ids are not secrets, so they can be repository variables. `setup ci` does not write `id-token: write` or this mapping yet, so add them to the job; a regenerate rewrites the generated jobs, so apply them again after one, or run the deploy from a job of your own in [the user-owned region](#your-own-jobs-the-user-owned-region). The runner sets the two `ACTIONS_ID_TOKEN_*` variables itself, so the pipeline never maps them from secrets. `setup ci` warns that a tenant names them, and that the job needs `id-token: write`, instead of its "rename the variable" warning for other runner variables. A pull request from a fork gets no token, as it gets no secrets. GitLab CI gives a job an `id_tokens` variable to set `federated_token` from, and Kubernetes a token file for `federated_token_file`.
 
 ## GitLab CI
 

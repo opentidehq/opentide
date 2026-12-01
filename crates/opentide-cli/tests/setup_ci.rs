@@ -357,11 +357,11 @@ fn the_tenants_own_variables_are_mapped() {
 
 /// A Sentinel tenant that signs in with GitHub's OpenID Connect token names
 /// the two `ACTIONS_ID_TOKEN_REQUEST_*` variables the runner gives a job with
-/// `id-token: write`: `setup ci` does not warn about them, as it does about
-/// any other runner variable, and still does not map them from the secret
-/// store, while the tenant's ids are mapped.
+/// `id-token: write`: `setup ci` warns about the permission, not "rename it",
+/// and still does not map them from the secret store, while the tenant's ids
+/// are mapped.
 #[test]
-fn an_openid_connect_token_request_is_named_on_purpose_and_never_mapped() {
+fn an_openid_connect_token_request_is_never_mapped_and_warns_about_the_permission() {
     let (_scratch, ws) = tide_corpus();
     std::fs::write(
         ws.join(".opentide/configurations/platforms/sentinel.toml"),
@@ -379,9 +379,10 @@ fn an_openid_connect_token_request_is_named_on_purpose_and_never_mapped() {
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(
-        !stderr.contains("ACTIONS_ID_TOKEN_REQUEST"),
-        "no runner-variable warning: {stderr}"
+        stderr.contains("$ACTIONS_ID_TOKEN_REQUEST_URL, which GitHub gives only a job with `permissions: id-token: write`"),
+        "{stderr}"
     );
+    assert!(!stderr.contains("Rename the variable"), "{stderr}");
     let github = std::fs::read_to_string(ws.join(".github/workflows/opentide.yml")).unwrap();
     assert!(
         github.contains("      SOC_CLIENT_ID: ${{ secrets.SOC_CLIENT_ID }}\n"),

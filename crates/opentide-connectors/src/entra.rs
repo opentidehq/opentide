@@ -146,10 +146,7 @@ impl Source<'_> {
 /// key of the other `auth` (a secret with `oidc`, a token with
 /// `client_secret`), no credential or more than one of the `oidc` sources,
 /// GitHub's URL without its token (or the token without the URL).
-pub fn source<'a>(
-    cx: TenantContext<'a>,
-    names: CredentialNames,
-) -> Result<Source<'a>, ConnectorError> {
+pub fn source(cx: TenantContext<'_>, names: CredentialNames) -> Result<Source<'_>, ConnectorError> {
     let label = &cx.tenant.label;
     let setup = |message: String| ConnectorError::Setup {
         platform: label.platform.clone(),
@@ -184,11 +181,29 @@ pub fn source<'a>(
                 names.auth
             )));
         }
+        if !cx.tenant.setup.contains_key(names.client_secret) {
+            return Err(setup(format!(
+                "{} is missing: set it, or set {} = \"oidc\" to sign in with an OpenID \
+                 Connect token",
+                names.client_secret, names.auth
+            )));
+        }
         return cx
             .tenant
             .secret(names.client_secret)
             .map(Source::ClientSecret);
     }
+    oidc_source(cx, names)
+}
+
+/// The OpenID Connect token source a tenant with `auth = "oidc"` set: exactly
+/// one of the token, the token file, or GitHub's URL with its request token.
+fn oidc_source<'a>(
+    cx: TenantContext<'a>,
+    names: CredentialNames,
+) -> Result<Source<'a>, ConnectorError> {
+    let setup = |message: String| setup_error(cx, message);
+    let federation = names.federation;
     if cx.tenant.setup.contains_key(names.client_secret) {
         return Err(setup(format!(
             "{} is set with {} = \"oidc\": remove it, or use \"client_secret\"",
@@ -200,6 +215,9 @@ pub fn source<'a>(
     let url = cx.tenant.optional_secret(federation.request_url)?;
     let request_token = cx.tenant.optional_secret(federation.request_token)?;
     let audience = cx.tenant.optional_secret(federation.audience)?;
+    if audience.is_some_and(|audience| audience.expose().trim().is_empty()) {
+        return Err(setup(format!("{} is empty", federation.audience)));
+    }
     let github = match (url, request_token) {
         (Some(url), Some(token)) => Some(Source::GitHub {
             url,
@@ -380,8 +398,7 @@ pub async fn sign_in_at(
     {
         let reason = field("error_description").unwrap_or(error);
         let hint = if source.is_federated() {
-            " Check the app registration's federated credential: its issuer, subject \
-             and audience must match the OIDC token's."
+            federated_hint(&reason)
         } else {
             ""
         };
@@ -417,6 +434,31 @@ pub async fn sign_in_at(
         address: crate::error::origin(&url),
         reason: format!("Entra ID answered HTTP {status} and issued no token: {said}"),
     })
+}
+
+/// What to check when Entra refuses an OIDC token, from the `AADSTS` code in
+/// its *description*: the token's lifetime for `700024`, the app
+/// registration's federated credential for the codes that say none matches,
+/// nothing for any other code (a wrong tenant or client id is not the
+/// federated credential's fault).
+fn federated_hint(description: &str) -> &'static str {
+    let digits: String = description
+        .split_once("AADSTS")
+        .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect())
+        .unwrap_or_default();
+    match digits.as_str() {
+        "700024" => {
+            " The OIDC token is outside its valid time range: it expired, or this machine's \
+             clock is off. A federated token given in a variable is read once, so renew it in \
+             the job that runs opentide; a token file and GitHub Actions' request are read \
+             again at every sign-in."
+        }
+        "70021" | "70025" | "700211" | "700212" => {
+            " Check the app registration's federated credential: its issuer, subject and \
+             audience must match the OIDC token's."
+        }
+        _ => "",
+    }
 }
 
 /// The token request's body: `client_credentials` for *client_id* and
@@ -467,18 +509,23 @@ fn token_from_file(
             format!("{key}: the OpenID Connect token file {path:?} cannot be read: {reason}"),
         )
     };
+    // A pipe or a device would block here with no timeout: only a file is read.
+    let metadata = std::fs::metadata(path).map_err(|error| unreadable(error.to_string()))?;
+    if !metadata.is_file() {
+        return Err(unreadable("it is not a regular file".to_owned()));
+    }
     let file = std::fs::File::open(path).map_err(|error| unreadable(error.to_string()))?;
-    let mut text = String::new();
-    let read = file
-        .take(MAX_TOKEN_FILE + 1)
-        .read_to_string(&mut text)
+    let mut bytes = Vec::new();
+    file.take(MAX_TOKEN_FILE + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| unreadable(error.to_string()))?;
-    if read as u64 > MAX_TOKEN_FILE {
+    if bytes.len() as u64 > MAX_TOKEN_FILE {
         return Err(unreadable(format!(
             "it is larger than {} KiB, no token",
             MAX_TOKEN_FILE / 1024
         )));
     }
+    let text = String::from_utf8(bytes).map_err(|_| unreadable("it is not text".to_owned()))?;
     if text.trim().is_empty() {
         return Err(unreadable("it is empty".to_owned()));
     }

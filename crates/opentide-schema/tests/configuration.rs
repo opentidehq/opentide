@@ -871,16 +871,40 @@ fn entra_tenants_sign_in_with_a_secret_or_an_openid_connect_token_and_never_both
             assert_eq!(found.len(), 1, "{extra}: {found:?}");
             assert!(found[0].contains(&says), "{extra}: {says}: {found:?}");
         }
-        // `auth` is one of two words.
-        let found = checks::buffer_issues(
-            path,
-            &setup("auth = \"saml\"\n"),
-            &checks::BufferContext::default(),
-        );
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].field_path.last().map(String::as_str), Some("auth"));
-        assert!(found[0].message.contains("client_secret"), "{found:?}");
     }
+}
+
+#[test]
+fn an_entra_auth_is_one_of_two_words_and_an_oidc_value_is_never_empty() {
+    let defender = "/w/.opentide/configurations/platforms/microsoft_defender.toml";
+    let setup = |extra: &str| {
+        format!(
+            "[[tenants]]\nname = \"a\"\n[tenants.setup]\ntenant_id = \"t\"\nclient_id = \"c\"\n{extra}"
+        )
+    };
+    let issues = |extra: &str| {
+        checks::buffer_issues(defender, &setup(extra), &checks::BufferContext::default())
+    };
+    // An empty OIDC value is refused where it is written.
+    for key in [
+        "federated_token",
+        "federated_token_file",
+        "oidc_request_url",
+        "oidc_audience",
+    ] {
+        let found = issues(&format!("auth = \"oidc\"\n{key} = \"\"\n"));
+        assert!(
+            found
+                .iter()
+                .any(|issue| issue.field_path.last().map(String::as_str) == Some(key)),
+            "{key}: {found:?}"
+        );
+    }
+    // `auth` is one of two words.
+    let found = issues("auth = \"saml\"\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].field_path.last().map(String::as_str), Some("auth"));
+    assert!(found[0].message.contains("client_secret"), "{found:?}");
 }
 
 #[test]

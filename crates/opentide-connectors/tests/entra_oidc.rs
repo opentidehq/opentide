@@ -527,3 +527,113 @@ async fn an_unset_variable_of_a_token_key_is_a_missing_credential() {
     );
     assert!(shown(&error).contains("ACTIONS_ID_TOKEN_REQUEST_URL"));
 }
+
+/// An Entra refusal with *description*, for the defender tenant that gives its token.
+async fn refused_with(description: &str) -> String {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("/{TENANT_ID}/oauth2/v2.0/token")))
+        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+            "error": "invalid_client",
+            "error_description": description,
+        })))
+        .mount(&server)
+        .await;
+    let stand = Stand::defender(
+        "auth = \"oidc\"\nfederated_token = \"$T\"\n",
+        &[("T", OIDC_TOKEN)],
+    );
+    let error = stand
+        .sign_in(&server.uri(), microsoft_defender::CREDENTIALS)
+        .await
+        .unwrap_err();
+    shown(&error)
+}
+
+#[tokio::test]
+async fn the_hint_follows_the_aadsts_code_of_the_refusal() {
+    // An expired token: renew it, and the credential is not at fault.
+    let expired =
+        refused_with("AADSTS700024: Client assertion is not within its valid time range.").await;
+    assert!(
+        expired.contains("outside its valid time range"),
+        "{expired}"
+    );
+    assert!(expired.contains("renew it"), "{expired}");
+    assert!(
+        !expired.contains("issuer, subject and audience"),
+        "{expired}"
+    );
+    // No federated credential matches: the credential is.
+    for code in ["AADSTS70021", "AADSTS70025", "AADSTS700211", "AADSTS700212"] {
+        let text = refused_with(&format!("{code}: No matching federated identity record.")).await;
+        assert!(
+            text.contains("issuer, subject and audience"),
+            "{code}: {text}"
+        );
+        assert!(!text.contains("valid time range"), "{code}: {text}");
+    }
+    // A wrong tenant id says nothing about the credential.
+    let tenant = refused_with("AADSTS90002: Tenant not found.").await;
+    assert!(tenant.contains("AADSTS90002"), "{tenant}");
+    assert!(!tenant.contains("federated credential"), "{tenant}");
+    assert!(!tenant.contains("valid time range"), "{tenant}");
+}
+
+#[tokio::test]
+async fn a_token_path_that_is_not_a_file_or_not_text_says_so() {
+    let directory = tempfile::tempdir().unwrap();
+    let binary = directory.path().join("binary");
+    // Multi-byte text cut at the size limit must still be reported as too large.
+    std::fs::write(&binary, "é".repeat(40 * 1024)).unwrap();
+    let server = MockServer::start().await;
+    entra_issues(&server).await;
+    for (path, says) in [
+        (
+            directory.path().to_str().unwrap().to_owned(),
+            "not a regular file",
+        ),
+        (binary.to_str().unwrap().to_owned(), "larger than 64 KiB"),
+    ] {
+        let stand = Stand::sentinel(
+            "auth = \"oidc\"\nazure_federated_token_file = \"$F\"\n",
+            &[("F", &path)],
+        );
+        let error = stand
+            .sign_in(&server.uri(), sentinel::CREDENTIALS)
+            .await
+            .unwrap_err();
+        assert!(shown(&error).contains(says), "{says}: {error:?}");
+    }
+    let invalid = directory.path().join("invalid");
+    std::fs::write(&invalid, [0xff, 0xfe, 0xfd]).unwrap();
+    let stand = Stand::sentinel(
+        "auth = \"oidc\"\nazure_federated_token_file = \"$F\"\n",
+        &[("F", invalid.to_str().unwrap())],
+    );
+    let error = stand
+        .sign_in(&server.uri(), sentinel::CREDENTIALS)
+        .await
+        .unwrap_err();
+    assert!(shown(&error).contains("it is not text"), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_empty_audience_is_refused_before_anything_is_sent() {
+    let server = MockServer::start().await;
+    entra_issues(&server).await;
+    let stand = Stand::defender(
+        "auth = \"oidc\"\noidc_request_url = \"$U\"\noidc_request_token = \"$R\"\n\
+         oidc_audience = \" \"\n",
+        &[("U", "https://github.invalid/t"), ("R", REQUEST_TOKEN)],
+    );
+    let error = stand
+        .sign_in(&server.uri(), microsoft_defender::CREDENTIALS)
+        .await
+        .unwrap_err();
+    assert!(
+        shown(&error).contains("oidc_audience is empty"),
+        "{error:?}"
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

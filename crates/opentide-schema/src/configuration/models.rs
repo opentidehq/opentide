@@ -804,24 +804,24 @@ pub struct SentinelSetup {
     /// For `auth = "oidc"`: an OpenID Connect token (a JWT) the app registration trusts,
     /// from a variable (GitLab's `id_tokens`).
     #[serde(default, skip_serializing)]
-    pub azure_federated_token: Option<String>,
+    pub azure_federated_token: Option<NonEmptyString>,
     /// For `auth = "oidc"`: a file that holds an OpenID Connect token, read at every
     /// sign-in (Kubernetes workload identity's `$AZURE_FEDERATED_TOKEN_FILE`).
     #[serde(default)]
-    pub azure_federated_token_file: Option<String>,
+    pub azure_federated_token_file: Option<NonEmptyString>,
     /// For `auth = "oidc"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_URL` (the job needs
     /// `id-token: write`). opentide requests an OpenID Connect token from it at every
     /// sign-in. Set with `azure_oidc_request_token`.
     #[serde(default)]
-    pub azure_oidc_request_url: Option<String>,
+    pub azure_oidc_request_url: Option<NonEmptyString>,
     /// For `auth = "oidc"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_TOKEN`. Set with
     /// `azure_oidc_request_url`.
     #[serde(default, skip_serializing)]
-    pub azure_oidc_request_token: Option<String>,
+    pub azure_oidc_request_token: Option<NonEmptyString>,
     /// For `auth = "oidc"` with GitHub: the audience asked of GitHub;
     /// `api://AzureADTokenExchange` when left out.
     #[serde(default)]
-    pub azure_oidc_audience: Option<String>,
+    pub azure_oidc_audience: Option<NonEmptyString>,
 }
 debug_redacting!(SentinelSetup {
     ssl,
@@ -877,17 +877,17 @@ impl CredentialKeys {
             self.audience,
         ];
         if kind == EntraAuth::ClientSecret {
-            if !self.secret.1 {
+            if let Some((key, _)) = federated.into_iter().find(|key| key.1) {
                 return Some(format!(
+                    "{key} is an OpenID Connect setting: set {auth} = \"oidc\" to use it, \
+                     or remove it"
+                ));
+            }
+            return (!self.secret.1).then(|| {
+                format!(
                     "{} is missing: set it, or set {auth} = \"oidc\" to sign in with an \
                      OpenID Connect token",
                     self.secret.0
-                ));
-            }
-            return federated.into_iter().find(|key| key.1).map(|(key, _)| {
-                format!(
-                    "{key} is an OpenID Connect setting: set {auth} = \"oidc\" to use it, \
-                     or remove it"
                 )
             });
         }
@@ -1147,24 +1147,24 @@ pub struct MicrosoftDefenderSetup {
     /// For `auth = "oidc"`: an OpenID Connect token (a JWT) the app registration trusts,
     /// from a variable (GitLab's `id_tokens`).
     #[serde(default, skip_serializing)]
-    pub federated_token: Option<String>,
+    pub federated_token: Option<NonEmptyString>,
     /// For `auth = "oidc"`: a file that holds an OpenID Connect token, read at every
     /// sign-in (Kubernetes workload identity's `$AZURE_FEDERATED_TOKEN_FILE`).
     #[serde(default)]
-    pub federated_token_file: Option<String>,
+    pub federated_token_file: Option<NonEmptyString>,
     /// For `auth = "oidc"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_URL` (the job needs
     /// `id-token: write`). opentide requests an OpenID Connect token from it at every
     /// sign-in. Set with `oidc_request_token`.
     #[serde(default)]
-    pub oidc_request_url: Option<String>,
+    pub oidc_request_url: Option<NonEmptyString>,
     /// For `auth = "oidc"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_TOKEN`. Set with
     /// `oidc_request_url`.
     #[serde(default, skip_serializing)]
-    pub oidc_request_token: Option<String>,
+    pub oidc_request_token: Option<NonEmptyString>,
     /// For `auth = "oidc"` with GitHub: the audience asked of GitHub;
     /// `api://AzureADTokenExchange` when left out.
     #[serde(default)]
-    pub oidc_audience: Option<String>,
+    pub oidc_audience: Option<NonEmptyString>,
 }
 debug_redacting!(MicrosoftDefenderSetup {
     ssl,
