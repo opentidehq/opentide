@@ -560,6 +560,59 @@ mod tests {
         assert_eq!(error_of(&answer).1, "bad ***");
     }
 
+    #[test]
+    fn an_error_is_the_status_and_message_of_its_object() {
+        use super::error_of;
+        let said = |status: u16, body: &str| {
+            error_of(&crate::answer::Answer {
+                status,
+                content_type: Some("application/json".to_owned()),
+                body: body.as_bytes().to_vec(),
+                elapsed: std::time::Duration::ZERO,
+                credentials: crate::answer::Credentials::default(),
+            })
+        };
+        let pair = |status: &str, message: &str| (status.to_owned(), message.to_owned());
+        for (body, expected) in [
+            (
+                r#"{"error":{"status":"NOT_FOUND","message":"no rule"}}"#,
+                pair("NOT_FOUND", "no rule"),
+            ),
+            (r#"{"error":{"status":"","message":"m"}}"#, pair("", "m")),
+            (r#"{"error":{"status":null,"message":null}}"#, pair("", "")),
+            (
+                r#"{"error":{"status":7,"message":["a",1]}}"#,
+                pair("7", r#"["a",1]"#),
+            ),
+            (r#"{"error":{"status":[],"message":{}}}"#, pair("", "")),
+            (r#"{"error":{"status":false}}"#, pair("false", "")),
+            (r#"{"error":{"code":404}}"#, pair("", "")),
+            (r#"{"error":{}}"#, pair("", "")),
+        ] {
+            assert_eq!(said(404, body), expected, "{body}");
+        }
+        // An error that is no object, no error at all, or a body that is no object:
+        // the status line.
+        for body in [
+            r#"{"error":"boom"}"#,
+            r#"{"error":null}"#,
+            r#"{"error":[{"status":"X"}]}"#,
+            r#"{"error":7}"#,
+            "{}",
+            "[1]",
+            "null",
+            "7",
+            r#""x""#,
+        ] {
+            assert_eq!(said(503, body), pair("", "HTTP 503"), "{body}");
+        }
+        // Not JSON: described by its page.
+        for body in ["", "<html>", r#"{"error":{}} x"#] {
+            let (status, message) = said(502, body);
+            assert!(status.is_empty() && !message.is_empty(), "{body}");
+        }
+    }
+
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
