@@ -1,0 +1,33 @@
+{
+  "method": "PATCH",
+  "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8003-0000000000d6",
+  "body": {
+    "displayName": "Microsoft Defender minimal block",
+    "description": "The spec's minimal block: no alert.grouping and no incident, which deploy sends as Graph's defaults.\n",
+    "status": "enabled",
+    "queryCondition": {
+      "queryText": "DeviceProcessEvents\n| where FileName =~ \"powershell.exe\" and ProcessCommandLine has \"-enc\"\n| project Timestamp, ReportId, DeviceId, DeviceName\n"
+    },
+    "schedule": {
+      "frequency": "PT1H"
+    },
+    "detectionAction": {
+      "alertTemplate": {
+        "title": "Microsoft Defender minimal block",
+        "description": "The spec's minimal block: no alert.grouping and no incident, which deploy sends as Graph's defaults.\n",
+        "severity": "medium",
+        "entityMappings": {
+          "hosts": [
+            {
+              "deviceIdColumn": "DeviceId"
+            }
+          ]
+        },
+        "eventGroupingKind": "alertPerEvent"
+      },
+      "incidentConfiguration": {
+        "isExcludedFromIncidentCorrelation": false
+      }
+    }
+  }
+}

@@ -71,6 +71,7 @@ fn the_valid_fixtures_convert_with_no_finding() {
     for name in [
         "microsoft-defender.yaml",
         "microsoft-defender-complete.yaml",
+        "microsoft-defender-minimal.yaml",
     ] {
         let (_, root) = load_rule(&fixtures().join(name));
         assert_eq!(block_findings(block(&root)), Vec::new(), "{name}");
@@ -83,8 +84,7 @@ fn the_valid_fixtures_convert_with_no_finding() {
 
 /// The specification writes `unknown_field` for a key the block does not
 /// define; the conversion's code for it is `extra_forbidden`, as for every
-/// other closed model. The headers' `defender_` prefix is the
-/// specification's draft spelling of `microsoft_defender_`.
+/// other closed model.
 fn expected_code(text: &str) -> String {
     let named = text
         .lines()
@@ -97,12 +97,10 @@ fn expected_code(text: &str) -> String {
         .trim()
         .trim_end_matches('.')
         .to_owned();
-    match named.as_str() {
-        "unknown_field" => "extra_forbidden".to_owned(),
-        other if !other.starts_with("microsoft_defender_") => {
-            format!("microsoft_{}", other.trim_start_matches("microsoft_"))
-        }
-        other => other.to_owned(),
+    if named == "unknown_field" {
+        "extra_forbidden".to_owned()
+    } else {
+        named
     }
 }
 
@@ -113,7 +111,7 @@ fn each_invalid_fixture_reports_the_code_its_header_names() {
         .map(|entry| entry.unwrap().path())
         .collect();
     files.sort();
-    assert_eq!(files.len(), 4);
+    assert_eq!(files.len(), 5);
     for path in files {
         let (text, root) = load_rule(&path);
         let expected = expected_code(&text);

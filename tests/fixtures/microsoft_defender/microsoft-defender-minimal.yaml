@@ -1,0 +1,24 @@
+name: Microsoft Defender minimal block
+metadata:
+  uuid: 00000000-0000-4000-8003-0000000000d6
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-01"
+  modified: "2026-12-01"
+  tlp: clear
+description: |
+  The spec's minimal block: no alert.grouping and no incident, which deploy sends as Graph's defaults.
+status: STAGING
+configurations:
+  microsoft_defender:
+    enabled: true
+    status: STAGING
+    query: |
+      DeviceProcessEvents
+      | where FileName =~ "powershell.exe" and ProcessCommandLine has "-enc"
+      | project Timestamp, ReportId, DeviceId, DeviceName
+    schedule:
+      frequency: 1H
+    entities:
+      hosts:
+        - device_id: DeviceId
