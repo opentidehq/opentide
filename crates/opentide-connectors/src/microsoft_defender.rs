@@ -222,7 +222,7 @@ impl MicrosoftDefender {
                     context: None,
                 });
             }
-            let Some(page) = answer.json() else {
+            let Some((items, link)) = page_of(&answer) else {
                 return Err(DefenderError::Connector(ConnectorError::Answer {
                     platform: PLATFORM.into(),
                     tenant: cx.tenant.label.tenant.clone(),
@@ -233,13 +233,9 @@ impl MicrosoftDefender {
                     ),
                 }));
             };
-            if let Some(Json::Array(items)) = page.get("value") {
-                rules.extend(items.iter().cloned());
-            }
-            if let Some(Json::Str(link)) = page.get("@odata.nextLink")
-                && !link.is_empty()
-            {
-                next = Some(links.follow(link).map_err(refused)?);
+            rules.extend(items);
+            if let Some(link) = link {
+                next = Some(links.follow(&link).map_err(refused)?);
             }
         }
         Ok(rules)
@@ -320,38 +316,13 @@ impl MicrosoftDefender {
                 Some(detail),
             ));
         }
-        let Some(body) = answer.json() else {
+        let Some((columns, rows)) = result_of(&answer) else {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
                 format!("Graph did not answer the hunting query on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
-        };
-        let schema = first_present(&body, "schema", "Schema");
-        let columns: Vec<QueryColumn> = match schema {
-            Some(Json::Array(items)) => items
-                .iter()
-                .filter_map(|column| {
-                    column.as_object()?;
-                    let name = first_filled(column.get("name"), column.get("Name"));
-                    let kind = first_filled(column.get("type"), column.get("Type"));
-                    Some(QueryColumn {
-                        name: name.map_or_else(|| "null".to_owned(), Json::to_text),
-                        kind: kind.map(Json::to_text),
-                    })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        let rows: Vec<Row> = match first_present(&body, "results", "Results") {
-            Some(Json::Array(items)) => items
-                .iter()
-                .filter(|row| row.is_filled())
-                .filter_map(Json::as_object)
-                .cloned()
-                .collect(),
-            _ => Vec::new(),
         };
         let truncated = rows.len() > request.limit;
         Ok(QueryOutcome {
@@ -397,6 +368,53 @@ fn json_body(cx: TenantContext<'_>, body: &Json) -> Result<Vec<u8>, ConnectorErr
         tenant: cx.tenant.label.tenant.clone(),
         message: format!("the request body cannot be written: {error}"),
     })
+}
+
+/// A page of Graph's list: the rules it holds and the `@odata.nextLink` it
+/// names; `None` when the answer is not JSON.
+fn page_of(answer: &Answer) -> Option<(Vec<Json>, Option<String>)> {
+    let page = answer.json()?;
+    let items = match page.get("value") {
+        Some(Json::Array(items)) => items.clone(),
+        _ => Vec::new(),
+    };
+    let link = match page.get("@odata.nextLink") {
+        Some(Json::Str(link)) if !link.is_empty() => Some(link.clone()),
+        _ => None,
+    };
+    Some((items, link))
+}
+
+/// What an advanced hunting answer holds: its schema as columns and its
+/// results as rows; `None` when the answer is not JSON.
+fn result_of(answer: &Answer) -> Option<(Vec<QueryColumn>, Vec<Row>)> {
+    let body = answer.json()?;
+    let schema = first_present(&body, "schema", "Schema");
+    let columns: Vec<QueryColumn> = match schema {
+        Some(Json::Array(items)) => items
+            .iter()
+            .filter_map(|column| {
+                column.as_object()?;
+                let name = first_filled(column.get("name"), column.get("Name"));
+                let kind = first_filled(column.get("type"), column.get("Type"));
+                Some(QueryColumn {
+                    name: name.map_or_else(|| "null".to_owned(), Json::to_text),
+                    kind: kind.map(Json::to_text),
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let rows: Vec<Row> = match first_present(&body, "results", "Results") {
+        Some(Json::Array(items)) => items
+            .iter()
+            .filter(|row| row.is_filled())
+            .filter_map(Json::as_object)
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some((columns, rows))
 }
 
 /// The JSON of an error answer, else its text, else a note.
@@ -798,6 +816,123 @@ impl Platform for MicrosoftDefender {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::answer::answer_to_bearer;
+
+    /// An answer with `body`, status `status`.
+    fn answered(status: u16, body: &str) -> Answer {
+        let mut answer = answer_to_bearer(body);
+        answer.status = status;
+        answer
+    }
+
+    /// What the list reads of a page: the rules of `value` when it is a list,
+    /// the `@odata.nextLink` when it is a non-empty string, and nothing for
+    /// anything else; no page at all when it is not JSON.
+    #[test]
+    fn a_page_gives_its_rules_and_its_link_and_ignores_the_rest() {
+        let page = |body: &str| {
+            page_of(&answered(200, body))
+                .map(|(items, link)| (items.iter().map(Json::to_compact).collect::<Vec<_>>(), link))
+        };
+        assert_eq!(
+            page(r#"{"value":[{"b":1,"a":2},3],"@odata.nextLink":"https://x/y"}"#),
+            Some((
+                vec![r#"{"b":1,"a":2}"#.into(), "3".into()],
+                Some("https://x/y".into())
+            ))
+        );
+        for body in [
+            r#"{"value":{"a":1},"@odata.nextLink":""}"#,
+            r#"{"value":"x","@odata.nextLink":5}"#,
+            r#"{"value":null,"@odata.nextLink":null}"#,
+            r#"{"value":[],"@odata.nextLink":[1]}"#,
+            r#"{"nextLink":"https://x/y"}"#,
+            "{}",
+            "[1,2]",
+            "null",
+        ] {
+            assert_eq!(page(body), Some((Vec::new(), None)), "{body}");
+        }
+        assert_eq!(page("<html>"), None);
+    }
+
+    /// An advanced hunting answer's columns and rows, as Graph writes them
+    /// in either case: the lower case key wins when it is there (even as
+    /// `null`), a column is named by its filled `name` or `Name`, and a row
+    /// that is empty or no object is no row.
+    #[test]
+    fn a_hunting_answer_reads_its_schema_and_results_in_either_case() {
+        let result = |body: &str| {
+            result_of(&answered(200, body)).map(|(columns, rows)| {
+                (
+                    columns
+                        .into_iter()
+                        .map(|column| (column.name, column.kind))
+                        .collect::<Vec<_>>(),
+                    rows.into_iter()
+                        .map(|row| Json::Object(row).to_compact())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        };
+        let column = |name: &str, kind: &str| (name.to_owned(), Some(kind.to_owned()));
+        assert_eq!(
+            result(
+                r#"{"Schema":[{"Name":"a","Type":"string"},{"name":"b","type":"long"},{"name":"","Name":"c","Type":"int"},{"name":"d"},{},"x",7],"Results":[{"a":"1"},{},"x",null,{"b":2,"a":1}]}"#
+            ),
+            Some((
+                vec![
+                    column("a", "string"),
+                    column("b", "long"),
+                    column("c", "int"),
+                    ("d".to_owned(), None),
+                    ("null".to_owned(), None),
+                ],
+                vec![r#"{"a":"1"}"#.to_owned(), r#"{"b":2,"a":1}"#.to_owned()]
+            ))
+        );
+        // A key that is there, `null` included, hides the other case.
+        assert_eq!(
+            result(r#"{"schema":null,"Schema":[{"Name":"a"}],"results":null,"Results":[{"a":1}]}"#),
+            Some((Vec::new(), Vec::new()))
+        );
+        assert_eq!(
+            result(r#"{"schema":[{"name":null,"Name":"x","type":5}]}"#),
+            Some((vec![("x".to_owned(), Some("5".to_owned()))], Vec::new()))
+        );
+        for body in [
+            r#"{"Schema":"x","Results":"x"}"#,
+            r#"{"Schema":{"a":1},"Results":{"a":1}}"#,
+            "{}",
+            "[1]",
+            "null",
+        ] {
+            assert_eq!(result(body), Some((Vec::new(), Vec::new())), "{body}");
+        }
+        assert_eq!(result("<html>"), None);
+    }
+
+    /// Graph's `error.message` as text when `error` is an object that has a
+    /// filled one, else the whole body (or the text of what is not JSON).
+    #[test]
+    fn an_error_says_its_message_or_the_body() {
+        let message = |status: u16, body: &str| error_message(&answered(status, body));
+        assert_eq!(message(400, r#"{"error":{"message":"bad"}}"#), "bad");
+        assert_eq!(message(400, r#"{"error":{"message":5}}"#), "5");
+        for body in [
+            r#"{"error":{"message":""}}"#,
+            r#"{"error":{"message":null}}"#,
+            r#"{"error":{}}"#,
+            r#"{"error":"bad"}"#,
+            r#"{"error":[{"message":"bad"}]}"#,
+            r#"{"b":1,"a":2}"#,
+            "[1]",
+        ] {
+            assert_eq!(message(400, body), body, "{body}");
+        }
+        assert_eq!(message(502, "no json"), "no json");
+        assert_eq!(message(502, ""), "(empty body, HTTP 502)");
+    }
 
     #[test]
     fn graph_errors_do_not_quote_the_bearer() {
