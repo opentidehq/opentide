@@ -20,10 +20,8 @@ use crate::render::outcome::{Console, OutcomeKind};
 use crate::render::text::{Colour, Text};
 use crate::usage;
 use anstyle::Style;
-use clap::FromArgMatches;
 use clap::parser::ValueSource;
 
-use crate::tree::RootCommand;
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::PathBuf;
@@ -32,11 +30,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 mod author;
+mod dispatch;
+mod integrations;
 mod report;
-mod servers;
 mod setup;
 mod ship;
 mod validate;
+mod workspace;
 
 /// What the embedding process tells the run about itself.
 pub struct Host {
@@ -502,301 +502,6 @@ impl Run<'_> {
         self.emit(&outcome, &[], out, err)
     }
 
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-    fn dispatch(&self, out: &mut dyn Write, err: &mut dyn Write) -> std::io::Result<i32> {
-        if self.globals.version {
-            writeln!(out, "{} {}", catalog::PROGRAM, self.host.version)?;
-            out.flush()?;
-            return Ok(0);
-        }
-        if self.globals.install_completion || self.globals.show_completion {
-            return self.completion(self.globals.install_completion, out, err);
-        }
-        if self.args.is_empty() && self.mode == Mode::Human {
-            // A person at a terminal: the home screen (D3), else the help.
-            if let Some(screen) = self.home() {
-                out.write_all(screen.as_bytes())?;
-                out.flush()?;
-                return Ok(0);
-            }
-        }
-        if self.args.is_empty() && !self.mode.is_machine() {
-            return self.help(&[], 0, out);
-        }
-        let typed_line =
-            std::iter::once(catalog::PROGRAM.to_owned()).chain(self.args.iter().cloned());
-        let matches = match self.root.clone().try_get_matches_from(typed_line) {
-            Ok(matches) => matches,
-            Err(error) => {
-                let path = command_words(&self.root, &self.args);
-                match error.kind() {
-                    clap::error::ErrorKind::DisplayHelp => return self.help(&path, 0, out),
-                    // `opentide mcp`: a person gets the group's help, exit 2;
-                    // json and agent mode get the usage error below.
-                    clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-                        if matches!(self.mode, Mode::Human | Mode::Plain) =>
-                    {
-                        return self.help(&path, USAGE_EXIT_CODE, out);
-                    }
-                    _ => {}
-                }
-                let problem = usage::describe(&self.root, &self.args, error);
-                return self.emit_usage(problem, out, err);
-            }
-        };
-        let words = command_path(&matches);
-        let typed = match crate::tree::Cli::from_arg_matches(&matches) {
-            Ok(cli) => cli,
-            // The tree and its derive disagree: a bug, reported as one.
-            Err(error) => return Err(std::io::Error::other(error.to_string())),
-        };
-        // `OPENTIDE_REPO_ROOT` and `OPENTIDE_TIDE_WORKSPACE` are held to the
-        // same test (A10): a typo in a CI variable would otherwise read as
-        // an empty catalogue that passes. Each one set must name a folder,
-        // as the MCP server requires. The servers a host starts (`mcp`,
-        // `lsp`, `serve`) answer for it per request instead: MCP's catalogue
-        // tools refuse with `workspace_not_found`; `doctor` reports it as its
-        // failed `workspace` check, which exists to diagnose it. An empty
-        // value names no folder. A typed `--repo` replaces both.
-        let first = words.first().map(String::as_str);
-        let mut named: Vec<(&str, String)> = match &self.globals.repo {
-            Some(repo) if first != Some("setup") => vec![("--repo", repo.clone())],
-            Some(_) => Vec::new(),
-            None if matches!(first, Some("setup" | "mcp" | "lsp" | "serve" | "doctor")) => {
-                Vec::new()
-            }
-            None => ["OPENTIDE_REPO_ROOT", "OPENTIDE_TIDE_WORKSPACE"]
-                .into_iter()
-                .filter_map(|name| {
-                    self.env
-                        .get(name)
-                        .filter(|value| !value.is_empty())
-                        .map(|value| (name, value.to_owned()))
-                })
-                .collect(),
-        };
-        // The data root (A9) is held to the same test by every command: it
-        // changes only `--technique` completion, so a path that names no
-        // folder was accepted and ignored. A typed `--data` replaces the
-        // variable.
-        match &self.globals.data {
-            Some(data) => named.push(("--data", data.clone())),
-            None => named.extend(
-                self.env
-                    .get("OPENTIDE_DATA_ROOT")
-                    .filter(|value| !value.is_empty())
-                    .map(|value| ("OPENTIDE_DATA_ROOT", value.to_owned())),
-            ),
-        }
-        if let Some((named, repo)) = named
-            .into_iter()
-            .find(|(_, repo)| !self.resolve(repo).is_dir())
-        {
-            let problem = if self.resolve(&repo).exists() {
-                "is not a directory"
-            } else {
-                "does not exist"
-            };
-            let message = if named.starts_with("--") {
-                format!("{named} {repo} {problem}")
-            } else {
-                format!("{named}={repo} {problem}")
-            };
-            let mut failure = Failure::new(code::USAGE_INVALID_VALUE, message);
-            failure.argument = Some(named.into());
-            let mut outcome = Outcome::failed("", ExitCode::Usage, failure);
-            let reason = match named {
-                "--repo" => "--repo takes the folder with .opentide/ in it",
-                "OPENTIDE_REPO_ROOT" => {
-                    "OPENTIDE_REPO_ROOT names the folder with .opentide/ in it, as --repo does"
-                }
-                "--data" => "--data takes a folder; only --technique completion reads it",
-                "OPENTIDE_DATA_ROOT" => {
-                    "OPENTIDE_DATA_ROOT names a folder, as --data does; only --technique \
-                     completion reads it"
-                }
-                _ => "OPENTIDE_TIDE_WORKSPACE names the folder whose objects are read",
-            };
-            outcome.next_actions = vec![NextAction::new("opentide --help", reason)];
-            return self.emit(&outcome, &[], out, err);
-        }
-        if self.globals.quiet && self.globals.verbose {
-            let mut failure = Failure::new(
-                code::USAGE_ERROR,
-                "--quiet and --verbose cannot be used together",
-            );
-            failure.argument = Some("--verbose".into());
-            let outcome = Outcome::failed("", ExitCode::Usage, failure);
-            return self.emit(&outcome, &[], out, err);
-        }
-        // The commands dispatched by their clap derive structs (`tree.rs`).
-        match &typed.command {
-            Some(RootCommand::Info(args)) => {
-                let report = self.info(args);
-                let code = self.emit_report(&report, out, err);
-                // `info catalog`'s document is large (see `release`).
-                release(report);
-                return code;
-            }
-            Some(RootCommand::Validate(args)) if args.command.is_none() => {
-                return self.run_validate(args, out, err);
-            }
-            Some(RootCommand::Lint(args)) => {
-                let report = self.lint(args);
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::New(crate::tree::NewArgs {
-                command: Some(command),
-            })) => {
-                let report = self.new_object(command);
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::Query(args)) => {
-                let report = self.query(args);
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::Explain(args)) => {
-                let report = crate::commands::explain::run(args.code.as_deref(), &self.terminal());
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::Commands(_)) => {
-                let (data, summary) = catalog::document(&self.host.version);
-                let count = catalog::entries(&self.root).len();
-                let outcome = Outcome {
-                    command: "commands".into(),
-                    status: Status::Completed,
-                    message: format!("{count} commands"),
-                    data: Object::from_iter(data),
-                    exit_code: ExitCode::Success,
-                    summary: Object::from_iter(summary),
-                    next_actions: Vec::new(),
-                    failure: None,
-                };
-                let lines = if self.mode == Mode::Json {
-                    Vec::new()
-                } else {
-                    catalog::tree_lines()
-                };
-                return self.emit(&outcome, &lines, out, err);
-            }
-            Some(RootCommand::Generate(args)) => {
-                let report = self.generate(args, &matches);
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::Validate(
-                validate @ crate::tree::ValidateArgs {
-                    command: Some(crate::tree::ValidateCommand::Query(query)),
-                    ..
-                },
-            )) => {
-                let report = self.validate_query(validate, query);
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::Migrate(crate::tree::MigrateArgs {
-                command: Some(crate::tree::MigrateCommand::VocabScope(args)),
-            })) => {
-                let report = crate::commands::migrate::run(
-                    &crate::commands::migrate::Args::from(args),
-                    self.globals.repo.as_deref(),
-                    self.env,
-                    &self.cwd,
-                );
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::Deploy(deploy)) => return self.run_deploy(deploy, out, err),
-            Some(RootCommand::Setup(args)) => {
-                let report = self.setup(args, &matches);
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::Mcp(crate::tree::McpArgs {
-                command: Some(crate::tree::McpCommand::Start(_)),
-            })) => {
-                // The server never polls the interrupt and serves stdio until
-                // its client closes stdin: after a Ctrl-C it does not start
-                // ([`run`] reports the interrupt).
-                if self.interrupted() {
-                    return Ok(INTERRUPTED_EXIT_CODE);
-                }
-                // stdout is JSON-RPC's: nothing is emitted around the server.
-                let places = self.server_places();
-                let launch = crate::mcp::Launch {
-                    cwd: places.cwd,
-                    repo: places.repo,
-                    data: places.data,
-                    proxy: places.proxy,
-                    debug: places.debug,
-                };
-                return crate::mcp::serve(&launch, &self.host.version);
-            }
-            Some(RootCommand::Serve(_)) => {
-                // As `mcp start`: it does not start after a Ctrl-C.
-                if self.interrupted() {
-                    return Ok(INTERRUPTED_EXIT_CODE);
-                }
-                let places = self.server_places();
-                let launch = crate::serve::Launch {
-                    cwd: places.cwd,
-                    repo: places.repo,
-                    data: places.data,
-                    proxy: places.proxy,
-                    debug: places.debug,
-                };
-                return crate::serve::serve(&launch, &self.host.version, &self.host.interrupt);
-            }
-            Some(RootCommand::Tui(_)) => return self.run_tui(out, err),
-            Some(RootCommand::Lsp(crate::tree::LspArgs {
-                command: Some(crate::tree::LspCommand::Start(_)),
-            })) => {
-                // The server blocks on stdin and polls no interrupt: Ctrl-C
-                // ends it at once, with exit 130 (interrupted), as for every
-                // other command.
-                self.host.interrupt.stop_at_once();
-                // stdout is the protocol's: nothing is emitted around the server.
-                return crate::commands::lsp::start_stdio(&self.host.version, err);
-            }
-            Some(RootCommand::Share(share)) => {
-                return match self.share(share, &matches, &words.join(" ")) {
-                    Ok(report) => self.emit_report(&report, out, err),
-                    Err(failure) => self.refuse(&words, *failure, out, err),
-                };
-            }
-            Some(RootCommand::Doctor(args)) => {
-                let interrupt = self.host.interrupt.clone();
-                let interrupted = || interrupt.requested();
-                let report = crate::commands::doctor::run(
-                    args.into(),
-                    &crate::commands::doctor::Context {
-                        repo: self.globals.repo.as_deref(),
-                        env: self.env,
-                        cwd: &self.cwd,
-                        version: &self.host.version,
-                        text: self.mode != Mode::Json && !self.globals.quiet,
-                        proxy: self.globals.proxy.as_deref(),
-                        interrupted: &interrupted,
-                    },
-                );
-                return self.emit_report(&report, out, err);
-            }
-            Some(RootCommand::Rules(crate::tree::RulesArgs {
-                command: Some(crate::tree::RulesCommand::Unreviewed(args)),
-            })) => {
-                let report = crate::commands::rules::run(
-                    &args.older_than,
-                    self.globals.repo.as_deref(),
-                    self.env,
-                    &self.cwd,
-                    jiff::Timestamp::now(),
-                    self.mode != Mode::Json,
-                );
-                return self.emit_report(&report, out, err);
-            }
-            _ => {}
-        }
-        // Every command has a typed arm above: a tree and a dispatch that
-        // disagree are a bug, reported as one.
-        self.emit(&unhandled(&words.join(" ")), &[], out, err)
-    }
-
     /// The streams, as a command lays its text out for them.
     fn terminal(&self) -> crate::commands::Terminal {
         crate::commands::Terminal {
@@ -853,15 +558,6 @@ impl Run<'_> {
 }
 
 impl Run<'_> {}
-
-/// Where a stdio server runs, as its launch takes it.
-struct ServerPlaces {
-    cwd: Option<PathBuf>,
-    repo: Option<String>,
-    data: Option<String>,
-    proxy: Option<String>,
-    debug: bool,
-}
 
 /// The subcommand path `matches` ran.
 /// The string a result holds at `key`, if any.
