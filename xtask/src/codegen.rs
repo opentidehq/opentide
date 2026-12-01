@@ -73,7 +73,7 @@ pub const PLATFORM_TEMPLATES: &str = "src/opentide/schemas/data/platform_templat
 pub const DIAGNOSTICS_REFERENCE: &str = "docs/cli/diagnostics.md";
 
 /// Where the object templates the language server offers as snippets live,
-/// relative to the repository (`opentide_tide::snippet`).
+/// relative to the repository (`opentide_analysis::tide::snippet`).
 pub const EDITOR_TEMPLATES: &str = "data/catalogs/tide/templates";
 
 /// The object templates the language server compiles in: what `opentide

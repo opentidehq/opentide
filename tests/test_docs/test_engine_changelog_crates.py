@@ -25,6 +25,11 @@ CHANGELOG = ROOT / "crates" / "CHANGELOG.md"
 FIRST_GROUPED = (1, 0, 0)
 ACROSS = "Across crates"
 
+#: A crate the workspace no longer publishes, and the last release whose notes name it: those
+#: sections are history, left as they shipped (`opentide-tide` folded into `opentide-analysis`
+#: after 1.1.0, ADR 0016).
+RETIRED = {"opentide-tide": (1, 1, 0)}
+
 _DATED = re.compile(r"^## \[(\d+)\.(\d+)\.(\d+)\] [-—] \d{4}-\d{2}-\d{2}\s*$")
 _CRATE = re.compile(r"^#### `([a-z0-9_-]+)`$")
 
@@ -45,12 +50,14 @@ def heading_problems(changelog: str, published: set[str]) -> list[str]:
     """What breaks the per-crate grouping in the dated sections from 1.0.0 on."""
     problems: list[str] = []
     section: str | None = None
+    version: tuple[int, ...] = ()
     category: str | None = None
     grouped = False
     for number, line in enumerate(changelog.splitlines(), start=1):
         if line.startswith("## "):
             match = _DATED.match(line)
-            section = line if match and tuple(map(int, match.groups())) >= FIRST_GROUPED else None
+            version = tuple(map(int, match.groups())) if match else ()
+            section = line if match and version >= FIRST_GROUPED else None
             category = None
             continue
         if section is None:
@@ -63,7 +70,9 @@ def heading_problems(changelog: str, published: set[str]) -> list[str]:
         if line.startswith("#### "):
             grouped = True
             crate = _CRATE.match(line)
-            if line != f"#### {ACROSS}" and (crate is None or crate.group(1) not in published):
+            name = crate.group(1) if crate else None
+            retired = name in RETIRED and version <= RETIRED[name]
+            if line != f"#### {ACROSS}" and not retired and (name is None or name not in published):
                 problems.append(
                     f"line {number}: {section} {category}: {line!r} names no published crate "
                     f"(#### `<crate>` or #### {ACROSS})"
@@ -129,3 +138,10 @@ def test_unreleased_and_sections_before_1_0_0_are_not_held() -> None:
     old = "## [0.16.1] - 2026-11-13\n\n### Added\n\n- **Old.** o.\n"
     text = "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- **New.** n.\n\n" + old
     assert heading_problems(text, _PUBLISHED) == []
+
+
+def test_a_retired_crate_is_named_only_in_the_releases_that_shipped_it() -> None:
+    body = "### Added\n\n#### `opentide-tide`\n\n- **A.** a.\n"
+    assert heading_problems(_release(body, "1.1.0"), _PUBLISHED) == []
+    (problem,) = heading_problems(_release(body, "1.2.0"), _PUBLISHED)
+    assert "'#### `opentide-tide`' names no published crate" in problem

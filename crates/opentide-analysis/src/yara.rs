@@ -3,8 +3,8 @@
 //! decomposed fragments) through its map back to the YAML. A rename in a
 //! decomposed block edits `strings` and `condition` together.
 
+use crate::tide::{DocumentSymbol, InjectedQuery, injection_at_offset, remap_span};
 use opentide_core::{ByteSpan, LanguageId};
-use opentide_tide::{DocumentSymbol, InjectedQuery, injection_at_offset, remap_span};
 use opentide_yara::editor;
 
 /// Rules and strings of a `.yar` file, for the document outline: the
@@ -221,28 +221,28 @@ mod tests {
         ] {
             let at = text.find(value).unwrap() + value.len();
             assert!(
-                opentide_tide::injection_typed_at(text, at).is_none(),
+                crate::tide::injection_typed_at(text, at).is_none(),
                 "{value:?}"
             );
             assert!(
-                opentide_tide::injection_at_offset(text, at).is_none(),
+                crate::tide::injection_at_offset(text, at).is_none(),
                 "{value:?}"
             );
             let workspace = crate::workspace_index(&host);
             assert_eq!(
                 labels(crate::completions(&host, LanguageId::TideYaml, text, at)),
-                labels(opentide_tide::completions_tide(text, at, &workspace)),
+                labels(crate::tide::completions_tide(text, at, &workspace)),
                 "{value:?}"
             );
             assert_eq!(
                 crate::hover(&host, LanguageId::TideYaml, text, at),
-                opentide_tide::hover_tide(text, at, &workspace),
+                crate::tide::hover_tide(text, at, &workspace),
                 "{value:?}"
             );
         }
         // The YARA lines still are.
         let at = RULE.find("#cmd > 1").unwrap() + "#cmd > 1".len();
-        assert!(opentide_tide::injection_typed_at(RULE, at).is_some());
+        assert!(crate::tide::injection_typed_at(RULE, at).is_some());
     }
 
     #[test]

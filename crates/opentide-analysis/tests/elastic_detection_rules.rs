@@ -12,8 +12,8 @@
 //! reported as a tally only: they are advisories about real rules. List them
 //! with `OPENTIDE_SWEEP_SHOW=eql_literal_wildcard,kuery_escape`.
 
+use opentide_analysis::tide::elastic_query_language;
 use opentide_core::{Diagnostic, LanguageId, Severity};
-use opentide_tide::elastic_query_language;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

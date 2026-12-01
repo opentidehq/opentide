@@ -16,8 +16,9 @@
 #   EQL on Lucene), so
 #   foundation has five tiers read off `cargo metadata`, and a sixth, from the
 #   plan's row order, for opentide-schema (below); domain has two.
-# - opentide-tide and opentide-analysis are Domain: the plan folds both into
-#   opentide-workspace (UC-2.x), and opentide-analysis depends on opentide-tide.
+# - opentide-analysis is Domain: the plan folds it into opentide-workspace
+#   (UC-2.x). The Tide YAML analysis that was opentide-tide is its `tide`
+#   module (ADR 0016, #1965).
 # - Bindings sit above the facade, not at the bottom where the plan's table
 #   lists them: they wrap the facade (D-5), and the facade alone, which the
 #   layer's `may_depend_on` enforces (UC-5.1, #836).
@@ -42,11 +43,11 @@
 #   `#[derive(FromNode)]` proc-macro opentide-schema uses depends on no
 #   workspace crate (syn, quote), and its expansion names opentide-schema's
 #   paths, which only opentide-schema and the crates above it use.
-# - opentide-workspace (UC-2.1, #816) is domain tier 0, beside opentide-tide:
+# - opentide-workspace (UC-2.1, #816) is domain tier 0:
 #   the plan's domain crate that loads a workspace builds on opentide-schema
 #   (the node tree, the configuration) and on no other domain crate. The
 #   language server (UC-2.6, #821) and the command line come to it from above;
-#   opentide-analysis and opentide-tide fold into it later (plan §4).
+#   opentide-analysis folds into it later (plan §4).
 # - opentide-compile (UC-3.1, #823) is domain tier 1, beside
 #   opentide-analysis: the plan's domain crate that compiles request bodies and
 #   the deploy plan reads the workspace opentide-workspace loads.
@@ -67,7 +68,7 @@
 #   Elastic query string engine tells a rule written for the other language
 #   partly by whether the other grammar accepts the text. The Lucene engine
 #   asks `opentide_kuery::parses`; the KQL engine takes the Lucene verdict as
-#   an argument of `analyze`, which opentide-analysis and opentide-tide pass.
+#   an argument of `analyze`, which opentide-analysis passes.
 #   ES|QL and EQL (Lucene's regular expressions) sit above it.
 # - opentide-dataset (#1743) is foundation tier 0: the embedded datasets'
 #   container and its pure-Rust decoder depend on no workspace crate; every
@@ -93,7 +94,7 @@ tiers = [
 [[layer]]
 name = "domain"
 tiers = [
-    ["opentide-tide", "opentide-workspace"],
+    ["opentide-workspace"],
     ["opentide-analysis", "opentide-compile"],
     ["opentide-connectors"],
 ]

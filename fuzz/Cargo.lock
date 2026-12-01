@@ -2589,6 +2589,7 @@ dependencies = [
  "opentide-core",
  "opentide-cql",
  "opentide-datadog",
+ "opentide-dataset",
  "opentide-ecs",
  "opentide-eql",
  "opentide-esql",
@@ -2600,14 +2601,16 @@ dependencies = [
  "opentide-lucene",
  "opentide-schema",
  "opentide-spl",
- "opentide-tide",
  "opentide-workspace",
  "opentide-yara",
  "opentide-yaral",
  "rayon",
  "regex",
+ "ryu",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "toml",
  "toml_edit",
 ]
 
@@ -2890,7 +2893,6 @@ dependencies = [
  "opentide-core",
  "opentide-lsp",
  "opentide-schema",
- "opentide-tide",
  "opentide-workspace",
  "serde",
 ]
@@ -2951,7 +2953,6 @@ dependencies = [
  "opentide-core",
  "opentide-highlight",
  "opentide-schema",
- "opentide-tide",
  "opentide-workspace",
  "percent-encoding",
  "rayon",
@@ -3031,34 +3032,6 @@ dependencies = [
  "rowan",
  "serde",
  "strsim",
- "toml",
-]
-
-[[package]]
-name = "opentide-tide"
-version = "1.1.0"
-dependencies = [
- "opentide-core",
- "opentide-cql",
- "opentide-datadog",
- "opentide-dataset",
- "opentide-ecs",
- "opentide-eql",
- "opentide-esql",
- "opentide-exabeam",
- "opentide-falco",
- "opentide-highlight",
- "opentide-kql",
- "opentide-kuery",
- "opentide-lucene",
- "opentide-schema",
- "opentide-spl",
- "opentide-yara",
- "opentide-yaral",
- "regex",
- "ryu",
- "serde",
- "serde_json",
  "toml",
 ]
 

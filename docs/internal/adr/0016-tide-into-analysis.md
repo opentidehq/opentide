@@ -7,9 +7,9 @@ description: "Plan §4 amended: the crates that need every query engine stay abo
 
 | | |
 |---|---|
-| Status | Proposed |
-| Date | 2026-11-27 |
-| Decision | Amends plan §4 ([`unified-core.md`](../unified-core.md#4-target-architecture)), the `opentide-workspace` row. Raised by the Rust review after the unification ([#1925](https://github.com/opentidehq/opentide/issues/1925)) |
+| Status | Accepted |
+| Date | 2026-11-27, accepted 2026-12-01 |
+| Decision | Accepted by the maintainer, who asked for the Task issues of [#1965](https://github.com/opentidehq/opentide/issues/1965) to be worked; the code move is the first of them. Amends plan §4 ([`unified-core.md`](../unified-core.md#4-target-architecture)), the `opentide-workspace` row. Raised by the Rust review after the unification ([#1925](https://github.com/opentidehq/opentide/issues/1925)) |
 | Issues | [#1965](https://github.com/opentidehq/opentide/issues/1965) |
 
 ## Context

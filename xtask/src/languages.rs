@@ -344,7 +344,7 @@ impl Artefact {
                  its findings"
             }
             Self::EngineRegistry => {
-                "its `Engine` in ENGINES, the query-engine registry (crates/opentide-tide/src/engines.rs)"
+                "its `Engine` in ENGINES, the query-engine registry (crates/opentide-analysis/src/tide/engines.rs)"
             }
             Self::Keywords => {
                 "its KEYWORDS table (crates/opentide-highlight/src/keywords/<id>.rs, `mod <id>;` in \
@@ -972,7 +972,7 @@ impl Files {
             Artefact::Codes => registry.codes.iter().any(|code| code.starts_with(&prefix)),
             Artefact::EngineReferences => registry.engine_references.contains(&prefix.as_str()),
             Artefact::EngineRegistry => contains_path(
-                &self.text("crates/opentide-tide/src/engines.rs"),
+                &self.text("crates/opentide-analysis/src/tide/engines.rs"),
                 &format!("opentide_{id}::Engine"),
             ),
             Artefact::Keywords => {

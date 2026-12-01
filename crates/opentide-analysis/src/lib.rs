@@ -26,7 +26,9 @@ pub use position::LineStarts;
 pub mod config;
 #[cfg(feature = "queries")]
 pub mod queries;
+pub mod tide;
 mod yara;
+pub use crate::tide::{DocumentSymbol, ElasticTenant, IndexEntry, IndexedObject};
 pub use config::{
     CONFIGURATIONS_DIRECTORY, ConfigIssue, ConfigurationSchemas, configuration_completions,
     configuration_hover, configuration_path, is_configuration_path, place_configuration_issues,
@@ -35,10 +37,9 @@ pub use opentide_core::{
     CompletionItem, Diagnostic, LanguageId, Position, Range, Severity, SignatureHelp, codes,
 };
 pub use opentide_highlight::{HighlightResult, HighlightToken, SemanticTokens};
-pub use opentide_tide::{DocumentSymbol, ElasticTenant, IndexEntry, IndexedObject};
 
+use crate::tide::TideAnalyzeResult;
 use opentide_highlight::{HighlightSpec, encode_lsp_semantic_tokens};
-use opentide_tide::TideAnalyzeResult;
 
 // The README's example runs as a doctest, so the crates.io page cannot drift.
 #[doc = include_str!("../README.md")]
@@ -88,13 +89,12 @@ pub fn is_elastic_configuration(path: &str) -> bool {
     path.replace('\\', "/").ends_with(ELASTIC_CONFIGURATION)
 }
 
-pub use opentide_tide::index_object;
+pub use crate::tide::index_object;
 
 /// The query-engine registry (#1953): one
-/// [`QueryEngine`](opentide_highlight::QueryEngine) per query language. Crates
-/// above this one read it here, not from opentide-tide, which ADR 0016 folds
-/// into this crate.
-pub use opentide_tide::engines;
+/// [`QueryEngine`](opentide_highlight::QueryEngine) per query language
+/// (`tide::engines`; ADR 0016).
+pub use crate::tide::engines;
 
 #[derive(Debug, Clone, Default)]
 pub struct MemoryWorkspace {
@@ -141,7 +141,7 @@ pub fn workspace_index(host: &dyn WorkspaceHost) -> std::sync::Arc<[IndexedObjec
     }
     host.documents()
         .iter()
-        .filter_map(|(path, src)| opentide_tide::index_object(path, src))
+        .filter_map(|(path, src)| crate::tide::index_object(path, src))
         .collect()
 }
 
@@ -154,7 +154,7 @@ pub const ELASTIC_CONFIGURATION: &str = ".opentide/configurations/platforms/elas
 /// configuration file.
 pub fn elastic_tenants(host: &dyn WorkspaceHost) -> Vec<ElasticTenant> {
     host.elastic_configuration()
-        .map(|text| opentide_tide::elastic_tenants(&text))
+        .map(|text| crate::tide::elastic_tenants(&text))
         .unwrap_or_default()
 }
 
@@ -183,7 +183,7 @@ pub fn analyze(host: &dyn WorkspaceHost, request: AnalyzeRequest) -> AnalyzeResp
             }
         }
         LanguageId::TideYaml => {
-            let r: TideAnalyzeResult = opentide_tide::analyze(opentide_tide::AnalyzeInput {
+            let r: TideAnalyzeResult = crate::tide::analyze(crate::tide::AnalyzeInput {
                 path: &request.uri,
                 source: &request.text,
                 elastic_tenants: &elastic_tenants(host),
@@ -255,10 +255,10 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
     // Ranges are those of the text after a byte-order mark, as an editor shows them.
     let text = opentide_core::strip_bom(text);
     let lines = opentide_core::LineIndex::new(text);
-    opentide_tide::analyze_queries(text, &elastic_tenants(host))
+    crate::tide::analyze_queries(text, &elastic_tenants(host))
         .into_iter()
         .map(|query| QueryReport {
-            placeholder: opentide_tide::is_placeholder_query(text, &query.query),
+            placeholder: crate::tide::is_placeholder_query(text, &query.query),
             language: query.query.language,
             platform: query.query.platform,
             field_path: query.query.field_path,
@@ -271,14 +271,14 @@ pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport>
 /// What the Tide object `text`'s platform blocks say, apart from the queries
 /// they carry: the Elastic block's advisories and declared datasets, and the
 /// Sysdig block's Falco and constraint checks
-/// ([`opentide_tide::block_diagnostics`]).
+/// ([`crate::tide::block_diagnostics`]).
 ///
 /// `opentide lint` reports these; `validate` reports the constraints as the
 /// object's schema check, so [`analyze`] leaves them out and the language
 /// server, which publishes `validate`'s and `lint`'s findings, does not
 /// report a block fault twice (UC-2.6, #821).
 pub fn analyze_blocks(host: &dyn WorkspaceHost, text: &str) -> Vec<Diagnostic> {
-    opentide_tide::block_diagnostics(text, &workspace_index(host))
+    crate::tide::block_diagnostics(text, &workspace_index(host))
 }
 
 /// [`analyze_blocks`] on `document`, the host's parse of `text` after its
@@ -289,7 +289,7 @@ pub fn analyze_blocks_parsed(
     text: &str,
     document: &opentide_core::node::Document,
 ) -> Vec<Diagnostic> {
-    opentide_tide::block_diagnostics_parsed(text, document, &workspace_index(host))
+    crate::tide::block_diagnostics_parsed(text, document, &workspace_index(host))
 }
 
 /// [`analyze`] of the Tide object `text` ([`LanguageId::TideYaml`]) at
@@ -301,8 +301,8 @@ pub fn analyze_tide_parsed(
     text: &str,
     document: &opentide_core::node::Document,
 ) -> AnalyzeResponse {
-    let r = opentide_tide::analyze_parsed(
-        opentide_tide::AnalyzeInput {
+    let r = crate::tide::analyze_parsed(
+        crate::tide::AnalyzeInput {
             path: uri,
             source: text,
             elastic_tenants: &elastic_tenants(host),
@@ -781,15 +781,15 @@ pub fn hover(
     match language {
         LanguageId::TideYaml => {
             let (text, offset) = opentide_core::strip_bom_at(text, offset);
-            if let Some((inj, inner)) = opentide_tide::injection_at_offset(text, offset) {
+            if let Some((inj, inner)) = crate::tide::injection_at_offset(text, offset) {
                 if inj.language == LanguageId::Falco {
-                    let ctx = opentide_tide::falco_context(text, &inj.field_path);
+                    let ctx = crate::tide::falco_context(text, &inj.field_path);
                     return opentide_falco::hover(&inj.inner, inner, &ctx);
                 }
                 return query_hover(inj.language, &inj.inner, inner, &inj.platform);
             }
             let workspace = workspace_index(host);
-            opentide_tide::hover_tide(text, offset, &workspace)
+            crate::tide::hover_tide(text, offset, &workspace)
         }
         query => query_hover(query, text, offset, ""),
     }
@@ -837,9 +837,9 @@ pub fn completions(
     match language {
         LanguageId::TideYaml => {
             let (text, offset) = opentide_core::strip_bom_at(text, offset);
-            if let Some((inj, inner, typed)) = opentide_tide::injection_typed_at(text, offset) {
+            if let Some((inj, inner, typed)) = crate::tide::injection_typed_at(text, offset) {
                 if inj.language == LanguageId::Falco {
-                    let ctx = opentide_tide::falco_context(text, &inj.field_path);
+                    let ctx = crate::tide::falco_context(text, &inj.field_path);
                     // Blanks typed after the scalar's end, which YAML drops:
                     // they tell completion a new word starts.
                     let mut query = inj.inner.clone();
@@ -868,7 +868,7 @@ pub fn completions(
                 return query_completions(inj.language, &query, at, &inj.platform);
             }
             let workspace = workspace_index(host);
-            opentide_tide::completions_tide(text, offset, &workspace)
+            crate::tide::completions_tide(text, offset, &workspace)
         }
         query => query_completions(query, text, offset, ""),
     }
@@ -919,7 +919,7 @@ pub fn signature_help(
     };
     match language {
         LanguageId::TideYaml => {
-            let (inj, inner) = opentide_tide::injection_at_offset(text, offset)?;
+            let (inj, inner) = crate::tide::injection_at_offset(text, offset)?;
             query_signature_help(inj.language, &inj.inner, inner, &inj.platform)
         }
         query => query_signature_help(query, text, offset, ""),

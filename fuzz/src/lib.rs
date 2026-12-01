@@ -37,11 +37,11 @@ pub fn exercise(language: LanguageId, text: &str) {
         let _ = opentide_analysis::signature_help(&host, language, text, offset);
     }
     if language == LanguageId::TideYaml {
-        let index: Vec<_> = opentide_tide::index_object(path, text).into_iter().collect();
-        let _ = opentide_tide::outline(text);
-        let _ = opentide_tide::document_links(text, &index);
-        let _ = opentide_tide::reference_lens(text, &index);
-        let _ = opentide_tide::inlay_hints(text, &index);
+        let index: Vec<_> = opentide_analysis::tide::index_object(path, text).into_iter().collect();
+        let _ = opentide_analysis::tide::outline(text);
+        let _ = opentide_analysis::tide::document_links(text, &index);
+        let _ = opentide_analysis::tide::reference_lens(text, &index);
+        let _ = opentide_analysis::tide::inlay_hints(text, &index);
     }
 }
 

@@ -842,22 +842,6 @@ mod tests {
             ],
         ),
         (
-            "opentide-tide",
-            &[
-                ("opentide-core", None),
-                ("opentide-ecs", None),
-                ("opentide-kql", None),
-                ("opentide-spl", None),
-                ("opentide-esql", None),
-                ("opentide-eql", None),
-                ("opentide-kuery", None),
-                ("opentide-lucene", None),
-                ("opentide-falco", None),
-                ("opentide-cql", None),
-                ("opentide-highlight", None),
-            ],
-        ),
-        (
             "opentide-analysis",
             &[
                 ("opentide-core", None),
@@ -875,7 +859,8 @@ mod tests {
                 ("opentide-yara", None),
                 ("opentide-yaral", None),
                 ("opentide-ecs", None),
-                ("opentide-tide", None),
+                ("opentide-schema", None),
+                ("opentide-dataset", None),
             ],
         ),
         (
@@ -886,7 +871,6 @@ mod tests {
                 ("opentide-highlight", None),
                 ("opentide-kql", None),
                 ("opentide-spl", None),
-                ("opentide-tide", None),
             ],
         ),
         (
@@ -951,7 +935,7 @@ mod tests {
     fn the_repository_table_places_todays_workspace() {
         let report = check(&table(REPOSITORY_TABLE), &metadata(WORKSPACE));
         assert_eq!(report.violations, []);
-        assert_eq!(report.crates, 32);
+        assert_eq!(report.crates, 31);
     }
 
     #[test]

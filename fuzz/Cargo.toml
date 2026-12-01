@@ -28,7 +28,6 @@ opentide-lsp = { path = "../crates/opentide-lsp" }
 # ships nothing.
 opentide-schema = { path = "../crates/opentide-schema" }
 serde = "1"
-opentide-tide = { path = "../crates/opentide-tide" }
 opentide-workspace = { path = "../crates/opentide-workspace" }
 
 [lib]

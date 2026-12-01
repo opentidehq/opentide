@@ -251,13 +251,13 @@ fn tide_blocks_answer_as_before() {
         // The block's own `é😀`, past the header's.
         let probe = doc.rfind("é😀");
         let (injection, _) = probe
-            .and_then(|i| opentide_tide::injection_at_offset(&doc, i))
+            .and_then(|i| crate::tide::injection_at_offset(&doc, i))
             .unwrap_or_else(|| panic!("no injection in {doc:?}"));
         assert_eq!(injection.language, language, "{doc:?}");
         for offset in boundaries(&doc) {
             let at = format!("{doc:?} at {offset}");
-            let old_hover = opentide_tide::injection_at_offset(&doc, offset).map_or_else(
-                || opentide_tide::hover_tide(&doc, offset, &workspace_index(&host)),
+            let old_hover = crate::tide::injection_at_offset(&doc, offset).map_or_else(
+                || crate::tide::hover_tide(&doc, offset, &workspace_index(&host)),
                 |(inj, inner)| old_query_hover(inj.language, &inj.inner, inner, &inj.platform),
             );
             assert_eq!(
@@ -265,8 +265,8 @@ fn tide_blocks_answer_as_before() {
                 old_hover,
                 "hover {at}"
             );
-            let old_completions = opentide_tide::injection_typed_at(&doc, offset).map_or_else(
-                || opentide_tide::completions_tide(&doc, offset, &workspace_index(&host)),
+            let old_completions = crate::tide::injection_typed_at(&doc, offset).map_or_else(
+                || crate::tide::completions_tide(&doc, offset, &workspace_index(&host)),
                 |(inj, inner, typed)| {
                     let mut query = inj.inner.clone();
                     query.insert_str(inner, &typed);
@@ -279,7 +279,7 @@ fn tide_blocks_answer_as_before() {
                 "completions {at}"
             );
             let old_signature =
-                opentide_tide::injection_at_offset(&doc, offset).and_then(|(inj, inner)| {
+                crate::tide::injection_at_offset(&doc, offset).and_then(|(inj, inner)| {
                     old_query_signature_help(inj.language, &inj.inner, inner, &inj.platform)
                 });
             assert_eq!(

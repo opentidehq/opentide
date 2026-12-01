@@ -88,12 +88,12 @@ pub const ALLOWED: &[Allowed] = &[
         why: "Reader: `PinTable::parse` reads the pin files' TOML text into a typed table.",
     },
     Allowed {
-        path: "crates/opentide-tide/src/elastic.rs",
+        path: "crates/opentide-analysis/src/tide/elastic.rs",
         why: "Reader: `elastic_tenants` reads the tenants' name and version from an Elastic \
               platform file's TOML text.",
     },
     Allowed {
-        path: "crates/opentide-tide/src/vocab_model.rs",
+        path: "crates/opentide-analysis/src/tide/vocab_model.rs",
         why: "Reader: `parse_vocab` reads a vocabulary file's TOML text into the editor's \
               typed `Vocab`.",
     },
