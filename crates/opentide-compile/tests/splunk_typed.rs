@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use opentide_compile::compiler::{Compiler, Splunk, SplunkTarget};
-use opentide_compile::{CompileError, Owned, Rule, deploy, splunk};
+use opentide_compile::{CompileCode, CompileError, Owned, Rule, deploy, splunk};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
@@ -123,5 +123,68 @@ fn the_writes_are_those_the_json_reader_sent() {
             compile(block, 1).unwrap()
         );
         assert_eq!(sent, *expected, "{name}");
+    }
+}
+
+/// A block the model refuses fails with `compile_failed` at the field the
+/// rule got wrong, with the model's reason and the hint to run `validate`. It
+/// used to compile with the value dropped, sent as another one, or fail
+/// without the field.
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    for (block, field, reason) in [
+        (
+            "    status: STAGING\n    query: index=main\n    surprise: 1\n",
+            "surprise",
+            "Extra inputs are not permitted",
+        ),
+        ("    query: index=main\n", "status", "Field required"),
+        ("    status: STAGING\n", "query", "Field required"),
+        (
+            "    status: STAGING\n    query: index=main\n    trigger:\n      threshold: '5'\n",
+            "trigger.threshold",
+            "Input should be a valid integer",
+        ),
+        (
+            "    status: STAGING\n    query: index=main\n    scheduling:\n      schedule:\n        frequency: 15\n",
+            "scheduling.schedule.frequency",
+            "Input should be a valid string",
+        ),
+        (
+            "    status: STAGING\n    query: index=main\n    actions:\n      email:\n        send_csv: 'yes'\n",
+            "actions.email.send_csv",
+            "Input should be a valid boolean",
+        ),
+        (
+            "    status: STAGING\n    query: index=main\n    actions:\n      risk:\n        risk_objects:\n          - {field: user, type: user}\n",
+            "actions.risk.risk_objects.0.score",
+            "Field required",
+        ),
+        (
+            "    status: STAGING\n    query: index=main\n    advanced:\n      custom: [a, b]\n",
+            "advanced.custom",
+            "expected a string, an integer, a number or a boolean",
+        ),
+    ] {
+        let error = compile(block, 0).unwrap_err();
+        let at: Vec<&str> = ["configurations", "splunk"]
+            .into_iter()
+            .chain(field.split('.'))
+            .collect();
+        assert_eq!(error.code, CompileCode::Failed, "{field}: {error}");
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error
+                .reason
+                .contains(&format!("configurations.splunk.{field}: {reason}")),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
     }
 }
