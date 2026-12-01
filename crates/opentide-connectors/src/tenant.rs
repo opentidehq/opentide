@@ -176,6 +176,17 @@ impl Tenant {
         }
     }
 
+    /// A setup value's secret when the setup names *key*, `None` when it does
+    /// not: a key a tenant may leave out. A `$NAME` placeholder is the same
+    /// error as [`Tenant::secret`]'s, since a key that is named must be set.
+    pub fn optional_secret(&self, key: &str) -> Result<Option<&Secret>, ConnectorError> {
+        if self.setup.contains_key(key) {
+            self.secret(key).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// The setup's list *key* (`index`), empty when it has none.
     pub fn list(&self, key: &str) -> &[String] {
         self.lists.get(key).map_or(&[], Vec::as_slice)

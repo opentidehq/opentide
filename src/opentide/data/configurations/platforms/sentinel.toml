@@ -29,3 +29,8 @@ hunting, and threat response."""
 #azure_subscription_id = "$AZURE_SUBSCRIPTION_ID"
 #azure_client_id = "$AZURE_CLIENT_ID"
 #azure_client_secret = "$AZURE_CLIENT_SECRET"
+# To sign in with OpenID Connect instead of a secret (GitHub Actions with
+# `permissions: id-token: write`), drop the secret and set:
+#auth = "oidc"
+#azure_oidc_request_url = "$ACTIONS_ID_TOKEN_REQUEST_URL"
+#azure_oidc_request_token = "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
