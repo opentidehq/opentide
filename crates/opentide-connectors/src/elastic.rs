@@ -21,6 +21,8 @@ use opentide_compile::deploy::PATH_SEGMENT;
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
 use percent_encoding::utf8_percent_encode;
+use serde::Deserialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -35,6 +37,7 @@ use crate::connector::{
     QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
+use crate::reply::{Lenient, Member, Obj, lenient};
 use crate::retry::RetryPolicy;
 use crate::{Credential, HttpSettings};
 
@@ -1904,9 +1907,91 @@ pub fn esql_with_limit(query: &str, limit: usize) -> String {
     format!("{text}\n| LIMIT {}", limit.saturating_add(1))
 }
 
-/// The answer's JSON object, or the refusal it is.
-fn body(answer: &Answer, tenant: &str, what: &str) -> Result<Json, ConnectorError> {
-    let Some(body) = answer.json() else {
+/// What an answer that refuses a query says: an `error` (an object that
+/// names a `root_cause` and a `reason`, or any other value), or a `message`.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    error: Option<RefusalError>,
+    #[serde(default)]
+    message: Member,
+}
+
+/// A refusal's `error`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RefusalError {
+    /// An object.
+    Object(Obj<ErrorObject>),
+    /// Anything else, said as it is when it is filled.
+    Other(Json),
+}
+
+/// The `error` object of a [`Refusal`].
+#[derive(Default, Deserialize)]
+struct ErrorObject {
+    #[serde(default)]
+    root_cause: Option<Causes>,
+    #[serde(default)]
+    reason: Member,
+}
+
+/// An error's `root_cause`: one cause, or a list of them (the first is read).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Causes {
+    One(Obj<Cause>),
+    Many(Vec<Lenient<Option<Obj<Cause>>>>),
+    Other(IgnoredAny),
+}
+
+/// A root cause: its `reason`.
+#[derive(Default, Deserialize)]
+struct Cause {
+    #[serde(default)]
+    reason: Member,
+}
+
+impl Causes {
+    /// The cause that is read: the only one, or the first of the list when it
+    /// is an object.
+    fn first(&self) -> Option<&Cause> {
+        match self {
+            Self::One(Obj(cause)) => Some(cause),
+            Self::Many(causes) => causes.first()?.0.as_ref().map(|Obj(cause)| cause),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+impl Refusal {
+    /// What the answer says of why it refused, masked.
+    fn reason(&self, answer: &Answer) -> Option<String> {
+        let said = |value: &Json| Json::to_text(&answer.quoted(value));
+        let filled = |member: &Member| member.get().filter(|value| value.is_filled()).map(said);
+        let mut reason = match &self.error {
+            Some(RefusalError::Object(Obj(error))) => error
+                .root_cause
+                .as_ref()
+                .and_then(Causes::first)
+                .and_then(|cause| filled(&cause.reason))
+                .or_else(|| filled(&error.reason)),
+            Some(RefusalError::Other(error)) if error.is_filled() => Some(said(error)),
+            _ => None,
+        };
+        if reason.is_none() {
+            reason = filled(&self.message);
+        }
+        reason
+    }
+}
+
+/// The answer read as the object type `T` it is, or the refusal it is.
+fn body<T>(answer: &Answer, tenant: &str, what: &str) -> Result<T, ConnectorError>
+where
+    T: DeserializeOwned + Default,
+{
+    let Some(read) = answer.read::<T>() else {
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
@@ -1915,39 +2000,9 @@ fn body(answer: &Answer, tenant: &str, what: &str) -> Result<Json, ConnectorErro
         ));
     };
     if answer.status != 200 {
-        let body = answer.quotable_json().unwrap_or(body);
-        let mut reason: Option<String> = None;
-        if body.as_object().is_some() {
-            match body.get("error") {
-                Some(error @ Json::Object(_)) => {
-                    let root = match error.get("root_cause").filter(|r| r.is_filled()) {
-                        Some(Json::Array(items)) => items.first().cloned(),
-                        Some(other) => Some(other.clone()),
-                        None => None,
-                    };
-                    reason = root
-                        .as_ref()
-                        .filter(|root| root.as_object().is_some())
-                        .and_then(|root| root.get("reason"))
-                        .filter(|r| r.is_filled())
-                        .map(Json::to_text);
-                    if reason.is_none() {
-                        reason = error
-                            .get("reason")
-                            .filter(|r| r.is_filled())
-                            .map(Json::to_text);
-                    }
-                }
-                Some(error) if error.is_filled() => reason = Some(Json::to_text(error)),
-                _ => {}
-            }
-            if reason.is_none() {
-                reason = body
-                    .get("message")
-                    .filter(|m| m.is_filled())
-                    .map(Json::to_text);
-            }
-        }
+        let reason = answer
+            .read::<Refusal>()
+            .and_then(|refusal| refusal.reason(answer));
         let detail = reason.unwrap_or_else(|| answer.text().chars().take(500).collect());
         return Err(ConnectorError::refused(
             PLATFORM,
@@ -1959,16 +2014,88 @@ fn body(answer: &Answer, tenant: &str, what: &str) -> Result<Json, ConnectorErro
             (!detail.is_empty()).then_some(detail),
         ));
     }
-    Ok(match body {
-        Json::Object(_) => body,
-        _ => Json::Object(Object::new()),
-    })
+    Ok(read)
 }
 
-fn hits(body: &Json) -> Json {
-    match body.get("hits") {
-        Some(hits @ Json::Object(_)) => hits.clone(),
-        _ => Json::Object(Object::new()),
+/// What a search answer holds: its `hits`, and whether it `timed_out`.
+#[derive(Default, Deserialize)]
+struct SearchAnswer {
+    #[serde(default, deserialize_with = "crate::reply::object")]
+    hits: Hits,
+    #[serde(default)]
+    timed_out: Member,
+}
+
+/// The `hits` of a [`SearchAnswer`]: an EQL search's `events` and
+/// `sequences`, and a search's `hits` and `total`.
+#[derive(Default, Deserialize)]
+struct Hits {
+    #[serde(default, deserialize_with = "lenient")]
+    events: Vec<Json>,
+    #[serde(default, deserialize_with = "lenient")]
+    sequences: Vec<Lenient<Obj<Sequence>>>,
+    #[serde(default, rename = "hits", deserialize_with = "lenient")]
+    found: Vec<Json>,
+    #[serde(default)]
+    total: Member,
+}
+
+/// One sequence of an EQL answer: its `events`.
+#[derive(Default, Deserialize)]
+struct Sequence {
+    #[serde(default, deserialize_with = "lenient")]
+    events: Vec<Json>,
+}
+
+/// What an ES|QL answer holds: its `columns` that are objects, the lists of
+/// `values` (anything else is no row), and whether it `is_partial`.
+#[derive(Default, Deserialize)]
+struct EsqlAnswer {
+    #[serde(default, deserialize_with = "lenient")]
+    columns: Vec<Lenient<Option<Obj<EsqlColumn>>>>,
+    #[serde(default, deserialize_with = "lenient")]
+    values: Vec<Lenient<Option<Vec<Json>>>>,
+    #[serde(default)]
+    is_partial: Member,
+}
+
+/// One column of an ES|QL answer.
+#[derive(Default, Deserialize)]
+struct EsqlColumn {
+    #[serde(default)]
+    name: Member,
+    #[serde(default, rename = "type")]
+    kind: Member,
+}
+
+/// What a rule preview answers: the `errors` of its `logs`, its `previewId`,
+/// and whether it `isAborted`.
+#[derive(Default, Deserialize)]
+struct Preview {
+    #[serde(default, deserialize_with = "lenient")]
+    logs: Vec<Lenient<Option<Obj<PreviewLog>>>>,
+    #[serde(default, rename = "previewId")]
+    id: Member,
+    #[serde(default, rename = "isAborted")]
+    is_aborted: Member,
+}
+
+/// One entry of a [`Preview`]'s `logs`.
+#[derive(Default, Deserialize)]
+struct PreviewLog {
+    #[serde(default, deserialize_with = "lenient")]
+    errors: Vec<Json>,
+}
+
+/// The `total` of a search's `hits`: an integer, or the `value` of an object.
+fn total(hits: &Hits) -> i64 {
+    let total = match hits.total.get() {
+        Some(Json::Object(members)) => members.get("value"),
+        other => other,
+    };
+    match total {
+        Some(Json::Int(value)) => *value,
+        _ => 0,
     }
 }
 
@@ -2005,19 +2132,6 @@ fn is_index_not_found(answer: &Answer, index: &str) -> bool {
     is_missing(error) || list(error.get("root_cause")).iter().any(is_missing)
 }
 
-/// `hits.total` (or its `value`) when it is an integer.
-fn total(hits: &Json) -> i64 {
-    let total = hits.get("total");
-    let total = match total {
-        Some(Json::Object(_)) => total.and_then(|t| t.get("value")),
-        other => other,
-    };
-    match total {
-        Some(Json::Int(value)) => *value,
-        _ => 0,
-    }
-}
-
 fn exceeds(total: i64, limit: usize) -> bool {
     usize::try_from(total).is_ok_and(|total| total > limit)
 }
@@ -2052,8 +2166,8 @@ fn list(value: Option<&Json>) -> Vec<Json> {
 
 /// The rows of a search answer's `hits`: each hit that is an object,
 /// flattened.
-fn hit_rows(hits: &Json) -> Vec<Json> {
-    list(hits.get("hits"))
+fn hit_rows(hits: &Hits) -> Vec<Json> {
+    hits.found
         .iter()
         .filter(|hit| hit.as_object().is_some())
         .map(event_row)
@@ -2071,31 +2185,35 @@ fn objects(rows: &[Json], limit: usize) -> Vec<Row> {
 
 /// An ES|QL answer's columns (the entries of `columns` that are objects) and
 /// its rows: each list of `values`, as an object by the columns' names.
-fn esql_answer(body: &Json) -> (Vec<QueryColumn>, Vec<Json>) {
-    let columns: Vec<QueryColumn> = list(body.get("columns"))
+fn esql_answer(answer: &EsqlAnswer) -> (Vec<QueryColumn>, Vec<Json>) {
+    let columns: Vec<QueryColumn> = answer
+        .columns
         .iter()
-        .filter(|column| column.as_object().is_some())
-        .map(|column| QueryColumn {
+        .filter_map(|column| column.0.as_ref())
+        .map(|Obj(column)| QueryColumn {
             name: column
-                .get("name")
+                .name
+                .get()
                 .map_or_else(|| "null".into(), Json::to_text),
             kind: column
-                .get("type")
-                .filter(|t| !t.is_null())
+                .kind
+                .get()
+                .filter(|kind| !kind.is_null())
                 .map(Json::to_text),
         })
         .collect();
-    let rows: Vec<Json> = list(body.get("values"))
-        .into_iter()
-        .filter_map(|values| match values {
-            Json::Array(values) => Some(Json::Object(
+    let rows: Vec<Json> = answer
+        .values
+        .iter()
+        .filter_map(|values| values.0.as_ref())
+        .map(|values| {
+            Json::Object(
                 columns
                     .iter()
                     .map(|column| column.name.clone())
-                    .zip(values)
+                    .zip(values.iter().cloned())
                     .collect(),
-            )),
-            _ => None,
+            )
         })
         .collect();
     (columns, rows)
@@ -2121,14 +2239,14 @@ async fn esql(
             false,
         )
         .await?;
-    let body = body(&answer, tenant, "ES|QL")?;
+    let body: EsqlAnswer = body(&answer, tenant, "ES|QL")?;
     let (columns, rows) = esql_answer(&body);
     let truncated = rows.len() > request.limit;
     Ok(QueryOutcome {
         columns,
         rows: objects(&rows, request.limit),
         truncated,
-        partial: body.get("is_partial").is_some_and(Json::is_true),
+        partial: body.is_partial.get().is_some_and(Json::is_true),
         warnings: Vec::new(),
         vendor_query_id: None,
         sent: (sent != request.text.trim()).then_some(sent),
@@ -2161,15 +2279,14 @@ async fn eql(
             false,
         )
         .await?;
-    let body = body(&answer, tenant, "EQL")?;
-    let hits = hits(&body);
+    let SearchAnswer { hits, timed_out } = body(&answer, tenant, "EQL")?;
     let rows = eql_rows(&hits);
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
         truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
         rows: kept,
-        partial: body.get("timed_out").is_some_and(Json::is_true),
+        partial: timed_out.get().is_some_and(Json::is_true),
         warnings: Vec::new(),
         vendor_query_id: None,
         sent: None,
@@ -2179,10 +2296,10 @@ async fn eql(
 
 /// An EQL answer's rows: its `events`, then the events of each sequence
 /// (numbered from 1 in `_sequence`), each flattened.
-fn eql_rows(hits: &Json) -> Vec<Json> {
-    let mut events = list(hits.get("events"));
-    for (number, sequence) in list(hits.get("sequences")).iter().enumerate() {
-        for event in list(sequence.get("events")) {
+fn eql_rows(hits: &Hits) -> Vec<Json> {
+    let mut events = hits.events.clone();
+    for (number, Lenient(Obj(sequence))) in hits.sequences.iter().enumerate() {
+        for event in sequence.events.iter().cloned() {
             if let Json::Object(mut event) = event {
                 event.insert("_sequence".into(), int(number + 1));
                 events.push(Json::Object(event));
@@ -2236,15 +2353,14 @@ async fn lucene(
             false,
         )
         .await?;
-    let body = body(&answer, tenant, "Lucene")?;
-    let hits = hits(&body);
+    let SearchAnswer { hits, timed_out } = body(&answer, tenant, "Lucene")?;
     let rows = hit_rows(&hits);
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
         truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
         rows: kept,
-        partial: body.get("timed_out").is_some_and(Json::is_true),
+        partial: timed_out.get().is_some_and(Json::is_true),
         warnings: Vec::new(),
         vendor_query_id: None,
         sent: None,
@@ -2254,15 +2370,17 @@ async fn lucene(
 
 /// What a rule preview answers: the errors of its `logs` (each as text), and
 /// its `previewId` as text (empty when it has none).
-fn preview_answer(preview: &Json) -> (Vec<String>, String) {
-    let errors: Vec<String> = list(preview.get("logs"))
+fn preview_answer(preview: &Preview) -> (Vec<String>, String) {
+    let errors: Vec<String> = preview
+        .logs
         .iter()
-        .filter(|entry| entry.as_object().is_some())
-        .flat_map(|entry| list(entry.get("errors")))
-        .map(|error| Json::to_text(&error))
+        .filter_map(|entry| entry.0.as_ref())
+        .flat_map(|Obj(entry)| entry.errors.iter())
+        .map(Json::to_text)
         .collect();
     let preview_id = preview
-        .get("previewId")
+        .id
+        .get()
         .filter(|id| id.is_filled())
         .map(Json::to_text)
         .unwrap_or_default();
@@ -2312,7 +2430,7 @@ async fn kuery_preview(
     let answer = client
         .preview_rule(cx, &Json::Object(payload), 1, &utc_z(request.window.end))
         .await?;
-    let preview = body(&answer, tenant, "KQL preview")?;
+    let preview: Preview = body(&answer, tenant, "KQL preview")?;
     let (errors, preview_id) = preview_answer(&preview);
     if !errors.is_empty() {
         return Err(ConnectorError::refused(
@@ -2364,12 +2482,12 @@ async fn kuery_preview(
     // that points at another cluster never holds the index: it reads as 0 rows
     // too.
     let alerts_index = format!(".preview.alerts-security.alerts-{}", client.space);
-    let body = if is_index_not_found(&found, &alerts_index) {
-        Json::Object(Object::new())
+    let raised = if is_index_not_found(&found, &alerts_index) {
+        Hits::default()
     } else {
-        body(&found, tenant, "preview alerts")?
+        body::<SearchAnswer>(&found, tenant, "preview alerts")?.hits
     };
-    let rows: Vec<Json> = hit_rows(&hits(&body))
+    let rows: Vec<Json> = hit_rows(&raised)
         .into_iter()
         .map(|row| match row {
             Json::Object(row) => Json::Object(
@@ -2389,7 +2507,7 @@ async fn kuery_preview(
             "a preview raises at most {MAX_PREVIEW_ALERTS} alerts"
         ));
     }
-    let aborted = preview.get("isAborted").is_some_and(Json::is_true);
+    let aborted = preview.is_aborted.get().is_some_and(Json::is_true);
     if aborted {
         warnings.push("Kibana aborted the preview before it finished".into());
     }
@@ -2956,8 +3074,9 @@ mod tests {
         ));
     }
 
-    fn json(text: &str) -> Json {
-        serde_json::from_str(text).unwrap()
+    /// A body read as the object type `T`, as a query run reads an answer.
+    fn read<T: DeserializeOwned + Default>(text: &str) -> T {
+        crate::reply::read(text.as_bytes()).unwrap()
     }
 
     /// An answer's rows as compact JSON.
@@ -2967,7 +3086,7 @@ mod tests {
 
     #[test]
     fn an_esql_answer_is_its_columns_and_the_rows_of_its_values() {
-        let (columns, rows) = esql_answer(&json(
+        let (columns, rows) = esql_answer(&read(
             r#"{"columns":[{"name":"a","type":"keyword"},{"name":7,"type":null},{"type":"long"},
                            3,null,"x",[1],{"name":null},{"name":["n"],"type":5}],
                 "values":[["x",1,2,3,4,5,6,7,8],[],"y",null,{"a":1},["z"]],"is_partial":true}"#,
@@ -3003,19 +3122,19 @@ mod tests {
             "null",
             "7",
         ] {
-            let (columns, rows) = esql_answer(&json(answer));
+            let (columns, rows) = esql_answer(&read(answer));
             assert!(columns.is_empty() && rows.is_empty(), "{answer}");
         }
         // Values without columns are rows of nothing.
         assert_eq!(
-            compact(esql_answer(&json(r#"{"values":[[1],[2]]}"#)).1),
+            compact(esql_answer(&read(r#"{"values":[[1],[2]]}"#)).1),
             ["{}", "{}"]
         );
     }
 
     #[test]
     fn eql_events_and_sequences_are_rows_in_order() {
-        let hits = json(
+        let hits: Hits = read(
             r#"{"events":[{"_index":"i1","_source":{"a":{"b":1}}},3,{"_source":5},{"_index":null}],
                 "sequences":[
                   {"events":[{"_index":"i2","_source":{"c":2}},"x"]},
@@ -3041,13 +3160,13 @@ mod tests {
             "[]",
             "null",
         ] {
-            assert!(eql_rows(&json(hits)).is_empty(), "{hits}");
+            assert!(eql_rows(&read(hits)).is_empty(), "{hits}");
         }
     }
 
     #[test]
     fn the_hits_of_a_search_are_the_objects_of_its_list_and_the_total_an_integer() {
-        let found = json(
+        let found: Hits = read(
             r#"{"total":{"value":12,"relation":"eq"},"hits":[
                 {"_index":"i","_sequence":null,"_source":{"x":[1]}},7,"y",null,[{"_source":{}}],{}]}"#,
         );
@@ -3069,22 +3188,22 @@ mod tests {
             ("18446744073709551615", 0),
         ] {
             assert_eq!(
-                total(&json(&format!(r#"{{"total":{total_member}}}"#))),
+                total(&read(&format!(r#"{{"total":{total_member}}}"#))),
                 expected,
                 "{total_member}"
             );
         }
-        assert_eq!(total(&json("{}")), 0);
+        assert_eq!(total(&read("{}")), 0);
         for hits_member in ["{}", r#""x""#, "null", "7", "[1]"] {
-            let body = json(&format!(r#"{{"hits":{hits_member}}}"#));
-            assert!(hit_rows(&hits(&body)).is_empty(), "{hits_member}");
-            assert_eq!(total(&hits(&body)), 0, "{hits_member}");
+            let body: SearchAnswer = read(&format!(r#"{{"hits":{hits_member}}}"#));
+            assert!(hit_rows(&body.hits).is_empty(), "{hits_member}");
+            assert_eq!(total(&body.hits), 0, "{hits_member}");
         }
     }
 
     #[test]
     fn a_preview_answer_is_its_log_errors_and_its_preview_id() {
-        let preview = |text: &str| preview_answer(&json(text));
+        let preview = |text: &str| preview_answer(&read(text));
         assert_eq!(
             preview(
                 r#"{"logs":[{"errors":["e1",2,null,["x"]]},{"errors":"not a list"},3,null,
@@ -3129,8 +3248,8 @@ mod tests {
     fn refused_with(status: u16, text: &str) -> Result<String, String> {
         let mut answer = crate::answer::answer_to_bearer(text);
         answer.status = status;
-        match body(&answer, "t", "ES|QL") {
-            Ok(body) => Ok(body.to_compact()),
+        match body::<Object>(&answer, "t", "ES|QL") {
+            Ok(body) => Ok(Json::Object(body).to_compact()),
             Err(ConnectorError::Refused {
                 message, detail, ..
             }) => Err(format!("{message} | {}", detail.unwrap_or_default())),
@@ -3247,7 +3366,7 @@ mod tests {
             ConnectorError::Refused { detail, .. } => detail.unwrap(),
             other => panic!("{other:?}"),
         };
-        fn body_of(text: &str) -> Result<Json, ConnectorError> {
+        fn body_of(text: &str) -> Result<Object, ConnectorError> {
             body(&answer_to_bearer(text), "t", "ES|QL")
         }
         for (body, reason) in [
