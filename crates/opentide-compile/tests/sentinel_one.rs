@@ -171,3 +171,65 @@ fn a_condition_without_its_query_is_refused_bare() {
         );
     }
 }
+
+/// #1951: the block is read by `SentinelOneConfig`, the model `validate`
+/// checks it with. A block whose shape the model refuses fails with
+/// `compile_failed` at the field the rule got wrong, where it used to fail
+/// with no detail (a condition `type` outside the two, a missing
+/// `condition`) or deploy with the value dropped (an unknown key, a
+/// `treat_as_threat` that is not one of the three).
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    for (block, field, reason) in [
+        (
+            format!("{SINGLE}    surprise: 1\n"),
+            "surprise",
+            "Extra inputs are not permitted",
+        ),
+        (
+            SINGLE.replace("Single Event", "Sequence"),
+            "condition.type",
+            "Input should be",
+        ),
+        (
+            format!("{SINGLE}    response:\n      treat_as_threat: yes\n      network_quarantine: true\n"),
+            "response.treat_as_threat",
+            "Input should be False, 'Malicious' or 'Suspicious'",
+        ),
+        (
+            format!("{SINGLE}    response:\n      treat_as_threat: Malicious\n"),
+            "response.network_quarantine",
+            "Field required",
+        ),
+        (
+            "    condition:\n      type: Correlation\n      correlation:\n        entity: host\n        \
+             match_in_order: true\n        time_window: 1h\n        sub_queries:\n          - query: A\n            \
+             matches_required: many\n"
+                .to_owned(),
+            "condition.correlation.sub_queries.0.matches_required",
+            "Input should be a valid integer",
+        ),
+        (String::new(), "condition", "Field required"),
+    ] {
+        let error = compiled(&rule("", &block), SITE).unwrap_err();
+        let at: Vec<&str> = ["configurations", "sentinel_one"]
+            .into_iter()
+            .chain(field.split('.'))
+            .collect();
+        assert_eq!(error.code, CompileCode::Failed, "{field}: {error}");
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error
+                .reason
+                .contains(&format!("configurations.sentinel_one.{field}: {reason}")),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
+    }
+}
