@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 
 use opentide_compile::Json;
 use opentide_compile::google_secops::{self as compile, Request, RunState};
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{CodedError, TenantContext};
 use crate::error::ConnectorError;
+use crate::reply::{Member, object_or_none};
 use crate::retry::{MAX_BACKOFF, parse_retry_after};
 
 use super::PLATFORM;
@@ -125,10 +127,27 @@ pub fn retry_after(
         .map(|seconds| Duration::from_secs_f64(seconds.clamp(0.0, MAX_BACKOFF.as_secs_f64())))
 }
 
+/// What Google answers to a call it refuses: an `error` object.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default, deserialize_with = "object_or_none")]
+    error: Option<ErrorBody>,
+}
+
+/// The `error` of a [`Refusal`]: its `status` and its `message`, each as the
+/// JSON it is.
+#[derive(Default, Deserialize)]
+struct ErrorBody {
+    #[serde(default)]
+    status: Member,
+    #[serde(default)]
+    message: Member,
+}
+
 /// Google's `error.status` and `error.message`, or a description of the
 /// answer.
 pub fn error_of(answer: &Answer) -> (String, String) {
-    let Some(body) = answer.quotable_json() else {
+    let Some(refusal) = answer.read::<Refusal>() else {
         return (
             String::new(),
             answer
@@ -136,12 +155,17 @@ pub fn error_of(answer: &Answer) -> (String, String) {
                 .unwrap_or_else(|| format!("HTTP {}", answer.status)),
         );
     };
-    match body.get("error") {
-        Some(error @ Json::Object(_)) => (
-            error.get("status").map(text).unwrap_or_default(),
-            error.get("message").map(text).unwrap_or_default(),
-        ),
-        _ => (String::new(), format!("HTTP {}", answer.status)),
+    match refusal.error {
+        Some(error) => {
+            let said = |member: &Member| {
+                member
+                    .get()
+                    .map(|value| text(&answer.quoted(value)))
+                    .unwrap_or_default()
+            };
+            (said(&error.status), said(&error.message))
+        }
+        None => (String::new(), format!("HTTP {}", answer.status)),
     }
 }
 
