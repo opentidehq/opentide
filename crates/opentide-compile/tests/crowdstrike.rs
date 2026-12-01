@@ -147,3 +147,63 @@ fn a_block_that_is_empty_is_missing() {
         "{error}"
     );
 }
+
+/// #1951: the block is read by `CrowdstrikeConfig`, the model `validate`
+/// checks it with. A block whose shape the model refuses fails with
+/// `compile_failed` at the field the rule got wrong, where it used to
+/// deploy with the key dropped (an unknown key, a `contributors` that is not
+/// a list) or without a key the API needs (a missing `query` or `lookback`,
+/// or a `frequency` sent as `@every `).
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    for (block, field, reason) in [
+        (
+            format!("{}    surprise: 1\n", minimal()),
+            "surprise",
+            "Extra inputs are not permitted",
+        ),
+        (
+            format!("{}    contributors: Analyst\n", minimal()),
+            "contributors",
+            "Input should be a valid list",
+        ),
+        (format!("{DETAILS}{SCHEDULE}"), "query", "Field required"),
+        (
+            format!("{QUERY}{DETAILS}    schedule:\n      frequency: 1h\n"),
+            "schedule.lookback",
+            "Field required",
+        ),
+        (
+            format!("{QUERY}{DETAILS}    schedule:\n      lookback: 2h\n"),
+            "schedule.frequency",
+            "Field required",
+        ),
+        (
+            format!("{QUERY}    details:\n      trigger: summary\n{SCHEDULE}"),
+            "details.outcome",
+            "Field required",
+        ),
+        (format!("{QUERY}{SCHEDULE}"), "details", "Field required"),
+    ] {
+        let error = compiled(&rule("", &block)).unwrap_err();
+        let at: Vec<&str> = ["configurations", "crowdstrike"]
+            .into_iter()
+            .chain(field.split('.'))
+            .collect();
+        assert_eq!(error.code, CompileCode::Failed, "{field}: {error}");
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error
+                .reason
+                .contains(&format!("configurations.crowdstrike.{field}: {reason}")),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
+    }
+}

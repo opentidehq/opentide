@@ -1,12 +1,15 @@
 //! CrowdStrike Falcon: the correlation rule a deploy sends to one tenant to
 //! create, update or delete it: the body with its `null` values left out.
 
+use opentide_schema::objects::platform::crowdstrike::CrowdstrikeConfig;
+
 use crate::Context;
 use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::sentinel_one::without_nulls;
 use crate::strategy::StatusStrategy;
+use crate::typed;
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "crowdstrike";
@@ -49,63 +52,46 @@ pub fn fix_datetime(timestamp: &str) -> String {
     format!("{head}Z")
 }
 
-/// A value the block sets: not `null` and not an empty string, list or
-/// mapping.
-fn filled<'j>(value: Option<&'j Json>, key: &str) -> Option<&'j Json> {
-    value
-        .and_then(|value| value.get(key))
-        .filter(|value| value.is_filled())
+/// A string the block sets, not empty.
+fn set(value: Option<&String>) -> Option<&str> {
+    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
-fn string<'j>(value: Option<&'j Json>, key: &str) -> &'j str {
-    value
-        .and_then(|value| value.get(key))
-        .and_then(Json::as_str)
-        .unwrap_or_default()
-}
-
-fn member(value: Option<&Json>, key: &str) -> Json {
-    value
-        .and_then(|value| value.get(key))
-        .cloned()
-        .unwrap_or(Json::Null)
+/// A string the block sets, as written (empty included), or `null`.
+fn member(value: Option<&String>) -> Json {
+    value.map_or(Json::Null, |text| text.as_str().into())
 }
 
 /// The correlation rule body `rule` deploys to `tenant`, `null` values left
 /// out.
+///
+/// The block is read by `CrowdstrikeConfig`, the model `opentide validate`
+/// checks it with (#1951): a block the model refuses fails with
+/// `compile_failed` at the field it names.
 pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, CompileError> {
-    let Some(block) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
+    let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Err(CompileError::failed(DISPLAY, "Missing Crowdstrike Section"));
     };
-    let details = block.get("details");
-    let schedule = block.get("schedule");
-    let name = filled(details, "name")
-        .cloned()
-        .unwrap_or_else(|| rule.name.clone().into());
-    let description = filled(details, "description")
-        .cloned()
-        .unwrap_or_else(|| rule.description().into());
+    let block: CrowdstrikeConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
+    let details = &block.details;
+    let schedule = &block.schedule;
+    let name = set(details.name.as_ref()).map_or_else(|| rule.name.as_str(), |name| name);
+    let description =
+        set(details.description.as_ref()).map_or_else(|| rule.description(), |text| text);
     let customer_id = deploy::setup_text(tenant, "customer_id")
         .split('-')
         .next()
         .unwrap_or_default()
         .to_lowercase();
-    let status = block
-        .get("status")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
-    let rule_status = if deploy::strategy(cx, DISPLAY, status)? == StatusStrategy::Disablement {
-        "inactive"
-    } else {
-        "active"
-    };
-    let severity = severity(
-        filled(details, "severity")
-            .and_then(Json::as_str)
-            .unwrap_or(rule.alert_severity()),
-    )?;
-    let outcome = string(details, "outcome").to_lowercase();
-    let trigger_mode = string(details, "trigger").to_lowercase();
+    let rule_status =
+        if deploy::strategy(cx, DISPLAY, &block.status)? == StatusStrategy::Disablement {
+            "inactive"
+        } else {
+            "active"
+        };
+    let severity = severity(set(details.severity.as_ref()).unwrap_or(rule.alert_severity()))?;
+    let outcome = details.outcome.to_lowercase();
+    let trigger_mode = details.trigger.to_lowercase();
     if !matches!(outcome.as_str(), "detection" | "incident")
         || !matches!(trigger_mode.as_str(), "verbose" | "summary")
     {
@@ -117,36 +103,27 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, Compil
     }
     let mut search = Object::new();
     search.insert("outcome".into(), outcome.into());
-    search.insert("filter".into(), member(Some(block), "query"));
-    search.insert("lookback".into(), member(schedule, "lookback"));
+    search.insert("filter".into(), block.query.as_str().into());
+    search.insert("lookback".into(), schedule.lookback.as_str().into());
     search.insert("trigger_mode".into(), trigger_mode.into());
     let mut definition = Object::new();
     definition.insert(
         "definition".into(),
-        format!(
-            "@every {}",
-            schedule
-                .and_then(|schedule| schedule.get("frequency"))
-                .map(Json::to_text)
-                .unwrap_or_default()
-        )
-        .into(),
+        format!("@every {}", schedule.frequency).into(),
     );
     let mut operation = Object::new();
     operation.insert("schedule".into(), Json::Object(definition));
-    for (from, to) in [("start", "start_on"), ("end", "stop_on")] {
+    for (at, to) in [(&schedule.start, "start_on"), (&schedule.end, "stop_on")] {
         operation.insert(
             to.into(),
-            filled(schedule, from).map_or(Json::Null, |value| {
-                fix_datetime(&Json::to_text(value)).into()
-            }),
+            set(at.as_ref()).map_or(Json::Null, |value| fix_datetime(value).into()),
         );
     }
-    let authors: Vec<String> = match filled(Some(block), "contributors") {
-        Some(Json::Array(items)) => items
+    let authors: Vec<String> = match block.contributors.as_deref() {
+        Some(items) if !items.is_empty() => items
             .iter()
-            .filter(|item| item.is_filled())
-            .map(Json::to_text)
+            .filter(|item| !item.is_empty())
+            .cloned()
             .collect(),
         _ => deploy::rule_text(rule, &["metadata", "author"])
             .map(str::to_owned)
@@ -154,15 +131,15 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, Compil
             .collect(),
     };
     let mut body = Object::new();
-    body.insert("name".into(), name);
-    body.insert("description".into(), description);
+    body.insert("name".into(), name.into());
+    body.insert("description".into(), description.into());
     body.insert("customer_id".into(), customer_id.into());
     body.insert("severity".into(), Json::Int(severity));
     body.insert("search".into(), Json::Object(search));
     body.insert("operation".into(), Json::Object(operation));
     body.insert("status".into(), rule_status.into());
-    body.insert("tactic".into(), member(details, "tactic"));
-    body.insert("technique".into(), member(details, "technique"));
+    body.insert("tactic".into(), member(details.tactic.as_ref()));
+    body.insert("technique".into(), member(details.technique.as_ref()));
     body.insert(
         "comment".into(),
         format!(
