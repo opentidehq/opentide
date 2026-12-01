@@ -106,6 +106,32 @@ fn api_error(answer: &Answer) -> String {
     answer.text()
 }
 
+/// The policies a listing answers: the list itself, or the list at `policies`
+/// (else `data`) of an object, whose entries that are no objects are left out.
+fn policies_in(body: Json, action: &str) -> Result<Vec<Object>, ApiError> {
+    let list = match body {
+        Json::Object(wrapper) => wrapper
+            .get("policies")
+            .or_else(|| wrapper.get("data"))
+            .cloned()
+            .unwrap_or(Json::Array(Vec::new())),
+        other => other,
+    };
+    let Json::Array(items) = list else {
+        return Err(ApiError {
+            status: None,
+            message: format!("{action}: the response is not a list of policies"),
+        });
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|item| match item {
+            Json::Object(policy) => Some(policy),
+            _ => None,
+        })
+        .collect())
+}
+
 fn http_failure(action: &str, answer: &Answer) -> ApiError {
     ApiError {
         status: Some(answer.status),
@@ -286,27 +312,7 @@ impl<'a> Client<'a> {
             Ok(body) => body,
             Err(error) => return Ok(Err(error)),
         };
-        let list = match body {
-            Json::Object(wrapper) => wrapper
-                .get("policies")
-                .or_else(|| wrapper.get("data"))
-                .cloned()
-                .unwrap_or(Json::Array(Vec::new())),
-            other => other,
-        };
-        let Json::Array(items) = list else {
-            return Ok(Err(ApiError {
-                status: None,
-                message: format!("{action}: the response is not a list of policies"),
-            }));
-        };
-        Ok(Ok(items
-            .into_iter()
-            .filter_map(|item| match item {
-                Json::Object(policy) => Some(policy),
-                _ => None,
-            })
-            .collect()))
+        Ok(policies_in(body, action))
     }
 
     /// Replaces a policy (`update_policy`).
@@ -847,6 +853,95 @@ impl Platform for Sysdig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn answer(status: u16, body: &str) -> Answer {
+        Answer {
+            status,
+            content_type: Some("application/json".to_owned()),
+            body: body.as_bytes().to_vec(),
+            elapsed: std::time::Duration::from_millis(5),
+            credentials: crate::answer::Credentials::default(),
+        }
+    }
+
+    #[test]
+    fn an_error_says_its_message_then_its_error_then_its_errors() {
+        for (body, expected) in [
+            (r#"{"message":"m","error":"e","errors":["x"]}"#, "m"),
+            (r#"{"message":"","error":"e"}"#, "e"),
+            (r#"{"message":null,"error":"e"}"#, "e"),
+            (r#"{"message":[],"error":"e"}"#, "e"),
+            (r#"{"message":{},"errors":"x"}"#, "x"),
+            (r#"{"message":7}"#, "7"),
+            (r#"{"message":["a",1]}"#, r#"["a",1]"#),
+            (r#"{"message":false}"#, "false"),
+            (r#"{"error":{"a":1}}"#, r#"{"a":1}"#),
+            (r#"{"error":"","errors":["x"]}"#, r#"["x"]"#),
+            (r#"{"errors":{"a":["b"]}}"#, r#"{"a":["b"]}"#),
+            (r#"{"errors":"plain"}"#, "plain"),
+        ] {
+            assert_eq!(api_error(&answer(400, body)), expected, "{body}");
+        }
+        // Nothing to say, or no object: the body's own text.
+        for body in [
+            r#"{"message":""}"#,
+            "{}",
+            r#"{"other":"x"}"#,
+            "[1]",
+            "null",
+            "7",
+            r#""x""#,
+            "<html>",
+            "",
+        ] {
+            assert_eq!(api_error(&answer(500, body)), body, "{body}");
+        }
+    }
+
+    #[test]
+    fn policies_are_the_objects_of_a_list_or_of_its_wrapper() {
+        let policies = |body: &str| {
+            policies_in(serde_json::from_str(body).unwrap(), "list policies")
+                .map(|list| {
+                    list.iter()
+                        .map(|policy| Json::Object(policy.clone()).to_compact())
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| error.message)
+        };
+        let one = Ok(vec![r#"{"id":1,"name":"a"}"#.to_owned()]);
+        for body in [
+            r#"[{"id":1,"name":"a"},3,null,"x",[1]]"#,
+            r#"{"policies":[{"id":1,"name":"a"},3],"data":[{"id":2}]}"#,
+            r#"{"data":[{"id":1,"name":"a"},"x"]}"#,
+            r#"{"other":1,"data":[{"id":1,"name":"a"}]}"#,
+        ] {
+            assert_eq!(policies(body), one, "{body}");
+        }
+        for body in [
+            "{}",
+            "[]",
+            r#"{"policies":[]}"#,
+            r#"{"data":[3]}"#,
+            r#"{"other":[{"id":1}]}"#,
+        ] {
+            assert_eq!(policies(body), Ok(Vec::new()), "{body}");
+        }
+        let refused = Err("list policies: the response is not a list of policies".to_owned());
+        for body in [
+            r#"{"policies":null,"data":[{"id":1}]}"#,
+            r#"{"policies":{"a":1}}"#,
+            r#"{"policies":"x"}"#,
+            r#"{"data":null}"#,
+            r#"{"data":{"a":[1]}}"#,
+            "null",
+            "7",
+            r#""x""#,
+            "true",
+        ] {
+            assert_eq!(policies(body), refused, "{body}");
+        }
+    }
 
     #[test]
     fn an_api_error_does_not_quote_the_bearer() {
