@@ -909,6 +909,18 @@ mod tests {
     /// and whose largest body is *max_body*.
     #[cfg(not(target_os = "wasi"))]
     fn fetch(url: &str, timeout: Duration, max_body: usize) -> Result<Response, TransportFailure> {
+        fetch_timed(url, timeout, max_body).0
+    }
+
+    /// [`fetch`], and how long the exchange took: from the request to the
+    /// end of its body, not the client's construction (on macOS, loading the
+    /// system's roots takes most of a second).
+    #[cfg(not(target_os = "wasi"))]
+    fn fetch_timed(
+        url: &str,
+        timeout: Duration,
+        max_body: usize,
+    ) -> (Result<Response, TransportFailure>, Duration) {
         let settings = crate::HttpSettings {
             timeout,
             ..crate::HttpSettings::default()
@@ -923,7 +935,10 @@ mod tests {
         transport.max_body = max_body;
         let request = Request::new(Method::GET, url::Url::parse(url).unwrap());
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(transport.execute(request, &CancellationToken::new()))
+        let started = Instant::now();
+        // `execute` reads the body too: `into_body` only hands it over.
+        let outcome = runtime.block_on(transport.execute(request, &CancellationToken::new()));
+        (outcome, started.elapsed())
     }
 
     #[cfg(not(target_os = "wasi"))]
@@ -1003,9 +1018,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         });
-        let started = Instant::now();
-        let body = fetch(&trickle, READ_TIMEOUT, MAX_BODY_BYTES).map(Response::into_body);
-        let took = started.elapsed();
+        let (outcome, took) = fetch_timed(&trickle, READ_TIMEOUT, MAX_BODY_BYTES);
+        let body = outcome.map(Response::into_body);
         let deadline = READ_TIMEOUT * (1 + DEADLINE_READ_TIMEOUTS);
         assert_eq!(
             body,
@@ -1030,18 +1044,13 @@ mod tests {
             let _ = stream.flush();
             std::thread::sleep(Duration::from_secs(5));
         });
-        let started = Instant::now();
-        let body =
-            fetch(&stall, Duration::from_millis(200), MAX_BODY_BYTES).map(Response::into_body);
+        let (outcome, took) = fetch_timed(&stall, Duration::from_millis(200), MAX_BODY_BYTES);
+        let body = outcome.map(Response::into_body);
         assert!(
             matches!(body, Ok(Err(TransportFailure::Timeout))),
             "{body:?}"
         );
-        assert!(
-            started.elapsed() < Duration::from_millis(900),
-            "{:?}",
-            started.elapsed()
-        );
+        assert!(took < Duration::from_millis(900), "{took:?}");
     }
 
     /// The deadline is the connect timeout plus four read timeouts, of the

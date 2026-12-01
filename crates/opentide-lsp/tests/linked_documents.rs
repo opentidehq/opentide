@@ -2,6 +2,9 @@
 //! was told of the disk's changes publishes is what one that starts on the
 //! disk as it is now publishes, with the same documents open.
 
+// Every test here makes symbolic links, which a Windows runner cannot without
+// privileges.
+#![cfg(unix)]
 #![expect(
     clippy::expect_used,
     clippy::unwrap_used,
