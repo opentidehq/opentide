@@ -14,7 +14,7 @@ use opentide_compile::json::{Json, Object};
 
 /// The longest stem [`sanitize_filename`] returns, in bytes: callers add a
 /// de-duplicating suffix and `.yaml`, and file systems cap a name at 255.
-const STEM_LIMIT: usize = 200;
+pub const STEM_LIMIT: usize = 200;
 
 /// `name` as a file name on every system: each character Windows refuses
 /// in a file name (`< > : " / \ | ? *`) and each control character is a
