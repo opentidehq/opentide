@@ -180,21 +180,92 @@ async fn sign_in_as(
         ));
     }
     // The answer is a bearer credential: never logged nor quoted.
-    let body = answer.json();
-    let token = body
-        .as_ref()
-        .and_then(|body| body.get("access_token").and_then(Json::as_str))
-        .filter(|token| !token.is_empty());
-    match token {
-        Some(token) => Ok(Issued {
-            token: Secret::new(token),
-            lifetime: lifetime(body.as_ref().and_then(|body| body.get("expires_in"))),
-        }),
+    match issued_of(&answer) {
+        Some(issued) => Ok(issued),
         None => Err(refused(
             cx,
             format!("CrowdStrike authentication for {tenant} returned no access token"),
             None,
         )),
+    }
+}
+
+/// The token a sign-in answer holds, and how long it lives.
+fn issued_of(answer: &Answer) -> Option<Issued> {
+    let body = answer.json();
+    let token = body
+        .as_ref()
+        .and_then(|body| body.get("access_token").and_then(Json::as_str))
+        .filter(|token| !token.is_empty())?;
+    Some(Issued {
+        token: Secret::new(token),
+        lifetime: lifetime(body.as_ref().and_then(|body| body.get("expires_in"))),
+    })
+}
+
+/// The id of the rule a 200 answer to a create names: `resources[0].id`, as
+/// text.
+fn created_rule_id(answer: &Answer) -> Option<String> {
+    answer.json().and_then(|body| {
+        let id = body.get("resources")?;
+        let Json::Array(resources) = id else {
+            return None;
+        };
+        resources.first()?.get("id").map(Json::to_text)
+    })
+}
+
+/// The id of a started search job, empty when there is none.
+fn job_id_of(job: &Json) -> String {
+    job.get("id")
+        .filter(|id| id.is_filled())
+        .map(Json::to_text)
+        .unwrap_or_default()
+}
+
+/// Whether a polled search is cancelled, and whether it is done.
+fn progress_of(status: &Json) -> (bool, bool) {
+    (
+        status.get("cancelled").is_some_and(Json::is_true),
+        status.get("done").is_some_and(Json::is_true),
+    )
+}
+
+/// The events of a finished search, each flattened into a row.
+fn events_of(status: &Json) -> Vec<Row> {
+    match status.get("events") {
+        Some(Json::Array(events)) => events
+            .iter()
+            .filter_map(Json::as_object)
+            .map(flatten)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The messages of a finished search, each as text (an object's `message`).
+fn messages_of(status: &Json) -> Vec<String> {
+    match status.get("messages") {
+        Some(Json::Array(messages)) => messages
+            .iter()
+            .map(|item| match item {
+                Json::Object(object) => object
+                    .get("message")
+                    .map_or_else(|| Json::to_text(item), Json::to_text),
+                other => Json::to_text(other),
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The body of a 2xx answer as an object: JSON of another shape is an empty
+/// one, and a body that is not JSON is `None`.
+fn object_of(answer: &Answer) -> Option<Json> {
+    match answer.json() {
+        Some(body @ Json::Object(_)) => Some(body),
+        Some(_) => Some(Json::Object(opentide_compile::json::Object::new())),
+        None => None,
     }
 }
 
@@ -282,22 +353,13 @@ impl<'a> Session<'a> {
                 Some(answer.text()),
             ));
         }
-        answer
-            .json()
-            .and_then(|body| {
-                let id = body.get("resources")?;
-                let Json::Array(resources) = id else {
-                    return None;
-                };
-                resources.first()?.get("id").map(Json::to_text)
-            })
-            .ok_or_else(|| {
-                refused(
-                    self.cx,
-                    "the rule id was not present in the response body".to_owned(),
-                    Some(answer.text()),
-                )
-            })
+        created_rule_id(&answer).ok_or_else(|| {
+            refused(
+                self.cx,
+                "the rule id was not present in the response body".to_owned(),
+                Some(answer.text()),
+            )
+        })
     }
 
     /// Updates the rule *rule_id* with its compiled *body*, the one-rule
@@ -390,11 +452,7 @@ impl<'a> Session<'a> {
             )
             .await?;
         let job = self.object(&started, "start the search")?;
-        let job_id = job
-            .get("id")
-            .filter(|id| id.is_filled())
-            .map(Json::to_text)
-            .unwrap_or_default();
+        let job_id = job_id_of(&job);
         let tenant = &self.cx.tenant.label.tenant;
         if job_id.is_empty() {
             return Err(refused(
@@ -411,26 +469,8 @@ impl<'a> Session<'a> {
                 return Err(error);
             }
         };
-        let rows: Vec<Row> = match status.get("events") {
-            Some(Json::Array(events)) => events
-                .iter()
-                .filter_map(Json::as_object)
-                .map(flatten)
-                .collect(),
-            _ => Vec::new(),
-        };
-        let warnings = match status.get("messages") {
-            Some(Json::Array(messages)) => messages
-                .iter()
-                .map(|item| match item {
-                    Json::Object(object) => object
-                        .get("message")
-                        .map_or_else(|| Json::to_text(item), Json::to_text),
-                    other => Json::to_text(other),
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let rows = events_of(&status);
+        let warnings = messages_of(&status);
         let kept: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
         Ok(QueryOutcome {
             columns: columns_of(&kept),
@@ -455,14 +495,15 @@ impl<'a> Session<'a> {
                 .call(crate::transport::Method::GET, url, None, self.cx.cancel)
                 .await?;
             let status = self.object(&answer, "read the search")?;
-            if status.get("cancelled").is_some_and(Json::is_true) {
+            let (cancelled, done) = progress_of(&status);
+            if cancelled {
                 return Err(refused(
                     self.cx,
                     format!("the search was cancelled on {tenant}"),
                     None,
                 ));
             }
-            if status.get("done").is_some_and(Json::is_true) {
+            if done {
                 return Ok(status);
             }
             if tokio::time::Instant::now() >= deadline {
@@ -519,15 +560,13 @@ impl<'a> Session<'a> {
                 detail,
             ));
         }
-        match answer.json() {
-            Some(body @ Json::Object(_)) => Ok(body),
-            Some(_) => Ok(Json::Object(opentide_compile::json::Object::new())),
-            None => Err(refused(
+        object_of(answer).ok_or_else(|| {
+            refused(
                 self.cx,
                 format!("Next-Gen SIEM did not answer with JSON to {action} on {tenant}"),
                 answer.not_json_detail(),
-            )),
-        }
+            )
+        })
     }
 }
 
@@ -746,6 +785,154 @@ impl Platform for Crowdstrike {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An answer with `body`.
+    fn answered(body: &str) -> Answer {
+        let mut answer = crate::answer::answer_to_bearer(body);
+        answer.status = 200;
+        answer
+    }
+
+    fn json(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// A sign-in's token and its lifetime: the token must be a non-empty
+    /// string; `expires_in` whole seconds as a number or as text.
+    #[test]
+    fn a_sign_in_answer_holds_a_token_and_its_lifetime() {
+        let issued = |body: &str| {
+            issued_of(&answered(body))
+                .map(|issued| (issued.token.expose().to_owned(), issued.lifetime))
+        };
+        assert_eq!(
+            issued(r#"{"access_token":"t","expires_in":1799}"#),
+            Some(("t".into(), Some(Duration::from_secs(1799))))
+        );
+        assert_eq!(
+            issued(r#"{"access_token":"t","expires_in":" 30 "}"#),
+            Some(("t".into(), Some(Duration::from_secs(30))))
+        );
+        for expires in ["-1", "1.5", "null", "true", "[1]", r#""x""#, "{}"] {
+            assert_eq!(
+                issued(&format!(r#"{{"access_token":"t","expires_in":{expires}}}"#)),
+                Some(("t".into(), None)),
+                "{expires}"
+            );
+        }
+        assert_eq!(issued(r#"{"access_token":"t"}"#), Some(("t".into(), None)));
+        for body in [
+            r#"{"access_token":""}"#,
+            r#"{"access_token":5}"#,
+            r#"{"access_token":null}"#,
+            r#"{"token":"t"}"#,
+            "[1]",
+            "null",
+            "no json",
+        ] {
+            assert_eq!(issued(body), None, "{body}");
+        }
+    }
+
+    /// The first resource's `id` as text, whatever type it has; nothing when
+    /// there is no first resource with an `id`.
+    #[test]
+    fn a_created_rules_id_is_the_first_resources() {
+        let id = |body: &str| created_rule_id(&answered(body));
+        assert_eq!(
+            id(r#"{"resources":[{"id":"abc"},{"id":"x"}]}"#).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(id(r#"{"resources":[{"id":12}]}"#).as_deref(), Some("12"));
+        assert_eq!(
+            id(r#"{"resources":[{"id":null}]}"#).as_deref(),
+            Some("null")
+        );
+        assert_eq!(id(r#"{"resources":[{"id":""}]}"#).as_deref(), Some(""));
+        for body in [
+            r#"{"resources":[]}"#,
+            r#"{"resources":[{}]}"#,
+            r#"{"resources":["x"]}"#,
+            r#"{"resources":[[1]]}"#,
+            r#"{"resources":{"id":"a"}}"#,
+            r#"{"resources":"x"}"#,
+            "{}",
+            "[1]",
+            "no json",
+        ] {
+            assert_eq!(id(body), None, "{body}");
+        }
+    }
+
+    /// A started job's id as text, empty for none.
+    #[test]
+    fn a_jobs_id_is_text_or_empty() {
+        let id = |body: &str| job_id_of(&json(body));
+        assert_eq!(id(r#"{"id":"j"}"#), "j");
+        assert_eq!(id(r#"{"id":7}"#), "7");
+        assert_eq!(id(r#"{"id":true}"#), "true");
+        for body in [
+            r#"{"id":""}"#,
+            r#"{"id":null}"#,
+            r#"{"id":[]}"#,
+            r#"{"id":{}}"#,
+            "{}",
+        ] {
+            assert_eq!(id(body), "", "{body}");
+        }
+    }
+
+    /// A polled search: cancelled and done only when they are `true`; its
+    /// events the objects among them, flattened; its messages as text.
+    #[test]
+    fn a_polled_search_reads_its_progress_events_and_messages() {
+        let status = json(
+            r#"{"cancelled":false,"done":true,"events":[{"a":{"b":1,"c":{}},"d":[1]},"x",null,{"z":2}],"messages":[{"message":"m"},{"other":1},"s",3,null,{"message":null}]}"#,
+        );
+        assert_eq!(progress_of(&status), (false, true));
+        let rows: Vec<String> = events_of(&status)
+            .into_iter()
+            .map(|row| Json::Object(row).to_compact())
+            .collect();
+        assert_eq!(rows, [r#"{"a.b":1,"a.c":{},"d":[1]}"#, r#"{"z":2}"#]);
+        assert_eq!(
+            messages_of(&status),
+            ["m", r#"{"other":1}"#, "s", "3", "null", "null"]
+        );
+        for (body, progress) in [
+            (r#"{"cancelled":true,"done":true}"#, (true, true)),
+            (r#"{"cancelled":"true","done":1}"#, (false, false)),
+            (r#"{"cancelled":null}"#, (false, false)),
+            ("{}", (false, false)),
+        ] {
+            assert_eq!(progress_of(&json(body)), progress, "{body}");
+        }
+        for body in [
+            r#"{"events":"x","messages":"x"}"#,
+            r#"{"events":{"a":1},"messages":{"a":1}}"#,
+            r#"{"events":null,"messages":null}"#,
+            "{}",
+        ] {
+            let status = json(body);
+            assert!(events_of(&status).is_empty(), "{body}");
+            assert!(messages_of(&status).is_empty(), "{body}");
+        }
+    }
+
+    /// A 2xx answer is an object, and an empty one where it is JSON of
+    /// another shape.
+    #[test]
+    fn an_answer_is_an_object_or_an_empty_one() {
+        let object = |body: &str| object_of(&answered(body)).map(|body| body.to_compact());
+        assert_eq!(
+            object(r#"{"b":1,"a":2}"#).as_deref(),
+            Some(r#"{"b":1,"a":2}"#)
+        );
+        for body in ["[1]", "null", "7", r#""x""#] {
+            assert_eq!(object(body).as_deref(), Some("{}"), "{body}");
+        }
+        assert_eq!(object("no json"), None);
+    }
 
     #[test]
     fn a_limit_is_appended_unless_the_query_has_one() {
