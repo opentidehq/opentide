@@ -8189,7 +8189,7 @@ impl Platform for StandInPlatform {
     }
 }
 
-/// Sysdig, SentinelOne and Bitdefender send through the deployer their
+/// Sysdig, SentinelOne, Bitdefender, Datadog and Exabeam send through the deployer their
 /// platform has in the run's registry (#1954): the run opens the tenant with
 /// it once and sends each rule on it, where each platform's sender used to
 /// make its connector itself. The registry here holds a stand-in, so a send
@@ -8219,6 +8219,21 @@ fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own()
             bitdefender_block(false),
             "aaaaaaaaaaaaaaaaaaaaaaaa",
         ),
+        (
+            "datadog",
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"https://datadog.invalid/\"\n[tenants.setup.notifications]\nsoc = \
+             \"@slack-soc\"\n",
+            DATADOG_BLOCK.to_owned(),
+            "abc-def-ghi",
+        ),
+        (
+            "exabeam",
+            "region = \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\nclient_secret = \
+             \"$EXABEAM_CLIENT_SECRET\"\napi_url = \"https://exabeam.invalid/\"\n",
+            EXABEAM_BLOCK.to_owned(),
+            "0f8fad5b-d9cb-469f-a165-70867728950e",
+        ),
     ] {
         let ws = workspace(
             platform,
@@ -8239,6 +8254,10 @@ fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own()
         let env = Env::from_pairs([
             ("SYSDIG_SECURE_API_TOKEN", "token"),
             ("S1_API_TOKEN", "token"),
+            ("DD_API_KEY", "api"),
+            ("DD_APP_KEY", "app"),
+            ("EXABEAM_CLIENT_ID", "id"),
+            ("EXABEAM_CLIENT_SECRET", "secret"),
         ]);
         let (sent, stderr) = deploy(ws.path(), platform, &env, &registry, 0);
         assert_eq!(
