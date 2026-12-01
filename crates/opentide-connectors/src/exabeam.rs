@@ -215,6 +215,20 @@ fn error_entry(entry: &Object) -> String {
     text
 }
 
+/// The bearer token a sign-in answered, or why there is none. The answer is a
+/// bearer credential: never logged nor quoted.
+fn token_in(answer: &Answer) -> Result<Secret, &'static str> {
+    let Some(payload) = answer.json() else {
+        return Err("the answer is not JSON");
+    };
+    payload
+        .get("access_token")
+        .and_then(Json::as_str)
+        .filter(|token| !token.is_empty())
+        .map(|token| Secret::new(token.to_owned()))
+        .ok_or("the answer has no access_token")
+}
+
 /// The [`ApiError`] a non-2xx answer reports, with Exabeam's details
 /// (`api_error`).
 pub fn api_error(action: &str, reply: &Reply) -> ApiError {
@@ -553,18 +567,8 @@ impl<'a> Session<'a> {
         if status >= 300 {
             return Err(api_error(&action, &reply).into());
         }
-        // The answer is a bearer credential: never logged nor quoted.
-        let Some(payload) = reply.answer.json() else {
-            return Err(ApiError::new(action, status, "the answer is not JSON").into());
-        };
-        let token = payload
-            .get("access_token")
-            .and_then(Json::as_str)
-            .filter(|token| !token.is_empty())
-            .map(|token| Secret::new(token.to_owned()));
-        let Some(token) = token else {
-            return Err(ApiError::new(action, status, "the answer has no access_token").into());
-        };
+        let token =
+            token_in(&reply.answer).map_err(|reason| ApiError::new(action, status, reason))?;
         *held = Some(token.clone());
         Ok(token)
     }

@@ -395,3 +395,206 @@ fn errors_display_with_their_code_first() {
     assert_eq!(window.start.to_string(), "2026-11-11T11:45:00Z");
     assert_eq!(http_defaults().timeout, Duration::from_secs(30));
 }
+
+/// What `api_error` makes of a body: its detail, how many `errors` it kept and its
+/// trace id.
+fn refusal(body: &str) -> (String, usize, Option<String>) {
+    let error = api_error("a", &reply(400, body));
+    (error.detail, error.errors.len(), error.trace_id)
+}
+
+#[test]
+fn an_errors_member_that_is_no_list_holds_no_error() {
+    for errors in ["{}", r#"{"code":"X"}"#, r#""x""#, "null", "7", "true"] {
+        let body = format!(r#"{{"errors":{errors},"message":"m"}}"#);
+        assert_eq!(refusal(&body), ("m".to_owned(), 0, None), "{body}");
+    }
+    let (detail, kept, _) = refusal(r#"{"errors":[3,"x",null,[1],{"code":"A"},{}],"message":"m"}"#);
+    assert_eq!((detail.as_str(), kept), ("A; ", 2));
+}
+
+#[test]
+fn an_entry_reads_its_code_message_and_fields_as_each_type_it_may_be() {
+    for (entry, expected) in [
+        (r#"{"code":"A","message":"m"}"#, "A: m"),
+        (r#"{"code":"A"}"#, "A"),
+        (r#"{"code":"","message":"m"}"#, "m"),
+        (r#"{"code":null,"message":"m"}"#, "m"),
+        (r#"{"code":0,"message":"m"}"#, "0: m"),
+        (r#"{"code":7}"#, "7"),
+        (r#"{"code":["a"],"message":" m "}"#, r#"["a"]: m"#),
+        (r#"{"message":7}"#, "7"),
+        (r#"{"message":["a",1]}"#, r#"["a",1]"#),
+        (r#"{"message":null,"code":"A"}"#, "A"),
+        (r#"{"message":"m","fields":[]}"#, "m"),
+        (
+            r#"{"message":"m","fields":["a",1,null]}"#,
+            "m (fields: a, 1, null)",
+        ),
+        (r#"{"message":"m","fields":"f"}"#, "m (fields: f)"),
+        (r#"{"message":"m","fields":""}"#, "m"),
+        (r#"{"message":"m","fields":{}}"#, "m"),
+        (
+            r#"{"message":"m","fields":{"a":1}}"#,
+            r#"m (fields: {"a":1})"#,
+        ),
+        (r#"{"message":"m","fields":7}"#, "m"),
+        (r#"{"message":"m","fields":null}"#, "m"),
+    ] {
+        let body = format!(r#"{{"errors":[{entry}]}}"#);
+        let (detail, kept, _) = refusal(&body);
+        assert_eq!((detail.as_str(), kept), (expected, 1), "{entry}");
+    }
+}
+
+#[test]
+fn a_refusal_without_errors_says_its_message_then_its_error() {
+    for (body, expected) in [
+        (r#"{"message":"m","error":"e"}"#, "m"),
+        (r#"{"message":"","error":"e"}"#, "e"),
+        (r#"{"message":null,"error":"e"}"#, "e"),
+        (r#"{"message":[],"error":"e"}"#, "e"),
+        (r#"{"message":{},"error":"e"}"#, "e"),
+        (r#"{"message":7}"#, "7"),
+        (r#"{"message":["a"]}"#, r#"["a"]"#),
+        (r#"{"error":{"a":1}}"#, r#"{"a":1}"#),
+        (r#"{"error":false}"#, "false"),
+        (r#"{"errors":[],"error":"e"}"#, "e"),
+        (r#"{"errors":[3],"message":"m"}"#, "m"),
+    ] {
+        assert_eq!(refusal(body).0, expected, "{body}");
+    }
+    // Nothing to say: the body is.
+    for body in [
+        r#"{"message":""}"#,
+        r#"{"errors":"x"}"#,
+        "{}",
+        "[1]",
+        "null",
+        "7",
+        r#""x""#,
+    ] {
+        assert_eq!(refusal(body).0, body, "{body}");
+    }
+}
+
+#[test]
+fn the_trace_id_is_whatever_is_filled() {
+    for (trace, expected) in [
+        (r#""abc""#, Some("abc")),
+        ("7", Some("7")),
+        (r#"["a",1]"#, Some(r#"["a",1]"#)),
+        (r#"{"a":1}"#, Some(r#"{"a":1}"#)),
+        ("true", Some("true")),
+        (r#""""#, None),
+        ("null", None),
+        ("[]", None),
+        ("{}", None),
+    ] {
+        let (detail, _, found) = refusal(&format!(r#"{{"message":"m","traceId":{trace}}}"#));
+        assert_eq!(found.as_deref(), expected, "{trace}");
+        let expected_detail =
+            expected.map_or_else(|| "m".to_owned(), |id| format!("m (traceId {id})"));
+        assert_eq!(detail, expected_detail, "{trace}");
+    }
+}
+
+#[test]
+fn the_bearer_is_masked_in_every_part_an_error_copies() {
+    use crate::answer::{TEST_BEARER, answer_to_bearer};
+    for body in [
+        format!(r#"{{"message":"for {TEST_BEARER}","traceId":"{TEST_BEARER}"}}"#),
+        format!(r#"{{"error":"for {TEST_BEARER}","traceId":"{TEST_BEARER}"}}"#),
+        format!(
+            r#"{{"errors":[{{"code":"{TEST_BEARER}","message":"{TEST_BEARER}","fields":["{TEST_BEARER}"]}}],"traceId":"{TEST_BEARER}"}}"#
+        ),
+    ] {
+        let reply = Reply {
+            answer: answer_to_bearer(&body),
+            retry_after: None,
+            challenge: None,
+        };
+        let error = api_error("a", &reply);
+        let shown = format!("{error} {:?} {:?}", error.errors, error.trace_id);
+        assert!(!shown.contains(TEST_BEARER), "{body}: {shown}");
+        assert!(shown.contains("***"), "{body}: {shown}");
+    }
+}
+
+#[test]
+fn a_token_is_the_access_token_when_it_is_text() {
+    let token =
+        |body: &str| token_in(&reply(200, body).answer).map(|token| token.expose().to_owned());
+    assert_eq!(
+        token(r#"{"access_token":"abc","expires_in":3600}"#),
+        Ok("abc".to_owned())
+    );
+    for body in [
+        "{}",
+        "[]",
+        "null",
+        "7",
+        r#""abc""#,
+        r#"{"access_token":""}"#,
+        r#"{"access_token":null}"#,
+        r#"{"access_token":7}"#,
+        r#"{"access_token":["abc"]}"#,
+        r#"{"access_token":{"a":"b"}}"#,
+        r#"{"token":"abc"}"#,
+    ] {
+        assert_eq!(token(body), Err("the answer has no access_token"), "{body}");
+    }
+    for body in ["", "<html>", r#"{"access_token":"abc"} x"#] {
+        assert_eq!(token(body), Err("the answer is not JSON"), "{body}");
+    }
+}
+
+/// `rows` over a body, as the client reads a search's answer.
+fn rows_in(body: &str) -> (Vec<String>, Option<i64>) {
+    let payload: Json = serde_json::from_str(body).unwrap();
+    let (rows, total) = rows(&payload);
+    (
+        rows.iter()
+            .map(|row| Json::Object(row.clone()).to_compact())
+            .collect(),
+        total,
+    )
+}
+
+#[test]
+fn rows_are_the_objects_of_a_list_and_a_total_is_an_integer() {
+    assert_eq!(
+        rows_in(r#"{"rows":[{"a":{"b":1,"c":[2]}},3,null,[1],"x",{}],"totalRows":10}"#),
+        (
+            vec![r#"{"a.b":1,"a.c":[2]}"#.to_owned(), "{}".to_owned()],
+            Some(10)
+        )
+    );
+    for rows in ["{}", r#"{"a":1}"#, r#""x""#, "null", "7", "true"] {
+        assert_eq!(
+            rows_in(&format!(r#"{{"rows":{rows}}}"#)),
+            (Vec::new(), None),
+            "{rows}"
+        );
+    }
+    for (total, expected) in [
+        ("0", Some(0)),
+        ("-1", Some(-1)),
+        ("9223372036854775807", Some(i64::MAX)),
+        ("18446744073709551615", None),
+        ("1.0", None),
+        (r#""10""#, None),
+        ("null", None),
+        ("true", None),
+        ("[10]", None),
+    ] {
+        assert_eq!(
+            rows_in(&format!(r#"{{"totalRows":{total}}}"#)).1,
+            expected,
+            "{total}"
+        );
+    }
+    for body in ["[]", "null", "7", r#""x""#, r#"[{"rows":[{"a":1}]}]"#] {
+        assert_eq!(rows_in(body), (Vec::new(), None), "{body}");
+    }
+}
