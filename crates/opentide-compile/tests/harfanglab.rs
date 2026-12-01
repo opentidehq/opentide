@@ -1,0 +1,275 @@
+//! The HarfangLab compiler (#1951): the Sigma rule or YARA file a block
+//! deploys to a tenant, and the refusals of a block the model `opentide
+//! validate` checks it with (`HarfangLabConfig`) rejects.
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers: every workspace and fixture here opens"
+)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use opentide_compile::{CompileCode, CompileError, Json, Owned, Rule, harfanglab};
+use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+
+fn workspace(text: &str) -> Workspace {
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/ws/.opentide/configurations/platforms");
+    fs.create_dir("/ws/objects/rules");
+    fs.create_dir("/ws/objects/objectives");
+    fs.write("/ws/objects/rules/r.yaml", text.to_owned());
+    Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        Options {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap()
+}
+
+const TENANT: &str = r#"{"name":"t","setup":{"url":"https://hl.example/","source_id":"src-1"}}"#;
+
+/// The writes of the rule `text` for `TENANT`, one line each: the method,
+/// the URL and the compact body.
+fn compiled(text: &str) -> Result<Vec<String>, CompileError> {
+    let workspace = workspace(text);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    );
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let uuid = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("uuid: "))
+        .unwrap();
+    let object = index.get("rule", uuid).unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    let tenant: Json = serde_json::from_str(TENANT).unwrap();
+    harfanglab::compile(&cx, &rule, &tenant).map(|writes| {
+        writes
+            .iter()
+            .map(|write| format!("{} {} {}", write.method, write.url, write.body.to_compact()))
+            .collect()
+    })
+}
+
+/// A rule with the HarfangLab status `status`, the block `block` (indented
+/// under `harfanglab:`) and the top-level text `top`.
+fn rule(status: &str, top: &str, block: &str) -> String {
+    format!(
+        "name: HL Rule\nmetadata:\n  uuid: 00000000-0000-4000-8005-0000000007e1\n  schema: rule::1.0\n  \
+         version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n  author: Team\n\
+         description: A rule.\n{top}configurations:\n  harfanglab:\n    status: {status}\n{block}"
+    )
+}
+
+const SIGMA: &str = r"    sigma:
+      logsource:
+        category: process_creation
+        product: windows
+      selections:
+        - name: s
+          field: Image
+          value: x.exe
+      condition: s
+";
+
+const YARA: &str = r#"    yara:
+      meta:
+        context: [file]
+        os: Linux
+      strings: '$a = "x"'
+      condition: $a
+"#;
+
+const HIGH: &str = "response:\n  alert_severity: High\n";
+
+/// The one write of `block` under `top` with `status`, or the refusal's text.
+fn one(status: &str, top: &str, block: &str) -> String {
+    match compiled(&rule(status, top, block)) {
+        Ok(writes) => {
+            assert_eq!(writes.len(), 1, "{writes:?}");
+            writes[0].clone()
+        }
+        Err(error) => format!("ERR {error}"),
+    }
+}
+
+/// Each case: its name, the status, the top-level text and the block.
+fn cases() -> Vec<(&'static str, &'static str, String, String)> {
+    let references =
+        "references:\n  public:\n    1: https://example.org/a\n    2: https://example.org/b\n";
+    vec![
+        ("sigma_minimal", "STAGING", String::new(), SIGMA.to_owned()),
+        (
+            "sigma_full",
+            "STAGING",
+            HIGH.to_owned(),
+            r"    maturity: Testing
+    confidence: Weak
+    action: Alert, Block & Quarantine
+    tags: [attack.execution]
+    sigma:
+      logsource:
+        category: process_creation
+        product: windows
+      selections:
+        - name: a
+          field: Image
+          modifiers: [endswith]
+          value: x.exe
+        - name: a
+          field: Flag
+          value: true
+        - name: b
+          field: Count
+          value: 3
+        - name: b
+          field: Ratio
+          value: 1.50
+        - name: c
+          field: Cmd
+          modifiers: [contains, all]
+          value: [x, y]
+      condition: a and b
+      false_positives: [admins]
+"
+            .to_owned(),
+        ),
+        ("sigma_disabled", "DISABLED", String::new(), SIGMA.to_owned()),
+        ("sigma_removed", "REMOVED", String::new(), SIGMA.to_owned()),
+        ("yara_minimal", "STAGING", String::new(), YARA.to_owned()),
+        (
+            "yara_decomposed",
+            "STAGING",
+            format!("{HIGH}{references}"),
+            r#"    tags: [loader, "x y"]
+    yara:
+      imports: [pe, math]
+      meta:
+        context: [file, memory]
+        os: Windows
+        arch: [x64, x86]
+        score: Critical
+        classification: Loader "family"
+      strings: |
+        $a = "loader" ascii
+        $b = { 4D 5A }
+      condition: |
+        $a and $b
+"#
+            .to_owned(),
+        ),
+        (
+            "yara_unknown_score_and_os",
+            "STAGING",
+            HIGH.to_owned(),
+            r#"    yara:
+      meta:
+        context: [file]
+        os: Plan9
+        score: Huge
+        classification: ''
+      strings: '$a = "x"'
+      condition: $a
+"#
+            .to_owned(),
+        ),
+        (
+            "yara_signature",
+            "STAGING",
+            String::new(),
+            "    yara:\n      signature: \"import \\\"pe\\\"\\r\\nrule a {\\r\\n  condition: pe.is_dll()\\r\\n}\"\n"
+                .to_owned(),
+        ),
+        (
+            "yara_arch_one_string",
+            "STAGING",
+            String::new(),
+            r#"    yara:
+      meta:
+        context: [file]
+        os: Linux
+        arch: x86
+      strings: '$a = "x"'
+      condition: $a
+"#
+            .to_owned(),
+        ),
+    ]
+}
+
+/// What each case of [`cases`] writes, as `development` compiled it before the
+/// typed read (#1951): its method, URL and body.
+const EXPECTED: [(&str, &str); 9] = [
+    (
+        "sigma_minimal",
+        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    s:\n        Image: x.exe\n    condition: s\nlevel: informational\n","source_id":"src-1","enabled":true,"global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_confidence_override":"moderate","rule_level_override":"informational","overwrite":true}"##,
+    ),
+    (
+        "sigma_full",
+        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\nstatus: testing\ntags:\n    - attack.execution\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    a:\n        Image|endswith: x.exe\n        Flag: true\n    b:\n        Count: 3\n        Ratio: 1.5\n    c:\n        Cmd|contains|all:\n            - x\n            - \"y\"\n    condition: a and b\nfalsepositives:\n    - admins\nlevel: high\n","source_id":"src-1","enabled":true,"global_state":"quarantine","hl_status":"testing","block_on_agent":true,"quarantine_on_agent":true,"rule_confidence_override":"weak","rule_level_override":"high","overwrite":true}"##,
+    ),
+    (
+        "sigma_disabled",
+        r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    s:\n        Image: x.exe\n    condition: s\nlevel: informational\n","source_id":"src-1","enabled":false,"global_state":"disabled","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_confidence_override":"moderate","rule_level_override":"informational","overwrite":true}"##,
+    ),
+    (
+        "sigma_removed",
+        r##"DELETE https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ null"##,
+    ),
+    (
+        "yara_minimal",
+        r##"POST https://hl.example/api/data/threat_intelligence/YaraFile/ {"name":"HL Rule","content":"rule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file.elf\"\n        os = \"Linux\"\n        score = 10\n        confidence = \"moderate\"\n    strings:\n        $a = \"x\"\n    condition:\n        $a\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","rule_confidence_override":"moderate","rule_level_override":"informational","overwrite":true}"##,
+    ),
+    (
+        "yara_decomposed",
+        r##"POST https://hl.example/api/data/threat_intelligence/YaraFile/ {"name":"HL Rule","content":"import \"pe\"\nimport \"math\"\n\nrule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.org/a\\nhttps://example.org/b\"\n        tags = \"loader;x y\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x64,x86\"\n        classification = \"Loader \\\"family\\\"\"\n        score = 90\n        confidence = \"moderate\"\n    strings:\n        $a = \"loader\" ascii\n        $b = { 4D 5A }\n    condition:\n        $a and $b\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","rule_confidence_override":"moderate","rule_level_override":"high","overwrite":true}"##,
+    ),
+    (
+        "yara_unknown_score_and_os",
+        r##"POST https://hl.example/api/data/threat_intelligence/YaraFile/ {"name":"HL Rule","content":"rule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file\"\n        os = \"Plan9\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"x\"\n    condition:\n        $a\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","rule_confidence_override":"moderate","rule_level_override":"high","overwrite":true}"##,
+    ),
+    (
+        "yara_signature",
+        r##"POST https://hl.example/api/data/threat_intelligence/YaraFile/ {"name":"HL Rule","content":"import \"pe\"\nrule a {\n  condition: pe.is_dll()\n}\n","source_id":"src-1","global_state":"alert","hl_status":"experimental","rule_confidence_override":"moderate","rule_level_override":"informational","overwrite":true}"##,
+    ),
+    (
+        "yara_arch_one_string",
+        r##"POST https://hl.example/api/data/threat_intelligence/YaraFile/ {"name":"HL Rule","content":"rule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file.elf\"\n        os = \"Linux\"\n        arch = \"x86\"\n        score = 10\n        confidence = \"moderate\"\n    strings:\n        $a = \"x\"\n    condition:\n        $a\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","rule_confidence_override":"moderate","rule_level_override":"informational","overwrite":true}"##,
+    ),
+];
+
+#[test]
+fn every_block_compiles_to_the_body_it_always_has() {
+    let all = cases();
+    assert_eq!(all.len(), EXPECTED.len());
+    for ((name, status, top, block), (expected_name, expected)) in all.iter().zip(EXPECTED) {
+        assert_eq!(*name, expected_name);
+        assert_eq!(one(status, top, block), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_block_with_neither_kind_writes_nothing() {
+    assert_eq!(
+        compiled(&rule("STAGING", "", "")).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        compiled(&rule("STAGING", "", "    maturity: Stable\n")).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn an_unknown_status_is_refused() {
+    let error = compiled(&rule("NOPE", "", SIGMA)).unwrap_err();
+    assert_eq!(error.code, CompileCode::Failed);
+}
