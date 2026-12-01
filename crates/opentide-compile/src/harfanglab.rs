@@ -6,11 +6,16 @@
 //! lists indented under their key, a multi-line string as a `|` block, no
 //! folding), and reads back to the same document.
 
+use opentide_schema::objects::platform::harfanglab::{
+    HarfangLabConfig, HarfangLabSigma, HarfangLabYara, SelectionValue,
+};
+
 use crate::Context;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
+use crate::typed;
 // A string inside a YARA `meta` value.
 use opentide_core::yara::escape_string as escape;
 
@@ -70,17 +75,17 @@ fn score(severity: &str) -> Option<i64> {
     })
 }
 
-fn string<'j>(value: Option<&'j Json>, key: &str) -> Option<&'j str> {
-    value
-        .and_then(|value| value.get(key))
-        .and_then(Json::as_str)
+/// A list of strings the block sets, as the Sigma rule's list: `None` when
+/// it is unset or empty.
+fn filled(items: Option<&Vec<String>>) -> Option<Json> {
+    items
+        .filter(|items| !items.is_empty())
+        .map(|items| Json::Array(items.iter().map(|item| item.as_str().into()).collect()))
 }
 
-fn strings(value: Option<&Json>) -> Vec<String> {
-    match value {
-        Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
-        _ => Vec::new(),
-    }
+/// A string the block sets, not empty.
+fn set(value: Option<&String>) -> Option<&str> {
+    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// A Sigma rule as YAML: four-space indents, lists indented under their key,
@@ -104,28 +109,39 @@ struct Common {
     level: &'static str,
 }
 
-fn common(block: &Json, rule: &Rule) -> Common {
+fn common(block: &HarfangLabConfig, rule: &Rule) -> Common {
     Common {
-        status: hl_status(string(Some(block), "maturity").unwrap_or("Experimental")),
-        global_state: global_state(string(Some(block), "action").unwrap_or("Alert")),
-        confidence: confidence(string(Some(block), "confidence").unwrap_or("Moderate")),
+        status: hl_status(&block.maturity),
+        global_state: global_state(&block.action),
+        confidence: confidence(&block.confidence),
         level: level(rule.alert_severity()),
     }
 }
 
+/// A selection's match value as the Sigma rule writes it.
+fn selection_value(value: &SelectionValue) -> Json {
+    match value {
+        SelectionValue::Text(text) => text.as_str().into(),
+        SelectionValue::List(items) => {
+            Json::Array(items.iter().map(|item| item.as_str().into()).collect())
+        }
+        SelectionValue::Bool(flag) => Json::Bool(*flag),
+        SelectionValue::Int(number) => Json::Int(*number),
+        SelectionValue::Float(number) => Json::Float(*number),
+    }
+}
+
 /// The Sigma rule body (`SigmaRule`, `overwrite` true).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn sigma(
     cx: &Context<'_>,
     rule: &Rule,
-    block: &Json,
-    sigma: &Json,
+    block: &HarfangLabConfig,
+    sigma: &HarfangLabSigma,
     tenant: &Json,
 ) -> Result<Json, CompileError> {
     let mut settings = common(block, rule);
-    let status = string(Some(block), "status").unwrap_or_default();
     let mut enabled = true;
-    if deploy::strategy(cx, DISPLAY, status)? == StatusStrategy::Disablement {
+    if deploy::strategy(cx, DISPLAY, &block.status)? == StatusStrategy::Disablement {
         enabled = false;
         settings.global_state = "disabled";
     }
@@ -139,60 +155,28 @@ fn sigma(
         document.insert("author".into(), author.into());
     }
     document.insert("status".into(), settings.status.into());
-    if let Some(tags) = block.get("tags").filter(|tags| tags.is_filled()) {
-        document.insert("tags".into(), tags.clone());
+    if let Some(tags) = filled(block.tags.as_ref()) {
+        document.insert("tags".into(), tags);
     }
-    let logsource = sigma.get("logsource");
     let mut source = Object::new();
-    source.insert(
-        "category".into(),
-        logsource
-            .and_then(|logsource| logsource.get("category"))
-            .cloned()
-            .unwrap_or(Json::Null),
-    );
-    source.insert(
-        "product".into(),
-        logsource
-            .and_then(|logsource| logsource.get("product"))
-            .cloned()
-            .unwrap_or(Json::Null),
-    );
+    source.insert("category".into(), sigma.logsource.category.as_str().into());
+    source.insert("product".into(), sigma.logsource.product.as_str().into());
     document.insert("logsource".into(), Json::Object(source));
     let mut detection = Object::new();
-    if let Some(Json::Array(selections)) = sigma.get("selections") {
-        for selection in selections {
-            let mut key = vec![
-                string(Some(selection), "field")
-                    .unwrap_or_default()
-                    .to_owned(),
-            ];
-            key.extend(strings(selection.get("modifiers")));
-            let name = string(Some(selection), "name").unwrap_or("selection");
-            let entry = detection
-                .entry(name.to_owned())
-                .or_insert_with(|| Json::Object(Object::new()));
-            if let Json::Object(fields) = entry {
-                fields.insert(
-                    key.join("|"),
-                    selection
-                        .get("value")
-                        .cloned()
-                        .unwrap_or(Json::Array(Vec::new())),
-                );
-            }
+    for selection in &sigma.selections {
+        let mut key = vec![selection.field.as_str()];
+        key.extend(selection.modifiers.iter().flatten().map(String::as_str));
+        let entry = detection
+            .entry(selection.name.clone())
+            .or_insert_with(|| Json::Object(Object::new()));
+        if let Json::Object(fields) = entry {
+            fields.insert(key.join("|"), selection_value(&selection.value));
         }
     }
-    detection.insert(
-        "condition".into(),
-        sigma.get("condition").cloned().unwrap_or(Json::Null),
-    );
+    detection.insert("condition".into(), sigma.condition.as_str().into());
     document.insert("detection".into(), Json::Object(detection));
-    if let Some(positives) = sigma
-        .get("false_positives")
-        .filter(|value| value.is_filled())
-    {
-        document.insert("falsepositives".into(), positives.clone());
+    if let Some(positives) = filled(sigma.false_positives.as_ref()) {
+        document.insert("falsepositives".into(), positives);
     }
     document.insert("level".into(), settings.level.into());
     let content = sigma_yaml(&Json::Object(document))?;
@@ -258,11 +242,11 @@ fn indented(lines: &mut Vec<String>, text: &str) {
 }
 
 /// The YARA file body (`YaraRule`, `overwrite` true).
-fn yara(rule: &Rule, block: &Json, yara: &Json, tenant: &Json) -> Json {
+fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &Json) -> Json {
     let settings = common(block, rule);
     // The signature form: the author's YARA text, verbatim (harfanglab-1.0
     // 1.2, Deploy), with `\n` line endings and one trailing newline.
-    let content = match yara.get("signature").and_then(Json::as_str) {
+    let content = match yara.signature.as_deref() {
         Some(signature) => {
             opentide_schema::objects::platform::harfanglab::yara::deployed_signature(signature)
         }
@@ -290,12 +274,12 @@ fn yara(rule: &Rule, block: &Json, yara: &Json, tenant: &Json) -> Json {
 
 /// The one YARA rule the decomposed form builds: imports,
 /// the derived name, the meta deploy generates, and the bodies.
-fn assembled(rule: &Rule, block: &Json, yara: &Json) -> String {
+fn assembled(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara) -> String {
     let settings = common(block, rule);
     let mut lines: Vec<String> = Vec::new();
-    let imports = strings(yara.get("imports"));
+    let imports = yara.imports.as_deref().unwrap_or_default();
     if !imports.is_empty() {
-        for module in &imports {
+        for module in imports {
             lines.push(format!("import \"{module}\""));
         }
         lines.push(String::new());
@@ -327,14 +311,16 @@ fn assembled(rule: &Rule, block: &Json, yara: &Json) -> String {
             references.join("\\n")
         ));
     }
-    let tags = strings(block.get("tags"));
+    let tags = block.tags.as_deref().unwrap_or_default();
     if !tags.is_empty() {
         lines.push(format!("        tags = \"{}\"", tags.join(";")));
     }
-    let meta = yara.get("meta");
-    let os = string(meta, "os").unwrap_or_default();
-    let contexts: Vec<String> = strings(meta.and_then(|meta| meta.get("context")))
-        .into_iter()
+    let meta = yara.meta.as_ref();
+    let os = meta.map(|meta| meta.os.as_str()).unwrap_or_default();
+    let contexts: Vec<String> = meta
+        .map(|meta| meta.context.as_slice())
+        .unwrap_or_default()
+        .iter()
         .map(|context| {
             let file = match os {
                 "Windows" => Some("file.pe"),
@@ -344,7 +330,7 @@ fn assembled(rule: &Rule, block: &Json, yara: &Json) -> String {
             };
             match file {
                 Some(file) if context == "file" => file.to_owned(),
-                _ => context,
+                _ => context.clone(),
             }
         })
         .collect();
@@ -352,39 +338,28 @@ fn assembled(rule: &Rule, block: &Json, yara: &Json) -> String {
         lines.push(format!("        context = \"{}\"", contexts.join(",")));
     }
     lines.push(format!("        os = \"{os}\""));
-    match meta.and_then(|meta| meta.get("arch")) {
-        Some(Json::Array(items)) if !items.is_empty() => {
-            let arch: Vec<String> = items.iter().map(Json::to_text).collect();
-            lines.push(format!("        arch = \"{}\"", arch.join(",")));
-        }
-        Some(Json::Str(arch)) if !arch.is_empty() => {
-            lines.push(format!("        arch = \"{arch}\""));
-        }
-        _ => {}
+    if let Some(arch) = meta
+        .and_then(|meta| meta.arch.as_ref())
+        .filter(|arch| !arch.is_empty())
+    {
+        lines.push(format!("        arch = \"{}\"", arch.join(",")));
     }
-    if let Some(classification) = string(meta, "classification").filter(|text| !text.is_empty()) {
+    if let Some(classification) = set(meta.and_then(|meta| meta.classification.as_ref())) {
         lines.push(format!(
             "        classification = \"{}\"",
             escape(classification)
         ));
     }
-    let score = string(meta, "score")
-        .filter(|text| !text.is_empty())
+    let score = set(meta.and_then(|meta| meta.score.as_ref()))
         .and_then(score)
         .or_else(|| score(rule.alert_severity()))
         .unwrap_or(50);
     lines.push(format!("        score = {score}"));
     lines.push(format!("        confidence = \"{}\"", settings.confidence));
     lines.push("    strings:".into());
-    indented(
-        &mut lines,
-        string(Some(yara), "strings").unwrap_or_default(),
-    );
+    indented(&mut lines, yara.strings.as_deref().unwrap_or_default());
     lines.push("    condition:".into());
-    indented(
-        &mut lines,
-        string(Some(yara), "condition").unwrap_or_default(),
-    );
+    indented(&mut lines, yara.condition.as_deref().unwrap_or_default());
     lines.push("}".into());
     lines.join("\n")
 }
@@ -452,8 +427,6 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Vec<Write
     let Some(block) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Ok(Vec::new());
     };
-    let sigma_block = block.get("sigma").filter(|value| !value.is_null());
-    let yara_block = block.get("yara").filter(|value| !value.is_null());
     let Some(kind) = Kind::of(rule) else {
         return Ok(Vec::new());
     };
@@ -465,7 +438,10 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Vec<Write
     } else {
         format!("{base}/api/data/threat_intelligence/YaraFile/")
     };
-    let status = string(Some(block), "status").unwrap_or_default();
+    let status = block
+        .get("status")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
     if deploy::strategy(cx, DISPLAY, status)? == StatusStrategy::Deletion {
         return Ok(vec![Write::new(
             "DELETE",
@@ -473,14 +449,15 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Vec<Write
             Json::Null,
         )]);
     }
-    Ok(vec![match (sigma_block, yara_block) {
+    let block: HarfangLabConfig = typed::read_block(block, PLATFORM, DISPLAY)?;
+    Ok(vec![match (&block.sigma, &block.yara) {
         (Some(sigma_block), _) => Write::new(
             "PUT",
             format!("{endpoint}{}/", rule.uuid),
-            sigma(cx, rule, block, sigma_block, tenant)?,
+            sigma(cx, rule, &block, sigma_block, tenant)?,
         ),
         (None, Some(yara_block)) => {
-            Write::new("POST", endpoint, yara(rule, block, yara_block, tenant))
+            Write::new("POST", endpoint, yara(rule, &block, yara_block, tenant))
         }
         (None, None) => return Ok(Vec::new()),
     }])
@@ -515,6 +492,13 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The YARA file body of `rule`, its block read by the model.
+    fn yara_body(rule: &Rule) -> Json {
+        let block: HarfangLabConfig =
+            typed::read_block(rule.block(PLATFORM).unwrap(), PLATFORM, DISPLAY).unwrap();
+        yara(rule, &block, block.yara.as_ref().unwrap(), &Json::Null)
+    }
 
     #[test]
     fn the_deploy_body_is_the_kind_and_the_first_writes_body() {
@@ -576,8 +560,7 @@ mod tests {
                     pe.is_dll()\\r\\n}\"\n";
         let document = opentide_schema::node::load(text).unwrap();
         let rule = Rule::new(document.root().unwrap(), None);
-        let block = rule.block(PLATFORM).unwrap();
-        let body = yara(&rule, block, block.get("yara").unwrap(), &Json::Null);
+        let body = yara_body(&rule);
         assert_eq!(
             body.get("content").and_then(Json::as_str),
             Some("import \"pe\"\nrule a {\n  condition: pe.is_dll()\n}\n")
@@ -590,13 +573,12 @@ mod tests {
         let text = format!(
             "name: Loader\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\n\
              description: d\nconfigurations:\n  harfanglab:\n    status: STAGING\n    \
-             yara:\n      meta:\n        os: Linux\n        arch: {arch}\n      \
+             yara:\n      meta:\n        context: [file]\n        os: Linux\n        arch: {arch}\n      \
              strings: '$a = \"x\"'\n      condition: $a\n"
         );
         let document = opentide_schema::node::load(&text).unwrap();
         let rule = Rule::new(document.root().unwrap(), None);
-        let block = rule.block(PLATFORM).unwrap();
-        let body = yara(&rule, block, block.get("yara").unwrap(), &Json::Null);
+        let body = yara_body(&rule);
         body.get("content")
             .and_then(Json::as_str)
             .unwrap()
@@ -604,13 +586,10 @@ mod tests {
     }
 
     #[test]
-    fn a_yara_architecture_is_written_from_a_list_or_one_string() {
+    fn a_yara_architecture_is_written_from_a_list() {
         let os_then = |arch: &str| format!("\n        os = \"Linux\"\n        arch = \"{arch}\"\n");
         let content = yara_content("[x64, arm64]");
         assert!(content.contains(&os_then("x64,arm64")), "{content}");
-        // One string: the architecture as written.
-        let content = yara_content("x86");
-        assert!(content.contains(&os_then("x86")), "{content}");
         // Empty: no `arch` line.
         let content = yara_content("[]");
         assert!(!content.contains("arch ="), "{content}");

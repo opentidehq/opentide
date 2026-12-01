@@ -7,11 +7,14 @@
 //! rule's IOC in a new report, or nothing for a rule to retire. The
 //! report is stamped with the time it is built; `timestamp` is that time.
 
+use opentide_schema::objects::platform::carbon_black::CarbonBlackConfig;
+
 use crate::Context;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
+use crate::typed;
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "carbon_black_cloud";
@@ -58,35 +61,36 @@ pub struct Report {
 
 /// The report `rule` deploys on `tenant`, or `None` for a block with no
 /// query: such a rule is skipped.
+///
+/// The block is read by `CarbonBlackConfig`, the model `opentide validate`
+/// checks it with (#1951): a block the model refuses fails with
+/// `compile_failed` at the field it names.
 pub fn report(
     cx: &Context<'_>,
     rule: &Rule,
     tenant: &Json,
 ) -> Result<Option<Report>, CompileError> {
-    let Some(block) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
+    let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Ok(None);
     };
-    let query = block
+    // A block with no query is skipped, whatever else it says; `validate`
+    // reports it.
+    if written
         .get("query")
         .and_then(Json::as_str)
-        .unwrap_or_default();
-    if query.is_empty() {
+        .is_none_or(str::is_empty)
+    {
         return Ok(None);
     }
-    let status = block
-        .get("status")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
-    let strategy = deploy::strategy(cx, DISPLAY, status)?;
-    let mut tags: Vec<String> = vec![status.to_owned()];
+    let block: CarbonBlackConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
+    let strategy = deploy::strategy(cx, DISPLAY, &block.status)?;
+    let mut tags: Vec<String> = vec![block.status.clone()];
     if let Some(model) = deploy::rule_value(rule, &["detection_model"]).filter(|m| m.is_name()) {
         let techniques = deploy::inherited_techniques(cx, DISPLAY, rule)?;
         tags.push(Json::to_text(model));
         tags.extend(techniques);
     }
-    if let Some(Json::Array(items)) = block.get("tags") {
-        tags.extend(items.iter().map(Json::to_text));
-    }
+    tags.extend(block.tags.iter().flatten().cloned());
     let alert_severity = if rule.response().is_some() {
         rule.alert_severity()
     } else {
@@ -96,26 +100,29 @@ pub fn report(
     Ok(Some(Report {
         uuid: rule.uuid.clone(),
         description: rule.description().trim().to_owned(),
-        query: query.replace('\n', " "),
+        query: block.query.replace('\n', " "),
         deployment: !matches!(
             strategy,
             StatusStrategy::Disablement | StatusStrategy::Deletion
         ),
         tags,
         severity: severity(alert_severity)?,
-        watchlist: block
-            .get("watchlist")
-            .filter(|value| value.is_filled())
-            .or_else(|| deploy::setup(tenant, "watchlist"))
-            .filter(|value| value.is_filled())
-            .map(Json::to_text)
+        watchlist: set(block.watchlist.as_ref())
+            .map(str::to_owned)
+            .or_else(|| {
+                deploy::setup(tenant, "watchlist")
+                    .filter(|value| value.is_filled())
+                    .map(Json::to_text)
+            })
             .unwrap_or_default(),
-        report: block
-            .get("report")
-            .filter(|value| value.is_filled())
-            .map_or_else(|| name.clone(), Json::to_text),
+        report: set(block.report.as_ref()).map_or_else(|| name.clone(), str::to_owned),
         name,
     }))
+}
+
+/// A string the block sets, not empty.
+fn set(value: Option<&String>) -> Option<&str> {
+    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// A rule compiled for one tenant ([`crate::compiler::CarbonBlack`]): the

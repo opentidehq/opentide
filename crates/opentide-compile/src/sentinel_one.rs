@@ -1,11 +1,17 @@
 //! SentinelOne: the STAR custom detection rule a deploy sends to one tenant
 //! to create, update or delete it: the body with its `null` values left out.
 
+use opentide_schema::objects::platform::sentinel_one::{
+    ConditionType, SentinelOneCondition, SentinelOneConfig, SentinelOneDetails,
+    SentinelOneResponse, TreatAsThreat,
+};
+
 use crate::Context;
 use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
+use crate::typed;
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "sentinel_one";
@@ -58,11 +64,8 @@ fn severity(name: &str) -> Result<&'static str, CompileError> {
 }
 
 /// A string the block sets, not empty.
-fn text<'j>(value: Option<&'j Json>, key: &str) -> Option<&'j str> {
-    value
-        .and_then(|value| value.get(key))
-        .and_then(Json::as_str)
-        .filter(|text| !text.is_empty())
+fn set(value: Option<&String>) -> Option<&str> {
+    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// `value` without its `null` members and items.
@@ -88,10 +91,15 @@ pub fn without_nulls(value: Json) -> Json {
 
 /// The rule body `rule` deploys to `tenant` (`DetectionRule`: `data` and
 /// `filter`), `null` values left out.
+///
+/// The block is read by `SentinelOneConfig`, the model `opentide validate`
+/// checks it with (#1951): a block the model refuses
+/// fails with `compile_failed` at the field it names.
 pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, CompileError> {
-    let Some(block) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
+    let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Err(bare());
     };
+    let block: SentinelOneConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
     let mut basics = Basics {
         name: Json::Str(rule.name.clone()),
         description: Json::Str(rule.description().to_owned()),
@@ -99,22 +107,19 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, Compil
         severity: Json::Str(severity(rule.alert_severity())?.to_owned()),
         expiration: Json::Null,
     };
-    let status = block
-        .get("status")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
-    let rule_status = if deploy::strategy(cx, DISPLAY, status)? == StatusStrategy::Disablement {
-        "Disabled"
-    } else {
-        "Active"
-    };
-    if let Some(details) = block.get("details").filter(|details| details.is_filled()) {
+    let rule_status =
+        if deploy::strategy(cx, DISPLAY, &block.status)? == StatusStrategy::Disablement {
+            "Disabled"
+        } else {
+            "Active"
+        };
+    if let Some(details) = &block.details {
         basics.apply(details);
     }
-    let (treat_as_threat, network_quarantine) = response_settings(block);
-    let condition = block.get("condition");
+    let (treat_as_threat, network_quarantine) = response_settings(block.response.as_ref());
+    let condition = &block.condition;
     let mut cool_off = Json::Null;
-    if let Some(span) = text(condition, "cool_off") {
+    if let Some(span) = set(condition.cool_off.as_ref()) {
         let mut settings = Object::new();
         settings.insert("renotifyMinutes".into(), Json::Int(minutes(span)?));
         cool_off = Json::Object(settings);
@@ -152,43 +157,35 @@ struct Basics {
 
 impl Basics {
     /// The filled members of the block's `details`.
-    fn apply(&mut self, details: &Json) {
-        if let Some(value) = details.get("name").filter(|value| value.is_filled()) {
-            self.name = value.clone();
+    fn apply(&mut self, details: &SentinelOneDetails) {
+        if let Some(value) = set(details.name.as_ref()) {
+            self.name = value.into();
         }
-        if let Some(value) = details.get("description").filter(|value| value.is_filled()) {
-            self.description = value.clone();
+        if let Some(value) = set(details.description.as_ref()) {
+            self.description = value.into();
         }
-        if let Some(value) = details.get("severity").filter(|value| value.is_filled()) {
-            self.severity = value.clone();
+        if let Some(value) = set(details.severity.as_ref()) {
+            self.severity = value.into();
         }
-        if let Some(value) = details.get("expiration").filter(|value| value.is_filled()) {
+        if let Some(value) = set(details.expiration.as_ref()) {
             self.expiration_mode = "Temporary";
-            self.expiration = value.clone();
+            self.expiration = value.into();
         }
     }
 }
 
 /// `treatAsThreat` and `networkQuarantine`, from the block's `response`.
-fn response_settings(block: &Json) -> (Json, Json) {
-    match block
-        .get("response")
-        .filter(|response| response.is_filled())
-    {
-        Some(response) => {
-            let treat = match response.get("treat_as_threat") {
-                Some(Json::Bool(false)) => Json::Str("UNDEFINED".into()),
-                Some(value) => value.clone(),
-                None => Json::Null,
-            };
-            (
-                treat,
-                response
-                    .get("network_quarantine")
-                    .cloned()
-                    .unwrap_or(Json::Null),
-            )
-        }
+fn response_settings(response: Option<&SentinelOneResponse>) -> (Json, Json) {
+    match response {
+        Some(response) => (
+            match response.treat_as_threat {
+                TreatAsThreat::No => "UNDEFINED",
+                TreatAsThreat::Malicious => "Malicious",
+                TreatAsThreat::Suspicious => "Suspicious",
+            }
+            .into(),
+            Json::Bool(response.network_quarantine),
+        ),
         None => (Json::Null, Json::Null),
     }
 }
@@ -196,73 +193,49 @@ fn response_settings(block: &Json) -> (Json, Json) {
 /// `queryType` (put in `data`) and the query of a single-event or a
 /// correlation condition: `s1ql` and `correlationParams`.
 fn condition_fields(
-    condition: Option<&Json>,
+    condition: &SentinelOneCondition,
     data: &mut Object,
 ) -> Result<(Json, Json), CompileError> {
-    let kind = condition
-        .and_then(|condition| condition.get("type"))
-        .and_then(Json::as_str);
-    let mut s1ql = Json::Null;
-    let mut correlation_params = Json::Null;
-    match kind {
-        Some("Single Event") => {
-            let Some(single) = condition
-                .and_then(|condition| condition.get("single_event"))
-                .filter(|single| single.is_filled())
-            else {
+    match condition.r#type {
+        ConditionType::SingleEvent => {
+            let Some(single) = &condition.single_event else {
                 return Err(bare());
             };
             data.insert("queryType".into(), "events".into());
-            s1ql = single.get("query").cloned().unwrap_or(Json::Null);
+            Ok((single.query.as_str().into(), Json::Null))
         }
-        Some("Correlation") => {
-            let Some(correlation) = condition
-                .and_then(|condition| condition.get("correlation"))
-                .filter(|correlation| correlation.is_filled())
-            else {
+        ConditionType::Correlation => {
+            let Some(correlation) = &condition.correlation else {
                 return Err(bare());
             };
-            let mut sub_queries = Vec::new();
-            if let Some(Json::Array(items)) = correlation.get("sub_queries") {
-                for item in items {
+            let sub_queries = correlation
+                .sub_queries
+                .iter()
+                .map(|item| {
                     let mut sub = Object::new();
-                    sub.insert(
-                        "matchesRequired".into(),
-                        item.get("matches_required").cloned().unwrap_or(Json::Null),
-                    );
-                    sub.insert(
-                        "subQuery".into(),
-                        item.get("query").cloned().unwrap_or(Json::Null),
-                    );
-                    sub_queries.push(Json::Object(sub));
-                }
-            }
+                    sub.insert("matchesRequired".into(), Json::Int(item.matches_required));
+                    sub.insert("subQuery".into(), item.query.as_str().into());
+                    Json::Object(sub)
+                })
+                .collect();
             let mut window = Json::Null;
-            if let Some(span) = text(Some(correlation), "time_window") {
+            if let Some(span) = set(Some(&correlation.time_window)) {
                 let mut settings = Object::new();
                 settings.insert("windowMinutes".into(), Json::Int(minutes(span)?));
                 window = Json::Object(settings);
             }
             let mut params = Object::new();
-            params.insert(
-                "entity".into(),
-                correlation.get("entity").cloned().unwrap_or(Json::Null),
-            );
+            params.insert("entity".into(), correlation.entity.as_str().into());
             params.insert(
                 "matchInOrder".into(),
-                correlation
-                    .get("match_in_order")
-                    .cloned()
-                    .unwrap_or(Json::Null),
+                Json::Bool(correlation.match_in_order),
             );
             params.insert("subQueries".into(), Json::Array(sub_queries));
             params.insert("timeWindow".into(), window);
             data.insert("queryType".into(), "correlation".into());
-            correlation_params = Json::Object(params);
+            Ok((Json::Null, Json::Object(params)))
         }
-        _ => return Err(bare()),
     }
-    Ok((s1ql, correlation_params))
 }
 
 /// The tenant's `filter`: its site, else its account.

@@ -219,6 +219,28 @@ mod tests {
         assert_eq!(page(r#"{"a":1} x"#), None);
     }
 
+    /// A member read through an untagged enum's buffer is the JSON a direct
+    /// read gives: every kind of number, escapes, and the order of keys.
+    #[test]
+    fn a_buffered_member_is_the_json_a_direct_read_gives() {
+        let body = r#"{"value":[18446744073709551615,-9223372036854775808,1.0,1.50,1e300,-0.0,0,"é\u00e9\n\"",true,null,{"z":[],"a":{}}]}"#;
+        #[derive(Default, Deserialize)]
+        struct Buffered {
+            #[serde(default, deserialize_with = "lenient")]
+            value: Vec<Json>,
+        }
+        let direct: Json = serde_json::from_str(body).unwrap();
+        let Some(Json::Array(items)) = direct.get("value").cloned() else {
+            panic!("an array");
+        };
+        let buffered: Buffered = read(body.as_bytes()).unwrap();
+        assert_eq!(buffered.value, items);
+        assert_eq!(
+            Json::Array(buffered.value).to_compact(),
+            Json::Array(items).to_compact()
+        );
+    }
+
     #[test]
     fn a_member_keeps_the_order_of_its_keys() {
         let page = page(r#"{"raw":{"b":1,"a":2}}"#).unwrap();
