@@ -20,6 +20,19 @@ pub const INTERRUPTED: &str = "interrupted";
 pub const NETWORK_UNAVAILABLE: &str = "network_unavailable";
 
 /// A failure to reach, or to be answered by, one tenant.
+///
+/// # Two levels of failure
+///
+/// A client call that reaches a tenant returns `Result<Result<T, E>,
+/// ConnectorError>`, and the two levels are on purpose. The outer
+/// `ConnectorError` is the tenant failing: unreachable, a timeout,
+/// credentials it refuses, a cancelled run. Every other call to that tenant
+/// would fail the same way, so the caller `?`s it and the tenant's remaining
+/// rules stop. The inner `E` (`ApiError`, `ArmError`, `SdkError`,
+/// `TransportFailure`) is the platform answering this one request with a
+/// refusal: the caller turns it into that rule's failure and the tenant's
+/// other rules go on. A single flat error would have each caller tell the
+/// two apart again, so the nesting is kept (#1950).
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectorError {
     /// The connection, DNS, TLS or the proxy failed before the tenant took
