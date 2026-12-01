@@ -11,7 +11,7 @@ it is opentide's only command line since UC-6.2 (#841) removed the Python implem
 | `tree_meta.rs` | What clap's model cannot say for the catalogue: the negative flag of a pair, a default that is not the flag's |
 | `catalog.rs` | `opentide commands` from the clap tree: the catalogue document and the plain tree |
 | `schemas.rs` | Each command's `output_schema` and `$defs`, in `data/output-schemas.json` (generated from opentide 0.23.0's catalogue until #1142, edited directly since) until each command's typed result derives it with schemars |
-| `app.rs` | One run: globals, mode, logging, parse, usage errors, dispatch, the crash handler around it; Ctrl-C |
+| `app.rs`, `app/` | One run: globals, mode, logging, parse, usage errors, dispatch, the crash handler around it; Ctrl-C. `app/` holds what happens after the parse: `dispatch.rs` (what a run answers without a command, the usage errors found before one starts, and the hand-off to a group by the root's help headings), then one module a group, each command a method of `Run`: `author.rs` (`validate` with `validate.rs`, `query`, `lint`, `info`, `new`, `generate`, `rules`), `ship.rs` (`deploy`, `share`), `workspace.rs` (`setup` with `setup.rs`, `doctor`, `migrate`, `tui`), `integrations.rs` (`explain`, `commands`, `mcp start`, `serve`, `lsp start`); `report.rs` prints a command's report (`emit_report`); `tests.rs` |
 | `mode.rs`, `env.rs` | The output mode's resolution order, `OPENTIDE_JSON_INDENT`, `DEBUG` only as a boolean |
 | `envelope.rs`, `json.rs` | The JSON envelope, its key order, exit codes, `failure.code`s; an order-keeping JSON tree |
 | `usage.rs`, `suggest.rs` | clap's errors as the contract's usage errors, in the CLI's wording; "did you mean" (the shared rule, `opentide_core::suggest`) |
