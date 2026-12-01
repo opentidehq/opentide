@@ -15,12 +15,13 @@ use std::time::Instant;
 use opentide_compile::json::{Json as CJson, Object};
 use opentide_connectors::Environment;
 use opentide_connectors::connector::TenantContext;
+use opentide_connectors::extract::{FieldError, block_text, sanitize_filename};
 use opentide_connectors::sentinel::Sentinel;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Context, FieldError, MICROSOFT_LIST_TIMEOUT, Outcome, Skipped, block_on, configured, fill,
-    json_string, report, sanitize_filename, tenant, under, write_text,
+    Context, MICROSOFT_LIST_TIMEOUT, Outcome, Skipped, block_on, configured, fill, json_string,
+    report, tenant, under, write_text,
 };
 
 const SENTINEL: &str = "sentinel";
@@ -192,27 +193,6 @@ pub(crate) fn scalar(value: &CJson) -> String {
         }
     }
     json_string(&text)
-}
-
-/// `text` as the content of a YAML block scalar (`|`): every line break
-/// YAML knows (CR, CRLF, NEL, U+2028, U+2029) an LF, so a lone `\r` cannot
-/// end the block and start a key of its own. A character YAML does not
-/// allow in a file (a control character, U+FFFE) cannot be written in a
-/// block: the rule is not imported, and `field` names why.
-pub(crate) fn block_text(text: &str, field: &str) -> Result<String, FieldError> {
-    // Every YAML line break: wider than `opentide_core::text::universal_newlines`.
-    let text = text
-        .replace("\r\n", "\n")
-        .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n");
-    let printable = |c: char| {
-        matches!(c, '\t' | '\n' | '\u{20}'..='\u{7e}' | '\u{a0}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}')
-            || c >= '\u{10000}'
-    };
-    if text.chars().all(printable) {
-        Ok(text)
-    } else {
-        Err(FieldError::not(field, "text without control characters"))
-    }
 }
 
 /// A boolean or a number as YAML writes it; any other value as [`scalar`]
