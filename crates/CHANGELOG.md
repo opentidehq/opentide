@@ -34,10 +34,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - If you call `queries::Profiles::check_query`, pass a `QueryPosition` after the stack: `QueryPosition::Search` checks as before.
 - If you build an `opentide_analysis::Catalog` with a struct literal, drop the `deprecations` field (it is `fields` and `visibility` now); if you pass `Catalog.deprecations` text to `install_catalog`, `enter_catalog` or `set_default_catalog`, stop: nothing read it.
 - If you lock `opentide_analysis::queries::ENGINE` or call `save_visibility`, remove the lock and the guard. A run that checks its own workspace's queries carries its datasets (`Datasets`, `enter_catalog`, `queries::Profiles`) and needs neither; a host that installs datasets for the process (`install_visibility`, `install_catalog`) is the only one that does.
-
-#### `opentide-tide`
-
-- If you call `opentide_tide::deprecations_json`, `parse_deprecation_overlay` or name `FieldDeprecation`, remove the calls: the engine reports no deprecation from a catalog (`deprecated_field` is `validate`'s finding), so there was nothing to read.
+- If you call `opentide-tide`'s `deprecations_json` or `parse_deprecation_overlay`, or name its `FieldDeprecation`, remove the calls: the engine reports no deprecation from a catalog (`deprecated_field` is `validate`'s finding), so there was nothing to read.
 
 ### Breaking
 
@@ -67,10 +64,7 @@ Each version's first paragraph is its summary: the GitHub Release and [opentide.
 - **`queries::Profiles::check_query` takes a `QueryPosition`** ([opentide#1993](https://github.com/opentidehq/opentide/issues/1993)), after the stack; pass `QueryPosition::Search` for the previous behaviour. The facade does not re-export it.
 - **`Catalog.deprecations` is gone** ([opentide#926](https://github.com/opentidehq/opentide/issues/926)). `install_catalog`, `enter_catalog` and `set_default_catalog` only checked that the text parsed, and `bundled_catalog` returned a copy no one read; the editor's deprecation findings are `validate`'s. `data/catalogs/tide/generated/deprecations.json` is no longer committed or compiled in.
 - **`queries::ENGINE`, `save_visibility` and `RestoreVisibility` are gone** ([opentide#2199](https://github.com/opentidehq/opentide/issues/2199)). Nothing in opentide took the lock since `validate` and `lint` carry their workspace's datasets (#1142), so it guarded nothing, and the guard restored the declared datasets but not the field catalog. Two `Workspace::validate` or `lint` runs on one rayon pool, and a run beside a language server in the same process, are now tested: they neither wait for each other nor change each other's datasets. The facade did not re-export either.
-
-#### `opentide-tide`
-
-- **`deprecations_json`, `parse_deprecation_overlay` and `FieldDeprecation` are removed** ([opentide#926](https://github.com/opentidehq/opentide/issues/926)): the overlay was parsed and discarded since the object checks moved to `opentide-workspace`.
+- **`opentide-tide`'s `deprecations_json`, `parse_deprecation_overlay` and `FieldDeprecation` are removed** ([opentide#926](https://github.com/opentidehq/opentide/issues/926)): the overlay was parsed and discarded since the object checks moved to `opentide-workspace`.
 
 ### Added
 
