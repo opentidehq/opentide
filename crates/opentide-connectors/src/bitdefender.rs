@@ -41,6 +41,7 @@ use opentide_compile::bitdefender::{
     CREATE, DELETE, GravityZoneRule, UPDATE, create_params, delete_params, update_params,
 };
 use opentide_compile::json::Object;
+use serde::Deserialize;
 
 use crate::connector::{
     BoxFuture, CodedError, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
@@ -49,6 +50,7 @@ use crate::connector::{
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
+use crate::reply::{Member, object_or_none};
 use crate::retry::{Attempt, RetryPolicy};
 
 /// The platform's identifier.
@@ -463,7 +465,7 @@ fn interpret(
     if status == 429 {
         return Ok(Attempt::RateLimited(retry_after));
     }
-    let Ok(payload) = serde_json::from_slice::<Json>(bytes) else {
+    let Some(answer) = crate::reply::read::<Envelope>(bytes) else {
         return Err(ApiError::new(
             method,
             None,
@@ -471,13 +473,14 @@ fn interpret(
         )
         .into());
     };
-    if let Some(Json::Object(error)) = payload.get("error") {
-        let code = match error.get("code") {
+    if let Some(error) = answer.error {
+        let code = match error.code.get() {
             Some(Json::Int(code)) => Some(*code),
             _ => None,
         };
         let message = error
-            .get("message")
+            .message
+            .get()
             .filter(|message| message.is_filled())
             .map(|message| credentials.mask_text(&Json::to_text(message)))
             .unwrap_or_default();
@@ -497,7 +500,7 @@ fn interpret(
             _ => {
                 let mut failure = ApiError::new(method, code, message);
                 failure.details =
-                    details(error.get("data")).map(|details| credentials.mask_text(&details));
+                    details(error.data.get()).map(|details| credentials.mask_text(&details));
                 Err(failure.into())
             }
         };
@@ -505,12 +508,31 @@ fn interpret(
     if status >= 300 {
         return Err(ApiError::new(method, None, format!("HTTP {status}")).into());
     }
-    match payload {
-        Json::Object(mut object) if object.contains_key("result") => Ok(Attempt::Done(
-            object.shift_remove("result").unwrap_or(Json::Null),
-        )),
-        _ => Err(ApiError::new(method, None, "the answer has no result").into()),
+    match answer.result {
+        Member::Present(result) => Ok(Attempt::Done(result)),
+        Member::Absent => Err(ApiError::new(method, None, "the answer has no result").into()),
     }
+}
+
+/// What GravityZone answers to a JSON-RPC call: an `error` object, or the
+/// `result` (of any type, `null` included).
+#[derive(Default, Deserialize)]
+struct Envelope {
+    #[serde(default, deserialize_with = "object_or_none")]
+    error: Option<ErrorBody>,
+    #[serde(default)]
+    result: Member,
+}
+
+/// The `error` of an [`Envelope`]: each member as the JSON it holds.
+#[derive(Default, Deserialize)]
+struct ErrorBody {
+    #[serde(default)]
+    code: Member,
+    #[serde(default)]
+    message: Member,
+    #[serde(default)]
+    data: Member,
 }
 
 /// `error.data.details`, or `error.data` when it is a string.
