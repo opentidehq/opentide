@@ -243,6 +243,15 @@ pub fn parses(source: &str) -> bool {
     cst::parse(source).1.errors.is_empty()
 }
 
+/// How many bytes the lexer read on this thread looking for a quote's closing
+/// delimiter, for `tests/long_runs.rs`: the work of an unterminated string,
+/// counted, never timed. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn quoted_bytes_scanned() -> usize {
+    lexer::quoted_bytes_scanned()
+}
+
 /// libsinsp's AST of `source` read off its tree, as the analysis reads it,
 /// or `None` where the analysis runs libsinsp's parser instead: what
 /// `tests/lowering.rs` holds to [`parser::parse`]. Not part of the API.
