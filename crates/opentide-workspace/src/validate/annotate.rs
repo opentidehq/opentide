@@ -556,7 +556,7 @@ fn annotate_one(
     if diagnostic.code == "schema_validation"
         && let Some((missing, parents)) = diagnostic.field_path.split_last()
     {
-        if message == "Field required" {
+        if message == opentide_schema::from_node::messages::FIELD_REQUIRED {
             let place = if parents.is_empty() {
                 String::new()
             } else {

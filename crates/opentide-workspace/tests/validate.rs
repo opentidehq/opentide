@@ -285,6 +285,31 @@ mod validate {
         assert!(found[0].fix.is_none());
     }
 
+    /// #1950: annotate words a missing key from the schema's own message for
+    /// it (`from_node::messages::FIELD_REQUIRED`), not from a copy of its text.
+    #[test]
+    fn a_missing_key_is_worded_from_the_schemas_message() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!("metadata:\n  uuid: {U1}\n  schema: rule::1.1\n"),
+        );
+        let validation = run(&fs, &Options::default());
+        let found: Vec<_> = with_code(&validation, "schema_validation")
+            .into_iter()
+            .filter(|d| d.field_path == ["name"])
+            .collect();
+        assert_eq!(found.len(), 1, "{:?}", all(&validation));
+        assert_eq!(
+            found[0].message,
+            opentide_schema::from_node::messages::FIELD_REQUIRED
+        );
+        assert_eq!(
+            found[0].headline.as_deref(),
+            Some("missing required field \"name\"")
+        );
+    }
+
     #[test]
     fn a_file_that_does_not_exist_is_file_not_found() {
         let fs = workspace();
