@@ -119,20 +119,21 @@ where
     )
 }
 
-/// A member as the JSON it holds. `null` is a value, as it is to
-/// `Json::get`; a member that is missing is [`Member::Absent`].
+/// A member, read as the `T` it holds (the JSON it is, by default). `null` is
+/// a value, as it is to `Json::get`; a member that is missing is
+/// [`Member::Absent`].
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) enum Member {
+pub(crate) enum Member<T = Json> {
     /// The object has no such member.
     #[default]
     Absent,
     /// The member, `null` included.
-    Present(Json),
+    Present(T),
 }
 
-impl Member {
+impl<T> Member<T> {
     /// What `Json::get` gives for the member.
-    pub(crate) fn get(&self) -> Option<&Json> {
+    pub(crate) fn get(&self) -> Option<&T> {
         match self {
             Self::Absent => None,
             Self::Present(value) => Some(value),
@@ -140,9 +141,9 @@ impl Member {
     }
 }
 
-impl<'de> Deserialize<'de> for Member {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Member<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Json::deserialize(deserializer).map(Self::Present)
+        T::deserialize(deserializer).map(Self::Present)
     }
 }
 

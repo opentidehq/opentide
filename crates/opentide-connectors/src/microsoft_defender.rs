@@ -24,6 +24,7 @@
 use std::sync::Arc;
 
 use opentide_compile::json::{Json, Object};
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -33,6 +34,7 @@ use crate::connector::{
 };
 use crate::entra::CredentialNames;
 use crate::error::ConnectorError;
+use crate::reply::{Lenient, Member, Obj, lenient, object_or_none};
 use crate::retry::RetryPolicy;
 use crate::tenant::GRAPH_HOST;
 use crate::token::TokenCache;
@@ -244,7 +246,6 @@ impl MicrosoftDefender {
     /// Runs an advanced hunting query over the request's window.
     /// *now* is the moment the 30-day retention
     /// is counted from.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub async fn run(
         &self,
         cx: TenantContext<'_>,
@@ -370,51 +371,111 @@ fn json_body(cx: TenantContext<'_>, body: &Json) -> Result<Vec<u8>, ConnectorErr
     })
 }
 
+/// A page of Graph's list.
+#[derive(Default, Deserialize)]
+struct Page {
+    /// The rules, as Graph wrote them.
+    #[serde(default, deserialize_with = "lenient")]
+    value: Vec<Json>,
+    /// The next page's address.
+    #[serde(default, rename = "@odata.nextLink")]
+    next_link: Member,
+}
+
 /// A page of Graph's list: the rules it holds and the `@odata.nextLink` it
 /// names; `None` when the answer is not JSON.
 fn page_of(answer: &Answer) -> Option<(Vec<Json>, Option<String>)> {
-    let page = answer.json()?;
-    let items = match page.get("value") {
-        Some(Json::Array(items)) => items.clone(),
-        _ => Vec::new(),
-    };
-    let link = match page.get("@odata.nextLink") {
+    let page: Page = answer.read()?;
+    let link = match page.next_link.get() {
         Some(Json::Str(link)) if !link.is_empty() => Some(link.clone()),
         _ => None,
     };
-    Some((items, link))
+    Some((page.value, link))
+}
+
+/// A list of the answer's objects, as a key of either case holds it: `null`
+/// is a value, and a member of another type is not there.
+type Listed<T> = Member<Lenient<Vec<Lenient<Option<T>>>>>;
+
+/// An advanced hunting answer: Graph writes its keys in either case.
+#[derive(Default, Deserialize)]
+struct Hunt {
+    #[serde(default)]
+    schema: Listed<Obj<Field>>,
+    #[serde(default, rename = "Schema")]
+    schema_capitalised: Listed<Obj<Field>>,
+    #[serde(default)]
+    results: Listed<Object>,
+    #[serde(default, rename = "Results")]
+    results_capitalised: Listed<Object>,
+}
+
+/// A column of an advanced hunting answer's schema.
+#[derive(Default, Deserialize)]
+struct Field {
+    #[serde(default)]
+    name: Member,
+    #[serde(default, rename = "Name")]
+    name_capitalised: Member,
+    #[serde(default, rename = "type")]
+    kind: Member,
+    #[serde(default, rename = "Type")]
+    kind_capitalised: Member,
 }
 
 /// What an advanced hunting answer holds: its schema as columns and its
 /// results as rows; `None` when the answer is not JSON.
 fn result_of(answer: &Answer) -> Option<(Vec<QueryColumn>, Vec<Row>)> {
-    let body = answer.json()?;
-    let schema = first_present(&body, "schema", "Schema");
-    let columns: Vec<QueryColumn> = match schema {
-        Some(Json::Array(items)) => items
-            .iter()
-            .filter_map(|column| {
-                column.as_object()?;
-                let name = first_filled(column.get("name"), column.get("Name"));
-                let kind = first_filled(column.get("type"), column.get("Type"));
-                Some(QueryColumn {
-                    name: name.map_or_else(|| "null".to_owned(), Json::to_text),
-                    kind: kind.map(Json::to_text),
+    let hunt: Hunt = answer.read()?;
+    let columns = hunt
+        .schema
+        .get()
+        .or_else(|| hunt.schema_capitalised.get())
+        .map(|schema| {
+            schema
+                .0
+                .iter()
+                .filter_map(|column| column.0.as_ref())
+                .map(|Obj(field)| {
+                    let name = first_filled(field.name.get(), field.name_capitalised.get());
+                    let kind = first_filled(field.kind.get(), field.kind_capitalised.get());
+                    QueryColumn {
+                        name: name.map_or_else(|| "null".to_owned(), Json::to_text),
+                        kind: kind.map(Json::to_text),
+                    }
                 })
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let rows: Vec<Row> = match first_present(&body, "results", "Results") {
-        Some(Json::Array(items)) => items
-            .iter()
-            .filter(|row| row.is_filled())
-            .filter_map(Json::as_object)
-            .cloned()
-            .collect(),
-        _ => Vec::new(),
-    };
+                .collect()
+        })
+        .unwrap_or_default();
+    let rows = hunt
+        .results
+        .get()
+        .or_else(|| hunt.results_capitalised.get())
+        .map(|results| {
+            results
+                .0
+                .iter()
+                .filter_map(|row| row.0.as_ref())
+                .filter(|row| !row.is_empty())
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     Some((columns, rows))
+}
+
+/// Graph's error answer.
+#[derive(Default, Deserialize)]
+struct ErrorBody {
+    #[serde(default, deserialize_with = "object_or_none")]
+    error: Option<ErrorDetail>,
+}
+
+/// The `error` of Graph's error answer.
+#[derive(Default, Deserialize)]
+struct ErrorDetail {
+    #[serde(default)]
+    message: Member,
 }
 
 /// The JSON of an error answer, else its text, else a note.
@@ -436,18 +497,17 @@ fn error_body(answer: &Answer) -> String {
 
 /// Graph's `error.message` as text, or the body.
 fn error_message(answer: &Answer) -> String {
-    let body = error_body_value(answer);
-    let message = body
-        .get("error")
-        .filter(|error| error.as_object().is_some())
-        .and_then(|error| error.get("message"))
-        .filter(|message| message.is_filled());
-    Json::to_text(message.unwrap_or(&body))
-}
-
-/// *body*'s `first` key if present, else its `second`.
-fn first_present<'j>(body: &'j Json, first: &str, second: &str) -> Option<&'j Json> {
-    body.get(first).or_else(|| body.get(second))
+    let said = answer
+        .read::<ErrorBody>()
+        .and_then(|body| body.error)
+        .and_then(|error| {
+            error
+                .message
+                .get()
+                .filter(|message| message.is_filled())
+                .map(|message| Json::to_text(&answer.quoted(message)))
+        });
+    said.unwrap_or_else(|| error_body(answer))
 }
 
 /// `first` when it holds a value, else `second` when it does.
