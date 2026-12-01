@@ -67,13 +67,18 @@ fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 15] = [
+    let cases: [Case; 16] = [
         ("unclosed strings", |n| {
             format!("FROM a | EVAL x = {}", "\"a ".repeat(n))
         }),
         // Each `"` after the first began a reading to the end of the query.
         ("escaped quotes", |n| {
             format!("FROM a | EVAL x = \"{}", "\\\"".repeat(n))
+        }),
+        // A backslash ending the query stops the reading at the end, as a quote
+        // does: #2381.
+        ("escaped quotes then a backslash at the end", |n| {
+            format!("FROM a | EVAL x = \"{}\\", "\\\"".repeat(n))
         }),
         ("escaped quotes after a triple quote", |n| {
             format!("FROM a | EVAL x = \"\"\"{}", "\\\"".repeat(n))
