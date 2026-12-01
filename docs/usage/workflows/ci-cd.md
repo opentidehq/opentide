@@ -374,6 +374,26 @@ Never commit platform credentials. Inject them as CI secrets and reference them 
 
 Scope production secrets to a protected environment so PR builds from forks cannot read them.
 
+### OpenID Connect instead of a client secret
+
+A Sentinel or Microsoft Defender tenant can sign in with the job's own OpenID Connect token instead of a stored client secret ([Configuration → Microsoft Entra ID](../configuration.md#microsoft-entra-id-a-client-secret-or-openid-connect)). On GitHub the job needs `permissions: id-token: write`, and the tenant sets `auth = "oidc"` with the two variables GitHub gives such a job:
+
+```yaml
+jobs:
+  deploy_production:
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - run: opentide deploy --strategy RELEASE
+        env:
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          # ACTIONS_ID_TOKEN_REQUEST_URL and ACTIONS_ID_TOKEN_REQUEST_TOKEN are set by the runner
+```
+
+The ids are not secrets, so they can be repository variables. `setup ci` does not write `id-token: write` or this mapping yet, so add them to the job; a regenerate rewrites the generated jobs, so apply them again after one, or run the deploy from a job of your own in [the user-owned region](#your-own-jobs-the-user-owned-region). The runner sets the two `ACTIONS_ID_TOKEN_*` variables itself, so the pipeline never maps them from secrets. `setup ci` warns that a tenant names them, and that the job needs `id-token: write`, instead of its "rename the variable" warning for other runner variables. A pull request from a fork gets no token, as it gets no secrets. GitLab CI gives a job an `id_tokens` variable to set `federated_token` from, and Kubernetes a token file for `federated_token_file`.
+
 ## GitLab CI
 
 ```yaml
