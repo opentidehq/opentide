@@ -299,13 +299,6 @@ impl<'a> Client<'a> {
         &self.cx.tenant.label.tenant
     }
 
-    fn refused(&self, code: &'static str, message: String) -> CallError {
-        CallError::Tenant(CodedError::new(
-            code,
-            ConnectorError::refused(PLATFORM, self.tenant(), format!("{code}: {message}"), None),
-        ))
-    }
-
     fn build(&self, body: &Json) -> Result<crate::transport::Request, CallError> {
         let tenant = self.cx.tenant;
         let base = tenant
@@ -431,67 +424,92 @@ impl<'a> Client<'a> {
             self.pacer.wait(key, self.cx.cancel).await?;
         }
         let (status, retry_after, bytes, credentials) = self.post(body).await?;
-        if matches!(status, 401 | 403) {
-            return Err(self.refused(
-                TENANT_UNAUTHORIZED,
-                format!(
-                    "tenant {} refused the API key: HTTP {status}",
-                    self.tenant()
-                ),
-            ));
-        }
-        if status == 429 {
-            return Ok(Attempt::RateLimited(retry_after));
-        }
-        let Ok(payload) = serde_json::from_slice::<Json>(&bytes) else {
-            return Err(ApiError::new(
-                method,
-                None,
-                format!("HTTP {status}: the answer is not JSON"),
-            )
-            .into());
+        interpret(
+            self.tenant(),
+            method,
+            status,
+            retry_after,
+            &bytes,
+            &credentials,
+        )
+    }
+}
+
+/// The refusal of the tenant *tenant*, coded *code*.
+fn refusal(tenant: &str, code: &'static str, message: String) -> CallError {
+    CallError::Tenant(CodedError::new(
+        code,
+        ConnectorError::refused(PLATFORM, tenant, format!("{code}: {message}"), None),
+    ))
+}
+
+/// What a JSON-RPC answer to *method* is: its `result`, the rate limit that
+/// refused it, or the failure it names.
+fn interpret(
+    tenant: &str,
+    method: &str,
+    status: u16,
+    retry_after: Option<String>,
+    bytes: &[u8],
+    credentials: &crate::answer::Credentials,
+) -> Result<Attempt<Json>, CallError> {
+    let refused = |code: &'static str, message: String| refusal(tenant, code, message);
+    if matches!(status, 401 | 403) {
+        return Err(refused(
+            TENANT_UNAUTHORIZED,
+            format!("tenant {tenant} refused the API key: HTTP {status}"),
+        ));
+    }
+    if status == 429 {
+        return Ok(Attempt::RateLimited(retry_after));
+    }
+    let Ok(payload) = serde_json::from_slice::<Json>(bytes) else {
+        return Err(ApiError::new(
+            method,
+            None,
+            format!("HTTP {status}: the answer is not JSON"),
+        )
+        .into());
+    };
+    if let Some(Json::Object(error)) = payload.get("error") {
+        let code = match error.get("code") {
+            Some(Json::Int(code)) => Some(*code),
+            _ => None,
         };
-        if let Some(Json::Object(error)) = payload.get("error") {
-            let code = match error.get("code") {
-                Some(Json::Int(code)) => Some(*code),
-                _ => None,
-            };
-            let message = error
-                .get("message")
-                .filter(|message| message.is_filled())
-                .map(|message| credentials.mask_text(&Json::to_text(message)))
-                .unwrap_or_default();
-            return match code {
-                Some(TOO_MANY_REQUESTS) => Ok(Attempt::RateLimited(retry_after)),
-                Some(UNAUTHORIZED) => Err(self.refused(
-                    TENANT_UNAUTHORIZED,
-                    format!("tenant {} refused the API key: {message}", self.tenant()),
-                )),
-                Some(METHOD_NOT_FOUND) => Err(self.refused(
-                    INCIDENTS_API_UNAVAILABLE,
-                    format!(
-                        "tenant {} has no {method} (on-premises GravityZone has no \
-                         Incidents API)",
-                        self.tenant()
-                    ),
-                )),
-                _ => {
-                    let mut failure = ApiError::new(method, code, message);
-                    failure.details =
-                        details(error.get("data")).map(|details| credentials.mask_text(&details));
-                    Err(failure.into())
-                }
-            };
-        }
-        if status >= 300 {
-            return Err(ApiError::new(method, None, format!("HTTP {status}")).into());
-        }
-        match payload {
-            Json::Object(mut object) if object.contains_key("result") => Ok(Attempt::Done(
-                object.shift_remove("result").unwrap_or(Json::Null),
+        let message = error
+            .get("message")
+            .filter(|message| message.is_filled())
+            .map(|message| credentials.mask_text(&Json::to_text(message)))
+            .unwrap_or_default();
+        return match code {
+            Some(TOO_MANY_REQUESTS) => Ok(Attempt::RateLimited(retry_after)),
+            Some(UNAUTHORIZED) => Err(refused(
+                TENANT_UNAUTHORIZED,
+                format!("tenant {tenant} refused the API key: {message}"),
             )),
-            _ => Err(ApiError::new(method, None, "the answer has no result").into()),
-        }
+            Some(METHOD_NOT_FOUND) => Err(refused(
+                INCIDENTS_API_UNAVAILABLE,
+                format!(
+                    "tenant {tenant} has no {method} (on-premises GravityZone has no \
+                     Incidents API)"
+                ),
+            )),
+            _ => {
+                let mut failure = ApiError::new(method, code, message);
+                failure.details =
+                    details(error.get("data")).map(|details| credentials.mask_text(&details));
+                Err(failure.into())
+            }
+        };
+    }
+    if status >= 300 {
+        return Err(ApiError::new(method, None, format!("HTTP {status}")).into());
+    }
+    match payload {
+        Json::Object(mut object) if object.contains_key("result") => Ok(Attempt::Done(
+            object.shift_remove("result").unwrap_or(Json::Null),
+        )),
+        _ => Err(ApiError::new(method, None, "the answer has no result").into()),
     }
 }
 
@@ -1050,6 +1068,246 @@ impl Platform for Bitdefender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key long enough to be masked where an answer echoes it.
+    const KEY: &str = "key-0123456789abcdef";
+
+    fn credentials() -> crate::answer::Credentials {
+        let mut request = crate::transport::Request::new(
+            crate::transport::Method::POST,
+            "https://gravityzone.example/v1.0/jsonrpc/incidents"
+                .parse()
+                .unwrap(),
+        );
+        request
+            .headers_mut()
+            .insert("x-api-key", KEY.parse().unwrap());
+        crate::answer::Credentials::of(&request)
+    }
+
+    /// What a call to `createCustomRule` made of an answer, as one line.
+    fn read(status: u16, retry_after: Option<&str>, body: &str) -> String {
+        match interpret(
+            "t",
+            CREATE,
+            status,
+            retry_after.map(str::to_owned),
+            body.as_bytes(),
+            &credentials(),
+        ) {
+            Ok(Attempt::Done(result)) => format!("done {}", result.to_compact()),
+            Ok(Attempt::RateLimited(after)) => format!("rate limited {after:?}"),
+            Err(CallError::Api(error)) => format!(
+                "api {:?} {:?} {:?}",
+                error.code, error.message, error.details
+            ),
+            Err(CallError::Tenant(error)) => {
+                format!("tenant {:?} {}", error.code, error.error.text())
+            }
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_result_is_whatever_the_member_holds() {
+        for (body, expected) in [
+            (r#"{"result":null}"#, "done null"),
+            (
+                r#"{"result":"6372b7a4e5f9c2d1a0b3c4d5"}"#,
+                r#"done "6372b7a4e5f9c2d1a0b3c4d5""#,
+            ),
+            (
+                r#"{"result":{"b":1,"a":[1.50,2]},"id":"x"}"#,
+                r#"done {"b":1,"a":[1.5,2]}"#,
+            ),
+            (r#"{"error":null,"result":5}"#, "done 5"),
+            (r#"{"error":"boom","result":true}"#, "done true"),
+            (r#"{"error":[1],"result":[]}"#, "done []"),
+            (r#"{"error":7,"result":0}"#, "done 0"),
+        ] {
+            assert_eq!(read(200, None, body), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn an_answer_with_no_result_or_no_json_is_a_failure_of_the_call() {
+        let no_result = r#"api None "the answer has no result" None"#;
+        for body in [
+            "{}",
+            "[]",
+            "[{\"result\":1}]",
+            "null",
+            "7",
+            r#""x""#,
+            r#"{"error":null}"#,
+            r#"{"error":"x"}"#,
+        ] {
+            assert_eq!(read(200, None, body), no_result, "{body}");
+        }
+        assert_eq!(
+            read(500, None, r#"{"error":"x"}"#),
+            r#"api None "HTTP 500" None"#
+        );
+        assert_eq!(
+            read(302, None, r#"{"result":1}"#),
+            r#"api None "HTTP 302" None"#
+        );
+        for body in ["<html>", "", r#"{"result":1} x"#] {
+            assert_eq!(
+                read(200, None, body),
+                r#"api None "HTTP 200: the answer is not JSON" None"#,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_member_is_a_failure_whatever_the_status_and_a_result() {
+        let error = |status, body| read(status, None, body);
+        assert_eq!(
+            error(
+                200,
+                r#"{"error":{"code":-32602,"message":"Invalid params","data":{"details":"bad name"}},"result":1}"#
+            ),
+            r#"api Some(-32602) "Invalid params" Some("bad name")"#
+        );
+        assert_eq!(
+            error(
+                500,
+                r#"{"error":{"code":-32602,"message":"Invalid params"}}"#
+            ),
+            r#"api Some(-32602) "Invalid params" None"#
+        );
+        // A code that is no integer is no code; a message that is not text is its JSON; an
+        // empty or a missing message is empty.
+        for (body, expected) in [
+            (
+                r#"{"error":{"code":"x","message":"m"}}"#,
+                r#"api None "m" None"#,
+            ),
+            (
+                r#"{"error":{"code":-32602.0,"message":"m"}}"#,
+                r#"api None "m" None"#,
+            ),
+            (
+                r#"{"error":{"code":null,"message":"m"}}"#,
+                r#"api None "m" None"#,
+            ),
+            (
+                r#"{"error":{"code":18446744073709551615,"message":"m"}}"#,
+                r#"api None "m" None"#,
+            ),
+            (r#"{"error":{"code":5}}"#, r#"api Some(5) "" None"#),
+            (
+                r#"{"error":{"code":5,"message":null}}"#,
+                r#"api Some(5) "" None"#,
+            ),
+            (
+                r#"{"error":{"code":5,"message":""}}"#,
+                r#"api Some(5) "" None"#,
+            ),
+            (
+                r#"{"error":{"code":5,"message":[]}}"#,
+                r#"api Some(5) "" None"#,
+            ),
+            (
+                r#"{"error":{"code":5,"message":7}}"#,
+                r#"api Some(5) "7" None"#,
+            ),
+            (
+                r#"{"error":{"code":5,"message":["a",1]}}"#,
+                r#"api Some(5) "[\"a\",1]" None"#,
+            ),
+            (r#"{"error":{}}"#, r#"api None "" None"#),
+        ] {
+            assert_eq!(error(200, body), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn the_details_of_an_error_are_its_data_details_or_its_data() {
+        let details = |data: &str| {
+            read(
+                200,
+                None,
+                &format!(r#"{{"error":{{"code":5,"message":"m","data":{data}}}}}"#),
+            )
+        };
+        for (data, expected) in [
+            (r#"{"details":"taken"}"#, r#"api Some(5) "m" Some("taken")"#),
+            (
+                r#"{"details":["a",1]}"#,
+                r#"api Some(5) "m" Some("[\"a\",1]")"#,
+            ),
+            (r#"{"details":7}"#, r#"api Some(5) "m" Some("7")"#),
+            (r#"{"details":""}"#, r#"api Some(5) "m" Some("")"#),
+            (r#"{"details":null}"#, r#"api Some(5) "m" None"#),
+            (r#"{"other":1}"#, r#"api Some(5) "m" None"#),
+            (r#""as text""#, r#"api Some(5) "m" Some("as text")"#),
+            ("7", r#"api Some(5) "m" None"#),
+            ("[1]", r#"api Some(5) "m" None"#),
+            ("null", r#"api Some(5) "m" None"#),
+        ] {
+            assert_eq!(details(data), expected, "{data}");
+        }
+    }
+
+    #[test]
+    fn the_status_and_the_code_that_refuse_the_tenant_or_wait() {
+        for status in [401, 403] {
+            let refused = read(status, None, "<html>");
+            assert!(
+                refused.starts_with(r#"tenant Some("bitdefender_tenant_unauthorized")"#),
+                "{refused}"
+            );
+            assert!(
+                refused.ends_with(&format!("tenant t refused the API key: HTTP {status}")),
+                "{refused}"
+            );
+        }
+        assert_eq!(
+            read(429, Some("17"), "<html>"),
+            r#"rate limited Some("17")"#
+        );
+        assert_eq!(read(429, None, ""), "rate limited None");
+        assert_eq!(
+            read(
+                200,
+                Some("3"),
+                r#"{"error":{"code":-32003,"message":"slow down"}}"#
+            ),
+            r#"rate limited Some("3")"#
+        );
+        let unauthorized = read(200, None, r#"{"error":{"code":-32001,"message":"no"}}"#);
+        assert!(
+            unauthorized.ends_with("tenant t refused the API key: no"),
+            "{unauthorized}"
+        );
+        let missing = read(200, None, r#"{"error":{"code":-32601}}"#);
+        assert!(
+            missing.contains("bitdefender_incidents_api_unavailable"),
+            "{missing}"
+        );
+        assert!(
+            missing.contains("tenant t has no createCustomRule"),
+            "{missing}"
+        );
+    }
+
+    #[test]
+    fn the_key_is_masked_in_an_error_and_in_nothing_else() {
+        let body = format!(
+            r#"{{"error":{{"code":5,"message":"bad {KEY}","data":{{"details":"echo {KEY}"}}}}}}"#
+        );
+        assert_eq!(
+            read(200, None, &body),
+            r#"api Some(5) "bad ***" Some("echo ***")"#
+        );
+        let unauthorized = format!(r#"{{"error":{{"code":-32001,"message":"key {KEY}"}}}}"#);
+        assert!(read(200, None, &unauthorized).ends_with("refused the API key: key ***"));
+        let result = format!(r#"{{"result":"{KEY}"}}"#);
+        assert_eq!(read(200, None, &result), format!(r#"done "{KEY}""#));
+    }
 
     #[test]
     fn a_name_conflict_is_read_from_the_details() {
