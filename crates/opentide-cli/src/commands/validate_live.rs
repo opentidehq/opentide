@@ -2688,7 +2688,7 @@ async fn elastic_rule(
         setup.suppression,
         non_enterprise,
     )
-    .map_err(|message| RuleFailure::Other(Early::Failed(message, None)))?;
+    .map_err(|error| RuleFailure::Other(Early::Failed(error.to_string(), None)))?;
     for code in &codes {
         log_advisory(
             code,
