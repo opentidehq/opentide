@@ -4,11 +4,12 @@
 //! The command line lists a tenant's rules through the platform's connector,
 //! and these modules turn each listed rule into the opentide rule document,
 //! its YAML and its file name. They read no tenant, write no file and print
-//! nothing: [`defender`] holds a platform's conversion, and this module what
-//! the platforms share: the file name, the field errors that keep a rule from
+//! nothing: [`defender`] and [`elastic`] hold a platform's conversion, and this module
+//! what the platforms share: the file name, the field errors that keep a rule from
 //! being imported, and the check that the YAML written loads as a rule.
 
 pub mod defender;
+pub mod elastic;
 
 use opentide_compile::json::{Json, Object};
 
