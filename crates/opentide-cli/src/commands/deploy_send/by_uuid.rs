@@ -23,6 +23,8 @@ impl Sender<'_, '_> {
         batches: &[Batch],
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
+        // Refused before a tenant opens: no other platform's rules go by uuid.
+        by_uuid_platform(platform)?;
         self.tenants(TENANTS_AT_ONCE, batches, log, |sender, batch, log| {
             sender.by_uuid_tenant(platform, batch, log)
         })
@@ -344,20 +346,22 @@ impl Sender<'_, '_> {
     ) -> Result<(), Raised> {
         let strategy = self.strategy_of(rule, platform)?;
         let deletion = strategy == StatusStrategy::Deletion;
-        let id = PlatformId::parse(platform);
+        let id = by_uuid_platform(platform)?;
         let request = match id {
-            Some(PlatformId::Sentinel) => self.sentinel_request(platform, batch, rule, deletion)?,
-            Some(PlatformId::MicrosoftDefender) => {
+            PlatformId::Sentinel => self.sentinel_request(platform, batch, rule, deletion)?,
+            PlatformId::MicrosoftDefender => {
                 self.microsoft_defender_request(platform, batch, rule, strategy)?
             }
-            Some(PlatformId::Splunk) => self.splunk_request(platform, batch, rule, deletion)?,
-            Some(PlatformId::CarbonBlackCloud) => {
+            PlatformId::Splunk => self.splunk_request(platform, batch, rule, deletion)?,
+            PlatformId::CarbonBlackCloud => {
                 match self.carbon_black_request(connection, batch, rule)? {
                     Some(request) => request,
                     None => return Ok(()),
                 }
             }
-            _ => self.harfanglab_request(connection, batch, rule, deletion)?,
+            PlatformId::Harfanglab => self.harfanglab_request(connection, batch, rule, deletion)?,
+            // `by_uuid_platform` returns only the five above.
+            _ => return Err(not_by_uuid(platform)),
         };
         let deployer = self.deployer(platform)?;
         let context = self.context(connection);
@@ -369,7 +373,7 @@ impl Sender<'_, '_> {
             // gone": a rule opentide 1.0.0 deployed under the bare uuid may
             // still run there (#1886).
             Err(failed)
-                if id == Some(PlatformId::MicrosoftDefender)
+                if id == PlatformId::MicrosoftDefender
                     && deletion
                     && failed.failure.status == Some(404) =>
             {
@@ -399,19 +403,19 @@ impl Sender<'_, '_> {
                 // `splunk_alert_deleted`: the saved search the tenant had;
                 // `splunk_renamed_search_deleted`: one an earlier name of
                 // the rule left, which the result lists (#1657).
-                Some(PlatformId::Splunk) => {
+                PlatformId::Splunk => {
                     tracing::warn!(name = warning.message.as_str(), "{}", warning.code);
                     if warning.code == opentide_connectors::splunk::RENAMED_DELETED {
                         result.removed.push(warning.message.clone());
                     }
                 }
                 // `report_deleted_with_rule`, `report_auto_deleted`: said, not raised.
-                Some(PlatformId::CarbonBlackCloud) => {
+                PlatformId::CarbonBlackCloud => {
                     tracing::warn!(report = warning.message.as_str(), "{}", warning.code);
                 }
                 // `microsoft_defender_rule_absent`: a DISABLEMENT found no
                 // rule with the rule id; nothing was created.
-                Some(PlatformId::MicrosoftDefender) => {
+                PlatformId::MicrosoftDefender => {
                     self.warned |= warning.raised;
                     tracing::warn!(detail = warning.message.as_str(), "{}", warning.code);
                     if warning.code == opentide_connectors::microsoft_defender::RULE_ABSENT {
@@ -425,7 +429,7 @@ impl Sender<'_, '_> {
         // rename's cleanup may still have deleted old copies (`removed`).
         if failed.is_none() && outcome.unchanged() {
             result.action = Some(UNCHANGED.to_owned());
-        } else if failed.is_none() && id == Some(PlatformId::MicrosoftDefender) && upsert {
+        } else if failed.is_none() && id == PlatformId::MicrosoftDefender && upsert {
             // Defender's `PATCH` first (microsoft-defender-1.0, Deploy): an
             // `upsert` reads as what Graph did, a create after a `404` or an
             // update.
@@ -441,7 +445,7 @@ impl Sender<'_, '_> {
             {
                 result.action = Some(action.to_owned());
             }
-        } else if failed.is_none() && id == Some(PlatformId::Sentinel) && upsert {
+        } else if failed.is_none() && id == PlatformId::Sentinel && upsert {
             // Sentinel reads before it writes (OT-3): an `upsert` reads as
             // what ARM did, a create or an update; none found keeps the plan's.
             if let Some(action) =
@@ -461,6 +465,42 @@ impl Sender<'_, '_> {
     }
 }
 
+/// The platform whose rules [`Sender::by_uuid`] sends: one of the five that
+/// go by uuid. An unknown platform, or one with a sender of its own, is
+/// refused: nothing may fall through to the last of them (#1948). Matched
+/// over every [`PlatformId`], so a platform added to the schema must be
+/// placed here.
+fn by_uuid_platform(platform: &str) -> Result<PlatformId, Raised> {
+    match PlatformId::parse(platform) {
+        Some(
+            id @ (PlatformId::Sentinel
+            | PlatformId::MicrosoftDefender
+            | PlatformId::Splunk
+            | PlatformId::CarbonBlackCloud
+            | PlatformId::Harfanglab),
+        ) => Ok(id),
+        Some(
+            PlatformId::SentinelOne
+            | PlatformId::Crowdstrike
+            | PlatformId::Elastic
+            | PlatformId::Sysdig
+            | PlatformId::Bitdefender
+            | PlatformId::Graylog
+            | PlatformId::Exabeam
+            | PlatformId::GoogleSecops
+            | PlatformId::Datadog,
+        ) => Err(not_by_uuid(platform)),
+        None => Err(super::unknown_platform(platform)),
+    }
+}
+
+/// The refusal of a platform whose rules do not go by uuid.
+fn not_by_uuid(platform: &str) -> Raised {
+    Raised::new(format!(
+        "Cannot deploy to {platform} by uuid: it has a sender of its own"
+    ))
+}
+
 /// A platform with no engine opens nothing: its first rule says so
 /// (`Sender::deployer`).
 struct NoOpen;
@@ -477,5 +517,55 @@ impl Deployer for NoOpen {
                 "no deployment engine",
             )))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Exactly the five by-uuid platforms are taken; each other built-in
+    /// platform is refused as having a sender of its own.
+    #[test]
+    fn by_uuid_takes_its_five_platforms_and_no_other_built_in() {
+        let taken: Vec<&str> = PlatformId::ALL
+            .into_iter()
+            .filter(|id| by_uuid_platform(id.as_str()).is_ok())
+            .map(PlatformId::as_str)
+            .collect();
+        assert_eq!(
+            taken,
+            [
+                "sentinel",
+                "microsoft_defender",
+                "splunk",
+                "harfanglab",
+                "carbon_black_cloud"
+            ]
+        );
+        for id in PlatformId::ALL {
+            if let Err(refused) = by_uuid_platform(id.as_str()) {
+                assert_eq!(
+                    refused.error(),
+                    format!(
+                        "Cannot deploy to {} by uuid: it has a sender of its own",
+                        id.as_str()
+                    )
+                );
+            }
+        }
+    }
+
+    /// A platform opentide does not know is refused, not sent as HarfangLab,
+    /// which the last arm of the by-uuid match used to take (#1948).
+    #[test]
+    fn an_unknown_platform_is_refused_not_sent_as_harfanglab() {
+        for unknown in ["nonesuch", "", "Harfanglab", "harfanglab "] {
+            let refused = by_uuid_platform(unknown).unwrap_err();
+            assert_eq!(
+                refused.error(),
+                format!("Cannot deploy to {unknown}: unknown platform")
+            );
+        }
     }
 }
