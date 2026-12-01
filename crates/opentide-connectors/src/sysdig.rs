@@ -18,6 +18,8 @@
 
 use opentide_compile::Json;
 use opentide_compile::json::Object;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -26,6 +28,7 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
+use crate::reply::{Lenient, Member, Obj};
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
@@ -91,13 +94,25 @@ impl From<ApiError> for Failure {
     }
 }
 
+/// What Sysdig answers to a call it refuses: a `message`, an `error` or
+/// `errors`, as the JSON each is.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    message: Member,
+    #[serde(default)]
+    error: Member,
+    #[serde(default)]
+    errors: Member,
+}
+
 /// Sysdig's error message from a body, else the raw text (`api_error`).
 /// A message that is not a string is written as JSON.
 fn api_error(answer: &Answer) -> String {
-    if let Some(Json::Object(body)) = answer.quotable_json() {
-        for key in ["message", "error", "errors"] {
-            match body.get(key) {
-                Some(Json::Str(text)) if !text.is_empty() => return text.clone(),
+    if let Some(refusal) = answer.read::<Refusal>() {
+        for member in [&refusal.message, &refusal.error, &refusal.errors] {
+            match member.get().map(|value| answer.quoted(value)) {
+                Some(Json::Str(text)) if !text.is_empty() => return text,
                 Some(value) if value.is_filled() => return value.to_compact(),
                 _ => {}
             }
@@ -106,30 +121,66 @@ fn api_error(answer: &Answer) -> String {
     answer.text()
 }
 
+/// What a policies listing answers: a list of policies, or an object that
+/// holds the list at `policies` or `data`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Listing {
+    /// A list.
+    List(Vec<Lenient<Option<Obj<Object>>>>),
+    /// An object.
+    Wrapped(Obj<Wrapper>),
+    /// Anything else: not a list of policies.
+    Other(IgnoredAny),
+}
+
+/// The members of a [`Listing`] object that may hold the list.
+#[derive(Default, Deserialize)]
+struct Wrapper {
+    #[serde(default)]
+    policies: Member<Items>,
+    #[serde(default)]
+    data: Member<Items>,
+}
+
+/// A member that holds the list of policies, or anything else.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Items {
+    /// A list: the entries that are objects are policies.
+    List(Vec<Lenient<Option<Obj<Object>>>>),
+    /// Anything else, `null` included: not a list.
+    Other(IgnoredAny),
+}
+
+impl Default for Items {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
 /// The policies a listing answers: the list itself, or the list at `policies`
 /// (else `data`) of an object, whose entries that are no objects are left out.
-fn policies_in(body: Json, action: &str) -> Result<Vec<Object>, ApiError> {
-    let list = match body {
-        Json::Object(wrapper) => wrapper
-            .get("policies")
-            .or_else(|| wrapper.get("data"))
-            .cloned()
-            .unwrap_or(Json::Array(Vec::new())),
-        other => other,
+fn policies_in(listing: Listing, action: &str) -> Result<Vec<Object>, ApiError> {
+    let items = match listing {
+        Listing::List(items) => Items::List(items),
+        Listing::Wrapped(Obj(wrapper)) => match (wrapper.policies, wrapper.data) {
+            (Member::Present(items), _) | (Member::Absent, Member::Present(items)) => items,
+            (Member::Absent, Member::Absent) => Items::List(Vec::new()),
+        },
+        Listing::Other(_) => Items::Other(IgnoredAny),
     };
-    let Json::Array(items) = list else {
-        return Err(ApiError {
+    match items {
+        Items::List(items) => Ok(items
+            .into_iter()
+            .filter_map(|item| item.0)
+            .map(|Obj(policy)| policy)
+            .collect()),
+        Items::Other(_) => Err(ApiError {
             status: None,
             message: format!("{action}: the response is not a list of policies"),
-        });
-    };
-    Ok(items
-        .into_iter()
-        .filter_map(|item| match item {
-            Json::Object(policy) => Some(policy),
-            _ => None,
-        })
-        .collect())
+        }),
+    }
 }
 
 fn http_failure(action: &str, answer: &Answer) -> ApiError {
@@ -308,11 +359,13 @@ impl<'a> Client<'a> {
         let answer = self
             .send(crate::transport::Method::GET, POLICIES, None)
             .await?;
-        let body = match Self::json(&answer, action) {
-            Ok(body) => body,
-            Err(error) => return Ok(Err(error)),
+        if answer.status >= 300 {
+            return Ok(Err(http_failure(action, &answer)));
+        }
+        let Ok(listing) = serde_json::from_slice::<Listing>(&answer.body) else {
+            return Ok(Err(http_failure(action, &answer)));
         };
-        Ok(policies_in(body, action))
+        Ok(policies_in(listing, action))
     }
 
     /// Replaces a policy (`update_policy`).
@@ -901,13 +954,16 @@ mod tests {
     #[test]
     fn policies_are_the_objects_of_a_list_or_of_its_wrapper() {
         let policies = |body: &str| {
-            policies_in(serde_json::from_str(body).unwrap(), "list policies")
-                .map(|list| {
-                    list.iter()
-                        .map(|policy| Json::Object(policy.clone()).to_compact())
-                        .collect::<Vec<_>>()
-                })
-                .map_err(|error| error.message)
+            policies_in(
+                serde_json::from_str::<Listing>(body).unwrap(),
+                "list policies",
+            )
+            .map(|list| {
+                list.iter()
+                    .map(|policy| Json::Object(policy.clone()).to_compact())
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| error.message)
         };
         let one = Ok(vec![r#"{"id":1,"name":"a"}"#.to_owned()]);
         for body in [
