@@ -296,11 +296,11 @@ impl Sentinel {
         let mut url = Some(first.clone());
         let mut rules = Vec::new();
         while let Some(current) = url.take() {
-            let page = match self
+            let (items, link) = match self
                 .arm(cx, crate::transport::Method::GET, &current, None)
                 .await?
             {
-                Ok(answer) => match answer.json() {
+                Ok(answer) => match page_of(&answer) {
                     Some(page) => page,
                     None => {
                         return Err(ConnectorError::Answer {
@@ -316,15 +316,9 @@ impl Sentinel {
                 },
                 Err(error) => return Ok(Err(error)),
             };
-            if let Some(Json::Array(items)) = page.get("value") {
-                rules.extend(items.iter().cloned());
-            }
-            if let Some(link) = page
-                .get("nextLink")
-                .and_then(Json::as_str)
-                .filter(|link| !link.is_empty())
-            {
-                url = Some(links.follow(link).map_err(refused)?);
+            rules.extend(items);
+            if let Some(link) = link {
+                url = Some(links.follow(&link).map_err(refused)?);
             }
         }
         Ok(Ok(rules))
@@ -385,7 +379,7 @@ impl Sentinel {
                 Some(inner_message(&answer)),
             ));
         }
-        let Some(body) = answer.json() else {
+        let Some((columns, rows, partial, warnings)) = result_of(&answer) else {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
@@ -393,27 +387,6 @@ impl Sentinel {
                 answer.not_json_detail(),
             ));
         };
-        let mut warnings = Vec::new();
-        let partial = body
-            .get("error")
-            .is_some_and(|error| !matches!(error, Json::Null));
-        if partial {
-            warnings.push(format!(
-                "partial result: {}",
-                partial_message(&answer, &body)
-            ));
-        }
-        let tables: &[Json] = match body.get("tables") {
-            Some(Json::Array(tables)) => tables,
-            _ => &[],
-        };
-        if tables.len() > 1 {
-            warnings.push(format!(
-                "the query returned {} tables; showing the first",
-                tables.len()
-            ));
-        }
-        let (columns, rows) = tables.first().map(table).unwrap_or_default();
         let truncated = rows.len() > request.limit;
         Ok(QueryOutcome {
             columns,
@@ -586,6 +559,48 @@ fn is_empty(value: &Json) -> bool {
         Json::Object(members) => members.is_empty(),
         _ => false,
     }
+}
+
+/// A page of ARM's list: the rules it holds and the `nextLink` it names;
+/// `None` when the answer is not JSON.
+fn page_of(answer: &Answer) -> Option<(Vec<Json>, Option<String>)> {
+    let page = answer.json()?;
+    let items = match page.get("value") {
+        Some(Json::Array(items)) => items.clone(),
+        _ => Vec::new(),
+    };
+    let link = page
+        .get("nextLink")
+        .and_then(Json::as_str)
+        .filter(|link| !link.is_empty())
+        .map(str::to_owned);
+    Some((items, link))
+}
+
+/// What Log Analytics' 200 answer `body` holds: its first table's columns and
+/// rows, whether the result is partial, and the warnings the caller shows;
+/// `None` when the answer is not JSON.
+fn result_of(answer: &Answer) -> Option<(Vec<QueryColumn>, Vec<Row>, bool, Vec<String>)> {
+    let body = &answer.json()?;
+    let mut warnings = Vec::new();
+    let partial = body
+        .get("error")
+        .is_some_and(|error| !matches!(error, Json::Null));
+    if partial {
+        warnings.push(format!("partial result: {}", partial_message(answer, body)));
+    }
+    let tables: &[Json] = match body.get("tables") {
+        Some(Json::Array(tables)) => tables,
+        _ => &[],
+    };
+    if tables.len() > 1 {
+        warnings.push(format!(
+            "the query returned {} tables; showing the first",
+            tables.len()
+        ));
+    }
+    let (columns, rows) = tables.first().map(table).unwrap_or_default();
+    Some((columns, rows, partial, warnings))
 }
 
 /// The `error.message` of a partial result, the request's credentials masked
@@ -939,9 +954,239 @@ mod tests {
             r#"{{"error":{{"message":"cut {TEST_BEARER}"}},"tables":[{{"rows":[["{TEST_BEARER}"]]}}]}}"#
         ));
         answer.status = 200;
-        let body = answer.json().unwrap();
-        assert_eq!(partial_message(&answer, &body), "cut ***");
-        assert!(body.to_compact().contains(TEST_BEARER), "rows are data");
+        let (_, rows, partial, warnings) = result_of(&answer).unwrap();
+        assert!(partial);
+        assert_eq!(warnings, ["partial result: cut ***"]);
+        assert_eq!(
+            rows[0].values().next().and_then(Json::as_str),
+            None,
+            "a row without columns holds no cell"
+        );
+        assert!(answer.text().contains("***"), "the text quotes masked");
+        assert!(
+            String::from_utf8_lossy(&answer.body).contains(TEST_BEARER),
+            "rows are data"
+        );
+    }
+
+    /// An answer with `body`, status `status`.
+    fn answered(status: u16, body: &str) -> Answer {
+        let mut answer = answer_to_bearer(body);
+        answer.status = status;
+        answer
+    }
+
+    fn page(body: &str) -> Option<(Vec<String>, Option<String>)> {
+        page_of(&answered(200, body))
+            .map(|(items, link)| (items.iter().map(Json::to_compact).collect::<Vec<_>>(), link))
+    }
+
+    /// What the list reads of a page, whatever its shape: the rules of
+    /// `value` when it is a list, the `nextLink` when it is a non-empty
+    /// string, and nothing for anything else; no page at all when it is not
+    /// JSON.
+    #[test]
+    fn a_page_gives_its_rules_and_its_link_and_ignores_the_rest() {
+        assert_eq!(
+            page(r#"{"value":[{"b":1,"a":2},3],"nextLink":"https://x/y"}"#),
+            Some((
+                vec![r#"{"b":1,"a":2}"#.into(), "3".into()],
+                Some("https://x/y".into())
+            ))
+        );
+        for body in [
+            r#"{"value":{"a":1},"nextLink":""}"#,
+            r#"{"value":"x","nextLink":5}"#,
+            r#"{"value":null,"nextLink":null}"#,
+            r#"{"value":[],"nextLink":[1]}"#,
+            "{}",
+            "[1,2]",
+            "null",
+            "7",
+        ] {
+            assert_eq!(page(body), Some((Vec::new(), None)), "{body}");
+        }
+        assert_eq!(page("<html>"), None);
+        assert_eq!(page(""), None);
+    }
+
+    fn result(
+        body: &str,
+    ) -> (
+        Vec<(String, Option<String>)>,
+        Vec<String>,
+        bool,
+        Vec<String>,
+    ) {
+        let (columns, rows, partial, warnings) = result_of(&answered(200, body)).unwrap();
+        (
+            columns.into_iter().map(|c| (c.name, c.kind)).collect(),
+            rows.iter()
+                .map(|row| Json::Object(row.clone()).to_compact())
+                .collect(),
+            partial,
+            warnings,
+        )
+    }
+
+    /// The first table's columns and rows as the client has always read
+    /// them: a member of the wrong type is a member that is not there.
+    #[test]
+    fn a_result_reads_the_first_table_and_ignores_what_is_not_there() {
+        let table = r#"{"columns":[{"name":"n","type":"long"},{"name":"t","type":"datetime"}],"rows":[[1,"2026-10-27T09:51:00+02:00"],"skipped",[2],[3,"x","extra"]]}"#;
+        let (columns, rows, partial, warnings) = result(&format!(r#"{{"tables":[{table}]}}"#));
+        assert_eq!(
+            columns,
+            [
+                ("n".into(), Some("long".into())),
+                ("t".into(), Some("datetime".into()))
+            ]
+        );
+        assert_eq!(
+            rows,
+            [
+                r#"{"n":1,"t":"2026-10-27T07:51:00.000Z"}"#,
+                r#"{"n":2}"#,
+                r#"{"n":3,"t":"x"}"#
+            ]
+        );
+        assert!(!partial);
+        assert!(warnings.is_empty());
+        // Two tables: the first, and a warning.
+        let (_, rows, _, warnings) = result(&format!(r#"{{"tables":[{table},{table}]}}"#));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(warnings, ["the query returned 2 tables; showing the first"]);
+        // A column that is no object has no name; a numeric name and type are text.
+        let (columns, rows, _, _) =
+            result(r#"{"tables":[{"columns":["x",{"name":7,"type":8},{}],"rows":[[1,2,3]]}]}"#);
+        assert_eq!(
+            columns,
+            [
+                (String::new(), None),
+                ("7".into(), Some("8".into())),
+                (String::new(), None)
+            ]
+        );
+        assert_eq!(rows, [r#"{"":3,"7":2}"#]);
+        // Anything else: no table.
+        for body in [
+            "{}",
+            r#"{"tables":{}}"#,
+            r#"{"tables":"x"}"#,
+            r#"{"tables":[]}"#,
+            r#"{"tables":["x"]}"#,
+            r#"{"tables":[{"columns":5,"rows":5}]}"#,
+            "[1]",
+            "null",
+        ] {
+            assert_eq!(
+                result(body),
+                (Vec::new(), Vec::new(), false, Vec::new()),
+                "{body}"
+            );
+        }
+        assert!(result_of(&answered(200, "<html>")).is_none());
+    }
+
+    /// An `error` is a partial result unless it is `null`, and says its
+    /// `message`, or `null` when it has none.
+    #[test]
+    fn a_partial_result_says_its_message_or_null() {
+        for (body, message) in [
+            (r#"{"error":{"message":"cut"}}"#, "cut"),
+            (r#"{"error":{"message":5}}"#, "5"),
+            (r#"{"error":{"message":null}}"#, "null"),
+            (r#"{"error":{"message":{"a":1}}}"#, r#"{"a":1}"#),
+            (r#"{"error":{}}"#, "null"),
+            (r#"{"error":"cut"}"#, "null"),
+            (r#"{"error":[1]}"#, "null"),
+            (r#"{"error":false}"#, "null"),
+        ] {
+            let (_, _, partial, warnings) = result(body);
+            assert!(partial, "{body}");
+            assert_eq!(warnings, [format!("partial result: {message}")], "{body}");
+        }
+        let (_, _, partial, warnings) = result(r#"{"error":null,"tables":[]}"#);
+        assert!(!partial && warnings.is_empty());
+    }
+
+    /// ARM's `error.code` and `error.message`, each as text when it is
+    /// there; the answer's first 500 characters for a message that is not.
+    #[test]
+    fn an_arm_error_says_its_code_and_message_or_the_text() {
+        let error = |body: &str| arm_error(&answered(409, body));
+        assert_eq!(
+            error(r#"{"error":{"code":"Conflict","message":"busy"}}"#),
+            ("Conflict".into(), "busy".into())
+        );
+        assert_eq!(
+            error(r#"{"error":{"code":404,"message":{"a":1}}}"#),
+            ("404".into(), r#"{"a":1}"#.into())
+        );
+        let text = r#"{"error":{"code":"","message":null}}"#;
+        assert_eq!(error(text), (String::new(), text.into()));
+        for body in [
+            r#"{"error":"oops"}"#,
+            r#"{"error":{}}"#,
+            r#"{"error":[1]}"#,
+            r#"{"other":1}"#,
+            "[1]",
+            "no json",
+        ] {
+            assert_eq!(error(body), (String::new(), body.into()), "{body}");
+        }
+    }
+
+    /// The message of a Log Analytics error: the KQL parser's, the
+    /// error's `code: message (target: …)`, or its HTTP status.
+    #[test]
+    fn a_log_analytics_error_says_the_deepest_message_it_has() {
+        let message = |body: &str| inner_message(&answered(400, body));
+        for (body, expected) in [
+            (
+                r#"{"error":{"code":"c","message":"m","innererror":{"message":"inner","innererror":{"message":"deepest"}}}}"#,
+                "deepest",
+            ),
+            (
+                r#"{"error":{"code":"c","innererror":{"message":"inner"}}}"#,
+                "inner",
+            ),
+            (
+                r#"{"error":{"code":"c","innererror":{"message":"","innererror":{"message":null}}}}"#,
+                "c",
+            ),
+            (r#"{"error":{"code":"c","message":"m"}}"#, "c: m"),
+            (
+                r#"{"error":{"code":"c","message":"m","target":"t"}}"#,
+                "c: m (target: t)",
+            ),
+            (r#"{"error":{"code":"c"}}"#, "c"),
+            (r#"{"error":{"message":"m"}}"#, "m"),
+            (
+                r#"{"error":{"code":5,"message":null,"target":6}}"#,
+                "5 (target: 6)",
+            ),
+            (r#"{"error":{"code":"","message":""}}"#, "HTTP 400"),
+            (r#"{"error":{}}"#, "HTTP 400"),
+            (r#"{"error":{"innererror":"x"}}"#, "HTTP 400"),
+            (
+                r#"{"error":{"innererror":{"innererror":"x","message":"inner"}}}"#,
+                "inner",
+            ),
+            (
+                r#"{"error":"oops"}"#,
+                "Log Analytics answered HTTP 400 Bad Request",
+            ),
+            (
+                r#"{"error":[{"message":"m"}]}"#,
+                "Log Analytics answered HTTP 400 Bad Request",
+            ),
+            ("{}", "Log Analytics answered HTTP 400 Bad Request"),
+            ("[1]", "Log Analytics answered HTTP 400 Bad Request"),
+            ("no json", "Log Analytics answered HTTP 400 Bad Request"),
+        ] {
+            assert_eq!(message(body), expected, "{body}");
+        }
     }
 
     #[test]
