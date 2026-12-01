@@ -45,11 +45,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-
-import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 EXCEPTIONS = ROOT / "crates/testdata/oracles/exceptions.toml"

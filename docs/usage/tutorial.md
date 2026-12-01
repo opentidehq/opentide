@@ -7,7 +7,7 @@ description: Build a complete threat → objective → rule chain, validate it, 
 
 The [quickstart](./quickstart.md) runs commands against an existing repo. This tutorial is different: you will **author a real detection chain from nothing** and take it through the whole lifecycle. By the end you will have a threat, an objective, and a Sentinel rule that reference each other, pass validation, and are ready to deploy.
 
-Budget 15–20 minutes. You need Python 3.10+ and `opentide` installed — see [Installation](./installation.md).
+Budget 15–20 minutes. You need Python 3.11+ and `opentide` installed — see [Installation](./installation.md).
 
 <Callout type="info">
 Everything here mirrors the conformance [fixtures](https://github.com/opentidehq/specifications/blob/main/fixtures/valid). If you get stuck, those files are known-good references.

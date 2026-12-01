@@ -1,7 +1,7 @@
 # The release train (UC-5.5, #840): one version and one tag publish everything
 # opentide ships, with trusted publishing, SBOMs and attestations.
 #
-#   - the PyPI wheels (cp310-abi3: manylinux_2_28 x86_64 and aarch64, macOS
+#   - the PyPI wheels (cp311-abi3: manylinux_2_28 x86_64 and aarch64, macOS
 #     Intel and Apple silicon, Windows x64 and Arm64) and the sdist;
 #   - the crates, in dependency order (scripts/engine/release.py publish), the
 #     `opentide` facade with them;
@@ -748,8 +748,8 @@ jobs:
           # No musl builds: the maintainer's decision (docs/internal/publishing.md).
           if any("musllinux" in name for name in wheels):
               problems.append(f"a musllinux wheel: {wheels}")
-          if not all("-cp310-abi3-" in name for name in wheels):
-              problems.append(f"a wheel is not cp310-abi3: {wheels}")
+          if not all("-cp311-abi3-" in name for name in wheels):
+              problems.append(f"a wheel is not cp311-abi3: {wheels}")
           for problem in problems:
               print(f"::error::Refusing to publish: {problem}")
           sys.exit(1 if problems else 0)

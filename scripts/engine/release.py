@@ -124,14 +124,10 @@ import subprocess
 import sys
 import tarfile
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10, which opentide's tests also run on
-    import tomli as tomllib  # an opentide dependency there
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = ROOT / "Cargo.toml"
@@ -621,8 +617,8 @@ def rate_limit_wait(output: str, now: dt.datetime | None = None) -> int:
     except (TypeError, ValueError):
         return RATE_LIMIT_WAIT
     if retry_at.tzinfo is None:
-        retry_at = retry_at.replace(tzinfo=dt.timezone.utc)
-    now = now or dt.datetime.now(dt.timezone.utc)
+        retry_at = retry_at.replace(tzinfo=dt.UTC)
+    now = now or dt.datetime.now(dt.UTC)
     wait = int((retry_at - now).total_seconds()) + RATE_LIMIT_MARGIN
     return max(RATE_LIMIT_MARGIN, min(wait, RATE_LIMIT_MAX_WAIT))
 

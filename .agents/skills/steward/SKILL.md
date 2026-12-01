@@ -13,7 +13,7 @@ merges cleanly into its base, and no review thread waits on you.
 | Check | What it runs | Reproduce locally |
 |-------|--------------|-------------------|
 | **Lint** | ruff check + format, ty, `uv build`, `twine check`, vocab drift gate (only when bundled vocab/pins/lockfile change) | `scripts/ci-local.sh --quick` |
-| **Test (3.10 … 3.14)** | unit suite, `-n 4`; coverage gate on 3.14 only | `scripts/ci-local.sh` (`--full` adds the gate) |
+| **Test (3.11 … 3.15)** | unit suite, `-n 4`; coverage gate on 3.14 only | `scripts/ci-local.sh` (`--full` adds the gate) |
 | **E2E (3.14, shard N/4)** | `cli_e2e` + `cli_smoke`, split by `.test_durations_e2e` | `uv run pytest tests/ -m "cli_e2e or cli_smoke" -q --no-cov -n 4 --splits 4 --group N --durations-path .test_durations_e2e` |
 | **GitLab CI lint** | glint + gitlab-ci-verify on rendered pipelines | `scripts/ci-local.sh --full` (installs the linters; offline it uses `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR`, else skips the lint and says so) |
 | **CLI Windows smoke** | console launcher + promotion keeping CRLF on NTFS | no local equivalent; reason about it (below) |
@@ -23,8 +23,8 @@ Serial output is easier to read: `PYTEST_WORKERS=0 scripts/ci-local.sh`.
 
 ## Reading failures
 
-- **Only on 3.10** — syntax or stdlib newer than 3.10 (`tomllib`, `typing.Self`, `except*`,
-  PEP 695 generics). The package supports `>=3.10`.
+- **Only on 3.11** — syntax or stdlib newer than 3.11, the floor (PEP 695 generics and
+  `type X = ...`, `itertools.batched`, PEP 701 f-strings). The package supports `>=3.11`.
 - **Only on Windows** — `\` paths, CRLF (`write_text` without `newline=`), case-insensitive
   names (`Objects` vs `objects`), console encoding.
 - **Only under xdist** (the `python` job runs the E2E suite with workers) — run the file; then `PYTEST_WORKERS=0` on the single test. A

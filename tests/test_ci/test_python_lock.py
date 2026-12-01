@@ -1,23 +1,18 @@
 """uv.lock holds no Python package below its security floor.
 
 filelock 4.2.1 fixes GHSA-v4x8-3wr5-3wq8 and sixteen other advisories, and
-needs Python 3.11. pre-commit (through virtualenv and python-discovery) is
-the only thing that takes filelock, so the dev group installs it on 3.11 and
-later only: otherwise uv resolves a Python 3.10 fork that locks filelock
+needs Python 3.11, opentide's floor. pre-commit (through virtualenv and
+python-discovery) is the only thing that takes filelock; were the floor
+lower, uv would resolve a fork for the older Python that locks filelock
 4.1.0. Dependabot reads every version in the lock, forks included.
 """
 
 from __future__ import annotations
 
-import sys
+import tomllib
 from pathlib import Path
 
 import pytest
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - Python 3.10
-    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -37,27 +37,27 @@ glob = "opentide-wasm-web-v*.zip"
 max_bytes = 6_000_000
 
 [[artifact]]
-glob = "opentide-*-cp310-abi3-win_amd64.whl"
+glob = "opentide-*-cp311-abi3-win_amd64.whl"
 max_bytes = 24_190_000
 
 [[artifact]]
-glob = "opentide-*-cp310-abi3-win_arm64.whl"
+glob = "opentide-*-cp311-abi3-win_arm64.whl"
 max_bytes = 22_440_000
 
 [[artifact]]
-glob = "opentide-*-cp310-abi3-manylinux_2_28_x86_64.whl"
+glob = "opentide-*-cp311-abi3-manylinux_2_28_x86_64.whl"
 max_bytes = 22_720_000
 
 [[artifact]]
-glob = "opentide-*-cp310-abi3-manylinux_2_28_aarch64.whl"
+glob = "opentide-*-cp311-abi3-manylinux_2_28_aarch64.whl"
 max_bytes = 21_230_000
 
 [[artifact]]
-glob = "opentide-*-cp310-abi3-macosx_10_12_x86_64.whl"
+glob = "opentide-*-cp311-abi3-macosx_10_12_x86_64.whl"
 max_bytes = 22_090_000
 
 [[artifact]]
-glob = "opentide-*-cp310-abi3-macosx_11_0_arm64.whl"
+glob = "opentide-*-cp311-abi3-macosx_11_0_arm64.whl"
 max_bytes = 20_820_000
 
 [[artifact]]

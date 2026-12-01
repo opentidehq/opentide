@@ -5,7 +5,7 @@
 name = "acme-opentide"
 version = "0.1.0"
 description = "The Acme detection platform for opentide (a sample plugin)"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["opentide[plugins]"]
 
 [project.entry-points."opentide.platforms"]

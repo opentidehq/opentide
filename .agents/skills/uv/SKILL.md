@@ -38,7 +38,7 @@ opentide compiles its analysis engine (`bindings/python/`, PyO3 bindings of the 
 
 - `uv sync` builds the editable install with the `develop` cargo profile (`[tool.uv] config-settings-package`: `build-args = "--profile develop"`) and puts the module in `src/opentide/`, so rustup must be on `PATH` (cargo runs the release `rust-toolchain.toml` pins; the declared `rust-version`, 1.95, which `yara-x-parser` and `yara-x-fmt` need, is not checked by any job). The root `cache-keys` rebuild it when the workspace's manifests, lock, sources or embedded data (`data/catalogs/`, `highlights/`) change. To force a rebuild: `uv sync --reinstall-package opentide`.
 - `maturin develop --uv --profile develop` (with `maturin` from `uvx maturin@1.16.0` or `pipx`) rebuilds the module in place, the same editable install, without a full `uv sync`.
-- `uv build` builds the sdist (`maturin sdist`: the workspace's build inputs, not its test data) and a `cp310-abi3-<platform>` wheel with the same `develop` profile. The published wheels are `release` builds by `.github/workflows/release-pipeline.yml` (PyO3/maturin-action); `uvx maturin@1.16.0 build --release --locked` builds one locally.
+- `uv build` builds the sdist (`maturin sdist`: the workspace's build inputs, not its test data) and a `cp311-abi3-<platform>` wheel with the same `develop` profile. The published wheels are `release` builds by `.github/workflows/release-pipeline.yml` (PyO3/maturin-action); `uvx maturin@1.16.0 build --release --locked` builds one locally.
 - CI's gate builds the wheel once (`maturin build --profile dev` in `build`); the Python jobs run `uv sync --group dev --no-install-project`, `uv pip install` that wheel, copy its `_native` module into `src/opentide/` (the tests import from `src/`) and set `UV_NO_SYNC=1`, so `uv run` never builds the project again, and `OPENTIDE_TEST_WHEELHOUSE`, so the wheel E2E tests install that wheel instead of building one.
 
 ## Dependency groups
@@ -81,15 +81,15 @@ scripts/ci-local.sh            # lint + unit tests at minimum
 
 Watch for resolver walk-backs: `boto3>=1.35` exists because python-dateutil 3.0 once sent
 the resolver back to boto3 0.0.3. `mcp>=2.3,<3` since the MCPServer migration (#581).
-`pre-commit` is in `dev` for Python 3.11 and later only: its virtualenv takes filelock, whose
-security fixes (4.2.1) need 3.11, so a 3.10 fork would lock a vulnerable filelock. Check
+`pre-commit`'s virtualenv takes filelock, whose security fixes (4.2.1) need Python 3.11: a
+`requires-python` below 3.11 would make uv lock a vulnerable filelock for that fork. Check
 `grep -c '^name = "filelock"' uv.lock` is 1 after a refresh.
 
 ## Conventions
 
 - **Always** `uv run …` — do not activate `.venv` manually or call bare `python` / `pip`.
 - Lockfile: `uv.lock` — commit when dependencies change.
-- Python: `requires-python = ">=3.10"`; CI runs 3.14 on every pull request, 3.10–3.13 in the nightly set (`.github/AGENTS.md`).
+- Python: `requires-python = ">=3.11"` (3.11 to 3.15); CI runs 3.14 on every pull request, 3.11–3.13 and 3.15 in the nightly set (`.github/AGENTS.md`).
 - There are no optional extras: `pip install opentide` ships every platform SDK. Day-to-day dev uses `--group dev`. Never add an extra; a new runtime dependency goes in `[project] dependencies`.
 
 ## Hooks

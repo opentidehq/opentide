@@ -10,10 +10,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The script reads pyproject.toml with tomllib (Python 3.11 or later): the
-# release runs it on 3.12.
-pytest.importorskip("tomllib")
-
 
 def _script() -> ModuleType:
     spec = importlib.util.spec_from_file_location(

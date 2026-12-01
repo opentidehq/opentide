@@ -26,7 +26,7 @@ import json
 import os
 import sys
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from opentide.core.errors import Errors
@@ -39,12 +39,12 @@ from opentide.platforms.sentinel_one.deployer import SentinelOneDeploy
 from opentide.query.models import QueryRefused, QueryRequest, TimeWindow
 
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 CHECK_WINDOW = TimeWindow(
-    datetime(2026, 10, 27, 7, 59, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 27, 7, 59, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 QUERIES: list[dict[str, Any]] = [
     {"text": 'event.type = "Process Creation" // slow', "limit": 1},

@@ -15,7 +15,7 @@
 #   - `plan`: the commit (a 40-hex SHA), the versions and the tag;
 #   - `native`: two jobs per platform build everything it ships: the
 #     `opentide` and `opentide-lsp` binaries (Linux and macOS; no standalone
-#     Windows executable ships), the npm addon and the cp310-abi3 wheel,
+#     Windows executable ships), the npm addon and the cp311-abi3 wheel,
 #     grouped where they share their compilation;
 #   - `wasm`: every WebAssembly build, the WASI command line run under wasmtime;
 #   - `sources`: the sdist, every publishable crate built from its package,
@@ -302,7 +302,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l wheelhouse
-          expected="wheelhouse/opentide-${PYPI_VERSION}-cp310-abi3-${TAG}.whl"
+          expected="wheelhouse/opentide-${PYPI_VERSION}-cp311-abi3-${TAG}.whl"
           found=(wheelhouse/*.whl)
           if [[ "${#found[@]}" -ne 1 || "${found[0]}" != "${expected}" ]]; then
             echo "::error::expected ${expected}, found ${found[*]}" >&2
@@ -624,7 +624,7 @@ jobs:
   # Release's assets (engine and product assets, the installer, SHA256SUMS,
   # the asset set and the licence scan), the npm tarballs in publishing order
   # (1-native, 2-package, 3-alias, 4-lsp) with their legal files and licence
-  # scan, and the PyPI dist's shape (one version, six cp310-abi3 wheels, one sdist).
+  # scan, and the PyPI dist's shape (one version, six cp311-abi3 wheels, one sdist).
   assemble:
     name: Assemble (release assets, npm packages, PyPI dist)
     needs: [plan, native, wasm, sources]

@@ -36,7 +36,6 @@ import json
 import pathlib
 import subprocess
 import sys
-
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]

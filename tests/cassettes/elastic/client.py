@@ -29,7 +29,7 @@ import contextlib
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -44,10 +44,10 @@ from opentide.query.models import QueryRefused, QueryRequest, TimeWindow
 
 UUID = "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c00"
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
-NOW = datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=UTC)
 
 QUERIES: list[dict[str, Any]] = [
     {"text": "FROM logs-* // no LIMIT here", "language": "esql", "limit": 1},

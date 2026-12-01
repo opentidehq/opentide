@@ -32,7 +32,7 @@ run-name: >-
 #   coverage, the benchmarks, the vendor-parser oracles, the fuzz targets,
 #   the Elastic sweep, the LSP clients) and the Windows CLI smoke on the
 #   release build's wheel. It never gates; a failure opens or updates one
-#   issue labelled `nightly-failure`. Python 3.10-3.13 and the full E2E set
+#   issue labelled `nightly-failure`. Python 3.11-3.15 and the full E2E set
 #   (`python-matrix`) run on release pull requests and the nightly.
 #
 # Byte-for-byte comparison with the frozen Python CLI is no requirement
@@ -420,7 +420,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
       # One interpreter for PyO3's configuration: the binding is abi3, so the
-      # extension serves every Python from 3.10.
+      # extension serves every Python from 3.11.
       PYO3_PYTHON: /usr/bin/python3
       RUSTC_WRAPPER: sccache
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
@@ -467,7 +467,7 @@ jobs:
 
   # The stubs of opentide._native.models and opentide._native.sdk, which
   # `lint`'s ty reads, are generated from the extension (UC-1.9, ADR 0011;
-  # UC-5.2b): xtask builds it with PyO3's introspection data, as Python 3.10
+  # UC-5.2b): xtask builds it with PyO3's introspection data, as Python 3.11
   # (the abi3 floor) sees it, and fails when a committed stub differs. When
   # the binding, opentide-schema, the facade, the stubs or the generator
   # change (`stubs`: scripts/ci/changes.py), and on every push and nightly.
@@ -508,15 +508,15 @@ jobs:
       - name: Install mold
         run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
 
-      - name: Python 3.10
-        id: python310
+      - name: Python 3.11
+        id: python311
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.10"
+          python-version: "3.11"
 
       - name: Generated stubs are up to date
         env:
-          PYO3_PYTHON: ${{ steps.python310.outputs.python-path }}
+          PYO3_PYTHON: ${{ steps.python311.outputs.python-path }}
         run: cargo xtask stubs --check
 
       - name: Save the compiler cache
@@ -666,7 +666,7 @@ jobs:
       CARGO_TERM_COLOR: always
       INSTA_UPDATE: "no"
       # One interpreter for PyO3's configuration: the binding is abi3, so the
-      # extension serves every Python from 3.10.
+      # extension serves every Python from 3.11.
       PYO3_PYTHON: /usr/bin/python3
       # sccache without CARGO_PRIMARY_PACKAGE (the script says why).
       RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci/rustc-wrapper/sccache
@@ -903,7 +903,8 @@ jobs:
   # the facade's API, pyproject, uv.lock, tests/ but test_ci and
   # the wheel-less docs tests): a Rust-only change builds no wheel and runs no
   # pytest, the Rust tests cover it. Every push runs it; a release pull
-  # request and the nightly add Python 3.10-3.13 and the `full_set` E2E tests.
+  # request and the nightly add Python 3.11-3.13 and 3.15 and the `full_set`
+  # E2E tests.
   python:
     name: Python (3.14, package and E2E, coverage)
     needs: [changes, native]
@@ -1771,15 +1772,15 @@ jobs:
       # `release` label, Run workflow with scope `release`), not the nightly's.
       av-gate: ${{ needs.changes.outputs.release == 'true' }}
 
-  # The other supported Pythons, the oldest (3.10) included, on `native`'s
-  # abi3 wheel (`python`'s run without coverage), one after another in one
-  # job, then the E2E tests too slow for every pull request, marked
+  # The other supported Pythons (3.11, the oldest, to 3.13, and 3.15), on
+  # `native`'s abi3 wheel (`python`'s run without coverage), one after
+  # another in one job, then the E2E tests too slow for every pull request, marked
   # `full_set` (the platform plugin on opentide installed from its wheel,
   # UC-4.5c, #835), on 3.14. Release pull requests and the nightly. Each
   # Python's run is a log group of its own and a failed one an error
   # annotation naming it; the job fails when any did.
   python-matrix:
-    name: Python 3.10-3.13 and the full E2E set
+    name: Python 3.11-3.15 and the full E2E set
     needs: [changes, native]
     if: needs.changes.outputs.mode == 'nightly' || needs.changes.outputs.release == 'true'
     runs-on: ubuntu-latest
@@ -1803,10 +1804,10 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: |
-            3.10
             3.11
             3.12
             3.13
+            3.15
             ${{ env.COVERAGE_PYTHON }}
       # cargo for the tests that read the workspace's metadata; the full set's
       # tests build wheels of their own.
@@ -1823,11 +1824,11 @@ jobs:
         run: unzip -j -o .native/opentide-*.whl 'opentide/_native.abi3.so' -d src/opentide
       # One environment per Python (UV_PROJECT_ENVIRONMENT), each with the
       # dependencies and the build's wheel.
-      - name: Pytest on Python 3.10 to 3.13
+      - name: Pytest on Python 3.11 to 3.13 and 3.15
         run: |
           set -uo pipefail
           failed=()
-          for version in 3.10 3.11 3.12 3.13; do
+          for version in 3.11 3.12 3.13 3.15; do
             echo "::group::Python ${version}"
             export UV_PROJECT_ENVIRONMENT="${RUNNER_TEMP}/venv-${version}"
             if uv sync --python "${version}" --group dev --no-install-project \

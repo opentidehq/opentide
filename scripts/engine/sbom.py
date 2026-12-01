@@ -167,7 +167,7 @@ def reproducible(bom: Bom, epoch: str | None) -> Bom:
     bom = json.loads(json.dumps(bom))
     bom.pop("serialNumber", None)
     if epoch:
-        moment = datetime.datetime.fromtimestamp(int(epoch), tz=datetime.timezone.utc)
+        moment = datetime.datetime.fromtimestamp(int(epoch), tz=datetime.UTC)
         bom.setdefault("metadata", {})["timestamp"] = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
     return bom
 

@@ -39,9 +39,8 @@ import pathlib
 import subprocess
 import sys
 import tempfile
-import urllib.request
-
 import tomllib
+import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]

@@ -2,7 +2,7 @@
 
 The Python interpreter running opentide.
 
-Reported by `opentide doctor`. Fails when it is older than 3.10.
+Reported by `opentide doctor`. Fails when it is older than 3.11.
 
 ## Example
 
@@ -12,4 +12,4 @@ Reported by `opentide doctor`. Fails when it is older than 3.10.
 
 ## How to fix
 
-Install Python 3.10 or later and reinstall opentide with it (`uv tool install opentide`, or `pipx install --python python3.12 opentide`).
+Install Python 3.11 or later and reinstall opentide with it (`uv tool install opentide`, or `pipx install --python python3.12 opentide`).

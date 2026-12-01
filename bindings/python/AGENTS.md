@@ -31,7 +31,7 @@ needs goes into the facade's API first. It inherits the workspace lints, `unsafe
 
 - A thin wrapper: each function converts arguments, calls one engine function and converts the
   result. Logic in a binding fails review (plan §4).
-- abi3 from CPython 3.10 (`abi3-py310`): one wheel per platform; no API outside the stable ABI.
+- abi3 from CPython 3.11 (`abi3-py311`): one wheel per platform; no API outside the stable ABI.
 - The stub `src/opentide/_native/__init__.pyi` matches the module: update it with every change to
   `src/lib.rs` (ty checks the Python side against it). The submodule `models`
   (`opentide-schema`'s classes, UC-1.9, ADR 0011) has a generated stub,
@@ -65,7 +65,7 @@ sources or compiled-in data change (`cache-keys` in `pyproject.toml`). `scripts/
 - Add logic, caching or I/O here: it belongs in the engine crates.
 - Hand-edit `src/opentide/_native.*.so`; it is built, and gitignored.
 - Change `crate-type`, the module name `_native` or the abi3 feature: `[tool.maturin]` and the
-  release wheels (`cp310-abi3`) depend on them.
+  release wheels (`cp311-abi3`) depend on them.
 - Give the crate a version of its own: the package's is the workspace's, which
   `scripts/engine/release.py pypi-version` overrides in a candidate's or a CI build's checkout.
 

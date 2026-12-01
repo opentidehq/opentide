@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from opentide.models.system_config import ConfigurationModels as C
@@ -30,8 +30,8 @@ from opentide.query.models import QueryRefused, QueryRequest, TimeWindow
 
 #: The window every recorded search covers.
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=UTC),
 )
 #: The stand-in's streams and the id it hands the first definition.
 STREAM_ID = "65f0c0ffee0123456789abcd"

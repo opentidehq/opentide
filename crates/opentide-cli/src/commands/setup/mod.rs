@@ -1046,9 +1046,9 @@ pub(crate) fn check_pipeline_values(args: &CiArgs) -> Result<(), Box<Report>> {
     }
     if !is_supported_python(&args.python_version, args.provider) {
         let hint = if args.provider == Provider::GitLab {
-            "use 3.10 or later, as 3.12 or 3.12.4 (GitLab's job image `python:<version>-slim` needs a version, not 3.x)"
+            "use 3.11 or later, as 3.12 or 3.12.4 (GitLab's job image `python:<version>-slim` needs a version, not 3.x)"
         } else {
-            "use 3.10 or later, as 3.12, 3.12.4 or 3.x"
+            "use 3.11 or later, as 3.12, 3.12.4 or 3.x"
         };
         return Err(bad_parameter(
             &format!(
@@ -1064,7 +1064,7 @@ pub(crate) fn check_pipeline_values(args: &CiArgs) -> Result<(), Box<Report>> {
 
 /// A Python version the jobs of `provider` can install opentide on, as the
 /// provider reads it: `3.<minor>` or `3.<minor>.<patch>` in digits without
-/// a leading zero, minor 10 or later (the package's `requires-python`), or
+/// a leading zero, minor 11 or later (the package's `requires-python`), or
 /// `3.x` (the latest 3) on GitHub and Azure, whose setup steps take it; a
 /// GitLab job runs the image `python:<version>-slim`, and `python:3.x-slim`
 /// does not exist.
@@ -1082,7 +1082,7 @@ pub fn is_supported_python(version: &str, provider: Provider) -> bool {
     matches!(parts.len(), 2 | 3)
         && parts.iter().all(number)
         && parts[0] == "3"
-        && parts[1].parse::<u16>().is_ok_and(|minor| minor >= 10)
+        && parts[1].parse::<u16>().is_ok_and(|minor| minor >= 11)
 }
 
 /// `opentide setup ci <provider>`.
@@ -1369,7 +1369,7 @@ mod tests {
     #[test]
     fn python_versions_the_pipeline_can_hold() {
         let all = [Provider::GitHub, Provider::GitLab, Provider::Azure];
-        for good in ["3.10", "3.12", "3.13.1", "3.14", "3.12.0"] {
+        for good in ["3.11", "3.12", "3.13.1", "3.14", "3.15", "3.12.0"] {
             assert!(all.iter().all(|p| is_supported_python(good, *p)), "{good}");
         }
         // 3.x is the latest 3 to setup-python and UsePythonVersion, as in
@@ -1380,6 +1380,7 @@ mod tests {
         for bad in [
             "2.7",
             "3.9",
+            "3.10",
             "3",
             "3.",
             "3.X",

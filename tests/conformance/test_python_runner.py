@@ -215,8 +215,8 @@ def _connect(tenant: Mapping[str, Any], urls: Mapping[str, str]) -> Connection |
 
 
 def _instant(text: str | None) -> datetime | None:
-    """An RFC 3339 instant of the manifest (``...Z``, which Python 3.10 does not read)."""
-    return None if text is None else datetime.fromisoformat(text.replace("Z", "+00:00"))
+    """An RFC 3339 instant of the manifest (``...Z``)."""
+    return None if text is None else datetime.fromisoformat(text)
 
 
 def _query(result: QueryResult) -> dict[str, Any]:

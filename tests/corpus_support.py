@@ -7,17 +7,12 @@ exercise the real corpus instead of mocking the registry.
 from __future__ import annotations
 
 import shutil
-import sys
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - Python 3.10
-    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 TIDE_CORPUS_ROOT = ROOT / "tests/fixtures/tide_corpus/current"

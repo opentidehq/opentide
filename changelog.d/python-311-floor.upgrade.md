@@ -1,0 +1,1 @@
+1. If you run opentide on Python 3.10, install it on Python 3.11 or later: `uv tool install --python 3.12 opentide`, or `pipx install --python python3.12 opentide`. If a pipeline that `opentide setup ci` wrote runs Python 3.10, write it again with `--python-version 3.12` (or any version from 3.11).

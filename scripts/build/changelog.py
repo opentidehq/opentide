@@ -21,8 +21,8 @@ and for the crates' file the same under a ``#### `<crate>``` (or ``#### Across c
 each fragment's entries go to the end of their part under ``## [Unreleased]``, in the parts' fixed
 order, in file-name order, and the fragment is deleted. ``release.py check`` refuses a release
 while any fragment is left. Entries written straight under ``## [Unreleased]`` keep working: fold
-adds to what is there. Standard library only (``tomllib``, Python 3.11 and later, for ``check``'s
-crate names).
+adds to what is there. Standard library only (``tomllib`` reads the crate names ``check`` holds
+the crates' fragments to).
 """
 
 from __future__ import annotations
@@ -30,14 +30,10 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tomllib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-
-try:
-    import tomllib
-except ImportError:  # Python 3.10: the crate names are not checked
-    tomllib = None
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -106,10 +102,8 @@ def fragment_paths(root: Path, product: Product) -> list[Path]:
     return sorted(found, key=lambda p: _natural(p.name))
 
 
-def published_crates(root: Path) -> set[str] | None:
-    """The workspace's crates that reach crates.io, or None when no TOML reader is installed."""
-    if tomllib is None:
-        return None
+def published_crates(root: Path) -> set[str]:
+    """The workspace's crates that reach crates.io."""
     workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
     names: set[str] = set()
     for member in workspace["workspace"]["members"]:

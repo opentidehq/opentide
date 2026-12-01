@@ -44,7 +44,7 @@ of a run on this commit (wheels, `npm-packages`, the binaries; development versi
   (cd "$REPO" && pipx run maturin==1.16.0 build --locked --out "$OUT/dist")
   ```
   `uvx maturin==1.16.0` does the same where `pipx` is not installed (`uv` is the dev setup's).
-  Expected: `$OUT/dist/opentide-$V-cp310-abi3-<platform>.whl`.
+  Expected: `$OUT/dist/opentide-$V-cp311-abi3-<platform>.whl`.
 - [ ] **npm packages** (this machine's native package, with its addon):
   ```bash
   git -C "$REPO" worktree add --detach "$OUT/npm-tree" HEAD

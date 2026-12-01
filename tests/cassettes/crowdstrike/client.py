@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from opentide.models.system_config import ConfigurationModels as C
@@ -24,8 +24,8 @@ from opentide.platforms.crowdstrike.client import CrowdstrikeService, DetectionR
 from opentide.query.models import QueryRefused, QueryRequest, QueryTimedOut, TimeWindow
 
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=UTC),
 )
 
 

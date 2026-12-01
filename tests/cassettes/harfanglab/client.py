@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -29,8 +29,8 @@ from opentide.query.models import QueryRefused, QueryRequest, TimeWindow
 
 RULE_ID = "00000000-0000-4000-8003-000000000007"
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=UTC),
 )
 SIGMA_CONTENT = (
     "title: 'Mimikatz: sekurlsa — Ünïcode'\n"
