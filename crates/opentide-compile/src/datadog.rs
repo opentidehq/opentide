@@ -18,9 +18,10 @@
 
 use opentide_schema::objects::platform::datadog::{
     DEFAULT_KEEP_ALIVE, DEFAULT_MAX_DURATION, DEFAULT_METHOD, DEFAULT_NEW_VALUE_LEARNING,
-    DEFAULT_WINDOW, anomaly_learning_hours, bucket_seconds, days, default_query_name, tag_problem,
-    window_seconds,
+    DEFAULT_WINDOW, DatadogCase, DatadogConfig, DatadogDetection, DatadogMethod, DatadogQuery,
+    anomaly_learning_hours, bucket_seconds, days, default_query_name, tag_problem, window_seconds,
 };
+use serde::Serialize;
 
 use crate::Context;
 use crate::attack;
@@ -29,6 +30,7 @@ use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
+use crate::typed;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "datadog";
@@ -96,41 +98,26 @@ pub struct DatadogRule {
     pub body: Json,
 }
 
-/// A key of a block table, a null read as the key left out.
-fn field<'j>(table: &'j Json, key: &str) -> Option<&'j Json> {
-    table.get(key).filter(|value| !value.is_null())
+/// A text the block sets, not empty.
+fn set(value: Option<&String>) -> Option<&str> {
+    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
-/// A string field that is set and not empty.
-fn text<'j>(table: &'j Json, key: &str) -> Option<&'j str> {
-    field(table, key)
-        .and_then(Json::as_str)
-        .filter(|value| !value.is_empty())
-}
-
-/// A window-valued field's text: a string, or the number `0`.
-fn window_text<'j>(table: &'j Json, key: &str) -> Option<&'j str> {
-    match field(table, key) {
-        Some(Json::Str(text)) => Some(text),
-        Some(Json::Int(0)) => Some("0"),
-        _ => None,
-    }
-}
-
-/// A list field's items, or none.
-fn items<'j>(table: &'j Json, key: &str) -> &'j [Json] {
-    match field(table, key) {
-        Some(Json::Array(items)) => items,
-        _ => &[],
-    }
+/// The text of a model's closed set (`DatadogMethod`, `DatadogSource`, …) as
+/// the block writes it.
+fn literal<T: Serialize>(value: &T) -> String {
+    Json::from_serialize(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 /// A list of strings, as the API takes it.
-fn strings(values: &[Json]) -> Json {
+fn strings(values: &[String]) -> Json {
     Json::Array(
         values
             .iter()
-            .map(|value| Json::to_text(value).into())
+            .map(|value| Json::from(value.as_str()))
             .collect(),
     )
 }
@@ -149,6 +136,17 @@ fn block_of(rule: &Rule) -> Result<&Json, CompileError> {
     })
 }
 
+/// The rule's block as the model `opentide validate` checks it with
+/// (`DatadogConfig`, #1951; `typed::read_block`): a block the model refuses
+/// fails with the field path the rule wrote and the model's reason
+/// (`configurations.datadog.cases: Field required`). A block whose only
+/// faults are values a field's or the block's own check refuses
+/// (`read_block`'s note: a window, a tag, a condition) is compiled as before:
+/// `validate` reports them, and the compile refuses what it cannot send.
+fn typed_block(rule: &Rule) -> Result<DatadogConfig, CompileError> {
+    typed::read_block(block_of(rule)?, PLATFORM, DISPLAY)
+}
+
 /// The strategy the block's status maps to.
 pub fn strategy(cx: &Context<'_>, rule: &Rule) -> Result<StatusStrategy, CompileError> {
     let status = block_of(rule)?
@@ -158,15 +156,25 @@ pub fn strategy(cx: &Context<'_>, rule: &Rule) -> Result<StatusStrategy, Compile
 }
 
 /// The block's `name`, else the opentide rule's.
-pub fn rule_name<'a>(rule_name: &'a str, block: &'a Json) -> &'a str {
-    text(block, "name").unwrap_or(rule_name)
+pub fn rule_name<'a>(rule_name: &'a str, block: &'a DatadogConfig) -> &'a str {
+    Some(block.name.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(rule_name)
 }
 
 /// The block's method, as written (`threshold` when unset).
-fn method(block: &Json) -> &str {
-    field(block, "detection")
-        .and_then(|detection| text(detection, "method"))
-        .unwrap_or(DEFAULT_METHOD)
+fn method(block: &DatadogConfig) -> &'static str {
+    match block
+        .detection
+        .as_ref()
+        .and_then(|detection| detection.method)
+    {
+        None => DEFAULT_METHOD,
+        Some(DatadogMethod::Threshold) => "threshold",
+        Some(DatadogMethod::NewValue) => "new_value",
+        Some(DatadogMethod::Anomaly) => "anomaly",
+        Some(DatadogMethod::ImpossibleTravel) => "impossible_travel",
+    }
 }
 
 /// Seconds of a window-valued text, or the error naming the key.
@@ -176,36 +184,39 @@ fn seconds(value: &str, key: &str) -> Result<Json, CompileError> {
         .ok_or_else(|| failed(&format!("{key} {value:?} is not a Datadog window")))
 }
 
-fn query(index: usize, query: &Json, method: &str) -> Json {
+fn query(index: usize, query: &DatadogQuery, method: &str) -> Json {
     let mut out = Object::new();
-    let new_value = items(query, "new_value");
-    let is_new_value = field(query, "new_value").is_some();
+    let is_new_value = query.new_value.is_some();
     if !is_new_value {
-        let name = text(query, "name").map_or_else(|| default_query_name(index), str::to_owned);
+        let name =
+            set(query.name.as_ref()).map_or_else(|| default_query_name(index), str::to_owned);
         out.insert("name".into(), name.into());
     }
-    let search = field(query, "query").map(Json::to_text).unwrap_or_default();
-    out.insert("query".into(), search.trim().into());
-    out.insert(
-        "dataSource".into(),
-        data_source(text(query, "from").unwrap_or("logs")).into(),
-    );
+    out.insert("query".into(), query.query.trim().into());
+    let from = query
+        .from_
+        .as_ref()
+        .map_or_else(|| "logs".to_owned(), literal);
+    out.insert("dataSource".into(), data_source(&from).into());
     let (aggregation, metrics, distinct): (&str, Option<Json>, Option<Json>) =
         if method == "impossible_travel" {
             ("geo_data", Some(vec![GEO_FIELD.to_owned()].into()), None)
-        } else if is_new_value {
+        } else if let Some(new_value) = &query.new_value {
             ("new_value", Some(strings(new_value)), None)
-        } else if let Some(field) = text(query, "count_distinct") {
+        } else if let Some(field) = set(query.count_distinct.as_ref()) {
             ("cardinality", None, Some(vec![field.to_owned()].into()))
-        } else if let Some(field) = text(query, "sum") {
+        } else if let Some(field) = set(query.sum.as_ref()) {
             ("sum", Some(vec![field.to_owned()].into()), None)
-        } else if let Some(field) = text(query, "max") {
+        } else if let Some(field) = set(query.max.as_ref()) {
             ("max", Some(vec![field.to_owned()].into()), None)
         } else {
             ("count", None, None)
         };
     out.insert("aggregation".into(), aggregation.into());
-    out.insert("groupByFields".into(), strings(items(query, "group_by")));
+    out.insert(
+        "groupByFields".into(),
+        strings(query.group_by.as_deref().unwrap_or_default()),
+    );
     out.insert(
         "distinctFields".into(),
         distinct.unwrap_or_else(|| Json::Array(Vec::new())),
@@ -213,7 +224,7 @@ fn query(index: usize, query: &Json, method: &str) -> Json {
     if let Some(metrics) = metrics {
         out.insert("metrics".into(), metrics);
     }
-    if field(query, "keep_missing_groups").is_some_and(Json::is_true) {
+    if query.keep_missing_groups == Some(true) {
         out.insert("hasOptionalGroupByFields".into(), Json::Bool(true));
     }
     Json::Object(out)
@@ -221,9 +232,9 @@ fn query(index: usize, query: &Json, method: &str) -> Json {
 
 /// A case's `status`: its `severity`, else `response.alert_severity`'s, else
 /// `info`.
-pub fn case_status(rule: &Rule, case: &Json) -> String {
-    if let Some(severity) = text(case, "severity") {
-        return severity.to_owned();
+pub fn case_status(rule: &Rule, case: &DatadogCase) -> String {
+    if let Some(severity) = &case.severity {
+        return literal(severity);
     }
     rule.response()
         .and_then(|response| response.get("alert_severity"))
@@ -265,56 +276,51 @@ fn notification(entry: &str, tenant: Option<&Json>, uuid: &str) -> Result<String
 
 fn case(
     rule: &Rule,
-    case: &Json,
+    case: &DatadogCase,
     strategy: StatusStrategy,
     tenant: Option<&Json>,
 ) -> Result<Json, CompileError> {
     let mut out = Object::new();
-    out.insert(
-        "name".into(),
-        field(case, "name")
-            .map(Json::to_text)
-            .unwrap_or_default()
-            .into(),
-    );
+    out.insert("name".into(), case.name.clone().unwrap_or_default().into());
     out.insert("status".into(), case_status(rule, case).into());
-    if let Some(condition) = text(case, "condition") {
+    if let Some(condition) = set(case.condition.as_ref()) {
         out.insert("condition".into(), condition.trim().into());
     }
     let notifications = if strategy == StatusStrategy::Preview {
         Vec::new()
     } else {
-        items(case, "notify")
+        case.notify
             .iter()
-            .map(|entry| notification(&Json::to_text(entry), tenant, &rule.uuid).map(Json::Str))
+            .flatten()
+            .map(|entry| notification(entry, tenant, &rule.uuid).map(Json::Str))
             .collect::<Result<Vec<_>, _>>()?
     };
     out.insert("notifications".into(), Json::Array(notifications));
     Ok(Json::Object(out))
 }
 
-fn options(block: &Json) -> Result<Json, CompileError> {
-    let detection = field(block, "detection");
-    let signal = field(block, "signal");
+fn options(block: &DatadogConfig) -> Result<Json, CompileError> {
+    let detection = block.detection.as_ref();
+    let signal = block.signal.as_ref();
     let method = method(block);
     let mut out = Object::new();
     out.insert("detectionMethod".into(), detection_method(method).into());
     let window = detection
-        .and_then(|detection| window_text(detection, "window"))
+        .and_then(|detection| detection.window.as_deref())
         .unwrap_or(DEFAULT_WINDOW);
     out.insert(
         "evaluationWindow".into(),
         seconds(window, "detection.window")?,
     );
     let keep_alive = signal
-        .and_then(|signal| window_text(signal, "keep_alive"))
+        .and_then(|signal| signal.keep_alive.as_deref())
         .unwrap_or(DEFAULT_KEEP_ALIVE);
     out.insert(
         "keepAlive".into(),
         seconds(keep_alive, "signal.keep_alive")?,
     );
     let max_duration = signal
-        .and_then(|signal| window_text(signal, "max_duration"))
+        .and_then(|signal| signal.max_duration.as_deref())
         .unwrap_or(DEFAULT_MAX_DURATION);
     out.insert(
         "maxSignalDuration".into(),
@@ -322,11 +328,7 @@ fn options(block: &Json) -> Result<Json, CompileError> {
     );
     out.insert(
         "decreaseCriticalityBasedOnEnv".into(),
-        Json::Bool(
-            signal
-                .and_then(|signal| field(signal, "downgrade_non_production"))
-                .is_some_and(Json::is_true),
-        ),
+        Json::Bool(signal.is_some_and(|signal| signal.downgrade_non_production == Some(true))),
     );
     method_options(method, detection, &mut out)?;
     Ok(Json::Object(out))
@@ -337,10 +339,11 @@ fn options(block: &Json) -> Result<Json, CompileError> {
 /// sets: the defaults are unverified) or `impossibleTravelOptions`.
 fn method_options(
     method: &str,
-    detection: Option<&Json>,
+    detection: Option<&DatadogDetection>,
     out: &mut Object,
 ) -> Result<(), CompileError> {
-    let detection_text = |key: &str| detection.and_then(|detection| text(detection, key));
+    let forget_after = detection.and_then(|detection| set(detection.forget_after.as_ref()));
+    let learning = detection.and_then(|detection| set(detection.learning.as_ref()));
     let day_count = |value: &str, low: i64, key: &str| {
         days(value, low)
             .map(Json::Int)
@@ -349,7 +352,7 @@ fn method_options(
     match method {
         "new_value" => {
             let mut new_value = Object::new();
-            let forget = detection_text("forget_after")
+            let forget = forget_after
                 .ok_or_else(|| failed("method: new_value needs detection.forget_after"))?;
             new_value.insert(
                 "forgetAfter".into(),
@@ -359,7 +362,7 @@ fn method_options(
             new_value.insert(
                 "learningDuration".into(),
                 day_count(
-                    detection_text("learning").unwrap_or(DEFAULT_NEW_VALUE_LEARNING),
+                    learning.unwrap_or(DEFAULT_NEW_VALUE_LEARNING),
                     0,
                     "detection.learning",
                 )?,
@@ -368,7 +371,7 @@ fn method_options(
         }
         "anomaly" => {
             let mut anomaly = Object::new();
-            if let Some(bucket) = detection_text("bucket") {
+            if let Some(bucket) = detection.and_then(|detection| set(detection.bucket.as_ref())) {
                 anomaly.insert(
                     "bucketDuration".into(),
                     bucket_seconds(bucket).map(Json::Int).ok_or_else(|| {
@@ -376,7 +379,7 @@ fn method_options(
                     })?,
                 );
             }
-            if let Some(learning) = detection_text("learning") {
+            if let Some(learning) = learning {
                 anomaly.insert(
                     "learningDuration".into(),
                     anomaly_learning_hours(learning)
@@ -389,14 +392,13 @@ fn method_options(
                         })?,
                 );
             }
-            if let Some(tolerance) = detection.and_then(|detection| field(detection, "tolerance")) {
-                anomaly.insert("detectionTolerance".into(), tolerance.clone());
+            if let Some(tolerance) = detection.and_then(|detection| detection.tolerance) {
+                anomaly.insert("detectionTolerance".into(), Json::Int(tolerance));
             }
             out.insert("anomalyDetectionOptions".into(), Json::Object(anomaly));
         }
         "impossible_travel" => {
             let mut travel = Object::new();
-            let learning = detection_text("learning");
             travel.insert(
                 "baselineUserLocations".into(),
                 Json::Bool(learning.is_some()),
@@ -407,10 +409,7 @@ fn method_options(
                     day_count(learning, 1, "detection.learning")?,
                 );
             }
-            if detection
-                .and_then(|detection| field(detection, "detect_ip_transitions"))
-                .is_some_and(Json::is_true)
-            {
+            if detection.is_some_and(|detection| detection.detect_ip_transitions == Some(true)) {
                 travel.insert("detectIpTransition".into(), Json::Bool(true));
             }
             out.insert("impossibleTravelOptions".into(), Json::Object(travel));
@@ -427,27 +426,32 @@ pub fn escape_template(text: &str) -> String {
 }
 
 /// The query and its cases in words, for the derived message's Strategy.
-fn strategy_text(block: &Json) -> String {
+fn strategy_text(block: &DatadogConfig) -> String {
     let method = method(block);
     let mut lines = Vec::new();
-    for (index, query) in items(block, "queries").iter().enumerate() {
-        let name = text(query, "name").map_or_else(|| default_query_name(index), str::to_owned);
-        let search = field(query, "query").map(Json::to_text).unwrap_or_default();
+    for (index, query) in block.queries.iter().enumerate() {
+        let name =
+            set(query.name.as_ref()).map_or_else(|| default_query_name(index), str::to_owned);
+        let from = query
+            .from_
+            .as_ref()
+            .map_or_else(|| "logs".to_owned(), literal);
         lines.push(format!(
-            "- Query `{name}` searches {}: `{}`",
-            text(query, "from").unwrap_or("logs"),
-            escape_template(search.trim()).replace('`', "'")
+            "- Query `{name}` searches {from}: `{}`",
+            escape_template(query.query.trim()).replace('`', "'")
         ));
     }
-    let window = field(block, "detection")
-        .and_then(|detection| window_text(detection, "window"))
+    let window = block
+        .detection
+        .as_ref()
+        .and_then(|detection| detection.window.as_deref())
         .unwrap_or(DEFAULT_WINDOW);
     lines.push(format!(
         "- Detection method: {method}, over a {window} window."
     ));
-    for case in items(block, "cases") {
-        let label = text(case, "name").unwrap_or("A case");
-        match text(case, "condition") {
+    for case in &block.cases {
+        let label = set(case.name.as_ref()).unwrap_or("A case");
+        match set(case.condition.as_ref()) {
             Some(condition) => lines.push(format!(
                 "- {}: `{}`",
                 escape_template(label),
@@ -461,7 +465,7 @@ fn strategy_text(block: &Json) -> String {
 
 /// The message when the block has none (RFC §7.3): Goal, Strategy and Triage
 /// and response, in the sections Datadog's own rules use.
-pub fn derive_message(rule: &Rule, block: &Json) -> String {
+pub fn derive_message(rule: &Rule, block: &DatadogConfig) -> String {
     let mut sections = vec![format!(
         "## Goal\n{}",
         escape_template(rule.description().trim())
@@ -517,12 +521,16 @@ fn parent_technique(id: &str) -> &str {
 /// The values of `source:` the queries name (`source:okta`), each once, in
 /// order. A quoted or grouped value is left out: only a plain term names one
 /// source.
-pub fn sources(block: &Json) -> Vec<String> {
+pub fn sources(block: &DatadogConfig) -> Vec<String> {
+    plain_sources(block.queries.iter().map(|query| query.query.as_str()))
+}
+
+/// [`sources`] of the searches themselves.
+fn plain_sources<'q>(searches: impl IntoIterator<Item = &'q str>) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for query in items(block, "queries") {
-        let search = field(query, "query").map(Json::to_text).unwrap_or_default();
+    for search in searches {
         let mut previous: Option<char> = None;
-        let mut rest = search.as_str();
+        let mut rest = search;
         while let Some((head, after)) = rest.split_once("source:") {
             let before = head.chars().next_back().or(previous);
             let starts_a_term =
@@ -554,7 +562,7 @@ pub fn sources(block: &Json) -> Vec<String> {
 /// `security:attack` and `opentide_uuid:`, all lower case. Techniques come
 /// from the rule and the objectives it inherits, sub-techniques as their
 /// parents.
-pub fn derived_tags(cx: &Context<'_>, rule: &Rule, block: &Json) -> Vec<String> {
+pub fn derived_tags(cx: &Context<'_>, rule: &Rule, block: &DatadogConfig) -> Vec<String> {
     // A source Datadog would rewrite as a tag is left out: the tag the rule
     // holds would never equal the one compiled.
     let mut tags: Vec<String> = sources(block)
@@ -605,11 +613,11 @@ pub fn derived_tags(cx: &Context<'_>, rule: &Rule, block: &Json) -> Vec<String> 
 fn tags(
     cx: &Context<'_>,
     rule: &Rule,
-    block: &Json,
+    block: &DatadogConfig,
     strategy: StatusStrategy,
     tenant: Option<&Json>,
 ) -> Result<Vec<String>, CompileError> {
-    let mut all: Vec<String> = items(block, "tags").iter().map(Json::to_text).collect();
+    let mut all: Vec<String> = block.tags.clone().unwrap_or_default();
     // The block's tags are the model's to check, but a `[[modifiers]]` entry
     // rewrites them after validation: they are checked as sent.
     if let Some(problem) = all.iter().find_map(|tag| tag_problem(tag)) {
@@ -656,10 +664,10 @@ pub fn compile_body(
     strategy: StatusStrategy,
     tenant: Option<&Json>,
 ) -> Result<Json, CompileError> {
-    let block = block_of(rule)?;
-    let method = method(block);
+    let block = typed_block(rule)?;
+    let method = method(&block);
     let mut body = Object::new();
-    body.insert("name".into(), rule_name(&rule.name, block).into());
+    body.insert("name".into(), rule_name(&rule.name, &block).into());
     body.insert("type".into(), RULE_TYPE.into());
     body.insert(
         "isEnabled".into(),
@@ -668,7 +676,8 @@ pub fn compile_body(
     body.insert(
         "queries".into(),
         Json::Array(
-            items(block, "queries")
+            block
+                .queries
                 .iter()
                 .enumerate()
                 .map(|(index, entry)| query(index, entry, method))
@@ -678,34 +687,33 @@ pub fn compile_body(
     body.insert(
         "cases".into(),
         Json::Array(
-            items(block, "cases")
+            block
+                .cases
                 .iter()
                 .map(|entry| case(rule, entry, strategy, tenant))
                 .collect::<Result<Vec<_>, _>>()?,
         ),
     );
-    body.insert("options".into(), options(block)?);
-    let signal = field(block, "signal");
-    let group_signals = signal.map_or(&[][..], |signal| items(signal, "group_by"));
+    body.insert("options".into(), options(&block)?);
+    let signal = block.signal.as_ref();
+    let group_signals = signal
+        .and_then(|signal| signal.group_by.as_deref())
+        .unwrap_or_default();
     if !group_signals.is_empty() {
         body.insert("groupSignalsBy".into(), strings(group_signals));
     }
     body.insert(
         "hasExtendedTitle".into(),
-        Json::Bool(
-            signal
-                .and_then(|signal| field(signal, "group_in_notification_title"))
-                .is_some_and(Json::is_true),
-        ),
+        Json::Bool(signal.is_some_and(|signal| signal.group_in_notification_title == Some(true))),
     );
-    let message = text(block, "message").map_or_else(
-        || derive_message(rule, block),
+    let message = set(block.message.as_ref()).map_or_else(
+        || derive_message(rule, &block),
         |message| message.trim_end().to_owned(),
     );
     body.insert("message".into(), message.into());
     body.insert(
         "tags".into(),
-        tags(cx, rule, block, strategy, tenant)?.into(),
+        tags(cx, rule, &block, strategy, tenant)?.into(),
     );
     Ok(Json::Object(body))
 }
@@ -863,45 +871,26 @@ mod tests {
 
     #[test]
     fn sources_are_the_plain_source_terms() {
-        let block = |queries: &[&str]| {
-            Json::Object(Object::from_iter([(
-                "queries".to_owned(),
-                Json::Array(
-                    queries
-                        .iter()
-                        .map(|query| {
-                            Json::Object(Object::from_iter([(
-                                "query".to_owned(),
-                                Json::Str((*query).to_owned()),
-                            )]))
-                        })
-                        .collect(),
-                ),
-            )]))
-        };
         assert_eq!(
-            sources(&block(&[
-                "source:okta @evt.outcome:FAILURE",
-                "source:okta x"
-            ])),
+            plain_sources(["source:okta @evt.outcome:FAILURE", "source:okta x"]),
             vec!["okta"]
         );
         assert_eq!(
-            sources(&block(&["(source:cloudtrail OR source:Okta) -source:gcp"])),
+            plain_sources(["(source:cloudtrail OR source:Okta) -source:gcp"]),
             vec!["cloudtrail", "okta"]
         );
         assert_eq!(
-            sources(&block(&["source:web* @x:source:y", "source:(a OR b)"])),
+            plain_sources(["source:web* @x:source:y", "source:(a OR b)"]),
             Vec::<String>::new()
         );
         assert_eq!(
-            sources(&block(&["NOT source:gcp source:aws", "(NOT source:x)"])),
+            plain_sources(["NOT source:gcp source:aws", "(NOT source:x)"]),
             vec!["aws"]
         );
         // #1946: the term checks before and after `source:` never slice
         // inside a character.
         assert_eq!(
-            sources(&block(&["é source:okta 😀source:x source:É😀 -source:ü"])),
+            plain_sources(["é source:okta 😀source:x source:É😀 -source:ü"]),
             vec!["okta", "é😀"]
         );
     }

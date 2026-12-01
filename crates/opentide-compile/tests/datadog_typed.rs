@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use opentide_compile::datadog::{self, compile_rule};
 use opentide_compile::strategy::StatusStrategy;
-use opentide_compile::{CompileError, Json, Owned, Rule};
+use opentide_compile::{CompileCode, CompileError, Json, Owned, Rule};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
@@ -92,5 +92,82 @@ fn the_bodies_are_those_the_json_reader_sent() {
     for (name, block, expected) in CASES {
         let sent = compile(block).unwrap();
         assert_eq!(sent, *expected, "{name}");
+    }
+}
+
+/// A block the model refuses fails with `compile_failed` at the field the
+/// rule got wrong, with the model's reason and the hint to run `validate`. It
+/// used to compile with the value dropped, sent as it was written, or with an
+/// empty list where the block named none.
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    const QUERIES: &str = "    queries:\n      - query: source:x\n";
+    const CASES: &str = "    cases:\n      - condition: a > 1\n";
+    for (block, field, reason) in [
+        (
+            format!("    status: PRODUCTION\n{QUERIES}{CASES}    surprise: 1\n"),
+            "surprise",
+            "Extra inputs are not permitted",
+        ),
+        (
+            format!("    status: PRODUCTION\n{QUERIES}"),
+            "cases",
+            "Field required",
+        ),
+        (
+            format!("    status: PRODUCTION\n{CASES}"),
+            "queries",
+            "Field required",
+        ),
+        (
+            format!("    status: PRODUCTION\n{QUERIES}{CASES}    detection:\n      method: weird\n"),
+            "detection.method",
+            "Input should be",
+        ),
+        (
+            format!(
+                "    status: PRODUCTION\n{QUERIES}{CASES}    detection:\n      method: anomaly\n      tolerance: '3'\n"
+            ),
+            "detection.tolerance",
+            "Input should be a valid integer",
+        ),
+        (
+            "    status: PRODUCTION\n    queries:\n      - query: source:x\n    cases:\n      - condition: a > 1\n        notify: soc\n".to_owned(),
+            "cases.0.notify",
+            "Input should be a valid list",
+        ),
+        (
+            format!(
+                "    status: PRODUCTION\n{QUERIES}{CASES}    signal:\n      downgrade_non_production: 'yes'\n"
+            ),
+            "signal.downgrade_non_production",
+            "Input should be a valid boolean",
+        ),
+        (
+            "    status: PRODUCTION\n    queries:\n      - {query: source:x, from: sql}\n    cases:\n      - condition: a > 1\n".to_owned(),
+            "queries.0.from",
+            "Input should be",
+        ),
+    ] {
+        let error = compile(&block).unwrap_err();
+        let at: Vec<&str> = ["configurations", "datadog"]
+            .into_iter()
+            .chain(field.split('.'))
+            .collect();
+        assert_eq!(error.code, CompileCode::Failed, "{field}: {error}");
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error
+                .reason
+                .contains(&format!("configurations.datadog.{field}: {reason}")),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
     }
 }
