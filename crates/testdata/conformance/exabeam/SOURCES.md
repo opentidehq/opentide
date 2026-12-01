@@ -19,4 +19,4 @@ The files are unchanged. The reference checker (`scripts/exabeam_language.py`)
 has no field catalogue, so it never reports `exabeam_unknown_field`,
 `exabeam_string_field_number` or `exabeam_unknown_value`; the engine does, and
 the conformance tests compare the other codes. `crates/opentide-exabeam/src/tests.rs` checks the language files and
-`crates/opentide-tide/tests/exabeam_spec.rs` the objects.
+`crates/opentide-analysis/tests/exabeam_spec.rs` the objects.

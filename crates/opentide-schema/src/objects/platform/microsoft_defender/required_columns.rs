@@ -5,7 +5,7 @@
 //!
 //! `validate query --live` checks the columns a query run on the tenant
 //! returns (opentide-connectors); the offline checks of a block against its
-//! query's inferred output (opentide-tide, #1885) read the same table.
+//! query's inferred output (opentide-analysis, #1885) read the same table.
 
 /// The Defender XDR advanced hunting tables a custom detection names, with
 /// their family (`DEFENDER_XDR_TABLES`).

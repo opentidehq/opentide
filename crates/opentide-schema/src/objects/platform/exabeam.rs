@@ -11,7 +11,7 @@
 //! `exabeam_context_table_trigger`, a rule about the condition a
 //! context-table lookup may take ([`uses_context_table`]).
 //!
-//! The language server's `opentide-tide` checks the block through this
+//! The language server's `opentide-analysis` checks the block through this
 //! module, never a second copy.
 
 use std::collections::BTreeSet;

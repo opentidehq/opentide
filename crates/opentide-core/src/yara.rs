@@ -1,5 +1,5 @@
 //! YARA text, as the HarfangLab compiler (opentide-compile) and the language
-//! server's assembled rule (opentide-tide) both write it: one copy, so the
+//! server's assembled rule (opentide-analysis) both write it: one copy, so the
 //! payload a deploy sends and the rule the editor checks cannot drift apart.
 
 use std::fmt::Write as _;

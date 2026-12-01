@@ -115,7 +115,7 @@ FETCH = {
     ),
 }
 
-# Tide configuration fields the engine injects (opentide-tide language_for_field_path),
+# Tide configuration fields the engine injects (opentide-analysis tide::language_for_field_path),
 # and the hunt systems it reads in that language.
 PLATFORMS = {
     "sentinel": ("kql", ("query",)),
@@ -195,7 +195,7 @@ def unescape_tsv(text: str) -> str:
 
 
 def elastic_language(rule_type: object, language: object) -> str | None:
-    """Mirror of opentide_tide::elastic_query_language."""
+    """Mirror of opentide_analysis::tide::elastic_query_language."""
     if rule_type in ("esql", "eql"):
         return str(rule_type)
     if rule_type in ("query", "threshold", "new_terms", "threat_match"):
@@ -314,7 +314,7 @@ def embedded(language: str) -> list[Query]:
                     ident = f"{rel(path)}#configurations.{platform}.{field}"
                     queries.append(Query(ident, config[field], False))
         # Hunts, in the language their `system` names when it is a platform
-        # identifier (opentide_tide::hunt_query_language). Elastic hunts are
+        # identifier (opentide_analysis::tide::hunt_query_language). Elastic hunts are
         # in elastic_embedded.
         searches = ((doc.get("response") or {}).get("procedure") or {}).get("searches") or []
         for n, search in enumerate(searches if isinstance(searches, list) else []):

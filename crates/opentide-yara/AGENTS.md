@@ -13,7 +13,7 @@ symbol table, types, the module catalogue and the profile's portability check,
 ## Place
 
 foundation, tier 2: depends on opentide-core, -dataset and -highlight, and on `yara-x-parser` and
-`yara-x-fmt`; on no other query engine (`xtask/layers.toml`). Used by opentide-tide, -analysis and
+`yara-x-fmt`; on no other query engine (`xtask/layers.toml`). Used by opentide-analysis and
 -cli.
 
 ## Invariants

@@ -71,7 +71,7 @@ With none of these, it says so on stderr and exits `2`. `opentide lsp start`, in
 
 ## Hard rules
 
-- I/O-free engine crates (`opentide-kql`, `opentide-spl`, `opentide-esql`, `opentide-eql`, `opentide-kuery`, `opentide-lucene`, `opentide-ecs`, `opentide-tide`, `opentide-analysis`). No `std::fs`.
+- I/O-free engine crates (`opentide-kql`, `opentide-spl`, `opentide-esql`, `opentide-eql`, `opentide-kuery`, `opentide-lucene`, `opentide-ecs`, `opentide-analysis`). No `std::fs`.
 - HighlightSpec capture rename is a **major**.
 - Never report a CQL field, saved search, lookup file or repository as unknown: they live in the tenant.
 - An Exabeam field the CIM catalogue lacks is a warning (`exabeam_unknown_field`), never an error, and so is an `activity_type`, `subject` or `outcome` value it lacks (`exabeam_unknown_value`); context tables are never checked: they live in the tenant.
@@ -101,8 +101,7 @@ With none of these, it says so on stderr and exits `2`. `opentide lsp start`, in
 | `opentide-yaral` | YARA-L 2.0 (Google Security Operations): rule and search profiles, UDM and function catalogs, `yaral_*` diagnostics |
 | `opentide-datadog` | Datadog log search syntax (Datadog Cloud SIEM): a Pratt grammar in which AND binds tighter than OR, the `rule` and `search` profiles, the reserved and standard attribute catalogue, `datadog_*` diagnostics |
 | `opentide-ecs` | Elastic Common Schema field catalog (completion, hover) and the ECS checks for queries on ECS indices (`ecs_type_mismatch`, near-miss `ecs_unknown_field`; never a closed list) |
-| `opentide-tide` | Schemas, vocabs, UUID graph, YAML injection remap |
-| `opentide-analysis` | `WorkspaceHost` orchestrator |
+| `opentide-analysis` | `WorkspaceHost` orchestrator; schemas, vocabs, UUID graph and YAML injection remap (its `tide` module) |
 | `opentide-lsp` | stdio LSP + CLI |
 | `opentide-wasm` | `wasm32-unknown-unknown`: the language server for a browser worker, and `highlight()` (no WASI mix-in) |
 

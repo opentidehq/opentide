@@ -37,7 +37,7 @@ Reference lists, data tables and their columns, composite producer names and cur
 
 ## Codes
 
-Errors are what Google's compiler refuses. **Page** is Google's page the check follows (`https://cloud.google.com/chronicle/docs/` + path). **Test** names the case in `crates/opentide-yaral/tests/codes.rs` (the function of the code's name), `crates/opentide-tide/tests/google_secops.rs` (block), or a unit test.
+Errors are what Google's compiler refuses. **Page** is Google's page the check follows (`https://cloud.google.com/chronicle/docs/` + path). **Test** names the case in `crates/opentide-yaral/tests/codes.rs` (the function of the code's name), `crates/opentide-analysis/tests/google_secops.rs` (block), or a unit test.
 
 ### Errors
 
@@ -88,7 +88,7 @@ yara-l-1.0 1.1 lists the compile errors Google documents that the engine does no
 
 ### Google SecOps block
 
-Checked by `crates/opentide-tide/src/google_secops.rs` on the YAML, at the spec's field paths under `configurations.google_secops` (google-secops-1.0 "Constraints").
+Checked by `crates/opentide-analysis/src/tide/google_secops.rs` on the YAML, at the spec's field paths under `configurations.google_secops` (google-secops-1.0 "Constraints").
 
 | Code | Severity | Condition | Test |
 |------|----------|-----------|------|
@@ -111,7 +111,7 @@ Checked by `crates/opentide-tide/src/google_secops.rs` on the YAML, at the spec'
 | `configurations.google_secops.{match,options}` | YAML, checked by the block; rendered into the assembled rule |
 | `response.procedure.searches[].query` with `system: google_secops` | A search, `search` profile |
 
-The assembled rule is google-secops-1.0's "Assembled rule": `rule <name> {`, a generated `meta:`, then each section present in order, its label indented two spaces and its lines four, one blank line before each. `crates/opentide-tide/tests/google_secops.rs` `the_assembled_rule_matches_the_golden_text_line_for_line` compares it with the spec's golden `.yaral` texts from `events:` on. The section texts map back byte for byte: a finding on line `n` of a section is on line `L + n` of the rule, four columns to the right, and lands on its own line and column in the YAML. The header, meta, labels and the `match` and `options` lines are synthetic: they get no token. A finding in rendered `match` or `options` text lands on the YAML value it came from (`match.group_by.1`); one on a label lands on the key; one in the header or meta is a platform constraint instead, except a syntax error, which moves to the nearest text the author wrote. The meta is generated without ATT&CK tactics: the engine checks the body.
+The assembled rule is google-secops-1.0's "Assembled rule": `rule <name> {`, a generated `meta:`, then each section present in order, its label indented two spaces and its lines four, one blank line before each. `crates/opentide-analysis/tests/google_secops.rs` `the_assembled_rule_matches_the_golden_text_line_for_line` compares it with the spec's golden `.yaral` texts from `events:` on. The section texts map back byte for byte: a finding on line `n` of a section is on line `L + n` of the rule, four columns to the right, and lands on its own line and column in the YAML. The header, meta, labels and the `match` and `options` lines are synthetic: they get no token. A finding in rendered `match` or `options` text lands on the YAML value it came from (`match.group_by.1`); one on a label lands on the key; one in the header or meta is a platform constraint instead, except a syntax error, which moves to the nearest text the author wrote. The meta is generated without ATT&CK tactics: the engine checks the body.
 
 What the block's own checks report on the YAML is left to them, as opentide 0.28.1's engine (language-server 0.16.1) does: `yaral_section_missing`, `yaral_section_empty`, `yaral_section_header`, `yaral_section_alias` and `yaral_match_shape` from the engine are dropped, and so are `yaral_match_window` and `yaral_option` on a rendered `match` or `options` line, and `yaral_multi_event_match` when the block has a `match` key (a `match` that does not render is the block's `yaral_match_shape`). A `match.group_by` item's finding is on the item's own text. A section written as a YAML alias is left out of the rule. A block with no `events` text, or with a section text that holds a label, a `rule` header or a lone brace, is not checked at all and its sections are not queries; a block without `condition` is still checked. `opentide validate` and `opentide validate query` (and MCP `validate_query` on the catalogue) report a block as one query, at `configurations.google_secops` where its first section's text starts, as 0.28.1 does; each finding keeps its own section's field path and place.
 

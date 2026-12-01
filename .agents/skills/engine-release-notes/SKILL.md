@@ -198,7 +198,7 @@ crates.io and the packages on npm. So:
 - Name the protocol methods, notifications, capabilities, settings, diagnostic codes, file globs
   and package exports a change touches; when there are several, in a nested list.
 - Name public API items of the published crates and packages in a nested list ("API:
-  `opentide_tide::object_refs`"). Internal types and functions stay out.
+  `opentide_analysis::tide::object_refs`"). Internal types and functions stay out.
 - Message shapes belong in `docs/engine/EDITORS.md`: the entry says what changed and links there.
 - Breaking here includes a renamed grammar scope, a diagnostic code or default severity that
   changes, a removed setting or RPC, and a changed public API. A renamed HighlightSpec capture is

@@ -791,7 +791,7 @@ fn seconds(node: Option<&Node>) -> Option<u128> {
 /// interval that is not a duration has none.
 ///
 /// [`overlapping_window`] (validate's advisory) and the engine's block check
-/// in `opentide lint` (`opentide_tide::block_diagnostics`) both read it.
+/// in `opentide lint` (`opentide_analysis::tide::block_diagnostics`) both read it.
 pub fn overlapping_runs(block: &Node) -> Option<(u128, u128)> {
     let schedule = get(block, "schedule")?;
     if get(block, "aggregation").is_some() || !matches!(schedule.value, Value::Map(_)) {

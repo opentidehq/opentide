@@ -97,12 +97,12 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
   `[[difference]]`.
 - Falco's terms (operators, modifiers, priorities, keywords, the name rule) and the Elastic
   duration grammar are `opentide_core::falco` and `opentide_core::duration`, shared with
-  opentide-tide's `sysdig` and `elastic` (the language server): never a second table here. This
+  opentide-analysis's `tide::sysdig` and `tide::elastic` (the language server): never a second table here. This
   crate is the one Sysdig constraint engine: it is checked against the Pydantic models
   (`tests/oracle/platform_cases.toml`) and `opentide validate` reports it, the language server
   with it (UC-2.6, #821). The language server's own walk of the block, and
   `xtask/tests/sysdig_engines.rs`, which held the two engines together, went with that;
-  opentide-tide's `sysdig` keeps only `sysdig_list_self_reference`, the advisory `lint` owns.
+  opentide-analysis's `tide::sysdig` keeps only `sysdig_list_self_reference`, the advisory `lint` owns.
 - A generated template, snippet file or router schema was held byte for byte to what the Pydantic models
   writes, and a generated JSON Schema by verdict (UC-1.8b, #900), until the recordings were retired
   (#1142); the CLI's `generate` snapshots, `tests/generate_files.rs` and `cargo xtask codegen

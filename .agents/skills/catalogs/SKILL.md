@@ -127,7 +127,7 @@ A disagreement is a `[[yara]]` entry of `crates/testdata/oracles/exceptions.toml
 | --- | --- |
 | `data/catalogs/bitdefender/criteria.toml` | every GravityZone Basic rule target (detection, exclusion, `closed`), every criterion field with its Control Center label, sensors (`edr`, `xdr`, `both`), relations, kind (`string`, `hash`, `ip`, `email`, `port`, `enum` with per-value sensors), pairing data (`requires_any`, `detection_requires_any`, `incompatible`, value `incompatible`, `resource`), the rules over a whole list (`no_sensor_mix`, `one_resource`, `alert_or_operation`) and the registry hive abbreviations |
 
-`scripts/engine/sync_bitdefender_criteria.py --cache <dir>` regenerates it from Bitdefender's "Detection and exclusion criteria for Basic rules" page (`--offline` reads only the cached page; `--check` compares and makes no request); never hand-edit. The page is all rights reserved: facts only, no sentence copied (`data/catalogs/bitdefender/NOTICE`). Every note in the page's table must match a pattern in the script or be listed in `IGNORED_NOTES` with its reason, so a page change fails the run until someone reads it. `closed` marks the four targets whose field list bitdefender-1.0 states (process, file, connection, registry): an unknown field there is `bitdefender_criterion_field` as an error, on another target a warning. The checks themselves are the model's, `crates/opentide-schema/src/objects/platform/bitdefender/` (`checks.rs`, `advisories.rs`, the catalogue's reader `criteria.rs`); its `tests.rs` holds them and the catalogue to the spec's fixtures (`tests/fixtures/bitdefender/`, compiled in) and connection fields. `crates/opentide-tide/src/bitdefender.rs` is the editor's completion and hover over the same catalogue.
+`scripts/engine/sync_bitdefender_criteria.py --cache <dir>` regenerates it from Bitdefender's "Detection and exclusion criteria for Basic rules" page (`--offline` reads only the cached page; `--check` compares and makes no request); never hand-edit. The page is all rights reserved: facts only, no sentence copied (`data/catalogs/bitdefender/NOTICE`). Every note in the page's table must match a pattern in the script or be listed in `IGNORED_NOTES` with its reason, so a page change fails the run until someone reads it. `closed` marks the four targets whose field list bitdefender-1.0 states (process, file, connection, registry): an unknown field there is `bitdefender_criterion_field` as an error, on another target a warning. The checks themselves are the model's, `crates/opentide-schema/src/objects/platform/bitdefender/` (`checks.rs`, `advisories.rs`, the catalogue's reader `criteria.rs`); its `tests.rs` holds them and the catalogue to the spec's fixtures (`tests/fixtures/bitdefender/`, compiled in) and connection fields. `crates/opentide-analysis/src/tide/bitdefender.rs` is the editor's completion and hover over the same catalogue.
 
 ## Graylog
 
@@ -146,7 +146,7 @@ A disagreement is a `[[yara]]` entry of `crates/testdata/oracles/exceptions.toml
 
 `cargo xtask codegen` runs `opentide-schema`'s generator (`opentide_schema::generate::catalog`, the one `opentide generate schemas` uses) on the bundled configuration and writes `data/catalogs/tide/generated/`, each revision's reference schema and the router in `data/catalogs/tide/schemas/`, and the highlights key list; `cargo xtask codegen --check` drift-checks them, their version labels aside (UC-1.8b, #900; UC-6.2, #841). A change to the models, a vocabulary or a pin regenerates them in the same pull request. Rows are keyed by schema id; lookups resolve an object's `metadata.schema`, a bare family or unknown revision taking the newest, and a family-keyed catalog (an older workspace one) applying to every revision. Required fields, closed objects and legacy keys come from the catalog: never hard-code a revision check in Rust. The object checks are `opentide-workspace`'s `validate`, and the LSP publishes the same `{code, field_path, severity}` with ranges (`cargo xtask lsp parity --corpus faults`). Do not re-encode the object schema as hand-written Rust structs when the generated field catalog already has the answer.
 
-Vocabularies live in `src/opentide/data/vocabulary/*.vocab.toml`, the one bundled set: opentide-schema compiles them in for `validate` and opentide-tide for the editor's completion and hover, each loading once (`OnceLock` in `vocabs.rs`), and the upstream sync (`.github/workflows/vocab-upstream.yml`) writes them. Never a second copy — `data/catalogs/tide/vocabs` was one until UC-1.6 ([#812](https://github.com/opentidehq/opentide/issues/812)) and had drifted by 5 of 35 files; `crates/opentide-tide/tests/vocabularies.rs` holds the editor to the directory. An unknown vocab value is `vocab_unknown`. Deprecated fields use the generated deprecation list (`deprecated_field`).
+Vocabularies live in `src/opentide/data/vocabulary/*.vocab.toml`, the one bundled set: opentide-schema compiles them in for `validate` and opentide-analysis (its `tide` module) for the editor's completion and hover, each loading once (`OnceLock` in `vocabs.rs`), and the upstream sync (`.github/workflows/vocab-upstream.yml`) writes them. Never a second copy — `data/catalogs/tide/vocabs` was one until UC-1.6 ([#812](https://github.com/opentidehq/opentide/issues/812)) and had drifted by 5 of 35 files; `crates/opentide-analysis/tests/vocabularies.rs` holds the editor to the directory. An unknown vocab value is `vocab_unknown`. Deprecated fields use the generated deprecation list (`deprecated_field`).
 
 Injection, from `language_for_field_path`:
 
@@ -157,17 +157,17 @@ Injection, from `language_for_field_path`:
 | `configurations.splunk.query` and legacy `configurations.splunk.search` | SPL |
 | `configurations.elastic.query` and `threat.query` | ES\|QL, EQL, kuery, or Lucene from `type` and `language` (`elastic_query_language`) |
 | `configurations.carbon_black_cloud.query` | Lucene, Carbon Black dialect |
-| `configurations.sysdig.condition`, `macros[].condition`, `output` | Falco (`opentide_tide::falco_context` gives the block's `source`, `macros`, `lists`, and whether it is a tuning) |
+| `configurations.sysdig.condition`, `macros[].condition`, `output` | Falco (`opentide_analysis::tide::falco_context` gives the block's `source`, `macros`, `lists`, and whether it is a tuning) |
 | `response.procedure.searches[].query` with `system: elastic` | the entry's `language`; none when omitted |
 | `response.procedure.searches[].query` with `system:` a platform identifier above | that platform's language and profile, in any key order (`hunt_query_language`) |
 | `configurations.splunk.actions.notable.drilldown.search`, any other `query:` / `search:` | none |
 | `configurations.crowdstrike.query`, hunts with `system: crowdstrike` | CQL (Next-Gen SIEM correlation checks on the rule block) |
 | `configurations.exabeam.sequences[].query`, hunts with `system: exabeam` | Exabeam Query Language, profile `rule` for a sequence and `search` for a hunt; the block's constraint codes are `crates/opentide-schema/src/objects/platform/exabeam.rs` |
-| `configurations.google_secops.{setup,events,outcome,condition,export}` | YARA-L, `rule` profile: one injection, the rule deploy assembles (`crates/opentide-tide/src/google_secops.rs`) |
+| `configurations.google_secops.{setup,events,outcome,condition,export}` | YARA-L, `rule` profile: one injection, the rule deploy assembles (`crates/opentide-analysis/src/tide/google_secops.rs`) |
 | hunts with `system: google_secops` | YARA-L, `search` profile |
 | markdown fields | HighlightSpec `markdown.*`, not a query engine |
 
-Injections come from the YAML structure (`injection.rs` over `yaml_scalar.rs`), not from line prefixes, and carry their real path and their platform. The analysed text is the scalar's value (folded, unquoted, escapes decoded, block indent stripped). Tokens are remapped onto the original YAML coordinates through the byte map. Do not highlight the dedented buffer's offsets. `scripts/engine/oracles/oracle.py` extracts the same paths with PyYAML, and `crates/opentide-tide/tests/query_extraction.rs` holds every `crates/testdata/` object to it.
+Injections come from the YAML structure (`injection.rs` over `yaml_scalar.rs`), not from line prefixes, and carry their real path and their platform. The analysed text is the scalar's value (folded, unquoted, escapes decoded, block indent stripped). Tokens are remapped onto the original YAML coordinates through the byte map. Do not highlight the dedented buffer's offsets. `scripts/engine/oracles/oracle.py` extracts the same paths with PyYAML, and `crates/opentide-analysis/tests/query_extraction.rs` holds every `crates/testdata/` object to it.
 
 ## Conformance
 
@@ -197,7 +197,7 @@ Injections come from the YAML structure (`injection.rs` over `yaml_scalar.rs`), 
 ## Checks
 
 ```bash
-cargo test -p opentide-kql -p opentide-spl -p opentide-tide -p opentide-analysis
+cargo test -p opentide-kql -p opentide-spl -p opentide-analysis
 cargo run -p opentide-lsp -- generate-highlights --check
 ```
 

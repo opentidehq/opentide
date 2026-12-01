@@ -8,10 +8,10 @@ The layers and tiers are [`xtask/layers.toml`](../../../../xtask/layers.toml), t
 table, which `cargo xtask check-layers` enforces; `crates/AGENTS.md` "Crates and layers" lists
 them. In short: `opentide-core`, then `opentide-parse` and `opentide-highlight`, then the language
 crates (foundation tiers 2 to 4: Lucene above kuery, ES|QL and EQL above Lucene), then
-`opentide-schema`, then `opentide-tide`, `opentide-analysis`,
+`opentide-schema`, then `opentide-analysis`,
 the hosts and the facade.
 
-A language crate never depends on `opentide-tide` or `opentide-analysis`: Tide injects into it,
+A language crate never depends on `opentide-analysis`: Tide injects into it,
 and analysis depends on every engine. A cycle means the layer is wrong.
 
 Shared package metadata (`version`, `edition`, `rust-version`, `license`, `repository`) is `[workspace.package]`. New crates set `version.workspace = true` and the other `*.workspace = true` keys. License is EUPL-1.2.
@@ -33,7 +33,7 @@ No engine crate builds C: `cc` is in the lock only as `ring`'s build dependency 
 - Catalog TOML uses `#[serde(default)]` on vectors and flags so a missing key is empty, not a parse failure.
 - Catalogs compiled in with `include_str!` are read item by item through `opentide_core::catalog` (ADR 0013), never `toml::from_str` on a whole file, and never `std::fs::read_to_string` from an engine.
 - `serde_json::json!` is the LSP wire format in `opentide-lsp`. See `.agents/skills/lsp-host/SKILL.md`.
-- YAML has one reader: `opentide_core::node` (saphyr, YAML 1.2), which `validate`, the model and `opentide-tide` all use (#850). Do not add `serde_yaml`, `serde_yml` or another YAML parser.
+- YAML has one reader: `opentide_core::node` (saphyr, YAML 1.2), which `validate`, the model and `opentide-analysis` all use (#850). Do not add `serde_yaml`, `serde_yml` or another YAML parser.
 
 ## thiserror 2 and anyhow
 

@@ -11,7 +11,7 @@ The queries check and the language server come next (UC-2.5, UC-2.6).
 
 ## Place
 
-domain, tier 0 (`xtask/layers.toml`), beside opentide-tide: it depends on opentide-schema (the
+domain, tier 0 (`xtask/layers.toml`): it depends on opentide-schema (the
 YAML 1.2 node tree, the configuration models and their layering) and on no other domain crate.
 `publish = false` while opentide-schema is unpublished; CI packages it with neither and scans its
 source (`release-pipeline.yml` `sources`, `scripts/ci-local.sh`).

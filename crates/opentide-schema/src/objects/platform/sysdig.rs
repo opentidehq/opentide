@@ -287,7 +287,7 @@ platform_block! {
 //
 // Falco's terms (operators, modifiers, priorities, keywords, names) are
 // `opentide_core::falco`'s, the one copy the language server's Sysdig
-// findings (`opentide-tide`'s `sysdig` module) use too; `opentide-tide`'s
+// findings (`opentide-analysis`'s `tide::sysdig` module) use too; `opentide-analysis`'s
 // `the_editor_and_the_model_agree_on_the_sysdig_cases` runs both on
 // `tests/oracle/platform_cases.toml`.
 // ---------------------------------------------------------------------------

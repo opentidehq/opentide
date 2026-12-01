@@ -12,7 +12,7 @@ Design, and each code with Google's page and its test: `docs/engine/YARAL.md`.
 ## Place
 
 foundation, tier 2: depends on opentide-core, -dataset, -highlight and -parse; on no other query
-engine (`xtask/layers.toml`). Used by opentide-tide and -analysis.
+engine (`xtask/layers.toml`). Used by opentide-analysis.
 
 ## Invariants
 

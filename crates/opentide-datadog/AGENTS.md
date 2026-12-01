@@ -22,7 +22,7 @@ and `cargo xtask check-languages` holds them there. The crate has no domain modu
 ## Place
 
 foundation, tier 2: depends on opentide-core, -dataset, -parse, -highlight. Used by
-opentide-tide and -analysis.
+opentide-analysis.
 
 ## Invariants
 
@@ -37,7 +37,7 @@ opentide-tide and -analysis.
 - An attribute the catalogue lacks is never a finding: pipelines remap attributes (RFC §14).
   `datadog_unknown_attribute` is a hint on a dotted bare key only.
 - The `datadog` platform embeds the language: a block's `queries[].query` (profile `rule`) and a
-  `system: datadog` hunt (profile `search`), through `opentide-tide`'s `platform_field_language`
+  `system: datadog` hunt (profile `search`), through opentide-analysis's `tide::platform_field_language`
   and `hunt_query_language`. A case's `condition` is the platform model's, not this crate's.
 
 ## Test

@@ -13,4 +13,4 @@ the Creative Commons Attribution 4.0 International License
 | `valid/rule-bitdefender-*.yaml` | `fixtures/valid/rule-bitdefender-*.yaml` |
 | `invalid/rule-bitdefender-*.yaml` | `fixtures/invalid/rule-bitdefender-*.yaml`; each names its expected code in its first lines |
 
-`crates/opentide-tide/tests/bitdefender_spec.rs` checks them.
+`crates/opentide-analysis/tests/bitdefender_spec.rs` checks them.

@@ -7,7 +7,7 @@ compiled in, or a workspace's catalog installed at run time).
 
 ## Place
 
-foundation, tier 1: depends on opentide-core. Every query engine, opentide-tide,
+foundation, tier 1: depends on opentide-core. Every query engine,
 opentide-analysis, opentide-lsp and opentide-wasm depend on it.
 
 ## Invariants
