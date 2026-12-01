@@ -334,21 +334,15 @@ fn selected_columns_are_the_select_list() {
 
 #[test]
 fn rows_are_flattened_with_their_total() {
-    let payload: Json = serde_json::from_value(serde_json::json!({
-        "rows": [{"a": {"b": 1}}, 3, {"c": 2}],
-        "totalRows": 10,
-    }))
-    .unwrap_or(Json::Null);
-    let (found, total) = rows(&payload);
+    let read = |body: &str| rows(&crate::reply::read::<Search>(body.as_bytes()).unwrap());
+    let (found, total) = read(r#"{"rows": [{"a": {"b": 1}}, 3, {"c": 2}], "totalRows": 10}"#);
     assert_eq!(found.len(), 2);
     assert!(found[0].contains_key("a.b"));
     assert_eq!(total, Some(10));
-    let (found, total) = rows(&Json::Array(Vec::new()));
+    let (found, total) = read("[]");
     assert!(found.is_empty());
     assert_eq!(total, None);
-    let bool_total: Json =
-        serde_json::from_value(serde_json::json!({"totalRows": true})).unwrap_or(Json::Null);
-    assert_eq!(rows(&bool_total).1, None);
+    assert_eq!(read(r#"{"totalRows": true}"#).1, None);
 }
 
 #[test]
@@ -551,8 +545,7 @@ fn a_token_is_the_access_token_when_it_is_text() {
 
 /// `rows` over a body, as the client reads a search's answer.
 fn rows_in(body: &str) -> (Vec<String>, Option<i64>) {
-    let payload: Json = serde_json::from_str(body).unwrap();
-    let (rows, total) = rows(&payload);
+    let (rows, total) = rows(&crate::reply::read::<Search>(body.as_bytes()).unwrap());
     (
         rows.iter()
             .map(|row| Json::Object(row.clone()).to_compact())

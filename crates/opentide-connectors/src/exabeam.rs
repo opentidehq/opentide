@@ -35,6 +35,8 @@ use opentide_compile::json::Object;
 use regex::Regex;
 use tokio::sync::Mutex;
 
+use serde::Deserialize;
+
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
@@ -44,6 +46,7 @@ use crate::connector::{
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
+use crate::reply::{Member, lenient};
 use crate::retry::{Attempt, RetryPolicy};
 use crate::{Secret, TenantLabel};
 
@@ -218,15 +221,35 @@ fn error_entry(entry: &Object) -> String {
 /// The bearer token a sign-in answered, or why there is none. The answer is a
 /// bearer credential: never logged nor quoted.
 fn token_in(answer: &Answer) -> Result<Secret, &'static str> {
-    let Some(payload) = answer.json() else {
+    let Some(sign_in) = answer.read::<SignIn>() else {
         return Err("the answer is not JSON");
     };
-    payload
-        .get("access_token")
-        .and_then(Json::as_str)
+    sign_in
+        .access_token
         .filter(|token| !token.is_empty())
-        .map(|token| Secret::new(token.to_owned()))
+        .map(Secret::new)
         .ok_or("the answer has no access_token")
+}
+
+/// What the sign-in answers: the bearer token, when it is text.
+#[derive(Default, Deserialize)]
+struct SignIn {
+    #[serde(default, deserialize_with = "lenient")]
+    access_token: Option<String>,
+}
+
+/// What Exabeam answers to a request it refuses: its `errors` (entries that
+/// are objects are kept), a `traceId`, and a `message` or an `error` to say.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default, deserialize_with = "lenient")]
+    errors: Vec<Json>,
+    #[serde(default, rename = "traceId")]
+    trace_id: Member,
+    #[serde(default)]
+    message: Member,
+    #[serde(default)]
+    error: Member,
 }
 
 /// The [`ApiError`] a non-2xx answer reports, with Exabeam's details
@@ -234,18 +257,18 @@ fn token_in(answer: &Answer) -> Result<Secret, &'static str> {
 pub fn api_error(action: &str, reply: &Reply) -> ApiError {
     let mut error = ApiError::new(action, reply.answer.status, "");
     let mut message = String::new();
-    if let Some(Json::Object(payload)) = reply.answer.quotable_json() {
-        if let Some(Json::Array(entries)) = payload.get("errors") {
-            error.errors = entries
-                .iter()
-                .filter(|entry| matches!(entry, Json::Object(_)))
-                .cloned()
-                .collect();
-        }
-        error.trace_id = payload
-            .get("traceId")
+    if let Some(refusal) = reply.answer.read::<Refusal>() {
+        error.errors = refusal
+            .errors
+            .iter()
+            .filter(|entry| matches!(entry, Json::Object(_)))
+            .map(|entry| reply.answer.quoted(entry))
+            .collect();
+        error.trace_id = refusal
+            .trace_id
+            .get()
             .filter(|trace| trace.is_filled())
-            .map(Json::to_text);
+            .map(|trace| Json::to_text(&reply.answer.quoted(trace)));
         message = error
             .errors
             .iter()
@@ -254,11 +277,12 @@ pub fn api_error(action: &str, reply: &Reply) -> ApiError {
             .collect::<Vec<_>>()
             .join("; ");
         if message.is_empty() {
-            message = payload
-                .get("message")
+            message = refusal
+                .message
+                .get()
                 .filter(|value| value.is_filled())
-                .or_else(|| payload.get("error").filter(|value| value.is_filled()))
-                .map(Json::to_text)
+                .or_else(|| refusal.error.get().filter(|value| value.is_filled()))
+                .map(|value| Json::to_text(&reply.answer.quoted(value)))
                 .unwrap_or_default();
         }
     }
@@ -1274,32 +1298,37 @@ pub fn selected_columns(query: &str) -> Vec<String> {
         .collect()
 }
 
+/// What Exabeam answers to a search: its `rows` (the entries that are
+/// objects are rows), and its `totalRows`.
+#[derive(Default, Deserialize)]
+struct Search {
+    #[serde(default, deserialize_with = "lenient")]
+    rows: Vec<Json>,
+    #[serde(default, rename = "totalRows")]
+    total_rows: Member,
+}
+
 /// The answer's rows, flattened, and its `totalRows`.
-fn rows(payload: &Json) -> (Vec<Row>, Option<i64>) {
-    let Json::Object(payload) = payload else {
-        return (Vec::new(), None);
-    };
-    let rows = match payload.get("rows") {
-        Some(Json::Array(rows)) => rows
-            .iter()
-            .filter_map(Json::as_object)
-            .map(flatten)
-            .collect(),
-        _ => Vec::new(),
-    };
-    let total = match payload.get("totalRows") {
+fn rows(search: &Search) -> (Vec<Row>, Option<i64>) {
+    let rows = search
+        .rows
+        .iter()
+        .filter_map(Json::as_object)
+        .map(flatten)
+        .collect();
+    let total = match search.total_rows.get() {
         Some(Json::Int(total)) => Some(*total),
         _ => None,
     };
     (rows, total)
 }
 
-/// `POST /search/v2/events`: the answer's JSON, or the reason it has none.
+/// `POST /search/v2/events`: the answer, or the reason it has none.
 async fn search(
     session: &Session<'_>,
     body: &Json,
     timeout: Duration,
-) -> Result<Json, ConnectorError> {
+) -> Result<Search, ConnectorError> {
     let tenant = session.tenant().to_owned();
     let refused = |message: String, detail: Option<String>| {
         ConnectorError::refused(PLATFORM, &tenant, message, detail)
@@ -1324,7 +1353,7 @@ async fn search(
     };
     let action = format!("POST {SEARCH_PATH}");
     match reply.answer.status {
-        200 => reply.answer.json().ok_or_else(|| {
+        200 => reply.answer.read::<Search>().ok_or_else(|| {
             refused(
                 format!("Exabeam did not answer the search with JSON on {tenant}"),
                 None,
