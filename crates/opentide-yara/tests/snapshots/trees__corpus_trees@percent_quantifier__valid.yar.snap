@@ -1,0 +1,48 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/percent_quantifier__valid.yar
+---
+SOURCE_FILE@0..99
+  COMMENT@0..32 "// prod:percent_quant ..."
+  NEWLINE@32..33 "\n"
+  RULE_DECL@33..98
+    RULE_KW@33..37 "rule"
+    WHITESPACE@37..38 " "
+    IDENT@38..39 "r"
+    WHITESPACE@39..40 " "
+    L_BRACE@40..41 "{"
+    NEWLINE@41..42 "\n"
+    WHITESPACE@42..44 "  "
+    PATTERNS_BLK@44..67
+      STRINGS_KW@44..51 "strings"
+      COLON@51..52 ":"
+      NEWLINE@52..53 "\n"
+      WHITESPACE@53..57 "    "
+      PATTERN_DEF@57..67
+        PATTERN_IDENT@57..59 "$a"
+        WHITESPACE@59..60 " "
+        EQUAL@60..61 "="
+        WHITESPACE@61..62 " "
+        STRING_LIT@62..67 "\"abc\""
+    NEWLINE@67..68 "\n"
+    WHITESPACE@68..70 "  "
+    CONDITION_BLK@70..96
+      CONDITION_KW@70..79 "condition"
+      COLON@79..80 ":"
+      NEWLINE@80..81 "\n"
+      WHITESPACE@81..85 "    "
+      BOOLEAN_EXPR@85..96
+        BOOLEAN_TERM@85..96
+          OF_EXPR@85..96
+            QUANTIFIER@85..88
+              TERM@85..87
+                INTEGER_LIT@85..87 "50"
+              PERCENT@87..88 "%"
+            WHITESPACE@88..89 " "
+            OF_KW@89..91 "of"
+            WHITESPACE@91..92 " "
+            THEM_KW@92..96 "them"
+    NEWLINE@96..97 "\n"
+    R_BRACE@97..98 "}"
+  NEWLINE@98..99 "\n"

@@ -1,0 +1,30 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/comment__invalid.yar
+---
+SOURCE_FILE@0..67
+  COMMENT@0..23 "// prod:comment invalid"
+  NEWLINE@23..24 "\n"
+  RULE_DECL@24..50
+    RULE_KW@24..28 "rule"
+    WHITESPACE@28..29 " "
+    IDENT@29..30 "r"
+    WHITESPACE@30..31 " "
+    L_BRACE@31..32 "{"
+    WHITESPACE@32..33 " "
+    CONDITION_BLK@33..48
+      CONDITION_KW@33..42 "condition"
+      COLON@42..43 ":"
+      WHITESPACE@43..44 " "
+      BOOLEAN_EXPR@44..48
+        BOOLEAN_TERM@44..48
+          TRUE_KW@44..48 "true"
+    WHITESPACE@48..49 " "
+    R_BRACE@49..50 "}"
+  WHITESPACE@50..51 " "
+  ERROR@51..67
+    UNKNOWN@51..67 "/* unterminated\n"
+
+ERRORS:
+- [51..67]: unclosed comment

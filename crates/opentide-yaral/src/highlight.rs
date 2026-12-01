@@ -122,7 +122,7 @@ pub(crate) fn tokens(spans: &[(ByteSpan, &'static str)], source: &str) -> Vec<Hi
 pub(crate) fn highlight(root: &SyntaxNode, source: &str) -> Vec<HighlightToken> {
     let spans: Vec<(ByteSpan, &'static str)> = root
         .descendants_with_tokens()
-        .inspect(|_| super::count_visit())
+        .inspect(|_| crate::check::count_visit())
         .filter_map(NodeOrToken::into_token)
         .filter_map(|t| span(&t))
         .collect();

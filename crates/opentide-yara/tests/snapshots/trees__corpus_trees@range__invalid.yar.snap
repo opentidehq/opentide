@@ -1,0 +1,50 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/range__invalid.yar
+---
+SOURCE_FILE@0..95
+  COMMENT@0..21 "// prod:range invalid"
+  NEWLINE@21..22 "\n"
+  RULE_DECL@22..94
+    RULE_KW@22..26 "rule"
+    WHITESPACE@26..27 " "
+    IDENT@27..28 "r"
+    WHITESPACE@28..29 " "
+    L_BRACE@29..30 "{"
+    NEWLINE@30..31 "\n"
+    WHITESPACE@31..33 "  "
+    PATTERNS_BLK@33..56
+      STRINGS_KW@33..40 "strings"
+      COLON@40..41 ":"
+      NEWLINE@41..42 "\n"
+      WHITESPACE@42..46 "    "
+      PATTERN_DEF@46..56
+        PATTERN_IDENT@46..48 "$a"
+        WHITESPACE@48..49 " "
+        EQUAL@49..50 "="
+        WHITESPACE@50..51 " "
+        STRING_LIT@51..56 "\"abc\""
+    NEWLINE@56..57 "\n"
+    WHITESPACE@57..59 "  "
+    CONDITION_BLK@59..92
+      CONDITION_KW@59..68 "condition"
+      COLON@68..69 ":"
+      NEWLINE@69..70 "\n"
+      WHITESPACE@70..74 "    "
+      ERROR@74..92
+        PATTERN_IDENT@74..76 "$a"
+        WHITESPACE@76..77 " "
+        IN_KW@77..79 "in"
+        WHITESPACE@79..80 " "
+        L_PAREN@80..81 "("
+        INTEGER_LIT@81..82 "0"
+        DOT@82..83 "."
+        DOT@83..84 "."
+        FILESIZE_KW@84..92 "filesize"
+    NEWLINE@92..93 "\n"
+    R_BRACE@93..94 "}"
+  NEWLINE@94..95 "\n"
+
+ERRORS:
+- [93..94]: expecting operator or `)`, found `}`

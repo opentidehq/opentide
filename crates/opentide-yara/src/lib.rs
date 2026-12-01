@@ -30,6 +30,7 @@
     reason = "engine dispatchers match every node kind in one function"
 )]
 
+pub mod assist;
 mod atoms;
 pub mod catalog;
 mod catalog_model;
@@ -37,8 +38,10 @@ mod catalog_model;
 pub use catalog_model::YaraXSyntax;
 mod check;
 mod cst;
-pub mod editor;
+// `assist`'s path before ADR 0017's layout (#2239), kept for its callers.
+pub use assist as editor;
 mod errors;
+mod highlight;
 pub mod regexp;
 
 /// The parser's parenthesis pairs of `source`, for the range tests.
@@ -178,15 +181,15 @@ pub(crate) fn ast(source: &str) -> AST<'_> {
     AST::from(Parser::new(source.as_bytes()))
 }
 
-/// [`analyze`] and the document's outline ([`editor::symbols`]) from one
+/// [`analyze`] and the document's outline ([`assist::symbols`]) from one
 /// parse: what an editor asks of a `.yar` file at each change.
-pub fn analyze_document(source: &str) -> (AnalyzeResult, Vec<editor::Symbol>) {
+pub fn analyze_document(source: &str) -> (AnalyzeResult, Vec<assist::Symbol>) {
     let ast = ast(source);
     let result = AnalyzeResult {
         diagnostics: diagnostics_of(source, &Context::default(), &ast),
         tokens: highlight(source),
     };
-    (result, editor::symbols_of(source, &ast))
+    (result, assist::symbols_of(source, &ast))
 }
 
 /// Analyze a YARA signature on its own (a raw `.yar` file).
@@ -225,7 +228,7 @@ impl opentide_highlight::QueryEngine for Engine {
         offset: usize,
         _setting: &opentide_highlight::Setting<'_>,
     ) -> Option<String> {
-        editor::hover(source, offset)
+        assist::hover(source, offset)
     }
 
     fn completions(
@@ -234,7 +237,7 @@ impl opentide_highlight::QueryEngine for Engine {
         offset: usize,
         _setting: &opentide_highlight::Setting<'_>,
     ) -> Vec<opentide_core::CompletionItem> {
-        editor::completions(source, offset)
+        assist::completions(source, offset)
     }
 
     fn signature_help(
@@ -243,7 +246,7 @@ impl opentide_highlight::QueryEngine for Engine {
         offset: usize,
         _setting: &opentide_highlight::Setting<'_>,
     ) -> Option<opentide_core::SignatureHelp> {
-        editor::signature_help(source, offset)
+        assist::signature_help(source, offset)
     }
 }
 
@@ -382,12 +385,12 @@ fn profile_findings(source: &str, ctx: &Context) -> Vec<Finding> {
 }
 
 /// Semantic tokens from `yara-x-parser`'s CST: every token's capture is
-/// decided by its kind and the node around it (`cst.rs`).
+/// decided by its kind and the node around it (`highlight.rs`).
 pub fn highlight(source: &str) -> Vec<HighlightToken> {
     let Ok(spec) = HighlightSpec::shared() else {
         return Vec::new();
     };
-    tokens_from_spans(spec, source, &cst::highlight_spans(source)).unwrap_or_default()
+    tokens_from_spans(spec, source, &highlight::highlight_spans(source)).unwrap_or_default()
 }
 
 /// Format a YARA signature with `yara-x-fmt`'s defaults. `None` when the text
@@ -420,6 +423,14 @@ pub fn parses(source: &str) -> bool {
         .filter(|event| matches!(event, yara_x_parser::cst::Event::Error { .. }))
         .count()
         == 0
+}
+
+/// `yara-x-parser`'s CST of `source` as indented text, with its syntax
+/// errors, for the tree snapshots (`tests/trees.rs`). Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_parse(source: &str) -> String {
+    format!("{:?}", yara_x_parser::cst::CST::from(source))
 }
 
 /// Whether YARA-X rejects `source` (the errors the analysis reports), and the
@@ -614,7 +625,7 @@ rule Loader_Stage1 : loader {
             assert_eq!(ASTS.get() - before, 1, "{source}");
             assert_eq!(result.diagnostics, analyze(source).diagnostics);
             assert_eq!(result.tokens, analyze(source).tokens);
-            assert_eq!(symbols, editor::symbols(source), "{source}");
+            assert_eq!(symbols, assist::symbols(source), "{source}");
         }
     }
 
@@ -651,17 +662,17 @@ rule Loader_Stage1 : loader {
                 let end = opentide_core::position_to_offset(source, diagnostic.range.end);
                 assert!(source.get(start..end).is_some(), "{source}");
             }
-            let _ = editor::symbols(source);
-            let _ = editor::folding(source);
+            let _ = assist::symbols(source);
+            let _ = assist::folding(source);
         }
         // Every byte offset: an offset inside a character answers nothing.
         for source in MULTI_BYTE {
             for offset in 0..=source.len() + 1 {
-                let _ = editor::hover(source, offset);
-                let _ = editor::completions(source, offset);
-                let _ = editor::signature_help(source, offset);
-                let _ = editor::definition(source, offset);
-                let _ = editor::references(source, offset, true);
+                let _ = assist::hover(source, offset);
+                let _ = assist::completions(source, offset);
+                let _ = assist::signature_help(source, offset);
+                let _ = assist::definition(source, offset);
+                let _ = assist::references(source, offset, true);
             }
         }
     }

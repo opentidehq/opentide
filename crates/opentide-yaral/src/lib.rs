@@ -8,7 +8,7 @@
 //!
 //! 1. the pure-Rust parser (`lexer`, `parser`: a lossless rowan tree, ADR
 //!    0012), whose first error is `yaral_parse_error`;
-//! 2. `analysis::checker::Checker`, on the typed tree: sections and their
+//! 2. `check::checker::Checker`, on the typed tree: sections and their
 //!    order for the profile, scope (event variables, placeholders, outcomes),
 //!    `match` windows, outcome aggregation, condition shape, options, the UDM
 //!    and function catalogues, literals and limits.
@@ -30,10 +30,13 @@
     clippy::too_many_lines,
     reason = "engine dispatchers match every node kind in one function"
 )]
-mod analysis;
+pub mod assist;
 pub mod catalog;
 mod catalog_model;
-pub mod editor;
+mod check;
+// `assist`'s path before ADR 0017's layout (#2239), kept for its callers.
+pub use assist as editor;
+mod highlight;
 // The lexer: public but hidden, as the kinds, for the crate's corpus test (`tests/`). Not an
 // API.
 #[doc(hidden)]
@@ -145,7 +148,7 @@ pub use opentide_highlight::AnalyzeResult;
 
 /// The profile of `source`: a rule when it holds a `rule` declaration.
 pub fn infer_profile(source: &str) -> Profile {
-    analysis::infer_profile(source)
+    check::infer_profile(source)
 }
 
 /// Analyze a YARA-L file (`.yaral`, `.yl2`).
@@ -186,7 +189,7 @@ impl opentide_highlight::QueryEngine for Engine {
         offset: usize,
         _setting: &opentide_highlight::Setting<'_>,
     ) -> Option<String> {
-        editor::hover(source, offset)
+        assist::hover(source, offset)
     }
 
     fn completions(
@@ -195,7 +198,7 @@ impl opentide_highlight::QueryEngine for Engine {
         offset: usize,
         _setting: &opentide_highlight::Setting<'_>,
     ) -> Vec<opentide_core::CompletionItem> {
-        editor::completions(source, offset)
+        assist::completions(source, offset)
     }
 
     fn signature_help(
@@ -204,7 +207,7 @@ impl opentide_highlight::QueryEngine for Engine {
         offset: usize,
         _setting: &opentide_highlight::Setting<'_>,
     ) -> Option<opentide_core::SignatureHelp> {
-        editor::signature_help(source, offset)
+        assist::signature_help(source, offset)
     }
 }
 
@@ -213,7 +216,7 @@ impl opentide_highlight::QueryEngine for Engine {
 pub fn analyze_with(source: &str, ctx: &Context) -> AnalyzeResult {
     let parsed = parser::parse(source);
     let root = SyntaxNode::new_root(parsed.green.clone());
-    let (diagnostics, tokens) = analysis::analysis_of(source, *ctx, &parsed, &root);
+    let (diagnostics, tokens) = check::analysis_of(source, *ctx, &parsed, &root);
     AnalyzeResult {
         diagnostics,
         tokens,
@@ -222,12 +225,12 @@ pub fn analyze_with(source: &str, ctx: &Context) -> AnalyzeResult {
 
 /// Every diagnostic of a text, in source order.
 pub fn diagnostics(source: &str, ctx: &Context) -> Vec<Diagnostic> {
-    analysis::diagnostics(source, *ctx)
+    check::diagnostics(source, *ctx)
 }
 
 /// Semantic tokens from the tree.
 pub fn highlight(source: &str) -> Vec<HighlightToken> {
-    analysis::highlight(&SyntaxNode::new_root(parser::parse(source).green), source)
+    highlight::highlight(&SyntaxNode::new_root(parser::parse(source).green), source)
 }
 
 /// The tree of `source` and its errors as indented text, for the snapshot
@@ -267,6 +270,18 @@ pub mod parse_facts {
                 )
             })
             .collect()
+    }
+
+    /// The deepest nesting the parser takes (its `max_depth`), for
+    /// `tests/parser_depth.rs`.
+    pub const MAX_DEPTH: u32 = crate::parser::MAX_DEPTH;
+
+    /// The kinds of the syntax errors of `source` and the depth of its tree,
+    /// for `tests/parser_depth.rs`.
+    #[must_use]
+    pub fn errors_and_depth(source: &str) -> (Vec<opentide_parse::ErrorKind>, usize) {
+        let parsed = crate::parser::parse(source);
+        (parsed.errors.iter().map(|e| e.kind).collect(), parsed.depth)
     }
 
     /// The tree of `source`, for the tests of the typed AST
@@ -433,9 +448,9 @@ mod tests {
                 },
             );
             for (offset, _) in query.char_indices().chain([(query.len(), ' ')]) {
-                let _ = editor::hover(query, offset);
-                let _ = editor::completions(query, offset);
-                let _ = editor::signature_help(query, offset);
+                let _ = assist::hover(query, offset);
+                let _ = assist::completions(query, offset);
+                let _ = assist::signature_help(query, offset);
             }
         }
     }

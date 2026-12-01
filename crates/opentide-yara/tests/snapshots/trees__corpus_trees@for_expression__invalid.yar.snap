@@ -1,0 +1,68 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/for_expression__invalid.yar
+---
+SOURCE_FILE@0..122
+  COMMENT@0..30 "// prod:for_expressio ..."
+  NEWLINE@30..31 "\n"
+  RULE_DECL@31..121
+    RULE_KW@31..35 "rule"
+    WHITESPACE@35..36 " "
+    IDENT@36..37 "r"
+    WHITESPACE@37..38 " "
+    L_BRACE@38..39 "{"
+    NEWLINE@39..40 "\n"
+    WHITESPACE@40..42 "  "
+    PATTERNS_BLK@42..65
+      STRINGS_KW@42..49 "strings"
+      COLON@49..50 ":"
+      NEWLINE@50..51 "\n"
+      WHITESPACE@51..55 "    "
+      PATTERN_DEF@55..65
+        PATTERN_IDENT@55..57 "$a"
+        WHITESPACE@57..58 " "
+        EQUAL@58..59 "="
+        WHITESPACE@59..60 " "
+        STRING_LIT@60..65 "\"abc\""
+    NEWLINE@65..66 "\n"
+    WHITESPACE@66..68 "  "
+    CONDITION_BLK@68..119
+      CONDITION_KW@68..77 "condition"
+      COLON@77..78 ":"
+      NEWLINE@78..79 "\n"
+      WHITESPACE@79..83 "    "
+      ERROR@83..119
+        FOR_KW@83..86 "for"
+        WHITESPACE@86..87 " "
+        ANY_KW@87..90 "any"
+        WHITESPACE@90..91 " "
+        IDENT@91..92 "i"
+        WHITESPACE@92..93 " "
+        IN_KW@93..95 "in"
+        WHITESPACE@95..96 " "
+        L_PAREN@96..97 "("
+        INTEGER_LIT@97..98 "1"
+        DOT@98..99 "."
+        DOT@99..100 "."
+        PATTERN_COUNT@100..102 "#a"
+        R_PAREN@102..103 ")"
+        WHITESPACE@103..104 " "
+        L_PAREN@104..105 "("
+        WHITESPACE@105..106 " "
+        PATTERN_OFFSET@106..108 "@a"
+        L_BRACKET@108..109 "["
+        IDENT@109..110 "i"
+        R_BRACKET@110..111 "]"
+        WHITESPACE@111..112 " "
+        LT@112..113 "<"
+        WHITESPACE@113..114 " "
+        INTEGER_LIT@114..117 "100"
+        WHITESPACE@117..118 " "
+        R_PAREN@118..119 ")"
+    NEWLINE@119..120 "\n"
+    R_BRACE@120..121 "}"
+  NEWLINE@121..122 "\n"
+
+ERRORS:
+- [104..105]: expecting `:`, found `(`

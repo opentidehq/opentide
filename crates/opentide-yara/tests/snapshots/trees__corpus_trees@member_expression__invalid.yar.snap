@@ -1,0 +1,45 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/member_expression__invalid.yar
+---
+SOURCE_FILE@0..83
+  COMMENT@0..33 "// prod:member_expres ..."
+  NEWLINE@33..34 "\n"
+  IMPORT_STMT@34..45
+    IMPORT_KW@34..40 "import"
+    WHITESPACE@40..41 " "
+    STRING_LIT@41..45 "\"pe\""
+  NEWLINE@45..46 "\n"
+  NEWLINE@46..47 "\n"
+  RULE_DECL@47..82
+    RULE_KW@47..51 "rule"
+    WHITESPACE@51..52 " "
+    IDENT@52..53 "r"
+    WHITESPACE@53..54 " "
+    L_BRACE@54..55 "{"
+    NEWLINE@55..56 "\n"
+    WHITESPACE@56..58 "  "
+    CONDITION_BLK@58..80
+      CONDITION_KW@58..67 "condition"
+      COLON@67..68 ":"
+      NEWLINE@68..69 "\n"
+      WHITESPACE@69..73 "    "
+      BOOLEAN_EXPR@73..75
+        BOOLEAN_TERM@73..75
+          EXPR@73..75
+            TERM@73..75
+              PRIMARY_EXPR@73..75
+                IDENT@73..75 "pe"
+      ERROR@75..80
+        DOT@75..76 "."
+        WHITESPACE@76..77 " "
+        GT@77..78 ">"
+        WHITESPACE@78..79 " "
+        INTEGER_LIT@79..80 "1"
+    NEWLINE@80..81 "\n"
+    R_BRACE@81..82 "}"
+  NEWLINE@82..83 "\n"
+
+ERRORS:
+- [77..78]: expecting identifier, found `>`

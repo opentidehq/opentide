@@ -1,0 +1,41 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/negative_integer__valid.yar
+---
+SOURCE_FILE@0..89
+  COMMENT@0..30 "// prod:negative_inte ..."
+  NEWLINE@30..31 "\n"
+  RULE_DECL@31..88
+    RULE_KW@31..35 "rule"
+    WHITESPACE@35..36 " "
+    IDENT@36..37 "r"
+    WHITESPACE@37..38 " "
+    L_BRACE@38..39 "{"
+    NEWLINE@39..40 "\n"
+    WHITESPACE@40..42 "  "
+    META_BLK@42..64
+      META_KW@42..46 "meta"
+      COLON@46..47 ":"
+      NEWLINE@47..48 "\n"
+      WHITESPACE@48..52 "    "
+      META_DEF@52..64
+        IDENT@52..58 "offset"
+        WHITESPACE@58..59 " "
+        EQUAL@59..60 "="
+        WHITESPACE@60..61 " "
+        MINUS@61..62 "-"
+        INTEGER_LIT@62..64 "10"
+    NEWLINE@64..65 "\n"
+    WHITESPACE@65..67 "  "
+    CONDITION_BLK@67..86
+      CONDITION_KW@67..76 "condition"
+      COLON@76..77 ":"
+      NEWLINE@77..78 "\n"
+      WHITESPACE@78..82 "    "
+      BOOLEAN_EXPR@82..86
+        BOOLEAN_TERM@82..86
+          TRUE_KW@82..86 "true"
+    NEWLINE@86..87 "\n"
+    R_BRACE@87..88 "}"
+  NEWLINE@88..89 "\n"

@@ -1,0 +1,50 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/string_wildcard__invalid.yar
+---
+SOURCE_FILE@0..98
+  COMMENT@0..31 "// prod:string_wildca ..."
+  NEWLINE@31..32 "\n"
+  RULE_DECL@32..97
+    RULE_KW@32..36 "rule"
+    WHITESPACE@36..37 " "
+    IDENT@37..38 "r"
+    WHITESPACE@38..39 " "
+    L_BRACE@39..40 "{"
+    NEWLINE@40..41 "\n"
+    WHITESPACE@41..43 "  "
+    PATTERNS_BLK@43..65
+      STRINGS_KW@43..50 "strings"
+      COLON@50..51 ":"
+      NEWLINE@51..52 "\n"
+      WHITESPACE@52..56 "    "
+      PATTERN_DEF@56..65
+        PATTERN_IDENT@56..59 "$a1"
+        WHITESPACE@59..60 " "
+        EQUAL@60..61 "="
+        WHITESPACE@61..62 " "
+        STRING_LIT@62..65 "\"x\""
+    NEWLINE@65..66 "\n"
+    WHITESPACE@66..68 "  "
+    CONDITION_BLK@68..95
+      CONDITION_KW@68..77 "condition"
+      COLON@77..78 ":"
+      NEWLINE@78..79 "\n"
+      WHITESPACE@79..83 "    "
+      ERROR@83..95
+        ANY_KW@83..86 "any"
+        WHITESPACE@86..87 " "
+        OF_KW@87..89 "of"
+        WHITESPACE@89..90 " "
+        L_PAREN@90..91 "("
+        PATTERN_IDENT@91..92 "$"
+        ASTERISK@92..93 "*"
+        IDENT@93..94 "a"
+        R_PAREN@94..95 ")"
+    NEWLINE@95..96 "\n"
+    R_BRACE@96..97 "}"
+  NEWLINE@97..98 "\n"
+
+ERRORS:
+- [93..94]: expecting `,` or `)`, found `a`

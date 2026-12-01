@@ -1,0 +1,44 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/of_expression__invalid.yar
+---
+SOURCE_FILE@0..91
+  COMMENT@0..29 "// prod:of_expression ..."
+  NEWLINE@29..30 "\n"
+  RULE_DECL@30..90
+    RULE_KW@30..34 "rule"
+    WHITESPACE@34..35 " "
+    IDENT@35..36 "r"
+    WHITESPACE@36..37 " "
+    L_BRACE@37..38 "{"
+    NEWLINE@38..39 "\n"
+    WHITESPACE@39..41 "  "
+    PATTERNS_BLK@41..64
+      STRINGS_KW@41..48 "strings"
+      COLON@48..49 ":"
+      NEWLINE@49..50 "\n"
+      WHITESPACE@50..54 "    "
+      PATTERN_DEF@54..64
+        PATTERN_IDENT@54..56 "$a"
+        WHITESPACE@56..57 " "
+        EQUAL@57..58 "="
+        WHITESPACE@58..59 " "
+        STRING_LIT@59..64 "\"abc\""
+    NEWLINE@64..65 "\n"
+    WHITESPACE@65..67 "  "
+    CONDITION_BLK@67..88
+      CONDITION_KW@67..76 "condition"
+      COLON@76..77 ":"
+      NEWLINE@77..78 "\n"
+      WHITESPACE@78..82 "    "
+      ERROR@82..88
+        ANY_KW@82..85 "any"
+        WHITESPACE@85..86 " "
+        OF_KW@86..88 "of"
+    NEWLINE@88..89 "\n"
+    R_BRACE@89..90 "}"
+  NEWLINE@90..91 "\n"
+
+ERRORS:
+- [89..90]: expecting `them` or `(`, found `}`

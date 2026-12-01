@@ -1,0 +1,48 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/indexed_string__invalid.yar
+---
+SOURCE_FILE@0..95
+  COMMENT@0..30 "// prod:indexed_strin ..."
+  NEWLINE@30..31 "\n"
+  RULE_DECL@31..94
+    RULE_KW@31..35 "rule"
+    WHITESPACE@35..36 " "
+    IDENT@36..37 "r"
+    WHITESPACE@37..38 " "
+    L_BRACE@38..39 "{"
+    NEWLINE@39..40 "\n"
+    WHITESPACE@40..42 "  "
+    PATTERNS_BLK@42..65
+      STRINGS_KW@42..49 "strings"
+      COLON@49..50 ":"
+      NEWLINE@50..51 "\n"
+      WHITESPACE@51..55 "    "
+      PATTERN_DEF@55..65
+        PATTERN_IDENT@55..57 "$a"
+        WHITESPACE@57..58 " "
+        EQUAL@58..59 "="
+        WHITESPACE@59..60 " "
+        STRING_LIT@60..65 "\"abc\""
+    NEWLINE@65..66 "\n"
+    WHITESPACE@66..68 "  "
+    CONDITION_BLK@68..92
+      CONDITION_KW@68..77 "condition"
+      COLON@77..78 ":"
+      NEWLINE@78..79 "\n"
+      WHITESPACE@79..83 "    "
+      ERROR@83..92
+        PATTERN_OFFSET@83..85 "@a"
+        L_BRACKET@85..86 "["
+        R_BRACKET@86..87 "]"
+        WHITESPACE@87..88 " "
+        LT@88..89 "<"
+        WHITESPACE@89..90 " "
+        INTEGER_LIT@90..92 "10"
+    NEWLINE@92..93 "\n"
+    R_BRACE@93..94 "}"
+  NEWLINE@94..95 "\n"
+
+ERRORS:
+- [86..87]: expecting expression or identifier, found `]`

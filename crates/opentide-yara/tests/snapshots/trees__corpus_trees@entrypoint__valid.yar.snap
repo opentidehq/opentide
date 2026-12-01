@@ -1,0 +1,35 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/entrypoint__valid.yar
+---
+SOURCE_FILE@0..73
+  COMMENT@0..24 "// prod:entrypoint valid"
+  NEWLINE@24..25 "\n"
+  RULE_DECL@25..72
+    RULE_KW@25..29 "rule"
+    WHITESPACE@29..30 " "
+    IDENT@30..31 "r"
+    WHITESPACE@31..32 " "
+    L_BRACE@32..33 "{"
+    NEWLINE@33..34 "\n"
+    WHITESPACE@34..36 "  "
+    CONDITION_BLK@36..70
+      CONDITION_KW@36..45 "condition"
+      COLON@45..46 ":"
+      NEWLINE@46..47 "\n"
+      WHITESPACE@47..51 "    "
+      BOOLEAN_EXPR@51..70
+        BOOLEAN_TERM@51..70
+          EXPR@51..61
+            TERM@51..61
+              ENTRYPOINT_KW@51..61 "entrypoint"
+          WHITESPACE@61..62 " "
+          EQ@62..64 "=="
+          WHITESPACE@64..65 " "
+          EXPR@65..70
+            TERM@65..70
+              INTEGER_LIT@65..70 "0x400"
+    NEWLINE@70..71 "\n"
+    R_BRACE@71..72 "}"
+  NEWLINE@72..73 "\n"

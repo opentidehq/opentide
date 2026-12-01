@@ -1,0 +1,33 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/include__valid.yar
+---
+SOURCE_FILE@0..76
+  COMMENT@0..21 "// prod:include valid"
+  NEWLINE@21..22 "\n"
+  INCLUDE_STMT@22..41
+    INCLUDE_KW@22..29 "include"
+    WHITESPACE@29..30 " "
+    STRING_LIT@30..41 "\"other.yar\""
+  NEWLINE@41..42 "\n"
+  NEWLINE@42..43 "\n"
+  RULE_DECL@43..75
+    RULE_KW@43..47 "rule"
+    WHITESPACE@47..48 " "
+    IDENT@48..49 "r"
+    WHITESPACE@49..50 " "
+    L_BRACE@50..51 "{"
+    NEWLINE@51..52 "\n"
+    WHITESPACE@52..54 "  "
+    CONDITION_BLK@54..73
+      CONDITION_KW@54..63 "condition"
+      COLON@63..64 ":"
+      NEWLINE@64..65 "\n"
+      WHITESPACE@65..69 "    "
+      BOOLEAN_EXPR@69..73
+        BOOLEAN_TERM@69..73
+          TRUE_KW@69..73 "true"
+    NEWLINE@73..74 "\n"
+    R_BRACE@74..75 "}"
+  NEWLINE@75..76 "\n"

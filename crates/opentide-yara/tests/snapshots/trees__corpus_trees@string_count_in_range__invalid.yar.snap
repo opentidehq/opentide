@@ -1,0 +1,54 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/string_count_in_range__invalid.yar
+---
+SOURCE_FILE@0..109
+  COMMENT@0..37 "// prod:string_count_ ..."
+  NEWLINE@37..38 "\n"
+  RULE_DECL@38..108
+    RULE_KW@38..42 "rule"
+    WHITESPACE@42..43 " "
+    IDENT@43..44 "r"
+    WHITESPACE@44..45 " "
+    L_BRACE@45..46 "{"
+    NEWLINE@46..47 "\n"
+    WHITESPACE@47..49 "  "
+    PATTERNS_BLK@49..72
+      STRINGS_KW@49..56 "strings"
+      COLON@56..57 ":"
+      NEWLINE@57..58 "\n"
+      WHITESPACE@58..62 "    "
+      PATTERN_DEF@62..72
+        PATTERN_IDENT@62..64 "$a"
+        WHITESPACE@64..65 " "
+        EQUAL@65..66 "="
+        WHITESPACE@66..67 " "
+        STRING_LIT@67..72 "\"abc\""
+    NEWLINE@72..73 "\n"
+    WHITESPACE@73..75 "  "
+    CONDITION_BLK@75..106
+      CONDITION_KW@75..84 "condition"
+      COLON@84..85 ":"
+      NEWLINE@85..86 "\n"
+      WHITESPACE@86..90 "    "
+      ERROR@90..106
+        PATTERN_COUNT@90..92 "#a"
+        WHITESPACE@92..93 " "
+        IN_KW@93..95 "in"
+        WHITESPACE@95..96 " "
+        L_PAREN@96..97 "("
+        INTEGER_LIT@97..98 "0"
+        DOT@98..99 "."
+        DOT@99..100 "."
+        R_PAREN@100..101 ")"
+        WHITESPACE@101..102 " "
+        EQ@102..104 "=="
+        WHITESPACE@104..105 " "
+        INTEGER_LIT@105..106 "1"
+    NEWLINE@106..107 "\n"
+    R_BRACE@107..108 "}"
+  NEWLINE@108..109 "\n"
+
+ERRORS:
+- [100..101]: expecting expression or identifier, found `)`

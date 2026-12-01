@@ -119,7 +119,7 @@ The pinned opentide's catalogue does not have the `google_secops` block yet: unt
 
 ## Editor features
 
-`crates/opentide-yaral/src/editor.rs`, in `.yaral` files and inside the block's sections and hunts:
+`crates/opentide-yaral/src/assist.rs`, in `.yaral` files and inside the block's sections and hunts:
 
 | Feature | What it does |
 |---------|--------------|

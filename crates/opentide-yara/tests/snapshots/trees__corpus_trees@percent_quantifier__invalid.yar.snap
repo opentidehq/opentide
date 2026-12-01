@@ -1,0 +1,46 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/percent_quantifier__invalid.yar
+---
+SOURCE_FILE@0..99
+  COMMENT@0..34 "// prod:percent_quant ..."
+  NEWLINE@34..35 "\n"
+  RULE_DECL@35..98
+    RULE_KW@35..39 "rule"
+    WHITESPACE@39..40 " "
+    IDENT@40..41 "r"
+    WHITESPACE@41..42 " "
+    L_BRACE@42..43 "{"
+    NEWLINE@43..44 "\n"
+    WHITESPACE@44..46 "  "
+    PATTERNS_BLK@46..69
+      STRINGS_KW@46..53 "strings"
+      COLON@53..54 ":"
+      NEWLINE@54..55 "\n"
+      WHITESPACE@55..59 "    "
+      PATTERN_DEF@59..69
+        PATTERN_IDENT@59..61 "$a"
+        WHITESPACE@61..62 " "
+        EQUAL@62..63 "="
+        WHITESPACE@63..64 " "
+        STRING_LIT@64..69 "\"abc\""
+    NEWLINE@69..70 "\n"
+    WHITESPACE@70..72 "  "
+    CONDITION_BLK@72..96
+      CONDITION_KW@72..81 "condition"
+      COLON@81..82 ":"
+      NEWLINE@82..83 "\n"
+      WHITESPACE@83..87 "    "
+      ERROR@87..96
+        PERCENT@87..88 "%"
+        WHITESPACE@88..89 " "
+        OF_KW@89..91 "of"
+        WHITESPACE@91..92 " "
+        THEM_KW@92..96 "them"
+    NEWLINE@96..97 "\n"
+    R_BRACE@97..98 "}"
+  NEWLINE@98..99 "\n"
+
+ERRORS:
+- [87..88]: expecting expression or identifier, found `%`

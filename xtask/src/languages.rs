@@ -489,19 +489,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         owner: "ADR 0012",
         why: "reads yara-x-parser's CST and AST: YARA-X is the language (#1225, decision 7.3)",
     },
-    // ADR 0017's layout (#2239): each entry says where the role is today, or
-    // "none" for a part the crate lacks. A crate's rename pull request removes
-    // its entries.
-    layout("yara", "highlight", "src/cst.rs"),
-    layout("yara", "assist", "src/editor.rs"),
-    layout("yara", "long runs", "tests/cst_long_runs.rs"),
-    layout("yara", "keywords", "none"),
-    layout("yara", "trees", "none"),
-    layout("yaral", "check", "src/analysis/checker.rs"),
-    layout("yaral", "highlight", "src/analysis/highlight.rs"),
-    layout("yaral", "assist", "src/editor.rs"),
-    layout("yaral", "parser depth", "none in the crate"),
-    layout("yaral", "keywords", "none"),
     // YARA's subset (ADR 0012 §7.3, ADR 0017 §4): its syntax, lexer, grammar
     // and their tests are yara-x-parser's. These entries stay.
     yara_x("syntax"),
@@ -512,8 +499,10 @@ pub const EXCEPTIONS: &[Exception] = &[
     yara_x("parser depth"),
 ];
 
-/// A deviation from ADR 0017's layout, owned by #2239: `today` says where
-/// the role is, or `none`.
+/// A deviation from ADR 0017's layout: `today` says where the role is, or
+/// `none`. Every language crate is on the layout (#2239), so only the
+/// check's own tests build one.
+#[cfg(test)]
 const fn layout(language: &'static str, role: &'static str, today: &'static str) -> Exception {
     Exception {
         language,

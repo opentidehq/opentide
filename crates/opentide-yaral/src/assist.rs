@@ -140,10 +140,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
             }
             let start = usize::from(token.text_range().start());
             let mut segs = Vec::new();
-            for (i, s) in crate::analysis::field_segments(&field)
-                .into_iter()
-                .enumerate()
-            {
+            for (i, s) in crate::check::field_segments(&field).into_iter().enumerate() {
                 let past = match &s {
                     Segment::Name(_, at) | Segment::Key(at) | Segment::Position(at) => at.0 > start,
                 };

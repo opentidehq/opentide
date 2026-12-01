@@ -1,0 +1,39 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/include__invalid.yar
+---
+SOURCE_FILE@0..75
+  COMMENT@0..23 "// prod:include invalid"
+  NEWLINE@23..24 "\n"
+  ERROR@24..31
+    INCLUDE_KW@24..31 "include"
+  WHITESPACE@31..32 " "
+  ERROR@32..41
+    IDENT@32..37 "other"
+    DOT@37..38 "."
+    IDENT@38..41 "yar"
+  NEWLINE@41..42 "\n"
+  RULE_DECL@42..74
+    RULE_KW@42..46 "rule"
+    WHITESPACE@46..47 " "
+    IDENT@47..48 "r"
+    WHITESPACE@48..49 " "
+    L_BRACE@49..50 "{"
+    NEWLINE@50..51 "\n"
+    WHITESPACE@51..53 "  "
+    CONDITION_BLK@53..72
+      CONDITION_KW@53..62 "condition"
+      COLON@62..63 ":"
+      NEWLINE@63..64 "\n"
+      WHITESPACE@64..68 "    "
+      BOOLEAN_EXPR@68..72
+        BOOLEAN_TERM@68..72
+          TRUE_KW@68..72 "true"
+    NEWLINE@72..73 "\n"
+    R_BRACE@73..74 "}"
+  NEWLINE@74..75 "\n"
+
+ERRORS:
+- [32..37]: expecting STRING, found `other`
+- [32..37]: expecting import statement or rule definition

@@ -1,0 +1,55 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/integer_enumeration__invalid.yar
+---
+SOURCE_FILE@0..105
+  COMMENT@0..35 "// prod:integer_enume ..."
+  NEWLINE@35..36 "\n"
+  RULE_DECL@36..104
+    RULE_KW@36..40 "rule"
+    WHITESPACE@40..41 " "
+    IDENT@41..42 "r"
+    WHITESPACE@42..43 " "
+    L_BRACE@43..44 "{"
+    NEWLINE@44..45 "\n"
+    WHITESPACE@45..47 "  "
+    CONDITION_BLK@47..102
+      CONDITION_KW@47..56 "condition"
+      COLON@56..57 ":"
+      NEWLINE@57..58 "\n"
+      WHITESPACE@58..62 "    "
+      ERROR@62..102
+        FOR_KW@62..65 "for"
+        WHITESPACE@65..66 " "
+        ANY_KW@66..69 "any"
+        WHITESPACE@69..70 " "
+        IDENT@70..71 "i"
+        WHITESPACE@71..72 " "
+        IN_KW@72..74 "in"
+        WHITESPACE@74..75 " "
+        L_PAREN@75..76 "("
+        INTEGER_LIT@76..77 "1"
+        COMMA@77..78 ","
+        WHITESPACE@78..79 " "
+        INTEGER_LIT@79..80 "2"
+        COMMA@80..81 ","
+        R_PAREN@81..82 ")"
+        WHITESPACE@82..83 " "
+        COLON@83..84 ":"
+        WHITESPACE@84..85 " "
+        L_PAREN@85..86 "("
+        WHITESPACE@86..87 " "
+        IDENT@87..88 "i"
+        WHITESPACE@88..89 " "
+        EQ@89..91 "=="
+        WHITESPACE@91..92 " "
+        FILESIZE_KW@92..100 "filesize"
+        WHITESPACE@100..101 " "
+        R_PAREN@101..102 ")"
+    NEWLINE@102..103 "\n"
+    R_BRACE@103..104 "}"
+  NEWLINE@104..105 "\n"
+
+ERRORS:
+- [81..82]: expecting expression or identifier, found `)`
