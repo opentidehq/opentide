@@ -30,7 +30,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::query::{Configured, http_settings};
 use super::result::Status;
-use super::template::fill;
 use super::{Report, open, placement};
 use crate::env::Env;
 use crate::json::Json;
@@ -198,11 +197,6 @@ const DEFENDER: &str = defender::PLATFORM;
 /// How long a request that lists a Microsoft tenant's rules (Sentinel's
 /// analytics rules, Defender's custom detections) may take.
 const MICROSOFT_LIST_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// `text` as a JSON string.
-fn json_string(text: &str) -> String {
-    serde_json::to_string(text).unwrap_or_default()
-}
 
 /// `opentide generate extract defender`: every custom detection of the
 /// configured tenants, as rule files under `Imported/`.
