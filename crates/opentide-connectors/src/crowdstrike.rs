@@ -22,7 +22,10 @@ use std::time::Duration;
 
 use opentide_compile::Json;
 use opentide_compile::deploy::PATH_SEGMENT;
+use opentide_compile::json::Object;
 use percent_encoding::utf8_percent_encode;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
 use crate::Secret;
@@ -33,6 +36,7 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
+use crate::reply::{Lenient, Member, Obj, lenient};
 use crate::retry::RetryPolicy;
 use crate::token::{Issued, TokenCache, lifetime};
 
@@ -190,83 +194,118 @@ async fn sign_in_as(
     }
 }
 
+/// What the token endpoint answers.
+#[derive(Default, Deserialize)]
+struct TokenReply {
+    #[serde(default)]
+    access_token: Member,
+    #[serde(default)]
+    expires_in: Member,
+}
+
 /// The token a sign-in answer holds, and how long it lives.
 fn issued_of(answer: &Answer) -> Option<Issued> {
-    let body = answer.json();
-    let token = body
-        .as_ref()
-        .and_then(|body| body.get("access_token").and_then(Json::as_str))
+    let reply: TokenReply = answer.read()?;
+    let token = reply
+        .access_token
+        .get()
+        .and_then(Json::as_str)
         .filter(|token| !token.is_empty())?;
     Some(Issued {
         token: Secret::new(token),
-        lifetime: lifetime(body.as_ref().and_then(|body| body.get("expires_in"))),
+        lifetime: lifetime(reply.expires_in.get()),
     })
+}
+
+/// What the API answers to a rule's create.
+#[derive(Default, Deserialize)]
+struct CreatedRules {
+    /// The rules created, each an object with its `id`.
+    #[serde(default, deserialize_with = "lenient")]
+    resources: Vec<Lenient<Option<Obj<Resource>>>>,
+}
+
+/// A created rule.
+#[derive(Default, Deserialize)]
+struct Resource {
+    #[serde(default)]
+    id: Member,
 }
 
 /// The id of the rule a 200 answer to a create names: `resources[0].id`, as
 /// text.
 fn created_rule_id(answer: &Answer) -> Option<String> {
-    answer.json().and_then(|body| {
-        let id = body.get("resources")?;
-        let Json::Array(resources) = id else {
-            return None;
-        };
-        resources.first()?.get("id").map(Json::to_text)
-    })
+    let created: CreatedRules = answer.read()?;
+    let first = created.resources.first()?.0.as_ref()?;
+    first.0.id.get().map(Json::to_text)
+}
+
+/// A started search job.
+#[derive(Default, Deserialize)]
+struct Job {
+    #[serde(default)]
+    id: Member,
 }
 
 /// The id of a started search job, empty when there is none.
-fn job_id_of(job: &Json) -> String {
-    job.get("id")
+fn job_id_of(job: &Job) -> String {
+    job.id
+        .get()
         .filter(|id| id.is_filled())
         .map(Json::to_text)
         .unwrap_or_default()
 }
 
+/// A search job as the API reports it while it runs and once it is done.
+#[derive(Default, Deserialize)]
+struct Status {
+    #[serde(default)]
+    cancelled: Member,
+    #[serde(default)]
+    done: Member,
+    /// The events, the objects among them.
+    #[serde(default, deserialize_with = "lenient")]
+    events: Vec<Lenient<Option<Object>>>,
+    #[serde(default, deserialize_with = "lenient")]
+    messages: Vec<Json>,
+}
+
 /// Whether a polled search is cancelled, and whether it is done.
-fn progress_of(status: &Json) -> (bool, bool) {
+fn progress_of(status: &Status) -> (bool, bool) {
     (
-        status.get("cancelled").is_some_and(Json::is_true),
-        status.get("done").is_some_and(Json::is_true),
+        status.cancelled.get().is_some_and(Json::is_true),
+        status.done.get().is_some_and(Json::is_true),
     )
 }
 
 /// The events of a finished search, each flattened into a row.
-fn events_of(status: &Json) -> Vec<Row> {
-    match status.get("events") {
-        Some(Json::Array(events)) => events
-            .iter()
-            .filter_map(Json::as_object)
-            .map(flatten)
-            .collect(),
-        _ => Vec::new(),
-    }
+fn events_of(status: &Status) -> Vec<Row> {
+    status
+        .events
+        .iter()
+        .filter_map(|event| event.0.as_ref())
+        .map(flatten)
+        .collect()
 }
 
 /// The messages of a finished search, each as text (an object's `message`).
-fn messages_of(status: &Json) -> Vec<String> {
-    match status.get("messages") {
-        Some(Json::Array(messages)) => messages
-            .iter()
-            .map(|item| match item {
-                Json::Object(object) => object
-                    .get("message")
-                    .map_or_else(|| Json::to_text(item), Json::to_text),
-                other => Json::to_text(other),
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+fn messages_of(status: &Status) -> Vec<String> {
+    status
+        .messages
+        .iter()
+        .map(|item| match item {
+            Json::Object(object) => object
+                .get("message")
+                .map_or_else(|| Json::to_text(item), Json::to_text),
+            other => Json::to_text(other),
+        })
+        .collect()
 }
 
-/// The body of a 2xx answer as an object: JSON of another shape is an empty
-/// one, and a body that is not JSON is `None`.
-fn object_of(answer: &Answer) -> Option<Json> {
-    match answer.json() {
-        Some(body @ Json::Object(_)) => Some(body),
-        Some(_) => Some(Json::Object(opentide_compile::json::Object::new())),
-        None => None,
-    }
+/// The body of a 2xx answer as the object type `T`: its default where it is
+/// JSON of another shape, and `None` for a body that is not JSON.
+fn object_of<T: DeserializeOwned + Default>(answer: &Answer) -> Option<T> {
+    answer.read()
 }
 
 /// One tenant's authenticated client (`CrowdstrikeService`).
@@ -451,7 +490,7 @@ impl<'a> Session<'a> {
                 self.cx.cancel,
             )
             .await?;
-        let job = self.object(&started, "start the search")?;
+        let job: Job = self.object(&started, "start the search")?;
         let job_id = job_id_of(&job);
         let tenant = &self.cx.tenant.label.tenant;
         if job_id.is_empty() {
@@ -486,7 +525,7 @@ impl<'a> Session<'a> {
 
     /// Polls the job at *url* until it is done, its deadline passes, the
     /// tenant cancels it or the run is cancelled.
-    async fn wait(&self, url: &str, request: &QueryRequest) -> Result<Json, ConnectorError> {
+    async fn wait(&self, url: &str, request: &QueryRequest) -> Result<Status, ConnectorError> {
         let deadline = tokio::time::Instant::now() + request.timeout;
         let mut delay = FIRST_POLL_DELAY;
         let tenant = &self.cx.tenant.label.tenant;
@@ -494,7 +533,7 @@ impl<'a> Session<'a> {
             let answer = self
                 .call(crate::transport::Method::GET, url, None, self.cx.cancel)
                 .await?;
-            let status = self.object(&answer, "read the search")?;
+            let status: Status = self.object(&answer, "read the search")?;
             let (cancelled, done) = progress_of(&status);
             if cancelled {
                 return Err(refused(
@@ -540,7 +579,11 @@ impl<'a> Session<'a> {
     /// naming *action* (with the scope a 403 lacks), an answer that is not
     /// JSON a refusal describing it, and JSON that is not an object an
     /// empty one.
-    fn object(&self, answer: &Answer, action: &str) -> Result<Json, ConnectorError> {
+    fn object<T: DeserializeOwned + Default>(
+        &self,
+        answer: &Answer,
+        action: &str,
+    ) -> Result<T, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
         // A 3xx is a refusal too: a redirect the client could not follow.
         if !(200..300).contains(&answer.status) {
@@ -793,8 +836,9 @@ mod tests {
         answer
     }
 
-    fn json(text: &str) -> Json {
-        serde_json::from_str(text).unwrap()
+    /// `text` read as the answer type `T`.
+    fn read<T: DeserializeOwned + Default>(text: &str) -> T {
+        answered(text).read().unwrap()
     }
 
     /// A sign-in's token and its lifetime: the token must be a non-empty
@@ -867,7 +911,7 @@ mod tests {
     /// A started job's id as text, empty for none.
     #[test]
     fn a_jobs_id_is_text_or_empty() {
-        let id = |body: &str| job_id_of(&json(body));
+        let id = |body: &str| job_id_of(&read(body));
         assert_eq!(id(r#"{"id":"j"}"#), "j");
         assert_eq!(id(r#"{"id":7}"#), "7");
         assert_eq!(id(r#"{"id":true}"#), "true");
@@ -886,7 +930,7 @@ mod tests {
     /// events the objects among them, flattened; its messages as text.
     #[test]
     fn a_polled_search_reads_its_progress_events_and_messages() {
-        let status = json(
+        let status: Status = read(
             r#"{"cancelled":false,"done":true,"events":[{"a":{"b":1,"c":{}},"d":[1]},"x",null,{"z":2}],"messages":[{"message":"m"},{"other":1},"s",3,null,{"message":null}]}"#,
         );
         assert_eq!(progress_of(&status), (false, true));
@@ -905,7 +949,7 @@ mod tests {
             (r#"{"cancelled":null}"#, (false, false)),
             ("{}", (false, false)),
         ] {
-            assert_eq!(progress_of(&json(body)), progress, "{body}");
+            assert_eq!(progress_of(&read(body)), progress, "{body}");
         }
         for body in [
             r#"{"events":"x","messages":"x"}"#,
@@ -913,7 +957,7 @@ mod tests {
             r#"{"events":null,"messages":null}"#,
             "{}",
         ] {
-            let status = json(body);
+            let status: Status = read(body);
             assert!(events_of(&status).is_empty(), "{body}");
             assert!(messages_of(&status).is_empty(), "{body}");
         }
@@ -923,15 +967,12 @@ mod tests {
     /// another shape.
     #[test]
     fn an_answer_is_an_object_or_an_empty_one() {
-        let object = |body: &str| object_of(&answered(body)).map(|body| body.to_compact());
-        assert_eq!(
-            object(r#"{"b":1,"a":2}"#).as_deref(),
-            Some(r#"{"b":1,"a":2}"#)
-        );
-        for body in ["[1]", "null", "7", r#""x""#] {
-            assert_eq!(object(body).as_deref(), Some("{}"), "{body}");
+        let id = |body: &str| object_of::<Job>(&answered(body)).map(|job| job_id_of(&job));
+        assert_eq!(id(r#"{"b":1,"id":"a"}"#).as_deref(), Some("a"));
+        for body in ["[1]", "null", "7", r#""x""#, "{}"] {
+            assert_eq!(id(body).as_deref(), Some(""), "{body}");
         }
-        assert_eq!(object("no json"), None);
+        assert_eq!(id("no json"), None);
     }
 
     #[test]
