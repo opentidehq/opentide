@@ -426,9 +426,12 @@ fn a_worker_threads_panic_keeps_its_trace_in_the_crash_report() {
         crashed.stderr
     );
     // `file!()` spells the path with the separator of the system that
-    // built it (`src\app.rs` on Windows).
+    // built it (`src\app\tests.rs` on Windows).
     assert!(
-        crashed.stderr.replace('\\', "/").contains("src/app.rs:"),
+        crashed
+            .stderr
+            .replace('\\', "/")
+            .contains("src/app/tests.rs:"),
         "{}",
         crashed.stderr
     );
