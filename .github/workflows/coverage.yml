@@ -97,9 +97,12 @@ jobs:
 
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          # maturin as in ci.yml's `native` job: the version pyproject.toml's
-          # build-system pins.
-          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.148,maturin@1.16.0
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.148
+
+      # maturin as in ci.yml's `native` job: its published wheel, at the
+      # version pyproject.toml's build-system pins (#2395); uv is set up above.
+      - name: Install maturin
+        run: uv tool install "$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["build-system"]["requires"][0])')"
 
       # The CLI's snapshot cases on the generated workspaces (UC-0.6), which
       # xtask writes: the tests below read where from the environment.

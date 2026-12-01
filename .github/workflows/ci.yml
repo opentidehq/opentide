@@ -431,13 +431,19 @@ jobs:
         with:
           persist-credentials: false
 
-      # maturin as a prebuilt binary: `pipx run` took 7 s to install it.
       - name: Set up Rust
         id: sccache
         uses: ./.github/actions/rust-setup
         with:
-          tools: sccache@0.19.0,maturin@1.16.0
+          tools: sccache@0.19.0
           cache: native-v2
+
+      # maturin from its published wheel, at the version pyproject.toml's
+      # build-system pins: install-action has no prebuilt maturin 1.16.0 and
+      # compiled it from crates.io, which failed the gate now and then (#2395).
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install maturin
+        run: uv tool install "$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["build-system"]["requires"][0])')"
 
       - name: Install mold
         run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
