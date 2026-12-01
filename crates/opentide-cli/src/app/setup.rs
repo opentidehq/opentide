@@ -1,0 +1,416 @@
+//! `opentide setup`, its steps and `setup skills`, from their parsed
+//! arguments to the command's report.
+
+use super::Run;
+use crate::commands::result::ExitCode;
+use crate::envelope::code;
+use crate::mode::Mode;
+use crate::tree::SetupArgs;
+use clap::parser::ValueSource;
+
+impl Run<'_> {
+    /// `opentide setup`: the group's own run, or one of its subcommands.
+    /// `matches` is only asked where an option came from.
+    pub(super) fn setup(
+        &self,
+        args: &SetupArgs,
+        matches: &clap::ArgMatches,
+    ) -> crate::commands::Report {
+        use crate::commands::setup::files::RepoOptions;
+        use crate::commands::setup::run::Step;
+        use crate::tree::{SetupCommand as Command, SetupSkillsCommand as Skills};
+        let Some(group) = matches.subcommand_matches("setup") else {
+            return crate::commands::Report::error("setup", "no setup command");
+        };
+        match &args.command {
+            None => crate::commands::setup::run::group(
+                &crate::commands::setup::run::GroupArgs::from(args),
+                &self.setup_context(),
+            ),
+            Some(Command::Ci(ci)) => self.setup_ci(args, ci, group),
+            Some(Command::Env(env)) => {
+                self.setup_step(args, group, Step::Env, &env.target, &env.confirm)
+            }
+            Some(Command::Hooks(hooks)) => {
+                let step = Step::Hooks {
+                    install: hooks.install.or(true),
+                };
+                self.setup_step(args, group, step, &hooks.target, &hooks.confirm)
+            }
+            Some(Command::Platforms(platforms)) => {
+                let step = Step::Platforms(platforms.enabled());
+                self.setup_step(args, group, step, &platforms.target, &platforms.confirm)
+            }
+            Some(Command::Repo(repo)) => {
+                let step = Step::Repo(RepoOptions::from(&repo.repo));
+                self.setup_step(args, group, step, &repo.target, &repo.confirm)
+            }
+            Some(Command::Mcp(mcp)) => {
+                let step = Step::Mcp(mcp.hosts());
+                self.setup_step(args, group, step, &mcp.target, &mcp.confirm)
+            }
+            Some(Command::Vscode(vscode)) => {
+                let step = Step::Vscode(crate::commands::setup::vscode::Options {
+                    generate: !vscode.no_generate,
+                    merge: !vscode.no_merge,
+                    mcp: vscode.mcp,
+                    ..crate::commands::setup::vscode::Options::from_flags(
+                        vscode.settings,
+                        vscode.snippets,
+                    )
+                });
+                let confirm = crate::tree::SetupConfirm {
+                    plan: vscode.plan,
+                    yes: vscode.yes,
+                };
+                self.setup_step(args, group, step, &vscode.target, &confirm)
+            }
+            Some(Command::Skills(skills)) => match &skills.command {
+                None => self.setup_skills(args, skills, group),
+                Some(Skills::Discover(discover)) => {
+                    self.setup_skills_catalogue(matches, group, SkillsCommand::Discover(discover))
+                }
+                Some(Skills::Show(show)) => {
+                    self.setup_skills_catalogue(matches, group, SkillsCommand::Show(show))
+                }
+            },
+        }
+    }
+
+    /// `opentide setup ci`: its options, and the `setup` group's handed down.
+    fn setup_ci(
+        &self,
+        args: &SetupArgs,
+        ci: &crate::tree::SetupCiArgs,
+        group: &clap::ArgMatches,
+    ) -> crate::commands::Report {
+        use crate::commands::setup::{CiArgs, ci as run};
+        let own = group.subcommand().map(|(_, own)| own);
+        let pipeline = &ci.pipeline;
+        let parsed = CiArgs {
+            provider: ci.ci_platform.into(),
+            path: own
+                .is_some_and(|own| given(own, "path"))
+                .then(|| ci.path.clone()),
+            group_path: given(group, "path").then(|| args.path.clone()),
+            staging: pipeline.staging.or(true),
+            inflight: pipeline.inflight.or(true),
+            sharing: pipeline.sharing.or(false),
+            lint_changed: pipeline.lint_changed.or(false),
+            promotion: pipeline.promotion.get(),
+            promotion_target: pipeline.promotion_target.clone(),
+            python_version: pipeline.python_version.clone(),
+            explorer_pages: pipeline.explorer_pages.or(false),
+            variable_group: pipeline.variable_group.clone(),
+            app_token: pipeline.app_token.get(),
+            prune: pipeline.prune.get(),
+            stdout: ci.stdout,
+            default_branch: pipeline.default_branch.clone(),
+            plan: ci.confirm.plan || args.plan,
+            yes: ci.confirm.yes || args.yes,
+            group_only: self.setup_group_only(group),
+        };
+        run(&parsed, &self.setup_context())
+    }
+
+    /// The `setup` group's own options given on the command line before a
+    /// subcommand, which it would ignore, named as the group's help names
+    /// them (`--staging/--no-staging`).
+    fn setup_group_only(&self, group: &clap::ArgMatches) -> Vec<String> {
+        let given = |matches: &clap::ArgMatches, id: &str| {
+            matches.value_source(id) == Some(ValueSource::CommandLine)
+        };
+        let setup = self.root.find_subcommand("setup");
+        let mut group_only: Vec<String> = Vec::new();
+        for arg in setup.into_iter().flat_map(clap::Command::get_arguments) {
+            let id = arg.get_id().as_str();
+            if matches!(id, "path" | "yes" | "plan") || !given(group, id) {
+                continue;
+            }
+            let long = |arg: &clap::Arg| arg.get_long().map(|long| format!("--{long}"));
+            let partner = setup
+                .into_iter()
+                .flat_map(clap::Command::get_arguments)
+                .find(|other| {
+                    other.get_id() != arg.get_id()
+                        && (other.get_id().as_str() == format!("no_{id}")
+                            || id == format!("no_{}", other.get_id().as_str())
+                            || (id, other.get_id().as_str()) == ("lint_all", "lint_changed")
+                            || (id, other.get_id().as_str()) == ("lint_changed", "lint_all"))
+                });
+            let name = match (long(arg), partner.and_then(long)) {
+                (Some(own), Some(other)) if id.starts_with("no_") || id == "lint_all" => {
+                    format!("{other}/{own}")
+                }
+                (Some(own), Some(other)) => format!("{own}/{other}"),
+                (Some(own), None) => own,
+                _ => id.to_owned(),
+            };
+            if !group_only.contains(&name) {
+                group_only.push(name);
+            }
+        }
+        group_only
+    }
+
+    /// The setup commands' context.
+    fn setup_context(&self) -> crate::commands::setup::Context<'_> {
+        crate::commands::setup::Context {
+            repo: self.globals.repo.as_deref(),
+            env: self.env,
+            cwd: &self.cwd,
+            mode: self.mode,
+            version: &self.host.version,
+            quiet: self.globals.quiet,
+            terminal: self.terminal(),
+            interrupt: self.host.interrupt.clone(),
+            stderr: self.host.log_sink.clone(),
+            proxy: self.globals.proxy.as_deref(),
+        }
+    }
+
+    /// `opentide setup env|hooks|platforms|repo|mcp|vscode`: the step, where
+    /// it writes, and whether to ask first.
+    fn setup_step(
+        &self,
+        args: &SetupArgs,
+        group: &clap::ArgMatches,
+        step: crate::commands::setup::run::Step,
+        target: &crate::tree::SetupTarget,
+        confirm: &crate::tree::SetupConfirm,
+    ) -> crate::commands::Report {
+        use crate::commands::setup::run::{Paths, subcommand};
+        let own = group.subcommand().map(|(_, own)| own);
+        let flag_given = own.is_some_and(|own| given(own, "path_flag"));
+        let positional_given = own.is_some_and(|own| given(own, "path"));
+        let paths = Paths {
+            own: if flag_given {
+                Some(target.path_flag.clone())
+            } else if positional_given {
+                Some(target.path.clone())
+            } else {
+                None
+            },
+            group: given(group, "path").then(|| args.path.clone()),
+            both: flag_given && positional_given,
+            group_only: self.setup_group_only(group),
+        };
+        subcommand(
+            &step,
+            &paths,
+            confirm.yes || args.yes,
+            confirm.plan || args.plan,
+            &self.setup_context(),
+        )
+    }
+
+    /// `opentide setup skills` without a subcommand: the install.
+    fn setup_skills(
+        &self,
+        args: &SetupArgs,
+        skills: &crate::tree::SetupSkillsArgs,
+        group: &clap::ArgMatches,
+    ) -> crate::commands::Report {
+        use crate::commands::setup::run::{Paths, SkillsArgs, skills as install};
+        let own = group.subcommand().map(|(_, own)| own);
+        let paths = Paths {
+            own: own
+                .is_some_and(|own| given(own, "path"))
+                .then(|| skills.path.clone()),
+            group: given(group, "path").then(|| args.path.clone()),
+            both: false,
+            group_only: self.setup_group_only(group),
+        };
+        let parsed = SkillsArgs {
+            options: skills.into(),
+            yes: skills.yes || args.yes,
+            plan: skills.plan || args.plan,
+        };
+        install(&parsed, &paths, &self.setup_context())
+    }
+
+    /// `setup skills discover` and `setup skills show` (UC-4.1, #831): the
+    /// target the command and its groups name, then the catalogue.
+    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
+    fn setup_skills_catalogue(
+        &self,
+        matches: &clap::ArgMatches,
+        group: &clap::ArgMatches,
+        skills_command: SkillsCommand<'_>,
+    ) -> crate::commands::Report {
+        use crate::commands::skills;
+        let path = match skills_command {
+            SkillsCommand::Discover(_) => "setup skills discover",
+            SkillsCommand::Show(_) => "setup skills show",
+        };
+        // The groups' own options, which the subcommand would ignore, and
+        // their paths, which it takes.
+        let mut group_paths: Vec<String> = Vec::new();
+        let mut refusal: Option<String> = None;
+        let mut current = matches;
+        let mut command = self.root.clone();
+        let mut words = vec![crate::catalog::PROGRAM.to_owned()];
+        while let Some((name, sub)) = current.subcommand() {
+            let Some(group) = command.find_subcommand(name).cloned() else {
+                break;
+            };
+            words.push(name.to_owned());
+            if sub.subcommand().is_none() {
+                break;
+            }
+            let invoked = sub.subcommand_name().unwrap_or_default().to_owned();
+            let ignored: Vec<String> = group
+                .get_arguments()
+                .filter(|arg| {
+                    let id = arg.get_id().as_str();
+                    !matches!(id, "path" | "yes" | "plan") && given(sub, id)
+                })
+                .map(|arg| {
+                    let mut names: Vec<String> = Vec::new();
+                    if let Some(long) = arg.get_long() {
+                        names.push(format!("--{long}"));
+                    }
+                    if let Some(short) = arg.get_short() {
+                        names.push(format!("-{short}"));
+                    }
+                    names.join("/")
+                })
+                .collect();
+            if !ignored.is_empty() && refusal.is_none() {
+                let verb = if ignored.len() == 1 {
+                    "configures"
+                } else {
+                    "configure"
+                };
+                refusal = Some(format!(
+                    "{} {verb} `{}` itself and would be ignored by `{} {invoked}`.",
+                    ignored.join(", "),
+                    words.join(" "),
+                    words.join(" ")
+                ));
+            }
+            if given(sub, "path")
+                && let Some(value) = sub.get_one::<String>("path")
+            {
+                group_paths.push(value.clone());
+            }
+            current = sub;
+            command = group;
+        }
+        // `setup skills`' own matches, then the subcommand's.
+        let leaf = group
+            .subcommand()
+            .and_then(|(_, skills)| skills.subcommand())
+            .map(|(_, leaf)| leaf);
+        let usage = |message: String| {
+            let mut failure = crate::envelope::Failure::new(code::USAGE_INVALID_VALUE, message);
+            failure.argument = None;
+            crate::commands::Report::failed(path, ExitCode::Usage, failure)
+        };
+        if let Some(refusal) = refusal {
+            return usage(refusal);
+        }
+        let mut warnings = Vec::new();
+        let leaf_given = |id: &str| leaf.is_some_and(|leaf| given(leaf, id));
+        let own = match skills_command {
+            SkillsCommand::Discover(discover) => {
+                let flag = leaf_given("path_flag");
+                let positional = leaf_given("path");
+                if flag && positional {
+                    return usage(
+                        "Pass the repository path once: use --path/-C or the positional PATH, not both."
+                            .to_owned(),
+                    );
+                }
+                if positional {
+                    let value = discover.path.clone();
+                    let legacy =
+                        format!("positional PATH (opentide setup skills discover {value})");
+                    if self.mode == Mode::Json {
+                        tracing::warn!(
+                            legacy = legacy.as_str(),
+                            use_instead = "--path/-C",
+                            "cli_command_deprecated"
+                        );
+                    } else {
+                        warnings.push(format!("{legacy} is deprecated; use --path/-C"));
+                    }
+                    Some(value)
+                } else if flag {
+                    Some(discover.path_flag.clone())
+                } else {
+                    None
+                }
+            }
+            SkillsCommand::Show(show) => leaf_given("path").then(|| show.path.clone()),
+        };
+        let setup_path = |given: &str| -> std::path::PathBuf {
+            let candidate = std::path::Path::new(given);
+            match self.globals.repo.as_deref() {
+                Some(repo)
+                    if candidate == std::path::Path::new(".")
+                        && crate::commands::setup::resolved(
+                            &self.cwd,
+                            std::path::Path::new(repo),
+                        ) != crate::commands::setup::resolved(&self.cwd, &self.cwd) =>
+                {
+                    self.cwd.join(repo)
+                }
+                _ => self.cwd.join(candidate),
+            }
+        };
+        let named: Vec<String> = group_paths.into_iter().chain(own).collect();
+        let mut targets: Vec<std::path::PathBuf> = named
+            .iter()
+            .map(|given| crate::commands::setup::resolved(&self.cwd, &setup_path(given)))
+            .collect();
+        targets.dedup();
+        if targets.len() > 1 {
+            return usage(format!(
+                "Pass the repository path once: {} name different targets.",
+                named.join(" and ")
+            ));
+        }
+        let repo = setup_path(named.last().map_or(".", String::as_str));
+        let interrupt = &self.host.interrupt;
+        let interrupted = || interrupt.requested();
+        let network = skills::Network {
+            env: self.env,
+            proxy: self.globals.proxy.as_deref(),
+            interrupted: &interrupted,
+        };
+        let mut report = match skills_command {
+            SkillsCommand::Discover(discover) => skills::discover(
+                &skills::DiscoverArgs {
+                    repo,
+                    query: discover.query.clone(),
+                    installed_only: discover.installed,
+                    refresh: discover.refresh,
+                },
+                network,
+                self.stdout_width(),
+            ),
+            SkillsCommand::Show(show) => skills::show(
+                &show.name,
+                &repo,
+                show.refresh,
+                network,
+                self.mode == Mode::Json,
+            ),
+        };
+        report.warnings.splice(0..0, warnings);
+        report
+    }
+}
+
+/// The subcommands of `setup skills` that read the catalogue.
+#[derive(Clone, Copy)]
+enum SkillsCommand<'a> {
+    Discover(&'a crate::tree::SetupSkillsDiscoverArgs),
+    Show(&'a crate::tree::SetupSkillsShowArgs),
+}
+
+/// Whether `id` was typed on the command line, not defaulted.
+fn given(matches: &clap::ArgMatches, id: &str) -> bool {
+    matches.value_source(id) == Some(ValueSource::CommandLine)
+}
