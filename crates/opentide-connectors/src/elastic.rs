@@ -2050,6 +2050,16 @@ fn list(value: Option<&Json>) -> Vec<Json> {
     }
 }
 
+/// The rows of a search answer's `hits`: each hit that is an object,
+/// flattened.
+fn hit_rows(hits: &Json) -> Vec<Json> {
+    list(hits.get("hits"))
+        .iter()
+        .filter(|hit| hit.as_object().is_some())
+        .map(event_row)
+        .collect()
+}
+
 /// The first *limit* rows, each an object.
 fn objects(rows: &[Json], limit: usize) -> Vec<Row> {
     rows.iter()
@@ -2059,27 +2069,9 @@ fn objects(rows: &[Json], limit: usize) -> Vec<Row> {
         .collect()
 }
 
-async fn esql(
-    client: &Client,
-    cx: TenantContext<'_>,
-    request: &QueryRequest,
-    tenant: &str,
-) -> Result<QueryOutcome, ConnectorError> {
-    let sent = esql_with_limit(&request.text, request.limit);
-    let payload = object(vec![
-        ("query", Json::Str(sent.clone())),
-        ("filter", range(&request.window)),
-    ]);
-    let answer = client
-        .call(
-            cx,
-            crate::transport::Method::POST,
-            &client.es("/_query"),
-            Some(&payload),
-            false,
-        )
-        .await?;
-    let body = body(&answer, tenant, "ES|QL")?;
+/// An ES|QL answer's columns (the entries of `columns` that are objects) and
+/// its rows: each list of `values`, as an object by the columns' names.
+fn esql_answer(body: &Json) -> (Vec<QueryColumn>, Vec<Json>) {
     let columns: Vec<QueryColumn> = list(body.get("columns"))
         .iter()
         .filter(|column| column.as_object().is_some())
@@ -2106,6 +2098,31 @@ async fn esql(
             _ => None,
         })
         .collect();
+    (columns, rows)
+}
+
+async fn esql(
+    client: &Client,
+    cx: TenantContext<'_>,
+    request: &QueryRequest,
+    tenant: &str,
+) -> Result<QueryOutcome, ConnectorError> {
+    let sent = esql_with_limit(&request.text, request.limit);
+    let payload = object(vec![
+        ("query", Json::Str(sent.clone())),
+        ("filter", range(&request.window)),
+    ]);
+    let answer = client
+        .call(
+            cx,
+            crate::transport::Method::POST,
+            &client.es("/_query"),
+            Some(&payload),
+            false,
+        )
+        .await?;
+    let body = body(&answer, tenant, "ES|QL")?;
+    let (columns, rows) = esql_answer(&body);
     let truncated = rows.len() > request.limit;
     Ok(QueryOutcome {
         columns,
@@ -2146,22 +2163,7 @@ async fn eql(
         .await?;
     let body = body(&answer, tenant, "EQL")?;
     let hits = hits(&body);
-    let mut events = list(hits.get("events"));
-    for (number, sequence) in list(hits.get("sequences")).iter().enumerate() {
-        for event in list(sequence.get("events")) {
-            if let Json::Object(mut event) = event {
-                event.insert("_sequence".into(), int(number + 1));
-                events.push(Json::Object(event));
-            } else {
-                events.push(event);
-            }
-        }
-    }
-    let rows: Vec<Json> = events
-        .iter()
-        .filter(|event| event.as_object().is_some())
-        .map(event_row)
-        .collect();
+    let rows = eql_rows(&hits);
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
@@ -2173,6 +2175,27 @@ async fn eql(
         sent: None,
         language: Some("eql".into()),
     })
+}
+
+/// An EQL answer's rows: its `events`, then the events of each sequence
+/// (numbered from 1 in `_sequence`), each flattened.
+fn eql_rows(hits: &Json) -> Vec<Json> {
+    let mut events = list(hits.get("events"));
+    for (number, sequence) in list(hits.get("sequences")).iter().enumerate() {
+        for event in list(sequence.get("events")) {
+            if let Json::Object(mut event) = event {
+                event.insert("_sequence".into(), int(number + 1));
+                events.push(Json::Object(event));
+            } else {
+                events.push(event);
+            }
+        }
+    }
+    events
+        .iter()
+        .filter(|event| event.as_object().is_some())
+        .map(event_row)
+        .collect()
 }
 
 async fn lucene(
@@ -2215,11 +2238,7 @@ async fn lucene(
         .await?;
     let body = body(&answer, tenant, "Lucene")?;
     let hits = hits(&body);
-    let rows: Vec<Json> = list(hits.get("hits"))
-        .iter()
-        .filter(|hit| hit.as_object().is_some())
-        .map(event_row)
-        .collect();
+    let rows = hit_rows(&hits);
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
@@ -2231,6 +2250,23 @@ async fn lucene(
         sent: None,
         language: Some("lucene".into()),
     })
+}
+
+/// What a rule preview answers: the errors of its `logs` (each as text), and
+/// its `previewId` as text (empty when it has none).
+fn preview_answer(preview: &Json) -> (Vec<String>, String) {
+    let errors: Vec<String> = list(preview.get("logs"))
+        .iter()
+        .filter(|entry| entry.as_object().is_some())
+        .flat_map(|entry| list(entry.get("errors")))
+        .map(|error| Json::to_text(&error))
+        .collect();
+    let preview_id = preview
+        .get("previewId")
+        .filter(|id| id.is_filled())
+        .map(Json::to_text)
+        .unwrap_or_default();
+    (errors, preview_id)
 }
 
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
@@ -2277,12 +2313,7 @@ async fn kuery_preview(
         .preview_rule(cx, &Json::Object(payload), 1, &utc_z(request.window.end))
         .await?;
     let preview = body(&answer, tenant, "KQL preview")?;
-    let errors: Vec<String> = list(preview.get("logs"))
-        .iter()
-        .filter(|entry| entry.as_object().is_some())
-        .flat_map(|entry| list(entry.get("errors")))
-        .map(|error| Json::to_text(&error))
-        .collect();
+    let (errors, preview_id) = preview_answer(&preview);
     if !errors.is_empty() {
         return Err(ConnectorError::refused(
             PLATFORM,
@@ -2291,11 +2322,6 @@ async fn kuery_preview(
             Some(errors.join("; ")),
         ));
     }
-    let preview_id = preview
-        .get("previewId")
-        .filter(|id| id.is_filled())
-        .map(Json::to_text)
-        .unwrap_or_default();
     if preview_id.is_empty() {
         return Err(ConnectorError::refused(
             PLATFORM,
@@ -2343,10 +2369,9 @@ async fn kuery_preview(
     } else {
         body(&found, tenant, "preview alerts")?
     };
-    let rows: Vec<Json> = list(hits(&body).get("hits"))
-        .iter()
-        .filter(|hit| hit.as_object().is_some())
-        .map(|hit| match event_row(hit) {
+    let rows: Vec<Json> = hit_rows(&hits(&body))
+        .into_iter()
+        .map(|row| match row {
             Json::Object(row) => Json::Object(
                 row.into_iter()
                     .filter(|(key, _)| !key.starts_with("kibana.") && !key.starts_with("signal."))
@@ -2929,6 +2954,279 @@ mod tests {
             404,
             r#"{"error":{"root_cause":[{"type":"index_not_found_exception","index":"other"}],"type":"x"}}"#
         ));
+    }
+
+    fn json(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// An answer's rows as compact JSON.
+    fn compact(rows: Vec<Json>) -> Vec<String> {
+        rows.iter().map(Json::to_compact).collect()
+    }
+
+    #[test]
+    fn an_esql_answer_is_its_columns_and_the_rows_of_its_values() {
+        let (columns, rows) = esql_answer(&json(
+            r#"{"columns":[{"name":"a","type":"keyword"},{"name":7,"type":null},{"type":"long"},
+                           3,null,"x",[1],{"name":null},{"name":["n"],"type":5}],
+                "values":[["x",1,2,3,4,5,6,7,8],[],"y",null,{"a":1},["z"]],"is_partial":true}"#,
+        ));
+        let described: Vec<(String, Option<String>)> = columns
+            .iter()
+            .map(|column| (column.name.clone(), column.kind.clone()))
+            .collect();
+        assert_eq!(
+            described,
+            [
+                ("a".to_owned(), Some("keyword".to_owned())),
+                ("7".to_owned(), None),
+                ("null".to_owned(), Some("long".to_owned())),
+                ("null".to_owned(), None),
+                (r#"["n"]"#.to_owned(), Some("5".to_owned())),
+            ]
+        );
+        // A later column of the same name takes the value; a row has as many cells as columns.
+        assert_eq!(
+            compact(rows),
+            [
+                r#"{"a":"x","7":1,"null":3,"[\"n\"]":4}"#,
+                "{}",
+                r#"{"a":"z"}"#
+            ]
+        );
+        for answer in [
+            r#"{"columns":{},"values":{}}"#,
+            r#"{"columns":"x","values":"y"}"#,
+            r#"{"columns":null,"values":null}"#,
+            "[]",
+            "null",
+            "7",
+        ] {
+            let (columns, rows) = esql_answer(&json(answer));
+            assert!(columns.is_empty() && rows.is_empty(), "{answer}");
+        }
+        // Values without columns are rows of nothing.
+        assert_eq!(
+            compact(esql_answer(&json(r#"{"values":[[1],[2]]}"#)).1),
+            ["{}", "{}"]
+        );
+    }
+
+    #[test]
+    fn eql_events_and_sequences_are_rows_in_order() {
+        let hits = json(
+            r#"{"events":[{"_index":"i1","_source":{"a":{"b":1}}},3,{"_source":5},{"_index":null}],
+                "sequences":[
+                  {"events":[{"_index":"i2","_source":{"c":2}},"x"]},
+                  "not a sequence",
+                  {"events":{"a":1}},
+                  {"events":[{"_source":{"d":4}}]}
+                ]}"#,
+        );
+        assert_eq!(
+            compact(eql_rows(&hits)),
+            [
+                r#"{"_index":"i1","a.b":1}"#,
+                "{}",
+                "{}",
+                r#"{"_sequence":1,"_index":"i2","c":2}"#,
+                r#"{"_sequence":4,"d":4}"#,
+            ]
+        );
+        for hits in [
+            "{}",
+            r#"{"events":"x","sequences":{}}"#,
+            r#"{"events":null,"sequences":null}"#,
+            "[]",
+            "null",
+        ] {
+            assert!(eql_rows(&json(hits)).is_empty(), "{hits}");
+        }
+    }
+
+    #[test]
+    fn the_hits_of_a_search_are_the_objects_of_its_list_and_the_total_an_integer() {
+        let found = json(
+            r#"{"total":{"value":12,"relation":"eq"},"hits":[
+                {"_index":"i","_sequence":null,"_source":{"x":[1]}},7,"y",null,[{"_source":{}}],{}]}"#,
+        );
+        assert_eq!(
+            compact(hit_rows(&found)),
+            [r#"{"_sequence":null,"_index":"i","x":[1]}"#, "{}"]
+        );
+        assert_eq!(total(&found), 12);
+        for (total_member, expected) in [
+            ("5", 5),
+            (r#"{"value":3}"#, 3),
+            (r#"{"value":"3"}"#, 0),
+            (r#"{"value":null}"#, 0),
+            (r#"{"relation":"eq"}"#, 0),
+            ("1.5", 0),
+            (r#""5""#, 0),
+            ("null", 0),
+            ("[5]", 0),
+            ("18446744073709551615", 0),
+        ] {
+            assert_eq!(
+                total(&json(&format!(r#"{{"total":{total_member}}}"#))),
+                expected,
+                "{total_member}"
+            );
+        }
+        assert_eq!(total(&json("{}")), 0);
+        for hits_member in ["{}", r#""x""#, "null", "7", "[1]"] {
+            let body = json(&format!(r#"{{"hits":{hits_member}}}"#));
+            assert!(hit_rows(&hits(&body)).is_empty(), "{hits_member}");
+            assert_eq!(total(&hits(&body)), 0, "{hits_member}");
+        }
+    }
+
+    #[test]
+    fn a_preview_answer_is_its_log_errors_and_its_preview_id() {
+        let preview = |text: &str| preview_answer(&json(text));
+        assert_eq!(
+            preview(
+                r#"{"logs":[{"errors":["e1",2,null,["x"]]},{"errors":"not a list"},3,null,
+                            {"warnings":["w"]},{"errors":[{"a":"b"}]}],"previewId":"p-1"}"#
+            ),
+            (
+                vec![
+                    "e1".to_owned(),
+                    "2".to_owned(),
+                    "null".to_owned(),
+                    r#"["x"]"#.to_owned(),
+                    r#"{"a":"b"}"#.to_owned()
+                ],
+                "p-1".to_owned()
+            )
+        );
+        for (id, expected) in [
+            (r#""p""#, "p"),
+            ("7", "7"),
+            (r#""""#, ""),
+            ("null", ""),
+            ("[]", ""),
+            ("{}", ""),
+            ("false", "false"),
+            (r#"["p"]"#, r#"["p"]"#),
+        ] {
+            assert_eq!(
+                preview(&format!(r#"{{"previewId":{id}}}"#)),
+                (Vec::new(), expected.to_owned()),
+                "{id}"
+            );
+        }
+        for logs in ["{}", r#""x""#, "null", "7"] {
+            assert!(
+                preview(&format!(r#"{{"logs":{logs}}}"#)).0.is_empty(),
+                "{logs}"
+            );
+        }
+    }
+
+    /// What a refused query's answer says, or `Ok` for one that is read.
+    fn refused_with(status: u16, text: &str) -> Result<String, String> {
+        let mut answer = crate::answer::answer_to_bearer(text);
+        answer.status = status;
+        match body(&answer, "t", "ES|QL") {
+            Ok(body) => Ok(body.to_compact()),
+            Err(ConnectorError::Refused {
+                message, detail, ..
+            }) => Err(format!("{message} | {}", detail.unwrap_or_default())),
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_query_answer_that_is_not_an_object_is_an_empty_one() {
+        assert_eq!(
+            refused_with(200, r#"{"a":[1,{"b":2}]}"#),
+            Ok(r#"{"a":[1,{"b":2}]}"#.to_owned())
+        );
+        for text in ["[1]", "null", "7", r#""x""#, "true"] {
+            assert_eq!(refused_with(200, text), Ok("{}".to_owned()), "{text}");
+        }
+        for text in ["", "<html>", r#"{"a":1} x"#] {
+            let refused = refused_with(200, text).unwrap_err();
+            assert!(
+                refused.starts_with("Elastic did not answer the ES|QL query on t with JSON"),
+                "{text}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_query_says_its_root_cause_then_its_reason_then_its_message() {
+        for (text, expected) in [
+            (
+                r#"{"error":{"root_cause":[{"reason":"r"}],"reason":"e"}}"#,
+                "r",
+            ),
+            (
+                r#"{"error":{"root_cause":{"reason":"r"},"reason":"e"}}"#,
+                "r",
+            ),
+            (
+                r#"{"error":{"root_cause":[{"reason":""}],"reason":"e"}}"#,
+                "e",
+            ),
+            (
+                r#"{"error":{"root_cause":[{"type":"t"}],"reason":"e"}}"#,
+                "e",
+            ),
+            (r#"{"error":{"root_cause":["x"],"reason":"e"}}"#, "e"),
+            (r#"{"error":{"root_cause":[],"reason":"e"}}"#, "e"),
+            (r#"{"error":{"root_cause":"x","reason":"e"}}"#, "e"),
+            (r#"{"error":{"root_cause":[{"reason":7}]}}"#, "7"),
+            (r#"{"error":{"root_cause":[{"reason":["a"]}]}}"#, r#"["a"]"#),
+            (r#"{"error":{"reason":7},"message":"m"}"#, "7"),
+            (r#"{"error":{"reason":""},"message":"m"}"#, "m"),
+            (r#"{"error":{},"message":"m"}"#, "m"),
+            (r#"{"error":"plain","message":"m"}"#, "plain"),
+            (r#"{"error":7}"#, "7"),
+            (r#"{"error":["a"]}"#, r#"["a"]"#),
+            (r#"{"error":"","message":"m"}"#, "m"),
+            (r#"{"error":null,"message":"m"}"#, "m"),
+            (r#"{"message":"m"}"#, "m"),
+            (r#"{"message":7}"#, "7"),
+            (r#"{"message":["a"]}"#, r#"["a"]"#),
+        ] {
+            assert_eq!(
+                refused_with(400, text),
+                Err(format!(
+                    "Elastic refused the ES|QL query on t (HTTP 400) | {expected}"
+                )),
+                "{text}"
+            );
+        }
+        // Nothing to say: the body's own text, at most 500 characters.
+        for text in [
+            r#"{"error":{}}"#,
+            r#"{"message":""}"#,
+            "{}",
+            "[1]",
+            "null",
+            "7",
+            r#""x""#,
+        ] {
+            assert_eq!(
+                refused_with(500, text),
+                Err(format!(
+                    "Elastic refused the ES|QL query on t (HTTP 500) | {text}"
+                )),
+                "{text}"
+            );
+        }
+        let long = format!(r#"{{"x":"{}"}}"#, "é".repeat(600));
+        let refused = refused_with(500, &long).unwrap_err();
+        assert_eq!(
+            refused.chars().count(),
+            "Elastic refused the ES|QL query on t (HTTP 500) | "
+                .chars()
+                .count()
+                + 500
+        );
     }
 
     #[test]
