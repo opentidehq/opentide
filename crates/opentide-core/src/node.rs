@@ -283,6 +283,9 @@ pub enum LoadErrorKind {
     NotUtf8,
     /// The text is not YAML (the parser's error).
     Syntax,
+    /// A tab where the indentation belongs: YAML indents with spaces. The
+    /// scanner's three ways of saying so are [`TAB_INDENTATION`].
+    TabIndentation,
     /// A mapping repeats a key.
     DuplicateKey,
     /// A mapping key is a sequence or a mapping.
@@ -300,6 +303,16 @@ pub enum LoadErrorKind {
     /// An integer that does not fit in 64 bits.
     OutOfRange,
 }
+
+/// What the scanner (saphyr-parser 0.3.3) says of a tab in the indentation
+/// columns, the only place it reports one: [`LoadErrorKind::TabIndentation`]
+/// is these. The text is the scanner's, so a new scanner that words it
+/// differently is caught by `a_tab_in_the_indentation_has_its_own_kind`.
+const TAB_INDENTATION: [&str; 3] = [
+    "while scanning a plain scalar, found a tab",
+    "tab cannot be used as indentation",
+    "tabs disallowed within this context (block indentation)",
+];
 
 /// A document that could not be read, and where.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -331,11 +344,12 @@ impl LoadError {
     }
 
     fn from_scan(error: &ScanError) -> Self {
-        Self::at(
-            LoadErrorKind::Syntax,
-            error.info(),
-            Mark::from_saphyr(*error.marker()),
-        )
+        let kind = if TAB_INDENTATION.contains(&error.info()) {
+            LoadErrorKind::TabIndentation
+        } else {
+            LoadErrorKind::Syntax
+        };
+        Self::at(kind, error.info(), Mark::from_saphyr(*error.marker()))
     }
 }
 
@@ -1431,6 +1445,35 @@ mod tests {
             assert_eq!(error.problem, OUT_OF_RANGE);
             assert_eq!(error.mark.map(|m| (m.line(), m.column())), Some((1, 4)));
         }
+    }
+
+    #[test]
+    fn a_tab_in_the_indentation_has_its_own_kind() {
+        // The scanner's three words for it (saphyr-parser 0.3.3) are one kind, so
+        // a caller never reads the text; a scanner that words one differently
+        // fails here, not in a help text.
+        let mut seen = std::collections::BTreeSet::new();
+        for text in [
+            "name: A\n\tindent: tab\n",
+            "a:\n\tb: 1\n",
+            "a:\n  - b\n\t- c\n",
+            "a: [\n\tb]\n",
+            "a:\n \tb: 1\n",
+            "\ta: 1\n",
+            "a:\n  b: \"x\n\ty\"\n",
+            "a:\n  b: 'x\n\ty'\n",
+        ] {
+            let Err(error) = load(text) else { continue };
+            if TAB_INDENTATION.contains(&error.problem.as_str()) {
+                assert_eq!(error.kind, LoadErrorKind::TabIndentation, "{text:?}");
+                seen.insert(error.problem);
+            } else {
+                assert_ne!(error.kind, LoadErrorKind::TabIndentation, "{text:?}");
+            }
+        }
+        assert_eq!(seen.len(), TAB_INDENTATION.len(), "{seen:?}");
+        // A syntax error that is not a tab in the indentation stays one.
+        assert_eq!(load("a: [1\n").unwrap_err().kind, LoadErrorKind::Syntax);
     }
 
     #[test]

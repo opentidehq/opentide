@@ -65,7 +65,8 @@ fn float_text(float: f64) -> String {
 fn kind_name(kind: LoadErrorKind) -> &'static str {
     match kind {
         LoadErrorKind::NotUtf8 => "not_utf8",
-        LoadErrorKind::Syntax => "syntax",
+        // The oracle's table does not tell a tab from other syntax errors.
+        LoadErrorKind::Syntax | LoadErrorKind::TabIndentation => "syntax",
         LoadErrorKind::DuplicateKey => "duplicate_key",
         LoadErrorKind::ComplexKey => "complex_key",
         LoadErrorKind::Tag => "tag",
