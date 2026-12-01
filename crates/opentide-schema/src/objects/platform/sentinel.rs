@@ -47,7 +47,7 @@ use crate::vocab::sentinel::{SentinelAttack, VERSION};
 pub struct SentinelTemplate {
     /// Sentinel alert-rule template name.
     pub uuid: String,
-    /// Template version.
+    /// Version of the alert-rule template the rule follows.
     pub version: String,
 }
 
