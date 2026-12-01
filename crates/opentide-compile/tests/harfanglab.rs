@@ -188,26 +188,12 @@ fn cases() -> Vec<(&'static str, &'static str, String, String)> {
             "    yara:\n      signature: \"import \\\"pe\\\"\\r\\nrule a {\\r\\n  condition: pe.is_dll()\\r\\n}\"\n"
                 .to_owned(),
         ),
-        (
-            "yara_arch_one_string",
-            "STAGING",
-            String::new(),
-            r#"    yara:
-      meta:
-        context: [file]
-        os: Linux
-        arch: x86
-      strings: '$a = "x"'
-      condition: $a
-"#
-            .to_owned(),
-        ),
     ]
 }
 
 /// What each case of [`cases`] writes, as `development` compiled it before the
 /// typed read (#1951): its method, URL and body.
-const EXPECTED: [(&str, &str); 9] = [
+const EXPECTED: [(&str, &str); 8] = [
     (
         "sigma_minimal",
         r##"PUT https://hl.example/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8005-0000000007e1/ {"name":"HL Rule","content":"title: HL Rule\nid: 00000000-0000-4000-8005-0000000007e1\ndescription: A rule.\nauthor: Team\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    s:\n        Image: x.exe\n    condition: s\nlevel: informational\n","source_id":"src-1","enabled":true,"global_state":"alert","hl_status":"experimental","block_on_agent":false,"quarantine_on_agent":false,"rule_confidence_override":"moderate","rule_level_override":"informational","overwrite":true}"##,
@@ -240,10 +226,6 @@ const EXPECTED: [(&str, &str); 9] = [
         "yara_signature",
         r##"POST https://hl.example/api/data/threat_intelligence/YaraFile/ {"name":"HL Rule","content":"import \"pe\"\nrule a {\n  condition: pe.is_dll()\n}\n","source_id":"src-1","global_state":"alert","hl_status":"experimental","rule_confidence_override":"moderate","rule_level_override":"informational","overwrite":true}"##,
     ),
-    (
-        "yara_arch_one_string",
-        r##"POST https://hl.example/api/data/threat_intelligence/YaraFile/ {"name":"HL Rule","content":"rule hl_rule {\n    meta:\n        id = \"00000000-0000-4000-8005-0000000007e1\"\n        title = \"HL Rule\"\n        description = \"A rule.\"\n        author = \"Team\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file.elf\"\n        os = \"Linux\"\n        arch = \"x86\"\n        score = 10\n        confidence = \"moderate\"\n    strings:\n        $a = \"x\"\n    condition:\n        $a\n}","source_id":"src-1","global_state":"alert","hl_status":"experimental","rule_confidence_override":"moderate","rule_level_override":"informational","overwrite":true}"##,
-    ),
 ];
 
 #[test]
@@ -272,4 +254,83 @@ fn a_block_with_neither_kind_writes_nothing() {
 fn an_unknown_status_is_refused() {
     let error = compiled(&rule("NOPE", "", SIGMA)).unwrap_err();
     assert_eq!(error.code, CompileCode::Failed);
+}
+
+/// #1951: the block is read by `HarfangLabConfig`, the model `validate`
+/// checks it with. A block whose shape the model refuses fails with
+/// `compile_failed` at the field the rule got wrong, where it used to
+/// deploy with the value dropped (an unknown key), defaulted (a selection
+/// with no `name` became `selection`) or written as given (a `yara.meta.arch`
+/// that is one string, not a list, which only the compile took).
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    let nameless = SIGMA.replace("        - name: s\n          field", "        - field");
+    let one_arch = YARA.replace(
+        "        os: Linux\n",
+        "        os: Linux\n        arch: x86\n",
+    );
+    let no_condition = SIGMA.replace("      condition: s\n", "");
+    let bad_value = SIGMA.replace("value: x.exe", "value: [1, 2]");
+    for (block, field, reason) in [
+        (
+            format!("{SIGMA}    surprise: 1\n"),
+            "surprise",
+            "Extra inputs are not permitted",
+        ),
+        (
+            format!("{SIGMA}    tags: attack.execution\n"),
+            "tags",
+            "Input should be a valid list",
+        ),
+        (nameless, "sigma.selections.0.name", "Field required"),
+        (no_condition, "sigma.condition", "Field required"),
+        (
+            bad_value,
+            "sigma.selections.0.value.0",
+            "Input should be a valid string",
+        ),
+        (one_arch, "yara.meta.arch", "Input should be a valid list"),
+        (
+            YARA.replace("        context: [file]\n", ""),
+            "yara.meta.context",
+            "Field required",
+        ),
+    ] {
+        let error = compiled(&rule("STAGING", "", &block)).unwrap_err();
+        let at: Vec<&str> = ["configurations", "harfanglab"]
+            .into_iter()
+            .chain(field.split('.'))
+            .collect();
+        assert_eq!(error.code, CompileCode::Failed, "{field}: {error}");
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error
+                .reason
+                .contains(&format!("configurations.harfanglab.{field}: {reason}")),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
+    }
+}
+
+/// A value only a field's own check refuses still compiles, as before:
+/// `validate` reports it.
+#[test]
+fn a_condition_naming_no_selection_still_compiles() {
+    let block = SIGMA.replace("condition: s", "condition: nowhere");
+    let write = one("STAGING", "", &block);
+    assert!(write.contains("condition: nowhere"), "{write}");
+}
+
+/// A block with both kinds sends the Sigma rule, as before.
+#[test]
+fn a_block_with_both_kinds_sends_the_sigma_rule() {
+    let write = one("STAGING", "", &format!("{SIGMA}{YARA}"));
+    assert!(write.starts_with("PUT "), "{write}");
 }
