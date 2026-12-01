@@ -1,12 +1,19 @@
 //! Elastic Security: a rule as a Detection Engine rule body, its ATT&CK
 //! `threat` included, with its keys in a fixed order.
 //!
-//! The nested objects are compiled as the model reads them: their defaults
-//! are present, `null` values are left out, and their keys are in the model's
-//! field order whatever order the file writes them in. [`model_order`] does
-//! that, so the body does not depend on how the YAML is laid out.
+//! The block is read by `ElasticConfig`, the model `opentide validate` checks
+//! it with (#1951; `typed::read_block`), and the body is built from
+//! the model's fields: their defaults are present, a field the block leaves
+//! out is left out, and the keys of a nested object are in the model's field
+//! order whatever order the file writes them in, so the body does not depend
+//! on how the YAML is laid out.
 
 use indexmap::IndexMap;
+use opentide_schema::objects::any::Any;
+use opentide_schema::objects::platform::elastic::{
+    ElasticConfig, ElasticFilter, IntegrationChoice, JobId, RiskChoice, RuleType, SeverityChoice,
+};
+use serde::Serialize;
 
 use crate::Context;
 use crate::attack::{TACTIC_ORDER, non_enterprise, tactic, techniques};
@@ -14,11 +21,15 @@ use crate::duration;
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
+use crate::typed;
 use opentide_core::duration::{ELASTIC_MAX_SECONDS, duration_seconds};
 use opentide_core::text;
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Elastic";
+
+/// The platform's key in a rule's `configurations`.
+pub const PLATFORM: &str = "elastic";
 
 /// Fields the server owns: never sent.
 const SERVER_OWNED: [&str; 11] = [
@@ -44,107 +55,15 @@ const SEVERITY_TABLE: [(&str, &str, i64); 5] = [
     ("Critical", "critical", 99),
 ];
 
-/// A nested model's fields, in its declaration order, each with its default
-/// when it has one that is not `None`.
-type Fields = &'static [(&'static str, Option<fn() -> Json>)];
-
-fn equals() -> Json {
-    "equals".into()
-}
-fn empty_text() -> Json {
-    "".into()
-}
-fn mapping() -> Json {
-    "mapping".into()
-}
-fn star() -> Json {
-    "*".into()
-}
-fn no() -> Json {
-    Json::Bool(false)
-}
-fn suppress() -> Json {
-    "suppress".into()
-}
-fn empty_list() -> Json {
-    Json::Array(Vec::new())
+/// The text of a model's closed set (`RuleType`, `QueryLanguage`, …) as the
+/// block writes it.
+fn literal<T: Serialize>(value: &T) -> Json {
+    Json::from_serialize(value).unwrap_or(Json::Null)
 }
 
-const SEVERITY_MAPPING: Fields = &[
-    ("field", None),
-    ("value", None),
-    ("operator", Some(equals)),
-    ("severity", None),
-];
-const RISK_MAPPING: Fields = &[
-    ("field", None),
-    ("operator", Some(equals)),
-    ("value", Some(empty_text)),
-];
-const THREAT_ENTRY: Fields = &[
-    ("field", None),
-    ("value", None),
-    ("type", Some(mapping)),
-    ("negate", None),
-];
-const INTEGRATION: Fields = &[
-    ("package", None),
-    ("integration", None),
-    ("version", Some(star)),
-];
-const FILTER: Fields = &[
-    ("field", None),
-    ("value", None),
-    ("negate", Some(no)),
-    ("meta", None),
-    ("query", None),
-];
-const EXCEPTION_LIST: Fields = &[
-    ("id", None),
-    ("list_id", None),
-    ("namespace_type", None),
-    ("type", None),
-];
-const CARDINALITY: Fields = &[("field", None), ("value", None)];
-const SUPPRESSION: Fields = &[
-    ("group_by", None),
-    ("duration", None),
-    ("missing_fields_strategy", Some(suppress)),
-];
-const THRESHOLD: Fields = &[
-    ("field", Some(empty_list)),
-    ("value", None),
-    ("cardinality", None),
-];
-
-/// An object as its model reads it: the model's fields in their order,
-/// defaults filled in, `null` and keys the model does not have left out.
-pub fn model_order(value: &Json, fields: Fields) -> Json {
-    let Some(object) = value.as_object() else {
-        return value.clone();
-    };
-    let mut out = Object::new();
-    for (name, default) in fields {
-        match object.get(*name) {
-            Some(Json::Null) | None => {
-                if let Some(default) = default {
-                    out.insert((*name).to_owned(), default());
-                }
-            }
-            Some(value) => {
-                out.insert((*name).to_owned(), value.clone());
-            }
-        }
-    }
-    Json::Object(out)
-}
-
-/// Each object of a list in model order.
-fn list_in_order(value: Option<&Json>, fields: Fields) -> Vec<Json> {
-    match value {
-        Some(Json::Array(items)) => items.iter().map(|item| model_order(item, fields)).collect(),
-        _ => Vec::new(),
-    }
+/// A list of names.
+fn names(items: &[String]) -> Json {
+    Json::Array(items.iter().map(|item| Json::from(item.as_str())).collect())
 }
 
 /// The value at `key`, unless absent or `null`: an explicit `null` reads as unset.
@@ -152,29 +71,21 @@ fn get<'j>(object: &'j Json, key: &str) -> Option<&'j Json> {
     object.get(key).filter(|value| !value.is_null())
 }
 
-/// A duration field's text; anything but a string refuses the rule, naming
-/// `field` (under `configurations.elastic`), and so does a duration longer
-/// than [`ELASTIC_MAX_SECONDS`], which the model refuses too (`duration`,
-/// #1982): its seconds would saturate into the payload.
-fn text_of<'j>(value: &'j Json, field: &str) -> Result<&'j str, CompileError> {
-    let text = value.as_str().ok_or_else(|| {
-        let kind = match value {
-            Json::Null => "null",
-            Json::Bool(_) => "a boolean",
-            Json::Int(_) | Json::UInt(_) | Json::Float(_) => "a number",
-            Json::Str(_) => "a string",
-            Json::Array(_) => "a list",
-            Json::Object(_) => "a mapping",
-        };
-        let mut path = vec!["configurations", "elastic"];
-        path.extend(field.split('.'));
-        CompileError::new(
-            CompileCode::InvalidValue,
-            format!("configurations.elastic.{field} must be a duration string, got {kind}"),
-            None,
-        )
-        .at(&path)
-    })?;
+/// A mapping the model keeps as it is written (`notify`, `respond`, a raw
+/// filter) as JSON, its keys in the order written.
+fn written(map: &IndexMap<String, Any>) -> Json {
+    Json::Object(
+        map.iter()
+            .map(|(key, value)| (key.clone(), Json::from_node(value.node())))
+            .collect(),
+    )
+}
+
+/// A duration field's text, unless it is longer than [`ELASTIC_MAX_SECONDS`],
+/// which the model refuses too (`duration`, #1982): its seconds would
+/// saturate into the payload. The rule is refused naming `field` (under
+/// `configurations.elastic`).
+fn bounded<'t>(text: &'t str, field: &str) -> Result<&'t str, CompileError> {
     if duration_seconds(text, true).is_ok_and(|seconds| seconds > ELASTIC_MAX_SECONDS) {
         let mut path = vec!["configurations", "elastic"];
         path.extend(field.split('.'));
@@ -224,25 +135,43 @@ fn phrase(field: &Json, value: &Json, negate: bool) -> Json {
     Json::Object(out)
 }
 
-/// A filter entry (`compile_filter`): the `field`/`value` shorthand becomes a
-/// phrase filter; anything else is sent as it is. `fields` puts a model's
-/// entry in its model order first; a plain mapping (`threat.filters`) is sent
-/// as written.
-fn compile_filter(entry: &Json, fields: Option<Fields>) -> Json {
-    let entry = match fields {
-        Some(fields) => model_order(entry, fields),
-        None => entry.clone(),
-    };
-    if let (Some(field), None, None) = (
-        get(&entry, "field"),
-        get(&entry, "meta"),
-        get(&entry, "query"),
-    ) {
+/// A filter of the block (`filters`): the `field`/`value` shorthand becomes a
+/// phrase filter; a raw one is sent with the model's fields in their order,
+/// `negate` always.
+fn compile_filter(filter: &ElasticFilter) -> Json {
+    if let (Some(field), None, None) = (&filter.field, &filter.meta, &filter.query) {
+        let value = filter.value.as_deref().map_or(Json::Null, Json::from);
+        return phrase(&Json::from(field.as_str()), &value, filter.negate);
+    }
+    let mut out = Object::new();
+    if let Some(field) = &filter.field {
+        out.insert("field".into(), field.as_str().into());
+    }
+    if let Some(value) = &filter.value {
+        out.insert("value".into(), value.as_str().into());
+    }
+    out.insert("negate".into(), Json::Bool(filter.negate));
+    if let Some(meta) = &filter.meta {
+        out.insert("meta".into(), written(meta));
+    }
+    if let Some(query) = &filter.query {
+        out.insert("query".into(), written(query));
+    }
+    Json::Object(out)
+}
+
+/// A filter of the indicator side (`threat.filters`: `{field, value, negate}`
+/// or a raw filter, kept as written): the shorthand becomes a phrase filter;
+/// anything else is sent as it is.
+fn compile_threat_filter(entry: &Json) -> Json {
+    if let (Some(field), None, None) =
+        (get(entry, "field"), get(entry, "meta"), get(entry, "query"))
+    {
         let value = entry.get("value").cloned().unwrap_or(Json::Null);
         let negate = entry.get("negate").is_some_and(Json::is_true);
         return phrase(field, &value, negate);
     }
-    entry
+    entry.clone()
 }
 
 /// A response action (`compile_response`).
@@ -280,20 +209,26 @@ fn compile_response(action: &Json) -> Json {
 
 /// An integration: a package name, or a mapping with its version (`*` when
 /// unset).
-fn related_integration(entry: &Json) -> Json {
+fn related_integration(entry: &IntegrationChoice) -> Json {
+    let mut out = Object::new();
     match entry {
-        Json::Str(package) => {
-            let mut out = Object::new();
-            out.insert("package".into(), package.clone().into());
+        IntegrationChoice::Package(package) => {
+            out.insert("package".into(), package.as_str().into());
             out.insert("version".into(), "*".into());
-            Json::Object(out)
         }
-        other => model_order(other, INTEGRATION),
+        IntegrationChoice::Detailed(integration) => {
+            out.insert("package".into(), integration.package.as_str().into());
+            if let Some(name) = &integration.integration {
+                out.insert("integration".into(), name.as_str().into());
+            }
+            out.insert("version".into(), integration.version.as_str().into());
+        }
     }
+    Json::Object(out)
 }
 
 /// The rule's alert level.
-fn alert_level(block: &Json, rule: &Rule) -> &'static str {
+fn alert_level(block: &ElasticConfig, rule: &Rule) -> &'static str {
     let response_severity = || {
         rule.response()
             .and_then(|response| response.get("alert_severity"))
@@ -301,16 +236,13 @@ fn alert_level(block: &Json, rule: &Rule) -> &'static str {
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
-    let raw = match block.get("severity") {
-        Some(Json::Object(severity)) => severity
-            .get("default")
-            .and_then(Json::as_str)
+    let raw = match &block.severity {
+        Some(SeverityChoice::Mapped(severity)) => Some(severity.default.clone())
             .filter(|text| !text.is_empty())
-            .map(str::to_owned)
             .or_else(response_severity)
             .unwrap_or_else(|| "Informational".to_owned()),
-        Some(Json::Str(text)) => text.clone(),
-        _ => response_severity().unwrap_or_else(|| "Informational".to_owned()),
+        Some(SeverityChoice::Level(text)) => text.clone(),
+        None => response_severity().unwrap_or_else(|| "Informational".to_owned()),
     };
     let key = raw.trim().to_lowercase();
     SEVERITY_TABLE
@@ -414,44 +346,47 @@ fn strings(value: Option<&Json>) -> Vec<String> {
 }
 
 /// The Detection Engine body of `rule` for a tenant with `setup`.
+///
+/// A block the model refuses fails with `compile_failed` at the field it
+/// names (`typed::read_block`); a block with no `elastic` table is read as
+/// an empty one, which the model refuses for its `status`.
 pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, CompileError> {
     let empty = Json::Object(Object::new());
-    let block = rule.block("elastic").unwrap_or(&empty);
-    let rule_type = get(block, "type")
-        .and_then(Json::as_str)
-        .unwrap_or("query")
-        .to_owned();
-    let status = get(block, "status")
-        .and_then(Json::as_str)
-        .ok_or_else(|| missing("status"))?;
+    let block: ElasticConfig =
+        typed::read_block(rule.block(PLATFORM).unwrap_or(&empty), PLATFORM, DISPLAY)?;
+    let rule_type = block.r#type;
     let strategy = cx
         .statuses
-        .strategy(status)
+        .strategy(&block.status)
         .map_err(|error| failed(error.to_string()))?;
     let enabled = strategy != StatusStrategy::Disablement;
-    let level = alert_level(block, rule);
+    let level = alert_level(&block, rule);
     let (_, severity, default_risk) = SEVERITY_TABLE
         .iter()
         .find(|(name, _, _)| *name == level)
         .copied()
         .unwrap_or(("Informational", "low", 1));
-    let risk = get(block, "risk");
-    let risk_score = risk_score_of(risk, default_risk);
+    let risk_score = risk_score_of(block.risk.as_ref(), default_risk);
     let Schedule {
-        scheduling,
+        max_alerts,
         interval,
         window,
-    } = schedule_of(block)?;
-    let name = get(block, "name")
-        .filter(|name| name.is_filled())
-        .or_else(|| rule.data.get("name").filter(|name| name.is_filled()))
-        .cloned()
+    } = schedule_of(&block)?;
+    let name = Some(block.name.as_str())
+        .filter(|name| !name.is_empty())
+        .map(Json::from)
+        .or_else(|| {
+            rule.data
+                .get("name")
+                .filter(|name| name.is_filled())
+                .cloned()
+        })
         .unwrap_or_else(|| "".into());
     let description = rule.description().trim_end().to_owned();
 
     let mut body = Object::new();
     body.insert("rule_id".into(), rule.uuid.clone().into());
-    body.insert("type".into(), rule_type.clone().into());
+    body.insert("type".into(), literal(&rule_type));
     body.insert("name".into(), name);
     body.insert("description".into(), description.into());
     body.insert("enabled".into(), Json::Bool(enabled));
@@ -466,17 +401,17 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
     body.insert("from".into(), format!("now-{window}").into());
     body.insert("to".into(), "now".into());
 
-    insert_query_fields(&mut body, block, &rule_type, setup)?;
-    insert_rule_type_fields(&mut body, block)?;
-    insert_threat_match_and_ml(&mut body, block);
-    insert_mappings_and_actions(&mut body, block, risk);
-    if let Some(max) = get(&scheduling, "max_alerts") {
-        body.insert("max_signals".into(), max.clone());
+    insert_query_fields(&mut body, &block, setup);
+    insert_rule_type_fields(&mut body, &block)?;
+    insert_threat_match_and_ml(&mut body, &block);
+    insert_mappings_and_actions(&mut body, &block);
+    if let Some(max) = max_alerts {
+        body.insert("max_signals".into(), Json::Int(max));
     }
-    insert_suppression(&mut body, block, &rule_type, setup)?;
-    insert_description_fields(&mut body, block);
-    insert_provenance(&mut body, rule, block, setup);
-    insert_note(&mut body, rule, block);
+    insert_suppression(&mut body, &block, setup)?;
+    insert_description_fields(&mut body, &block);
+    insert_provenance(&mut body, rule, &block, setup);
+    insert_note(&mut body, rule, &block);
     let threat = threat(cx, rule);
     if !threat.is_empty() {
         body.insert("threat".into(), Json::Array(threat));
@@ -487,8 +422,8 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
 
 /// What a Detection Engine rule's block schedules.
 struct Schedule {
-    /// The block's `scheduling` table, or an empty one.
-    scheduling: Json,
+    /// `scheduling.max_alerts`.
+    max_alerts: Option<i64>,
     /// The `interval`, as written (default `5m`).
     interval: String,
     /// The look-back window, interval and `lookback` together, in Kibana's form.
@@ -496,26 +431,26 @@ struct Schedule {
 }
 
 /// The block's `scheduling`: its interval and the window it looks back over.
-fn schedule_of(block: &Json) -> Result<Schedule, CompileError> {
-    let empty = Json::Object(Object::new());
-    let scheduling = get(block, "scheduling")
-        .cloned()
-        .unwrap_or_else(|| empty.clone());
-    let interval = get(&scheduling, "interval")
-        .cloned()
-        .unwrap_or_else(|| "5m".into());
-    let lookback = get(&scheduling, "lookback")
-        .cloned()
-        .unwrap_or_else(|| "1m".into());
-    let interval = text_of(&interval, "scheduling.interval")?.to_owned();
-    let lookback = text_of(&lookback, "scheduling.lookback")?;
+fn schedule_of(block: &ElasticConfig) -> Result<Schedule, CompileError> {
+    let (interval, lookback, max_alerts) = block.scheduling.as_ref().map_or_else(
+        || ("5m", "1m", None),
+        |scheduling| {
+            (
+                scheduling.interval.as_str(),
+                scheduling.lookback.as_str(),
+                scheduling.max_alerts,
+            )
+        },
+    );
+    let interval = bounded(interval, "scheduling.interval")?.to_owned();
+    let lookback = bounded(lookback, "scheduling.lookback")?;
     let window = duration::elastic_format(
         duration::elastic_seconds(&interval, false)
             .map_err(failed)?
             .saturating_add(duration::elastic_seconds(lookback, true).map_err(failed)?),
     );
     Ok(Schedule {
-        scheduling,
+        max_alerts,
         interval,
         window,
     })
@@ -523,111 +458,91 @@ fn schedule_of(block: &Json) -> Result<Schedule, CompileError> {
 
 /// The `risk_score`: the block's `risk` as a number, or its `score`, else the
 /// severity's default.
-fn risk_score_of(risk: Option<&Json>, default_risk: i64) -> Json {
-    let mut risk_score = Json::Int(default_risk);
-    match risk {
-        Some(Json::Int(score)) => risk_score = Json::Int(*score),
-        Some(Json::Object(risk)) => {
-            if let Some(score) = risk.get("score").filter(|score| !score.is_null()) {
-                risk_score = score.clone();
-            }
-        }
-        _ => {}
-    }
-    risk_score
+fn risk_score_of(risk: Option<&RiskChoice>, default_risk: i64) -> Json {
+    let score = match risk {
+        Some(RiskChoice::Score(score)) => Some(*score),
+        Some(RiskChoice::Mapped(risk)) => risk.score,
+        None => None,
+    };
+    Json::Int(score.unwrap_or(default_risk))
 }
 
 /// `language`, `query`, `data_view_id`, `index` and `filters`.
-fn insert_query_fields(
-    body: &mut Object,
-    block: &Json,
-    rule_type: &str,
-    setup: &Setup,
-) -> Result<(), CompileError> {
+fn insert_query_fields(body: &mut Object, block: &ElasticConfig, setup: &Setup) {
+    let rule_type = block.r#type;
     match rule_type {
-        "eql" => {
+        RuleType::Eql => {
             body.insert("language".into(), "eql".into());
         }
-        "esql" => {
+        RuleType::Esql => {
             body.insert("language".into(), "esql".into());
         }
-        "machine_learning" => {}
+        RuleType::MachineLearning => {}
         _ => {
-            let language = get(block, "language")
-                .filter(|language| language.is_filled())
-                .cloned()
-                .unwrap_or_else(|| "kuery".into());
+            let language = block
+                .language
+                .as_ref()
+                .map_or_else(|| "kuery".into(), literal);
             body.insert("language".into(), language);
         }
     }
-    if let Some(query) = get(block, "query")
-        && rule_type != "machine_learning"
+    if let Some(query) = &block.query
+        && rule_type != RuleType::MachineLearning
     {
-        let query = query
-            .as_str()
-            .ok_or_else(|| failed("'query' is not a string".to_owned()))?;
         body.insert("query".into(), query.trim_end().into());
     }
-    if let Some(view) = get(block, "data_view_id").filter(|view| view.is_filled()) {
-        body.insert("data_view_id".into(), view.clone());
-    } else if rule_type != "esql" && rule_type != "machine_learning" {
-        let index = match get(block, "index").filter(|index| index.is_filled()) {
-            Some(index) => Some(index.clone()),
-            None => setup.index.clone().map(Json::from),
-        };
-        if let Some(Json::Array(items)) = index
+    if let Some(view) = block
+        .data_view_id
+        .as_deref()
+        .filter(|view| !view.is_empty())
+    {
+        body.insert("data_view_id".into(), view.into());
+    } else if rule_type != RuleType::Esql && rule_type != RuleType::MachineLearning {
+        let index = block
+            .index
+            .as_deref()
+            .filter(|index| !index.is_empty())
+            .or(setup.index.as_deref());
+        if let Some(items) = index
             && !items.is_empty()
         {
-            body.insert("index".into(), Json::Array(items));
+            body.insert("index".into(), names(items));
         }
     }
-    if let Some(Json::Array(filters)) = get(block, "filters")
-        && rule_type != "esql"
-        && rule_type != "machine_learning"
+    if let Some(filters) = &block.filters
+        && rule_type != RuleType::Esql
+        && rule_type != RuleType::MachineLearning
     {
         body.insert(
             "filters".into(),
-            Json::Array(
-                filters
-                    .iter()
-                    .map(|entry| compile_filter(entry, Some(FILTER)))
-                    .collect(),
-            ),
+            Json::Array(filters.iter().map(compile_filter).collect()),
         );
     }
-    Ok(())
 }
 
 /// The fields of a threshold, new-terms or EQL rule.
-fn insert_rule_type_fields(body: &mut Object, block: &Json) -> Result<(), CompileError> {
-    if let Some(threshold) = get(block, "threshold") {
-        let threshold = model_order(threshold, THRESHOLD);
+fn insert_rule_type_fields(body: &mut Object, block: &ElasticConfig) -> Result<(), CompileError> {
+    if let Some(threshold) = &block.threshold {
         let mut out = Object::new();
-        out.insert(
-            "field".into(),
-            threshold.get("field").cloned().unwrap_or_else(empty_list),
-        );
-        out.insert(
-            "value".into(),
-            threshold.get("value").cloned().unwrap_or(Json::Null),
-        );
-        if let Some(cardinality) = threshold.get("cardinality").filter(|c| c.is_filled()) {
+        out.insert("field".into(), names(&threshold.field));
+        out.insert("value".into(), Json::Int(threshold.value));
+        if let Some(cardinality) = &threshold.cardinality {
+            let mut counted = Object::new();
+            counted.insert("field".into(), cardinality.field.as_str().into());
+            counted.insert("value".into(), Json::Int(cardinality.value));
             out.insert(
                 "cardinality".into(),
-                Json::Array(vec![model_order(cardinality, CARDINALITY)]),
+                Json::Array(vec![Json::Object(counted)]),
             );
         }
         body.insert("threshold".into(), Json::Object(out));
     }
-    if let Some(new_terms) = get(block, "new_terms") {
-        body.insert(
-            "new_terms_fields".into(),
-            new_terms.get("fields").cloned().unwrap_or_else(empty_list),
-        );
-        let start = new_terms
-            .get("history_window_start")
-            .ok_or_else(|| missing("new_terms.history_window_start"))?;
-        let start = text_of(start, "new_terms.history_window_start")?;
+    if let Some(new_terms) = &block.new_terms {
+        body.insert("new_terms_fields".into(), names(&new_terms.fields));
+        let start = bounded(
+            &new_terms.history_window_start,
+            "new_terms.history_window_start",
+        )?;
         body.insert(
             "history_window_start".into(),
             format!(
@@ -637,14 +552,14 @@ fn insert_rule_type_fields(body: &mut Object, block: &Json) -> Result<(), Compil
             .into(),
         );
     }
-    if let Some(eql) = get(block, "eql") {
-        for key in [
-            "timestamp_field",
-            "event_category_override",
-            "tiebreaker_field",
+    if let Some(eql) = &block.eql {
+        for (key, value) in [
+            ("timestamp_field", &eql.timestamp_field),
+            ("event_category_override", &eql.event_category_override),
+            ("tiebreaker_field", &eql.tiebreaker_field),
         ] {
-            if let Some(value) = get(eql, key) {
-                body.insert(key.into(), value.clone());
+            if let Some(value) = value {
+                body.insert(key.into(), value.as_str().into());
             }
         }
     }
@@ -652,133 +567,144 @@ fn insert_rule_type_fields(body: &mut Object, block: &Json) -> Result<(), Compil
 }
 
 /// The indicator-match (`threat_*`) and machine-learning fields.
-fn insert_threat_match_and_ml(body: &mut Object, block: &Json) {
-    if let Some(threat) = get(block, "threat") {
-        body.insert(
-            "threat_index".into(),
-            threat.get("index").cloned().unwrap_or_else(empty_list),
-        );
-        body.insert(
-            "threat_query".into(),
-            threat.get("query").cloned().unwrap_or(Json::Null),
-        );
-        if let Some(language) = get(threat, "language").filter(|value| value.is_filled()) {
-            body.insert("threat_language".into(), language.clone());
+fn insert_threat_match_and_ml(body: &mut Object, block: &ElasticConfig) {
+    if let Some(threat) = &block.threat {
+        body.insert("threat_index".into(), names(&threat.index));
+        body.insert("threat_query".into(), threat.query.as_str().into());
+        if let Some(language) = &threat.language {
+            body.insert("threat_language".into(), literal(language));
         }
-        if let Some(Json::Array(filters)) = get(threat, "filters") {
+        if let Some(filters) = &threat.filters {
             body.insert(
                 "threat_filters".into(),
                 Json::Array(
                     filters
                         .iter()
-                        .map(|entry| compile_filter(entry, None))
+                        .map(|entry| compile_threat_filter(&written(entry)))
                         .collect(),
                 ),
             );
         }
-        if let Some(path) = get(threat, "indicator_path") {
-            body.insert("threat_indicator_path".into(), path.clone());
+        if let Some(path) = &threat.indicator_path {
+            body.insert("threat_indicator_path".into(), path.as_str().into());
         }
-        let groups = match threat.get("mapping") {
-            Some(Json::Array(groups)) => groups
-                .iter()
-                .map(|group| {
-                    let entries = list_in_order(group.get("entries"), THREAT_ENTRY)
-                        .into_iter()
-                        .map(|entry| {
-                            let mut out = Object::new();
-                            out.insert(
-                                "type".into(),
-                                entry.get("type").cloned().unwrap_or_else(mapping),
-                            );
-                            if let Some(object) = entry.as_object() {
-                                for (key, value) in object {
-                                    if !value.is_null() {
-                                        out.insert(key.clone(), value.clone());
-                                    }
-                                }
-                            }
-                            Json::Object(out)
-                        })
-                        .collect();
-                    let mut out = Object::new();
-                    out.insert("entries".into(), Json::Array(entries));
-                    Json::Object(out)
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let groups = threat
+            .mapping
+            .iter()
+            .map(|group| {
+                let entries = group
+                    .entries
+                    .iter()
+                    .map(|entry| {
+                        let mut out = Object::new();
+                        out.insert("type".into(), literal(&entry.r#type));
+                        out.insert("field".into(), entry.field.as_str().into());
+                        out.insert("value".into(), entry.value.as_str().into());
+                        if let Some(negate) = entry.negate {
+                            out.insert("negate".into(), Json::Bool(negate));
+                        }
+                        Json::Object(out)
+                    })
+                    .collect();
+                let mut out = Object::new();
+                out.insert("entries".into(), Json::Array(entries));
+                Json::Object(out)
+            })
+            .collect();
         body.insert("threat_mapping".into(), Json::Array(groups));
     }
-    if let Some(ml) = get(block, "machine_learning") {
-        body.insert(
-            "machine_learning_job_id".into(),
-            ml.get("job_id").cloned().unwrap_or(Json::Null),
-        );
-        body.insert(
-            "anomaly_threshold".into(),
-            ml.get("anomaly_threshold").cloned().unwrap_or(Json::Null),
-        );
+    if let Some(ml) = &block.machine_learning {
+        let job = match &ml.job_id {
+            JobId::One(job) => Json::from(job.as_str()),
+            JobId::Many(jobs) => names(jobs),
+        };
+        body.insert("machine_learning_job_id".into(), job);
+        body.insert("anomaly_threshold".into(), Json::Int(ml.anomaly_threshold));
     }
 }
 
 /// The severity and risk mappings, the overrides and the actions.
-fn insert_mappings_and_actions(body: &mut Object, block: &Json, risk: Option<&Json>) {
-    if let Some(Json::Object(severity)) = get(block, "severity")
-        && let Some(Json::Array(mapping)) = severity.get("mapping")
-        && !mapping.is_empty()
+fn insert_mappings_and_actions(body: &mut Object, block: &ElasticConfig) {
+    if let Some(SeverityChoice::Mapped(severity)) = &block.severity
+        && let Some(mapping) = severity
+            .mapping
+            .as_ref()
+            .filter(|mapping| !mapping.is_empty())
     {
         body.insert(
             "severity_mapping".into(),
             Json::Array(
                 mapping
                     .iter()
-                    .map(|entry| model_order(entry, SEVERITY_MAPPING))
+                    .map(|entry| {
+                        let mut out = Object::new();
+                        out.insert("field".into(), entry.field.as_str().into());
+                        out.insert("value".into(), entry.value.as_str().into());
+                        out.insert("operator".into(), literal(&entry.operator));
+                        out.insert("severity".into(), literal(&entry.severity));
+                        Json::Object(out)
+                    })
                     .collect(),
             ),
         );
     }
-    if let Some(Json::Object(risk)) = risk
-        && let Some(Json::Array(mapping)) = risk.get("mapping")
-        && !mapping.is_empty()
+    if let Some(RiskChoice::Mapped(risk)) = &block.risk
+        && let Some(mapping) = risk.mapping.as_ref().filter(|mapping| !mapping.is_empty())
     {
         body.insert(
             "risk_score_mapping".into(),
             Json::Array(
                 mapping
                     .iter()
-                    .map(|entry| model_order(entry, RISK_MAPPING))
+                    .map(|entry| {
+                        let mut out = Object::new();
+                        out.insert("field".into(), entry.field.as_str().into());
+                        out.insert("operator".into(), literal(&entry.operator));
+                        out.insert("value".into(), entry.value.as_str().into());
+                        Json::Object(out)
+                    })
                     .collect(),
             ),
         );
     }
-    if let Some(overrides) = get(block, "overrides") {
-        for (field, key) in [
-            ("name", "rule_name_override"),
-            ("timestamp", "timestamp_override"),
-            ("disable_fallback", "timestamp_override_fallback_disabled"),
-        ] {
-            if let Some(value) = get(overrides, field) {
-                body.insert(key.into(), value.clone());
-            }
+    if let Some(overrides) = &block.overrides {
+        if let Some(name) = &overrides.name {
+            body.insert("rule_name_override".into(), name.as_str().into());
         }
-    }
-    if let Some(actions) = get(block, "actions").filter(|actions| actions.as_object().is_some()) {
-        if let Some(notify) = get(actions, "notify") {
-            body.insert("actions".into(), notify.clone());
+        if let Some(timestamp) = &overrides.timestamp {
+            body.insert("timestamp_override".into(), timestamp.as_str().into());
         }
-        if let Some(Json::Array(respond)) = get(actions, "respond") {
+        if let Some(disabled) = overrides.disable_fallback {
             body.insert(
-                "response_actions".into(),
-                Json::Array(respond.iter().map(compile_response).collect()),
+                "timestamp_override_fallback_disabled".into(),
+                Json::Bool(disabled),
             );
         }
-        if let Some(timeline) = get(actions, "timeline") {
-            if let Some(id) = get(timeline, "id") {
-                body.insert("timeline_id".into(), id.clone());
+    }
+    if let Some(actions) = &block.actions {
+        if let Some(notify) = &actions.notify {
+            body.insert(
+                "actions".into(),
+                Json::Array(notify.iter().map(written).collect()),
+            );
+        }
+        if let Some(respond) = &actions.respond {
+            body.insert(
+                "response_actions".into(),
+                Json::Array(
+                    respond
+                        .iter()
+                        .map(|action| compile_response(&written(action)))
+                        .collect(),
+                ),
+            );
+        }
+        if let Some(timeline) = &actions.timeline {
+            if let Some(id) = &timeline.id {
+                body.insert("timeline_id".into(), id.as_str().into());
             }
-            if let Some(title) = get(timeline, "title") {
-                body.insert("timeline_title".into(), title.clone());
+            if let Some(title) = &timeline.title {
+                body.insert("timeline_title".into(), title.as_str().into());
             }
         }
     }
@@ -787,27 +713,27 @@ fn insert_mappings_and_actions(body: &mut Object, block: &Json, risk: Option<&Js
 /// The alert suppression the tenant takes.
 fn insert_suppression(
     body: &mut Object,
-    block: &Json,
-    rule_type: &str,
+    block: &ElasticConfig,
     setup: &Setup,
 ) -> Result<(), CompileError> {
-    if let Some(suppression) = get(block, "suppression")
+    if let Some(suppression) = &block.suppression
         && setup.suppression
     {
-        let suppression = model_order(suppression, SUPPRESSION);
+        let threshold = block.r#type == RuleType::Threshold;
         let mut out = Object::new();
-        if rule_type != "threshold" {
+        if !threshold {
             let group_by = suppression
-                .get("group_by")
-                .filter(|value| !value.is_null())
+                .group_by
+                .as_deref()
                 .ok_or_else(|| missing("suppression.group_by"))?;
-            out.insert("group_by".into(), group_by.clone());
+            out.insert("group_by".into(), names(group_by));
         }
         if let Some(window) = suppression
-            .get("duration")
-            .filter(|value| value.is_filled())
+            .duration
+            .as_deref()
+            .filter(|window| !window.is_empty())
         {
-            let window = text_of(window, "suppression.duration")?;
+            let window = bounded(window, "suppression.duration")?;
             let (amount, unit) = duration::elastic_amount(window, "hms").map_err(failed)?;
             let mut duration = Object::new();
             duration.insert(
@@ -817,13 +743,10 @@ fn insert_suppression(
             duration.insert("unit".into(), unit.to_string().into());
             out.insert("duration".into(), Json::Object(duration));
         }
-        if rule_type != "threshold" {
+        if !threshold {
             out.insert(
                 "missing_fields_strategy".into(),
-                suppression
-                    .get("missing_fields_strategy")
-                    .cloned()
-                    .unwrap_or_else(suppress),
+                literal(&suppression.missing_fields_strategy),
             );
         }
         body.insert("alert_suppression".into(), Json::Object(out));
@@ -833,70 +756,90 @@ fn insert_suppression(
 
 /// The investigation fields, the setup guide, the false positives, the
 /// building-block type and the exception lists.
-fn insert_description_fields(body: &mut Object, block: &Json) {
-    if let Some(fields) = get(block, "highlighted_fields").filter(|value| value.is_filled()) {
+fn insert_description_fields(body: &mut Object, block: &ElasticConfig) {
+    if let Some(fields) = block
+        .highlighted_fields
+        .as_deref()
+        .filter(|fields| !fields.is_empty())
+    {
         let mut investigation = Object::new();
-        investigation.insert("field_names".into(), fields.clone());
+        investigation.insert("field_names".into(), names(fields));
         body.insert("investigation_fields".into(), Json::Object(investigation));
     }
-    if let Some(Json::Array(required)) = get(block, "required_fields")
-        && !required.is_empty()
+    if let Some(required) = block
+        .required_fields
+        .as_ref()
+        .filter(|required| !required.is_empty())
     {
-        let mut fields: Vec<(String, Json)> = required
-            .iter()
-            .map(|field| {
-                let name = field.get("name").cloned().unwrap_or(Json::Null);
-                let mut out = Object::new();
-                out.insert("name".into(), name.clone());
-                out.insert(
-                    "type".into(),
-                    field.get("type").cloned().unwrap_or(Json::Null),
-                );
-                (
-                    name.as_str().unwrap_or_default().to_owned(),
-                    Json::Object(out),
-                )
-            })
-            .collect();
-        // `sort_by` is stable: fields of one name keep their order.
-        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        // Sorted by name; the sort is stable, so fields of one name keep their order.
+        let mut sorted: Vec<_> = required.iter().collect();
+        sorted.sort_by(|a, b| a.name.cmp(&b.name));
         body.insert(
             "required_fields".into(),
-            Json::Array(fields.into_iter().map(|(_, field)| field).collect()),
+            Json::Array(
+                sorted
+                    .into_iter()
+                    .map(|field| {
+                        let mut out = Object::new();
+                        out.insert("name".into(), field.name.as_str().into());
+                        out.insert("type".into(), literal(&field.r#type));
+                        Json::Object(out)
+                    })
+                    .collect(),
+            ),
         );
     }
-    if let Some(Json::Array(integrations)) = get(block, "integration")
-        && !integrations.is_empty()
+    if let Some(integrations) = block
+        .integration
+        .as_ref()
+        .filter(|integrations| !integrations.is_empty())
     {
         body.insert(
             "related_integrations".into(),
             Json::Array(integrations.iter().map(related_integration).collect()),
         );
     }
-    let guide = get(block, "guide");
-    if let Some(setup_text) = guide
-        .and_then(|guide| guide.get("setup"))
-        .and_then(Json::as_str)
+    if let Some(setup_text) = block
+        .guide
+        .as_ref()
+        .and_then(|guide| guide.setup.as_deref())
         .filter(|text| !text.is_empty())
     {
         body.insert("setup".into(), setup_text.trim_end().into());
     }
-    if let Some(positives) = get(block, "false_positives").filter(|value| value.is_filled()) {
-        body.insert("false_positives".into(), positives.clone());
+    if let Some(positives) = block
+        .false_positives
+        .as_deref()
+        .filter(|positives| !positives.is_empty())
+    {
+        body.insert("false_positives".into(), names(positives));
     }
-    if get(block, "building_block").is_some_and(Json::is_true) {
+    if block.building_block {
         body.insert("building_block_type".into(), "default".into());
     }
-    if let Some(exceptions) = get(block, "exceptions") {
-        let mut lists = list_in_order(get(exceptions, "lists"), EXCEPTION_LIST);
-        let mut endpoint = Object::new();
-        endpoint.insert("id".into(), "endpoint_list".into());
-        endpoint.insert("list_id".into(), "endpoint_list".into());
-        endpoint.insert("namespace_type".into(), "agnostic".into());
-        endpoint.insert("type".into(), "endpoint".into());
-        let endpoint = Json::Object(endpoint);
-        if get(exceptions, "endpoint").is_some_and(Json::is_true) && !lists.contains(&endpoint) {
-            lists.push(endpoint);
+    if let Some(exceptions) = &block.exceptions {
+        let mut lists: Vec<Json> = exceptions
+            .lists
+            .iter()
+            .flatten()
+            .map(|list| {
+                let mut out = Object::new();
+                out.insert("id".into(), list.id.as_str().into());
+                out.insert("list_id".into(), list.list_id.as_str().into());
+                out.insert("namespace_type".into(), literal(&list.namespace_type));
+                out.insert("type".into(), literal(&list.r#type));
+                Json::Object(out)
+            })
+            .collect();
+        if exceptions.endpoint {
+            let mut endpoint = Object::new();
+            endpoint.insert("id".into(), "endpoint_list".into());
+            endpoint.insert("list_id".into(), "endpoint_list".into());
+            endpoint.insert("namespace_type".into(), "agnostic".into());
+            endpoint.insert("type".into(), "endpoint".into());
+            // The model's list types are `detection` and `rule_default`: no
+            // list of the block is this one.
+            lists.push(Json::Object(endpoint));
         }
         if !lists.is_empty() {
             body.insert("exceptions_list".into(), Json::Array(lists));
@@ -905,11 +848,11 @@ fn insert_description_fields(body: &mut Object, block: &Json) {
 }
 
 /// `tags`, `author` and `references`.
-fn insert_provenance(body: &mut Object, rule: &Rule, block: &Json, setup: &Setup) {
+fn insert_provenance(body: &mut Object, rule: &Rule, block: &ElasticConfig, setup: &Setup) {
     let tags = text::unique(
         std::iter::once(MARKER_TAG.to_owned())
             .chain(setup.tags.iter().cloned())
-            .chain(strings(get(block, "tags"))),
+            .chain(block.tags.iter().flatten().cloned()),
     );
     body.insert("tags".into(), tags.into());
 
@@ -945,19 +888,20 @@ fn insert_provenance(body: &mut Object, rule: &Rule, block: &Json, setup: &Setup
 }
 
 /// The investigation `note`: the guide's, else the response procedure's.
-fn insert_note(body: &mut Object, rule: &Rule, block: &Json) {
-    let guide = get(block, "guide");
+fn insert_note(body: &mut Object, rule: &Rule, block: &ElasticConfig) {
     let analysis = rule
         .response()
         .and_then(|response| response.get("procedure"))
         .and_then(|procedure| procedure.get("analysis"))
         .filter(|value| value.is_filled());
-    let note = guide
-        .and_then(|guide| guide.get("investigation"))
-        .filter(|value| value.is_filled())
-        .or(analysis);
-    if let Some(note) = note {
-        let text = note.to_text();
+    let note = block
+        .guide
+        .as_ref()
+        .and_then(|guide| guide.investigation.as_deref())
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .or_else(|| analysis.map(Json::to_text));
+    if let Some(text) = note {
         body.insert("note".into(), text.trim_end().into());
     }
 }
@@ -1076,39 +1020,28 @@ pub fn threat(cx: &Context<'_>, rule: &Rule) -> Vec<Json> {
 mod tests {
     use super::*;
 
-    /// A missing or mistyped field is named under `configurations.elastic`,
-    /// with its code and path.
+    /// A missing field and a duration past the bound are named under
+    /// `configurations.elastic`, with their code and path.
     #[test]
-    fn missing_and_mistyped_fields_are_named() {
-        let error = missing("new_terms.history_window_start");
+    fn missing_and_unbounded_fields_are_named() {
+        let error = missing("suppression.group_by");
         assert_eq!(error.code, CompileCode::MissingField);
         assert_eq!(
             error.reason,
-            "configurations.elastic.new_terms.history_window_start is missing"
+            "configurations.elastic.suppression.group_by is missing"
         );
         assert_eq!(
             error.field,
-            [
-                "configurations",
-                "elastic",
-                "new_terms",
-                "history_window_start"
-            ]
+            ["configurations", "elastic", "suppression", "group_by"]
         );
-        assert_eq!(
-            text_of(&Json::Str("5m".into()), "scheduling.interval"),
-            Ok("5m")
-        );
-        let error = text_of(&Json::Null, "scheduling.interval").unwrap_err();
-        assert_eq!(error.code, CompileCode::InvalidValue);
-        assert_eq!(
-            error.reason,
-            "configurations.elastic.scheduling.interval must be a duration string, got null"
-        );
-        let error = text_of(&Json::Int(5), "suppression.duration").unwrap_err();
-        assert_eq!(
-            error.reason,
-            "configurations.elastic.suppression.duration must be a duration string, got a number"
+        assert_eq!(bounded("5m", "scheduling.interval"), Ok("5m"));
+        let error = bounded("9223372036854775808s", "suppression.duration").unwrap_err();
+        assert_eq!(error.code, CompileCode::InvalidRule);
+        assert!(
+            error.reason.starts_with(
+                "configurations.elastic.suppression.duration \"9223372036854775808s\" is longer"
+            ),
+            "{error}"
         );
         assert_eq!(
             error.field,
