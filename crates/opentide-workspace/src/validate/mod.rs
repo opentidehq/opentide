@@ -938,9 +938,22 @@ fn name_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> 
         .collect()
 }
 
+/// Whether any UUID is written twice: some row of [`id_rows`] has the UUID of
+/// an earlier one, which is when [`id_uniqueness`] reports a `duplicate_id`.
+pub(crate) fn has_duplicate_ids(index: &Index) -> bool {
+    let rows = id_rows(index);
+    let mut seen: HashSet<&str> = HashSet::with_capacity(rows.len());
+    rows.iter().any(|row| !seen.insert(row.uuid.as_ref()))
+}
+
 /// `duplicate_id`: one per UUID written again, on the later file, naming
 /// the first (`_merge_id_duplicates`).
 fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic> {
+    // Nothing is reported when no UUID is written twice, as the workspace
+    // knows from the last run that listed them.
+    if !ws.has_duplicate_ids() {
+        return Vec::new();
+    }
     let fs = ws.fs().as_ref();
     let rows = id_rows(index);
     let mut first: IndexMap<&str, &IdRow<'_>> = IndexMap::new();

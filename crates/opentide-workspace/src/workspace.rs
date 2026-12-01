@@ -157,6 +157,8 @@ pub struct Workspace {
     /// The vocabularies `validate` checks the objects against, with the
     /// index's object vocabularies ([`Workspace::validate_vocabularies`]).
     validate_vocabularies: Arc<OnceLock<Vocabularies>>,
+    /// Whether any UUID is written twice ([`Workspace::has_duplicate_ids`]).
+    duplicate_ids: Arc<OnceLock<bool>>,
     /// The rules grouped by the names the cross-rule checks compare
     /// ([`Workspace::name_groups`]).
     name_groups: Arc<OnceLock<NameGroups>>,
@@ -256,6 +258,7 @@ impl Workspace {
             lint_records: Arc::default(),
             index: Arc::new(Index::default()),
             validate_vocabularies: Arc::default(),
+            duplicate_ids: Arc::default(),
             name_groups: Arc::default(),
         };
         workspace.refresh(&HashSet::new());
@@ -385,6 +388,7 @@ impl Workspace {
         if identity_changed {
             self.lint_records.forget_stems();
             self.validate_vocabularies = Arc::default();
+            self.duplicate_ids = Arc::default();
         }
         // The objects and signals are the ones before, and so are the
         // references but for the ones the replaced documents wrote.
@@ -461,6 +465,18 @@ impl Workspace {
     pub(crate) fn name_groups(&self) -> &NameGroups {
         self.name_groups
             .get_or_init(|| NameGroups::new(&self.index))
+    }
+
+    /// Whether any UUID is written twice, in a file of an object or in an
+    /// objective's signals: what `duplicate_id` reports. Made on the first
+    /// run that asks, and kept until an invalidation changes an object's
+    /// UUID, family or name (`identity_changed`), the configuration, or the
+    /// whole workspace: a keystroke's run listed every file's UUID again to
+    /// find none twice, a fifth of its time at 5,000 objects (#2122).
+    pub(crate) fn has_duplicate_ids(&self) -> bool {
+        *self
+            .duplicate_ids
+            .get_or_init(|| crate::validate::has_duplicate_ids(&self.index))
     }
 
     /// Drops [`Self::name_groups`] unless `kept`.
@@ -642,6 +658,7 @@ impl Workspace {
         }
         if identity_changed || configuration {
             self.validate_vocabularies = Arc::default();
+            self.duplicate_ids = Arc::default();
         }
         self.keep_name_groups(names_kept && !identity_changed && !configuration);
         Ok(Invalidation {
@@ -1106,6 +1123,115 @@ mod tests {
             "a keystroke compares no cached path"
         );
         assert_eq!(done.changed, [PathBuf::from(r0)]);
+    }
+
+    /// #2122: whether a UUID is written twice is kept between runs, and every
+    /// invalidation that makes or ends a duplicate (a rule's UUID written
+    /// again in another file, in an objective's signals, then given back)
+    /// is seen by the next run: it answers as a workspace opened afresh does,
+    /// and a keystroke lists no file's UUID again.
+    #[test]
+    fn whether_a_uuid_is_written_twice_is_kept_and_follows_every_invalidation() {
+        const RULES: usize = 12;
+        let uuid = |i: usize| format!("00000000-0000-4000-8003-{i:012}");
+        let rule = |i: usize, uuid_of: usize, tail: &str| {
+            format!(
+                "name: r{i}\nmetadata:\n  uuid: {}\n  schema: rule::1.1\n{tail}",
+                uuid(uuid_of)
+            )
+        };
+        let objective = |signal: usize| {
+            format!(
+                "name: o\nmetadata:\n  uuid: 00000000-0000-4000-8004-000000000001\n  schema: objective::1.0\nobjective:\n  signals:\n    - uuid: {}\n      name: s\n",
+                uuid(signal)
+            )
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        for i in 0..RULES {
+            fs.write(format!("/ws/objects/rules/r{i}.yaml"), rule(i, i, ""));
+        }
+        let open = || {
+            Workspace::open(
+                Arc::clone(&fs) as Arc<dyn FileSystem>,
+                Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from("/ws")),
+                        cwd: PathBuf::from("/ws"),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap()
+        };
+        let mut ws = open();
+        assert!(!ws.has_duplicate_ids());
+        let mut step = |what: &str, path: &str, text: String, expected: bool| {
+            fs.write(path, text);
+            ws.invalidate(&[Change::changed(path)]).unwrap();
+            let fresh = open();
+            assert_eq!(fresh.has_duplicate_ids(), expected, "{what}: afresh");
+            assert_eq!(ws.has_duplicate_ids(), expected, "{what}: kept");
+        };
+        step(
+            "a keystroke",
+            "/ws/objects/rules/r0.yaml",
+            rule(0, 0, "# typed\n"),
+            false,
+        );
+        step(
+            "r1 takes r2's UUID",
+            "/ws/objects/rules/r1.yaml",
+            rule(1, 2, ""),
+            true,
+        );
+        step(
+            "a keystroke in a duplicate",
+            "/ws/objects/rules/r1.yaml",
+            rule(1, 2, "# typed\n"),
+            true,
+        );
+        step(
+            "r1 gives it back",
+            "/ws/objects/rules/r1.yaml",
+            rule(1, 1, ""),
+            false,
+        );
+        step(
+            "an objective's signal uses r3's UUID",
+            "/ws/objects/objectives/o.yaml",
+            objective(3),
+            true,
+        );
+        step(
+            "the signal gets its own",
+            "/ws/objects/objectives/o.yaml",
+            objective(99),
+            false,
+        );
+        step(
+            "a new file with r4's UUID",
+            "/ws/objects/rules/new.yaml",
+            rule(20, 4, ""),
+            true,
+        );
+        // The run is the narrowed one an editor makes: the finding is there.
+        let found = ws.validate(&crate::validate::Options {
+            selection: Some(&crate::validate::Selection {
+                files: vec!["/ws/objects/rules/new.yaml".to_owned()],
+                ..crate::validate::Selection::default()
+            }),
+            ..crate::validate::Options::default()
+        });
+        assert!(
+            found
+                .report
+                .issues
+                .iter()
+                .any(|issue| issue.code == "duplicate_id"),
+            "{:?}",
+            found.report.issues
+        );
     }
 
     /// #2122: a run for one file of a workspace, and the lint of it, put the
