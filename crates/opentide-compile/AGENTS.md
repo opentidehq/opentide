@@ -46,8 +46,8 @@ domain, tier 1 (`xtask/layers.toml`), beside `opentide-analysis`: it reads the i
 - gitoxide's crates, never the `gix` facade: its object cache (clru) brings a second `hashbrown`,
   which `deny.toml` bans.
 - A body's key order is the one the request has always had: build it with `json::Object` (an
-  `IndexMap`) in that order. Elastic is compiled from the model dump, so nested models'
-  keys follow the model's field order whatever the file's order (`elastic::model_order`).
+  `IndexMap`) in that order. Elastic is compiled from `ElasticConfig` (`typed::read_block`), so
+  nested models' keys follow the model's field order whatever the file's order.
 - A rule a platform cannot compile is a `CompileError` with the recorded `code`, reason and hint,
   never a panic.
 - `tests/payload_corpus.rs` holds every body of the compile corpus (`tests/golden/payloads/`) to

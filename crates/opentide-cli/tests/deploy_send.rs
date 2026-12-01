@@ -502,7 +502,7 @@ fn harfanglab_deploys_sigma_and_yara_to_one_tenant() {
     };
     let yara = |status: &str| {
         format!(
-            "  harfanglab:\n    status: {status}\n    yara:\n      meta:\n        os: \
+            "  harfanglab:\n    status: {status}\n    yara:\n      meta:\n        context: [file]\n        os: \
              Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n"
         )
     };
@@ -6331,7 +6331,7 @@ fn a_harfanglab_dry_run_shows_the_requests_the_tenant_receives() {
              condition: selection\n"
         )
     };
-    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        os: \
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        os: \
                 Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
     let ws = workspace(
         "harfanglab",
