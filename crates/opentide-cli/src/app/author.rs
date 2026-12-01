@@ -1,13 +1,64 @@
 //! The authoring commands of one run: `info`, `lint`, `query`, `new` and
 //! `generate`, from their parsed arguments to the command's report.
 
-use super::{Run, phases_and_subcommands};
+use super::dispatch::Line;
+use super::{Run, phases_and_subcommands, release};
 use crate::commands::result::ExitCode;
 use crate::envelope::{Failure, code};
 use crate::mode::Mode;
+use crate::tree::{NewArgs, RootCommand, RulesArgs, RulesCommand, ValidateArgs, ValidateCommand};
 use clap::parser::ValueSource;
+use std::io::Write;
 
 impl Run<'_> {
+    /// Runs `validate`, `query`, `lint`, `info`, `new`, `generate` or
+    /// `rules unreviewed`; the exit code, `None` where `command` is none of
+    /// them.
+    pub(super) fn author_command(
+        &self,
+        command: &RootCommand,
+        line: &Line,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> std::io::Result<Option<i32>> {
+        let report = match command {
+            RootCommand::Info(args) => {
+                let report = self.info(args);
+                let code = self.emit_report(&report, out, err);
+                // `info catalog`'s document is large (see `release`).
+                release(report);
+                return code.map(Some);
+            }
+            RootCommand::Validate(args) if args.command.is_none() => {
+                return self.run_validate(args, out, err).map(Some);
+            }
+            RootCommand::Lint(args) => self.lint(args),
+            RootCommand::New(NewArgs {
+                command: Some(command),
+            }) => self.new_object(command),
+            RootCommand::Query(args) => self.query(args),
+            RootCommand::Generate(args) => self.generate(args, &line.matches),
+            RootCommand::Validate(
+                validate @ ValidateArgs {
+                    command: Some(ValidateCommand::Query(query)),
+                    ..
+                },
+            ) => self.validate_query(validate, query),
+            RootCommand::Rules(RulesArgs {
+                command: Some(RulesCommand::Unreviewed(args)),
+            }) => crate::commands::rules::run(
+                &args.older_than,
+                self.globals.repo.as_deref(),
+                self.env,
+                &self.cwd,
+                jiff::Timestamp::now(),
+                self.mode != Mode::Json,
+            ),
+            _ => return Ok(None),
+        };
+        self.emit_report(&report, out, err).map(Some)
+    }
+
     /// `opentide info`, from its parsed arguments.
     pub(super) fn info(&self, args: &crate::tree::InfoArgs) -> crate::commands::Report {
         let parsed = crate::commands::info::Args::from(args);

@@ -41,6 +41,7 @@ pub mod entra;
 pub mod env;
 pub mod error;
 pub mod exabeam;
+pub mod extract;
 pub mod google_secops;
 pub mod graylog;
 pub mod harfanglab;
