@@ -14,6 +14,7 @@ use std::time::Duration;
 use opentide_compile::deploy::PATH_SEGMENT;
 use opentide_compile::json::{Json, Object};
 use percent_encoding::utf8_percent_encode;
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -23,6 +24,7 @@ use crate::connector::{
 };
 use crate::entra::CredentialNames;
 use crate::error::ConnectorError;
+use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::RetryPolicy;
 use crate::token::TokenCache;
 use crate::{HttpSettings, Secret};
@@ -561,118 +563,235 @@ fn is_empty(value: &Json) -> bool {
     }
 }
 
+/// A page of ARM's list.
+#[derive(Default, Deserialize)]
+struct ArmPage {
+    /// The rules, as ARM wrote them.
+    #[serde(default, deserialize_with = "lenient")]
+    value: Vec<Json>,
+    /// The next page's address.
+    #[serde(default, rename = "nextLink")]
+    next_link: Member,
+}
+
 /// A page of ARM's list: the rules it holds and the `nextLink` it names;
 /// `None` when the answer is not JSON.
 fn page_of(answer: &Answer) -> Option<(Vec<Json>, Option<String>)> {
-    let page = answer.json()?;
-    let items = match page.get("value") {
-        Some(Json::Array(items)) => items.clone(),
-        _ => Vec::new(),
-    };
+    let page: ArmPage = answer.read()?;
     let link = page
-        .get("nextLink")
+        .next_link
+        .get()
         .and_then(Json::as_str)
         .filter(|link| !link.is_empty())
         .map(str::to_owned);
-    Some((items, link))
+    Some((page.value, link))
 }
 
-/// What Log Analytics' 200 answer `body` holds: its first table's columns and
+/// Log Analytics' answer to a query.
+#[derive(Default, Deserialize)]
+struct LogsReply {
+    /// Set when the result is partial.
+    #[serde(default)]
+    error: Cut,
+    #[serde(default, deserialize_with = "lenient")]
+    tables: Vec<Lenient<Obj<LogsTable>>>,
+}
+
+/// A partial result's `error`: there (not `null`), and its `message` when it
+/// is an object that has one.
+#[derive(Default)]
+struct Cut {
+    present: bool,
+    message: Member,
+}
+
+impl<'de> Deserialize<'de> for Cut {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Default, Deserialize)]
+        struct Message {
+            #[serde(default)]
+            message: Member,
+        }
+        Ok(
+            match Option::<crate::reply::Reading<Obj<Message>>>::deserialize(deserializer)? {
+                None => Self::default(),
+                Some(read) => Self {
+                    present: true,
+                    message: read.or_default().0.message,
+                },
+            },
+        )
+    }
+}
+
+/// A table of Log Analytics' answer.
+#[derive(Default, Deserialize)]
+struct LogsTable {
+    #[serde(default, deserialize_with = "lenient")]
+    columns: Vec<Lenient<Obj<LogsColumn>>>,
+    /// Each row a list of cells; anything else is not a row.
+    #[serde(default, deserialize_with = "lenient")]
+    rows: Vec<Lenient<Option<Vec<Json>>>>,
+}
+
+/// A column of a table.
+#[derive(Default, Deserialize)]
+struct LogsColumn {
+    #[serde(default)]
+    name: Member,
+    #[serde(default, rename = "type")]
+    kind: Member,
+}
+
+/// A query's result: its columns, its rows, whether it is partial, and the
+/// warnings the caller shows.
+type LogsResult = (Vec<QueryColumn>, Vec<Row>, bool, Vec<String>);
+
+/// What Log Analytics' 200 answer holds: its first table's columns and
 /// rows, whether the result is partial, and the warnings the caller shows;
 /// `None` when the answer is not JSON.
-fn result_of(answer: &Answer) -> Option<(Vec<QueryColumn>, Vec<Row>, bool, Vec<String>)> {
-    let body = &answer.json()?;
+fn result_of(answer: &Answer) -> Option<LogsResult> {
+    let reply: LogsReply = answer.read()?;
     let mut warnings = Vec::new();
-    let partial = body
-        .get("error")
-        .is_some_and(|error| !matches!(error, Json::Null));
+    let partial = reply.error.present;
     if partial {
-        warnings.push(format!("partial result: {}", partial_message(answer, body)));
-    }
-    let tables: &[Json] = match body.get("tables") {
-        Some(Json::Array(tables)) => tables,
-        _ => &[],
-    };
-    if tables.len() > 1 {
         warnings.push(format!(
-            "the query returned {} tables; showing the first",
-            tables.len()
+            "partial result: {}",
+            reply.error.message.get().map_or_else(
+                || "null".to_owned(),
+                |message| Json::to_text(&answer.quoted(message)),
+            )
         ));
     }
-    let (columns, rows) = tables.first().map(table).unwrap_or_default();
+    if reply.tables.len() > 1 {
+        warnings.push(format!(
+            "the query returned {} tables; showing the first",
+            reply.tables.len()
+        ));
+    }
+    let (columns, rows) = reply
+        .tables
+        .first()
+        .map(|table| table_of(&table.0.0))
+        .unwrap_or_default();
     Some((columns, rows, partial, warnings))
 }
 
-/// The `error.message` of a partial result, the request's credentials masked
-/// (the rows around it are data and stay as they came).
-fn partial_message(answer: &Answer, body: &Json) -> String {
-    body.get("error")
-        .and_then(|error| error.get("message"))
-        .map_or_else(
-            || "null".to_owned(),
-            |message| Json::to_text(&answer.quoted(message)),
-        )
+/// ARM's error answer: `{"error": {"code", "message"}}`.
+#[derive(Default, Deserialize)]
+struct ArmFailure {
+    #[serde(default, deserialize_with = "object")]
+    error: ArmDetail,
+}
+
+/// The `error` of an ARM answer.
+#[derive(Default, Deserialize)]
+struct ArmDetail {
+    #[serde(default)]
+    code: Member,
+    #[serde(default)]
+    message: Member,
 }
 
 /// ARM's `error.code` and `error.message`, else the text.
 fn arm_error(answer: &Answer) -> (String, String) {
     let head = || answer.text().trim().chars().take(500).collect::<String>();
-    match answer.quotable_json() {
-        Some(body) => {
-            let error = body.get("error").filter(|error| error.is_filled());
-            let code = error
-                .and_then(|error| error.get("code"))
-                .filter(|code| code.is_filled())
-                .map(Json::to_text)
-                .unwrap_or_default();
-            let message = error
-                .and_then(|error| error.get("message"))
-                .filter(|message| message.is_filled())
-                .map_or_else(head, Json::to_text);
-            (code, message)
-        }
+    // What an error copies out of the answer has the request's credentials
+    // masked.
+    let said = |member: &Member| {
+        member
+            .get()
+            .filter(|value| value.is_filled())
+            .map(|value| Json::to_text(&answer.quoted(value)))
+    };
+    match answer.read::<ArmFailure>() {
+        Some(failure) => (
+            said(&failure.error.code).unwrap_or_default(),
+            said(&failure.error.message).unwrap_or_else(head),
+        ),
         None => (String::new(), head()),
     }
+}
+
+/// Log Analytics' error answer: `{"error": {...}}`.
+#[derive(Default, Deserialize)]
+struct LogsFailure {
+    #[serde(default, deserialize_with = "object_or_none")]
+    error: Option<LogsError>,
+}
+
+/// The `error` of a Log Analytics answer.
+#[derive(Default, Deserialize)]
+struct LogsError {
+    #[serde(default)]
+    code: Member,
+    #[serde(default)]
+    message: Member,
+    #[serde(default)]
+    target: Member,
+    #[serde(default, deserialize_with = "object_or_none")]
+    innererror: Option<LogsInner>,
+}
+
+/// The `innererror` of a [`LogsError`].
+#[derive(Default, Deserialize)]
+struct LogsInner {
+    #[serde(default)]
+    message: Member,
+    #[serde(default, deserialize_with = "object_or_none")]
+    innererror: Option<LogsInnermost>,
+}
+
+/// The `innererror` of a [`LogsInner`].
+#[derive(Default, Deserialize)]
+struct LogsInnermost {
+    #[serde(default)]
+    message: Member,
+}
+
+/// A member that holds something: not `null`, `false` excepted, nor empty.
+fn filled_member(member: &Member) -> Option<&Json> {
+    member.get().filter(|value| value.is_filled())
 }
 
 /// The KQL parser's message inside a Log Analytics error, else the error's
 /// `code: message` (and its target), else its HTTP status.
 fn inner_message(answer: &Answer) -> String {
-    let body = answer.quotable_json().unwrap_or(Json::Null);
-    let error = body
-        .get("error")
-        .filter(|error| error.as_object().is_some());
-    if let Some(inner) = error
-        .and_then(|error| error.get("innererror"))
-        .filter(|inner| inner.as_object().is_some())
+    let failure: LogsFailure = answer.read().unwrap_or_default();
+    // What an error copies out of the answer has the request's credentials
+    // masked.
+    let text = |value: &Json| Json::to_text(&answer.quoted(value));
+    if let Some(inner) = failure
+        .error
+        .as_ref()
+        .and_then(|error| error.innererror.as_ref())
     {
         if let Some(message) = inner
-            .get("innererror")
-            .filter(|nested| nested.as_object().is_some())
-            .and_then(|nested| nested.get("message"))
-            .filter(|message| message.is_filled())
+            .innererror
+            .as_ref()
+            .and_then(|nested| filled_member(&nested.message))
         {
-            return Json::to_text(message);
+            return text(message);
         }
-        if let Some(message) = inner.get("message").filter(|message| message.is_filled()) {
-            return Json::to_text(message);
+        if let Some(message) = filled_member(&inner.message) {
+            return text(message);
         }
     }
-    match error {
+    match failure.error {
         Some(error) => {
-            let field = |name: &str| {
-                error
-                    .get(name)
+            let field = |member: &Member| {
+                member
+                    .get()
                     .filter(|value| !value.is_null())
-                    .map(Json::to_text)
+                    .map(text)
                     .filter(|text| !text.is_empty())
             };
-            let mut text = match (field("code"), field("message")) {
+            let mut text = match (field(&error.code), field(&error.message)) {
                 (Some(code), Some(message)) => format!("{code}: {message}"),
                 (Some(text), None) | (None, Some(text)) => text,
                 (None, None) => format!("HTTP {}", answer.status),
             };
-            if let Some(target) = field("target") {
+            if let Some(target) = field(&error.target) {
                 text.push_str(&format!(" (target: {target})"));
             }
             text
@@ -691,36 +810,30 @@ fn inner_message(answer: &Answer) -> String {
 /// A Log Analytics table: its columns and its rows, each value as
 /// azure-monitor-query reads it and opentide writes it (a `datetime` as
 /// [`TimeWindow::utc_z`]; `timespan` and `guid` as text).
-fn table(table: &Json) -> (Vec<QueryColumn>, Vec<Row>) {
-    let columns: Vec<(String, Option<String>)> = match table.get("columns") {
-        Some(Json::Array(columns)) => columns
-            .iter()
-            .map(|column| {
-                (
-                    column.get("name").map(Json::to_text).unwrap_or_default(),
-                    column.get("type").map(Json::to_text),
-                )
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let rows: Vec<Row> = match table.get("rows") {
-        Some(Json::Array(rows)) => rows
-            .iter()
-            .filter_map(|row| match row {
-                Json::Array(values) => Some(values),
-                _ => None,
-            })
-            .map(|values| {
-                let mut row = Row::new();
-                for ((name, kind), value) in columns.iter().zip(values) {
-                    row.insert(name.clone(), native(kind.as_deref(), value));
-                }
-                row
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+fn table_of(table: &LogsTable) -> (Vec<QueryColumn>, Vec<Row>) {
+    let columns: Vec<(String, Option<String>)> = table
+        .columns
+        .iter()
+        .map(|column| {
+            let column = &column.0.0;
+            (
+                column.name.get().map(Json::to_text).unwrap_or_default(),
+                column.kind.get().map(Json::to_text),
+            )
+        })
+        .collect();
+    let rows: Vec<Row> = table
+        .rows
+        .iter()
+        .filter_map(|row| row.0.as_ref())
+        .map(|values| {
+            let mut row = Row::new();
+            for ((name, kind), value) in columns.iter().zip(values) {
+                row.insert(name.clone(), native(kind.as_deref(), value));
+            }
+            row
+        })
+        .collect();
     let columns = columns
         .into_iter()
         .map(|(name, kind)| QueryColumn { name, kind })
@@ -1010,14 +1123,16 @@ mod tests {
         assert_eq!(page(""), None);
     }
 
-    fn result(
-        body: &str,
-    ) -> (
+    /// A result as the tests compare it: columns as (name, type), rows as JSON,
+    /// whether it is partial, and its warnings.
+    type Read = (
         Vec<(String, Option<String>)>,
         Vec<String>,
         bool,
         Vec<String>,
-    ) {
+    );
+
+    fn result(body: &str) -> Read {
         let (columns, rows, partial, warnings) = result_of(&answered(200, body)).unwrap();
         (
             columns.into_iter().map(|c| (c.name, c.kind)).collect(),
