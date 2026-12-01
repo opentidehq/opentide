@@ -23,6 +23,7 @@
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::Lexeme;
+use std::cell::Cell;
 
 /// The tokens of YARA-L; a word that is not reserved is [`Tok::Word`].
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,27 +272,95 @@ fn whitespace(lex: &mut logos::Lexer<'_, Tok>) {
     lex.bump(n);
 }
 
-/// Past the `"`: the length of the string's rest, closing quote included.
-/// A string ends at its quote, never at a newline; `\` takes the next
-/// character (a newline excepted).
-fn string_rest(rest: &str) -> Option<usize> {
+thread_local! {
+    /// Per scanner ([`Scan`]), the last scan that found no close, as
+    /// `(remaining, stop)`: the bytes left after its opener, and the bytes
+    /// left where it stopped (`0` at the end of the text). Lengths to the
+    /// end, because the lexer restarts logos on the rest of the text after an
+    /// error: the offset of a fresh lexer is not the source's.
+    static UNCLOSED: Cell<[(usize, usize); 3]> = const { Cell::new([(0, 0); 3]) };
+    /// The bytes the scanners read on this thread (a work count for tests).
+    #[cfg(test)]
+    static SCANNED: Cell<usize> = const { Cell::new(0) };
+    /// Whether the tests let [`UNCLOSED`] skip a scan.
+    #[cfg(test)]
+    static REMEMBER: Cell<bool> = const { Cell::new(true) };
+}
+
+/// The scanners that find no close.
+#[derive(Clone, Copy)]
+enum Scan {
+    String = 0,
+    Regex = 1,
+    BlockComment = 2,
+}
+
+/// Runs `scan` on `rest`, the text after an opener, which returns the length
+/// of the rest of the token, or where it stopped (a byte index in `rest`).
+///
+/// A scan that found no close would find none from a later opener inside the
+/// range it read: a close is decided by the escapes before it, and an opener
+/// the scan passed was an escaped one, after which it was in the state a
+/// fresh scan starts in; it stops where the first one did, at a line break
+/// or the end. So a failure is remembered, and `"\"\"\"…` without a closing quote,
+/// an error at each quote, is read once rather than once per quote.
+fn remembered(
+    kind: Scan,
+    rest: &str,
+    scan: impl FnOnce(&str) -> Result<usize, usize>,
+) -> Option<usize> {
+    let slot = kind as usize;
+    let (from, stop) = UNCLOSED.with(Cell::get)[slot];
+    #[cfg(test)]
+    let remember = REMEMBER.with(Cell::get);
+    #[cfg(not(test))]
+    let remember = true;
+    if remember && rest.len() <= from && rest.len() > stop {
+        return None;
+    }
+    match scan(rest) {
+        Ok(n) => {
+            #[cfg(test)]
+            SCANNED.with(|c| c.set(c.get() + n));
+            Some(n)
+        }
+        Err(at) => {
+            #[cfg(test)]
+            SCANNED.with(|c| c.set(c.get() + at));
+            UNCLOSED.with(|u| {
+                let mut all = u.get();
+                all[slot] = (rest.len(), rest.len() - at.min(rest.len()));
+                u.set(all);
+            });
+            None
+        }
+    }
+}
+
+/// Past the `"`: the length of the string's rest, closing quote included, or
+/// where the scan stopped. A string ends at its quote, never at a newline;
+/// `\` takes the next character (a newline excepted).
+fn string_rest(rest: &str) -> Result<usize, usize> {
     let mut chars = rest.char_indices();
     while let Some((i, c)) = chars.next() {
         match c {
-            '"' => return Some(i + 1),
-            '\n' => return None,
+            '"' => return Ok(i + 1),
+            '\n' => return Err(i),
             '\\' => match chars.next() {
-                Some((_, '\n')) | None => return None,
+                Some((j, '\n')) => return Err(j),
+                None => return Err(rest.len()),
                 Some(_) => {}
             },
             _ => {}
         }
     }
-    None
+    Err(rest.len())
 }
 
 fn string(lex: &mut logos::Lexer<'_, Tok>) -> bool {
-    string_rest(lex.remainder()).map(|n| lex.bump(n)).is_some()
+    remembered(Scan::String, lex.remainder(), string_rest)
+        .map(|n| lex.bump(n))
+        .is_some()
 }
 
 /// A backquoted string runs to the next backquote, over lines.
@@ -306,43 +375,51 @@ fn line_comment(lex: &mut logos::Lexer<'_, Tok>) {
 
 /// `/* ... */`, not nested: it ends at the first `*/`.
 fn block_comment(lex: &mut logos::Lexer<'_, Tok>) -> bool {
-    lex.remainder()
-        .find("*/")
-        .map(|i| lex.bump(i + 2))
-        .is_some()
+    remembered(Scan::BlockComment, lex.remainder(), |rest| {
+        rest.find("*/").map(|i| i + 2).ok_or(rest.len())
+    })
+    .map(|n| lex.bump(n))
+    .is_some()
 }
 
 /// Past a `/`: the length of the regular expression's rest (its closing `/`
-/// included), when one starts here. It does not start with `*`, `/`, `\`
-/// followed by a newline, or a newline, and runs to the first `/` that no
-/// `\` takes, never over a line.
-fn regex_rest(rest: &str) -> Option<usize> {
+/// included), when one starts here, or where the scan stopped. It does not
+/// start with `*`, `/`, `\` followed by a newline, or a newline, and runs to
+/// the first `/` that no `\` takes, never over a line.
+fn regex_rest(rest: &str) -> Result<usize, usize> {
     let mut chars = rest.char_indices();
-    let (_, first) = chars.next()?;
+    let Some((_, first)) = chars.next() else {
+        return Err(0);
+    };
     match first {
-        '*' | '/' | '\n' => return None,
+        '*' | '/' | '\n' => return Err(0),
         '\\' => match chars.next() {
-            Some((_, '\n')) | None => return None,
+            Some((j, '\n')) => return Err(j),
+            None => return Err(rest.len()),
             Some(_) => {}
         },
         _ => {}
     }
     while let Some((i, c)) = chars.next() {
         match c {
-            '/' => return Some(i + 1),
-            '\n' => return None,
+            '/' => return Ok(i + 1),
+            '\n' => return Err(i),
             '\\' => match chars.next() {
-                Some((_, '\n')) | None => return None,
+                Some((j, '\n')) => return Err(j),
+                None => return Err(rest.len()),
                 Some(_) => {}
             },
             _ => {}
         }
     }
-    None
+    Err(rest.len())
 }
 
 fn slash(lex: &mut logos::Lexer<'_, Tok>) -> Slash {
-    match regex_rest(lex.remainder()).filter(|_| !lex.extras.continues()) {
+    if lex.extras.continues() {
+        return Slash::Divide;
+    }
+    match remembered(Scan::Regex, lex.remainder(), regex_rest) {
         Some(n) => {
             lex.bump(n);
             Slash::Regex
@@ -379,6 +456,7 @@ fn percent(lex: &mut logos::Lexer<'_, Tok>) -> bool {
 /// `lex` (an error is one character, and lexing resumes after it), with the
 /// context of the text before each token.
 pub fn lex(source: &str) -> Vec<Lexeme> {
+    UNCLOSED.with(|u| u.set([(0, 0); 3]));
     let mut out: Vec<Lexeme> = Vec::new();
     let mut context = Context::default();
     let mut base = 0;
@@ -540,6 +618,60 @@ mod tests {
         // A comment is no blank.
         assert_eq!(kinds("$e/**/.x")[2].0, K::ACCESS_DOT);
         assert_eq!(kinds("$e/**/.x")[3].0, K::FIELD_NAME);
+    }
+
+    /// The bytes the scanners read to lex `source`.
+    fn scanned(source: &str) -> usize {
+        let before = SCANNED.with(Cell::get);
+        let _ = lex(source);
+        SCANNED.with(Cell::get) - before
+    }
+
+    /// A scan that finds no close is not repeated from each opener inside
+    /// it: these texts have an unclosed opener at every other byte, and a scan
+    /// to the end from each would read the square of their length.
+    #[test]
+    fn unclosed_openers_are_read_once() {
+        let n = 20_000;
+        for (name, source) in [
+            ("escaped quotes", format!("a = \"{}", "\\\"".repeat(n))),
+            ("quotes and backslashes", "\"\\".repeat(n)),
+            ("escaped slashes", format!("a = /{}", "\\/".repeat(n))),
+            ("block comments", "/*".repeat(n)),
+            // Each line is read to its end, and no further.
+            ("lines", "\"\\\"\n".repeat(n)),
+            ("regexes on lines", "a = /\\/\n".repeat(n)),
+        ] {
+            let read = scanned(&source);
+            assert!(
+                read <= 2 * source.len(),
+                "{name}: {read} bytes read for {} bytes of text",
+                source.len()
+            );
+        }
+    }
+
+    /// What the memory of a failed scan may skip is only what the scan would
+    /// fail: every text of up to seven bytes of quotes, backslashes, slashes,
+    /// stars, a letter and a line break lexes as it does with no memory.
+    #[test]
+    fn remembering_a_failed_scan_changes_no_lexeme() {
+        let alphabet = ['"', '\\', '/', '*', 'a', '\n'];
+        let mut texts = 0;
+        for len in 1..=7_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                let remembered = lex(&source);
+                REMEMBER.with(|r| r.set(false));
+                let forgotten = lex(&source);
+                REMEMBER.with(|r| r.set(true));
+                assert_eq!(remembered, forgotten, "{source:?}");
+                texts += 1;
+            }
+        }
+        assert!(texts > 300_000, "{texts}");
     }
 
     #[test]

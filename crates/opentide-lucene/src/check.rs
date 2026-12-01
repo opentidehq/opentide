@@ -13,7 +13,7 @@ use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, token
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
-pub(crate) fn analyze_dialect(source: &str, dialect: Dialect) -> AnalyzeResult {
+pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     // Carbon Black deploy collapses newlines to spaces; same byte offsets.
     let joined;

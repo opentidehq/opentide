@@ -530,7 +530,7 @@ fn dataset_layers() -> &'static std::sync::RwLock<DatasetLayers> {
 pub enum CatalogError {
     /// `visibility.toml` does not parse.
     #[error("visibility.toml: {0}")]
-    Visibility(String),
+    Visibility(opentide_core::datasets::VisibilityError),
     /// The Tide field catalog (`fields.json`) does not install.
     #[error("fields.json: {0}")]
     Fields(opentide_highlight::HighlightError),

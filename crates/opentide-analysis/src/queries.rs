@@ -546,7 +546,8 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
         relative: &str,
         uuid: Option<&str>,
         text: &str,
-    ) -> Result<Vec<opentide_workspace::lint::LintFinding>, String> {
+    ) -> Result<Vec<opentide_workspace::lint::LintFinding>, opentide_workspace::lint::LintCheckError>
+    {
         Ok(self.findings(file, relative, uuid, text, None))
     }
 
@@ -557,7 +558,8 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
         uuid: Option<&str>,
         text: &str,
         document: &opentide_schema::node::Document,
-    ) -> Result<Vec<opentide_workspace::lint::LintFinding>, String> {
+    ) -> Result<Vec<opentide_workspace::lint::LintFinding>, opentide_workspace::lint::LintCheckError>
+    {
         Ok(self.findings(file, relative, uuid, text, Some(document)))
     }
 }

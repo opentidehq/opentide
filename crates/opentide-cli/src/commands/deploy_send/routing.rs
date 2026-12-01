@@ -123,15 +123,7 @@ pub(super) fn select(
 ) -> Result<plan::Selection, Box<CommandResult>> {
     let fs = workspace.fs().as_ref();
     let enabled = plan::enabled_with(&owned.config, &crate::plugins::plugin_ids());
-    let read = |path: &Path| -> Result<opentide_schema::node::Node, String> {
-        let bytes = fs.read(path).map_err(|error| error.to_string())?;
-        let document =
-            opentide_schema::node::load_bytes(&bytes).map_err(|error| error.to_string())?;
-        document
-            .root()
-            .map(|root| (**root).clone())
-            .ok_or_else(|| "the file is empty".to_owned())
-    };
+    let read = |path: &Path| plan::read_object_file(fs, path);
     let keep_deprecated = args.keep_deprecated.unwrap_or(!args.all);
     let selection = plan::select(
         &owned.statuses,

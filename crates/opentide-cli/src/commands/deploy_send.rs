@@ -293,6 +293,12 @@ impl Sent {
     }
 }
 
+/// The refusal of a platform that is neither built in nor a plugin (#1948):
+/// none of the senders takes its rules.
+fn unknown_platform(platform: &str) -> Raised {
+    Raised::new(format!("Cannot deploy to {platform}: unknown platform"))
+}
+
 fn names(runs: &[StatusStrategy]) -> Json {
     Json::Array(runs.iter().map(|run| Json::str(run.name())).collect())
 }
@@ -887,6 +893,7 @@ impl Sender<'_, '_> {
     }
 
     /// One platform's deploy of the rules in *uuids*, by the run's strategies.
+    /// A platform that is neither built in nor a plugin is refused (#1948).
     fn platform(
         &mut self,
         platform: &str,
@@ -916,7 +923,7 @@ impl Sender<'_, '_> {
                 | PlatformId::Harfanglab,
             ) => self.by_uuid(platform, &batches, log),
             None if crate::plugins::is_plugin(platform) => self.plugin(platform, &batches, log),
-            None => self.by_uuid(platform, &batches, log),
+            None => Err(unknown_platform(platform)),
         }
     }
 

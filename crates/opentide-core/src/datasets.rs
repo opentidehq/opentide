@@ -122,6 +122,15 @@ impl DeclaredSource {
     }
 }
 
+/// Why a `visibility.toml` cannot be read ([`DeclaredDatasets::from_visibility`]).
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum VisibilityError {
+    /// The text is not TOML; the parser's own words.
+    #[error("{0}")]
+    NotToml(#[from] toml::de::Error),
+}
+
 /// The declared datasets: the log sources, by platform, in file order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeclaredDatasets {
@@ -155,9 +164,9 @@ impl DeclaredDatasets {
     /// validation reports it), and so are the keys of opentide 0.20.0
     /// (`tables = [...]`, `indexes`, `sourcetypes`, `macros`, `indices`,
     /// `data_views`, `ecs`), which the format no longer has.
-    pub fn from_visibility(text: &str) -> Result<Self, String> {
+    pub fn from_visibility(text: &str) -> Result<Self, VisibilityError> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let file: toml::Table = toml::from_str(text).map_err(|err| err.to_string())?;
+        let file: toml::Table = toml::from_str(text)?;
         let mut out = Self::default();
         let sources = file.get("logsources").and_then(|v| v.as_array());
         for source in sources.into_iter().flatten().filter_map(|v| v.as_table()) {
@@ -575,7 +584,12 @@ system = "elastic"
             .unwrap()
             .is_empty()
         );
-        assert!(DeclaredDatasets::from_visibility("[[logsources]\n").is_err());
+        // The parser's own words, as the text always was.
+        let broken = "[[logsources]\n";
+        let error = DeclaredDatasets::from_visibility(broken).unwrap_err();
+        let expected = toml::from_str::<toml::Table>(broken).unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+        assert_eq!(error, VisibilityError::NotToml(expected));
     }
 
     #[test]

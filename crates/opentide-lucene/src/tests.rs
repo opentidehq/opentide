@@ -127,7 +127,7 @@ fn fuzziness_follows_elasticsearch() {
         assert_eq!(d.severity, Severity::Error, "{bad}");
     }
     // Lucene itself clamps `~3`; Carbon Black gets a warning.
-    let r = analyze_dialect("f:foo~3", Dialect::CarbonBlack);
+    let r = analyze_with("f:foo~3", Dialect::CarbonBlack);
     assert!(
         r.diagnostics
             .iter()
@@ -164,7 +164,7 @@ fn bare_term_after_a_field() {
     assert_eq!(d.severity, Severity::Hint);
     assert!(find("user.name:alice AND bob", codes::LUCENE_BARE_TERM).is_none());
     assert!(find("user.name:alice host.name:x", codes::LUCENE_BARE_TERM).is_none());
-    let r = analyze_dialect("process_name:cmd.exe powershell", Dialect::CarbonBlack);
+    let r = analyze_with("process_name:cmd.exe powershell", Dialect::CarbonBlack);
     let d = r
         .diagnostics
         .iter()
@@ -201,7 +201,7 @@ fn kql_text_in_a_lucene_rule() {
 #[test]
 fn carbon_black_dialect() {
     let cb = |src: &str| -> Vec<(String, Severity)> {
-        analyze_dialect(src, Dialect::CarbonBlack)
+        analyze_with(src, Dialect::CarbonBlack)
             .diagnostics
             .into_iter()
             .map(|d| (d.code, d.severity))
@@ -229,7 +229,7 @@ fn carbon_black_dialect() {
     assert!(!hinted("not_a_catalog_field:/CMD.*/"), "an unknown field");
     assert!(!hinted("/CMD.*/"), "no field");
     // Diagnostics stay on the source line they belong to.
-    let found = analyze_dialect(
+    let found = analyze_with(
         "process_name:cmd.exe\n  AND\n  _exists_:x",
         Dialect::CarbonBlack,
     )
@@ -248,7 +248,7 @@ fn carbon_black_dialect() {
 }
 
 fn gl(src: &str) -> Vec<Diagnostic> {
-    analyze_dialect(src, Dialect::Graylog).diagnostics
+    analyze_with(src, Dialect::Graylog).diagnostics
 }
 
 fn gl_codes(src: &str) -> Vec<(String, Severity)> {
@@ -575,7 +575,7 @@ const MULTI_BYTE: &[&str] = &[
 fn multi_byte_text_is_read_whole_everywhere() {
     for query in MULTI_BYTE {
         for dialect in [Dialect::Elastic, Dialect::CarbonBlack, Dialect::Graylog] {
-            let result = analyze_dialect(query, dialect);
+            let result = analyze_with(query, dialect);
             for token in &result.tokens {
                 assert!(
                     query.get(token.span.start..token.span.end).is_some(),
@@ -585,7 +585,7 @@ fn multi_byte_text_is_read_whole_everywhere() {
             for (offset, _) in query.char_indices().chain([(query.len(), ' ')]) {
                 let _ = hover_dialect(query, offset, dialect);
                 let _ = completions_dialect(query, offset, dialect);
-                let _ = analyze_dialect(query.get(..offset).unwrap(), dialect);
+                let _ = analyze_with(query.get(..offset).unwrap(), dialect);
             }
         }
         let _ = fields(query);

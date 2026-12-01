@@ -905,7 +905,7 @@ fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     )
 }
 
-/// What [`analyze_for`](crate::analyze_for) reads of a tree, from one walk over it (ADR 0014
+/// What [`analyze_with`](crate::analyze_with) reads of a tree, from one walk over it (ADR 0014
 /// §5a).
 pub(crate) struct Walked {
     /// The nodes the checks see, as [`named_nodes`] gives them.
