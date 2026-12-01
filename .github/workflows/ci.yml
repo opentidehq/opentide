@@ -1809,6 +1809,9 @@ jobs:
             3.13
             3.15
             ${{ env.COVERAGE_PYTHON }}
+          # The newest supported Python before its final release, if one is
+          # not out yet: a final release, when there is one, is still chosen.
+          allow-prereleases: true
       # cargo for the tests that read the workspace's metadata; the full set's
       # tests build wheels of their own.
       - name: Set up Rust
