@@ -1,0 +1,1 @@
+- **The editor no longer stalls on a Falco condition with an unterminated string** ([#2377](https://github.com/opentidehq/opentide/issues/2377)). Pasting a long run of escaped quotes (`"\"\"\"…`) after an opening quote froze the check for over a minute at 1 MB. It now finishes promptly.

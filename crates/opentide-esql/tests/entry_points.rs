@@ -5,7 +5,7 @@
 //! accepts and past them. None may overflow, panic or go quadratic.
 
 use opentide_esql::{
-    analyze, analyze_for, completions, ecs_diagnostics, hover, output_columns, signature_help,
+    analyze, analyze_with, completions, ecs_diagnostics, hover, output_columns, signature_help,
     source_indices,
 };
 use std::thread;
@@ -32,7 +32,7 @@ fn every_entry_point(source: String) {
         .stack_size(SMALL_STACK)
         .spawn(move || {
             analyze(&source);
-            analyze_for(&source, opentide_esql::StackTarget::parse("8.19"));
+            analyze_with(&source, opentide_esql::StackTarget::parse("8.19"));
             output_columns(&source);
             source_indices(&source);
             ecs_diagnostics(&source);
@@ -187,8 +187,8 @@ fn every_entry_point_parses_once() {
     };
     let entry_points: [(&str, &dyn Fn()); 8] = [
         ("analyze", &|| drop(analyze(source))),
-        ("analyze_for", &|| {
-            drop(analyze_for(
+        ("analyze_with", &|| {
+            drop(analyze_with(
                 source,
                 opentide_esql::StackTarget::parse("9.1"),
             ));

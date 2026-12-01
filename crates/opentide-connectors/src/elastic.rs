@@ -18,6 +18,7 @@
 //! the calls that fall back on it take it as an argument.
 
 use opentide_compile::deploy::PATH_SEGMENT;
+use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
 use percent_encoding::utf8_percent_encode;
 
@@ -2702,13 +2703,14 @@ pub fn legacy_event(code: &str) -> &'static str {
 /// `opentide validate` and the language server name them. *severity* is the compiled rule's Kibana
 /// `severity`; *suppression* the tenant's `setup.suppression`;
 /// *non_enterprise* whether the rule names a technique outside ATT&CK
-/// Enterprise. An unreadable duration is an error, never a skipped advisory.
+/// Enterprise. An unreadable duration is a [`DurationError`], never a
+/// skipped advisory.
 pub fn advisories(
     block: &Json,
     severity: &str,
     suppression: bool,
     non_enterprise: bool,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, DurationError> {
     use opentide_compile::duration::elastic_seconds;
     let mut warnings = Vec::new();
     let scheduling = block.get("scheduling").filter(|s| s.is_filled());
@@ -2720,8 +2722,8 @@ pub fn advisories(
     };
     let interval = text("interval", "5m");
     let lookback = text("lookback", "1m");
-    let interval_secs = elastic_seconds(&interval, false).map_err(|error| error.to_string())?;
-    let lookback_secs = elastic_seconds(&lookback, true).map_err(|error| error.to_string())?;
+    let interval_secs = elastic_seconds(&interval, false)?;
+    let lookback_secs = elastic_seconds(&lookback, true)?;
     let rule_type = block.get("type").and_then(Json::as_str).unwrap_or_default();
     if scheduling.is_some() && lookback_secs == 0 {
         warnings.push(opentide_core::codes::LOOKBACK_ZERO.to_owned());
@@ -3051,11 +3053,12 @@ mod tests {
         );
         // Past the bound the lookback cannot be deployed: an error, not advisories.
         let huge = "9".repeat(40) + "d";
-        let error = advisories(&block(&huge), "high", true, false)
-            .err()
-            .unwrap_or_default();
+        let error = advisories(&block(&huge), "high", true, false).unwrap_err();
+        assert_eq!(error, DurationError::ElasticTooLong(huge));
         assert!(
-            error.contains("longer than a rule can be deployed with"),
+            error
+                .to_string()
+                .contains("longer than a rule can be deployed with"),
             "{error}"
         );
     }

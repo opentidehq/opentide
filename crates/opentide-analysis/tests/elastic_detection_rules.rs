@@ -52,7 +52,7 @@ fn analyze(
     let ecs = opentide_ecs::indices_are_ecs(indices);
     let (mut found, extra) = match language {
         LanguageId::Esql => (
-            opentide_esql::analyze_for(query, stack).diagnostics,
+            opentide_esql::analyze_with(query, stack).diagnostics,
             Vec::new(),
         ),
         LanguageId::Eql => (

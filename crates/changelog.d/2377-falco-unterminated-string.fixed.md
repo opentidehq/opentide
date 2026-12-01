@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **Checking a Falco condition with an unterminated string no longer stalls** ([#2377](https://github.com/opentidehq/opentide/issues/2377)). A condition that opens a quote and fills the rest of the text with escaped quotes (`"\"\"\"…`) took about a second at 16 KB and over a minute at 1 MB, because every quote searched the rest of the text for its closing one. The text is now read once.

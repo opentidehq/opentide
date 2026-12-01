@@ -175,6 +175,25 @@ pub enum Changed {
     },
 }
 
+/// Why the queries check cannot run: lint stops and says so.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum LintCheckError {
+    /// The query engines are not available (a build without them): the text
+    /// says which feature turns them on.
+    #[error("{0}")]
+    EngineUnavailable(String),
+}
+
+impl LintCheckError {
+    /// The report's `failure.code`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::EngineUnavailable(_) => "engine_unavailable",
+        }
+    }
+}
+
 /// The queries check, which the host runs (the query engines sit above this
 /// crate: UC-2.5).
 pub trait LintQueryCheck: Sync {
@@ -191,7 +210,7 @@ pub trait LintQueryCheck: Sync {
         relative: &str,
         uuid: Option<&str>,
         text: &str,
-    ) -> Result<Vec<LintFinding>, String>;
+    ) -> Result<Vec<LintFinding>, LintCheckError>;
 
     /// [`check`](Self::check) on a file lint has already parsed: `document`
     /// is `text`'s parse, so a check that reads the YAML tree need not parse
@@ -207,7 +226,7 @@ pub trait LintQueryCheck: Sync {
         uuid: Option<&str>,
         text: &str,
         document: &node::Document,
-    ) -> Result<Vec<LintFinding>, String> {
+    ) -> Result<Vec<LintFinding>, LintCheckError> {
         let _ = document;
         self.check(file, relative, uuid, text)
     }
@@ -810,7 +829,7 @@ fn lint_with(
         .collect();
     let mut records: Vec<Record> = Vec::with_capacity(candidates.len());
     // The queries check's results, in the order of the files it checked.
-    let mut checked: Vec<Result<Vec<LintFinding>, String>> = Vec::new();
+    let mut checked: Vec<Result<Vec<LintFinding>, LintCheckError>> = Vec::new();
     // A chunk of files is parsed on every core, read in order, and checked
     // on every core; then its trees are freed (#1233). The queries check
     // reads the tree lint parsed instead of parsing the file again, and only
@@ -889,9 +908,9 @@ fn lint_with(
     for one in checked {
         match one {
             Ok(found) => engine.extend(found),
-            Err(message) => {
-                let mut report = LintReport::refused(&target, selected, message, 2);
-                report.failure_code = Some("engine_unavailable");
+            Err(error) => {
+                let mut report = LintReport::refused(&target, selected, error.to_string(), 2);
+                report.failure_code = Some(error.code());
                 report
                     .warnings
                     .splice(0..0, config.warnings.iter().cloned());

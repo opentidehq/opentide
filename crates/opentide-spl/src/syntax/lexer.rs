@@ -378,9 +378,17 @@ fn is_field_word(word: &str) -> bool {
 /// `s`: non-space characters up to `)`, with quoted parts allowed to hold
 /// anything and an unquoted `|` ending it.
 fn term_text_len(s: &str) -> usize {
+    term_text_len_up_to(s, usize::MAX)
+}
+
+/// [`term_text_len`], which stops once the length is more than `cap`: it
+/// then returns some length over `cap`, not the exact one. A macro asks only
+/// whether the text is no longer than itself, so a run of macros with no
+/// space between them reads each one's length, not the rest of the text.
+fn term_text_len_up_to(s: &str, cap: usize) -> usize {
     let bytes = s.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
+    while i < bytes.len() && i <= cap {
         match bytes[i] {
             b')' | b'|' => break,
             b'"' => {
@@ -713,12 +721,12 @@ impl Driver<'_> {
         let first_char = rest.chars().next().map_or(1, char::len_utf8);
         // A comment, or a macro no longer than the text, takes the place of
         // the raw text of a directive (`TERM(`m(1)` x`).
-        let tick = scan_tick(rest);
-        let tick_wins = match tick {
-            Some((Tick::Comment, _)) => true,
-            Some((Tick::Macro, len)) => len >= term_text_len(rest),
-            None => false,
-        };
+        let tick_wins = self.raw
+            && match scan_tick(rest) {
+                Some((Tick::Comment, _)) => true,
+                Some((Tick::Macro, len)) => len >= term_text_len_up_to(rest, len),
+                None => false,
+            };
         if self.raw && !rest.starts_with(char::is_whitespace) && !tick_wins {
             self.raw = false;
             let len = term_text_len(rest);
@@ -1278,6 +1286,29 @@ mod tests {
                 assert!(source.is_char_boundary(end), "{source:?}");
             }
             assert_eq!(end, source.len(), "{source:?}");
+        }
+    }
+
+    /// The capped length answers what a macro asks of it: whether the text is
+    /// no longer than `cap`. Every text of up to seven characters over the
+    /// ones that end it, quote it, glue it or are none of those, at every cap.
+    #[test]
+    fn the_capped_text_length_answers_whether_it_is_over_the_cap() {
+        let alphabet = ['`', '"', '\\', ')', '|', 'a', ' ', 'é'];
+        for len in 0..=7_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let text: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                let exact = term_text_len(&text);
+                for cap in 0..=text.len() + 1 {
+                    assert_eq!(
+                        term_text_len_up_to(&text, cap) <= cap,
+                        exact <= cap,
+                        "{text:?} capped at {cap}"
+                    );
+                }
+            }
         }
     }
 

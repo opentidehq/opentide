@@ -55,7 +55,7 @@ fn declared_targets_order_and_skip_the_metadata_advisory() {
     assert!(!t("9.3").at_least(StackVersion::new(9, 4)));
     let src = "FROM logs-* | WHERE a == 1";
     let codes = |target| -> Vec<String> {
-        analyze_for(src, target)
+        analyze_with(src, target)
             .diagnostics
             .into_iter()
             .map(|d| d.code)
@@ -528,7 +528,7 @@ fn presence_matrix_drives_name_availability() {
 #[test]
 fn declared_target_reports_only_that_stack() {
     let q = "FROM logs-* METADATA _id | INLINE STATS c = COUNT(*) BY host.name";
-    let on = |v: &str| analyze_for(q, at(v)).diagnostics;
+    let on = |v: &str| analyze_with(q, at(v)).diagnostics;
     let d = on("8.19");
     let d = find(&d, codes::ESQL_UNAVAILABLE, "INLINE STATS").expect("8.19 lacks it");
     assert_eq!(d.severity, Severity::Warning);
@@ -542,11 +542,11 @@ fn declared_target_reports_only_that_stack() {
     assert!(on("serverless").is_empty());
     // 9.0 is the only line without `RENAME new = old`.
     let q = "ROW a = 1 | RENAME b = a";
-    assert!(analyze_for(q, at("8.19")).diagnostics.is_empty());
-    let d = analyze_for(q, at("9.0")).diagnostics;
+    assert!(analyze_with(q, at("8.19")).diagnostics.is_empty());
+    let d = analyze_with(q, at("9.0")).diagnostics;
     assert!(find(&d, codes::ESQL_UNAVAILABLE, "RENAME new = old").is_some());
     // Snapshot-only stays an error for every target.
-    let d = analyze_for("FROM a METADATA _id | FILLNULL 0 ON b", at("9.6")).diagnostics;
+    let d = analyze_with("FROM a METADATA _id | FILLNULL 0 ON b", at("9.6")).diagnostics;
     assert!(d.iter().any(|d| d.severity == Severity::Error));
 }
 
@@ -657,7 +657,7 @@ fn old_forms_warn_with_the_versions() {
         d.message
     );
     assert!(
-        analyze_for(
+        analyze_with(
             "FROM a METADATA _id | COMPLETION c = p WITH {\"inference_id\": \"e\"}",
             at("9.3")
         )
@@ -678,12 +678,12 @@ fn command_name_spacing_follows_the_lexer() {
     );
     assert_eq!(d.suggestion.as_deref(), Some("where ("));
     assert!(
-        analyze_for("FROM a METADATA _id | where(b == 1)", at("9.6"))
+        analyze_with("FROM a METADATA _id | where(b == 1)", at("9.6"))
             .diagnostics
             .is_empty()
     );
     assert!(
-        analyze_for("FROM a METADATA _id | EVAL(x = 1)", at("9.5"))
+        analyze_with("FROM a METADATA _id | EVAL(x = 1)", at("9.5"))
             .diagnostics
             .iter()
             .any(|d| d.message.contains("`EVAL(`"))
@@ -865,7 +865,7 @@ fn an_error_at_the_end_is_an_empty_span_after_the_last_token() {
 #[test]
 fn the_walk_reads_each_node_s_parts() {
     let found = |q: &str, code: &str| -> Vec<(u32, u32, String)> {
-        analyze_for(q, at("8.19"))
+        analyze_with(q, at("8.19"))
             .diagnostics
             .into_iter()
             .filter(|d| d.code == code)
