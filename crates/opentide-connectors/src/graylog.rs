@@ -26,7 +26,9 @@ use opentide_compile::graylog::{
     self, CompiledDefinition, MINIMUM_VERSION, VALIDATE_PATH, Version, create_body, create_path,
     delete_path, update_body, update_path, validate_body,
 };
+use opentide_compile::json::Object;
 use regex::Regex;
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -36,6 +38,7 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
+use crate::reply::{Member, object};
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
@@ -231,12 +234,19 @@ impl From<ApiError> for Failure {
     }
 }
 
+/// What Graylog answers to a call it refuses: a `message`, and `errors`, the
+/// messages of each field by its name.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    message: Member,
+    #[serde(default, deserialize_with = "object")]
+    errors: Object,
+}
+
 /// Graylog's `errors` of an answer: each field's messages, by
 /// field name.
-fn errors_of(body: Option<&Json>) -> Vec<(String, Vec<String>)> {
-    let Some(Json::Object(errors)) = body.and_then(|body| body.get("errors")) else {
-        return Vec::new();
-    };
+fn errors_of(errors: &Object) -> Vec<(String, Vec<String>)> {
     let mut found: Vec<(String, Vec<String>)> = errors
         .iter()
         .map(|(name, messages)| {
@@ -254,18 +264,23 @@ fn errors_of(body: Option<&Json>) -> Vec<(String, Vec<String>)> {
 /// Graylog's `message` and `errors` of an answer; a body that is not JSON is
 /// described instead.
 fn message_of(answer: &Answer) -> (String, Vec<(String, Vec<String>)>) {
-    let Some(body) = answer.quotable_json() else {
+    let Some(refusal) = answer.read::<Refusal>() else {
         let described = answer
             .not_json_detail()
             .unwrap_or_else(|| format!("HTTP {}", answer.status));
         return (described, Vec::new());
     };
-    let message = body
-        .get("message")
+    let message = refusal
+        .message
+        .get()
         .filter(|message| message.is_filled())
-        .map(Json::to_text)
+        .map(|message| Json::to_text(&answer.quoted(message)))
         .unwrap_or_default();
-    (message, errors_of(Some(&body)))
+    let errors = match answer.quoted(&Json::Object(refusal.errors)) {
+        Json::Object(errors) => errors_of(&errors),
+        _ => Vec::new(),
+    };
+    (message, errors)
 }
 
 /// `error_type` values Graylog reports at WARNING level, each with its
@@ -363,6 +378,13 @@ pub fn returned_id(payload: Option<&Json>) -> Option<String> {
     definition_id_pattern()
         .is_match(id)
         .then(|| id.to_lowercase())
+}
+
+/// What `/api/system` answers: the server's `version`, as the JSON it is.
+#[derive(Default, Deserialize)]
+struct System {
+    #[serde(default)]
+    version: Member,
 }
 
 /// The version a `/api/system` answer names when Deploy supports it (6.3 and
@@ -481,7 +503,14 @@ impl<'a> Client<'a> {
         method: &crate::transport::Method,
         path: &str,
     ) -> Result<Json, ApiError> {
-        answer.json().ok_or_else(|| ApiError {
+        answer
+            .json()
+            .ok_or_else(|| Self::not_json(answer, method, path))
+    }
+
+    /// The rule's failure when an answer that should be JSON is not.
+    fn not_json(answer: &Answer, method: &crate::transport::Method, path: &str) -> ApiError {
+        ApiError {
             method: method.as_str().to_owned(),
             path: path.to_owned(),
             status: answer.status,
@@ -489,7 +518,7 @@ impl<'a> Client<'a> {
                 .not_json_detail()
                 .unwrap_or_else(|| "not JSON".to_owned()),
             errors: Vec::new(),
-        })
+        }
     }
 
     /// The server version (`GET /api/system`), which deploy reads once per
@@ -503,11 +532,10 @@ impl<'a> Client<'a> {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
-        let body = match Self::json(&answer, &method, SYSTEM_PATH) {
-            Ok(body) => body,
-            Err(error) => return Ok(Err(error)),
+        let Some(system) = answer.read::<System>() else {
+            return Ok(Err(Self::not_json(&answer, &method, SYSTEM_PATH)));
         };
-        let raw = body.get("version").filter(|version| !version.is_null());
+        let raw = system.version.get().filter(|version| !version.is_null());
         match supported_version(raw) {
             Ok(version) => Ok(Ok(version)),
             Err(shown) => Err(CodedError::new(
