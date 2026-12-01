@@ -13,6 +13,7 @@
 use std::time::{Duration, Instant};
 
 use opentide_compile::json::Json;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::answer::Answer;
@@ -22,6 +23,7 @@ use crate::connector::{
     columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
+use crate::reply::{Member, lenient};
 use crate::retry::RetryPolicy;
 use crate::{HttpSettings, Secret};
 
@@ -259,6 +261,39 @@ impl CarbonBlack {
                 answer.text().trim()
             )))),
         }
+    }
+
+    /// A `GET`, `POST` or `PUT` read as the object type `T` the answer is
+    /// (`T::default()` for a 204 and for JSON of another shape), or the
+    /// [`SdkError`] for an error status or a body that is not JSON.
+    async fn read<T>(
+        cx: TenantContext<'_>,
+        org: &Org,
+        method: crate::transport::Method,
+        path: &str,
+        body: Option<&(impl serde::Serialize + ?Sized)>,
+    ) -> Result<Result<T, SdkError>, ConnectorError>
+    where
+        T: serde::de::DeserializeOwned + Default,
+    {
+        let answer = match Self::call(cx, org, method, path, body).await? {
+            Ok(answer) => answer,
+            Err(error) => return Ok(Err(error)),
+        };
+        if answer.status == 204 {
+            return Ok(Ok(T::default()));
+        }
+        Ok(crate::reply::read::<T>(&answer.body).ok_or_else(|| {
+            let error = serde_json::from_slice::<serde::de::IgnoredAny>(&answer.body)
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default();
+            SdkError::Api(format!(
+                "Carbon Black Cloud answered HTTP {} with a body that is not JSON ({error}): {}",
+                answer.status,
+                answer.text().trim()
+            ))
+        }))
     }
 
     /// A `GET` in a deploy: the JSON, or the refusal raised.
@@ -549,7 +584,7 @@ impl CarbonBlack {
         let processes = format!("/api/investigate/v2/orgs/{}/processes", org.key);
         let start = utc_z(request.window.start);
         let end = utc_z(request.window.end);
-        let validated = Self::json(
+        let validated: Validation = Self::read(
             cx,
             &org,
             crate::transport::Method::POST,
@@ -559,8 +594,7 @@ impl CarbonBlack {
             }),
         )
         .await?
-        .map_err(refused)?
-        .unwrap_or(Value::Null);
+        .map_err(refused)?;
         if let Some(message) = rejection(&validated) {
             let sent = serde_json::json!({
                 "time_range": {"start": start, "end": end},
@@ -580,7 +614,7 @@ impl CarbonBlack {
                 start: &start,
             },
         };
-        let started = Self::json(
+        let started: Started = Self::read(
             cx,
             &org,
             crate::transport::Method::POST,
@@ -588,13 +622,12 @@ impl CarbonBlack {
             Some(&job),
         )
         .await?
-        .map_err(refused)?
-        .unwrap_or(Value::Null);
+        .map_err(refused)?;
         let submitted = Instant::now();
         let job_id = job_id_of(&started);
         let results = format!("{processes}/search_jobs/{job_id}/results");
         loop {
-            let status = Self::json(
+            let status: Progress = Self::read(
                 cx,
                 &org,
                 crate::transport::Method::GET,
@@ -602,8 +635,7 @@ impl CarbonBlack {
                 NO_BODY,
             )
             .await?
-            .map_err(refused)?
-            .unwrap_or(Value::Null);
+            .map_err(refused)?;
             let (contacted, completed, message) = progress_of(&status);
             if message.contains("No data available") {
                 break;
@@ -643,7 +675,7 @@ impl CarbonBlack {
             .await?
             .map_err(refused)?;
             // A page that is not JSON is an error, never an empty page (#1142).
-            let Some(body) = page.json() else {
+            let Some(body) = page.read::<Page>() else {
                 return Err(ConnectorError::Answer {
                     platform: PLATFORM.into(),
                     tenant: cx.tenant.label.tenant.clone(),
@@ -696,7 +728,7 @@ impl CarbonBlack {
     ) -> Result<LiveCheck, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         let org = Org::of(cx)?;
-        let answer = Self::json(
+        let answer: Result<Validation, SdkError> = Self::read(
             cx,
             &org,
             crate::transport::Method::POST,
@@ -710,7 +742,7 @@ impl CarbonBlack {
         )
         .await?;
         let validated = match answer {
-            Ok(value) => value.unwrap_or(Value::Null),
+            Ok(validated) => validated,
             Err(SdkError::Unauthorized(text)) => {
                 return Err(ConnectorError::authentication(PLATFORM, &tenant, text));
             }
@@ -741,46 +773,82 @@ impl CarbonBlack {
     }
 }
 
+/// What `search_validation` answers: whether the query is `valid`, else
+/// why not.
+#[derive(Default, Deserialize)]
+struct Validation {
+    #[serde(default, deserialize_with = "lenient")]
+    valid: Option<bool>,
+    #[serde(default)]
+    invalid_message: Member<Value>,
+}
+
+/// What `search_jobs` answers: the id of the job it started.
+#[derive(Default, Deserialize)]
+struct Started {
+    #[serde(default)]
+    job_id: Member<Value>,
+}
+
+/// What a search job's results answer with `rows=0`: how far it is.
+#[derive(Default, Deserialize)]
+struct Progress {
+    #[serde(default, deserialize_with = "lenient")]
+    contacted: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    completed: Option<i64>,
+    #[serde(default)]
+    message: Member<Value>,
+}
+
+/// A page of a search job's results.
+#[derive(Default, Deserialize)]
+struct Page {
+    #[serde(default)]
+    num_available: Member,
+    #[serde(default, deserialize_with = "lenient")]
+    results: Vec<Json>,
+}
+
 /// Why a `search_validation` answer refuses the query (its `invalid_message`
 /// as text, empty when it names none), or `None` when it accepts it.
-fn rejection(validated: &Value) -> Option<String> {
-    if validated.get("valid").and_then(Value::as_bool) == Some(true) {
+fn rejection(validated: &Validation) -> Option<String> {
+    if validated.valid == Some(true) {
         return None;
     }
     Some(
         validated
-            .get("invalid_message")
+            .invalid_message
+            .get()
             .map(value_str)
             .unwrap_or_default(),
     )
 }
 
 /// The id of the search job a `search_jobs` answer started, as text.
-fn job_id_of(started: &Value) -> String {
-    started.get("job_id").map(value_str).unwrap_or_default()
+fn job_id_of(started: &Started) -> String {
+    started.job_id.get().map(value_str).unwrap_or_default()
 }
 
 /// A search job's progress: the processes `contacted` and `completed` (0 when
 /// they are no integer), and the `message` as text.
-fn progress_of(status: &Value) -> (i64, i64, String) {
-    let contacted = status.get("contacted").and_then(Value::as_i64).unwrap_or(0);
-    let completed = status.get("completed").and_then(Value::as_i64).unwrap_or(0);
-    let message = status.get("message").map(value_str).unwrap_or_default();
-    (contacted, completed, message)
+fn progress_of(status: &Progress) -> (i64, i64, String) {
+    let message = status.message.get().map(value_str).unwrap_or_default();
+    (
+        status.contacted.unwrap_or(0),
+        status.completed.unwrap_or(0),
+        message,
+    )
 }
 
 /// A page of a search's results: how many are `num_available` (0 when it is no
 /// non-negative integer), and the page's `results`.
-fn page_of(body: &Json) -> (usize, Vec<Json>) {
-    let total = match body.get("num_available") {
+fn page_of(page: &Page) -> (usize, Vec<Json>) {
+    let total = match page.num_available.get() {
         Some(Json::Int(total)) => usize::try_from(*total).unwrap_or(0),
         _ => 0,
     };
-    let items = match body.get("results") {
-        Some(Json::Array(items)) => items.clone(),
-        _ => Vec::new(),
-    };
-    (total, items)
+    (total, page.results.clone())
 }
 
 /// A JSON value as text: a string as it is, anything else as its JSON.
@@ -940,15 +1008,39 @@ mod tests {
     // The bodies' bytes, keys in the sorted order the `serde_json::Map`s that
     // built them before wrote: the cassettes compare JSON bodies as data, so
     // these pin the order.
-    fn value(text: &str) -> Value {
-        serde_json::from_str(text).unwrap()
+    /// An answer read as the object type `T`, as a process search reads it.
+    fn read<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
+        crate::reply::read(text.as_bytes()).unwrap()
+    }
+
+    /// The text of "not JSON" a search's answer gives is the one `serde_json`
+    /// gives for a `Value`: a syntax error reads the same whatever it reads into.
+    #[test]
+    fn a_body_that_is_not_json_says_what_serde_says_of_it() {
+        for body in [
+            "",
+            "<html>",
+            r#"{"a":1} x"#,
+            "{",
+            r#"{"a":}"#,
+            "nul",
+            "\u{feff}{}",
+        ] {
+            let ignored = serde_json::from_slice::<serde::de::IgnoredAny>(body.as_bytes())
+                .unwrap_err()
+                .to_string();
+            let value = serde_json::from_slice::<Value>(body.as_bytes())
+                .unwrap_err()
+                .to_string();
+            assert_eq!(ignored, value, "{body:?}");
+        }
     }
 
     #[test]
     fn a_query_is_accepted_only_by_a_valid_that_is_true() {
-        assert_eq!(rejection(&value(r#"{"valid":true}"#)), None);
+        assert_eq!(rejection(&read(r#"{"valid":true}"#)), None);
         assert_eq!(
-            rejection(&value(r#"{"valid":true,"invalid_message":"x"}"#)),
+            rejection(&read(r#"{"valid":true,"invalid_message":"x"}"#)),
             None
         );
         for (answer, message) in [
@@ -972,7 +1064,7 @@ mod tests {
             ("true", ""),
         ] {
             assert_eq!(
-                rejection(&value(answer)).as_deref(),
+                rejection(&read(answer)).as_deref(),
                 Some(message),
                 "{answer}"
             );
@@ -991,7 +1083,7 @@ mod tests {
             ("[]", ""),
             ("null", ""),
         ] {
-            assert_eq!(job_id_of(&value(answer)), expected, "{answer}");
+            assert_eq!(job_id_of(&read(answer)), expected, "{answer}");
         }
     }
 
@@ -1022,7 +1114,7 @@ mod tests {
             ("[1]", (0, 0, "")),
             ("null", (0, 0, "")),
         ] {
-            let (contacted, completed, message) = progress_of(&value(answer));
+            let (contacted, completed, message) = progress_of(&read(answer));
             assert_eq!(
                 (contacted, completed, message.as_str()),
                 expected,
@@ -1034,7 +1126,7 @@ mod tests {
     #[test]
     fn a_page_is_its_results_and_the_integer_total() {
         let page = |text: &str| {
-            let (total, items) = page_of(&serde_json::from_str::<Json>(text).unwrap());
+            let (total, items) = page_of(&read(text));
             (
                 total,
                 items.iter().map(Json::to_compact).collect::<Vec<_>>(),
