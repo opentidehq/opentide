@@ -33,6 +33,7 @@ source (`release-pipeline.yml` `sources`, `scripts/ci-local.sh`).
 | `src/coverage.rs` | Own and inherited techniques of each rule, `info coverage`'s match |
 | `src/catalogue.rs` | `info catalog`'s document (UC-2.4): object rows, load-error rows read from the text, edges (`covers`, `implements`, `parent`, `chains`, `technique`, `logsource`), signals, the ATT&CK matrix, the summary |
 | `src/state.rs` | The deployment state shards, read only, for the catalogue's `deployment` |
+| `src/state/shard.rs` | One rule's shard as a model (#1954): `Shard` (`load`, `from_file` through the `FileSystem`, `get`, `set`, `remove`, `render`), `ExternalId` and `normalise_external_id`, `StateError` with its `code`, `recorded` and `recorded_uuids`; the CLI's `deploy_state.rs` writes it |
 | `src/info.rs` | `info`: the platforms with their tenants (names of variables, never values), the vocabularies and their pins |
 | `src/review.rs` | `rules unreviewed`: the window, review instants (jiff), the RFC 0008 predicate |
 | `src/diagnostic.rs` | `Diagnostic`, `Severity`, `Fix`, `TextEdit`: the one finding type, serialised exactly as an issue of `validate --json` (keys in order); the frame's label and notes ride along unserialised |

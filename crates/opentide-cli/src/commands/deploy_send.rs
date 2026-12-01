@@ -29,7 +29,7 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, Operation, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
-use opentide_workspace::Workspace;
+use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
 
 use super::Report;
@@ -1299,7 +1299,7 @@ impl Sender<'_, '_> {
         strategy: StatusStrategy,
     ) -> Result<Planned, StateError> {
         let root = self.workspace.root().to_path_buf();
-        let shard = deploy_state::Shard::load(&root, uuid)?;
+        let shard = deploy_state::Shard::load(&OsFs, &root, uuid)?;
         if let Some(id) = shard.get(platform, tenant) {
             if let Some(rule) = opentide_compile::git::state_ignore(&root, &self.cx.env.os_lookup())
             {
