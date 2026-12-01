@@ -64,6 +64,10 @@ pub enum Event {
         message: String,
         /// The kinds the parser looked for there.
         expected: TokenSet,
+        /// Whether `message` itself says what was expected there
+        /// ([`Parser::expected`]): a caller that adds the expected set to a
+        /// message (`; expected a name, or (`) leaves this one as it is.
+        says_expected: bool,
     },
     /// A marker never completed, or one moved by `precede`.
     Tombstone,
@@ -269,7 +273,15 @@ impl<'i> Parser<'i> {
     /// enough.
     pub fn error(&mut self, message: impl Into<String>) {
         self.check_stall();
-        self.push_error(ErrorKind::Syntax, message.into());
+        self.push_error(ErrorKind::Syntax, message.into(), false);
+    }
+
+    /// Records the error "expected *what*" before the current token, as
+    /// [`Parser::error`] does, and marks it as one whose message says what
+    /// was expected ([`SyntaxError::says_expected`](crate::SyntaxError)).
+    pub fn expected(&mut self, what: impl std::fmt::Display) {
+        self.check_stall();
+        self.push_error(ErrorKind::Syntax, format!("expected {what}"), true);
     }
 
     /// Records an error and wraps the current token in an error node.
@@ -379,7 +391,7 @@ impl<'i> Parser<'i> {
             return;
         }
         let m = self.start();
-        self.push_error(ErrorKind::TooDeep { limit }, message);
+        self.push_error(ErrorKind::TooDeep { limit }, message, false);
         while !self.at_eof() {
             self.bump();
         }
@@ -421,7 +433,7 @@ impl<'i> Parser<'i> {
         std::mem::take(&mut self.events)
     }
 
-    fn push_error(&mut self, kind: ErrorKind, message: String) {
+    fn push_error(&mut self, kind: ErrorKind, message: String, says_expected: bool) {
         if self.poisoned {
             return;
         }
@@ -429,6 +441,7 @@ impl<'i> Parser<'i> {
             kind,
             message,
             expected: self.expected,
+            says_expected,
         });
     }
 
@@ -437,7 +450,7 @@ impl<'i> Parser<'i> {
     fn check_stall(&mut self) {
         if self.stalled.get() && !self.stall_reported {
             self.stall_reported = true;
-            self.push_error(ErrorKind::Stalled, STALLED.to_owned());
+            self.push_error(ErrorKind::Stalled, STALLED.to_owned(), false);
             self.poisoned = true;
         }
     }
