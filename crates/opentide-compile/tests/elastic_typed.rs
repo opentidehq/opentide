@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use opentide_compile::{CompileError, Owned, Rule, elastic};
+use opentide_compile::{CompileCode, CompileError, Owned, Rule, elastic};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
@@ -73,4 +73,94 @@ fn the_bodies_are_those_the_json_reader_sent() {
         let sent = compile(block, &tenant).unwrap();
         assert_eq!(sent, *expected, "{name}");
     }
+}
+
+/// A block the model refuses fails with `compile_failed` at the field the
+/// rule got wrong, with the model's reason and the hint to run `validate`. It
+/// used to compile with the value dropped, read as another one, or fail
+/// without the field (a missing `status`).
+#[test]
+fn a_block_the_model_refuses_fails_at_its_field() {
+    for (block, field, reason) in [
+        (
+            "    status: STAGING\n    type: query\n    surprise: 1\n",
+            "surprise",
+            "Extra inputs are not permitted",
+        ),
+        (
+            "    type: query\n    query: a:b\n",
+            "status",
+            "Field required",
+        ),
+        (
+            "    status: STAGING\n    type: sql\n",
+            "type",
+            "Input should be",
+        ),
+        (
+            "    status: STAGING\n    type: query\n    index: logs-*\n",
+            "index",
+            "Input should be a valid list",
+        ),
+        (
+            "    status: STAGING\n    type: query\n    risk: 47.5\n",
+            "risk",
+            "expected an integer or a mapping",
+        ),
+        (
+            "    status: STAGING\n    type: query\n    scheduling:\n      interval: null\n",
+            "scheduling.interval",
+            "Input should be a valid string",
+        ),
+        (
+            "    status: STAGING\n    type: threshold\n    threshold:\n      field: [a]\n",
+            "threshold.value",
+            "Field required",
+        ),
+        (
+            "    status: STAGING\n    type: query\n    filters:\n      - field: f\n        value: 5\n",
+            "filters.0.value",
+            "Input should be a valid string",
+        ),
+    ] {
+        let error = compile(block, &elastic::Setup::none()).unwrap_err();
+        let at: Vec<&str> = ["configurations", "elastic"]
+            .into_iter()
+            .chain(field.split('.'))
+            .collect();
+        assert_eq!(error.code, CompileCode::Failed, "{field}: {error}");
+        assert_eq!(error.field, at, "{field}: {error}");
+        assert!(
+            error
+                .reason
+                .contains(&format!("configurations.elastic.{field}: {reason}")),
+            "{field}: {error}"
+        );
+        assert!(
+            error
+                .hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("opentide validate")),
+            "{field}: {error}"
+        );
+    }
+}
+
+/// A block only a check of the model's refuses, and its shape does not (a
+/// named check, a duration), is read as it was and compiled: `validate`
+/// reports it, and the compile refuses what it cannot send.
+#[test]
+fn a_suppression_without_group_by_is_the_compilers_to_refuse() {
+    // A suppression with no `group_by` is the named check's; the compile's own
+    // refusal stands, with its code.
+    let error = compile(
+        "    status: STAGING\n    type: query\n    query: a:b\n    suppression:\n      duration: 5m\n",
+        &elastic::Setup::none(),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, CompileCode::MissingField, "{error}");
+    assert_eq!(
+        error.field,
+        ["configurations", "elastic", "suppression", "group_by"]
+    );
 }
