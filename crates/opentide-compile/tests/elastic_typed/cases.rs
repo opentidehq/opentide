@@ -253,4 +253,19 @@ const CASES: &[(&str, &str, &str)] = &[
 "####,
         r####"{"rule_id":"00000000-0000-4000-8099-000000000182","type":"query","name":"Typed rule","description":"A rule.","enabled":true,"severity":"high","risk_score":73,"interval":"5m","from":"now-6m","to":"now","language":"kuery","query":"a:b","index":["tenant-*"],"tags":["opentide","soc"],"author":["Ana","Bo"],"references":["https://example.test/a","https://example.test/b"],"note":"Look at it.","threat":[{"framework":"MITRE ATT&CK","tactic":{"id":"TA0002","name":"Execution","reference":"https://attack.mitre.org/tactics/TA0002/"},"technique":[{"id":"T1059","name":"Command and Scripting Interpreter","reference":"https://attack.mitre.org/techniques/T1059","subtechnique":[{"id":"T1059.001","name":"PowerShell","reference":"https://attack.mitre.org/techniques/T1059/001"}]}]},{"framework":"MITRE ATT&CK","tactic":{"id":"TA0006","name":"Credential Access","reference":"https://attack.mitre.org/tactics/TA0006/"},"technique":[{"id":"T1003","name":"OS Credential Dumping","reference":"https://attack.mitre.org/techniques/T1003"}]}]}"####,
     ),
+    (
+        "values only a check of the model refuses",
+        r####"    status: STAGING
+    type: query
+    query: a:b
+    risk: {score: 101}
+    scheduling: {interval: 1h, max_alerts: 0, lookback: 0m}
+    actions:
+      notify:
+        - {params: {z: 1, a: 2.50, m: [b, a]}, group: default, id: x}
+      respond:
+        - {comment: c, endpoint: runscript, field: f}
+"####,
+        r####"{"rule_id":"00000000-0000-4000-8099-000000000182","type":"query","name":"Typed rule","description":"A rule.","enabled":true,"severity":"high","risk_score":101,"interval":"1h","from":"now-1h","to":"now","language":"kuery","query":"a:b","index":["tenant-*"],"actions":[{"params":{"z":1,"a":2.5,"m":["b","a"]},"group":"default","id":"x"}],"response_actions":[{"action_type_id":".endpoint","params":{"command":"runscript","comment":"c","config":{"field":"f","overwrite":false}}}],"max_signals":0,"tags":["opentide","soc"],"author":["Ana","Bo"],"references":["https://example.test/a","https://example.test/b"],"note":"Look at it.","threat":[{"framework":"MITRE ATT&CK","tactic":{"id":"TA0002","name":"Execution","reference":"https://attack.mitre.org/tactics/TA0002/"},"technique":[{"id":"T1059","name":"Command and Scripting Interpreter","reference":"https://attack.mitre.org/techniques/T1059","subtechnique":[{"id":"T1059.001","name":"PowerShell","reference":"https://attack.mitre.org/techniques/T1059/001"}]}]},{"framework":"MITRE ATT&CK","tactic":{"id":"TA0006","name":"Credential Access","reference":"https://attack.mitre.org/tactics/TA0006/"},"technique":[{"id":"T1003","name":"OS Credential Dumping","reference":"https://attack.mitre.org/techniques/T1003"}]}]}"####,
+    ),
 ];
