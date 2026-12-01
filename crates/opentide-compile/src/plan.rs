@@ -636,13 +636,7 @@ pub fn rule_tenants<'t>(
     runs: &[StatusStrategy],
     wide: bool,
 ) -> Vec<&'t Tenant> {
-    let listed: Vec<String> = match block.get("tenants") {
-        Some(Json::Array(items)) => items
-            .iter()
-            .filter_map(|item| item.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    };
+    let listed = crate::deploy::strings(block.get("tenants"));
     tenants
         .iter()
         .filter(|tenant| tenant_skip_reason(&tenant.name, tenant.manual, &listed).is_none())
