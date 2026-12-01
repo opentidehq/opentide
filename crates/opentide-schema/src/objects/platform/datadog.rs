@@ -32,7 +32,7 @@ use crate::error::{ErrorKind, PathSegment};
 use crate::from_node::Context;
 use crate::node::{Node, Value};
 use crate::objects::checks::check_at_least_one;
-use crate::objects::platform::{literal_enum, platform_block};
+use crate::objects::platform::{field, items, keys, literal_enum, platform_block, text};
 use crate::pins::Pins;
 
 /// The schema identifier.
@@ -540,37 +540,10 @@ fn path(parts: &[PathSegment], last: &str) -> Vec<PathSegment> {
     out
 }
 
-/// A mapping's value at `name`, a null left out (a key whose value is null
-/// is the key not written).
-fn field<'n>(node: &'n Node, name: &str) -> Option<&'n Node> {
-    node.get(name)
-        .map(AsRef::as_ref)
-        .filter(|value| !matches!(value.value, Value::Null))
-}
-
 /// A table's value at `name`, when `node` is a table.
 fn table_field<'n>(node: Option<&'n Node>, name: &str) -> Option<&'n Node> {
     node.filter(|node| matches!(node.value, Value::Map(_)))
         .and_then(|node| field(node, name))
-}
-
-/// The mapping's keys whose values are set.
-fn keys(node: &Node) -> Vec<&str> {
-    match &node.value {
-        Value::Map(entries) => entries
-            .iter()
-            .filter(|entry| !matches!(entry.value.value, Value::Null))
-            .filter_map(|entry| entry.key.value.as_str())
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn text(node: Option<&Node>) -> Option<&str> {
-    match node.map(|node| &node.value) {
-        Some(Value::Str(text)) => Some(text),
-        _ => None,
-    }
 }
 
 /// A window-valued key's text: a string, or the number `0`.
@@ -587,13 +560,6 @@ fn strings(node: Option<&Node>) -> Vec<&str> {
     match node.map(|node| &node.value) {
         Some(Value::Seq(items)) => items.iter().filter_map(|item| text(Some(item))).collect(),
         _ => Vec::new(),
-    }
-}
-
-fn items(node: Option<&Node>) -> &[std::sync::Arc<Node>] {
-    match node.map(|node| &node.value) {
-        Some(Value::Seq(items)) => items,
-        _ => &[],
     }
 }
 
