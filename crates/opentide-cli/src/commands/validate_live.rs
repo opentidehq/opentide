@@ -593,15 +593,7 @@ fn select_rules(
         },
         None => opentide_compile::plan::local_scope(fs, &rules_dir, &folder),
     };
-    let read = |path: &Path| -> Result<opentide_schema::node::Node, String> {
-        let bytes = fs.read(path).map_err(|error| error.to_string())?;
-        let document =
-            opentide_schema::node::load_bytes(&bytes).map_err(|error| error.to_string())?;
-        document
-            .root()
-            .map(|root| (**root).clone())
-            .ok_or_else(|| "the file is empty".to_owned())
-    };
+    let read = |path: &Path| opentide_compile::plan::read_object_file(fs, path);
     opentide_compile::plan::select(
         &owned.statuses,
         &scope,

@@ -196,6 +196,44 @@ impl Skipped {
     }
 }
 
+/// What is wrong with a rule file the plan reads: its text is the problem a
+/// run reports beside the file.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ObjectFileProblem {
+    /// The file cannot be read.
+    #[error("{0}")]
+    Unreadable(String),
+    /// The text is not a YAML document.
+    #[error("{0}")]
+    Invalid(String),
+    /// The document has no content.
+    #[error("the file is empty")]
+    Empty,
+    /// The document is not one mapping of keys.
+    #[error("the file holds a {found}, not one mapping of keys")]
+    NotAMapping {
+        /// What it holds instead (`sequence`, `string`, ...).
+        found: String,
+    },
+}
+
+/// The rule file at `path`, read through `fs` as the plan reads it.
+///
+/// # Errors
+///
+/// [`ObjectFileProblem`]: the file cannot be read, is not YAML, or is empty.
+pub fn read_object_file(fs: &dyn FileSystem, path: &Path) -> Result<Node, ObjectFileProblem> {
+    let bytes = fs
+        .read(path)
+        .map_err(|error| ObjectFileProblem::Unreadable(error.to_string()))?;
+    let document = opentide_schema::node::load_bytes(&bytes)
+        .map_err(|error| ObjectFileProblem::Invalid(error.to_string()))?;
+    document
+        .root()
+        .map(|root| (**root).clone())
+        .ok_or(ObjectFileProblem::Empty)
+}
+
 /// Why a plan could not be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
@@ -204,7 +242,7 @@ pub enum PlanError {
         /// The file.
         path: PathBuf,
         /// What is wrong.
-        problem: String,
+        problem: ObjectFileProblem,
     },
     /// Any other failure, with the message the run reports.
     Failed(String),
@@ -291,7 +329,7 @@ fn run_names(options: &SelectOptions<'_>) -> String {
 
 /// The rule file at `path`, read: its document, name and uuid.
 fn read_rule(
-    read: &dyn Fn(&Path) -> Result<Node, String>,
+    read: &dyn Fn(&Path) -> Result<Node, ObjectFileProblem>,
     path: &Path,
 ) -> Result<(Json, String, String), PlanError> {
     let root = read(path).map_err(|problem| PlanError::ObjectFile {
@@ -301,10 +339,9 @@ fn read_rule(
     if !matches!(root.value, Value::Map(_)) {
         return Err(PlanError::ObjectFile {
             path: path.to_path_buf(),
-            problem: format!(
-                "the file holds a {}, not one mapping of keys",
-                root.value.type_name()
-            ),
+            problem: ObjectFileProblem::NotAMapping {
+                found: root.value.type_name().to_owned(),
+            },
         });
     }
     let data = Json::from_node(&root);
@@ -475,7 +512,7 @@ fn refused_for_vendor_ids(
 pub fn select(
     statuses: &Statuses,
     scope: &Scope,
-    read: &dyn Fn(&Path) -> Result<Node, String>,
+    read: &dyn Fn(&Path) -> Result<Node, ObjectFileProblem>,
     options: &SelectOptions<'_>,
 ) -> Result<Selection, PlanError> {
     let mut selection = Selection::default();
@@ -1175,12 +1212,62 @@ mod tests {
         }
     }
 
+    /// A rule file the plan cannot read says why in the words it always
+    /// did, and each way is its own variant.
+    #[test]
+    fn a_rule_file_that_is_not_one_mapping_says_what_it_is() {
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write("/ws/empty.yaml", "");
+        fs.write("/ws/bad.yaml", "a: [1, 2\n");
+        fs.write("/ws/list.yaml", "- a\n- b\n");
+        let read = |name: &str| read_object_file(&fs, &PathBuf::from(format!("/ws/{name}")));
+        assert_eq!(read("empty.yaml").unwrap_err(), ObjectFileProblem::Empty);
+        assert_eq!(
+            read("empty.yaml").unwrap_err().to_string(),
+            "the file is empty"
+        );
+        assert!(matches!(
+            read("bad.yaml").unwrap_err(),
+            ObjectFileProblem::Invalid(_)
+        ));
+        assert!(matches!(
+            read("missing.yaml").unwrap_err(),
+            ObjectFileProblem::Unreadable(_)
+        ));
+        // A list is read, and the plan refuses it as the file's problem.
+        let scope = Scope {
+            files: vec![PathBuf::from("/ws/list.yaml")],
+            nested: Vec::new(),
+        };
+        let options = SelectOptions {
+            runs: &[],
+            wide: false,
+            keep_deprecated: false,
+            enabled: &[],
+            folder: "rules",
+            log: false,
+        };
+        let refused = select(
+            &Statuses(Vec::new(), None),
+            &scope,
+            &|path: &Path| read_object_file(&fs, path),
+            &options,
+        );
+        let Err(PlanError::ObjectFile { problem, .. }) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(
+            problem.to_string(),
+            "the file holds a sequence, not one mapping of keys"
+        );
+    }
+
     /// A rule file without a name or a uuid fails the plan, naming the file
     /// and what it lacks.
     #[test]
     fn a_rule_without_a_name_or_uuid_names_its_file() {
         let fail = |yaml: &'static str| {
-            let read = move |_: &Path| -> Result<Node, String> {
+            let read = move |_: &Path| -> Result<Node, ObjectFileProblem> {
                 let document = opentide_schema::node::load(yaml).unwrap();
                 Ok(document.root().unwrap().as_ref().clone())
             };
