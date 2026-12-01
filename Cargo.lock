@@ -3703,6 +3703,7 @@ name = "opentide-yara"
 version = "1.1.0"
 dependencies = [
  "foldhash",
+ "insta",
  "opentide-core",
  "opentide-dataset",
  "opentide-highlight",

@@ -1,0 +1,49 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/string_modifier__invalid.yar
+---
+SOURCE_FILE@0..95
+  COMMENT@0..31 "// prod:string_modifi ..."
+  NEWLINE@31..32 "\n"
+  RULE_DECL@32..94
+    RULE_KW@32..36 "rule"
+    WHITESPACE@36..37 " "
+    IDENT@37..38 "r"
+    WHITESPACE@38..39 " "
+    L_BRACE@39..40 "{"
+    NEWLINE@40..41 "\n"
+    WHITESPACE@41..43 "  "
+    PATTERNS_BLK@43..71
+      STRINGS_KW@43..50 "strings"
+      COLON@50..51 ":"
+      NEWLINE@51..52 "\n"
+      WHITESPACE@52..56 "    "
+      PATTERN_DEF@56..71
+        PATTERN_IDENT@56..58 "$a"
+        WHITESPACE@58..59 " "
+        EQUAL@59..60 "="
+        WHITESPACE@60..61 " "
+        STRING_LIT@61..66 "\"abc\""
+        WHITESPACE@66..67 " "
+        PATTERN_MODS@67..71
+          PATTERN_MOD@67..71
+            WIDE_KW@67..71 "wide"
+    ERROR@71..72
+      COMMA@71..72 ","
+    NEWLINE@72..73 "\n"
+    WHITESPACE@73..75 "  "
+    CONDITION_BLK@75..92
+      CONDITION_KW@75..84 "condition"
+      COLON@84..85 ":"
+      NEWLINE@85..86 "\n"
+      WHITESPACE@86..90 "    "
+      BOOLEAN_EXPR@90..92
+        BOOLEAN_TERM@90..92
+          PATTERN_IDENT@90..92 "$a"
+    NEWLINE@92..93 "\n"
+    R_BRACE@93..94 "}"
+  NEWLINE@94..95 "\n"
+
+ERRORS:
+- [71..72]: expecting pattern modifier, pattern identifier or `condition`, found `,`

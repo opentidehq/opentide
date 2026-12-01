@@ -1,0 +1,37 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/import__invalid.yar
+---
+SOURCE_FILE@0..66
+  COMMENT@0..22 "// prod:import invalid"
+  NEWLINE@22..23 "\n"
+  ERROR@23..29
+    IMPORT_KW@23..29 "import"
+  WHITESPACE@29..30 " "
+  ERROR@30..32
+    IDENT@30..32 "pe"
+  NEWLINE@32..33 "\n"
+  RULE_DECL@33..65
+    RULE_KW@33..37 "rule"
+    WHITESPACE@37..38 " "
+    IDENT@38..39 "r"
+    WHITESPACE@39..40 " "
+    L_BRACE@40..41 "{"
+    NEWLINE@41..42 "\n"
+    WHITESPACE@42..44 "  "
+    CONDITION_BLK@44..63
+      CONDITION_KW@44..53 "condition"
+      COLON@53..54 ":"
+      NEWLINE@54..55 "\n"
+      WHITESPACE@55..59 "    "
+      BOOLEAN_EXPR@59..63
+        BOOLEAN_TERM@59..63
+          TRUE_KW@59..63 "true"
+    NEWLINE@63..64 "\n"
+    R_BRACE@64..65 "}"
+  NEWLINE@65..66 "\n"
+
+ERRORS:
+- [30..32]: expecting STRING, found `pe`
+- [30..32]: expecting import statement or rule definition

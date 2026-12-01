@@ -1,0 +1,50 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/xor_modifier__invalid.yar
+---
+SOURCE_FILE@0..94
+  COMMENT@0..28 "// prod:xor_modifier  ..."
+  NEWLINE@28..29 "\n"
+  RULE_DECL@29..93
+    RULE_KW@29..33 "rule"
+    WHITESPACE@33..34 " "
+    IDENT@34..35 "r"
+    WHITESPACE@35..36 " "
+    L_BRACE@36..37 "{"
+    NEWLINE@37..38 "\n"
+    WHITESPACE@38..40 "  "
+    PATTERNS_BLK@40..63
+      STRINGS_KW@40..47 "strings"
+      COLON@47..48 ":"
+      NEWLINE@48..49 "\n"
+      WHITESPACE@49..53 "    "
+      PATTERN_DEF@53..63
+        PATTERN_IDENT@53..55 "$a"
+        WHITESPACE@55..56 " "
+        EQUAL@56..57 "="
+        WHITESPACE@57..58 " "
+        STRING_LIT@58..63 "\"abc\""
+    WHITESPACE@63..64 " "
+    ERROR@64..71
+      XOR_KW@64..67 "xor"
+      L_PAREN@67..68 "("
+      INTEGER_LIT@68..69 "1"
+      HYPHEN@69..70 "-"
+      R_PAREN@70..71 ")"
+    NEWLINE@71..72 "\n"
+    WHITESPACE@72..74 "  "
+    CONDITION_BLK@74..91
+      CONDITION_KW@74..83 "condition"
+      COLON@83..84 ":"
+      NEWLINE@84..85 "\n"
+      WHITESPACE@85..89 "    "
+      BOOLEAN_EXPR@89..91
+        BOOLEAN_TERM@89..91
+          PATTERN_IDENT@89..91 "$a"
+    NEWLINE@91..92 "\n"
+    R_BRACE@92..93 "}"
+  NEWLINE@93..94 "\n"
+
+ERRORS:
+- [70..71]: expecting INTEGER, found `)`

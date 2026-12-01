@@ -1,0 +1,35 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/condition_section__valid.yar
+---
+SOURCE_FILE@0..75
+  COMMENT@0..31 "// prod:condition_sec ..."
+  NEWLINE@31..32 "\n"
+  RULE_DECL@32..74
+    RULE_KW@32..36 "rule"
+    WHITESPACE@36..37 " "
+    IDENT@37..38 "r"
+    WHITESPACE@38..39 " "
+    L_BRACE@39..40 "{"
+    NEWLINE@40..41 "\n"
+    WHITESPACE@41..43 "  "
+    CONDITION_BLK@43..72
+      CONDITION_KW@43..52 "condition"
+      COLON@52..53 ":"
+      NEWLINE@53..54 "\n"
+      WHITESPACE@54..58 "    "
+      BOOLEAN_EXPR@58..72
+        BOOLEAN_TERM@58..72
+          EXPR@58..66
+            TERM@58..66
+              FILESIZE_KW@58..66 "filesize"
+          WHITESPACE@66..67 " "
+          LT@67..68 "<"
+          WHITESPACE@68..69 " "
+          EXPR@69..72
+            TERM@69..72
+              INTEGER_LIT@69..72 "1MB"
+    NEWLINE@72..73 "\n"
+    R_BRACE@73..74 "}"
+  NEWLINE@74..75 "\n"

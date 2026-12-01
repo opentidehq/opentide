@@ -1,0 +1,27 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/rule__valid.yar
+---
+SOURCE_FILE@0..52
+  COMMENT@0..18 "// prod:rule valid"
+  NEWLINE@18..19 "\n"
+  RULE_DECL@19..51
+    RULE_KW@19..23 "rule"
+    WHITESPACE@23..24 " "
+    IDENT@24..25 "r"
+    WHITESPACE@25..26 " "
+    L_BRACE@26..27 "{"
+    NEWLINE@27..28 "\n"
+    WHITESPACE@28..30 "  "
+    CONDITION_BLK@30..49
+      CONDITION_KW@30..39 "condition"
+      COLON@39..40 ":"
+      NEWLINE@40..41 "\n"
+      WHITESPACE@41..45 "    "
+      BOOLEAN_EXPR@45..49
+        BOOLEAN_TERM@45..49
+          TRUE_KW@45..49 "true"
+    NEWLINE@49..50 "\n"
+    R_BRACE@50..51 "}"
+  NEWLINE@51..52 "\n"

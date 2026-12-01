@@ -1,0 +1,56 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/meta_definition__valid.yar
+---
+SOURCE_FILE@0..127
+  COMMENT@0..29 "// prod:meta_definiti ..."
+  NEWLINE@29..30 "\n"
+  RULE_DECL@30..126
+    RULE_KW@30..34 "rule"
+    WHITESPACE@34..35 " "
+    IDENT@35..36 "r"
+    WHITESPACE@36..37 " "
+    L_BRACE@37..38 "{"
+    NEWLINE@38..39 "\n"
+    WHITESPACE@39..41 "  "
+    META_BLK@41..102
+      META_KW@41..45 "meta"
+      COLON@45..46 ":"
+      NEWLINE@46..47 "\n"
+      WHITESPACE@47..51 "    "
+      META_DEF@51..61
+        IDENT@51..56 "score"
+        WHITESPACE@56..57 " "
+        EQUAL@57..58 "="
+        WHITESPACE@58..59 " "
+        INTEGER_LIT@59..61 "70"
+      NEWLINE@61..62 "\n"
+      WHITESPACE@62..66 "    "
+      META_DEF@66..80
+        IDENT@66..73 "enabled"
+        WHITESPACE@73..74 " "
+        EQUAL@74..75 "="
+        WHITESPACE@75..76 " "
+        TRUE_KW@76..80 "true"
+      NEWLINE@80..81 "\n"
+      WHITESPACE@81..85 "    "
+      META_DEF@85..102
+        IDENT@85..96 "description"
+        WHITESPACE@96..97 " "
+        EQUAL@97..98 "="
+        WHITESPACE@98..99 " "
+        STRING_LIT@99..102 "\"d\""
+    NEWLINE@102..103 "\n"
+    WHITESPACE@103..105 "  "
+    CONDITION_BLK@105..124
+      CONDITION_KW@105..114 "condition"
+      COLON@114..115 ":"
+      NEWLINE@115..116 "\n"
+      WHITESPACE@116..120 "    "
+      BOOLEAN_EXPR@120..124
+        BOOLEAN_TERM@120..124
+          TRUE_KW@120..124 "true"
+    NEWLINE@124..125 "\n"
+    R_BRACE@125..126 "}"
+  NEWLINE@126..127 "\n"

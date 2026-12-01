@@ -1,0 +1,65 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/base64_modifier__valid.yar
+---
+SOURCE_FILE@0..198
+  COMMENT@0..29 "// prod:base64_modifi ..."
+  NEWLINE@29..30 "\n"
+  RULE_DECL@30..197
+    RULE_KW@30..34 "rule"
+    WHITESPACE@34..35 " "
+    IDENT@35..36 "r"
+    WHITESPACE@36..37 " "
+    L_BRACE@37..38 "{"
+    NEWLINE@38..39 "\n"
+    WHITESPACE@39..41 "  "
+    PATTERNS_BLK@41..166
+      STRINGS_KW@41..48 "strings"
+      COLON@48..49 ":"
+      NEWLINE@49..50 "\n"
+      WHITESPACE@50..54 "    "
+      PATTERN_DEF@54..71
+        PATTERN_IDENT@54..56 "$a"
+        WHITESPACE@56..57 " "
+        EQUAL@57..58 "="
+        WHITESPACE@58..59 " "
+        STRING_LIT@59..64 "\"abc\""
+        WHITESPACE@64..65 " "
+        PATTERN_MODS@65..71
+          PATTERN_MOD@65..71
+            BASE64_KW@65..71 "base64"
+      NEWLINE@71..72 "\n"
+      WHITESPACE@72..76 "    "
+      PATTERN_DEF@76..166
+        PATTERN_IDENT@76..78 "$b"
+        WHITESPACE@78..79 " "
+        EQUAL@79..80 "="
+        WHITESPACE@80..81 " "
+        STRING_LIT@81..87 "\"abcd\""
+        WHITESPACE@87..88 " "
+        PATTERN_MODS@88..166
+          PATTERN_MOD@88..166
+            BASE64WIDE_KW@88..98 "base64wide"
+            L_PAREN@98..99 "("
+            STRING_LIT@99..165 "\"!@#$%^&*(){}[].,|ABC ..."
+            R_PAREN@165..166 ")"
+    NEWLINE@166..167 "\n"
+    WHITESPACE@167..169 "  "
+    CONDITION_BLK@169..195
+      CONDITION_KW@169..178 "condition"
+      COLON@178..179 ":"
+      NEWLINE@179..180 "\n"
+      WHITESPACE@180..184 "    "
+      BOOLEAN_EXPR@184..195
+        BOOLEAN_TERM@184..195
+          OF_EXPR@184..195
+            QUANTIFIER@184..187
+              ALL_KW@184..187 "all"
+            WHITESPACE@187..188 " "
+            OF_KW@188..190 "of"
+            WHITESPACE@190..191 " "
+            THEM_KW@191..195 "them"
+    NEWLINE@195..196 "\n"
+    R_BRACE@196..197 "}"
+  NEWLINE@197..198 "\n"

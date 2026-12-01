@@ -1,0 +1,44 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/regexp__valid.yar
+---
+SOURCE_FILE@0..97
+  COMMENT@0..20 "// prod:regexp valid"
+  NEWLINE@20..21 "\n"
+  RULE_DECL@21..96
+    RULE_KW@21..25 "rule"
+    WHITESPACE@25..26 " "
+    IDENT@26..27 "r"
+    WHITESPACE@27..28 " "
+    L_BRACE@28..29 "{"
+    NEWLINE@29..30 "\n"
+    WHITESPACE@30..32 "  "
+    PATTERNS_BLK@32..74
+      STRINGS_KW@32..39 "strings"
+      COLON@39..40 ":"
+      NEWLINE@40..41 "\n"
+      WHITESPACE@41..45 "    "
+      PATTERN_DEF@45..74
+        PATTERN_IDENT@45..47 "$r"
+        WHITESPACE@47..48 " "
+        EQUAL@48..49 "="
+        WHITESPACE@49..50 " "
+        REGEXP@50..69 "/ab[cd]+\\/e{1,3}/is"
+        WHITESPACE@69..70 " "
+        PATTERN_MODS@70..74
+          PATTERN_MOD@70..74
+            WIDE_KW@70..74 "wide"
+    NEWLINE@74..75 "\n"
+    WHITESPACE@75..77 "  "
+    CONDITION_BLK@77..94
+      CONDITION_KW@77..86 "condition"
+      COLON@86..87 ":"
+      NEWLINE@87..88 "\n"
+      WHITESPACE@88..92 "    "
+      BOOLEAN_EXPR@92..94
+        BOOLEAN_TERM@92..94
+          PATTERN_IDENT@92..94 "$r"
+    NEWLINE@94..95 "\n"
+    R_BRACE@95..96 "}"
+  NEWLINE@96..97 "\n"

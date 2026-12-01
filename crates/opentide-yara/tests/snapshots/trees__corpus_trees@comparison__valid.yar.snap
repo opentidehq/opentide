@@ -1,0 +1,100 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/comparison__valid.yar
+---
+SOURCE_FILE@0..168
+  COMMENT@0..24 "// prod:comparison valid"
+  NEWLINE@24..25 "\n"
+  RULE_DECL@25..167
+    RULE_KW@25..29 "rule"
+    WHITESPACE@29..30 " "
+    IDENT@30..31 "r"
+    WHITESPACE@31..32 " "
+    L_BRACE@32..33 "{"
+    NEWLINE@33..34 "\n"
+    WHITESPACE@34..36 "  "
+    CONDITION_BLK@36..165
+      CONDITION_KW@36..45 "condition"
+      COLON@45..46 ":"
+      NEWLINE@46..47 "\n"
+      WHITESPACE@47..51 "    "
+      BOOLEAN_EXPR@51..165
+        BOOLEAN_TERM@51..65
+          EXPR@51..59
+            TERM@51..59
+              FILESIZE_KW@51..59 "filesize"
+          WHITESPACE@59..60 " "
+          GE@60..62 ">="
+          WHITESPACE@62..63 " "
+          EXPR@63..65
+            TERM@63..65
+              INTEGER_LIT@63..65 "10"
+        WHITESPACE@65..66 " "
+        AND_KW@66..69 "and"
+        WHITESPACE@69..70 " "
+        BOOLEAN_TERM@70..87
+          EXPR@70..73
+            TERM@70..73
+              STRING_LIT@70..73 "\"a\""
+          WHITESPACE@73..74 " "
+          ICONTAINS_KW@74..83 "icontains"
+          WHITESPACE@83..84 " "
+          EXPR@84..87
+            TERM@84..87
+              STRING_LIT@84..87 "\"A\""
+        WHITESPACE@87..88 " "
+        AND_KW@88..91 "and"
+        WHITESPACE@91..92 " "
+        BOOLEAN_TERM@92..111
+          EXPR@92..96
+            TERM@92..96
+              STRING_LIT@92..96 "\"ab\""
+          WHITESPACE@96..97 " "
+          STARTSWITH_KW@97..107 "startswith"
+          WHITESPACE@107..108 " "
+          EXPR@108..111
+            TERM@108..111
+              STRING_LIT@108..111 "\"a\""
+        WHITESPACE@111..112 " "
+        AND_KW@112..115 "and"
+        WHITESPACE@115..116 " "
+        BOOLEAN_TERM@116..131
+          EXPR@116..119
+            TERM@116..119
+              STRING_LIT@116..119 "\"x\""
+          WHITESPACE@119..120 " "
+          IEQUALS_KW@120..127 "iequals"
+          WHITESPACE@127..128 " "
+          EXPR@128..131
+            TERM@128..131
+              STRING_LIT@128..131 "\"X\""
+        WHITESPACE@131..132 " "
+        AND_KW@132..135 "and"
+        WHITESPACE@135..136 " "
+        BOOLEAN_TERM@136..154
+          EXPR@136..141
+            TERM@136..141
+              STRING_LIT@136..141 "\"abc\""
+          WHITESPACE@141..142 " "
+          MATCHES_KW@142..149 "matches"
+          WHITESPACE@149..150 " "
+          EXPR@150..154
+            TERM@150..154
+              REGEXP@150..154 "/b/i"
+        WHITESPACE@154..155 " "
+        AND_KW@155..158 "and"
+        WHITESPACE@158..159 " "
+        BOOLEAN_TERM@159..165
+          EXPR@159..160
+            TERM@159..160
+              INTEGER_LIT@159..160 "1"
+          WHITESPACE@160..161 " "
+          NE@161..163 "!="
+          WHITESPACE@163..164 " "
+          EXPR@164..165
+            TERM@164..165
+              INTEGER_LIT@164..165 "2"
+    NEWLINE@165..166 "\n"
+    R_BRACE@166..167 "}"
+  NEWLINE@167..168 "\n"

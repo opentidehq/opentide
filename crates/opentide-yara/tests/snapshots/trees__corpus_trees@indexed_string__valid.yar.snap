@@ -1,0 +1,71 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/indexed_string__valid.yar
+---
+SOURCE_FILE@0..109
+  COMMENT@0..28 "// prod:indexed_strin ..."
+  NEWLINE@28..29 "\n"
+  RULE_DECL@29..108
+    RULE_KW@29..33 "rule"
+    WHITESPACE@33..34 " "
+    IDENT@34..35 "r"
+    WHITESPACE@35..36 " "
+    L_BRACE@36..37 "{"
+    NEWLINE@37..38 "\n"
+    WHITESPACE@38..40 "  "
+    PATTERNS_BLK@40..63
+      STRINGS_KW@40..47 "strings"
+      COLON@47..48 ":"
+      NEWLINE@48..49 "\n"
+      WHITESPACE@49..53 "    "
+      PATTERN_DEF@53..63
+        PATTERN_IDENT@53..55 "$a"
+        WHITESPACE@55..56 " "
+        EQUAL@56..57 "="
+        WHITESPACE@57..58 " "
+        STRING_LIT@58..63 "\"abc\""
+    NEWLINE@63..64 "\n"
+    WHITESPACE@64..66 "  "
+    CONDITION_BLK@66..106
+      CONDITION_KW@66..75 "condition"
+      COLON@75..76 ":"
+      NEWLINE@76..77 "\n"
+      WHITESPACE@77..81 "    "
+      BOOLEAN_EXPR@81..106
+        BOOLEAN_TERM@81..91
+          EXPR@81..86
+            TERM@81..86
+              PATTERN_OFFSET@81..83 "@a"
+              L_BRACKET@83..84 "["
+              EXPR@84..85
+                TERM@84..85
+                  INTEGER_LIT@84..85 "1"
+              R_BRACKET@85..86 "]"
+          WHITESPACE@86..87 " "
+          LT@87..88 "<"
+          WHITESPACE@88..89 " "
+          EXPR@89..91
+            TERM@89..91
+              INTEGER_LIT@89..91 "10"
+        WHITESPACE@91..92 " "
+        AND_KW@92..95 "and"
+        WHITESPACE@95..96 " "
+        BOOLEAN_TERM@96..106
+          EXPR@96..101
+            TERM@96..101
+              PATTERN_LENGTH@96..98 "!a"
+              L_BRACKET@98..99 "["
+              EXPR@99..100
+                TERM@99..100
+                  INTEGER_LIT@99..100 "1"
+              R_BRACKET@100..101 "]"
+          WHITESPACE@101..102 " "
+          EQ@102..104 "=="
+          WHITESPACE@104..105 " "
+          EXPR@105..106
+            TERM@105..106
+              INTEGER_LIT@105..106 "3"
+    NEWLINE@106..107 "\n"
+    R_BRACE@107..108 "}"
+  NEWLINE@108..109 "\n"

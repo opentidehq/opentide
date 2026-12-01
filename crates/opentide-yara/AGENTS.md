@@ -10,6 +10,22 @@ symbol table, types, the module catalogue and the profile's portability check,
 `scripts/engine/yara-modules`). Design, and each code with its source and its test:
 `docs/engine/YARA.md`.
 
+## Layout
+
+ADR 0017's layout (`docs/internal/adr/0017-language-crate-layout.md`), YARA's subset (§4): the
+syntax, lexer and grammar are `yara-x-parser`'s, and there is no `.ungram`. `src/lib.rs` (the API
+and `Engine`), `src/check.rs` (`Checker`, on the AST), `src/highlight.rs` (each CST token's
+capture), `src/assist.rs` (symbols, folding, definitions, references, hover, completion and
+signature help; also public as `editor`, its old path), `src/catalog.rs` and
+`src/catalog_model.rs`. Domain modules:
+
+- `src/cst.rs`: the adapter over `yara-x-parser`'s CST: the last parse per thread, its tokens,
+  folding and parenthesis pairs.
+- `src/errors.rs`: `yara-x-parser`'s errors as yara-1.0 codes.
+- `src/atoms.rs`: libyara's atom quality, behind `yara_slow_pattern`.
+- `src/regexp.rs`: YARA's regular expressions as YARA-X reads them (`yara_regexp`, the portability
+  check's YARA-X-only forms).
+
 ## Place
 
 foundation, tier 2: depends on opentide-core, -dataset and -highlight, and on `yara-x-parser` and
@@ -37,8 +53,10 @@ cargo nextest run --profile fast -p opentide-yara
 `tests/conformance.rs` holds the engine to the YARA-X verdicts recorded in
 `crates/testdata/conformance/yara/cases.json` (`scripts/engine/sync_yara_conformance.py`), with the
 exceptions of `crates/testdata/oracles/exceptions.toml`; `tests/codes.rs` and `tests/document.rs`
-the codes and the editor features; `tests/external_corpus.rs` the public rules (left out of the
-fast profile). The live `yara-x` wheel runs in `scripts/engine/ci-oracle.sh` (`oracle.yml`).
+the codes and the editor features; `tests/keywords.rs` the `KEYWORDS` table of opentide-highlight
+against YARA-X's tokens and the highlight; `tests/trees.rs` YARA-X's CST of each corpus file
+(snapshots); `tests/long_runs.rs` the CST's editor features on long and deep input on a 1 MB stack;
+`tests/external_corpus.rs` the public rules (left out of the fast profile). The live `yara-x` wheel runs in `scripts/engine/ci-oracle.sh` (`oracle.yml`).
 
 ## Do not
 

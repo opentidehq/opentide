@@ -1,0 +1,82 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/call_expression__valid.yar
+---
+SOURCE_FILE@0..129
+  COMMENT@0..29 "// prod:call_expressi ..."
+  NEWLINE@29..30 "\n"
+  IMPORT_STMT@30..43
+    IMPORT_KW@30..36 "import"
+    WHITESPACE@36..37 " "
+    STRING_LIT@37..43 "\"math\""
+  NEWLINE@43..44 "\n"
+  NEWLINE@44..45 "\n"
+  RULE_DECL@45..128
+    RULE_KW@45..49 "rule"
+    WHITESPACE@49..50 " "
+    IDENT@50..51 "r"
+    WHITESPACE@51..52 " "
+    L_BRACE@52..53 "{"
+    NEWLINE@53..54 "\n"
+    WHITESPACE@54..56 "  "
+    CONDITION_BLK@56..126
+      CONDITION_KW@56..65 "condition"
+      COLON@65..66 ":"
+      NEWLINE@66..67 "\n"
+      WHITESPACE@67..71 "    "
+      BOOLEAN_EXPR@71..126
+        BOOLEAN_TERM@71..90
+          EXPR@71..80
+            TERM@71..80
+              PRIMARY_EXPR@71..80
+                FUNC_CALL@71..80
+                  IDENT@71..77 "uint16"
+                  L_PAREN@77..78 "("
+                  BOOLEAN_EXPR@78..79
+                    BOOLEAN_TERM@78..79
+                      EXPR@78..79
+                        TERM@78..79
+                          INTEGER_LIT@78..79 "0"
+                  R_PAREN@79..80 ")"
+          WHITESPACE@80..81 " "
+          EQ@81..83 "=="
+          WHITESPACE@83..84 " "
+          EXPR@84..90
+            TERM@84..90
+              INTEGER_LIT@84..90 "0x5A4D"
+        WHITESPACE@90..91 " "
+        AND_KW@91..94 "and"
+        WHITESPACE@94..95 " "
+        BOOLEAN_TERM@95..126
+          EXPR@95..120
+            TERM@95..120
+              PRIMARY_EXPR@95..99
+                IDENT@95..99 "math"
+              DOT@99..100 "."
+              PRIMARY_EXPR@100..120
+                FUNC_CALL@100..120
+                  IDENT@100..107 "entropy"
+                  L_PAREN@107..108 "("
+                  BOOLEAN_EXPR@108..109
+                    BOOLEAN_TERM@108..109
+                      EXPR@108..109
+                        TERM@108..109
+                          INTEGER_LIT@108..109 "0"
+                  COMMA@109..110 ","
+                  WHITESPACE@110..111 " "
+                  BOOLEAN_EXPR@111..119
+                    BOOLEAN_TERM@111..119
+                      EXPR@111..119
+                        TERM@111..119
+                          FILESIZE_KW@111..119 "filesize"
+                  R_PAREN@119..120 ")"
+          WHITESPACE@120..121 " "
+          GT@121..122 ">"
+          WHITESPACE@122..123 " "
+          EXPR@123..126
+            TERM@123..126
+              FLOAT_LIT@123..126 "7.0"
+    NEWLINE@126..127 "\n"
+    R_BRACE@127..128 "}"
+  NEWLINE@128..129 "\n"

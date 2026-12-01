@@ -1,0 +1,53 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/and_expression__valid.yar
+---
+SOURCE_FILE@0..103
+  COMMENT@0..28 "// prod:and_expressio ..."
+  NEWLINE@28..29 "\n"
+  RULE_DECL@29..102
+    RULE_KW@29..33 "rule"
+    WHITESPACE@33..34 " "
+    IDENT@34..35 "r"
+    WHITESPACE@35..36 " "
+    L_BRACE@36..37 "{"
+    NEWLINE@37..38 "\n"
+    WHITESPACE@38..40 "  "
+    PATTERNS_BLK@40..63
+      STRINGS_KW@40..47 "strings"
+      COLON@47..48 ":"
+      NEWLINE@48..49 "\n"
+      WHITESPACE@49..53 "    "
+      PATTERN_DEF@53..63
+        PATTERN_IDENT@53..55 "$a"
+        WHITESPACE@55..56 " "
+        EQUAL@56..57 "="
+        WHITESPACE@57..58 " "
+        STRING_LIT@58..63 "\"abc\""
+    NEWLINE@63..64 "\n"
+    WHITESPACE@64..66 "  "
+    CONDITION_BLK@66..100
+      CONDITION_KW@66..75 "condition"
+      COLON@75..76 ":"
+      NEWLINE@76..77 "\n"
+      WHITESPACE@77..81 "    "
+      BOOLEAN_EXPR@81..100
+        BOOLEAN_TERM@81..83
+          PATTERN_IDENT@81..83 "$a"
+        WHITESPACE@83..84 " "
+        AND_KW@84..87 "and"
+        WHITESPACE@87..88 " "
+        BOOLEAN_TERM@88..100
+          EXPR@88..96
+            TERM@88..96
+              FILESIZE_KW@88..96 "filesize"
+          WHITESPACE@96..97 " "
+          GT@97..98 ">"
+          WHITESPACE@98..99 " "
+          EXPR@99..100
+            TERM@99..100
+              INTEGER_LIT@99..100 "0"
+    NEWLINE@100..101 "\n"
+    R_BRACE@101..102 "}"
+  NEWLINE@102..103 "\n"

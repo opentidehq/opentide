@@ -1,0 +1,58 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/hex_alternative__invalid.yar
+---
+SOURCE_FILE@0..103
+  COMMENT@0..31 "// prod:hex_alternati ..."
+  NEWLINE@31..32 "\n"
+  RULE_DECL@32..102
+    RULE_KW@32..36 "rule"
+    WHITESPACE@36..37 " "
+    IDENT@37..38 "r"
+    WHITESPACE@38..39 " "
+    L_BRACE@39..40 "{"
+    NEWLINE@40..41 "\n"
+    WHITESPACE@41..43 "  "
+    ERROR@43..60
+      STRINGS_KW@43..50 "strings"
+      COLON@50..51 ":"
+      NEWLINE@51..52 "\n"
+      WHITESPACE@52..56 "    "
+      ERROR@56..60
+        PATTERN_IDENT@56..58 "$h"
+        WHITESPACE@58..59 " "
+        EQUAL@59..60 "="
+    WHITESPACE@60..61 " "
+    ERROR@61..80
+      L_BRACE@61..62 "{"
+      WHITESPACE@62..63 " "
+      HEX_BYTE@63..65 "4D"
+      WHITESPACE@65..66 " "
+      L_PAREN@66..67 "("
+      WHITESPACE@67..68 " "
+      HEX_BYTE@68..70 "5A"
+      WHITESPACE@70..71 " "
+      PIPE@71..72 "|"
+      WHITESPACE@72..73 " "
+      HEX_BYTE@73..75 "5B"
+      WHITESPACE@75..76 " "
+      HEX_BYTE@76..78 "90"
+      WHITESPACE@78..79 " "
+      R_BRACE@79..80 "}"
+    NEWLINE@80..81 "\n"
+    WHITESPACE@81..83 "  "
+    CONDITION_BLK@83..100
+      CONDITION_KW@83..92 "condition"
+      COLON@92..93 ":"
+      NEWLINE@93..94 "\n"
+      WHITESPACE@94..98 "    "
+      BOOLEAN_EXPR@98..100
+        BOOLEAN_TERM@98..100
+          PATTERN_IDENT@98..100 "$h"
+    NEWLINE@100..101 "\n"
+    R_BRACE@101..102 "}"
+  NEWLINE@102..103 "\n"
+
+ERRORS:
+- [79..80]: expecting `[`, BYTE, `(`, `|` or `)`, found `}`

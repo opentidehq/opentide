@@ -1,0 +1,49 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/parenthesized_primary__valid.yar
+---
+SOURCE_FILE@0..88
+  COMMENT@0..35 "// prod:parenthesized ..."
+  NEWLINE@35..36 "\n"
+  RULE_DECL@36..87
+    RULE_KW@36..40 "rule"
+    WHITESPACE@40..41 " "
+    IDENT@41..42 "r"
+    WHITESPACE@42..43 " "
+    L_BRACE@43..44 "{"
+    NEWLINE@44..45 "\n"
+    WHITESPACE@45..47 "  "
+    CONDITION_BLK@47..85
+      CONDITION_KW@47..56 "condition"
+      COLON@56..57 ":"
+      NEWLINE@57..58 "\n"
+      WHITESPACE@58..62 "    "
+      BOOLEAN_EXPR@62..85
+        BOOLEAN_TERM@62..85
+          EXPR@62..80
+            TERM@62..76
+              L_PAREN@62..63 "("
+              EXPR@63..75
+                TERM@63..71
+                  FILESIZE_KW@63..71 "filesize"
+                WHITESPACE@71..72 " "
+                ADD@72..73 "+"
+                WHITESPACE@73..74 " "
+                TERM@74..75
+                  INTEGER_LIT@74..75 "1"
+              R_PAREN@75..76 ")"
+            WHITESPACE@76..77 " "
+            MUL@77..78 "*"
+            WHITESPACE@78..79 " "
+            TERM@79..80
+              INTEGER_LIT@79..80 "2"
+          WHITESPACE@80..81 " "
+          GT@81..82 ">"
+          WHITESPACE@82..83 " "
+          EXPR@83..85
+            TERM@83..85
+              INTEGER_LIT@83..85 "10"
+    NEWLINE@85..86 "\n"
+    R_BRACE@86..87 "}"
+  NEWLINE@87..88 "\n"

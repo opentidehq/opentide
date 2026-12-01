@@ -1,0 +1,46 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/not_expression__invalid.yar
+---
+SOURCE_FILE@0..92
+  COMMENT@0..30 "// prod:not_expressio ..."
+  NEWLINE@30..31 "\n"
+  RULE_DECL@31..91
+    RULE_KW@31..35 "rule"
+    WHITESPACE@35..36 " "
+    IDENT@36..37 "r"
+    WHITESPACE@37..38 " "
+    L_BRACE@38..39 "{"
+    NEWLINE@39..40 "\n"
+    WHITESPACE@40..42 "  "
+    PATTERNS_BLK@42..65
+      STRINGS_KW@42..49 "strings"
+      COLON@49..50 ":"
+      NEWLINE@50..51 "\n"
+      WHITESPACE@51..55 "    "
+      PATTERN_DEF@55..65
+        PATTERN_IDENT@55..57 "$a"
+        WHITESPACE@57..58 " "
+        EQUAL@58..59 "="
+        WHITESPACE@59..60 " "
+        STRING_LIT@60..65 "\"abc\""
+    NEWLINE@65..66 "\n"
+    WHITESPACE@66..68 "  "
+    CONDITION_BLK@68..89
+      CONDITION_KW@68..77 "condition"
+      COLON@77..78 ":"
+      NEWLINE@78..79 "\n"
+      WHITESPACE@79..83 "    "
+      BOOLEAN_EXPR@83..85
+        BOOLEAN_TERM@83..85
+          PATTERN_IDENT@83..85 "$a"
+      WHITESPACE@85..86 " "
+      ERROR@86..89
+        NOT_KW@86..89 "not"
+    NEWLINE@89..90 "\n"
+    R_BRACE@90..91 "}"
+  NEWLINE@91..92 "\n"
+
+ERRORS:
+- [86..89]: expecting `at`, `in`, operator or `}`, found `not`

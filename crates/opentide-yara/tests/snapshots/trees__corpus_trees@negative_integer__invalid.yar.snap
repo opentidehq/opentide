@@ -1,0 +1,46 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/negative_integer__invalid.yar
+---
+SOURCE_FILE@0..92
+  COMMENT@0..32 "// prod:negative_inte ..."
+  NEWLINE@32..33 "\n"
+  RULE_DECL@33..91
+    RULE_KW@33..37 "rule"
+    WHITESPACE@37..38 " "
+    IDENT@38..39 "r"
+    WHITESPACE@39..40 " "
+    L_BRACE@40..41 "{"
+    NEWLINE@41..42 "\n"
+    WHITESPACE@42..44 "  "
+    ERROR@44..62
+      META_KW@44..48 "meta"
+      COLON@48..49 ":"
+      NEWLINE@49..50 "\n"
+      WHITESPACE@50..54 "    "
+      ERROR@54..62
+        IDENT@54..60 "offset"
+        WHITESPACE@60..61 " "
+        EQUAL@61..62 "="
+    WHITESPACE@62..63 " "
+    ERROR@63..67
+      HYPHEN@63..64 "-"
+      HYPHEN@64..65 "-"
+      INTEGER_LIT@65..67 "10"
+    NEWLINE@67..68 "\n"
+    WHITESPACE@68..70 "  "
+    CONDITION_BLK@70..89
+      CONDITION_KW@70..79 "condition"
+      COLON@79..80 ":"
+      NEWLINE@80..81 "\n"
+      WHITESPACE@81..85 "    "
+      BOOLEAN_EXPR@85..89
+        BOOLEAN_TERM@85..89
+          TRUE_KW@85..89 "true"
+    NEWLINE@89..90 "\n"
+    R_BRACE@90..91 "}"
+  NEWLINE@91..92 "\n"
+
+ERRORS:
+- [64..65]: expecting INTEGER or FLOAT, found `-`

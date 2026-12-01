@@ -1,0 +1,39 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/unary_expression__valid.yar
+---
+SOURCE_FILE@0..67
+  COMMENT@0..30 "// prod:unary_express ..."
+  NEWLINE@30..31 "\n"
+  RULE_DECL@31..66
+    RULE_KW@31..35 "rule"
+    WHITESPACE@35..36 " "
+    IDENT@36..37 "r"
+    WHITESPACE@37..38 " "
+    L_BRACE@38..39 "{"
+    NEWLINE@39..40 "\n"
+    WHITESPACE@40..42 "  "
+    CONDITION_BLK@42..64
+      CONDITION_KW@42..51 "condition"
+      COLON@51..52 ":"
+      NEWLINE@52..53 "\n"
+      WHITESPACE@53..57 "    "
+      BOOLEAN_EXPR@57..64
+        BOOLEAN_TERM@57..64
+          EXPR@57..59
+            TERM@57..59
+              MINUS@57..58 "-"
+              TERM@58..59
+                INTEGER_LIT@58..59 "1"
+          WHITESPACE@59..60 " "
+          LT@60..61 "<"
+          WHITESPACE@61..62 " "
+          EXPR@62..64
+            TERM@62..64
+              BITWISE_NOT@62..63 "~"
+              TERM@63..64
+                INTEGER_LIT@63..64 "0"
+    NEWLINE@64..65 "\n"
+    R_BRACE@65..66 "}"
+  NEWLINE@66..67 "\n"

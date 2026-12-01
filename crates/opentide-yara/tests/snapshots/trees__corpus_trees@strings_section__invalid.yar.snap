@@ -1,0 +1,35 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/strings_section__invalid.yar
+---
+SOURCE_FILE@0..76
+  COMMENT@0..31 "// prod:strings_secti ..."
+  NEWLINE@31..32 "\n"
+  RULE_DECL@32..75
+    RULE_KW@32..36 "rule"
+    WHITESPACE@36..37 " "
+    IDENT@37..38 "r"
+    WHITESPACE@38..39 " "
+    L_BRACE@39..40 "{"
+    NEWLINE@40..41 "\n"
+    WHITESPACE@41..43 "  "
+    ERROR@43..54
+      STRINGS_KW@43..50 "strings"
+      COLON@50..51 ":"
+      NEWLINE@51..52 "\n"
+      WHITESPACE@52..54 "  "
+    CONDITION_BLK@54..73
+      CONDITION_KW@54..63 "condition"
+      COLON@63..64 ":"
+      NEWLINE@64..65 "\n"
+      WHITESPACE@65..69 "    "
+      BOOLEAN_EXPR@69..73
+        BOOLEAN_TERM@69..73
+          TRUE_KW@69..73 "true"
+    NEWLINE@73..74 "\n"
+    R_BRACE@74..75 "}"
+  NEWLINE@75..76 "\n"
+
+ERRORS:
+- [54..63]: expecting pattern identifier, found `condition`

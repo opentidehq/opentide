@@ -1,0 +1,33 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/rule_modifier__invalid.yar
+---
+SOURCE_FILE@0..70
+  COMMENT@0..29 "// prod:rule_modifier ..."
+  NEWLINE@29..30 "\n"
+  ERROR@30..36
+    IDENT@30..36 "public"
+  WHITESPACE@36..37 " "
+  RULE_DECL@37..69
+    RULE_KW@37..41 "rule"
+    WHITESPACE@41..42 " "
+    IDENT@42..43 "r"
+    WHITESPACE@43..44 " "
+    L_BRACE@44..45 "{"
+    NEWLINE@45..46 "\n"
+    WHITESPACE@46..48 "  "
+    CONDITION_BLK@48..67
+      CONDITION_KW@48..57 "condition"
+      COLON@57..58 ":"
+      NEWLINE@58..59 "\n"
+      WHITESPACE@59..63 "    "
+      BOOLEAN_EXPR@63..67
+        BOOLEAN_TERM@63..67
+          TRUE_KW@63..67 "true"
+    NEWLINE@67..68 "\n"
+    R_BRACE@68..69 "}"
+  NEWLINE@69..70 "\n"
+
+ERRORS:
+- [30..36]: expecting import statement or rule definition

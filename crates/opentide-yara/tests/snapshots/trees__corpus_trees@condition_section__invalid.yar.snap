@@ -1,0 +1,25 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/condition_section__invalid.yar
+---
+SOURCE_FILE@0..58
+  COMMENT@0..33 "// prod:condition_sec ..."
+  NEWLINE@33..34 "\n"
+  RULE_DECL@34..57
+    RULE_KW@34..38 "rule"
+    WHITESPACE@38..39 " "
+    IDENT@39..40 "r"
+    WHITESPACE@40..41 " "
+    L_BRACE@41..42 "{"
+    NEWLINE@42..43 "\n"
+    WHITESPACE@43..45 "  "
+    CONDITION_BLK@45..56
+      CONDITION_KW@45..54 "condition"
+      COLON@54..55 ":"
+      NEWLINE@55..56 "\n"
+    R_BRACE@56..57 "}"
+  NEWLINE@57..58 "\n"
+
+ERRORS:
+- [56..57]: expecting expression or identifier, found `}`

@@ -1,0 +1,37 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/arithmetic_expression__invalid.yar
+---
+SOURCE_FILE@0..86
+  COMMENT@0..37 "// prod:arithmetic_ex ..."
+  NEWLINE@37..38 "\n"
+  RULE_DECL@38..85
+    RULE_KW@38..42 "rule"
+    WHITESPACE@42..43 " "
+    IDENT@43..44 "r"
+    WHITESPACE@44..45 " "
+    L_BRACE@45..46 "{"
+    NEWLINE@46..47 "\n"
+    WHITESPACE@47..49 "  "
+    CONDITION_BLK@49..83
+      CONDITION_KW@49..58 "condition"
+      COLON@58..59 ":"
+      NEWLINE@59..60 "\n"
+      WHITESPACE@60..64 "    "
+      BOOLEAN_EXPR@64..72
+        BOOLEAN_TERM@64..72
+          EXPR@64..72
+            TERM@64..72
+              FILESIZE_KW@64..72 "filesize"
+      WHITESPACE@72..73 " "
+      ERROR@73..83
+        ASTERISK@73..74 "*"
+        WHITESPACE@74..75 " "
+        UNKNOWN@75..83 "/ 2 == 1"
+    NEWLINE@83..84 "\n"
+    R_BRACE@84..85 "}"
+  NEWLINE@85..86 "\n"
+
+ERRORS:
+- [75..83]: unclosed regular expression

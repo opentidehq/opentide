@@ -1,0 +1,35 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/float__valid.yar
+---
+SOURCE_FILE@0..59
+  COMMENT@0..19 "// prod:float valid"
+  NEWLINE@19..20 "\n"
+  RULE_DECL@20..58
+    RULE_KW@20..24 "rule"
+    WHITESPACE@24..25 " "
+    IDENT@25..26 "r"
+    WHITESPACE@26..27 " "
+    L_BRACE@27..28 "{"
+    NEWLINE@28..29 "\n"
+    WHITESPACE@29..31 "  "
+    CONDITION_BLK@31..56
+      CONDITION_KW@31..40 "condition"
+      COLON@40..41 ":"
+      NEWLINE@41..42 "\n"
+      WHITESPACE@42..46 "    "
+      BOOLEAN_EXPR@46..56
+        BOOLEAN_TERM@46..56
+          EXPR@46..49
+            TERM@46..49
+              FLOAT_LIT@46..49 "1.5"
+          WHITESPACE@49..50 " "
+          LT@50..51 "<"
+          WHITESPACE@51..52 " "
+          EXPR@52..56
+            TERM@52..56
+              FLOAT_LIT@52..56 "2.25"
+    NEWLINE@56..57 "\n"
+    R_BRACE@57..58 "}"
+  NEWLINE@58..59 "\n"
