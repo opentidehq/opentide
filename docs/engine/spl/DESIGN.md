@@ -27,7 +27,7 @@ Citations:
 | **Data models** | `data/catalogs/spl/datamodels.toml` | `from datamodel=`; prefixed fields |
 | **Macros** | `data/catalogs/spl/macros.toml` | `` `drop_dm_object_name` `` hover + completion |
 | **Command options** | `data/catalogs/spl/command-options.toml` | argument completion and signature help |
-| Parser | `crates/opentide-spl/src/syntax/` and `spl.ungram` (on `opentide-parse`) | macros ≠ comments; dotted fields; subsearches |
+| Parser | `crates/opentide-spl/src/lexer.rs`, `src/parser.rs` and `src/parser/`, and `spl.ungram` (on `opentide-parse`) | macros ≠ comments; dotted fields; subsearches |
 | HighlightSpec | `highlights/spec.toml` | `macro` capture (added in 0.2.0) |
 
 CrowdStrike is unrelated. Control/app commands (`dbxquery`, …) stay out of v1.

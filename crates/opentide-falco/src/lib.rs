@@ -252,6 +252,31 @@ pub fn quoted_bytes_scanned() -> usize {
     lexer::quoted_bytes_scanned()
 }
 
+/// The lexemes of `source`, each its kind and byte range: what `tests/lexer_corpus.rs`
+/// reads. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_lex(source: &str) -> Vec<(SyntaxKind, std::ops::Range<usize>)> {
+    lexer::lex(source)
+        .into_iter()
+        .map(|l| (SyntaxKind::from_raw(l.kind), l.range.into()))
+        .collect()
+}
+
+/// The text of `source`'s tree, its syntax errors and its depth in nodes: what
+/// `tests/parser_corpus.rs` and `tests/parser_depth.rs` read. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError>, usize) {
+    let (root, parse) = cst::parse(source);
+    (root.to_string(), parse.errors, parse.depth)
+}
+
+/// The tree's nesting limit (`cst.rs`): what `tests/parser_depth.rs` holds the grammar to.
+/// Not part of the API.
+#[doc(hidden)]
+pub const MAX_DEPTH: u32 = cst::MAX_DEPTH;
+
 /// libsinsp's AST of `source` read off its tree, as the analysis reads it,
 /// or `None` where the analysis runs libsinsp's parser instead: what
 /// `tests/lowering.rs` holds to [`parser::parse`]. Not part of the API.

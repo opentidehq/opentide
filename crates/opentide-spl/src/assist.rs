@@ -1,0 +1,688 @@
+//! Hover, completion and signature help, from the catalogs.
+
+use crate::{Catalog, CommandOption, FunctionRow, cim, declared};
+use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+
+fn complete_item(
+    label: impl Into<String>,
+    kind: &str,
+    detail: Option<String>,
+    docs: Option<String>,
+) -> CompletionItem {
+    let mut item = CompletionItem::new(label, kind);
+    if let Some(d) = detail {
+        item = item.with_detail(d);
+    }
+    if let Some(d) = docs {
+        item = item.with_docs(d);
+    }
+    item
+}
+
+fn last_command(before: &str) -> Option<String> {
+    let chunk = before
+        .rsplit('|')
+        .next()?
+        .trim_start()
+        .trim_start_matches('|')
+        .trim_start();
+    let op = chunk
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()?
+        .to_ascii_lowercase();
+    if op.is_empty() { None } else { Some(op) }
+}
+
+const AGGREGATE_COMMANDS: &[&str] = &[
+    "stats",
+    "eventstats",
+    "streamstats",
+    "tstats",
+    "chart",
+    "timechart",
+    "mstats",
+    "sistats",
+    "sichart",
+    "sitimechart",
+];
+
+fn aggregate_command(cmd: &str) -> bool {
+    AGGREGATE_COMMANDS.contains(&cmd)
+}
+
+/// `bucket` is the Search Reference alias of `bin` and takes the same arguments.
+fn argument_command(cmd: &str) -> &str {
+    match cmd {
+        "bucket" => "bin",
+        _ => cmd,
+    }
+}
+
+fn eval_command(cmd: &str) -> bool {
+    matches!(cmd, "eval" | "where" | "fieldformat")
+}
+
+fn field_command(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "tstats" | "stats" | "where" | "table" | "fields" | "eval"
+    )
+}
+
+fn option_is_clause(opt: &CommandOption) -> bool {
+    let name = opt.name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "from"
+            | "where"
+            | "by"
+            | "over"
+            | "output"
+            | "outputnew"
+            | "search"
+            | "flat"
+            | "acceleration_search"
+            | "search_string"
+            | "flat_string"
+            | "acceleration_search_string"
+            | "lookup"
+            | "savedsearch"
+            | "assignment"
+    ) || (opt.command.eq_ignore_ascii_case("from") && name == "datamodel")
+}
+
+fn option_fragment(opt: &CommandOption) -> String {
+    if option_is_clause(opt) {
+        format!("[{}]", opt.name)
+    } else {
+        format!("[{}=]", opt.name)
+    }
+}
+
+fn assigned_option<'a>(before: &str, catalog: &'a Catalog, cmd: &str) -> Option<&'a CommandOption> {
+    let left = before.trim_end().strip_suffix('=')?.trim_end();
+    let name = left
+        .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or("");
+    if name.is_empty() {
+        return None;
+    }
+    catalog
+        .options_for(argument_command(cmd))
+        .into_iter()
+        .find(|o| o.name.eq_ignore_ascii_case(name) && !o.values.is_empty())
+}
+
+pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
+    // An offset inside a character (a decoded escape) completes nothing.
+    let Some(before) = source.get(..offset.min(source.len())) else {
+        return Vec::new();
+    };
+    let catalog = Catalog::cached();
+    let trimmed = before.trim_end();
+    if trimmed.ends_with('`') && !trimmed.ends_with("```") {
+        return catalog
+            .macros
+            .iter()
+            .map(|m| {
+                complete_item(
+                    format!("`{}`", m.name.trim_matches('`')),
+                    "macro",
+                    m.docs.clone(),
+                    m.docs.clone(),
+                )
+            })
+            .collect();
+    }
+    if trimmed.to_ascii_lowercase().ends_with("datamodel=") {
+        return catalog
+            .datamodels
+            .iter()
+            .map(|d| complete_item(d.name.clone(), "type", d.docs.clone(), d.docs.clone()))
+            .collect();
+    }
+    if let Some(values) = cim::expected_values(source, before) {
+        return values
+            .iter()
+            .map(|v| complete_item(v.clone(), "enum", Some("CIM expected value".into()), None))
+            .collect();
+    }
+    if before.trim_end().ends_with('|') || before.ends_with("| ") {
+        return catalog
+            .commands
+            .iter()
+            .map(|c| complete_item(c.name.clone(), "command", c.docs.clone(), c.docs.clone()))
+            .collect();
+    }
+    if let Some(cmd) = last_command(before) {
+        if let Some(opt) = assigned_option(before, catalog, &cmd) {
+            return opt
+                .values
+                .iter()
+                .map(|v| {
+                    complete_item(
+                        v.clone(),
+                        "keyword",
+                        Some(format!("{cmd} {}=", opt.name)),
+                        opt.docs.clone(),
+                    )
+                })
+                .collect();
+        }
+        let opts = catalog.options_for(argument_command(&cmd));
+        let wants_fields = field_command(&cmd);
+        let wants_agg = aggregate_command(&cmd);
+        let wants_eval = eval_command(&cmd);
+        if !opts.is_empty() || wants_fields || wants_agg || wants_eval {
+            let mut items = Vec::new();
+            let mut seen = std::collections::BTreeSet::new();
+            for opt in &opts {
+                if seen.insert(opt.name.to_ascii_lowercase()) {
+                    items.push(complete_item(
+                        opt.name.clone(),
+                        "keyword",
+                        opt.docs.clone(),
+                        opt.citation.clone(),
+                    ));
+                }
+            }
+            if wants_agg {
+                for f in catalog
+                    .functions
+                    .iter()
+                    .filter(|f| f.kind.as_deref() == Some("aggregate"))
+                {
+                    if seen.insert(f.name.to_ascii_lowercase()) {
+                        items.push(complete_item(
+                            f.name.clone(),
+                            "function",
+                            f.signature.clone().or(f.docs.clone()),
+                            f.docs.clone(),
+                        ));
+                    }
+                }
+            } else if wants_eval {
+                for f in catalog
+                    .functions
+                    .iter()
+                    .filter(|f| f.kind.as_deref() != Some("aggregate"))
+                {
+                    if seen.insert(f.name.to_ascii_lowercase()) {
+                        items.push(complete_item(
+                            f.name.clone(),
+                            "function",
+                            f.signature.clone().or(f.docs.clone()),
+                            f.docs.clone(),
+                        ));
+                    }
+                }
+            }
+            if wants_fields {
+                for (dataset, column) in declared::declared_fields(source, catalog) {
+                    if seen.insert(column.name.to_ascii_lowercase()) {
+                        let detail = format!(
+                            "{dataset} ({})",
+                            column.type_name.as_deref().unwrap_or("field")
+                        );
+                        items.push(complete_item(
+                            column.name,
+                            "column",
+                            Some(detail),
+                            column.description,
+                        ));
+                    }
+                }
+                if let Some(dm) = catalog.active_datamodel(source) {
+                    for (prefixed, f) in cim::visible_fields(dm) {
+                        if seen.insert(prefixed.to_ascii_lowercase()) {
+                            items.push(complete_item(
+                                prefixed,
+                                "column",
+                                Some(format!("{} field", dm.name)),
+                                catalog.field(f).and_then(|row| row.docs.clone()),
+                            ));
+                        }
+                        if seen.insert(f.to_ascii_lowercase()) {
+                            items.push(complete_item(
+                                f,
+                                "column",
+                                Some(format!("{} field", dm.name)),
+                                catalog.field(f).and_then(|row| row.docs.clone()),
+                            ));
+                        }
+                    }
+                }
+                for field in &catalog.fields {
+                    if seen.insert(field.name.to_ascii_lowercase()) {
+                        items.push(complete_item(
+                            field.name.clone(),
+                            "column",
+                            Some(field.kind.clone().unwrap_or_else(|| "field".into())),
+                            field.docs.clone(),
+                        ));
+                    }
+                }
+            }
+            if cmd == "tstats" {
+                for m in &catalog.macros {
+                    let label = format!("`{}`", m.name.trim_matches('`'));
+                    if seen.insert(label.to_ascii_lowercase()) {
+                        items.push(complete_item(
+                            label,
+                            "macro",
+                            m.docs.clone(),
+                            m.docs.clone(),
+                        ));
+                    }
+                }
+            }
+            if !items.is_empty() {
+                return items;
+            }
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    catalog
+        .functions
+        .iter()
+        .filter(|f| seen.insert(f.name.to_ascii_lowercase()))
+        .map(|f| {
+            complete_item(
+                f.name.clone(),
+                "function",
+                f.signature.clone().or(f.docs.clone()),
+                f.docs.clone(),
+            )
+        })
+        .collect()
+}
+
+pub(crate) fn spl_word_at(source: &str, offset: usize) -> Option<String> {
+    let bytes = source.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut i = offset.min(bytes.len().saturating_sub(1));
+    while i > 0 && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'.' | b'`')) {
+        i -= 1;
+    }
+    if !(bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'`')) {
+        i += 1;
+    }
+    let mut j = offset.min(bytes.len());
+    while j < bytes.len()
+        && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'_' | b'.' | b'`'))
+    {
+        j += 1;
+    }
+    if i >= j {
+        None
+    } else {
+        #[expect(
+            clippy::string_slice,
+            reason = "with `i < j`, `i..j` is a run of ASCII name bytes: char boundaries"
+        )]
+        let word = &source[i..j];
+        Some(word.to_string())
+    }
+}
+
+/// Hover at byte `offset` of `source` (an LSP host converts the editor's
+/// UTF-16 position once, with `opentide_core::position_to_offset`).
+pub fn hover(source: &str, offset: usize) -> Option<String> {
+    let offset = offset.min(source.len());
+    // An offset inside a character (a decoded escape) has nothing to show.
+    let before = source.get(..offset)?;
+    let catalog = Catalog::cached();
+    let word = spl_word_at(source, offset)?;
+    let macro_name = word.trim_matches('`');
+    if let Some(m) = catalog.macro_named(macro_name) {
+        let mut md = format!(
+            "**`{}`** (search macro)\n\n{}",
+            m.name,
+            m.docs.clone().unwrap_or_default()
+        );
+        if let Some(s) = &m.signature {
+            md.push_str(&format!("\n\n`{s}`"));
+        }
+        return Some(md);
+    }
+    if let Some(cmd) = last_command(before)
+        && let Some(opt) = catalog
+            .options_for(argument_command(&cmd))
+            .into_iter()
+            .find(|o| o.name.eq_ignore_ascii_case(&word))
+    {
+        return Some(option_markdown(opt));
+    }
+    if let Some(c) = catalog.command(&word) {
+        let source_label = c.app.as_deref().unwrap_or("searchbnf");
+        let citation = c
+            .citation
+            .as_deref()
+            .map(|c| format!("\n\n[{source_label}]({c})"))
+            .unwrap_or_default();
+        let kind = match &c.app {
+            Some(app) => format!("{}, {app} app", c.kind),
+            None => c.kind.clone(),
+        };
+        return Some(format!(
+            "**{}** ({kind})\n\n{}{citation}",
+            c.name,
+            c.docs.clone().unwrap_or_default()
+        ));
+    }
+    let aggregate = last_command(before).is_some_and(|cmd| aggregate_command(&cmd));
+    if let Some(f) = catalog.function_in_context(&word, aggregate) {
+        return Some(function_markdown(f));
+    }
+    if let Some(d) = catalog.datamodel(&word) {
+        return Some(format!(
+            "**{}** CIM data model (prefix `{}`)\n\n{}",
+            d.name,
+            d.prefix,
+            d.docs.clone().unwrap_or_default()
+        ));
+    }
+    if let Some((dataset, column)) = declared::declared_fields(source, catalog)
+        .into_iter()
+        .find(|(_, c)| c.name == word)
+    {
+        let mut md = format!(
+            "**{}** field (`{}`), declared in visibility.toml on `{dataset}`",
+            column.name,
+            column.type_name.as_deref().unwrap_or("field")
+        );
+        if let Some(description) = &column.description {
+            md.push_str(&format!("\n\n{description}"));
+        }
+        return Some(md);
+    }
+    if let Some(field) = catalog.field(&word) {
+        let models = field.models.join(", ");
+        let mut md = format!(
+            "**{}** field ({})\n\n{}",
+            field.name,
+            field.kind.as_deref().unwrap_or("cim"),
+            field.docs.clone().unwrap_or_default()
+        );
+        if !models.is_empty() {
+            md.push_str(&format!("\n\nModels: {models}"));
+        }
+        return Some(md);
+    }
+    None
+}
+
+fn function_markdown(f: &FunctionRow) -> String {
+    let kind = f.kind.clone().unwrap_or_else(|| "function".into());
+    let mut md = format!(
+        "**{}** ({})\n\n{}",
+        f.name,
+        kind,
+        f.docs.clone().unwrap_or_default()
+    );
+    if let Some(s) = &f.signature {
+        md.push_str(&format!("\n\n`{s}`"));
+    }
+    if let Some(c) = &f.citation {
+        md.push_str(&format!("\n\n[Search Reference]({c})"));
+    }
+    md
+}
+
+fn option_markdown(opt: &CommandOption) -> String {
+    let mut md = format!(
+        "**{}** (`{}` argument)\n\n{}",
+        opt.name,
+        opt.command,
+        opt.docs.clone().unwrap_or_default()
+    );
+    if !opt.values.is_empty() {
+        md.push_str(&format!("\n\nValues: {}", opt.values.join(", ")));
+    }
+    if let Some(c) = &opt.citation {
+        md.push_str(&format!("\n\n[Search Reference]({c})"));
+    }
+    md
+}
+
+pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
+    // An offset inside a character (a decoded escape) has nothing to show.
+    let before = source.get(..offset.min(source.len()))?;
+    let catalog = Catalog::cached();
+    if let Some((name, active)) = innermost_call(before) {
+        let cmd = last_command(before);
+        let same_as_command = cmd.as_ref().is_some_and(|c| c.eq_ignore_ascii_case(&name));
+        if !same_as_command {
+            let aggregate = cmd.as_ref().is_some_and(|c| aggregate_command(c));
+            if let Some(f) = catalog.function_in_context(&name, aggregate)
+                && let Some(help) = function_signature(f, active)
+            {
+                return Some(help);
+            }
+        }
+        if let Some(m) = catalog.macro_named(&name) {
+            let label = m
+                .signature
+                .clone()
+                .unwrap_or_else(|| format!("`{}`", m.name));
+            return Some(signature_from_label(label, m.docs.clone(), active));
+        }
+    }
+    let cmd = last_command(before)?;
+    command_signature(catalog, &cmd, before)
+}
+
+fn function_signature(f: &FunctionRow, active: u32) -> Option<SignatureHelp> {
+    let label = f.signature.clone()?;
+    if !label.contains('(') {
+        return None;
+    }
+    Some(signature_from_label(label, f.docs.clone(), active))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a signature has a handful of parameters, far below u32::MAX"
+)]
+fn signature_from_label(
+    label: String,
+    documentation: Option<String>,
+    active: u32,
+) -> SignatureHelp {
+    let parameters = parameters_from_signature(&label);
+    let active = if parameters.is_empty() {
+        0
+    } else {
+        active.min(parameters.len().saturating_sub(1) as u32)
+    };
+    SignatureHelp {
+        signatures: vec![SignatureInformation {
+            label,
+            documentation,
+            parameters,
+        }],
+        active_signature: 0,
+        active_parameter: active,
+    }
+}
+
+fn command_signature(catalog: &Catalog, cmd: &str, before: &str) -> Option<SignatureHelp> {
+    let opts = catalog.options_for(argument_command(cmd));
+    if opts.is_empty() {
+        return None;
+    }
+    let label = format!(
+        "{cmd} {}",
+        opts.iter()
+            .map(|opt| option_fragment(opt))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let parameters = opts
+        .iter()
+        .map(|opt| ParameterInformation {
+            label: opt.name.clone(),
+            documentation: opt.docs.clone(),
+        })
+        .collect();
+    let row = catalog.command(cmd);
+    let mut documentation = row.and_then(|c| c.docs.clone());
+    if let Some(citation) = row.and_then(|c| c.citation.clone()) {
+        let line = format!("[Search Reference]({citation})");
+        documentation = Some(match documentation {
+            Some(docs) if !docs.is_empty() => format!("{docs}\n\n{line}"),
+            _ => line,
+        });
+    }
+    Some(SignatureHelp {
+        signatures: vec![SignatureInformation {
+            label,
+            documentation,
+            parameters,
+        }],
+        active_signature: 0,
+        active_parameter: active_option(before, &opts),
+    })
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "an index into one command's options, a handful"
+)]
+fn active_option(before: &str, opts: &[&CommandOption]) -> u32 {
+    let lower = before.to_ascii_lowercase();
+    let mut best: Option<(usize, u32)> = None;
+    for (i, opt) in opts.iter().enumerate() {
+        let needle = opt.name.to_ascii_lowercase();
+        if let Some(pos) = rfind_word(&lower, &needle)
+            && best.map(|(at, _)| pos >= at).unwrap_or(true)
+        {
+            best = Some((pos, i as u32));
+        }
+    }
+    best.map(|(_, index)| index).unwrap_or(0)
+}
+
+fn rfind_word(haystack: &str, needle: &str) -> Option<usize> {
+    let bytes = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() || needle.len() > bytes.len() {
+        return None;
+    }
+    let mut i = bytes.len() - needle.len();
+    loop {
+        if &bytes[i..i + needle.len()] == needle {
+            let before_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            let after = i + needle.len();
+            let after_ok = after == bytes.len() || !bytes[after].is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                return Some(i);
+            }
+        }
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+    }
+    None
+}
+
+pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
+    let bytes = before.as_bytes();
+    let mut depth = 0i32;
+    let mut open = None;
+    for (i, b) in bytes.iter().enumerate().rev() {
+        match b {
+            b')' => depth += 1,
+            b'(' => {
+                if depth == 0 {
+                    open = Some(i);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    let open = open?;
+    let mut i = open;
+    while i > 0 {
+        let c = bytes[i - 1];
+        if c.is_ascii_alphanumeric() || c == b'_' || c == b'`' {
+            i -= 1;
+        } else {
+            break;
+        }
+    }
+    #[expect(
+        clippy::string_slice,
+        reason = "`i` and `open` index ASCII bytes (name bytes or the `(`): char boundaries"
+    )]
+    let (name, inside) = (&before[i..open], &before[open + 1..]);
+    let name = name.trim_matches('`').to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let mut commas = 0u32;
+    let mut nested = 0i32;
+    for b in inside.bytes() {
+        match b {
+            b'(' => nested += 1,
+            b')' => nested -= 1,
+            b',' if nested == 0 => commas += 1,
+            _ => {}
+        }
+    }
+    Some((name, commas))
+}
+
+pub(crate) fn parameters_from_signature(sig: &str) -> Vec<ParameterInformation> {
+    let Some((head, rest)) = sig.split_once('(') else {
+        return Vec::new();
+    };
+    // Up to the last `)`, which must come after the `(`.
+    let inner = match rest.rsplit_once(')') {
+        Some((inner, _)) => inner,
+        None if head.contains(')') => return Vec::new(),
+        None => rest,
+    };
+    if inner.is_empty() {
+        return Vec::new();
+    }
+    let mut params = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for ch in inner.chars() {
+        match ch {
+            '(' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            ')' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            ',' if depth == 0 => {
+                push_param(&mut params, &cur);
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    push_param(&mut params, &cur);
+    params
+}
+
+fn push_param(out: &mut Vec<ParameterInformation>, raw: &str) {
+    let label = raw.trim();
+    if label.is_empty() {
+        return;
+    }
+    out.push(ParameterInformation {
+        label: label.to_string(),
+        documentation: None,
+    });
+}

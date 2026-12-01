@@ -8,7 +8,7 @@
 //! recursive-descent parser that follows the specification's reference
 //! checker, and the field catalogue from Exabeam's
 //! Common Information Model ([`catalog`]). A parser on `opentide-parse`
-//! (`cst`), which accepts what `grammars/tree-sitter-opentide-exabeam` accepts,
+//! (`parser`), which accepts what `grammars/tree-sitter-opentide-exabeam` accepts,
 //! drives highlighting. See `docs/engine/EXABEAM.md`.
 //!
 //! Internal to opentide, with no stability promise: depend on the
@@ -27,13 +27,17 @@ pub mod assist;
 pub mod catalog;
 mod catalog_model;
 pub mod check;
-mod cst;
+mod highlight;
+mod lexer;
+mod parser;
 mod syntax;
 
 pub use assist::{completions, hover};
 pub use check::{Profile, check};
 #[doc(hidden)]
-pub use cst::{debug_parse, highlight_captures, tree_has_error};
+pub use highlight::highlight_captures;
+#[doc(hidden)]
+pub use parser::{debug_parse, tree_has_error};
 
 pub(crate) use opentide_core::codes;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex};
@@ -171,8 +175,38 @@ pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
 #[doc(hidden)]
 #[must_use]
 pub fn parses(source: &str) -> bool {
-    cst::parse(source).1.errors.is_empty()
+    parser::parse(source).1.errors.is_empty()
 }
+
+/// The pieces the lexer cuts `source` into, each its kind's `Debug` name and byte range: what
+/// `tests/lexer_corpus.rs` reads. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_lex(source: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    lexer::lex(source)
+        .into_iter()
+        .map(|l| {
+            (
+                format!("{:?}", syntax::SyntaxKind::from_raw(l.kind)),
+                l.range.into(),
+            )
+        })
+        .collect()
+}
+
+/// The text of `source`'s tree, its syntax errors and its depth in nodes: what
+/// `tests/parser_corpus.rs` and `tests/parser_depth.rs` read. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError>, usize) {
+    let (root, parse) = parser::parse(source);
+    (root.to_string(), parse.errors, parse.depth)
+}
+
+/// The tree's nesting limit (`parser.rs`): what `tests/parser_depth.rs` holds the parser
+/// to. Not part of the API.
+#[doc(hidden)]
+pub const MAX_DEPTH: u32 = parser::MAX_DEPTH;
 
 /// Whether the grammar reports an error in `source`, and the `Debug` names of
 /// the kinds of its tree, nodes and tokens in preorder: what the corpus gate of
@@ -180,7 +214,7 @@ pub fn parses(source: &str) -> bool {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_kinds(source: &str) -> (bool, Vec<String>) {
-    opentide_parse::debug_kinds::<syntax::Exabeam>(&cst::parse(source).1)
+    opentide_parse::debug_kinds::<syntax::Exabeam>(&parser::parse(source).1)
 }
 
 /// For each syntax error of `source`, the `Debug` names of the nodes it was recorded in: what
@@ -189,7 +223,7 @@ pub fn debug_kinds(source: &str) -> (bool, Vec<String>) {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_error_kinds(source: &str) -> Vec<Vec<String>> {
-    opentide_parse::debug_error_kinds::<syntax::Exabeam>(&cst::parse(source).1)
+    opentide_parse::debug_error_kinds::<syntax::Exabeam>(&parser::parse(source).1)
 }
 
 /// The `Debug` names of the node kinds the grammar declares, the error node

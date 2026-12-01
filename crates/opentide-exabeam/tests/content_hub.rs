@@ -82,7 +82,7 @@ fn published_correlation_rules() {
             }
             // A query the verdict parser finds no error in must parse, and
             // highlight as the verdict parser tokenizes it: the tree that
-            // highlights (`src/cst.rs`).
+            // highlights (`src/parser.rs`, `src/highlight.rs`).
             let tree_error = opentide_exabeam::tree_has_error(query);
             let clean = errors == 0;
             if tree_error && clean {

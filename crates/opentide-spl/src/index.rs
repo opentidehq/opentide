@@ -297,7 +297,7 @@ mod tests {
     fn lookups_on_the_bundled_catalog_scan_no_rows() {
         let catalog = Catalog::cached();
         let rows = ROWS_SCANNED.get();
-        let distances = crate::DISTANCES.get();
+        let distances = crate::catalog::DISTANCES.get();
         for name in [
             "stats",
             "EVAL",
@@ -321,9 +321,9 @@ mod tests {
                 .command_typos("averyunrelatedcommandname")
                 .is_empty()
         );
-        assert_eq!(crate::DISTANCES.get() - distances, 0);
+        assert_eq!(crate::catalog::DISTANCES.get() - distances, 0);
         // A near name is still measured, and found.
         assert!(catalog.command_typos("stast").contains(&"stats"));
-        assert!(crate::DISTANCES.get() - distances > 0);
+        assert!(crate::catalog::DISTANCES.get() - distances > 0);
     }
 }
