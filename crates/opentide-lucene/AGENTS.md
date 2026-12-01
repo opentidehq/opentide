@@ -32,6 +32,10 @@ value checks), and the dialects `graylog.rs` and `carbon_black.rs` (ADR 0015).
 cargo nextest run --profile fast -p opentide-lucene
 ```
 
+ADR 0017's tests: `tests/lexer_corpus.rs` (the lexemes tile every corpus file and its prefixes),
+`tests/parser_corpus.rs`, `tests/parser_depth.rs` (the nesting limit on a 1 MB stack),
+`tests/long_runs.rs`, `tests/keywords.rs` (the `KEYWORDS` table against the lexer and the
+highlight) and `tests/trees.rs` (snapshots in `tests/snapshots/`).
 `tests/lucene_queryparser_cases.rs` and `tests/regexp_oracle.rs` hold Lucene's own cases and
 recorded verdicts; `tests/external_carbon_black.rs` runs the converted SigmaHQ corpus;
 `tests/sigma_sweep.rs` is an opt-in sweep (`OPENTIDE_SIGMA_LUCENE`).

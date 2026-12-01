@@ -46,6 +46,37 @@ pub fn debug_parse(source: &str) -> String {
     parser::debug(source)
 }
 
+/// The `Debug` name of each lexeme's kind of `source`, with its byte range: what
+/// `tests/lexer_corpus.rs` and `tests/keywords.rs` read. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_lex(source: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    lexer::lex(source)
+        .iter()
+        .map(|l| {
+            let kind = syntax::SyntaxKind::from_raw(l.kind);
+            (format!("{kind:?}"), l.range.into())
+        })
+        .collect()
+}
+
+/// The text of the tree [`analyze`] parses of `source`, and the kind of each of its errors:
+/// what `tests/parser_depth.rs` reads. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::ErrorKind>) {
+    let (root, parse) = parser::parse(source);
+    (
+        root.to_string(),
+        parse.errors.iter().map(|e| e.kind).collect(),
+    )
+}
+
+/// The grammar's nesting limit (`(`, `field:(`): deeper is one `TooDeep` error. Not part of
+/// the API.
+#[doc(hidden)]
+pub const DEBUG_MAX_DEPTH: u32 = parser::MAX_DEPTH;
+
 /// `text[start..end]`, a range this crate computes: a token's bounds, a
 /// character's, or an ASCII byte's, so its ends are char boundaries. A range
 /// that is not fails a debug assertion and reads as empty.
