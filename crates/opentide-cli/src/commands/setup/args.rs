@@ -1,6 +1,6 @@
 //! The `setup` commands' options, from the clap derive structs of
 //! `tree.rs`: what a command takes is read off its typed struct, and
-//! `ArgMatches` is asked only where an option came from (`app.rs`).
+//! `ArgMatches` is asked only where an option came from (`app/setup.rs`).
 
 use clap::ValueEnum;
 
