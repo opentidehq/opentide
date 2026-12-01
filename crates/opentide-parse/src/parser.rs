@@ -279,9 +279,10 @@ impl<'i> Parser<'i> {
     /// Records the error "expected *what*" before the current token, as
     /// [`Parser::error`] does, and marks it as one whose message says what
     /// was expected ([`SyntaxError::says_expected`](crate::SyntaxError)).
-    pub fn expected(&mut self, what: impl std::fmt::Display) {
+    pub fn expected(&mut self, what: &str) {
         self.check_stall();
-        self.push_error(ErrorKind::Syntax, format!("expected {what}"), true);
+        // One allocation of the message's size, as `error`'s own string is.
+        self.push_error(ErrorKind::Syntax, ["expected ", what].concat(), true);
     }
 
     /// Records an error and wraps the current token in an error node.
