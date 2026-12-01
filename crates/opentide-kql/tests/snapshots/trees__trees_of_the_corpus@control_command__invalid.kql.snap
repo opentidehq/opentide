@@ -1,0 +1,24 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/control_command__invalid.kql
+---
+SOURCE_FILE@0..59
+  COMMENT@0..31 "// prod:control_command invalid"
+  WHITESPACE@31..32 "\n"
+  CONTROL_COMMAND@32..47
+    DOT@32..33 "."
+    IDENT@33..39 "create"
+    WHITESPACE@39..40 " "
+    IDENT@40..45 "table"
+    WHITESPACE@45..46 " "
+    IDENT@46..47 "X"
+  WHITESPACE@47..48 " "
+  ERROR@48..58
+    L_PAREN@48..49 "("
+    IDENT@49..50 "a"
+    COLON@50..51 ":"
+    IDENT@51..57 "string"
+    R_PAREN@57..58 ")"
+  WHITESPACE@58..59 "\n"
+47..48: unexpected input after the query

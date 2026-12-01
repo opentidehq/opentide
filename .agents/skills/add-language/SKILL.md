@@ -187,7 +187,7 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   distances.
 - [ ] The checks, the highlight and the assists read the one tree, in one walk (§5a), and the
   checks reach nodes through the generated accessors (`opentide-eql`'s `src/semantics.rs`,
-  `opentide-yaral`'s `src/analysis/`), not by matching `SyntaxKind` over `children()`.
+  `opentide-yaral`'s `src/check/`), not by matching `SyntaxKind` over `children()`.
 - [ ] HighlightSpec captures (the crate's `highlight`); new captures appended to
   `highlights/spec.toml`'s `legend`, with a minor bump of its `[meta].version`.
 - [ ] `crates/opentide-highlight/src/keywords/<id>.rs` (`KEYWORDS`), wired in `keywords.rs`

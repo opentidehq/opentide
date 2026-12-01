@@ -1,0 +1,34 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/typed_literal__invalid.kql
+---
+SOURCE_FILE@0..60
+  COMMENT@0..29 "// prod:typed_literal invalid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..59
+    TABULAR_EXPRESSION@30..59
+      TABULAR_SOURCE@30..59
+        PRINT_OPERATOR@30..59
+          PRINT_KW@30..35 "print"
+          WHITESPACE@35..36 " "
+          ASSIGNMENT@36..59
+            NAME_REF@36..37
+              IDENT@36..37 "x"
+            WHITESPACE@37..38 " "
+            EQ@38..39 "="
+            WHITESPACE@39..40 " "
+            FUNCTION_CALL@40..59
+              IDENT@40..48 "datetime"
+              L_PAREN@48..49 "("
+              ADDITIVE_EXPR@49..59
+                LITERAL@49..53
+                  NUMBER@49..53 "2024"
+                MINUS@53..54 "-"
+                LITERAL@54..56
+                  NUMBER@54..56 "01"
+                MINUS@56..57 "-"
+                LITERAL@57..59
+                  NUMBER@57..59 "01"
+  WHITESPACE@59..60 "\n"
+59..60: expected `)` (expected R_PAREN, COMMA, PLUS, MINUS, STAR, SLASH, PERCENT, AND_KW, OR_KW)

@@ -1,0 +1,26 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: "format!(\"{source}\\n{}\", debug_parse(source))"
+---
+T | where a == "abc
+SOURCE_FILE@0..19
+  QUERY@0..14
+    TABULAR_EXPRESSION@0..14
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      WHERE_OPERATOR@4..14
+        WHERE_KW@4..9 "where"
+        WHITESPACE@9..10 " "
+        COMPARISON_EXPR@10..14
+          NAME_REF@10..11
+            IDENT@10..11 "a"
+          WHITESPACE@11..12 " "
+          CMP_OP@12..14 "=="
+  WHITESPACE@14..15 " "
+  ERROR@15..19
+    ERROR_TOKEN@15..19 "\"abc"
+14..15: expected an expression

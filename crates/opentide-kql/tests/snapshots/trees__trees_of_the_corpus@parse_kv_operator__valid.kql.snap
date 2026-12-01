@@ -1,0 +1,70 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/parse_kv_operator__valid.kql
+---
+SOURCE_FILE@0..155
+  COMMENT@0..31 "// prod:parse_kv_operator valid"
+  WHITESPACE@31..32 "\n"
+  QUERY@32..154
+    TABULAR_EXPRESSION@32..154
+      TABULAR_SOURCE@32..38
+        TABLE_REF@32..38
+          IDENT@32..38 "Syslog"
+      WHITESPACE@38..39 "\n"
+      PIPE@39..40 "|"
+      WHITESPACE@40..41 " "
+      PARSE_KV_OPERATOR@41..144
+        PARSE_KV_KW@41..49 "parse-kv"
+        WHITESPACE@49..50 " "
+        NAME_REF@50..63
+          IDENT@50..63 "SyslogMessage"
+        WHITESPACE@63..64 " "
+        AS_KW@64..66 "as"
+        WHITESPACE@66..67 " "
+        L_PAREN@67..68 "("
+        DATATABLE_COLUMN@68..81
+          IDENT@68..73 "Level"
+          COLON@73..74 ":"
+          WHITESPACE@74..75 " "
+          TYPE@75..81
+            IDENT@75..81 "string"
+        COMMA@81..82 ","
+        WHITESPACE@82..83 " "
+        DATATABLE_COLUMN@83..95
+          IDENT@83..87 "Host"
+          COLON@87..88 ":"
+          WHITESPACE@88..89 " "
+          TYPE@89..95
+            IDENT@89..95 "string"
+        R_PAREN@95..96 ")"
+        WHITESPACE@96..97 " "
+        WITH_KW@97..101 "with"
+        WHITESPACE@101..102 " "
+        L_PAREN@102..103 "("
+        OPERATOR_OPTION@103..123
+          IDENT@103..117 "pair_delimiter"
+          WHITESPACE@117..118 " "
+          EQ@118..119 "="
+          WHITESPACE@119..120 " "
+          OPTION_VALUE@120..123
+            STRING@120..123 "\" \""
+        COMMA@123..124 ","
+        WHITESPACE@124..125 " "
+        OPERATOR_OPTION@125..143
+          IDENT@125..137 "kv_delimiter"
+          WHITESPACE@137..138 " "
+          EQ@138..139 "="
+          WHITESPACE@139..140 " "
+          OPTION_VALUE@140..143
+            STRING@140..143 "\"=\""
+        R_PAREN@143..144 ")"
+      WHITESPACE@144..145 "\n"
+      PIPE@145..146 "|"
+      WHITESPACE@146..147 " "
+      TAKE_OPERATOR@147..154
+        TAKE_KW@147..151 "take"
+        WHITESPACE@151..152 " "
+        LITERAL@152..154
+          NUMBER@152..154 "10"
+  WHITESPACE@154..155 "\n"

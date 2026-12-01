@@ -1,0 +1,72 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/integer_enumeration__valid.yar
+---
+SOURCE_FILE@0..105
+  COMMENT@0..33 "// prod:integer_enume ..."
+  NEWLINE@33..34 "\n"
+  RULE_DECL@34..104
+    RULE_KW@34..38 "rule"
+    WHITESPACE@38..39 " "
+    IDENT@39..40 "r"
+    WHITESPACE@40..41 " "
+    L_BRACE@41..42 "{"
+    NEWLINE@42..43 "\n"
+    WHITESPACE@43..45 "  "
+    CONDITION_BLK@45..102
+      CONDITION_KW@45..54 "condition"
+      COLON@54..55 ":"
+      NEWLINE@55..56 "\n"
+      WHITESPACE@56..60 "    "
+      BOOLEAN_EXPR@60..102
+        BOOLEAN_TERM@60..102
+          FOR_EXPR@60..102
+            FOR_KW@60..63 "for"
+            WHITESPACE@63..64 " "
+            QUANTIFIER@64..67
+              ANY_KW@64..67 "any"
+            WHITESPACE@67..68 " "
+            IDENT@68..69 "i"
+            WHITESPACE@69..70 " "
+            IN_KW@70..72 "in"
+            WHITESPACE@72..73 " "
+            ITERABLE@73..82
+              EXPR_TUPLE@73..82
+                L_PAREN@73..74 "("
+                EXPR@74..75
+                  TERM@74..75
+                    INTEGER_LIT@74..75 "1"
+                COMMA@75..76 ","
+                WHITESPACE@76..77 " "
+                EXPR@77..78
+                  TERM@77..78
+                    INTEGER_LIT@77..78 "2"
+                COMMA@78..79 ","
+                WHITESPACE@79..80 " "
+                EXPR@80..81
+                  TERM@80..81
+                    INTEGER_LIT@80..81 "3"
+                R_PAREN@81..82 ")"
+            WHITESPACE@82..83 " "
+            COLON@83..84 ":"
+            WHITESPACE@84..85 " "
+            L_PAREN@85..86 "("
+            WHITESPACE@86..87 " "
+            BOOLEAN_EXPR@87..100
+              BOOLEAN_TERM@87..100
+                EXPR@87..88
+                  TERM@87..88
+                    PRIMARY_EXPR@87..88
+                      IDENT@87..88 "i"
+                WHITESPACE@88..89 " "
+                EQ@89..91 "=="
+                WHITESPACE@91..92 " "
+                EXPR@92..100
+                  TERM@92..100
+                    FILESIZE_KW@92..100 "filesize"
+            WHITESPACE@100..101 " "
+            R_PAREN@101..102 ")"
+    NEWLINE@102..103 "\n"
+    R_BRACE@103..104 "}"
+  NEWLINE@104..105 "\n"

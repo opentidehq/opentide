@@ -14,7 +14,7 @@ Measured against:
 - `data/catalogs/spl/commands.toml` — **150** commands, **148** functions (**109** eval + **39** aggregate, including aggregate `sum` / `avg` / `min` / `max`)
 - `grammars/tree-sitter-opentide-spl/grammar.js` — 23 dedicated command rules + `catalog_command_name`
 - `highlights/queries/spl/highlights.scm`
-- `crates/opentide-spl/src/lib.rs` — completions / hover / analyze / highlight
+- `crates/opentide-spl/src/assist.rs`, `check.rs` and `highlight.rs` (then all in `lib.rs`) — completions / hover / analyze / highlight
 
 Hard rule: **do not** rewrite authored SPL with implicit `| search`. `index=main | head 1` remains `bare_search`.
 

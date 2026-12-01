@@ -381,7 +381,6 @@ pub(crate) fn debug(source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opentide_parse::{ErrorKind, MAX_TREE_DEPTH};
 
     /// Queries of the corpus and the external sets, written here: an engine
     /// crate reads no file, its tests in `src/` included (`check-io-free.sh`).
@@ -493,93 +492,6 @@ mod tests {
         assert_eq!(chain.kind(), K::BooleanQuery);
         // The clauses and the operators between them.
         assert_eq!(chain.children().count(), 2 * n - 1);
-    }
-
-    #[test]
-    fn nesting_past_the_limit_is_one_diagnostic_not_an_overflow() {
-        for source in [
-            "(".repeat(200_000),
-            format!("{}a{}", "(".repeat(100_000), ")".repeat(100_000)),
-            format!("f:{}a", "(".repeat(100_000)),
-        ] {
-            let (root, parse) = parse(&source);
-            assert_eq!(root.text(), source.as_str());
-            let deep: Vec<_> = parse
-                .errors
-                .iter()
-                .filter(|e| matches!(e.kind, ErrorKind::TooDeep { .. }))
-                .collect();
-            assert_eq!(deep.len(), 1, "{:?}", parse.errors.len());
-            assert!(parse.depth < MAX_TREE_DEPTH);
-        }
-    }
-
-    #[test]
-    fn nesting_at_the_limit_parses() {
-        let levels = usize::try_from(MAX_DEPTH).expect("fits");
-        for source in [
-            format!("{}a:1{}", "(".repeat(levels), ")".repeat(levels)),
-            format!("a:{}b{}", "(".repeat(levels), ")".repeat(levels)),
-            // The most nodes a level opens: a group, its clause list, a
-            // modified clause and a field query.
-            format!("{}b{}", "+a:(".repeat(levels), " c)".repeat(levels)),
-        ] {
-            let (_, parse) = parse(&source);
-            assert!(parse.errors.is_empty(), "{:?}", &parse.errors[..1]);
-        }
-    }
-
-    /// `f` on a 1 MB stack, as the browser WASM module has; the debug build
-    /// spends the most stack per level.
-    fn on_small_stack(name: &str, f: impl FnOnce() + Send + 'static) {
-        std::thread::Builder::new()
-            .name(name.into())
-            .stack_size(1 << 20)
-            .spawn(f)
-            .expect("a thread")
-            .join()
-            .unwrap_or_else(|_| panic!("{name} overflowed or panicked"));
-    }
-
-    #[test]
-    fn nesting_at_and_past_the_limit_fits_a_small_stack() {
-        let levels = usize::try_from(MAX_DEPTH).expect("fits");
-        for (name, source, clean) in [
-            (
-                "balanced",
-                format!("{}a{}", "(".repeat(levels), ")".repeat(levels)),
-                true,
-            ),
-            (
-                "field groups",
-                format!("{}b{}", "a:(".repeat(levels), ")".repeat(levels)),
-                true,
-            ),
-            (
-                "modified groups",
-                format!("{}b{}", "+a:(".repeat(levels), ")".repeat(levels)),
-                true,
-            ),
-            (
-                "modified groups of two clauses",
-                format!("{}b{}", "+a:(".repeat(levels), " c)".repeat(levels)),
-                true,
-            ),
-            ("unclosed", "(".repeat(levels), false),
-            (
-                "past the limit",
-                format!("{}a{}", "(".repeat(200_000), ")".repeat(200_000)),
-                false,
-            ),
-        ] {
-            on_small_stack(name, move || {
-                let (root, parse) = parse(&source);
-                assert_eq!(parse.errors.is_empty(), clean, "{:?}", parse.errors.first());
-                // The tree drops recursively too, and the debug rendering walks it.
-                assert!(debug(&source).starts_with("SourceFile@"));
-                drop(root);
-            });
-        }
     }
 
     #[test]

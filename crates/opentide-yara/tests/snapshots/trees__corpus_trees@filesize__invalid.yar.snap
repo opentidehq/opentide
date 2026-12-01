@@ -1,0 +1,35 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/filesize__invalid.yar
+---
+SOURCE_FILE@0..64
+  COMMENT@0..24 "// prod:filesize invalid"
+  NEWLINE@24..25 "\n"
+  RULE_DECL@25..63
+    RULE_KW@25..29 "rule"
+    WHITESPACE@29..30 " "
+    IDENT@30..31 "r"
+    WHITESPACE@31..32 " "
+    L_BRACE@32..33 "{"
+    NEWLINE@33..34 "\n"
+    WHITESPACE@34..36 "  "
+    CONDITION_BLK@36..61
+      CONDITION_KW@36..45 "condition"
+      COLON@45..46 ":"
+      NEWLINE@46..47 "\n"
+      WHITESPACE@47..51 "    "
+      BOOLEAN_EXPR@51..59
+        BOOLEAN_TERM@51..59
+          EXPR@51..59
+            TERM@51..59
+              FILESIZE_KW@51..59 "filesize"
+      WHITESPACE@59..60 " "
+      ERROR@60..61
+        GT@60..61 ">"
+    NEWLINE@61..62 "\n"
+    R_BRACE@62..63 "}"
+  NEWLINE@63..64 "\n"
+
+ERRORS:
+- [62..63]: expecting expression or identifier, found `}`

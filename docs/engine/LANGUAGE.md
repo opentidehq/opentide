@@ -386,7 +386,7 @@ Hover explains functions (signature, summary, aggregate, lifecycle, CrowdStrike'
 Language id `exabeam` (`.exabeam`). The Exabeam Query Language of Exabeam's New-Scale SIEM ([exabeam-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/exabeam-1.0.md)): `configurations.exabeam.sequences[].query` (profile `rule`), hunts with `system: exabeam` and `.exabeam` files (profile `search`). Exabeam's guides call it "EQL"; the id is never `eql`, which is Elastic's. `docs/engine/EXABEAM.md` has the profiles, the codes and the conformance results.
 
 - **Verdicts** come from `crates/opentide-exabeam/src/check.rs`, a port of the specification's reference checker, which agrees with it on every conformance query and on Exabeam's 2,371 published rules but for three RE2 differences (`docs/engine/EXABEAM.md`).
-- **The tree** (`crates/opentide-exabeam/src/cst.rs`, a parser on `opentide-parse` that accepts what the tree-sitter grammar it replaced accepted) colours the text: the filter (`NOT` > `AND` > `OR`, juxtaposition is `AND`) and the advanced operators, keywords in any case, clauses in any order. Its tokens equal the verdict parser's on every error-free conformance query (`tests/reference.rs`).
+- **The tree** (`crates/opentide-exabeam/src/parser.rs`, a parser on `opentide-parse` that accepts what the tree-sitter grammar it replaced accepted) colours the text: the filter (`NOT` > `AND` > `OR`, juxtaposition is `AND`) and the advanced operators, keywords in any case, clauses in any order. Its tokens equal the verdict parser's on every error-free conformance query (`tests/reference.rs`).
 
 | id | grammar rule | fixture ids | capture |
 | --- | --- | --- | --- |
@@ -447,7 +447,7 @@ Language id `datadog` (`.datadog`). The Datadog log search syntax of Datadog Clo
 Language id `yara` (`.yar`, `.yara`). YARA signatures as YARA-X 1.x compiles them ([yara-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/yara-1.0.md), its YARA-X revision language-yara 1.6 in [opentidehq/specifications#94](https://github.com/opentidehq/specifications/pull/94); #1225): HarfangLab and Bitdefender `yara` blocks, whose profiles refuse YARA-X-only syntax (the setting `yara_x_syntax`, the error `yara_x_only_syntax`). `docs/engine/YARA.md` has the codes.
 
 - **Verdicts** come from VirusTotal's `yara-x-parser` (`crates/opentide-yara`), not from this grammar.
-- **`yara-x-parser`'s CST** (`crates/opentide-yara/src/cst.rs`) colours and structures the text, folding and bracket pairs included; its AST gives the verdict.
+- **`yara-x-parser`'s CST** (`crates/opentide-yara/src/cst.rs`, its tokens coloured by `src/highlight.rs`) colours and structures the text, folding and bracket pairs included; its AST gives the verdict.
 - **Corpus**: `crates/opentide-yara/tests/corpus_names.rs` holds every corpus fixture to its name (`__valid` parses with YARA-X, `__invalid` does not), but one listed with its reason: libyara's rule wildcards in `of` (`any of (base*)`), which YARA-X refuses.
 
 | id | grammar rule | fixture ids | capture |

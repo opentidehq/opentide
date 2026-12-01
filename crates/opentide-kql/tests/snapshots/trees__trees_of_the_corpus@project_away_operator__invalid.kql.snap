@@ -1,0 +1,21 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/project_away_operator__invalid.kql
+---
+SOURCE_FILE@0..67
+  COMMENT@0..37 "// prod:project_away_operator invalid"
+  WHITESPACE@37..38 "\n"
+  QUERY@38..67
+    TABULAR_EXPRESSION@38..67
+      TABULAR_SOURCE@38..51
+        TABLE_REF@38..51
+          IDENT@38..51 "SecurityEvent"
+      WHITESPACE@51..52 " "
+      PIPE@52..53 "|"
+      WHITESPACE@53..54 " "
+      PROJECT_AWAY_OPERATOR@54..67
+        PROJECT_AWAY_KW@54..66 "project-away"
+        WHITESPACE@66..67 "\n"
+        NAME_REF@67..67
+66..67: expected a name (expected QUOTED_IDENT)

@@ -1,0 +1,56 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/as_operator__valid.kql
+---
+SOURCE_FILE@0..132
+  COMMENT@0..25 "// prod:as_operator valid"
+  WHITESPACE@25..26 "\n"
+  QUERY@26..131
+    TABULAR_EXPRESSION@26..131
+      TABULAR_SOURCE@26..39
+        TABLE_REF@26..39
+          IDENT@26..39 "SecurityEvent"
+      WHITESPACE@39..40 " "
+      PIPE@40..41 "|"
+      WHITESPACE@41..42 " "
+      WHERE_OPERATOR@42..63
+        WHERE_KW@42..47 "where"
+        WHITESPACE@47..48 " "
+        COMPARISON_EXPR@48..63
+          NAME_REF@48..55
+            IDENT@48..55 "EventID"
+          WHITESPACE@55..56 " "
+          CMP_OP@56..58 "=="
+          WHITESPACE@58..59 " "
+          LITERAL@59..63
+            NUMBER@59..63 "4625"
+      WHITESPACE@63..64 " "
+      PIPE@64..65 "|"
+      WHITESPACE@65..66 " "
+      AS_OPERATOR@66..100
+        AS_KW@66..68 "as"
+        WHITESPACE@68..69 " "
+        HINT_OPTION@69..91
+          HINT_NAME@69..86 "hint.materialized"
+          EQ@86..87 "="
+          OPTION_VALUE@87..91
+            BOOLEAN@87..91 "true"
+        WHITESPACE@91..92 " "
+        IDENT@92..100 "Failures"
+      WHITESPACE@100..101 " "
+      PIPE@101..102 "|"
+      WHITESPACE@102..103 " "
+      SUMMARIZE_OPERATOR@103..131
+        SUMMARIZE_KW@103..112 "summarize"
+        WHITESPACE@112..113 " "
+        FUNCTION_CALL@113..120
+          IDENT@113..118 "count"
+          L_PAREN@118..119 "("
+          R_PAREN@119..120 ")"
+        WHITESPACE@120..121 " "
+        BY_KW@121..123 "by"
+        WHITESPACE@123..124 " "
+        NAME_REF@124..131
+          IDENT@124..131 "Account"
+  WHITESPACE@131..132 "\n"

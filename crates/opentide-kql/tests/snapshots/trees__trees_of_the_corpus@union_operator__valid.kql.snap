@@ -1,0 +1,22 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/union_operator__valid.kql
+---
+SOURCE_FILE@0..65
+  COMMENT@0..28 "// prod:union_operator valid"
+  WHITESPACE@28..29 "\n"
+  QUERY@29..64
+    TABULAR_EXPRESSION@29..64
+      TABULAR_SOURCE@29..42
+        TABLE_REF@29..42
+          IDENT@29..42 "SecurityEvent"
+      WHITESPACE@42..43 " "
+      PIPE@43..44 "|"
+      WHITESPACE@44..45 " "
+      UNION_OPERATOR@45..64
+        UNION_KW@45..50 "union"
+        WHITESPACE@50..51 " "
+        TABLE_REF@51..64
+          IDENT@51..64 "SecurityAlert"
+  WHITESPACE@64..65 "\n"

@@ -1,0 +1,47 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/parenthesized_expression__invalid.yar
+---
+SOURCE_FILE@0..107
+  COMMENT@0..40 "// prod:parenthesized ..."
+  NEWLINE@40..41 "\n"
+  RULE_DECL@41..106
+    RULE_KW@41..45 "rule"
+    WHITESPACE@45..46 " "
+    IDENT@46..47 "r"
+    WHITESPACE@47..48 " "
+    L_BRACE@48..49 "{"
+    NEWLINE@49..50 "\n"
+    WHITESPACE@50..52 "  "
+    PATTERNS_BLK@52..75
+      STRINGS_KW@52..59 "strings"
+      COLON@59..60 ":"
+      NEWLINE@60..61 "\n"
+      WHITESPACE@61..65 "    "
+      PATTERN_DEF@65..75
+        PATTERN_IDENT@65..67 "$a"
+        WHITESPACE@67..68 " "
+        EQUAL@68..69 "="
+        WHITESPACE@69..70 " "
+        STRING_LIT@70..75 "\"abc\""
+    NEWLINE@75..76 "\n"
+    WHITESPACE@76..78 "  "
+    CONDITION_BLK@78..104
+      CONDITION_KW@78..87 "condition"
+      COLON@87..88 ":"
+      NEWLINE@88..89 "\n"
+      WHITESPACE@89..93 "    "
+      ERROR@93..104
+        L_PAREN@93..94 "("
+        PATTERN_IDENT@94..96 "$a"
+        WHITESPACE@96..97 " "
+        OR_KW@97..99 "or"
+        WHITESPACE@99..100 " "
+        TRUE_KW@100..104 "true"
+    NEWLINE@104..105 "\n"
+    R_BRACE@105..106 "}"
+  NEWLINE@106..107 "\n"
+
+ERRORS:
+- [105..106]: expecting operator or `)`, found `}`

@@ -1,0 +1,157 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/graph_match_operator__valid.kql
+---
+SOURCE_FILE@0..352
+  COMMENT@0..137 "// prod:graph_match_operator prod:graph_pattern prod:graph_path prod:graph_node prod:graph_edge prod:graph_range prod:graph_project valid"
+  WHITESPACE@137..138 "\n"
+  QUERY@138..351
+    TABULAR_EXPRESSION@138..351
+      TABULAR_SOURCE@138..157
+        TABLE_REF@138..157
+          IDENT@138..157 "DeviceNetworkEvents"
+      WHITESPACE@157..158 " "
+      PIPE@158..159 "|"
+      WHITESPACE@159..160 " "
+      MAKE_GRAPH_OPERATOR@160..194
+        MAKE_GRAPH_KW@160..170 "make-graph"
+        WHITESPACE@170..171 " "
+        NAME_REF@171..181
+          IDENT@171..181 "DeviceName"
+        WHITESPACE@181..182 " "
+        MAKE_GRAPH_ARROW@182..185
+          MINUS@182..183 "-"
+          MINUS@183..184 "-"
+          CMP_OP@184..185 ">"
+        WHITESPACE@185..186 " "
+        NAME_REF@186..194
+          IDENT@186..194 "RemoteIP"
+      WHITESPACE@194..195 " "
+      PIPE@195..196 "|"
+      WHITESPACE@196..197 " "
+      GRAPH_MATCH_OPERATOR@197..351
+        GRAPH_MATCH_KW@197..208 "graph-match"
+        WHITESPACE@208..209 " "
+        OPERATOR_OPTION@209..220
+          IDENT@209..215 "cycles"
+          EQ@215..216 "="
+          OPTION_VALUE@216..220
+            IDENT@216..220 "none"
+        WHITESPACE@220..221 " "
+        GRAPH_PATTERN@221..268
+          GRAPH_PATH@221..247
+            GRAPH_NODE@221..224
+              L_PAREN@221..222 "("
+              IDENT@222..223 "a"
+              R_PAREN@223..224 ")"
+            GRAPH_EDGE@224..235
+              MINUS@224..225 "-"
+              L_BRACKET@225..226 "["
+              IDENT@226..227 "e"
+              GRAPH_RANGE@227..232
+                STAR@227..228 "*"
+                LITERAL@228..229
+                  NUMBER@228..229 "1"
+                DOT_DOT@229..231 ".."
+                LITERAL@231..232
+                  NUMBER@231..232 "3"
+              R_BRACKET@232..233 "]"
+              MINUS@233..234 "-"
+              CMP_OP@234..235 ">"
+            GRAPH_NODE@235..238
+              L_PAREN@235..236 "("
+              IDENT@236..237 "b"
+              R_PAREN@237..238 ")"
+            GRAPH_EDGE@238..244
+              CMP_OP@238..239 "<"
+              MINUS@239..240 "-"
+              L_BRACKET@240..241 "["
+              IDENT@241..242 "f"
+              R_BRACKET@242..243 "]"
+              MINUS@243..244 "-"
+            GRAPH_NODE@244..247
+              L_PAREN@244..245 "("
+              IDENT@245..246 "c"
+              R_PAREN@246..247 ")"
+          COMMA@247..248 ","
+          WHITESPACE@248..249 " "
+          GRAPH_PATH@249..268
+            GRAPH_NODE@249..251
+              L_PAREN@249..250 "("
+              R_PAREN@250..251 ")"
+            GRAPH_EDGE@251..254
+              MINUS@251..252 "-"
+              MINUS@252..253 "-"
+              CMP_OP@253..254 ">"
+            GRAPH_NODE@254..257
+              L_PAREN@254..255 "("
+              IDENT@255..256 "d"
+              R_PAREN@256..257 ")"
+            GRAPH_EDGE@257..259
+              MINUS@257..258 "-"
+              MINUS@258..259 "-"
+            GRAPH_NODE@259..262
+              L_PAREN@259..260 "("
+              IDENT@260..261 "g"
+              R_PAREN@261..262 ")"
+            GRAPH_EDGE@262..265
+              CMP_OP@262..263 "<"
+              MINUS@263..264 "-"
+              MINUS@264..265 "-"
+            GRAPH_NODE@265..268
+              L_PAREN@265..266 "("
+              IDENT@266..267 "h"
+              R_PAREN@267..268 ")"
+        WHITESPACE@268..269 " "
+        WHERE_KW@269..274 "where"
+        WHITESPACE@274..275 " "
+        AND_EXPR@275..310
+          COMPARISON_EXPR@275..294
+            MEMBER_EXPR@275..287
+              NAME_REF@275..276
+                IDENT@275..276 "a"
+              DOT@276..277 "."
+              IDENT@277..287 "DeviceName"
+            WHITESPACE@287..288 " "
+            CMP_OP@288..290 "=="
+            WHITESPACE@290..291 " "
+            LITERAL@291..294
+              STRING@291..294 "\"x\""
+          WHITESPACE@294..295 " "
+          AND_KW@295..298 "and"
+          WHITESPACE@298..299 " "
+          COMPARISON_EXPR@299..310
+            MEMBER_EXPR@299..305
+              NAME_REF@299..300
+                IDENT@299..300 "e"
+              DOT@300..301 "."
+              IDENT@301..305 "Port"
+            WHITESPACE@305..306 " "
+            CMP_OP@306..307 ">"
+            WHITESPACE@307..308 " "
+            LITERAL@308..310
+              NUMBER@308..310 "80"
+        WHITESPACE@310..311 " "
+        GRAPH_PROJECT@311..351
+          PROJECT_KW@311..318 "project"
+          WHITESPACE@318..319 " "
+          ASSIGNMENT@319..337
+            NAME_REF@319..322
+              IDENT@319..322 "src"
+            WHITESPACE@322..323 " "
+            EQ@323..324 "="
+            WHITESPACE@324..325 " "
+            MEMBER_EXPR@325..337
+              NAME_REF@325..326
+                IDENT@325..326 "a"
+              DOT@326..327 "."
+              IDENT@327..337 "DeviceName"
+          COMMA@337..338 ","
+          WHITESPACE@338..339 " "
+          MEMBER_EXPR@339..351
+            NAME_REF@339..340
+              IDENT@339..340 "c"
+            DOT@340..341 "."
+            IDENT@341..351 "DeviceName"
+  WHITESPACE@351..352 "\n"

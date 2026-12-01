@@ -1,0 +1,23 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/project_rename_operator__invalid.kql
+---
+SOURCE_FILE@0..71
+  COMMENT@0..39 "// prod:project_rename_operator invalid"
+  WHITESPACE@39..40 "\n"
+  QUERY@40..71
+    TABULAR_EXPRESSION@40..71
+      TABULAR_SOURCE@40..53
+        TABLE_REF@40..53
+          IDENT@40..53 "SecurityEvent"
+      WHITESPACE@53..54 " "
+      PIPE@54..55 "|"
+      WHITESPACE@55..56 " "
+      PROJECT_RENAME_OPERATOR@56..71
+        PROJECT_RENAME_KW@56..70 "project-rename"
+        WHITESPACE@70..71 "\n"
+        RENAME_ITEM@71..71
+          NAME_REF@71..71
+          NAME_REF@71..71
+70..71: expected a name (expected QUOTED_IDENT)

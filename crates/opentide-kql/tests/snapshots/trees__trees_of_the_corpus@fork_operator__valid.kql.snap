@@ -1,0 +1,54 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/fork_operator__valid.kql
+---
+SOURCE_FILE@0..116
+  COMMENT@0..44 "// prod:fork_operator prod:fork_branch valid"
+  WHITESPACE@44..45 "\n"
+  QUERY@45..115
+    TABULAR_EXPRESSION@45..115
+      TABULAR_SOURCE@45..58
+        TABLE_REF@45..58
+          IDENT@45..58 "SecurityEvent"
+      WHITESPACE@58..59 "\n"
+      PIPE@59..60 "|"
+      WHITESPACE@60..61 " "
+      FORK_OPERATOR@61..115
+        FORK_KW@61..65 "fork"
+        WHITESPACE@65..66 " "
+        FORK_BRANCH@66..107
+          IDENT@66..72 "failed"
+          WHITESPACE@72..73 " "
+          EQ@73..74 "="
+          WHITESPACE@74..75 " "
+          L_PAREN@75..76 "("
+          SUBQUERY@76..106
+            WHERE_OPERATOR@76..97
+              WHERE_KW@76..81 "where"
+              WHITESPACE@81..82 " "
+              COMPARISON_EXPR@82..97
+                NAME_REF@82..89
+                  IDENT@82..89 "EventID"
+                WHITESPACE@89..90 " "
+                CMP_OP@90..92 "=="
+                WHITESPACE@92..93 " "
+                LITERAL@93..97
+                  NUMBER@93..97 "4625"
+            WHITESPACE@97..98 " "
+            PIPE@98..99 "|"
+            WHITESPACE@99..100 " "
+            TAKE_OPERATOR@100..106
+              TAKE_KW@100..104 "take"
+              WHITESPACE@104..105 " "
+              LITERAL@105..106
+                NUMBER@105..106 "5"
+          R_PAREN@106..107 ")"
+        WHITESPACE@107..108 " "
+        FORK_BRANCH@108..115
+          L_PAREN@108..109 "("
+          SUBQUERY@109..114
+            COUNT_OPERATOR@109..114
+              COUNT_KW@109..114 "count"
+          R_PAREN@114..115 ")"
+  WHITESPACE@115..116 "\n"

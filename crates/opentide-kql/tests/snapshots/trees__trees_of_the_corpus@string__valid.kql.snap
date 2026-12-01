@@ -1,0 +1,17 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/string__valid.kql
+---
+SOURCE_FILE@0..35
+  COMMENT@0..20 "// prod:string valid"
+  WHITESPACE@20..21 "\n"
+  QUERY@21..34
+    TABULAR_EXPRESSION@21..34
+      TABULAR_SOURCE@21..34
+        PRINT_OPERATOR@21..34
+          PRINT_KW@21..26 "print"
+          WHITESPACE@26..27 " "
+          LITERAL@27..34
+            STRING@27..34 "\"hello\""
+  WHITESPACE@34..35 "\n"

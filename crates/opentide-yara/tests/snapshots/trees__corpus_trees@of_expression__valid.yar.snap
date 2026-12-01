@@ -1,0 +1,119 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/of_expression__valid.yar
+---
+SOURCE_FILE@0..174
+  COMMENT@0..27 "// prod:of_expression ..."
+  NEWLINE@27..28 "\n"
+  RULE_DECL@28..173
+    RULE_KW@28..32 "rule"
+    WHITESPACE@32..33 " "
+    IDENT@33..34 "r"
+    WHITESPACE@34..35 " "
+    L_BRACE@35..36 "{"
+    NEWLINE@36..37 "\n"
+    WHITESPACE@37..39 "  "
+    PATTERNS_BLK@39..74
+      STRINGS_KW@39..46 "strings"
+      COLON@46..47 ":"
+      NEWLINE@47..48 "\n"
+      WHITESPACE@48..52 "    "
+      PATTERN_DEF@52..60
+        PATTERN_IDENT@52..54 "$a"
+        WHITESPACE@54..55 " "
+        EQUAL@55..56 "="
+        WHITESPACE@56..57 " "
+        STRING_LIT@57..60 "\"a\""
+      NEWLINE@60..61 "\n"
+      WHITESPACE@61..65 "    "
+      PATTERN_DEF@65..74
+        PATTERN_IDENT@65..68 "$b1"
+        WHITESPACE@68..69 " "
+        EQUAL@69..70 "="
+        WHITESPACE@70..71 " "
+        STRING_LIT@71..74 "\"b\""
+    NEWLINE@74..75 "\n"
+    WHITESPACE@75..77 "  "
+    CONDITION_BLK@77..171
+      CONDITION_KW@77..86 "condition"
+      COLON@86..87 ":"
+      NEWLINE@87..88 "\n"
+      WHITESPACE@88..92 "    "
+      BOOLEAN_EXPR@92..171
+        BOOLEAN_TERM@92..103
+          OF_EXPR@92..103
+            QUANTIFIER@92..95
+              ANY_KW@92..95 "any"
+            WHITESPACE@95..96 " "
+            OF_KW@96..98 "of"
+            WHITESPACE@98..99 " "
+            THEM_KW@99..103 "them"
+        WHITESPACE@103..104 " "
+        AND_KW@104..107 "and"
+        WHITESPACE@107..108 " "
+        BOOLEAN_TERM@108..122
+          OF_EXPR@108..122
+            QUANTIFIER@108..109
+              EXPR@108..109
+                TERM@108..109
+                  INTEGER_LIT@108..109 "2"
+            WHITESPACE@109..110 " "
+            OF_KW@110..112 "of"
+            WHITESPACE@112..113 " "
+            PATTERN_IDENT_TUPLE@113..122
+              L_PAREN@113..114 "("
+              PATTERN_IDENT@114..116 "$a"
+              COMMA@116..117 ","
+              WHITESPACE@117..118 " "
+              PATTERN_IDENT@118..120 "$b"
+              ASTERISK@120..121 "*"
+              R_PAREN@121..122 ")"
+        WHITESPACE@122..123 " "
+        AND_KW@123..126 "and"
+        WHITESPACE@126..127 " "
+        BOOLEAN_TERM@127..150
+          OF_EXPR@127..150
+            QUANTIFIER@127..131
+              NONE_KW@127..131 "none"
+            WHITESPACE@131..132 " "
+            OF_KW@132..134 "of"
+            WHITESPACE@134..135 " "
+            THEM_KW@135..139 "them"
+            WHITESPACE@139..140 " "
+            IN_KW@140..142 "in"
+            WHITESPACE@142..143 " "
+            RANGE@143..150
+              L_PAREN@143..144 "("
+              EXPR@144..145
+                TERM@144..145
+                  INTEGER_LIT@144..145 "0"
+              DOT@145..146 "."
+              DOT@146..147 "."
+              EXPR@147..149
+                TERM@147..149
+                  INTEGER_LIT@147..149 "10"
+              R_PAREN@149..150 ")"
+        WHITESPACE@150..151 " "
+        AND_KW@151..154 "and"
+        WHITESPACE@154..155 " "
+        BOOLEAN_TERM@155..171
+          OF_EXPR@155..171
+            QUANTIFIER@155..158
+              ANY_KW@155..158 "any"
+            WHITESPACE@158..159 " "
+            OF_KW@159..161 "of"
+            WHITESPACE@161..162 " "
+            PATTERN_IDENT_TUPLE@162..166
+              L_PAREN@162..163 "("
+              PATTERN_IDENT@163..165 "$a"
+              R_PAREN@165..166 ")"
+            WHITESPACE@166..167 " "
+            AT_KW@167..169 "at"
+            WHITESPACE@169..170 " "
+            EXPR@170..171
+              TERM@170..171
+                INTEGER_LIT@170..171 "0"
+    NEWLINE@171..172 "\n"
+    R_BRACE@172..173 "}"
+  NEWLINE@173..174 "\n"

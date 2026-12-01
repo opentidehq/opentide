@@ -1,0 +1,33 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/tags__invalid.yar
+---
+SOURCE_FILE@0..56
+  COMMENT@0..20 "// prod:tags invalid"
+  NEWLINE@20..21 "\n"
+  RULE_DECL@21..55
+    RULE_KW@21..25 "rule"
+    WHITESPACE@25..26 " "
+    IDENT@26..27 "r"
+    WHITESPACE@27..28 " "
+    ERROR@28..30
+      COLON@28..29 ":"
+      WHITESPACE@29..30 " "
+    L_BRACE@30..31 "{"
+    NEWLINE@31..32 "\n"
+    WHITESPACE@32..34 "  "
+    CONDITION_BLK@34..53
+      CONDITION_KW@34..43 "condition"
+      COLON@43..44 ":"
+      NEWLINE@44..45 "\n"
+      WHITESPACE@45..49 "    "
+      BOOLEAN_EXPR@49..53
+        BOOLEAN_TERM@49..53
+          TRUE_KW@49..53 "true"
+    NEWLINE@53..54 "\n"
+    R_BRACE@54..55 "}"
+  NEWLINE@55..56 "\n"
+
+ERRORS:
+- [30..31]: expecting identifier, found `{`

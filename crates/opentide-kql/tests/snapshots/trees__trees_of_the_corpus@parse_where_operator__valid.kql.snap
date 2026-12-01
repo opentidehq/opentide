@@ -1,0 +1,42 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/parse_where_operator__valid.kql
+---
+SOURCE_FILE@0..109
+  COMMENT@0..34 "// prod:parse_where_operator valid"
+  WHITESPACE@34..35 "\n"
+  QUERY@35..108
+    TABULAR_EXPRESSION@35..108
+      TABULAR_SOURCE@35..41
+        TABLE_REF@35..41
+          IDENT@35..41 "Syslog"
+      WHITESPACE@41..42 " "
+      PIPE@42..43 "|"
+      WHITESPACE@43..44 " "
+      PARSE_WHERE_OPERATOR@44..108
+        PARSE_WHERE_KW@44..55 "parse-where"
+        WHITESPACE@55..56 " "
+        NAME_REF@56..69
+          IDENT@56..69 "SyslogMessage"
+        WHITESPACE@69..70 " "
+        WITH_KW@70..74 "with"
+        WHITESPACE@74..75 " "
+        PARSE_PIECE@75..76
+          STAR@75..76 "*"
+        WHITESPACE@76..77 " "
+        PARSE_PIECE@77..84
+          STRING@77..84 "\"user=\""
+        WHITESPACE@84..85 " "
+        PARSE_COLUMN@85..89
+          IDENT@85..89 "User"
+        WHITESPACE@89..90 " "
+        PARSE_PIECE@90..98
+          STRING@90..98 "\" port=\""
+        WHITESPACE@98..99 " "
+        PARSE_COLUMN@99..108
+          IDENT@99..103 "Port"
+          COLON@103..104 ":"
+          TYPE@104..108
+            IDENT@104..108 "long"
+  WHITESPACE@108..109 "\n"

@@ -1,0 +1,53 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/index_expression__valid.yar
+---
+SOURCE_FILE@0..103
+  COMMENT@0..30 "// prod:index_express ..."
+  NEWLINE@30..31 "\n"
+  IMPORT_STMT@31..42
+    IMPORT_KW@31..37 "import"
+    WHITESPACE@37..38 " "
+    STRING_LIT@38..42 "\"pe\""
+  NEWLINE@42..43 "\n"
+  NEWLINE@43..44 "\n"
+  RULE_DECL@44..102
+    RULE_KW@44..48 "rule"
+    WHITESPACE@48..49 " "
+    IDENT@49..50 "r"
+    WHITESPACE@50..51 " "
+    L_BRACE@51..52 "{"
+    NEWLINE@52..53 "\n"
+    WHITESPACE@53..55 "  "
+    CONDITION_BLK@55..100
+      CONDITION_KW@55..64 "condition"
+      COLON@64..65 ":"
+      NEWLINE@65..66 "\n"
+      WHITESPACE@66..70 "    "
+      BOOLEAN_EXPR@70..100
+        BOOLEAN_TERM@70..100
+          EXPR@70..89
+            TERM@70..89
+              PRIMARY_EXPR@70..72
+                IDENT@70..72 "pe"
+              DOT@72..73 "."
+              PRIMARY_EXPR@73..84
+                IDENT@73..81 "sections"
+                L_BRACKET@81..82 "["
+                EXPR@82..83
+                  TERM@82..83
+                    INTEGER_LIT@82..83 "0"
+                R_BRACKET@83..84 "]"
+              DOT@84..85 "."
+              PRIMARY_EXPR@85..89
+                IDENT@85..89 "name"
+          WHITESPACE@89..90 " "
+          EQ@90..92 "=="
+          WHITESPACE@92..93 " "
+          EXPR@93..100
+            TERM@93..100
+              STRING_LIT@93..100 "\".text\""
+    NEWLINE@100..101 "\n"
+    R_BRACE@101..102 "}"
+  NEWLINE@102..103 "\n"

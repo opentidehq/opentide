@@ -1,0 +1,55 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/toscalar_expression__valid.kql
+---
+SOURCE_FILE@0..137
+  COMMENT@0..33 "// prod:toscalar_expression valid"
+  WHITESPACE@33..34 "\n"
+  LET_STATEMENT@34..94
+    LET_KW@34..37 "let"
+    WHITESPACE@37..38 " "
+    IDENT@38..47 "Threshold"
+    WHITESPACE@47..48 " "
+    EQ@48..49 "="
+    WHITESPACE@49..50 " "
+    TOSCALAR_EXPR@50..93
+      TOSCALAR_KW@50..58 "toscalar"
+      L_PAREN@58..59 "("
+      TABULAR_EXPRESSION@59..92
+        TABULAR_SOURCE@59..72
+          TABLE_REF@59..72
+            IDENT@59..72 "SecurityEvent"
+        WHITESPACE@72..73 " "
+        PIPE@73..74 "|"
+        WHITESPACE@74..75 " "
+        SUMMARIZE_OPERATOR@75..92
+          SUMMARIZE_KW@75..84 "summarize"
+          WHITESPACE@84..85 " "
+          FUNCTION_CALL@85..92
+            IDENT@85..90 "count"
+            L_PAREN@90..91 "("
+            R_PAREN@91..92 ")"
+      R_PAREN@92..93 ")"
+    SEMICOLON@93..94 ";"
+  WHITESPACE@94..95 "\n"
+  QUERY@95..136
+    TABULAR_EXPRESSION@95..136
+      TABULAR_SOURCE@95..108
+        TABLE_REF@95..108
+          IDENT@95..108 "SecurityEvent"
+      WHITESPACE@108..109 " "
+      PIPE@109..110 "|"
+      WHITESPACE@110..111 " "
+      WHERE_OPERATOR@111..136
+        WHERE_KW@111..116 "where"
+        WHITESPACE@116..117 " "
+        COMPARISON_EXPR@117..136
+          NAME_REF@117..124
+            IDENT@117..124 "EventID"
+          WHITESPACE@124..125 " "
+          CMP_OP@125..126 ">"
+          WHITESPACE@126..127 " "
+          NAME_REF@127..136
+            IDENT@127..136 "Threshold"
+  WHITESPACE@136..137 "\n"

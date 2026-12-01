@@ -1,0 +1,31 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: "format!(\"{source}\\n{}\", debug_parse(source))"
+---
+let x = 1
+T | take x
+SOURCE_FILE@0..20
+  LET_STATEMENT@0..9
+    LET_KW@0..3 "let"
+    WHITESPACE@3..4 " "
+    IDENT@4..5 "x"
+    WHITESPACE@5..6 " "
+    EQ@6..7 "="
+    WHITESPACE@7..8 " "
+    LITERAL@8..9
+      NUMBER@8..9 "1"
+  WHITESPACE@9..10 "\n"
+  QUERY@10..20
+    TABULAR_EXPRESSION@10..20
+      TABULAR_SOURCE@10..11
+        TABLE_REF@10..11
+          IDENT@10..11 "T"
+      WHITESPACE@11..12 " "
+      PIPE@12..13 "|"
+      WHITESPACE@13..14 " "
+      TAKE_OPERATOR@14..20
+        TAKE_KW@14..18 "take"
+        WHITESPACE@18..19 " "
+        NAME_REF@19..20
+          IDENT@19..20 "x"
+9..10: expected `;` (expected SEMICOLON, PLUS, MINUS, STAR, SLASH, PERCENT, AND_KW, OR_KW)

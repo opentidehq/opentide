@@ -1,0 +1,20 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/number__invalid.kql
+---
+SOURCE_FILE@0..33
+  COMMENT@0..22 "// prod:number invalid"
+  WHITESPACE@22..23 "\n"
+  QUERY@23..31
+    TABULAR_EXPRESSION@23..31
+      TABULAR_SOURCE@23..31
+        PRINT_OPERATOR@23..31
+          PRINT_KW@23..28 "print"
+          WHITESPACE@28..29 " "
+          LITERAL@29..31
+            NUMBER@29..31 "42"
+  ERROR@31..32
+    IDENT@31..32 "x"
+  WHITESPACE@32..33 "\n"
+31..31: unexpected input after the query (expected PIPE, COMMA, PLUS, MINUS, STAR, SLASH, PERCENT, AND_KW, OR_KW)

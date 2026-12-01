@@ -1,0 +1,86 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/scan_operator__valid.kql
+---
+SOURCE_FILE@0..170
+  COMMENT@0..42 "// prod:scan_operator prod:scan_step valid"
+  WHITESPACE@42..43 "\n"
+  QUERY@43..169
+    TABULAR_EXPRESSION@43..169
+      TABULAR_SOURCE@43..69
+        RANGE_OPERATOR@43..69
+          RANGE_KW@43..48 "range"
+          WHITESPACE@48..49 " "
+          IDENT@49..50 "x"
+          WHITESPACE@50..51 " "
+          FROM_KW@51..55 "from"
+          WHITESPACE@55..56 " "
+          LITERAL@56..57
+            NUMBER@56..57 "1"
+          WHITESPACE@57..58 " "
+          TO_KW@58..60 "to"
+          WHITESPACE@60..61 " "
+          LITERAL@61..62
+            NUMBER@61..62 "5"
+          WHITESPACE@62..63 " "
+          STEP_KW@63..67 "step"
+          WHITESPACE@67..68 " "
+          LITERAL@68..69
+            NUMBER@68..69 "1"
+      WHITESPACE@69..70 "\n"
+      PIPE@70..71 "|"
+      WHITESPACE@71..72 " "
+      SCAN_OPERATOR@72..169
+        SCAN_KW@72..76 "scan"
+        WHITESPACE@76..77 " "
+        DECLARE_KW@77..84 "declare"
+        WHITESPACE@84..85 " "
+        L_PAREN@85..86 "("
+        PARAMETER@86..108
+          IDENT@86..98 "cumulative_x"
+          COLON@98..99 ":"
+          WHITESPACE@99..100 " "
+          TYPE@100..104
+            IDENT@100..104 "long"
+          WHITESPACE@104..105 " "
+          EQ@105..106 "="
+          WHITESPACE@106..107 " "
+          LITERAL@107..108
+            NUMBER@107..108 "0"
+        R_PAREN@108..109 ")"
+        WHITESPACE@109..110 " "
+        WITH_KW@110..114 "with"
+        WHITESPACE@114..115 " "
+        L_PAREN@115..116 "("
+        SCAN_STEP@116..168
+          STEP_KW@116..120 "step"
+          WHITESPACE@120..121 " "
+          IDENT@121..123 "s1"
+          COLON@123..124 ":"
+          WHITESPACE@124..125 " "
+          LITERAL@125..129
+            BOOLEAN@125..129 "true"
+          WHITESPACE@129..130 " "
+          FAT_ARROW@130..132 "=>"
+          WHITESPACE@132..133 " "
+          ASSIGNMENT@133..167
+            NAME_REF@133..145
+              IDENT@133..145 "cumulative_x"
+            WHITESPACE@145..146 " "
+            EQ@146..147 "="
+            WHITESPACE@147..148 " "
+            ADDITIVE_EXPR@148..167
+              NAME_REF@148..149
+                IDENT@148..149 "x"
+              WHITESPACE@149..150 " "
+              PLUS@150..151 "+"
+              WHITESPACE@151..152 " "
+              MEMBER_EXPR@152..167
+                NAME_REF@152..154
+                  IDENT@152..154 "s1"
+                DOT@154..155 "."
+                IDENT@155..167 "cumulative_x"
+          SEMICOLON@167..168 ";"
+        R_PAREN@168..169 ")"
+  WHITESPACE@169..170 "\n"

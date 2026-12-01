@@ -1,0 +1,84 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/named_argument__valid.kql
+---
+SOURCE_FILE@0..149
+  COMMENT@0..28 "// prod:named_argument valid"
+  WHITESPACE@28..29 "\n"
+  LET_STATEMENT@29..109
+    LET_KW@29..32 "let"
+    WHITESPACE@32..33 " "
+    IDENT@33..34 "f"
+    WHITESPACE@34..35 " "
+    EQ@35..36 "="
+    WHITESPACE@36..37 " "
+    FUNCTION_DEFINITION@37..108
+      L_PAREN@37..38 "("
+      PARAMETER@38..56
+        IDENT@38..47 "starttime"
+        COLON@47..48 ":"
+        TYPE@48..56
+          IDENT@48..56 "datetime"
+      COMMA@56..57 ","
+      WHITESPACE@57..58 " "
+      PARAMETER@58..71
+        IDENT@58..64 "ipaddr"
+        COLON@64..65 ":"
+        TYPE@65..71
+          IDENT@65..71 "string"
+      R_PAREN@71..72 ")"
+      WHITESPACE@72..73 " "
+      L_BRACE@73..74 "{"
+      WHITESPACE@74..75 " "
+      TABULAR_EXPRESSION@75..106
+        TABULAR_SOURCE@75..106
+          PRINT_OPERATOR@75..106
+            PRINT_KW@75..80 "print"
+            WHITESPACE@80..81 " "
+            ASSIGNMENT@81..94
+              NAME_REF@81..82
+                IDENT@81..82 "s"
+              WHITESPACE@82..83 " "
+              EQ@83..84 "="
+              WHITESPACE@84..85 " "
+              NAME_REF@85..94
+                IDENT@85..94 "starttime"
+            COMMA@94..95 ","
+            WHITESPACE@95..96 " "
+            ASSIGNMENT@96..106
+              NAME_REF@96..97
+                IDENT@96..97 "i"
+              WHITESPACE@97..98 " "
+              EQ@98..99 "="
+              WHITESPACE@99..100 " "
+              NAME_REF@100..106
+                IDENT@100..106 "ipaddr"
+      WHITESPACE@106..107 " "
+      R_BRACE@107..108 "}"
+    SEMICOLON@108..109 ";"
+  WHITESPACE@109..110 "\n"
+  QUERY@110..148
+    TABULAR_EXPRESSION@110..148
+      TABULAR_SOURCE@110..148
+        FUNCTION_CALL@110..148
+          IDENT@110..111 "f"
+          L_PAREN@111..112 "("
+          NAMED_ARGUMENT@112..129
+            IDENT@112..121 "starttime"
+            EQ@121..122 "="
+            FUNCTION_CALL@122..129
+              IDENT@122..125 "ago"
+              L_PAREN@125..126 "("
+              LITERAL@126..128
+                TIMESPAN@126..128 "1d"
+              R_PAREN@128..129 ")"
+          COMMA@129..130 ","
+          WHITESPACE@130..131 " "
+          NAMED_ARGUMENT@131..147
+            IDENT@131..137 "ipaddr"
+            EQ@137..138 "="
+            LITERAL@138..147
+              STRING@138..147 "\"1.2.3.4\""
+          R_PAREN@147..148 ")"
+  WHITESPACE@148..149 "\n"

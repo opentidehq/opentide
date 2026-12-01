@@ -1,0 +1,28 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/lookup_operator__valid.kql
+---
+SOURCE_FILE@0..73
+  COMMENT@0..29 "// prod:lookup_operator valid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..72
+    TABULAR_EXPRESSION@30..72
+      TABULAR_SOURCE@30..43
+        TABLE_REF@30..43
+          IDENT@30..43 "SecurityEvent"
+      WHITESPACE@43..44 " "
+      PIPE@44..45 "|"
+      WHITESPACE@45..46 " "
+      LOOKUP_OPERATOR@46..72
+        LOOKUP_KW@46..52 "lookup"
+        WHITESPACE@52..53 " "
+        TABULAR_SOURCE@53..61
+          TABLE_REF@53..61
+            IDENT@53..61 "Identity"
+        WHITESPACE@61..62 " "
+        ON_KW@62..64 "on"
+        WHITESPACE@64..65 " "
+        NAME_REF@65..72
+          IDENT@65..72 "EventID"
+  WHITESPACE@72..73 "\n"

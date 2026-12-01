@@ -1,0 +1,48 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/base64_modifier__invalid.yar
+---
+SOURCE_FILE@0..98
+  COMMENT@0..31 "// prod:base64_modifi ..."
+  NEWLINE@31..32 "\n"
+  RULE_DECL@32..97
+    RULE_KW@32..36 "rule"
+    WHITESPACE@36..37 " "
+    IDENT@37..38 "r"
+    WHITESPACE@38..39 " "
+    L_BRACE@39..40 "{"
+    NEWLINE@40..41 "\n"
+    WHITESPACE@41..43 "  "
+    PATTERNS_BLK@43..66
+      STRINGS_KW@43..50 "strings"
+      COLON@50..51 ":"
+      NEWLINE@51..52 "\n"
+      WHITESPACE@52..56 "    "
+      PATTERN_DEF@56..66
+        PATTERN_IDENT@56..58 "$a"
+        WHITESPACE@58..59 " "
+        EQUAL@59..60 "="
+        WHITESPACE@60..61 " "
+        STRING_LIT@61..66 "\"abc\""
+    WHITESPACE@66..67 " "
+    ERROR@67..75
+      BASE64_KW@67..73 "base64"
+      L_PAREN@73..74 "("
+      R_PAREN@74..75 ")"
+    NEWLINE@75..76 "\n"
+    WHITESPACE@76..78 "  "
+    CONDITION_BLK@78..95
+      CONDITION_KW@78..87 "condition"
+      COLON@87..88 ":"
+      NEWLINE@88..89 "\n"
+      WHITESPACE@89..93 "    "
+      BOOLEAN_EXPR@93..95
+        BOOLEAN_TERM@93..95
+          PATTERN_IDENT@93..95 "$a"
+    NEWLINE@95..96 "\n"
+    R_BRACE@96..97 "}"
+  NEWLINE@97..98 "\n"
+
+ERRORS:
+- [74..75]: expecting STRING, found `)`

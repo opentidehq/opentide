@@ -1,0 +1,90 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/rule_set__valid.yar
+---
+SOURCE_FILE@0..152
+  COMMENT@0..22 "// prod:rule_set valid"
+  NEWLINE@22..23 "\n"
+  RULE_DECL@23..61
+    RULE_MODS@23..30
+      PRIVATE_KW@23..30 "private"
+    WHITESPACE@30..31 " "
+    RULE_KW@31..35 "rule"
+    WHITESPACE@35..36 " "
+    IDENT@36..41 "base1"
+    WHITESPACE@41..42 " "
+    L_BRACE@42..43 "{"
+    WHITESPACE@43..44 " "
+    CONDITION_BLK@44..59
+      CONDITION_KW@44..53 "condition"
+      COLON@53..54 ":"
+      WHITESPACE@54..55 " "
+      BOOLEAN_EXPR@55..59
+        BOOLEAN_TERM@55..59
+          TRUE_KW@55..59 "true"
+    WHITESPACE@59..60 " "
+    R_BRACE@60..61 "}"
+  NEWLINE@61..62 "\n"
+  RULE_DECL@62..100
+    RULE_MODS@62..69
+      PRIVATE_KW@62..69 "private"
+    WHITESPACE@69..70 " "
+    RULE_KW@70..74 "rule"
+    WHITESPACE@74..75 " "
+    IDENT@75..80 "base2"
+    WHITESPACE@80..81 " "
+    L_BRACE@81..82 "{"
+    WHITESPACE@82..83 " "
+    CONDITION_BLK@83..98
+      CONDITION_KW@83..92 "condition"
+      COLON@92..93 ":"
+      WHITESPACE@93..94 " "
+      BOOLEAN_EXPR@94..98
+        BOOLEAN_TERM@94..98
+          TRUE_KW@94..98 "true"
+    WHITESPACE@98..99 " "
+    R_BRACE@99..100 "}"
+  NEWLINE@100..101 "\n"
+  NEWLINE@101..102 "\n"
+  RULE_DECL@102..151
+    RULE_KW@102..106 "rule"
+    WHITESPACE@106..107 " "
+    IDENT@107..108 "r"
+    WHITESPACE@108..109 " "
+    L_BRACE@109..110 "{"
+    NEWLINE@110..111 "\n"
+    WHITESPACE@111..113 "  "
+    CONDITION_BLK@113..149
+      CONDITION_KW@113..122 "condition"
+      COLON@122..123 ":"
+      NEWLINE@123..124 "\n"
+      WHITESPACE@124..128 "    "
+      BOOLEAN_EXPR@128..149
+        BOOLEAN_TERM@128..149
+          OF_EXPR@128..149
+            QUANTIFIER@128..131
+              ANY_KW@128..131 "any"
+            WHITESPACE@131..132 " "
+            OF_KW@132..134 "of"
+            WHITESPACE@134..135 " "
+            BOOLEAN_EXPR_TUPLE@135..149
+              L_PAREN@135..136 "("
+              BOOLEAN_EXPR@136..141
+                BOOLEAN_TERM@136..141
+                  EXPR@136..141
+                    TERM@136..141
+                      PRIMARY_EXPR@136..141
+                        IDENT@136..141 "base1"
+              COMMA@141..142 ","
+              WHITESPACE@142..143 " "
+              BOOLEAN_EXPR@143..148
+                BOOLEAN_TERM@143..148
+                  EXPR@143..148
+                    TERM@143..148
+                      PRIMARY_EXPR@143..148
+                        IDENT@143..148 "base2"
+              R_PAREN@148..149 ")"
+    NEWLINE@149..150 "\n"
+    R_BRACE@150..151 "}"
+  NEWLINE@151..152 "\n"

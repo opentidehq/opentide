@@ -2,7 +2,7 @@
 //! `cargo xtask codegen` from `spl.ungram`) on the trees of the corpus: each
 //! node casts to its typed node, and every child or token an accessor returns
 //! is a direct child of that node. The analysis reads a node's children
-//! through some of them (`syntax/analyze.rs`); this keeps every one right
+//! through some of them (`check.rs`); this keeps every one right
 //! (and measured: the coverage gate counts the generated file).
 //!
 //! [`ACCESSORS`] lists them; `the_list_names_every_accessor` checks it against

@@ -1,0 +1,32 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/let_statement__invalid.kql
+---
+SOURCE_FILE@0..62
+  COMMENT@0..29 "// prod:let_statement invalid"
+  WHITESPACE@29..30 "\n"
+  LET_STATEMENT@30..38
+    LET_KW@30..33 "let"
+    WHITESPACE@33..34 " "
+    EQ@34..35 "="
+    WHITESPACE@35..36 " "
+    LITERAL@36..37
+      NUMBER@36..37 "1"
+    SEMICOLON@37..38 ";"
+  WHITESPACE@38..39 "\n"
+  QUERY@39..61
+    TABULAR_EXPRESSION@39..61
+      TABULAR_SOURCE@39..52
+        TABLE_REF@39..52
+          IDENT@39..52 "SecurityEvent"
+      WHITESPACE@52..53 " "
+      PIPE@53..54 "|"
+      WHITESPACE@54..55 " "
+      TAKE_OPERATOR@55..61
+        TAKE_KW@55..59 "take"
+        WHITESPACE@59..60 " "
+        LITERAL@60..61
+          NUMBER@60..61 "1"
+  WHITESPACE@61..62 "\n"
+33..34: expected a name

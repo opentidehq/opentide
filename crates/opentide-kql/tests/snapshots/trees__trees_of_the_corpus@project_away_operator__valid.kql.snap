@@ -1,0 +1,22 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/project_away_operator__valid.kql
+---
+SOURCE_FILE@0..73
+  COMMENT@0..35 "// prod:project_away_operator valid"
+  WHITESPACE@35..36 "\n"
+  QUERY@36..72
+    TABULAR_EXPRESSION@36..72
+      TABULAR_SOURCE@36..49
+        TABLE_REF@36..49
+          IDENT@36..49 "SecurityEvent"
+      WHITESPACE@49..50 " "
+      PIPE@50..51 "|"
+      WHITESPACE@51..52 " "
+      PROJECT_AWAY_OPERATOR@52..72
+        PROJECT_AWAY_KW@52..64 "project-away"
+        WHITESPACE@64..65 " "
+        NAME_REF@65..72
+          IDENT@65..72 "EventID"
+  WHITESPACE@72..73 "\n"

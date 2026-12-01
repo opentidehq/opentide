@@ -1,0 +1,82 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/xor_modifier__valid.yar
+---
+SOURCE_FILE@0..145
+  COMMENT@0..26 "// prod:xor_modifier  ..."
+  NEWLINE@26..27 "\n"
+  RULE_DECL@27..144
+    RULE_KW@27..31 "rule"
+    WHITESPACE@31..32 " "
+    IDENT@32..33 "r"
+    WHITESPACE@33..34 " "
+    L_BRACE@34..35 "{"
+    NEWLINE@35..36 "\n"
+    WHITESPACE@36..38 "  "
+    PATTERNS_BLK@38..113
+      STRINGS_KW@38..45 "strings"
+      COLON@45..46 ":"
+      NEWLINE@46..47 "\n"
+      WHITESPACE@47..51 "    "
+      PATTERN_DEF@51..65
+        PATTERN_IDENT@51..53 "$a"
+        WHITESPACE@53..54 " "
+        EQUAL@54..55 "="
+        WHITESPACE@55..56 " "
+        STRING_LIT@56..61 "\"abc\""
+        WHITESPACE@61..62 " "
+        PATTERN_MODS@62..65
+          PATTERN_MOD@62..65
+            XOR_KW@62..65 "xor"
+      NEWLINE@65..66 "\n"
+      WHITESPACE@66..70 "    "
+      PATTERN_DEF@70..87
+        PATTERN_IDENT@70..72 "$b"
+        WHITESPACE@72..73 " "
+        EQUAL@73..74 "="
+        WHITESPACE@74..75 " "
+        STRING_LIT@75..80 "\"abc\""
+        WHITESPACE@80..81 " "
+        PATTERN_MODS@81..87
+          PATTERN_MOD@81..87
+            XOR_KW@81..84 "xor"
+            L_PAREN@84..85 "("
+            INTEGER_LIT@85..86 "2"
+            R_PAREN@86..87 ")"
+      NEWLINE@87..88 "\n"
+      WHITESPACE@88..92 "    "
+      PATTERN_DEF@92..113
+        PATTERN_IDENT@92..94 "$c"
+        WHITESPACE@94..95 " "
+        EQUAL@95..96 "="
+        WHITESPACE@96..97 " "
+        STRING_LIT@97..102 "\"abc\""
+        WHITESPACE@102..103 " "
+        PATTERN_MODS@103..113
+          PATTERN_MOD@103..113
+            XOR_KW@103..106 "xor"
+            L_PAREN@106..107 "("
+            INTEGER_LIT@107..108 "1"
+            HYPHEN@108..109 "-"
+            INTEGER_LIT@109..112 "255"
+            R_PAREN@112..113 ")"
+    NEWLINE@113..114 "\n"
+    WHITESPACE@114..116 "  "
+    CONDITION_BLK@116..142
+      CONDITION_KW@116..125 "condition"
+      COLON@125..126 ":"
+      NEWLINE@126..127 "\n"
+      WHITESPACE@127..131 "    "
+      BOOLEAN_EXPR@131..142
+        BOOLEAN_TERM@131..142
+          OF_EXPR@131..142
+            QUANTIFIER@131..134
+              ALL_KW@131..134 "all"
+            WHITESPACE@134..135 " "
+            OF_KW@135..137 "of"
+            WHITESPACE@137..138 " "
+            THEM_KW@138..142 "them"
+    NEWLINE@142..143 "\n"
+    R_BRACE@143..144 "}"
+  NEWLINE@144..145 "\n"

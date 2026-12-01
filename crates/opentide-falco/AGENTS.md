@@ -46,8 +46,12 @@ cargo nextest run --profile fast -p opentide-falco
 
 `tests/libsinsp_parser.rs`, `tests/libsinsp_compiler.rs` (libs' tests),
 `tests/tree_agreement.rs` (inputs libsinsp accepts parse into a tree without an error),
-`tests/lowering.rs` (the AST read off the tree is the parser's) and `tests/ast_conformance.rs`
-(the trees against `falco.ungram`); the Falco
+`tests/lowering.rs` (the AST read off the tree is the parser's), `tests/ast_conformance.rs`
+(the trees against `falco.ungram`), `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` (every
+`.falco` file of `crates/testdata`: the lexemes tile it, the tree holds every byte, no toolkit
+guard fires, a condition no one broke parses clean), `tests/parser_depth.rs` (`cst.rs`'s
+`MAX_DEPTH`, 512 levels on a 1 MB stack, then one `TooDeep`; flat 20,000-check chains),
+`tests/long_runs.rs` and `tests/trees.rs` (snapshots); the Falco
 oracle runs through `scripts/engine/ci-oracle.sh`.
 
 ## Do not

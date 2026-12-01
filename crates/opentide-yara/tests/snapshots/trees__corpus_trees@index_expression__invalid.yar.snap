@@ -1,0 +1,51 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/index_expression__invalid.yar
+---
+SOURCE_FILE@0..104
+  COMMENT@0..32 "// prod:index_express ..."
+  NEWLINE@32..33 "\n"
+  IMPORT_STMT@33..44
+    IMPORT_KW@33..39 "import"
+    WHITESPACE@39..40 " "
+    STRING_LIT@40..44 "\"pe\""
+  NEWLINE@44..45 "\n"
+  NEWLINE@45..46 "\n"
+  RULE_DECL@46..103
+    RULE_KW@46..50 "rule"
+    WHITESPACE@50..51 " "
+    IDENT@51..52 "r"
+    WHITESPACE@52..53 " "
+    L_BRACE@53..54 "{"
+    NEWLINE@54..55 "\n"
+    WHITESPACE@55..57 "  "
+    CONDITION_BLK@57..101
+      CONDITION_KW@57..66 "condition"
+      COLON@66..67 ":"
+      NEWLINE@67..68 "\n"
+      WHITESPACE@68..72 "    "
+      BOOLEAN_EXPR@72..83
+        BOOLEAN_TERM@72..83
+          EXPR@72..83
+            TERM@72..83
+              PRIMARY_EXPR@72..74
+                IDENT@72..74 "pe"
+              DOT@74..75 "."
+              PRIMARY_EXPR@75..83
+                IDENT@75..83 "sections"
+      ERROR@83..101
+        L_BRACKET@83..84 "["
+        INTEGER_LIT@84..85 "0"
+        DOT@85..86 "."
+        IDENT@86..90 "name"
+        WHITESPACE@90..91 " "
+        EQ@91..93 "=="
+        WHITESPACE@93..94 " "
+        STRING_LIT@94..101 "\".text\""
+    NEWLINE@101..102 "\n"
+    R_BRACE@102..103 "}"
+  NEWLINE@103..104 "\n"
+
+ERRORS:
+- [85..86]: expecting operator or `]`, found `.`

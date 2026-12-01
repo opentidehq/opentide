@@ -97,7 +97,7 @@ The pinned opentide's catalogue does not have `yara.signature` or the Bitdefende
 
 ## Editor features
 
-In `.yar` files, and in `yara.signature` and HarfangLab's decomposed fragments inside Tide objects (`crates/opentide-yara/src/editor.rs`, mapped through the injection by `crates/opentide-analysis/src/yara.rs`):
+In `.yar` files, and in `yara.signature` and HarfangLab's decomposed fragments inside Tide objects (`crates/opentide-yara/src/assist.rs`, mapped through the injection by `crates/opentide-analysis/src/yara.rs`):
 
 | Feature | What it does |
 |---------|--------------|

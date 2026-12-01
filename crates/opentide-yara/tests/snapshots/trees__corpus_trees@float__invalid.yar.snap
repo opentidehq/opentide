@@ -1,0 +1,38 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/float__invalid.yar
+---
+SOURCE_FILE@0..57
+  COMMENT@0..21 "// prod:float invalid"
+  NEWLINE@21..22 "\n"
+  RULE_DECL@22..56
+    RULE_KW@22..26 "rule"
+    WHITESPACE@26..27 " "
+    IDENT@27..28 "r"
+    WHITESPACE@28..29 " "
+    L_BRACE@29..30 "{"
+    NEWLINE@30..31 "\n"
+    WHITESPACE@31..33 "  "
+    CONDITION_BLK@33..54
+      CONDITION_KW@33..42 "condition"
+      COLON@42..43 ":"
+      NEWLINE@43..44 "\n"
+      WHITESPACE@44..48 "    "
+      BOOLEAN_EXPR@48..49
+        BOOLEAN_TERM@48..49
+          EXPR@48..49
+            TERM@48..49
+              INTEGER_LIT@48..49 "1"
+      ERROR@49..54
+        DOT@49..50 "."
+        WHITESPACE@50..51 " "
+        LT@51..52 "<"
+        WHITESPACE@52..53 " "
+        INTEGER_LIT@53..54 "2"
+    NEWLINE@54..55 "\n"
+    R_BRACE@55..56 "}"
+  NEWLINE@56..57 "\n"
+
+ERRORS:
+- [49..50]: expecting `%`, operator, `of`, expression or `}`, found `.`

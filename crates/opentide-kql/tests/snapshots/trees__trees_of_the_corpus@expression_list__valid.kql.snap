@@ -1,0 +1,54 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/expression_list__valid.kql
+---
+SOURCE_FILE@0..121
+  COMMENT@0..29 "// prod:expression_list valid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..120
+    TABULAR_EXPRESSION@30..120
+      TABULAR_SOURCE@30..43
+        TABLE_REF@30..43
+          IDENT@30..43 "SecurityEvent"
+      WHITESPACE@43..44 " "
+      PIPE@44..45 "|"
+      WHITESPACE@45..46 " "
+      WHERE_OPERATOR@46..120
+        WHERE_KW@46..51 "where"
+        WHITESPACE@51..52 " "
+        AND_EXPR@52..120
+          IN_EXPR@52..75
+            NAME_REF@52..59
+              IDENT@52..59 "EventID"
+            WHITESPACE@59..60 " "
+            IN_KW@60..62 "in"
+            WHITESPACE@62..63 " "
+            EXPRESSION_LIST@63..75
+              L_PAREN@63..64 "("
+              LITERAL@64..68
+                NUMBER@64..68 "4624"
+              COMMA@68..69 ","
+              WHITESPACE@69..70 " "
+              LITERAL@70..74
+                NUMBER@70..74 "4625"
+              R_PAREN@74..75 ")"
+          WHITESPACE@75..76 " "
+          AND_KW@76..79 "and"
+          WHITESPACE@79..80 " "
+          IN_EXPR@80..120
+            NAME_REF@80..87
+              IDENT@80..87 "Account"
+            WHITESPACE@87..88 " "
+            SET_OP@88..92 "!in~"
+            WHITESPACE@92..93 " "
+            EXPRESSION_LIST@93..120
+              L_PAREN@93..94 "("
+              LITERAL@94..102
+                STRING@94..102 "\"SYSTEM\""
+              COMMA@102..103 ","
+              WHITESPACE@103..104 " "
+              LITERAL@104..119
+                STRING@104..119 "\"LOCAL SERVICE\""
+              R_PAREN@119..120 ")"
+  WHITESPACE@120..121 "\n"

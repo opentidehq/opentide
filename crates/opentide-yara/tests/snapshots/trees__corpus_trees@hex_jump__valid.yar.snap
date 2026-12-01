@@ -1,0 +1,83 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/hex_jump__valid.yar
+---
+SOURCE_FILE@0..121
+  COMMENT@0..22 "// prod:hex_jump valid"
+  NEWLINE@22..23 "\n"
+  RULE_DECL@23..120
+    RULE_KW@23..27 "rule"
+    WHITESPACE@27..28 " "
+    IDENT@28..29 "r"
+    WHITESPACE@29..30 " "
+    L_BRACE@30..31 "{"
+    NEWLINE@31..32 "\n"
+    WHITESPACE@32..34 "  "
+    PATTERNS_BLK@34..89
+      STRINGS_KW@34..41 "strings"
+      COLON@41..42 ":"
+      NEWLINE@42..43 "\n"
+      WHITESPACE@43..47 "    "
+      PATTERN_DEF@47..89
+        PATTERN_IDENT@47..49 "$h"
+        WHITESPACE@49..50 " "
+        EQUAL@50..51 "="
+        WHITESPACE@51..52 " "
+        HEX_PATTERN@52..89
+          L_BRACE@52..53 "{"
+          WHITESPACE@53..54 " "
+          HEX_SUB_PATTERN@54..87
+            HEX_BYTE@54..56 "4D"
+            WHITESPACE@56..57 " "
+            HEX_JUMP@57..60
+              L_BRACKET@57..58 "["
+              INTEGER_LIT@58..59 "4"
+              R_BRACKET@59..60 "]"
+            WHITESPACE@60..61 " "
+            HEX_BYTE@61..63 "5A"
+            WHITESPACE@63..64 " "
+            HEX_JUMP@64..69
+              L_BRACKET@64..65 "["
+              INTEGER_LIT@65..66 "2"
+              HYPHEN@66..67 "-"
+              INTEGER_LIT@67..68 "8"
+              R_BRACKET@68..69 "]"
+            WHITESPACE@69..70 " "
+            HEX_BYTE@70..72 "90"
+            WHITESPACE@72..73 " "
+            HEX_JUMP@73..76
+              L_BRACKET@73..74 "["
+              HYPHEN@74..75 "-"
+              R_BRACKET@75..76 "]"
+            WHITESPACE@76..77 " "
+            HEX_BYTE@77..79 "00"
+            WHITESPACE@79..80 " "
+            HEX_JUMP@80..84
+              L_BRACKET@80..81 "["
+              INTEGER_LIT@81..82 "3"
+              HYPHEN@82..83 "-"
+              R_BRACKET@83..84 "]"
+            WHITESPACE@84..85 " "
+            HEX_BYTE@85..87 "01"
+          WHITESPACE@87..88 " "
+          R_BRACE@88..89 "}"
+    NEWLINE@89..90 "\n"
+    WHITESPACE@90..92 "  "
+    CONDITION_BLK@92..118
+      CONDITION_KW@92..101 "condition"
+      COLON@101..102 ":"
+      NEWLINE@102..103 "\n"
+      WHITESPACE@103..107 "    "
+      BOOLEAN_EXPR@107..118
+        BOOLEAN_TERM@107..118
+          OF_EXPR@107..118
+            QUANTIFIER@107..110
+              ALL_KW@107..110 "all"
+            WHITESPACE@110..111 " "
+            OF_KW@111..113 "of"
+            WHITESPACE@113..114 " "
+            THEM_KW@114..118 "them"
+    NEWLINE@118..119 "\n"
+    R_BRACE@119..120 "}"
+  NEWLINE@120..121 "\n"

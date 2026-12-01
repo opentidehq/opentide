@@ -1,0 +1,31 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/comment__valid.yar
+---
+SOURCE_FILE@0..94
+  COMMENT@0..21 "// prod:comment valid"
+  NEWLINE@21..22 "\n"
+  RULE_DECL@22..54
+    RULE_KW@22..26 "rule"
+    WHITESPACE@26..27 " "
+    IDENT@27..28 "r"
+    WHITESPACE@28..29 " "
+    L_BRACE@29..30 "{"
+    NEWLINE@30..31 "\n"
+    WHITESPACE@31..33 "  "
+    CONDITION_BLK@33..52
+      CONDITION_KW@33..42 "condition"
+      COLON@42..43 ":"
+      NEWLINE@43..44 "\n"
+      WHITESPACE@44..48 "    "
+      BOOLEAN_EXPR@48..52
+        BOOLEAN_TERM@48..52
+          TRUE_KW@48..52 "true"
+    NEWLINE@52..53 "\n"
+    R_BRACE@53..54 "}"
+  NEWLINE@54..55 "\n"
+  COMMENT@55..70 "// line comment"
+  NEWLINE@70..71 "\n"
+  COMMENT@71..93 "/* block\n   comment */"
+  NEWLINE@93..94 "\n"

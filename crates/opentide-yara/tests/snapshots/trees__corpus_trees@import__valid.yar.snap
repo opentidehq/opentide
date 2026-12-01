@@ -1,0 +1,42 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/import__valid.yar
+---
+SOURCE_FILE@0..74
+  COMMENT@0..20 "// prod:import valid"
+  NEWLINE@20..21 "\n"
+  IMPORT_STMT@21..32
+    IMPORT_KW@21..27 "import"
+    WHITESPACE@27..28 " "
+    STRING_LIT@28..32 "\"pe\""
+  NEWLINE@32..33 "\n"
+  NEWLINE@33..34 "\n"
+  RULE_DECL@34..73
+    RULE_KW@34..38 "rule"
+    WHITESPACE@38..39 " "
+    IDENT@39..40 "r"
+    WHITESPACE@40..41 " "
+    L_BRACE@41..42 "{"
+    NEWLINE@42..43 "\n"
+    WHITESPACE@43..45 "  "
+    CONDITION_BLK@45..71
+      CONDITION_KW@45..54 "condition"
+      COLON@54..55 ":"
+      NEWLINE@55..56 "\n"
+      WHITESPACE@56..60 "    "
+      BOOLEAN_EXPR@60..71
+        BOOLEAN_TERM@60..71
+          EXPR@60..71
+            TERM@60..71
+              PRIMARY_EXPR@60..62
+                IDENT@60..62 "pe"
+              DOT@62..63 "."
+              PRIMARY_EXPR@63..71
+                FUNC_CALL@63..71
+                  IDENT@63..69 "is_dll"
+                  L_PAREN@69..70 "("
+                  R_PAREN@70..71 ")"
+    NEWLINE@71..72 "\n"
+    R_BRACE@72..73 "}"
+  NEWLINE@73..74 "\n"

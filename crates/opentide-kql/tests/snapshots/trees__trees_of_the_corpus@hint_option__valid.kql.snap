@@ -1,0 +1,35 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/hint_option__valid.kql
+---
+SOURCE_FILE@0..97
+  COMMENT@0..25 "// prod:hint_option valid"
+  WHITESPACE@25..26 "\n"
+  QUERY@26..96
+    TABULAR_EXPRESSION@26..96
+      TABULAR_SOURCE@26..39
+        TABLE_REF@26..39
+          IDENT@26..39 "SecurityEvent"
+      WHITESPACE@39..40 " "
+      PIPE@40..41 "|"
+      WHITESPACE@41..42 " "
+      SUMMARIZE_OPERATOR@42..96
+        SUMMARIZE_KW@42..51 "summarize"
+        WHITESPACE@51..52 " "
+        HINT_OPTION@52..76
+          HINT_NAME@52..67 "hint.shufflekey"
+          EQ@67..68 "="
+          OPTION_VALUE@68..76
+            IDENT@68..76 "Computer"
+        WHITESPACE@76..77 " "
+        FUNCTION_CALL@77..84
+          IDENT@77..82 "count"
+          L_PAREN@82..83 "("
+          R_PAREN@83..84 ")"
+        WHITESPACE@84..85 " "
+        BY_KW@85..87 "by"
+        WHITESPACE@87..88 " "
+        NAME_REF@88..96
+          IDENT@88..96 "Computer"
+  WHITESPACE@96..97 "\n"

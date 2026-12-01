@@ -1,0 +1,20 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/limit_operator__invalid.kql
+---
+SOURCE_FILE@0..53
+  COMMENT@0..30 "// prod:limit_operator invalid"
+  WHITESPACE@30..31 "\n"
+  QUERY@31..52
+    TABULAR_EXPRESSION@31..52
+      TABULAR_SOURCE@31..44
+        TABLE_REF@31..44
+          IDENT@31..44 "SecurityEvent"
+      WHITESPACE@44..45 " "
+      PIPE@45..46 "|"
+      WHITESPACE@46..47 " "
+      LIMIT_OPERATOR@47..52
+        LIMIT_KW@47..52 "limit"
+  WHITESPACE@52..53 "\n"
+52..53: expected an expression

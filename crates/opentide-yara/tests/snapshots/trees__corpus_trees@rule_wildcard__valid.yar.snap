@@ -1,0 +1,57 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/rule_wildcard__valid.yar
+---
+SOURCE_FILE@0..111
+  COMMENT@0..27 "// prod:rule_wildcard ..."
+  NEWLINE@27..28 "\n"
+  RULE_DECL@28..66
+    RULE_MODS@28..35
+      PRIVATE_KW@28..35 "private"
+    WHITESPACE@35..36 " "
+    RULE_KW@36..40 "rule"
+    WHITESPACE@40..41 " "
+    IDENT@41..46 "base1"
+    WHITESPACE@46..47 " "
+    L_BRACE@47..48 "{"
+    WHITESPACE@48..49 " "
+    CONDITION_BLK@49..64
+      CONDITION_KW@49..58 "condition"
+      COLON@58..59 ":"
+      WHITESPACE@59..60 " "
+      BOOLEAN_EXPR@60..64
+        BOOLEAN_TERM@60..64
+          TRUE_KW@60..64 "true"
+    WHITESPACE@64..65 " "
+    R_BRACE@65..66 "}"
+  NEWLINE@66..67 "\n"
+  NEWLINE@67..68 "\n"
+  RULE_DECL@68..110
+    RULE_KW@68..72 "rule"
+    WHITESPACE@72..73 " "
+    IDENT@73..74 "r"
+    WHITESPACE@74..75 " "
+    L_BRACE@75..76 "{"
+    NEWLINE@76..77 "\n"
+    WHITESPACE@77..79 "  "
+    CONDITION_BLK@79..108
+      CONDITION_KW@79..88 "condition"
+      COLON@88..89 ":"
+      NEWLINE@89..90 "\n"
+      WHITESPACE@90..94 "    "
+      ERROR@94..108
+        ANY_KW@94..97 "any"
+        WHITESPACE@97..98 " "
+        OF_KW@98..100 "of"
+        WHITESPACE@100..101 " "
+        L_PAREN@101..102 "("
+        IDENT@102..106 "base"
+        ASTERISK@106..107 "*"
+        R_PAREN@107..108 ")"
+    NEWLINE@108..109 "\n"
+    R_BRACE@109..110 "}"
+  NEWLINE@110..111 "\n"
+
+ERRORS:
+- [107..108]: expecting expression or identifier, found `)`

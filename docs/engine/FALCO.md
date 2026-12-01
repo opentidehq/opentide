@@ -28,6 +28,8 @@ Pinned revisions: libs `f13bc241815d463be433e947b90f42713df1abf9`, falco `b3c37f
 | the tree (highlighting, `src/cst.rs`) | the 376 accepted libs inputs | 375 / 376 (`test.op existsand macro`, below) | `tests/tree_agreement.rs` |
 | libsinsp's AST read off the tree (`src/lower.rs`, #1612) | libs' parser and compiler inputs, the corpus and the default rules, each with every prefix and every one-character deletion and insertion | the parser's AST, spans and values included, wherever the tree stands for the text; every default rule read off the tree | `tests/lowering.rs` |
 | the tree against `src/falco.ungram` | every tree without an error of libs' inputs, the corpus and the default rules | conforms; every accessor returns what the grammar declares | `tests/ast_conformance.rs` |
+| the lexer and the tree over every `.falco` file of `crates/testdata` | the corpus fixtures, the 241 default-rule conditions and their broken twins | the lexemes tile each one, the tree holds every byte, no toolkit guard fires, every condition no one broke parses without an error | `tests/lexer_corpus.rs`, `tests/parser_corpus.rs` |
+| the tree's nesting limit (`MAX_DEPTH`, 512) | groups, negated groups, transformers, transformer lists, nested to the limit and past it, on a 1 MB stack | no error at the limit, one `TooDeep` past it, no overflow; a 20,000-check chain is flat | `tests/parser_depth.rs` |
 
 Both harnesses were checked to fail when the engine is wrong (a reordered list-operator table, a numeric operator table that allows everything).
 

@@ -1,0 +1,33 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/unary_expression__invalid.yar
+---
+SOURCE_FILE@0..67
+  COMMENT@0..32 "// prod:unary_express ..."
+  NEWLINE@32..33 "\n"
+  RULE_DECL@33..66
+    RULE_KW@33..37 "rule"
+    WHITESPACE@37..38 " "
+    IDENT@38..39 "r"
+    WHITESPACE@39..40 " "
+    L_BRACE@40..41 "{"
+    NEWLINE@41..42 "\n"
+    WHITESPACE@42..44 "  "
+    CONDITION_BLK@44..64
+      CONDITION_KW@44..53 "condition"
+      COLON@53..54 ":"
+      NEWLINE@54..55 "\n"
+      WHITESPACE@55..59 "    "
+      ERROR@59..64
+        HYPHEN@59..60 "-"
+        WHITESPACE@60..61 " "
+        LT@61..62 "<"
+        WHITESPACE@62..63 " "
+        INTEGER_LIT@63..64 "0"
+    NEWLINE@64..65 "\n"
+    R_BRACE@65..66 "}"
+  NEWLINE@66..67 "\n"
+
+ERRORS:
+- [61..62]: expecting expression or identifier, found `<`

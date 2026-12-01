@@ -1,0 +1,34 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/tags__valid.yar
+---
+SOURCE_FILE@0..65
+  COMMENT@0..18 "// prod:tags valid"
+  NEWLINE@18..19 "\n"
+  RULE_DECL@19..64
+    RULE_KW@19..23 "rule"
+    WHITESPACE@23..24 " "
+    IDENT@24..25 "r"
+    WHITESPACE@25..26 " "
+    RULE_TAGS@26..38
+      COLON@26..27 ":"
+      WHITESPACE@27..28 " "
+      IDENT@28..31 "apt"
+      WHITESPACE@31..32 " "
+      IDENT@32..38 "loader"
+    WHITESPACE@38..39 " "
+    L_BRACE@39..40 "{"
+    NEWLINE@40..41 "\n"
+    WHITESPACE@41..43 "  "
+    CONDITION_BLK@43..62
+      CONDITION_KW@43..52 "condition"
+      COLON@52..53 ":"
+      NEWLINE@53..54 "\n"
+      WHITESPACE@54..58 "    "
+      BOOLEAN_EXPR@58..62
+        BOOLEAN_TERM@58..62
+          TRUE_KW@58..62 "true"
+    NEWLINE@62..63 "\n"
+    R_BRACE@63..64 "}"
+  NEWLINE@64..65 "\n"

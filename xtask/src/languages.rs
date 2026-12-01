@@ -489,50 +489,6 @@ pub const EXCEPTIONS: &[Exception] = &[
         owner: "ADR 0012",
         why: "reads yara-x-parser's CST and AST: YARA-X is the language (#1225, decision 7.3)",
     },
-    // ADR 0017's layout (#2239): each entry says where the role is today, or
-    // "none" for a part the crate lacks. A crate's rename pull request removes
-    // its entries.
-    layout("kql", "check", "src/diagnose.rs"),
-    layout("kql", "assist", "src/lib.rs"),
-    layout("kql", "catalog", "src/tables.rs"),
-    layout("kql", "catalog model", "src/tables_model.rs"),
-    layout("kql", "parser depth", "none in the crate"),
-    layout("kql", "long runs", "none"),
-    layout("kql", "trees", "none"),
-    layout("spl", "lexer", "src/syntax/lexer.rs"),
-    layout("spl", "parser", "src/syntax/parser.rs"),
-    layout("spl", "check", "src/syntax/analyze.rs, src/scan.rs"),
-    layout("spl", "highlight", "src/syntax/analyze.rs"),
-    layout("spl", "assist", "src/lib.rs"),
-    layout("spl", "catalog", "src/index.rs"),
-    layout("spl", "parser corpus", "tests/*_parse.rs"),
-    layout("spl", "ast conformance", "tests/conformance.rs"),
-    layout("spl", "parser depth", "tests/depth.rs"),
-    layout("spl", "long runs", "none"),
-    layout("spl", "trees", "tests/*_parse.rs"),
-    layout("esql", "keywords", "none"),
-    layout("lucene", "lexer corpus", "none"),
-    layout("lucene", "parser depth", "none in the crate"),
-    layout("lucene", "keywords", "none"),
-    layout("falco", "lexer corpus", "none"),
-    layout("falco", "parser corpus", "tests/trees.rs"),
-    layout("falco", "parser depth", "none in the crate"),
-    layout("yara", "highlight", "src/cst.rs"),
-    layout("yara", "assist", "src/editor.rs"),
-    layout("yara", "long runs", "tests/cst_long_runs.rs"),
-    layout("yara", "keywords", "none"),
-    layout("yara", "trees", "none"),
-    layout("exabeam", "lexer", "src/syntax.rs"),
-    layout("exabeam", "parser", "src/cst.rs"),
-    layout("exabeam", "highlight", "src/cst.rs"),
-    layout("exabeam", "lexer corpus", "none"),
-    layout("exabeam", "parser corpus", "tests/trees.rs"),
-    layout("exabeam", "parser depth", "none in the crate"),
-    layout("yaral", "check", "src/analysis/checker.rs"),
-    layout("yaral", "highlight", "src/analysis/highlight.rs"),
-    layout("yaral", "assist", "src/editor.rs"),
-    layout("yaral", "parser depth", "none in the crate"),
-    layout("yaral", "keywords", "none"),
     // YARA's subset (ADR 0012 §7.3, ADR 0017 §4): its syntax, lexer, grammar
     // and their tests are yara-x-parser's. These entries stay.
     yara_x("syntax"),
@@ -543,8 +499,10 @@ pub const EXCEPTIONS: &[Exception] = &[
     yara_x("parser depth"),
 ];
 
-/// A deviation from ADR 0017's layout, owned by #2239: `today` says where
-/// the role is, or `none`.
+/// A deviation from ADR 0017's layout: `today` says where the role is, or
+/// `none`. Every language crate is on the layout (#2239), so only the
+/// check's own tests build one.
+#[cfg(test)]
 const fn layout(language: &'static str, role: &'static str, today: &'static str) -> Exception {
     Exception {
         language,

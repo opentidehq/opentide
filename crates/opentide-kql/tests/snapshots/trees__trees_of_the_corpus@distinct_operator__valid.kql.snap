@@ -1,0 +1,22 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/distinct_operator__valid.kql
+---
+SOURCE_FILE@0..66
+  COMMENT@0..31 "// prod:distinct_operator valid"
+  WHITESPACE@31..32 "\n"
+  QUERY@32..65
+    TABULAR_EXPRESSION@32..65
+      TABULAR_SOURCE@32..45
+        TABLE_REF@32..45
+          IDENT@32..45 "SecurityEvent"
+      WHITESPACE@45..46 " "
+      PIPE@46..47 "|"
+      WHITESPACE@47..48 " "
+      DISTINCT_OPERATOR@48..65
+        DISTINCT_KW@48..56 "distinct"
+        WHITESPACE@56..57 " "
+        NAME_REF@57..65
+          IDENT@57..65 "Computer"
+  WHITESPACE@65..66 "\n"

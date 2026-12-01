@@ -1,0 +1,45 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/member_expression__valid.yar
+---
+SOURCE_FILE@0..99
+  COMMENT@0..31 "// prod:member_expres ..."
+  NEWLINE@31..32 "\n"
+  IMPORT_STMT@32..43
+    IMPORT_KW@32..38 "import"
+    WHITESPACE@38..39 " "
+    STRING_LIT@39..43 "\"pe\""
+  NEWLINE@43..44 "\n"
+  NEWLINE@44..45 "\n"
+  RULE_DECL@45..98
+    RULE_KW@45..49 "rule"
+    WHITESPACE@49..50 " "
+    IDENT@50..51 "r"
+    WHITESPACE@51..52 " "
+    L_BRACE@52..53 "{"
+    NEWLINE@53..54 "\n"
+    WHITESPACE@54..56 "  "
+    CONDITION_BLK@56..96
+      CONDITION_KW@56..65 "condition"
+      COLON@65..66 ":"
+      NEWLINE@66..67 "\n"
+      WHITESPACE@67..71 "    "
+      BOOLEAN_EXPR@71..96
+        BOOLEAN_TERM@71..96
+          EXPR@71..92
+            TERM@71..92
+              PRIMARY_EXPR@71..73
+                IDENT@71..73 "pe"
+              DOT@73..74 "."
+              PRIMARY_EXPR@74..92
+                IDENT@74..92 "number_of_sections"
+          WHITESPACE@92..93 " "
+          GT@93..94 ">"
+          WHITESPACE@94..95 " "
+          EXPR@95..96
+            TERM@95..96
+              INTEGER_LIT@95..96 "1"
+    NEWLINE@96..97 "\n"
+    R_BRACE@97..98 "}"
+  NEWLINE@98..99 "\n"

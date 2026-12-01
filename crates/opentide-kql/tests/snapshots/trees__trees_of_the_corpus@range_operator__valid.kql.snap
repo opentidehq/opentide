@@ -1,0 +1,37 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/range_operator__valid.kql
+---
+SOURCE_FILE@0..69
+  COMMENT@0..28 "// prod:range_operator valid"
+  WHITESPACE@28..29 "\n"
+  QUERY@29..68
+    TABULAR_EXPRESSION@29..68
+      TABULAR_SOURCE@29..68
+        RANGE_OPERATOR@29..68
+          RANGE_KW@29..34 "range"
+          WHITESPACE@34..35 " "
+          IDENT@35..38 "Day"
+          WHITESPACE@38..39 " "
+          FROM_KW@39..43 "from"
+          WHITESPACE@43..44 " "
+          FUNCTION_CALL@44..51
+            IDENT@44..47 "ago"
+            L_PAREN@47..48 "("
+            LITERAL@48..50
+              TIMESPAN@48..50 "7d"
+            R_PAREN@50..51 ")"
+          WHITESPACE@51..52 " "
+          TO_KW@52..54 "to"
+          WHITESPACE@54..55 " "
+          FUNCTION_CALL@55..60
+            IDENT@55..58 "now"
+            L_PAREN@58..59 "("
+            R_PAREN@59..60 ")"
+          WHITESPACE@60..61 " "
+          STEP_KW@61..65 "step"
+          WHITESPACE@65..66 " "
+          LITERAL@66..68
+            TIMESPAN@66..68 "1d"
+  WHITESPACE@68..69 "\n"

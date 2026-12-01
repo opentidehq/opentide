@@ -1,0 +1,26 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/project_operator__valid.kql
+---
+SOURCE_FILE@0..73
+  COMMENT@0..30 "// prod:project_operator valid"
+  WHITESPACE@30..31 "\n"
+  QUERY@31..72
+    TABULAR_EXPRESSION@31..72
+      TABULAR_SOURCE@31..44
+        TABLE_REF@31..44
+          IDENT@31..44 "SecurityEvent"
+      WHITESPACE@44..45 " "
+      PIPE@45..46 "|"
+      WHITESPACE@46..47 " "
+      PROJECT_OPERATOR@47..72
+        PROJECT_KW@47..54 "project"
+        WHITESPACE@54..55 " "
+        NAME_REF@55..62
+          IDENT@55..62 "EventID"
+        COMMA@62..63 ","
+        WHITESPACE@63..64 " "
+        NAME_REF@64..72
+          IDENT@64..72 "Computer"
+  WHITESPACE@72..73 "\n"

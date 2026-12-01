@@ -1,0 +1,56 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/string_modifier__valid.yar
+---
+SOURCE_FILE@0..122
+  COMMENT@0..29 "// prod:string_modifi ..."
+  NEWLINE@29..30 "\n"
+  RULE_DECL@30..121
+    RULE_KW@30..34 "rule"
+    WHITESPACE@34..35 " "
+    IDENT@35..36 "r"
+    WHITESPACE@36..37 " "
+    L_BRACE@37..38 "{"
+    NEWLINE@38..39 "\n"
+    WHITESPACE@39..41 "  "
+    PATTERNS_BLK@41..99
+      STRINGS_KW@41..48 "strings"
+      COLON@48..49 ":"
+      NEWLINE@49..50 "\n"
+      WHITESPACE@50..54 "    "
+      PATTERN_DEF@54..99
+        PATTERN_IDENT@54..56 "$a"
+        WHITESPACE@56..57 " "
+        EQUAL@57..58 "="
+        WHITESPACE@58..59 " "
+        STRING_LIT@59..64 "\"abc\""
+        WHITESPACE@64..65 " "
+        PATTERN_MODS@65..99
+          PATTERN_MOD@65..71
+            NOCASE_KW@65..71 "nocase"
+          WHITESPACE@71..72 " "
+          PATTERN_MOD@72..76
+            WIDE_KW@72..76 "wide"
+          WHITESPACE@76..77 " "
+          PATTERN_MOD@77..82
+            ASCII_KW@77..82 "ascii"
+          WHITESPACE@82..83 " "
+          PATTERN_MOD@83..91
+            FULLWORD_KW@83..91 "fullword"
+          WHITESPACE@91..92 " "
+          PATTERN_MOD@92..99
+            PRIVATE_KW@92..99 "private"
+    NEWLINE@99..100 "\n"
+    WHITESPACE@100..102 "  "
+    CONDITION_BLK@102..119
+      CONDITION_KW@102..111 "condition"
+      COLON@111..112 ":"
+      NEWLINE@112..113 "\n"
+      WHITESPACE@113..117 "    "
+      BOOLEAN_EXPR@117..119
+        BOOLEAN_TERM@117..119
+          PATTERN_IDENT@117..119 "$a"
+    NEWLINE@119..120 "\n"
+    R_BRACE@120..121 "}"
+  NEWLINE@121..122 "\n"

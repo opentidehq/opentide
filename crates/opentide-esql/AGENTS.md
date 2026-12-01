@@ -40,6 +40,8 @@ cargo nextest run --profile fast -p opentide-esql
 `tests/entry_points.rs` runs every public entry point on a 1 MB stack over million-character tokens and deep input.
 `tests/trees.rs` snapshots the tree of each corpus query (`tests/snapshots/`).
 `tests/long_runs.rs` holds the analysis to linear growth, `n` against `4n`, on long and broken queries.
+`tests/keywords.rs` holds the `KEYWORDS` table to the grammar's keyword kinds, the lexer's fixed
+tokens and the highlight.
 
 The engine's ES|QL corpus tests are in `opentide-analysis` (`elastic_corpus`, `external_elastic`,
 `live_elasticsearch_probes`).

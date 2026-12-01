@@ -1,0 +1,28 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/top_operator__valid.kql
+---
+SOURCE_FILE@0..67
+  COMMENT@0..26 "// prod:top_operator valid"
+  WHITESPACE@26..27 "\n"
+  QUERY@27..66
+    TABULAR_EXPRESSION@27..66
+      TABULAR_SOURCE@27..40
+        TABLE_REF@27..40
+          IDENT@27..40 "SecurityEvent"
+      WHITESPACE@40..41 " "
+      PIPE@41..42 "|"
+      WHITESPACE@42..43 " "
+      TOP_OPERATOR@43..66
+        TOP_KW@43..46 "top"
+        WHITESPACE@46..47 " "
+        LITERAL@47..49
+          NUMBER@47..49 "10"
+        WHITESPACE@49..50 " "
+        BY_KW@50..52 "by"
+        WHITESPACE@52..53 " "
+        SORT_ITEM@53..66
+          NAME_REF@53..66
+            IDENT@53..66 "TimeGenerated"
+  WHITESPACE@66..67 "\n"

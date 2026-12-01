@@ -1,0 +1,48 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/member_expression__valid.kql
+---
+SOURCE_FILE@0..124
+  COMMENT@0..31 "// prod:member_expression valid"
+  WHITESPACE@31..32 "\n"
+  QUERY@32..123
+    TABULAR_EXPRESSION@32..123
+      TABULAR_SOURCE@32..42
+        TABLE_REF@32..42
+          IDENT@32..42 "SigninLogs"
+      WHITESPACE@42..43 " "
+      PIPE@43..44 "|"
+      WHITESPACE@44..45 " "
+      EXTEND_OPERATOR@45..123
+        EXTEND_KW@45..51 "extend"
+        WHITESPACE@51..52 " "
+        ASSIGNMENT@52..79
+          NAME_REF@52..56
+            IDENT@52..56 "City"
+          WHITESPACE@56..57 " "
+          EQ@57..58 "="
+          WHITESPACE@58..59 " "
+          MEMBER_EXPR@59..79
+            NAME_REF@59..74
+              IDENT@59..74 "LocationDetails"
+            DOT@74..75 "."
+            IDENT@75..79 "city"
+        COMMA@79..80 ","
+        WHITESPACE@80..81 " "
+        ASSIGNMENT@81..123
+          NAME_REF@81..85
+            IDENT@81..85 "Data"
+          WHITESPACE@85..86 " "
+          EQ@86..87 "="
+          WHITESPACE@87..88 " "
+          MEMBER_EXPR@88..123
+            FUNCTION_CALL@88..116
+              IDENT@88..98 "parse_json"
+              L_PAREN@98..99 "("
+              NAME_REF@99..115
+                IDENT@99..115 "AdditionalFields"
+              R_PAREN@115..116 ")"
+            DOT@116..117 "."
+            IDENT@117..123 "Detail"
+  WHITESPACE@123..124 "\n"

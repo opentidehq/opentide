@@ -1,0 +1,62 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/index_expression__valid.kql
+---
+SOURCE_FILE@0..131
+  COMMENT@0..30 "// prod:index_expression valid"
+  WHITESPACE@30..31 "\n"
+  QUERY@31..130
+    TABULAR_EXPRESSION@31..130
+      TABULAR_SOURCE@31..44
+        TABLE_REF@31..44
+          IDENT@31..44 "SecurityEvent"
+      WHITESPACE@44..45 " "
+      PIPE@45..46 "|"
+      WHITESPACE@46..47 " "
+      EXTEND_OPERATOR@47..130
+        EXTEND_KW@47..53 "extend"
+        WHITESPACE@53..54 " "
+        ASSIGNMENT@54..95
+          NAME_REF@54..61
+            IDENT@54..61 "Process"
+          WHITESPACE@61..62 " "
+          EQ@62..63 "="
+          WHITESPACE@63..64 " "
+          INDEX_EXPR@64..95
+            FUNCTION_CALL@64..91
+              IDENT@64..69 "split"
+              L_PAREN@69..70 "("
+              NAME_REF@70..84
+                IDENT@70..84 "NewProcessName"
+              COMMA@84..85 ","
+              WHITESPACE@85..86 " "
+              LITERAL@86..90
+                STRING@86..90 "\"\\\\\""
+              R_PAREN@90..91 ")"
+            L_BRACKET@91..92 "["
+            UNARY_EXPR@92..94
+              MINUS@92..93 "-"
+              LITERAL@93..94
+                NUMBER@93..94 "1"
+            R_BRACKET@94..95 "]"
+        COMMA@95..96 ","
+        WHITESPACE@96..97 " "
+        ASSIGNMENT@97..130
+          NAME_REF@97..100
+            IDENT@97..100 "Key"
+          WHITESPACE@100..101 " "
+          EQ@101..102 "="
+          WHITESPACE@102..103 " "
+          INDEX_EXPR@103..130
+            FUNCTION_CALL@103..123
+              IDENT@103..112 "todynamic"
+              L_PAREN@112..113 "("
+              NAME_REF@113..122
+                IDENT@113..122 "EventData"
+              R_PAREN@122..123 ")"
+            L_BRACKET@123..124 "["
+            LITERAL@124..129
+              STRING@124..129 "\"Key\""
+            R_BRACKET@129..130 "]"
+  WHITESPACE@130..131 "\n"

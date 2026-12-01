@@ -1,0 +1,42 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/meta_definition__invalid.yar
+---
+SOURCE_FILE@0..86
+  COMMENT@0..31 "// prod:meta_definiti ..."
+  NEWLINE@31..32 "\n"
+  RULE_DECL@32..85
+    RULE_KW@32..36 "rule"
+    WHITESPACE@36..37 " "
+    IDENT@37..38 "r"
+    WHITESPACE@38..39 " "
+    L_BRACE@39..40 "{"
+    NEWLINE@40..41 "\n"
+    WHITESPACE@41..43 "  "
+    ERROR@43..60
+      META_KW@43..47 "meta"
+      COLON@47..48 ":"
+      NEWLINE@48..49 "\n"
+      WHITESPACE@49..53 "    "
+      ERROR@53..60
+        IDENT@53..58 "score"
+        WHITESPACE@58..59 " "
+        EQUAL@59..60 "="
+    WHITESPACE@60..61 " "
+    NEWLINE@61..62 "\n"
+    WHITESPACE@62..64 "  "
+    CONDITION_BLK@64..83
+      CONDITION_KW@64..73 "condition"
+      COLON@73..74 ":"
+      NEWLINE@74..75 "\n"
+      WHITESPACE@75..79 "    "
+      BOOLEAN_EXPR@79..83
+        BOOLEAN_TERM@79..83
+          TRUE_KW@79..83 "true"
+    NEWLINE@83..84 "\n"
+    R_BRACE@84..85 "}"
+  NEWLINE@85..86 "\n"
+
+ERRORS:
+- [64..73]: expecting `-`, INTEGER, FLOAT, STRING, `true` or `false`, found `condition`

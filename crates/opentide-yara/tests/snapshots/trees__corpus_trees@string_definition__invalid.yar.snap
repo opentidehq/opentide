@@ -1,0 +1,42 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/string_definition__invalid.yar
+---
+SOURCE_FILE@0..89
+  COMMENT@0..33 "// prod:string_defini ..."
+  NEWLINE@33..34 "\n"
+  RULE_DECL@34..88
+    RULE_KW@34..38 "rule"
+    WHITESPACE@38..39 " "
+    IDENT@39..40 "r"
+    WHITESPACE@40..41 " "
+    L_BRACE@41..42 "{"
+    NEWLINE@42..43 "\n"
+    WHITESPACE@43..45 "  "
+    ERROR@45..60
+      STRINGS_KW@45..52 "strings"
+      COLON@52..53 ":"
+      NEWLINE@53..54 "\n"
+      WHITESPACE@54..58 "    "
+      ERROR@58..60
+        PATTERN_IDENT@58..60 "$a"
+    WHITESPACE@60..61 " "
+    ERROR@61..66
+      STRING_LIT@61..66 "\"abc\""
+    NEWLINE@66..67 "\n"
+    WHITESPACE@67..69 "  "
+    CONDITION_BLK@69..86
+      CONDITION_KW@69..78 "condition"
+      COLON@78..79 ":"
+      NEWLINE@79..80 "\n"
+      WHITESPACE@80..84 "    "
+      BOOLEAN_EXPR@84..86
+        BOOLEAN_TERM@84..86
+          PATTERN_IDENT@84..86 "$a"
+    NEWLINE@86..87 "\n"
+    R_BRACE@87..88 "}"
+  NEWLINE@88..89 "\n"
+
+ERRORS:
+- [61..66]: expecting `=`, found `"abc"`

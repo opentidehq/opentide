@@ -4,7 +4,7 @@
 //! Shared by the crate (`lib.rs` builds a [`Catalog`](super::Catalog) from them) and by its build
 //! script (`#[path]`), which reads the TOML once and stores the rows pre-parsed (postcard, then
 //! zstd, #1743): the first KQL query of a process used to parse them, about a third of its first
-//! answer. This file depends on `serde`, `std` and the crate's `tables_model` and on nothing else.
+//! answer. This file depends on `serde`, `std` and the crate's `catalog_model` and on nothing else.
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -102,16 +102,16 @@ pub struct ColumnRow {
     /// The column's name, shared with the reference's column it comes from.
     pub name: Arc<str>,
     /// Its Kusto type, shared by every column of that type
-    /// ([`tables::kusto_type`](super::tables::kusto_type)).
+    /// ([`catalog::kusto_type`](super::catalog::kusto_type)).
     #[serde(
         default,
         rename = "type",
-        deserialize_with = "super::tables_model::interned_optional_type"
+        deserialize_with = "super::catalog_model::interned_optional_type"
     )]
     pub type_name: Option<Arc<str>>,
     /// The column's description (Markdown): hand-written, or the first
     /// sentence of the Azure Monitor Logs reference's, shared with the
-    /// reference ([`tables::azure_monitor`](super::tables::azure_monitor)) and every profile (#1071).
+    /// reference ([`catalog::azure_monitor`](super::catalog::azure_monitor)) and every profile (#1071).
     pub docs: Option<Arc<str>>,
     /// The table's reference page, shared by its columns.
     pub citation: Option<Arc<str>>,

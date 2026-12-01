@@ -1,0 +1,47 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/graph_mark_components_operator__valid.kql
+---
+SOURCE_FILE@0..158
+  COMMENT@0..44 "// prod:graph_mark_components_operator valid"
+  WHITESPACE@44..45 "\n"
+  QUERY@45..157
+    TABULAR_EXPRESSION@45..157
+      TABULAR_SOURCE@45..64
+        TABLE_REF@45..64
+          IDENT@45..64 "DeviceNetworkEvents"
+      WHITESPACE@64..65 " "
+      PIPE@65..66 "|"
+      WHITESPACE@66..67 " "
+      MAKE_GRAPH_OPERATOR@67..101
+        MAKE_GRAPH_KW@67..77 "make-graph"
+        WHITESPACE@77..78 " "
+        NAME_REF@78..88
+          IDENT@78..88 "DeviceName"
+        WHITESPACE@88..89 " "
+        MAKE_GRAPH_ARROW@89..92
+          MINUS@89..90 "-"
+          MINUS@90..91 "-"
+          CMP_OP@91..92 ">"
+        WHITESPACE@92..93 " "
+        NAME_REF@93..101
+          IDENT@93..101 "RemoteIP"
+      WHITESPACE@101..102 " "
+      PIPE@102..103 "|"
+      WHITESPACE@103..104 " "
+      GRAPH_MARK_COMPONENTS_OPERATOR@104..157
+        GRAPH_MARK_COMPONENTS_KW@104..125 "graph-mark-components"
+        WHITESPACE@125..126 " "
+        OPERATOR_OPTION@126..135
+          IDENT@126..130 "kind"
+          EQ@130..131 "="
+          OPTION_VALUE@131..135
+            IDENT@131..135 "weak"
+        WHITESPACE@135..136 " "
+        OPERATOR_OPTION@136..157
+          IDENT@136..153 "with_component_id"
+          EQ@153..154 "="
+          OPTION_VALUE@154..157
+            IDENT@154..157 "cid"
+  WHITESPACE@157..158 "\n"

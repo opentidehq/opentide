@@ -1,0 +1,1327 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/conformance/external/kql/AdminPromoAfterRoleMgmtAppPermissionGrant.broken.kql
+---
+SOURCE_FILE@0..4922
+  LET_STATEMENT@0..25
+    LET_KW@0..3 "let"
+    WHITESPACE@3..4 " "
+    IDENT@4..19 "query_frequency"
+    WHITESPACE@19..20 " "
+    EQ@20..21 "="
+    WHITESPACE@21..22 " "
+    LITERAL@22..24
+      TIMESPAN@22..24 "1h"
+    SEMICOLON@24..25 ";"
+  WHITESPACE@25..26 "\n"
+  LET_STATEMENT@26..48
+    LET_KW@26..29 "let"
+    WHITESPACE@29..30 " "
+    IDENT@30..42 "query_period"
+    WHITESPACE@42..43 " "
+    EQ@43..44 "="
+    WHITESPACE@44..45 " "
+    LITERAL@45..47
+      TIMESPAN@45..47 "2h"
+    SEMICOLON@47..48 ";"
+  WHITESPACE@48..49 "\n"
+  QUERY@49..4921
+    TABULAR_EXPRESSION@49..4921
+      TABULAR_SOURCE@49..58
+        TABLE_REF@49..58
+          IDENT@49..58 "AuditLogs"
+      WHITESPACE@58..59 "\n"
+      PIPE@59..60 "|"
+      WHITESPACE@60..61 " "
+      UNKNOWN_OPERATOR@61..105
+        IDENT@61..71 "frobnicate"
+        WHITESPACE@71..72 " "
+        COMPARISON_EXPR@72..105
+          NAME_REF@72..85
+            IDENT@72..85 "TimeGenerated"
+          WHITESPACE@85..86 " "
+          CMP_OP@86..87 ">"
+          WHITESPACE@87..88 " "
+          FUNCTION_CALL@88..105
+            IDENT@88..91 "ago"
+            L_PAREN@91..92 "("
+            NAME_REF@92..104
+              IDENT@92..104 "query_period"
+            R_PAREN@104..105 ")"
+      WHITESPACE@105..106 "\n"
+      PIPE@106..107 "|"
+      WHITESPACE@107..108 " "
+      WHERE_OPERATOR@108..189
+        WHERE_KW@108..113 "where"
+        WHITESPACE@113..114 " "
+        AND_EXPR@114..189
+          COMPARISON_EXPR@114..149
+            NAME_REF@114..122
+              IDENT@114..122 "Category"
+            WHITESPACE@122..123 " "
+            CMP_OP@123..125 "=~"
+            WHITESPACE@125..126 " "
+            LITERAL@126..149
+              STRING@126..149 "\"ApplicationManagement\""
+          WHITESPACE@149..150 " "
+          AND_KW@150..153 "and"
+          WHITESPACE@153..154 " "
+          COMPARISON_EXPR@154..189
+            NAME_REF@154..169
+              IDENT@154..169 "LoggedByService"
+            WHITESPACE@169..170 " "
+            CMP_OP@170..172 "=~"
+            WHITESPACE@172..173 " "
+            LITERAL@173..189
+              STRING@173..189 "\"Core Directory\""
+      WHITESPACE@189..190 "\n"
+      PIPE@190..191 "|"
+      WHITESPACE@191..192 " "
+      WHERE_OPERATOR@192..261
+        WHERE_KW@192..197 "where"
+        WHITESPACE@197..198 " "
+        COMPARISON_EXPR@198..261
+          NAME_REF@198..211
+            IDENT@198..211 "OperationName"
+          WHITESPACE@211..212 " "
+          CMP_OP@212..214 "=~"
+          WHITESPACE@214..215 " "
+          LITERAL@215..261
+            STRING@215..261 "\"Add app role assignment to service principal\""
+      WHITESPACE@261..262 "\n"
+      PIPE@262..263 "|"
+      WHITESPACE@263..264 " "
+      MV_EXPAND_OPERATOR@264..306
+        MV_EXPAND_KW@264..273 "mv-expand"
+        WHITESPACE@273..274 " "
+        MV_EXPAND_ITEM@274..306
+          ASSIGNMENT@274..306
+            NAME_REF@274..288
+              IDENT@274..288 "TargetResource"
+            WHITESPACE@288..289 " "
+            EQ@289..290 "="
+            WHITESPACE@290..291 " "
+            NAME_REF@291..306
+              IDENT@291..306 "TargetResources"
+      WHITESPACE@306..307 "\n"
+      PIPE@307..308 "|"
+      WHITESPACE@308..309 " "
+      MV_EXPAND_OPERATOR@309..374
+        MV_EXPAND_KW@309..318 "mv-expand"
+        WHITESPACE@318..319 " "
+        MV_EXPAND_ITEM@319..374
+          ASSIGNMENT@319..374
+            NAME_REF@319..335
+              IDENT@319..335 "modifiedProperty"
+            WHITESPACE@335..336 " "
+            EQ@336..337 "="
+            WHITESPACE@337..338 " "
+            INDEX_EXPR@338..374
+              NAME_REF@338..352
+                IDENT@338..352 "TargetResource"
+              L_BRACKET@352..353 "["
+              LITERAL@353..373
+                STRING@353..373 "\"modifiedProperties\""
+              R_BRACKET@373..374 "]"
+      WHITESPACE@374..375 "\n"
+      PIPE@375..376 "|"
+      WHITESPACE@376..377 " "
+      WHERE_OPERATOR@377..443
+        WHERE_KW@377..382 "where"
+        WHITESPACE@382..383 " "
+        COMPARISON_EXPR@383..443
+          FUNCTION_CALL@383..424
+            IDENT@383..391 "tostring"
+            L_PAREN@391..392 "("
+            INDEX_EXPR@392..423
+              NAME_REF@392..408
+                IDENT@392..408 "modifiedProperty"
+              L_BRACKET@408..409 "["
+              LITERAL@409..422
+                STRING@409..422 "\"displayName\""
+              R_BRACKET@422..423 "]"
+            R_PAREN@423..424 ")"
+          WHITESPACE@424..425 " "
+          CMP_OP@425..427 "=="
+          WHITESPACE@427..428 " "
+          LITERAL@428..443
+            STRING@428..443 "\"AppRole.Value\""
+      WHITESPACE@443..444 "\n"
+      PIPE@444..445 "|"
+      WHITESPACE@445..446 " "
+      EXTEND_OPERATOR@446..509
+        EXTEND_KW@446..452 "extend"
+        WHITESPACE@452..453 " "
+        ASSIGNMENT@453..509
+          NAME_REF@453..468
+            IDENT@453..468 "PermissionGrant"
+          WHITESPACE@468..469 " "
+          EQ@469..470 "="
+          WHITESPACE@470..471 " "
+          FUNCTION_CALL@471..509
+            IDENT@471..479 "tostring"
+            L_PAREN@479..480 "("
+            INDEX_EXPR@480..508
+              NAME_REF@480..496
+                IDENT@480..496 "modifiedProperty"
+              L_BRACKET@496..497 "["
+              LITERAL@497..507
+                STRING@497..507 "\"newValue\""
+              R_BRACKET@507..508 "]"
+            R_PAREN@508..509 ")"
+      WHITESPACE@509..510 "\n"
+      PIPE@510..511 "|"
+      WHITESPACE@511..512 " "
+      WHERE_OPERATOR@512..574
+        WHERE_KW@512..517 "where"
+        WHITESPACE@517..518 " "
+        COMPARISON_EXPR@518..574
+          NAME_REF@518..533
+            IDENT@518..533 "PermissionGrant"
+          WHITESPACE@533..534 " "
+          CMP_OP@534..537 "has"
+          WHITESPACE@537..538 " "
+          LITERAL@538..574
+            STRING@538..574 "\"RoleManagement.ReadWrite.Directory\""
+      WHITESPACE@574..575 "\n"
+      PIPE@575..576 "|"
+      WHITESPACE@576..577 " "
+      MV_APPLY_OPERATOR@577..937
+        MV_APPLY_KW@577..585 "mv-apply"
+        WHITESPACE@585..586 " "
+        MV_EXPAND_ITEM@586..641
+          ASSIGNMENT@586..641
+            NAME_REF@586..602
+              IDENT@586..602 "modifiedProperty"
+            WHITESPACE@602..603 " "
+            EQ@603..604 "="
+            WHITESPACE@604..605 " "
+            INDEX_EXPR@605..641
+              NAME_REF@605..619
+                IDENT@605..619 "TargetResource"
+              L_BRACKET@619..620 "["
+              LITERAL@620..640
+                STRING@620..640 "\"modifiedProperties\""
+              R_BRACKET@640..641 "]"
+        WHITESPACE@641..642 " "
+        ON_KW@642..644 "on"
+        WHITESPACE@644..645 " "
+        L_PAREN@645..646 "("
+        WHITESPACE@646..651 "\n    "
+        SUBQUERY@651..935
+          SUMMARIZE_OPERATOR@651..935
+            SUMMARIZE_KW@651..660 "summarize"
+            WHITESPACE@660..661 " "
+            ASSIGNMENT@661..935
+              NAME_REF@661..679
+                IDENT@661..679 "modifiedProperties"
+              WHITESPACE@679..680 " "
+              EQ@680..681 "="
+              WHITESPACE@681..682 " "
+              FUNCTION_CALL@682..935
+                IDENT@682..690 "make_bag"
+                L_PAREN@690..691 "("
+                WHITESPACE@691..700 "\n        "
+                FUNCTION_CALL@700..929
+                  IDENT@700..708 "bag_pack"
+                  L_PAREN@708..709 "("
+                  FUNCTION_CALL@709..750
+                    IDENT@709..717 "tostring"
+                    L_PAREN@717..718 "("
+                    INDEX_EXPR@718..749
+                      NAME_REF@718..734
+                        IDENT@718..734 "modifiedProperty"
+                      L_BRACKET@734..735 "["
+                      LITERAL@735..748
+                        STRING@735..748 "\"displayName\""
+                      R_BRACKET@748..749 "]"
+                    R_PAREN@749..750 ")"
+                  COMMA@750..751 ","
+                  WHITESPACE@751..764 "\n            "
+                  FUNCTION_CALL@764..928
+                    IDENT@764..772 "bag_pack"
+                    L_PAREN@772..773 "("
+                    LITERAL@773..783
+                      STRING@773..783 "\"oldValue\""
+                    COMMA@783..784 ","
+                    WHITESPACE@784..785 " "
+                    FUNCTION_CALL@785..841
+                      IDENT@785..789 "trim"
+                      L_PAREN@789..790 "("
+                      LITERAL@790..800
+                        STRING@790..800 "@'[\\\"\\s]+'"
+                      COMMA@800..801 ","
+                      WHITESPACE@801..802 " "
+                      FUNCTION_CALL@802..840
+                        IDENT@802..810 "tostring"
+                        L_PAREN@810..811 "("
+                        INDEX_EXPR@811..839
+                          NAME_REF@811..827
+                            IDENT@811..827 "modifiedProperty"
+                          L_BRACKET@827..828 "["
+                          LITERAL@828..838
+                            STRING@828..838 "\"oldValue\""
+                          R_BRACKET@838..839 "]"
+                        R_PAREN@839..840 ")"
+                      R_PAREN@840..841 ")"
+                    COMMA@841..842 ","
+                    WHITESPACE@842..859 "\n                "
+                    LITERAL@859..869
+                      STRING@859..869 "\"newValue\""
+                    COMMA@869..870 ","
+                    WHITESPACE@870..871 " "
+                    FUNCTION_CALL@871..927
+                      IDENT@871..875 "trim"
+                      L_PAREN@875..876 "("
+                      LITERAL@876..886
+                        STRING@876..886 "@'[\\\"\\s]+'"
+                      COMMA@886..887 ","
+                      WHITESPACE@887..888 " "
+                      FUNCTION_CALL@888..926
+                        IDENT@888..896 "tostring"
+                        L_PAREN@896..897 "("
+                        INDEX_EXPR@897..925
+                          NAME_REF@897..913
+                            IDENT@897..913 "modifiedProperty"
+                          L_BRACKET@913..914 "["
+                          LITERAL@914..924
+                            STRING@914..924 "\"newValue\""
+                          R_BRACKET@924..925 "]"
+                        R_PAREN@925..926 ")"
+                      R_PAREN@926..927 ")"
+                    R_PAREN@927..928 ")"
+                  R_PAREN@928..929 ")"
+                COMMA@929..930 ","
+                WHITESPACE@930..931 " "
+                LITERAL@931..934
+                  NUMBER@931..934 "100"
+                R_PAREN@934..935 ")"
+        WHITESPACE@935..936 "\n"
+        R_PAREN@936..937 ")"
+      WHITESPACE@937..938 "\n"
+      PIPE@938..939 "|"
+      WHITESPACE@939..940 " "
+      PROJECT_OPERATOR@940..1512
+        PROJECT_KW@940..947 "project"
+        WHITESPACE@947..952 "\n    "
+        ASSIGNMENT@952..997
+          NAME_REF@952..981
+            IDENT@952..981 "PermissionGrant_TimeGenerated"
+          WHITESPACE@981..982 " "
+          EQ@982..983 "="
+          WHITESPACE@983..984 " "
+          NAME_REF@984..997
+            IDENT@984..997 "TimeGenerated"
+        COMMA@997..998 ","
+        WHITESPACE@998..1003 "\n    "
+        ASSIGNMENT@1003..1048
+          NAME_REF@1003..1032
+            IDENT@1003..1032 "PermissionGrant_OperationName"
+          WHITESPACE@1032..1033 " "
+          EQ@1033..1034 "="
+          WHITESPACE@1034..1035 " "
+          NAME_REF@1035..1048
+            IDENT@1035..1048 "OperationName"
+        COMMA@1048..1049 ","
+        WHITESPACE@1049..1054 "\n    "
+        ASSIGNMENT@1054..1085
+          NAME_REF@1054..1076
+            IDENT@1054..1076 "PermissionGrant_Result"
+          WHITESPACE@1076..1077 " "
+          EQ@1077..1078 "="
+          WHITESPACE@1078..1079 " "
+          NAME_REF@1079..1085
+            IDENT@1079..1085 "Result"
+        COMMA@1085..1086 ","
+        WHITESPACE@1086..1091 "\n    "
+        NAME_REF@1091..1106
+          IDENT@1091..1106 "PermissionGrant"
+        COMMA@1106..1107 ","
+        WHITESPACE@1107..1112 "\n    "
+        ASSIGNMENT@1112..1201
+          NAME_REF@1112..1126
+            IDENT@1112..1126 "AppDisplayName"
+          WHITESPACE@1126..1127 " "
+          EQ@1127..1128 "="
+          WHITESPACE@1128..1129 " "
+          FUNCTION_CALL@1129..1201
+            IDENT@1129..1137 "tostring"
+            L_PAREN@1137..1138 "("
+            INDEX_EXPR@1138..1200
+              INDEX_EXPR@1138..1188
+                NAME_REF@1138..1156
+                  IDENT@1138..1156 "modifiedProperties"
+                L_BRACKET@1156..1157 "["
+                LITERAL@1157..1187
+                  STRING@1157..1187 "\"ServicePrincipal.DisplayName\""
+                R_BRACKET@1187..1188 "]"
+              L_BRACKET@1188..1189 "["
+              LITERAL@1189..1199
+                STRING@1189..1199 "\"newValue\""
+              R_BRACKET@1199..1200 "]"
+            R_PAREN@1200..1201 ")"
+        COMMA@1201..1202 ","
+        WHITESPACE@1202..1207 "\n    "
+        ASSIGNMENT@1207..1300
+          NAME_REF@1207..1228
+            IDENT@1207..1228 "AppServicePrincipalId"
+          WHITESPACE@1228..1229 " "
+          EQ@1229..1230 "="
+          WHITESPACE@1230..1231 " "
+          FUNCTION_CALL@1231..1300
+            IDENT@1231..1239 "tostring"
+            L_PAREN@1239..1240 "("
+            INDEX_EXPR@1240..1299
+              INDEX_EXPR@1240..1287
+                NAME_REF@1240..1258
+                  IDENT@1240..1258 "modifiedProperties"
+                L_BRACKET@1258..1259 "["
+                LITERAL@1259..1286
+                  STRING@1259..1286 "\"ServicePrincipal.ObjectID\""
+                R_BRACKET@1286..1287 "]"
+              L_BRACKET@1287..1288 "["
+              LITERAL@1288..1298
+                STRING@1288..1298 "\"newValue\""
+              R_BRACKET@1298..1299 "]"
+            R_PAREN@1299..1300 ")"
+        COMMA@1300..1301 ","
+        WHITESPACE@1301..1306 "\n    "
+        ASSIGNMENT@1306..1347
+          NAME_REF@1306..1333
+            IDENT@1306..1333 "PermissionGrant_InitiatedBy"
+          WHITESPACE@1333..1334 " "
+          EQ@1334..1335 "="
+          WHITESPACE@1335..1336 " "
+          NAME_REF@1336..1347
+            IDENT@1336..1347 "InitiatedBy"
+        COMMA@1347..1348 ","
+        WHITESPACE@1348..1353 "\n    "
+        ASSIGNMENT@1353..1402
+          NAME_REF@1353..1384
+            IDENT@1353..1384 "PermissionGrant_TargetResources"
+          WHITESPACE@1384..1385 " "
+          EQ@1385..1386 "="
+          WHITESPACE@1386..1387 " "
+          NAME_REF@1387..1402
+            IDENT@1387..1402 "TargetResources"
+        COMMA@1402..1403 ","
+        WHITESPACE@1403..1408 "\n    "
+        ASSIGNMENT@1408..1461
+          NAME_REF@1408..1441
+            IDENT@1408..1441 "PermissionGrant_AdditionalDetails"
+          WHITESPACE@1441..1442 " "
+          EQ@1442..1443 "="
+          WHITESPACE@1443..1444 " "
+          NAME_REF@1444..1461
+            IDENT@1444..1461 "AdditionalDetails"
+        COMMA@1461..1462 ","
+        WHITESPACE@1462..1467 "\n    "
+        ASSIGNMENT@1467..1512
+          NAME_REF@1467..1496
+            IDENT@1467..1496 "PermissionGrant_CorrelationId"
+          WHITESPACE@1496..1497 " "
+          EQ@1497..1498 "="
+          WHITESPACE@1498..1499 " "
+          NAME_REF@1499..1512
+            IDENT@1499..1512 "CorrelationId"
+      WHITESPACE@1512..1513 "\n"
+      PIPE@1513..1514 "|"
+      WHITESPACE@1514..1515 " "
+      JOIN_OPERATOR@1515..2896
+        JOIN_KW@1515..1519 "join"
+        WHITESPACE@1519..1520 " "
+        OPERATOR_OPTION@1520..1530
+          IDENT@1520..1524 "kind"
+          EQ@1524..1525 "="
+          OPTION_VALUE@1525..1530
+            IDENT@1525..1530 "inner"
+        WHITESPACE@1530..1531 " "
+        TABULAR_SOURCE@1531..2871
+          PAREN_TABULAR@1531..2871
+            L_PAREN@1531..1532 "("
+            WHITESPACE@1532..1537 "\n    "
+            TABULAR_EXPRESSION@1537..2865
+              TABULAR_SOURCE@1537..1546
+                TABLE_REF@1537..1546
+                  IDENT@1537..1546 "AuditLogs"
+              WHITESPACE@1546..1551 "\n    "
+              PIPE@1551..1552 "|"
+              WHITESPACE@1552..1553 " "
+              WHERE_OPERATOR@1553..1595
+                WHERE_KW@1553..1558 "where"
+                WHITESPACE@1558..1559 " "
+                COMPARISON_EXPR@1559..1595
+                  NAME_REF@1559..1572
+                    IDENT@1559..1572 "TimeGenerated"
+                  WHITESPACE@1572..1573 " "
+                  CMP_OP@1573..1574 ">"
+                  WHITESPACE@1574..1575 " "
+                  FUNCTION_CALL@1575..1595
+                    IDENT@1575..1578 "ago"
+                    L_PAREN@1578..1579 "("
+                    NAME_REF@1579..1594
+                      IDENT@1579..1594 "query_frequency"
+                    R_PAREN@1594..1595 ")"
+              WHITESPACE@1595..1600 "\n    "
+              PIPE@1600..1601 "|"
+              WHITESPACE@1601..1602 " "
+              WHERE_OPERATOR@1602..1709
+                WHERE_KW@1602..1607 "where"
+                WHITESPACE@1607..1608 " "
+                AND_EXPR@1608..1709
+                  COMPARISON_EXPR@1608..1636
+                    NAME_REF@1608..1616
+                      IDENT@1608..1616 "Category"
+                    WHITESPACE@1616..1617 " "
+                    CMP_OP@1617..1619 "=~"
+                    WHITESPACE@1619..1620 " "
+                    LITERAL@1620..1636
+                      STRING@1620..1636 "\"RoleManagement\""
+                  WHITESPACE@1636..1637 " "
+                  AND_KW@1637..1640 "and"
+                  WHITESPACE@1640..1641 " "
+                  COMPARISON_EXPR@1641..1676
+                    NAME_REF@1641..1656
+                      IDENT@1641..1656 "LoggedByService"
+                    WHITESPACE@1656..1657 " "
+                    CMP_OP@1657..1659 "=~"
+                    WHITESPACE@1659..1660 " "
+                    LITERAL@1660..1676
+                      STRING@1660..1676 "\"Core Directory\""
+                  WHITESPACE@1676..1677 " "
+                  AND_KW@1677..1680 "and"
+                  WHITESPACE@1680..1681 " "
+                  COMPARISON_EXPR@1681..1709
+                    NAME_REF@1681..1697
+                      IDENT@1681..1697 "AADOperationType"
+                    WHITESPACE@1697..1698 " "
+                    CMP_OP@1698..1700 "=~"
+                    WHITESPACE@1700..1701 " "
+                    LITERAL@1701..1709
+                      STRING@1701..1709 "\"Assign\""
+              WHITESPACE@1709..1714 "\n    "
+              PIPE@1714..1715 "|"
+              WHITESPACE@1715..1716 " "
+              WHERE_OPERATOR@1716..1752
+                WHERE_KW@1716..1721 "where"
+                WHITESPACE@1721..1722 " "
+                FUNCTION_CALL@1722..1752
+                  IDENT@1722..1732 "isnotempty"
+                  L_PAREN@1732..1733 "("
+                  INDEX_EXPR@1733..1751
+                    NAME_REF@1733..1744
+                      IDENT@1733..1744 "InitiatedBy"
+                    L_BRACKET@1744..1745 "["
+                    LITERAL@1745..1750
+                      STRING@1745..1750 "\"app\""
+                    R_BRACKET@1750..1751 "]"
+                  R_PAREN@1751..1752 ")"
+              WHITESPACE@1752..1757 "\n    "
+              PIPE@1757..1758 "|"
+              WHITESPACE@1758..1759 " "
+              MV_EXPAND_OPERATOR@1759..1801
+                MV_EXPAND_KW@1759..1768 "mv-expand"
+                WHITESPACE@1768..1769 " "
+                MV_EXPAND_ITEM@1769..1801
+                  ASSIGNMENT@1769..1801
+                    NAME_REF@1769..1783
+                      IDENT@1769..1783 "TargetResource"
+                    WHITESPACE@1783..1784 " "
+                    EQ@1784..1785 "="
+                    WHITESPACE@1785..1786 " "
+                    NAME_REF@1786..1801
+                      IDENT@1786..1801 "TargetResources"
+              WHITESPACE@1801..1806 "\n    "
+              PIPE@1806..1807 "|"
+              WHITESPACE@1807..1808 " "
+              MV_EXPAND_OPERATOR@1808..1873
+                MV_EXPAND_KW@1808..1817 "mv-expand"
+                WHITESPACE@1817..1818 " "
+                MV_EXPAND_ITEM@1818..1873
+                  ASSIGNMENT@1818..1873
+                    NAME_REF@1818..1834
+                      IDENT@1818..1834 "modifiedProperty"
+                    WHITESPACE@1834..1835 " "
+                    EQ@1835..1836 "="
+                    WHITESPACE@1836..1837 " "
+                    INDEX_EXPR@1837..1873
+                      NAME_REF@1837..1851
+                        IDENT@1837..1851 "TargetResource"
+                      L_BRACKET@1851..1852 "["
+                      LITERAL@1852..1872
+                        STRING@1852..1872 "\"modifiedProperties\""
+                      R_BRACKET@1872..1873 "]"
+              WHITESPACE@1873..1878 "\n    "
+              PIPE@1878..1879 "|"
+              WHITESPACE@1879..1880 " "
+              WHERE_OPERATOR@1880..1981
+                WHERE_KW@1880..1885 "where"
+                WHITESPACE@1885..1886 " "
+                IN_EXPR@1886..1981
+                  FUNCTION_CALL@1886..1927
+                    IDENT@1886..1894 "tostring"
+                    L_PAREN@1894..1895 "("
+                    INDEX_EXPR@1895..1926
+                      NAME_REF@1895..1911
+                        IDENT@1895..1911 "modifiedProperty"
+                      L_BRACKET@1911..1912 "["
+                      LITERAL@1912..1925
+                        STRING@1912..1925 "\"displayName\""
+                      R_BRACKET@1925..1926 "]"
+                    R_PAREN@1926..1927 ")"
+                  WHITESPACE@1927..1928 " "
+                  IN_KW@1928..1930 "in"
+                  WHITESPACE@1930..1931 " "
+                  EXPRESSION_LIST@1931..1981
+                    L_PAREN@1931..1932 "("
+                    LITERAL@1932..1950
+                      STRING@1932..1950 "\"Role.DisplayName\""
+                    COMMA@1950..1951 ","
+                    WHITESPACE@1951..1952 " "
+                    LITERAL@1952..1980
+                      STRING@1952..1980 "\"RoleDefinition.DisplayName\""
+                    R_PAREN@1980..1981 ")"
+              WHITESPACE@1981..1986 "\n    "
+              PIPE@1986..1987 "|"
+              WHITESPACE@1987..1988 " "
+              EXTEND_OPERATOR@1988..2050
+                EXTEND_KW@1988..1994 "extend"
+                WHITESPACE@1994..1995 " "
+                ASSIGNMENT@1995..2050
+                  NAME_REF@1995..2009
+                    IDENT@1995..2009 "RoleAssignment"
+                  WHITESPACE@2009..2010 " "
+                  EQ@2010..2011 "="
+                  WHITESPACE@2011..2012 " "
+                  FUNCTION_CALL@2012..2050
+                    IDENT@2012..2020 "tostring"
+                    L_PAREN@2020..2021 "("
+                    INDEX_EXPR@2021..2049
+                      NAME_REF@2021..2037
+                        IDENT@2021..2037 "modifiedProperty"
+                      L_BRACKET@2037..2038 "["
+                      LITERAL@2038..2048
+                        STRING@2038..2048 "\"newValue\""
+                      R_BRACKET@2048..2049 "]"
+                    R_PAREN@2049..2050 ")"
+              WHITESPACE@2050..2055 "\n    "
+              PIPE@2055..2056 "|"
+              WHITESPACE@2056..2057 " "
+              WHERE_OPERATOR@2057..2094
+                WHERE_KW@2057..2062 "where"
+                WHITESPACE@2062..2063 " "
+                COMPARISON_EXPR@2063..2094
+                  NAME_REF@2063..2077
+                    IDENT@2063..2077 "RoleAssignment"
+                  WHITESPACE@2077..2078 " "
+                  CMP_OP@2078..2086 "contains"
+                  WHITESPACE@2086..2087 " "
+                  LITERAL@2087..2094
+                    STRING@2087..2094 "\"Admin\""
+              WHITESPACE@2094..2099 "\n    "
+              PIPE@2099..2100 "|"
+              WHITESPACE@2100..2101 " "
+              PROJECT_OPERATOR@2101..2865
+                PROJECT_KW@2101..2108 "project"
+                WHITESPACE@2108..2117 "\n        "
+                ASSIGNMENT@2117..2161
+                  NAME_REF@2117..2145
+                    IDENT@2117..2145 "RoleAssignment_TimeGenerated"
+                  WHITESPACE@2145..2146 " "
+                  EQ@2146..2147 "="
+                  WHITESPACE@2147..2148 " "
+                  NAME_REF@2148..2161
+                    IDENT@2148..2161 "TimeGenerated"
+                COMMA@2161..2162 ","
+                WHITESPACE@2162..2171 "\n        "
+                ASSIGNMENT@2171..2215
+                  NAME_REF@2171..2199
+                    IDENT@2171..2199 "RoleAssignment_OperationName"
+                  WHITESPACE@2199..2200 " "
+                  EQ@2200..2201 "="
+                  WHITESPACE@2201..2202 " "
+                  NAME_REF@2202..2215
+                    IDENT@2202..2215 "OperationName"
+                COMMA@2215..2216 ","
+                WHITESPACE@2216..2225 "\n        "
+                ASSIGNMENT@2225..2255
+                  NAME_REF@2225..2246
+                    IDENT@2225..2246 "RoleAssignment_Result"
+                  WHITESPACE@2246..2247 " "
+                  EQ@2247..2248 "="
+                  WHITESPACE@2248..2249 " "
+                  NAME_REF@2249..2255
+                    IDENT@2249..2255 "Result"
+                COMMA@2255..2256 ","
+                WHITESPACE@2256..2265 "\n        "
+                NAME_REF@2265..2279
+                  IDENT@2265..2279 "RoleAssignment"
+                COMMA@2279..2280 ","
+                WHITESPACE@2280..2289 "\n        "
+                ASSIGNMENT@2289..2338
+                  NAME_REF@2289..2299
+                    IDENT@2289..2299 "TargetType"
+                  WHITESPACE@2299..2300 " "
+                  EQ@2300..2301 "="
+                  WHITESPACE@2301..2302 " "
+                  FUNCTION_CALL@2302..2338
+                    IDENT@2302..2310 "tostring"
+                    L_PAREN@2310..2311 "("
+                    INDEX_EXPR@2311..2337
+                      INDEX_EXPR@2311..2329
+                        NAME_REF@2311..2326
+                          IDENT@2311..2326 "TargetResources"
+                        L_BRACKET@2326..2327 "["
+                        LITERAL@2327..2328
+                          NUMBER@2327..2328 "0"
+                        R_BRACKET@2328..2329 "]"
+                      L_BRACKET@2329..2330 "["
+                      LITERAL@2330..2336
+                        STRING@2330..2336 "\"type\""
+                      R_BRACKET@2336..2337 "]"
+                    R_PAREN@2337..2338 ")"
+                COMMA@2338..2339 ","
+                WHITESPACE@2339..2348 "\n        "
+                ASSIGNMENT@2348..2502
+                  NAME_REF@2348..2354
+                    IDENT@2348..2354 "Target"
+                  WHITESPACE@2354..2355 " "
+                  EQ@2355..2356 "="
+                  WHITESPACE@2356..2357 " "
+                  FUNCTION_CALL@2357..2502
+                    IDENT@2357..2360 "iff"
+                    L_PAREN@2360..2361 "("
+                    FUNCTION_CALL@2361..2406
+                      IDENT@2361..2371 "isnotempty"
+                      L_PAREN@2371..2372 "("
+                      INDEX_EXPR@2372..2405
+                        INDEX_EXPR@2372..2390
+                          NAME_REF@2372..2387
+                            IDENT@2372..2387 "TargetResources"
+                          L_BRACKET@2387..2388 "["
+                          LITERAL@2388..2389
+                            NUMBER@2388..2389 "0"
+                          R_BRACKET@2389..2390 "]"
+                        L_BRACKET@2390..2391 "["
+                        LITERAL@2391..2404
+                          STRING@2391..2404 "\"displayName\""
+                        R_BRACKET@2404..2405 "]"
+                      R_PAREN@2405..2406 ")"
+                    COMMA@2406..2407 ","
+                    WHITESPACE@2407..2408 " "
+                    FUNCTION_CALL@2408..2451
+                      IDENT@2408..2416 "tostring"
+                      L_PAREN@2416..2417 "("
+                      INDEX_EXPR@2417..2450
+                        INDEX_EXPR@2417..2435
+                          NAME_REF@2417..2432
+                            IDENT@2417..2432 "TargetResources"
+                          L_BRACKET@2432..2433 "["
+                          LITERAL@2433..2434
+                            NUMBER@2433..2434 "0"
+                          R_BRACKET@2434..2435 "]"
+                        L_BRACKET@2435..2436 "["
+                        LITERAL@2436..2449
+                          STRING@2436..2449 "\"displayName\""
+                        R_BRACKET@2449..2450 "]"
+                      R_PAREN@2450..2451 ")"
+                    COMMA@2451..2452 ","
+                    WHITESPACE@2452..2453 " "
+                    FUNCTION_CALL@2453..2501
+                      IDENT@2453..2460 "tolower"
+                      L_PAREN@2460..2461 "("
+                      INDEX_EXPR@2461..2500
+                        INDEX_EXPR@2461..2479
+                          NAME_REF@2461..2476
+                            IDENT@2461..2476 "TargetResources"
+                          L_BRACKET@2476..2477 "["
+                          LITERAL@2477..2478
+                            NUMBER@2477..2478 "0"
+                          R_BRACKET@2478..2479 "]"
+                        L_BRACKET@2479..2480 "["
+                        LITERAL@2480..2499
+                          STRING@2480..2499 "\"userPrincipalName\""
+                        R_BRACKET@2499..2500 "]"
+                      R_PAREN@2500..2501 ")"
+                    R_PAREN@2501..2502 ")"
+                COMMA@2502..2503 ","
+                WHITESPACE@2503..2512 "\n        "
+                ASSIGNMENT@2512..2557
+                  NAME_REF@2512..2520
+                    IDENT@2512..2520 "TargetId"
+                  WHITESPACE@2520..2521 " "
+                  EQ@2521..2522 "="
+                  WHITESPACE@2522..2523 " "
+                  FUNCTION_CALL@2523..2557
+                    IDENT@2523..2531 "tostring"
+                    L_PAREN@2531..2532 "("
+                    INDEX_EXPR@2532..2556
+                      INDEX_EXPR@2532..2550
+                        NAME_REF@2532..2547
+                          IDENT@2532..2547 "TargetResources"
+                        L_BRACKET@2547..2548 "["
+                        LITERAL@2548..2549
+                          NUMBER@2548..2549 "0"
+                        R_BRACKET@2549..2550 "]"
+                      L_BRACKET@2550..2551 "["
+                      LITERAL@2551..2555
+                        STRING@2551..2555 "\"id\""
+                      R_BRACKET@2555..2556 "]"
+                    R_PAREN@2556..2557 ")"
+                COMMA@2557..2558 ","
+                WHITESPACE@2558..2567 "\n        "
+                ASSIGNMENT@2567..2607
+                  NAME_REF@2567..2593
+                    IDENT@2567..2593 "RoleAssignment_InitiatedBy"
+                  WHITESPACE@2593..2594 " "
+                  EQ@2594..2595 "="
+                  WHITESPACE@2595..2596 " "
+                  NAME_REF@2596..2607
+                    IDENT@2596..2607 "InitiatedBy"
+                COMMA@2607..2608 ","
+                WHITESPACE@2608..2617 "\n        "
+                ASSIGNMENT@2617..2665
+                  NAME_REF@2617..2647
+                    IDENT@2617..2647 "RoleAssignment_TargetResources"
+                  WHITESPACE@2647..2648 " "
+                  EQ@2648..2649 "="
+                  WHITESPACE@2649..2650 " "
+                  NAME_REF@2650..2665
+                    IDENT@2650..2665 "TargetResources"
+                COMMA@2665..2666 ","
+                WHITESPACE@2666..2675 "\n        "
+                ASSIGNMENT@2675..2727
+                  NAME_REF@2675..2707
+                    IDENT@2675..2707 "RoleAssignment_AdditionalDetails"
+                  WHITESPACE@2707..2708 " "
+                  EQ@2708..2709 "="
+                  WHITESPACE@2709..2710 " "
+                  NAME_REF@2710..2727
+                    IDENT@2710..2727 "AdditionalDetails"
+                COMMA@2727..2728 ","
+                WHITESPACE@2728..2737 "\n        "
+                ASSIGNMENT@2737..2781
+                  NAME_REF@2737..2765
+                    IDENT@2737..2765 "RoleAssignment_CorrelationId"
+                  WHITESPACE@2765..2766 " "
+                  EQ@2766..2767 "="
+                  WHITESPACE@2767..2768 " "
+                  NAME_REF@2768..2781
+                    IDENT@2768..2781 "CorrelationId"
+                COMMA@2781..2782 ","
+                WHITESPACE@2782..2791 "\n        "
+                ASSIGNMENT@2791..2865
+                  NAME_REF@2791..2812
+                    IDENT@2791..2812 "AppServicePrincipalId"
+                  WHITESPACE@2812..2813 " "
+                  EQ@2813..2814 "="
+                  WHITESPACE@2814..2815 " "
+                  FUNCTION_CALL@2815..2865
+                    IDENT@2815..2823 "tostring"
+                    L_PAREN@2823..2824 "("
+                    INDEX_EXPR@2824..2864
+                      INDEX_EXPR@2824..2842
+                        NAME_REF@2824..2835
+                          IDENT@2824..2835 "InitiatedBy"
+                        L_BRACKET@2835..2836 "["
+                        LITERAL@2836..2841
+                          STRING@2836..2841 "\"app\""
+                        R_BRACKET@2841..2842 "]"
+                      L_BRACKET@2842..2843 "["
+                      LITERAL@2843..2863
+                        STRING@2843..2863 "\"servicePrincipalId\""
+                      R_BRACKET@2863..2864 "]"
+                    R_PAREN@2864..2865 ")"
+            WHITESPACE@2865..2870 "\n    "
+            R_PAREN@2870..2871 ")"
+        WHITESPACE@2871..2872 " "
+        ON_KW@2872..2874 "on"
+        WHITESPACE@2874..2875 " "
+        NAME_REF@2875..2896
+          IDENT@2875..2896 "AppServicePrincipalId"
+      WHITESPACE@2896..2897 "\n"
+      PIPE@2897..2898 "|"
+      WHITESPACE@2898..2899 " "
+      WHERE_OPERATOR@2899..2965
+        WHERE_KW@2899..2904 "where"
+        WHITESPACE@2904..2905 " "
+        COMPARISON_EXPR@2905..2965
+          NAME_REF@2905..2934
+            IDENT@2905..2934 "PermissionGrant_TimeGenerated"
+          WHITESPACE@2934..2935 " "
+          CMP_OP@2935..2936 "<"
+          WHITESPACE@2936..2937 " "
+          NAME_REF@2937..2965
+            IDENT@2937..2965 "RoleAssignment_TimeGenerated"
+      WHITESPACE@2965..2966 "\n"
+      PIPE@2966..2967 "|"
+      WHITESPACE@2967..2968 " "
+      EXTEND_OPERATOR@2968..3078
+        EXTEND_KW@2968..2974 "extend"
+        WHITESPACE@2974..2979 "\n    "
+        ASSIGNMENT@2979..3023
+          NAME_REF@2979..2989
+            IDENT@2979..2989 "TargetName"
+          WHITESPACE@2989..2990 " "
+          EQ@2990..2991 "="
+          WHITESPACE@2991..2992 " "
+          FUNCTION_CALL@2992..3023
+            IDENT@2992..3000 "tostring"
+            L_PAREN@3000..3001 "("
+            INDEX_EXPR@3001..3022
+              FUNCTION_CALL@3001..3019
+                IDENT@3001..3006 "split"
+                L_PAREN@3006..3007 "("
+                NAME_REF@3007..3013
+                  IDENT@3007..3013 "Target"
+                COMMA@3013..3014 ","
+                WHITESPACE@3014..3015 " "
+                LITERAL@3015..3018
+                  STRING@3015..3018 "\"@\""
+                R_PAREN@3018..3019 ")"
+              L_BRACKET@3019..3020 "["
+              LITERAL@3020..3021
+                NUMBER@3020..3021 "0"
+              R_BRACKET@3021..3022 "]"
+            R_PAREN@3022..3023 ")"
+        COMMA@3023..3024 ","
+        WHITESPACE@3024..3029 "\n    "
+        ASSIGNMENT@3029..3078
+          NAME_REF@3029..3044
+            IDENT@3029..3044 "TargetUPNSuffix"
+          WHITESPACE@3044..3045 " "
+          EQ@3045..3046 "="
+          WHITESPACE@3046..3047 " "
+          FUNCTION_CALL@3047..3078
+            IDENT@3047..3055 "tostring"
+            L_PAREN@3055..3056 "("
+            INDEX_EXPR@3056..3077
+              FUNCTION_CALL@3056..3074
+                IDENT@3056..3061 "split"
+                L_PAREN@3061..3062 "("
+                NAME_REF@3062..3068
+                  IDENT@3062..3068 "Target"
+                COMMA@3068..3069 ","
+                WHITESPACE@3069..3070 " "
+                LITERAL@3070..3073
+                  STRING@3070..3073 "\"@\""
+                R_PAREN@3073..3074 ")"
+              L_BRACKET@3074..3075 "["
+              LITERAL@3075..3076
+                NUMBER@3075..3076 "1"
+              R_BRACKET@3076..3077 "]"
+            R_PAREN@3077..3078 ")"
+      WHITESPACE@3078..3079 "\n"
+      PIPE@3079..3080 "|"
+      WHITESPACE@3080..3081 " "
+      PROJECT_OPERATOR@3081..3640
+        PROJECT_KW@3081..3088 "project"
+        WHITESPACE@3088..3089 " "
+        NAME_REF@3089..3118
+          IDENT@3089..3118 "PermissionGrant_TimeGenerated"
+        COMMA@3118..3119 ","
+        WHITESPACE@3119..3120 " "
+        NAME_REF@3120..3149
+          IDENT@3120..3149 "PermissionGrant_OperationName"
+        COMMA@3149..3150 ","
+        WHITESPACE@3150..3151 " "
+        NAME_REF@3151..3173
+          IDENT@3151..3173 "PermissionGrant_Result"
+        COMMA@3173..3174 ","
+        WHITESPACE@3174..3175 " "
+        NAME_REF@3175..3190
+          IDENT@3175..3190 "PermissionGrant"
+        COMMA@3190..3191 ","
+        WHITESPACE@3191..3192 " "
+        NAME_REF@3192..3206
+          IDENT@3192..3206 "AppDisplayName"
+        COMMA@3206..3207 ","
+        WHITESPACE@3207..3208 " "
+        NAME_REF@3208..3229
+          IDENT@3208..3229 "AppServicePrincipalId"
+        COMMA@3229..3230 ","
+        WHITESPACE@3230..3231 " "
+        NAME_REF@3231..3258
+          IDENT@3231..3258 "PermissionGrant_InitiatedBy"
+        COMMA@3258..3259 ","
+        WHITESPACE@3259..3260 " "
+        NAME_REF@3260..3291
+          IDENT@3260..3291 "PermissionGrant_TargetResources"
+        COMMA@3291..3292 ","
+        WHITESPACE@3292..3293 " "
+        NAME_REF@3293..3326
+          IDENT@3293..3326 "PermissionGrant_AdditionalDetails"
+        COMMA@3326..3327 ","
+        WHITESPACE@3327..3328 " "
+        NAME_REF@3328..3357
+          IDENT@3328..3357 "PermissionGrant_CorrelationId"
+        COMMA@3357..3358 ","
+        WHITESPACE@3358..3360 " \n"
+        NAME_REF@3360..3388
+          IDENT@3360..3388 "RoleAssignment_TimeGenerated"
+        COMMA@3388..3389 ","
+        WHITESPACE@3389..3390 " "
+        NAME_REF@3390..3418
+          IDENT@3390..3418 "RoleAssignment_OperationName"
+        COMMA@3418..3419 ","
+        WHITESPACE@3419..3420 " "
+        NAME_REF@3420..3441
+          IDENT@3420..3441 "RoleAssignment_Result"
+        COMMA@3441..3442 ","
+        WHITESPACE@3442..3443 " "
+        NAME_REF@3443..3457
+          IDENT@3443..3457 "RoleAssignment"
+        COMMA@3457..3458 ","
+        WHITESPACE@3458..3459 " "
+        NAME_REF@3459..3469
+          IDENT@3459..3469 "TargetType"
+        COMMA@3469..3470 ","
+        WHITESPACE@3470..3471 " "
+        NAME_REF@3471..3477
+          IDENT@3471..3477 "Target"
+        COMMA@3477..3478 ","
+        WHITESPACE@3478..3479 " "
+        NAME_REF@3479..3489
+          IDENT@3479..3489 "TargetName"
+        COMMA@3489..3490 ","
+        WHITESPACE@3490..3491 " "
+        NAME_REF@3491..3506
+          IDENT@3491..3506 "TargetUPNSuffix"
+        COMMA@3506..3507 ","
+        WHITESPACE@3507..3508 " "
+        NAME_REF@3508..3516
+          IDENT@3508..3516 "TargetId"
+        COMMA@3516..3517 ","
+        WHITESPACE@3517..3518 " "
+        NAME_REF@3518..3544
+          IDENT@3518..3544 "RoleAssignment_InitiatedBy"
+        COMMA@3544..3545 ","
+        WHITESPACE@3545..3546 " "
+        NAME_REF@3546..3576
+          IDENT@3546..3576 "RoleAssignment_TargetResources"
+        COMMA@3576..3577 ","
+        WHITESPACE@3577..3578 " "
+        NAME_REF@3578..3610
+          IDENT@3578..3610 "RoleAssignment_AdditionalDetails"
+        COMMA@3610..3611 ","
+        WHITESPACE@3611..3612 " "
+        NAME_REF@3612..3640
+          IDENT@3612..3640 "RoleAssignment_CorrelationId"
+      WHITESPACE@3640..3641 "\n"
+      PIPE@3641..3642 "|"
+      WHITESPACE@3642..3643 " "
+      EXTEND_OPERATOR@3643..3756
+        EXTEND_KW@3643..3649 "extend"
+        WHITESPACE@3649..3650 " "
+        ASSIGNMENT@3650..3756
+          NAME_REF@3650..3693
+            IDENT@3650..3693 "PermissionGrant_InitiatingUserPrincipalName"
+          WHITESPACE@3693..3694 " "
+          EQ@3694..3695 "="
+          WHITESPACE@3695..3696 " "
+          FUNCTION_CALL@3696..3756
+            IDENT@3696..3704 "tostring"
+            L_PAREN@3704..3705 "("
+            MEMBER_EXPR@3705..3755
+              MEMBER_EXPR@3705..3737
+                NAME_REF@3705..3732
+                  IDENT@3705..3732 "PermissionGrant_InitiatedBy"
+                DOT@3732..3733 "."
+                IDENT@3733..3737 "user"
+              DOT@3737..3738 "."
+              IDENT@3738..3755 "userPrincipalName"
+            R_PAREN@3755..3756 ")"
+      WHITESPACE@3756..3757 "\n"
+      PIPE@3757..3758 "|"
+      WHITESPACE@3758..3759 " "
+      EXTEND_OPERATOR@3759..3849
+        EXTEND_KW@3759..3765 "extend"
+        WHITESPACE@3765..3766 " "
+        ASSIGNMENT@3766..3849
+          NAME_REF@3766..3801
+            IDENT@3766..3801 "PermissionGrant_InitiatingAadUserId"
+          WHITESPACE@3801..3802 " "
+          EQ@3802..3803 "="
+          WHITESPACE@3803..3804 " "
+          FUNCTION_CALL@3804..3849
+            IDENT@3804..3812 "tostring"
+            L_PAREN@3812..3813 "("
+            MEMBER_EXPR@3813..3848
+              MEMBER_EXPR@3813..3845
+                NAME_REF@3813..3840
+                  IDENT@3813..3840 "PermissionGrant_InitiatedBy"
+                DOT@3840..3841 "."
+                IDENT@3841..3845 "user"
+              DOT@3845..3846 "."
+              IDENT@3846..3848 "id"
+            R_PAREN@3848..3849 ")"
+      WHITESPACE@3849..3850 "\n"
+      PIPE@3850..3851 "|"
+      WHITESPACE@3851..3852 " "
+      EXTEND_OPERATOR@3852..4053
+        EXTEND_KW@3852..3858 "extend"
+        WHITESPACE@3858..3859 " "
+        ASSIGNMENT@3859..4053
+          NAME_REF@3859..3894
+            IDENT@3859..3894 "PermissionGrant_InitiatingIpAddress"
+          WHITESPACE@3894..3895 " "
+          EQ@3895..3896 "="
+          WHITESPACE@3896..3897 " "
+          FUNCTION_CALL@3897..4053
+            IDENT@3897..3905 "tostring"
+            L_PAREN@3905..3906 "("
+            FUNCTION_CALL@3906..4052
+              IDENT@3906..3909 "iff"
+              L_PAREN@3909..3910 "("
+              FUNCTION_CALL@3910..3964
+                IDENT@3910..3920 "isnotempty"
+                L_PAREN@3920..3921 "("
+                MEMBER_EXPR@3921..3963
+                  MEMBER_EXPR@3921..3953
+                    NAME_REF@3921..3948
+                      IDENT@3921..3948 "PermissionGrant_InitiatedBy"
+                    DOT@3948..3949 "."
+                    IDENT@3949..3953 "user"
+                  DOT@3953..3954 "."
+                  IDENT@3954..3963 "ipAddress"
+                R_PAREN@3963..3964 ")"
+              COMMA@3964..3965 ","
+              WHITESPACE@3965..3966 " "
+              MEMBER_EXPR@3966..4008
+                MEMBER_EXPR@3966..3998
+                  NAME_REF@3966..3993
+                    IDENT@3966..3993 "PermissionGrant_InitiatedBy"
+                  DOT@3993..3994 "."
+                  IDENT@3994..3998 "user"
+                DOT@3998..3999 "."
+                IDENT@3999..4008 "ipAddress"
+              COMMA@4008..4009 ","
+              WHITESPACE@4009..4010 " "
+              MEMBER_EXPR@4010..4051
+                MEMBER_EXPR@4010..4041
+                  NAME_REF@4010..4037
+                    IDENT@4010..4037 "PermissionGrant_InitiatedBy"
+                  DOT@4037..4038 "."
+                  IDENT@4038..4041 "app"
+                DOT@4041..4042 "."
+                IDENT@4042..4051 "ipAddress"
+              R_PAREN@4051..4052 ")"
+            R_PAREN@4052..4053 ")"
+      WHITESPACE@4053..4054 "\n"
+      PIPE@4054..4055 "|"
+      WHITESPACE@4055..4056 " "
+      EXTEND_OPERATOR@4056..4286
+        EXTEND_KW@4056..4062 "extend"
+        WHITESPACE@4062..4063 " "
+        ASSIGNMENT@4063..4171
+          NAME_REF@4063..4100
+            IDENT@4063..4100 "PermissionGrant_InitiatingAccountName"
+          WHITESPACE@4100..4101 " "
+          EQ@4101..4102 "="
+          WHITESPACE@4102..4103 " "
+          FUNCTION_CALL@4103..4171
+            IDENT@4103..4111 "tostring"
+            L_PAREN@4111..4112 "("
+            INDEX_EXPR@4112..4170
+              FUNCTION_CALL@4112..4167
+                IDENT@4112..4117 "split"
+                L_PAREN@4117..4118 "("
+                NAME_REF@4118..4161
+                  IDENT@4118..4161 "PermissionGrant_InitiatingUserPrincipalName"
+                COMMA@4161..4162 ","
+                WHITESPACE@4162..4163 " "
+                LITERAL@4163..4166
+                  STRING@4163..4166 "\"@\""
+                R_PAREN@4166..4167 ")"
+              L_BRACKET@4167..4168 "["
+              LITERAL@4168..4169
+                NUMBER@4168..4169 "0"
+              R_BRACKET@4169..4170 "]"
+            R_PAREN@4170..4171 ")"
+        COMMA@4171..4172 ","
+        WHITESPACE@4172..4173 " "
+        ASSIGNMENT@4173..4286
+          NAME_REF@4173..4215
+            IDENT@4173..4215 "PermissionGrant_InitiatingAccountUPNSuffix"
+          WHITESPACE@4215..4216 " "
+          EQ@4216..4217 "="
+          WHITESPACE@4217..4218 " "
+          FUNCTION_CALL@4218..4286
+            IDENT@4218..4226 "tostring"
+            L_PAREN@4226..4227 "("
+            INDEX_EXPR@4227..4285
+              FUNCTION_CALL@4227..4282
+                IDENT@4227..4232 "split"
+                L_PAREN@4232..4233 "("
+                NAME_REF@4233..4276
+                  IDENT@4233..4276 "PermissionGrant_InitiatingUserPrincipalName"
+                COMMA@4276..4277 ","
+                WHITESPACE@4277..4278 " "
+                LITERAL@4278..4281
+                  STRING@4278..4281 "\"@\""
+                R_PAREN@4281..4282 ")"
+              L_BRACKET@4282..4283 "["
+              LITERAL@4283..4284
+                NUMBER@4283..4284 "1"
+              R_BRACKET@4284..4285 "]"
+            R_PAREN@4285..4286 ")"
+      WHITESPACE@4286..4287 "\n"
+      PIPE@4287..4288 "|"
+      WHITESPACE@4288..4289 " "
+      EXTEND_OPERATOR@4289..4400
+        EXTEND_KW@4289..4295 "extend"
+        WHITESPACE@4295..4296 " "
+        ASSIGNMENT@4296..4400
+          NAME_REF@4296..4338
+            IDENT@4296..4338 "RoleAssignment_InitiatingUserPrincipalName"
+          WHITESPACE@4338..4339 " "
+          EQ@4339..4340 "="
+          WHITESPACE@4340..4341 " "
+          FUNCTION_CALL@4341..4400
+            IDENT@4341..4349 "tostring"
+            L_PAREN@4349..4350 "("
+            MEMBER_EXPR@4350..4399
+              MEMBER_EXPR@4350..4381
+                NAME_REF@4350..4376
+                  IDENT@4350..4376 "RoleAssignment_InitiatedBy"
+                DOT@4376..4377 "."
+                IDENT@4377..4381 "user"
+              DOT@4381..4382 "."
+              IDENT@4382..4399 "userPrincipalName"
+            R_PAREN@4399..4400 ")"
+      WHITESPACE@4400..4401 "\n"
+      PIPE@4401..4402 "|"
+      WHITESPACE@4402..4403 " "
+      EXTEND_OPERATOR@4403..4491
+        EXTEND_KW@4403..4409 "extend"
+        WHITESPACE@4409..4410 " "
+        ASSIGNMENT@4410..4491
+          NAME_REF@4410..4444
+            IDENT@4410..4444 "RoleAssignment_InitiatingAadUserId"
+          WHITESPACE@4444..4445 " "
+          EQ@4445..4446 "="
+          WHITESPACE@4446..4447 " "
+          FUNCTION_CALL@4447..4491
+            IDENT@4447..4455 "tostring"
+            L_PAREN@4455..4456 "("
+            MEMBER_EXPR@4456..4490
+              MEMBER_EXPR@4456..4487
+                NAME_REF@4456..4482
+                  IDENT@4456..4482 "RoleAssignment_InitiatedBy"
+                DOT@4482..4483 "."
+                IDENT@4483..4487 "user"
+              DOT@4487..4488 "."
+              IDENT@4488..4490 "id"
+            R_PAREN@4490..4491 ")"
+      WHITESPACE@4491..4492 "\n"
+      PIPE@4492..4493 "|"
+      WHITESPACE@4493..4494 " "
+      EXTEND_OPERATOR@4494..4691
+        EXTEND_KW@4494..4500 "extend"
+        WHITESPACE@4500..4501 " "
+        ASSIGNMENT@4501..4691
+          NAME_REF@4501..4535
+            IDENT@4501..4535 "RoleAssignment_InitiatingIpAddress"
+          WHITESPACE@4535..4536 " "
+          EQ@4536..4537 "="
+          WHITESPACE@4537..4538 " "
+          FUNCTION_CALL@4538..4691
+            IDENT@4538..4546 "tostring"
+            L_PAREN@4546..4547 "("
+            FUNCTION_CALL@4547..4690
+              IDENT@4547..4550 "iff"
+              L_PAREN@4550..4551 "("
+              FUNCTION_CALL@4551..4604
+                IDENT@4551..4561 "isnotempty"
+                L_PAREN@4561..4562 "("
+                MEMBER_EXPR@4562..4603
+                  MEMBER_EXPR@4562..4593
+                    NAME_REF@4562..4588
+                      IDENT@4562..4588 "RoleAssignment_InitiatedBy"
+                    DOT@4588..4589 "."
+                    IDENT@4589..4593 "user"
+                  DOT@4593..4594 "."
+                  IDENT@4594..4603 "ipAddress"
+                R_PAREN@4603..4604 ")"
+              COMMA@4604..4605 ","
+              WHITESPACE@4605..4606 " "
+              MEMBER_EXPR@4606..4647
+                MEMBER_EXPR@4606..4637
+                  NAME_REF@4606..4632
+                    IDENT@4606..4632 "RoleAssignment_InitiatedBy"
+                  DOT@4632..4633 "."
+                  IDENT@4633..4637 "user"
+                DOT@4637..4638 "."
+                IDENT@4638..4647 "ipAddress"
+              COMMA@4647..4648 ","
+              WHITESPACE@4648..4649 " "
+              MEMBER_EXPR@4649..4689
+                MEMBER_EXPR@4649..4679
+                  NAME_REF@4649..4675
+                    IDENT@4649..4675 "RoleAssignment_InitiatedBy"
+                  DOT@4675..4676 "."
+                  IDENT@4676..4679 "app"
+                DOT@4679..4680 "."
+                IDENT@4680..4689 "ipAddress"
+              R_PAREN@4689..4690 ")"
+            R_PAREN@4690..4691 ")"
+      WHITESPACE@4691..4692 "\n"
+      PIPE@4692..4693 "|"
+      WHITESPACE@4693..4694 " "
+      EXTEND_OPERATOR@4694..4921
+        EXTEND_KW@4694..4700 "extend"
+        WHITESPACE@4700..4701 " "
+        ASSIGNMENT@4701..4807
+          NAME_REF@4701..4737
+            IDENT@4701..4737 "RoleAssignment_InitiatingAccountName"
+          WHITESPACE@4737..4738 " "
+          EQ@4738..4739 "="
+          WHITESPACE@4739..4740 " "
+          FUNCTION_CALL@4740..4807
+            IDENT@4740..4748 "tostring"
+            L_PAREN@4748..4749 "("
+            INDEX_EXPR@4749..4806
+              FUNCTION_CALL@4749..4803
+                IDENT@4749..4754 "split"
+                L_PAREN@4754..4755 "("
+                NAME_REF@4755..4797
+                  IDENT@4755..4797 "RoleAssignment_InitiatingUserPrincipalName"
+                COMMA@4797..4798 ","
+                WHITESPACE@4798..4799 " "
+                LITERAL@4799..4802
+                  STRING@4799..4802 "\"@\""
+                R_PAREN@4802..4803 ")"
+              L_BRACKET@4803..4804 "["
+              LITERAL@4804..4805
+                NUMBER@4804..4805 "0"
+              R_BRACKET@4805..4806 "]"
+            R_PAREN@4806..4807 ")"
+        COMMA@4807..4808 ","
+        WHITESPACE@4808..4810 "  "
+        ASSIGNMENT@4810..4921
+          NAME_REF@4810..4851
+            IDENT@4810..4851 "RoleAssignment_InitiatingAccountUPNSuffix"
+          WHITESPACE@4851..4852 " "
+          EQ@4852..4853 "="
+          WHITESPACE@4853..4854 " "
+          FUNCTION_CALL@4854..4921
+            IDENT@4854..4862 "tostring"
+            L_PAREN@4862..4863 "("
+            INDEX_EXPR@4863..4920
+              FUNCTION_CALL@4863..4917
+                IDENT@4863..4868 "split"
+                L_PAREN@4868..4869 "("
+                NAME_REF@4869..4911
+                  IDENT@4869..4911 "RoleAssignment_InitiatingUserPrincipalName"
+                COMMA@4911..4912 ","
+                WHITESPACE@4912..4913 " "
+                LITERAL@4913..4916
+                  STRING@4913..4916 "\"@\""
+                R_PAREN@4916..4917 ")"
+              L_BRACKET@4917..4918 "["
+              LITERAL@4918..4919
+                NUMBER@4918..4919 "1"
+              R_BRACKET@4919..4920 "]"
+            R_PAREN@4920..4921 ")"
+  WHITESPACE@4921..4922 "\n"

@@ -1,0 +1,89 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/arithmetic_expression__valid.yar
+---
+SOURCE_FILE@0..128
+  COMMENT@0..35 "// prod:arithmetic_ex ..."
+  NEWLINE@35..36 "\n"
+  RULE_DECL@36..127
+    RULE_KW@36..40 "rule"
+    WHITESPACE@40..41 " "
+    IDENT@41..42 "r"
+    WHITESPACE@42..43 " "
+    L_BRACE@43..44 "{"
+    NEWLINE@44..45 "\n"
+    WHITESPACE@45..47 "  "
+    CONDITION_BLK@47..125
+      CONDITION_KW@47..56 "condition"
+      COLON@56..57 ":"
+      NEWLINE@57..58 "\n"
+      WHITESPACE@58..62 "    "
+      BOOLEAN_EXPR@62..125
+        BOOLEAN_TERM@62..125
+          EXPR@62..117
+            TERM@62..92
+              L_PAREN@62..63 "("
+              EXPR@63..91
+                TERM@63..71
+                  FILESIZE_KW@63..71 "filesize"
+                WHITESPACE@71..72 " "
+                DIV@72..73 "\\"
+                WHITESPACE@73..74 " "
+                TERM@74..75
+                  INTEGER_LIT@74..75 "2"
+                WHITESPACE@75..76 " "
+                ADD@76..77 "+"
+                WHITESPACE@77..78 " "
+                TERM@78..79
+                  INTEGER_LIT@78..79 "1"
+                WHITESPACE@79..80 " "
+                MUL@80..81 "*"
+                WHITESPACE@81..82 " "
+                TERM@82..83
+                  INTEGER_LIT@82..83 "3"
+                WHITESPACE@83..84 " "
+                SUB@84..85 "-"
+                WHITESPACE@85..86 " "
+                TERM@86..87
+                  INTEGER_LIT@86..87 "4"
+                WHITESPACE@87..88 " "
+                MOD@88..89 "%"
+                WHITESPACE@89..90 " "
+                TERM@90..91
+                  INTEGER_LIT@90..91 "5"
+              R_PAREN@91..92 ")"
+            WHITESPACE@92..93 " "
+            BITWISE_AND@93..94 "&"
+            WHITESPACE@94..95 " "
+            TERM@95..99
+              INTEGER_LIT@95..99 "0xFF"
+            WHITESPACE@99..100 " "
+            BITWISE_OR@100..101 "|"
+            WHITESPACE@101..102 " "
+            TERM@102..103
+              INTEGER_LIT@102..103 "1"
+            WHITESPACE@103..104 " "
+            BITWISE_XOR@104..105 "^"
+            WHITESPACE@105..106 " "
+            TERM@106..107
+              INTEGER_LIT@106..107 "2"
+            WHITESPACE@107..108 " "
+            SHL@108..110 "<<"
+            WHITESPACE@110..111 " "
+            TERM@111..112
+              INTEGER_LIT@111..112 "1"
+            WHITESPACE@112..113 " "
+            SHR@113..115 ">>"
+            WHITESPACE@115..116 " "
+            TERM@116..117
+              INTEGER_LIT@116..117 "1"
+          WHITESPACE@117..118 " "
+          EQ@118..120 "=="
+          WHITESPACE@120..121 " "
+          EXPR@121..125
+            TERM@121..125
+              INTEGER_LIT@121..125 "0o17"
+    NEWLINE@125..126 "\n"
+    R_BRACE@126..127 "}"
+  NEWLINE@127..128 "\n"

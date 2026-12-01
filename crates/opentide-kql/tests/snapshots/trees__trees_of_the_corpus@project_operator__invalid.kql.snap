@@ -1,0 +1,20 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/project_operator__invalid.kql
+---
+SOURCE_FILE@0..57
+  COMMENT@0..32 "// prod:project_operator invalid"
+  WHITESPACE@32..33 "\n"
+  QUERY@33..56
+    TABULAR_EXPRESSION@33..56
+      TABULAR_SOURCE@33..46
+        TABLE_REF@33..46
+          IDENT@33..46 "SecurityEvent"
+      WHITESPACE@46..47 " "
+      PIPE@47..48 "|"
+      WHITESPACE@48..49 " "
+      PROJECT_OPERATOR@49..56
+        PROJECT_KW@49..56 "project"
+  WHITESPACE@56..57 "\n"
+56..57: expected an expression (expected QUOTED_IDENT)

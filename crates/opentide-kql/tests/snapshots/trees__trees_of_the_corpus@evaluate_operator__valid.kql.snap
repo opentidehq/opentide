@@ -1,0 +1,26 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/evaluate_operator__valid.kql
+---
+SOURCE_FILE@0..71
+  COMMENT@0..31 "// prod:evaluate_operator valid"
+  WHITESPACE@31..32 "\n"
+  QUERY@32..70
+    TABULAR_EXPRESSION@32..70
+      TABULAR_SOURCE@32..37
+        TABLE_REF@32..37
+          IDENT@32..37 "Event"
+      WHITESPACE@37..38 " "
+      PIPE@38..39 "|"
+      WHITESPACE@39..40 " "
+      EVALUATE_OPERATOR@40..70
+        EVALUATE_KW@40..48 "evaluate"
+        WHITESPACE@48..49 " "
+        FUNCTION_CALL@49..70
+          IDENT@49..59 "bag_unpack"
+          L_PAREN@59..60 "("
+          NAME_REF@60..69
+            IDENT@60..69 "EventData"
+          R_PAREN@69..70 ")"
+  WHITESPACE@70..71 "\n"

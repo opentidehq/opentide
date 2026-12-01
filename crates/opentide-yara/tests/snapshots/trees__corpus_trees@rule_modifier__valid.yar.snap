@@ -1,0 +1,32 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/rule_modifier__valid.yar
+---
+SOURCE_FILE@0..76
+  COMMENT@0..27 "// prod:rule_modifier ..."
+  NEWLINE@27..28 "\n"
+  RULE_DECL@28..75
+    RULE_MODS@28..42
+      GLOBAL_KW@28..34 "global"
+      WHITESPACE@34..35 " "
+      PRIVATE_KW@35..42 "private"
+    WHITESPACE@42..43 " "
+    RULE_KW@43..47 "rule"
+    WHITESPACE@47..48 " "
+    IDENT@48..49 "r"
+    WHITESPACE@49..50 " "
+    L_BRACE@50..51 "{"
+    NEWLINE@51..52 "\n"
+    WHITESPACE@52..54 "  "
+    CONDITION_BLK@54..73
+      CONDITION_KW@54..63 "condition"
+      COLON@63..64 ":"
+      NEWLINE@64..65 "\n"
+      WHITESPACE@65..69 "    "
+      BOOLEAN_EXPR@69..73
+        BOOLEAN_TERM@69..73
+          TRUE_KW@69..73 "true"
+    NEWLINE@73..74 "\n"
+    R_BRACE@74..75 "}"
+  NEWLINE@75..76 "\n"

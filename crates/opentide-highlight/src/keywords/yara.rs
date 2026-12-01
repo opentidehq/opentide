@@ -2,7 +2,8 @@
 //! lists. The words that only a position makes a keyword (`all`, `any`, `them`,
 //! the string modifiers) and the division operator are not here, as they were not
 //! in `highlights.scm`: the generated grammar is byte for byte what it was.
-//! `opentide-yara`'s `cst.rs` colours every token and checks its table.
+//! `opentide-yara`'s `highlight.rs` colours every token, and its `tests/keywords.rs` checks
+//! the table against YARA-X's tokens.
 
 use super::{Capture, Keywords};
 

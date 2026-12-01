@@ -1,0 +1,68 @@
+---
+source: crates/opentide-yara/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yara/hex_alternative__valid.yar
+---
+SOURCE_FILE@0..111
+  COMMENT@0..29 "// prod:hex_alternati ..."
+  NEWLINE@29..30 "\n"
+  RULE_DECL@30..110
+    RULE_KW@30..34 "rule"
+    WHITESPACE@34..35 " "
+    IDENT@35..36 "r"
+    WHITESPACE@36..37 " "
+    L_BRACE@37..38 "{"
+    NEWLINE@38..39 "\n"
+    WHITESPACE@39..41 "  "
+    PATTERNS_BLK@41..88
+      STRINGS_KW@41..48 "strings"
+      COLON@48..49 ":"
+      NEWLINE@49..50 "\n"
+      WHITESPACE@50..54 "    "
+      PATTERN_DEF@54..88
+        PATTERN_IDENT@54..56 "$h"
+        WHITESPACE@56..57 " "
+        EQUAL@57..58 "="
+        WHITESPACE@58..59 " "
+        HEX_PATTERN@59..88
+          L_BRACE@59..60 "{"
+          WHITESPACE@60..61 " "
+          HEX_SUB_PATTERN@61..86
+            HEX_BYTE@61..63 "4D"
+            WHITESPACE@63..64 " "
+            HEX_ALTERNATIVE@64..83
+              L_PAREN@64..65 "("
+              WHITESPACE@65..66 " "
+              HEX_SUB_PATTERN@66..68
+                HEX_BYTE@66..68 "5A"
+              WHITESPACE@68..69 " "
+              PIPE@69..70 "|"
+              WHITESPACE@70..71 " "
+              HEX_SUB_PATTERN@71..76
+                HEX_BYTE@71..73 "5B"
+                WHITESPACE@73..74 " "
+                HEX_BYTE@74..76 "00"
+              WHITESPACE@76..77 " "
+              PIPE@77..78 "|"
+              WHITESPACE@78..79 " "
+              HEX_SUB_PATTERN@79..81
+                HEX_BYTE@79..81 "??"
+              WHITESPACE@81..82 " "
+              R_PAREN@82..83 ")"
+            WHITESPACE@83..84 " "
+            HEX_BYTE@84..86 "90"
+          WHITESPACE@86..87 " "
+          R_BRACE@87..88 "}"
+    NEWLINE@88..89 "\n"
+    WHITESPACE@89..91 "  "
+    CONDITION_BLK@91..108
+      CONDITION_KW@91..100 "condition"
+      COLON@100..101 ":"
+      NEWLINE@101..102 "\n"
+      WHITESPACE@102..106 "    "
+      BOOLEAN_EXPR@106..108
+        BOOLEAN_TERM@106..108
+          PATTERN_IDENT@106..108 "$h"
+    NEWLINE@108..109 "\n"
+    R_BRACE@109..110 "}"
+  NEWLINE@110..111 "\n"
