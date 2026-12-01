@@ -24,6 +24,13 @@ def _script() -> ModuleType:
     return module
 
 
+# The script reads the published crates with tomllib (Python 3.11 and later);
+# on 3.10 it skips that one check, as its docstring says.
+NEEDS_TOMLLIB = pytest.mark.skipif(
+    sys.version_info < (3, 11), reason="the published-crate check reads Cargo.toml with tomllib"
+)
+
+
 def _write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="")
@@ -368,8 +375,16 @@ def test_a_malformed_fragment_is_named_with_its_problem(
     [
         ("- **A.** a.\n", "start with #### `<crate>`"),
         ("#### Problems\n- **A.** a.\n", "start with #### `<crate>`"),
-        ("#### `xtask`\n- **A.** a.\n", "names no crate the workspace publishes"),
-        ("#### `no-such-crate`\n- **A.** a.\n", "names no crate the workspace publishes"),
+        pytest.param(
+            "#### `xtask`\n- **A.** a.\n",
+            "names no crate the workspace publishes",
+            marks=NEEDS_TOMLLIB,
+        ),
+        pytest.param(
+            "#### `no-such-crate`\n- **A.** a.\n",
+            "names no crate the workspace publishes",
+            marks=NEEDS_TOMLLIB,
+        ),
         ("#### `opentide`\n- no lead\n", "Bold lead"),
         ("#### `opentide`\n- **A.** a.\n#### Themes\n- **B.** b.\n", "names no published crate"),
         ("#### `opentide`\n", "holds no entry"),

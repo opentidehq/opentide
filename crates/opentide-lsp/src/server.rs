@@ -519,13 +519,20 @@ pub(crate) fn yaml_files_in(fs: &dyn opentide_workspace::FileSystem, dir: &Path)
 mod tests {
     use super::*;
     use opentide_core::LanguageId;
+    use opentide_workspace::FileSystem as _;
 
     /// #2311: the editor finds the root the command line does: it does not go
     /// up into a `GIT_CEILING_DIRECTORIES` entry, nor above the git work tree
     /// that holds the file, and a file's own folder is searched first.
     #[test]
     fn the_workspace_root_of_a_file_stops_at_a_ceiling_and_at_the_git_root() {
-        let base = std::env::temp_dir().join(format!("opentide-lsp-root-{}", std::process::id()));
+        let fs = opentide_workspace::OsFs;
+        // The search resolves the file's folder, and a ceiling from the
+        // environment is resolved too: the test's are spelled resolved (macOS's
+        // temporary folder is under a link, `/var` to `/private/var`).
+        let base = fs
+            .resolve(&std::env::temp_dir())
+            .join(format!("opentide-lsp-root-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         // `outer` is a workspace; `outer/scratch` is a git work tree inside
         // it, with no workspace of its own; `outer/inner` is another workspace.
@@ -544,7 +551,6 @@ mod tests {
         ] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        let fs = opentide_workspace::OsFs;
         let find = |file: &Path, ceilings: &[PathBuf]| workspace_root_below(&fs, file, ceilings);
         let under_scratch = scratch.join("sub/rule.yaml");
         // Inside a git work tree with no workspace of its own: the search does
@@ -570,9 +576,12 @@ mod tests {
         );
         // The file as a link's folder spells it: the ancestor comes back as
         // the file names it, not resolved.
-        let linked = base.join("linked");
-        std::os::unix::fs::symlink(&inner, &linked).unwrap();
-        assert_eq!(find(&linked.join("sub/rule.yaml"), &[]), Some(linked));
+        #[cfg(unix)]
+        {
+            let linked = base.join("linked");
+            std::os::unix::fs::symlink(&inner, &linked).unwrap();
+            assert_eq!(find(&linked.join("sub/rule.yaml"), &[]), Some(linked));
+        }
         // The folder of the file is searched first, the file itself is not.
         let objects_file = outer.join("objects/rule.yaml");
         assert_eq!(find(&objects_file, &[]), Some(outer.clone()));
