@@ -48,8 +48,6 @@ pub fn query_platforms() -> Vec<&'static str> {
     ids_where(|platform| platform.query_runner)
 }
 
-/// Rows per tenant when `--limit` names none (`DEFAULT_LIMIT`).
-pub const DEFAULT_LIMIT: i64 = 100;
 /// The most rows one query may return per tenant
 /// ([`opentide_connectors::connector::MAX_QUERY_LIMIT`]).
 #[expect(clippy::cast_possible_wrap, reason = "5000 fits an i64")]

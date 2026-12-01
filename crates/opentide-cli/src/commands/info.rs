@@ -6,12 +6,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::Index;
 use opentide_workspace::catalogue::{self, EDGE_KINDS};
 use opentide_workspace::coverage::{match_technique, rule_technique_index};
 use opentide_workspace::fields::{get, platforms as object_platforms};
 use opentide_workspace::index::holds_name;
 use opentide_workspace::info::{self as data, PlatformInfo};
-use opentide_workspace::{Index, Workspace};
 
 use super::{
     Block, ISSUES_FOUND, Report, USAGE_INVALID_CHOICE, USAGE_INVALID_VALUE, USAGE_MISSING_OPTION,
@@ -624,17 +624,6 @@ fn vocab_detail_tables(vocab: &data::VocabDetail) -> Vec<Table> {
                 .collect(),
         },
     ]
-}
-
-/// The workspace `info` reads, for the benchmark: the catalogue's document.
-pub fn catalogue_document(workspace: &Workspace) -> Json {
-    let catalogue = catalogue::build(workspace);
-    Json::object([
-        ("objects", json(&catalogue.objects)),
-        ("edges", json(&catalogue.edges)),
-        ("signals", json(&catalogue.signals)),
-        ("attack", json(&catalogue.attack)),
-    ])
 }
 
 #[cfg(test)]
