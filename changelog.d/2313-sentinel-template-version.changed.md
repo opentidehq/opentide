@@ -1,0 +1,1 @@
+- **`generate docs` says what Sentinel's `template.version` is.** A rule's page and the editor's hover describe it as the version of the alert-rule template the rule follows; it said "Template version." ([#2313](https://github.com/opentidehq/opentide/issues/2313)).

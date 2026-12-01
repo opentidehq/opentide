@@ -12719,7 +12719,7 @@ class SentinelTemplate:
     @property
     def version(self, /) -> str:
         """
-        Template version.
+        Version of the alert-rule template the rule follows.
         """
 
 @final

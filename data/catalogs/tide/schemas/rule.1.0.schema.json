@@ -8803,7 +8803,7 @@
           "type": "string"
         },
         "version": {
-          "description": "Template version.",
+          "description": "Version of the alert-rule template the rule follows.",
           "type": "string"
         }
       },
