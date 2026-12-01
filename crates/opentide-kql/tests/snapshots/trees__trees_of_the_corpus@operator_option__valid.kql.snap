@@ -1,0 +1,33 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/operator_option__valid.kql
+---
+SOURCE_FILE@0..116
+  COMMENT@0..29 "// prod:operator_option valid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..115
+    TABULAR_EXPRESSION@30..115
+      TABULAR_SOURCE@30..115
+        UNION_OPERATOR@30..115
+          UNION_KW@30..35 "union"
+          WHITESPACE@35..36 " "
+          OPERATOR_OPTION@36..48
+            IDENT@36..43 "isfuzzy"
+            EQ@43..44 "="
+            OPTION_VALUE@44..48
+              BOOLEAN@44..48 "true"
+          WHITESPACE@48..49 " "
+          OPERATOR_OPTION@49..71
+            IDENT@49..59 "withsource"
+            EQ@59..60 "="
+            OPTION_VALUE@60..71
+              IDENT@60..71 "SourceTable"
+          WHITESPACE@71..72 " "
+          TABLE_REF@72..82
+            IDENT@72..82 "SigninLogs"
+          COMMA@82..83 ","
+          WHITESPACE@83..84 " "
+          TABLE_REF@84..115
+            IDENT@84..115 "AADNonInteractiveUserSignInLogs"
+  WHITESPACE@115..116 "\n"

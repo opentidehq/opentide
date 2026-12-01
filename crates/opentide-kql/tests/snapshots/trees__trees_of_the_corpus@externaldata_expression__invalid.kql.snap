@@ -1,0 +1,44 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/externaldata_expression__invalid.kql
+---
+SOURCE_FILE@0..96
+  COMMENT@0..39 "// prod:externaldata_expression invalid"
+  WHITESPACE@39..40 "\n"
+  QUERY@40..95
+    TABULAR_EXPRESSION@40..95
+      TABULAR_SOURCE@40..85
+        EXTERNALDATA_EXPRESSION@40..85
+          EXTERNALDATA_KW@40..52 "externaldata"
+          WHITESPACE@52..53 " "
+          L_PAREN@53..54 "("
+          DATATABLE_COLUMN@54..64
+            IDENT@54..56 "Ip"
+            COLON@56..57 ":"
+            WHITESPACE@57..58 " "
+            TYPE@58..64
+              IDENT@58..64 "string"
+          R_PAREN@64..65 ")"
+          WHITESPACE@65..66 " "
+          FUNCTION_CALL@66..85
+            IDENT@66..70 "with"
+            WHITESPACE@70..71 " "
+            L_PAREN@71..72 "("
+            NAMED_ARGUMENT@72..84
+              IDENT@72..78 "format"
+              EQ@78..79 "="
+              LITERAL@79..84
+                STRING@79..84 "\"csv\""
+            R_PAREN@84..85 ")"
+      WHITESPACE@85..86 "\n"
+      PIPE@86..87 "|"
+      WHITESPACE@87..88 " "
+      TAKE_OPERATOR@88..95
+        TAKE_KW@88..92 "take"
+        WHITESPACE@92..93 " "
+        LITERAL@93..95
+          NUMBER@93..95 "10"
+  WHITESPACE@95..96 "\n"
+65..66: expected `[` (expected L_BRACKET)
+85..86: expected `]` (expected R_BRACKET, COMMA, PLUS, MINUS, STAR, SLASH, PERCENT, AND_KW, OR_KW)

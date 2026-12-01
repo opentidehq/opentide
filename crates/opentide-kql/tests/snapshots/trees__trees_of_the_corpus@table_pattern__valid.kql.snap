@@ -1,0 +1,87 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/table_pattern__valid.kql
+---
+SOURCE_FILE@0..187
+  COMMENT@0..27 "// prod:table_pattern valid"
+  WHITESPACE@27..28 "\n"
+  LET_STATEMENT@28..136
+    LET_KW@28..31 "let"
+    WHITESPACE@31..32 " "
+    IDENT@32..38 "events"
+    WHITESPACE@38..39 " "
+    EQ@39..40 "="
+    WHITESPACE@40..41 " "
+    TABULAR_EXPRESSION@41..135
+      TABULAR_SOURCE@41..88
+        UNION_OPERATOR@41..88
+          UNION_KW@41..46 "union"
+          WHITESPACE@46..47 " "
+          OPERATOR_OPTION@47..59
+            IDENT@47..54 "isfuzzy"
+            EQ@54..55 "="
+            OPTION_VALUE@55..59
+              BOOLEAN@55..59 "true"
+          WHITESPACE@59..60 " "
+          TABLE_PATTERN@60..69
+            IDENT@60..68 "Security"
+            STAR@68..69 "*"
+          COMMA@69..70 ","
+          WHITESPACE@70..71 " "
+          TABLE_PATTERN@71..76
+            STAR@71..72 "*"
+            IDENT@72..76 "Logs"
+          COMMA@76..77 ","
+          WHITESPACE@77..78 " "
+          TABLE_REF@78..88
+            IDENT@78..88 "SigninLogs"
+      WHITESPACE@88..89 " "
+      PIPE@89..90 "|"
+      WHITESPACE@90..91 " "
+      UNION_OPERATOR@91..135
+        UNION_KW@91..96 "union"
+        WHITESPACE@96..97 " "
+        OPERATOR_OPTION@97..114
+          IDENT@97..107 "withsource"
+          EQ@107..108 "="
+          OPTION_VALUE@108..114
+            IDENT@108..114 "Source"
+        WHITESPACE@114..115 " "
+        TABLE_PATTERN@115..120
+          IDENT@115..119 "Sign"
+          STAR@119..120 "*"
+        COMMA@120..121 ","
+        WHITESPACE@121..122 " "
+        TABLE_REF@122..135
+          IDENT@122..135 "SecurityAlert"
+    SEMICOLON@135..136 ";"
+  WHITESPACE@136..137 "\n"
+  QUERY@137..186
+    TABULAR_EXPRESSION@137..186
+      TABULAR_SOURCE@137..176
+        SEARCH_SOURCE@137..176
+          SEARCH_KW@137..143 "search"
+          WHITESPACE@143..144 " "
+          IN_KW@144..146 "in"
+          WHITESPACE@146..147 " "
+          L_PAREN@147..148 "("
+          TABLE_PATTERN@148..152
+            IDENT@148..151 "Sec"
+            STAR@151..152 "*"
+          COMMA@152..153 ","
+          WHITESPACE@153..154 " "
+          IDENT@154..164 "SigninLogs"
+          R_PAREN@164..165 ")"
+          WHITESPACE@165..166 " "
+          LITERAL@166..176
+            STRING@166..176 "\"mimikatz\""
+      WHITESPACE@176..177 " "
+      PIPE@177..178 "|"
+      WHITESPACE@178..179 " "
+      TAKE_OPERATOR@179..186
+        TAKE_KW@179..183 "take"
+        WHITESPACE@183..184 " "
+        LITERAL@184..186
+          NUMBER@184..186 "10"
+  WHITESPACE@186..187 "\n"

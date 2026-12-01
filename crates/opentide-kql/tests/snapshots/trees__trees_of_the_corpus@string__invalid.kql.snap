@@ -1,0 +1,17 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/string__invalid.kql
+---
+SOURCE_FILE@0..43
+  COMMENT@0..22 "// prod:string invalid"
+  WHITESPACE@22..23 "\n"
+  QUERY@23..28
+    TABULAR_EXPRESSION@23..28
+      TABULAR_SOURCE@23..28
+        PRINT_OPERATOR@23..28
+          PRINT_KW@23..28 "print"
+  WHITESPACE@28..29 " "
+  ERROR@29..43
+    ERROR_TOKEN@29..43 "\"unterminated\n"
+28..29: expected an expression (expected QUOTED_IDENT)

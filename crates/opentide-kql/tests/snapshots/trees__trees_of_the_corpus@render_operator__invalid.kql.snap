@@ -1,0 +1,20 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/render_operator__invalid.kql
+---
+SOURCE_FILE@0..55
+  COMMENT@0..31 "// prod:render_operator invalid"
+  WHITESPACE@31..32 "\n"
+  QUERY@32..54
+    TABULAR_EXPRESSION@32..54
+      TABULAR_SOURCE@32..45
+        TABLE_REF@32..45
+          IDENT@32..45 "SecurityEvent"
+      WHITESPACE@45..46 " "
+      PIPE@46..47 "|"
+      WHITESPACE@47..48 " "
+      RENDER_OPERATOR@48..54
+        RENDER_KW@48..54 "render"
+  WHITESPACE@54..55 "\n"
+54..55: expected a name

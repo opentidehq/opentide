@@ -1,0 +1,34 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: "format!(\"{source}\\n{}\", debug_parse(source))"
+---
+T | extend x = 1 + * 2
+SOURCE_FILE@0..22
+  QUERY@0..18
+    TABULAR_EXPRESSION@0..18
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      EXTEND_OPERATOR@4..18
+        EXTEND_KW@4..10 "extend"
+        WHITESPACE@10..11 " "
+        ASSIGNMENT@11..18
+          NAME_REF@11..12
+            IDENT@11..12 "x"
+          WHITESPACE@12..13 " "
+          EQ@13..14 "="
+          WHITESPACE@14..15 " "
+          ADDITIVE_EXPR@15..18
+            LITERAL@15..16
+              NUMBER@15..16 "1"
+            WHITESPACE@16..17 " "
+            PLUS@17..18 "+"
+  WHITESPACE@18..19 " "
+  ERROR@19..22
+    STAR@19..20 "*"
+    WHITESPACE@20..21 " "
+    NUMBER@21..22 "2"
+18..19: expected an expression

@@ -1,0 +1,23 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/quoted_identifier__invalid.kql
+---
+SOURCE_FILE@0..72
+  COMMENT@0..33 "// prod:quoted_identifier invalid"
+  WHITESPACE@33..34 "\n"
+  QUERY@34..52
+    TABULAR_EXPRESSION@34..52
+      TABULAR_SOURCE@34..44
+        TABLE_REF@34..44
+          IDENT@34..44 "SigninLogs"
+      WHITESPACE@44..45 " "
+      PIPE@45..46 "|"
+      WHITESPACE@46..47 " "
+      WHERE_OPERATOR@47..52
+        WHERE_KW@47..52 "where"
+  WHITESPACE@52..53 " "
+  ERROR@53..72
+    L_BRACKET@53..54 "["
+    ERROR_TOKEN@54..72 "'User Name] != \"\"\n"
+52..53: expected an expression

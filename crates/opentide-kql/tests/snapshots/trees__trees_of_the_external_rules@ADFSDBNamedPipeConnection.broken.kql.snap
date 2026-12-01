@@ -1,0 +1,1014 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/conformance/external/kql/ADFSDBNamedPipeConnection.broken.kql
+---
+SOURCE_FILE@0..2875
+  COMMENT@0..65 "// Adjust this to use a longer timeframe to identify ADFS servers"
+  WHITESPACE@65..66 "\n"
+  COMMENT@66..86 "//let lookback = 6d;"
+  WHITESPACE@86..87 "\n"
+  COMMENT@87..147 "// Adjust this to adjust the key export detection  timeframe"
+  WHITESPACE@147..148 "\n"
+  COMMENT@148..169 "//let timeframe = 1d;"
+  WHITESPACE@169..170 "\n"
+  COMMENT@170..226 "// Start be identifying ADFS servers to reduce FP chance"
+  WHITESPACE@226..227 "\n"
+  LET_STATEMENT@227..949
+    LET_KW@227..230 "let"
+    WHITESPACE@230..231 " "
+    IDENT@231..243 "ADFS_Servers"
+    WHITESPACE@243..244 " "
+    EQ@244..245 "="
+    WHITESPACE@245..246 " "
+    TABULAR_EXPRESSION@246..948
+      TABULAR_SOURCE@246..948
+        PAREN_TABULAR@246..948
+          L_PAREN@246..247 "("
+          WHITESPACE@247..248 "\n"
+          TABULAR_EXPRESSION@248..947
+            TABULAR_SOURCE@248..253
+              TABLE_REF@248..253
+                IDENT@248..253 "Event"
+            WHITESPACE@253..254 "\n"
+            COMMENT@254..303 "//| where TimeGenerated > ago(timeframe+lookback)"
+            WHITESPACE@303..304 "\n"
+            PIPE@304..305 "|"
+            WHITESPACE@305..306 " "
+            UNKNOWN_OPERATOR@306..353
+              IDENT@306..316 "frobnicate"
+              WHITESPACE@316..317 " "
+              COMPARISON_EXPR@317..353
+                NAME_REF@317..323
+                  IDENT@317..323 "Source"
+                WHITESPACE@323..324 " "
+                CMP_OP@324..326 "=="
+                WHITESPACE@326..327 " "
+                LITERAL@327..353
+                  STRING@327..353 "\"Microsoft-Windows-Sysmon\""
+            WHITESPACE@353..354 "\n"
+            PIPE@354..355 "|"
+            WHITESPACE@355..356 " "
+            WHERE_OPERATOR@356..375
+              WHERE_KW@356..361 "where"
+              WHITESPACE@361..362 " "
+              COMPARISON_EXPR@362..375
+                NAME_REF@362..369
+                  IDENT@362..369 "EventID"
+                WHITESPACE@369..370 " "
+                CMP_OP@370..372 "=="
+                WHITESPACE@372..373 " "
+                LITERAL@373..375
+                  NUMBER@373..375 "18"
+            WHITESPACE@375..376 "\n"
+            PIPE@376..377 "|"
+            WHITESPACE@377..378 " "
+            EXTEND_OPERATOR@378..441
+              EXTEND_KW@378..384 "extend"
+              WHITESPACE@384..385 " "
+              ASSIGNMENT@385..441
+                NAME_REF@385..394
+                  IDENT@385..394 "EventData"
+                WHITESPACE@394..395 " "
+                EQ@395..396 "="
+                WHITESPACE@396..397 " "
+                MEMBER_EXPR@397..441
+                  MEMBER_EXPR@397..436
+                    MEMBER_EXPR@397..426
+                      FUNCTION_CALL@397..417
+                        IDENT@397..406 "parse_xml"
+                        L_PAREN@406..407 "("
+                        NAME_REF@407..416
+                          IDENT@407..416 "EventData"
+                        R_PAREN@416..417 ")"
+                      DOT@417..418 "."
+                      IDENT@418..426 "DataItem"
+                    DOT@426..427 "."
+                    IDENT@427..436 "EventData"
+                  DOT@436..437 "."
+                  IDENT@437..441 "Data"
+            WHITESPACE@441..442 "\n"
+            PIPE@442..443 "|"
+            WHITESPACE@443..444 " "
+            MV_EXPAND_OPERATOR@444..482
+              MV_EXPAND_KW@444..453 "mv-expand"
+              WHITESPACE@453..454 " "
+              MV_OPTION@454..472
+                BAGEXPANSION_KW@454..466 "bagexpansion"
+                EQ@466..467 "="
+                OPTION_VALUE@467..472
+                  IDENT@467..472 "array"
+              WHITESPACE@472..473 " "
+              MV_EXPAND_ITEM@473..482
+                NAME_REF@473..482
+                  IDENT@473..482 "EventData"
+            WHITESPACE@482..483 "\n"
+            PIPE@483..484 "|"
+            WHITESPACE@484..485 " "
+            EVALUATE_OPERATOR@485..515
+              EVALUATE_KW@485..493 "evaluate"
+              WHITESPACE@493..494 " "
+              FUNCTION_CALL@494..515
+                IDENT@494..504 "bag_unpack"
+                L_PAREN@504..505 "("
+                NAME_REF@505..514
+                  IDENT@505..514 "EventData"
+                R_PAREN@514..515 ")"
+            WHITESPACE@515..516 "\n"
+            PIPE@516..517 "|"
+            WHITESPACE@517..518 " "
+            EXTEND_OPERATOR@518..607
+              EXTEND_KW@518..524 "extend"
+              WHITESPACE@524..525 " "
+              ASSIGNMENT@525..569
+                NAME_REF@525..528
+                  IDENT@525..528 "Key"
+                WHITESPACE@528..529 " "
+                EQ@529..530 "="
+                WHITESPACE@530..531 " "
+                FUNCTION_CALL@531..569
+                  IDENT@531..539 "tostring"
+                  L_PAREN@539..540 "("
+                  FUNCTION_CALL@540..568
+                    IDENT@540..555 "column_ifexists"
+                    L_PAREN@555..556 "("
+                    LITERAL@556..563
+                      STRING@556..563 "'@Name'"
+                    COMMA@563..564 ","
+                    WHITESPACE@564..565 " "
+                    LITERAL@565..567
+                      STRING@565..567 "\"\""
+                    R_PAREN@567..568 ")"
+                  R_PAREN@568..569 ")"
+              COMMA@569..570 ","
+              WHITESPACE@570..571 " "
+              ASSIGNMENT@571..607
+                NAME_REF@571..576
+                  IDENT@571..576 "Value"
+                WHITESPACE@576..577 " "
+                EQ@577..578 "="
+                WHITESPACE@578..579 " "
+                FUNCTION_CALL@579..607
+                  IDENT@579..594 "column_ifexists"
+                  L_PAREN@594..595 "("
+                  LITERAL@595..602
+                    STRING@595..602 "'#text'"
+                  COMMA@602..603 ","
+                  WHITESPACE@603..604 " "
+                  LITERAL@604..606
+                    STRING@604..606 "\"\""
+                  R_PAREN@606..607 ")"
+            WHITESPACE@607..608 "\n"
+            PIPE@608..609 "|"
+            WHITESPACE@609..610 " "
+            EVALUATE_OPERATOR@610..769
+              EVALUATE_KW@610..618 "evaluate"
+              WHITESPACE@618..619 " "
+              FUNCTION_CALL@619..769
+                IDENT@619..624 "pivot"
+                L_PAREN@624..625 "("
+                NAME_REF@625..628
+                  IDENT@625..628 "Key"
+                COMMA@628..629 ","
+                WHITESPACE@629..630 " "
+                FUNCTION_CALL@630..640
+                  IDENT@630..633 "any"
+                  L_PAREN@633..634 "("
+                  NAME_REF@634..639
+                    IDENT@634..639 "Value"
+                  R_PAREN@639..640 ")"
+                COMMA@640..641 ","
+                WHITESPACE@641..642 " "
+                NAME_REF@642..655
+                  IDENT@642..655 "TimeGenerated"
+                COMMA@655..656 ","
+                WHITESPACE@656..657 " "
+                NAME_REF@657..663
+                  IDENT@657..663 "Source"
+                COMMA@663..664 ","
+                WHITESPACE@664..665 " "
+                NAME_REF@665..673
+                  IDENT@665..673 "EventLog"
+                COMMA@673..674 ","
+                WHITESPACE@674..675 " "
+                NAME_REF@675..683
+                  IDENT@675..683 "Computer"
+                COMMA@683..684 ","
+                WHITESPACE@684..685 " "
+                NAME_REF@685..695
+                  IDENT@685..695 "EventLevel"
+                COMMA@695..696 ","
+                WHITESPACE@696..697 " "
+                NAME_REF@697..711
+                  IDENT@697..711 "EventLevelName"
+                COMMA@711..712 ","
+                WHITESPACE@712..713 " "
+                NAME_REF@713..720
+                  IDENT@713..720 "EventID"
+                COMMA@720..721 ","
+                WHITESPACE@721..722 " "
+                NAME_REF@722..730
+                  IDENT@722..730 "UserName"
+                COMMA@730..731 ","
+                WHITESPACE@731..732 " "
+                NAME_REF@732..734
+                  IDENT@732..734 "MG"
+                COMMA@734..735 ","
+                WHITESPACE@735..736 " "
+                NAME_REF@736..755
+                  IDENT@736..755 "ManagementGroupName"
+                COMMA@755..756 ","
+                WHITESPACE@756..757 " "
+                NAME_REF@757..768
+                  IDENT@757..768 "_ResourceId"
+                R_PAREN@768..769 ")"
+            WHITESPACE@769..770 "\n"
+            PIPE@770..771 "|"
+            WHITESPACE@771..772 " "
+            EXTEND_OPERATOR@772..815
+              EXTEND_KW@772..778 "extend"
+              WHITESPACE@778..779 " "
+              ASSIGNMENT@779..815
+                NAME_REF@779..784
+                  IDENT@779..784 "Image"
+                WHITESPACE@784..785 " "
+                EQ@785..786 "="
+                WHITESPACE@786..787 " "
+                FUNCTION_CALL@787..815
+                  IDENT@787..802 "column_ifexists"
+                  L_PAREN@802..803 "("
+                  LITERAL@803..810
+                    STRING@803..810 "\"Image\""
+                  COMMA@810..811 ","
+                  WHITESPACE@811..812 " "
+                  LITERAL@812..814
+                    STRING@812..814 "\"\""
+                  R_PAREN@814..815 ")"
+            WHITESPACE@815..816 "\n"
+            PIPE@816..817 "|"
+            WHITESPACE@817..818 " "
+            EXTEND_OPERATOR@818..861
+              EXTEND_KW@818..824 "extend"
+              WHITESPACE@824..825 " "
+              ASSIGNMENT@825..861
+                NAME_REF@825..832
+                  IDENT@825..832 "process"
+                WHITESPACE@832..833 " "
+                EQ@833..834 "="
+                WHITESPACE@834..835 " "
+                INDEX_EXPR@835..861
+                  FUNCTION_CALL@835..857
+                    IDENT@835..840 "split"
+                    L_PAREN@840..841 "("
+                    NAME_REF@841..846
+                      IDENT@841..846 "Image"
+                    COMMA@846..847 ","
+                    WHITESPACE@847..848 " "
+                    LITERAL@848..852
+                      STRING@848..852 "'\\\\'"
+                    COMMA@852..853 ","
+                    WHITESPACE@853..854 " "
+                    UNARY_EXPR@854..856
+                      MINUS@854..855 "-"
+                      LITERAL@855..856
+                        NUMBER@855..856 "1"
+                    R_PAREN@856..857 ")"
+                  L_BRACKET@857..858 "["
+                  UNARY_EXPR@858..860
+                    MINUS@858..859 "-"
+                    LITERAL@859..860
+                      NUMBER@859..860 "1"
+                  R_BRACKET@860..861 "]"
+            WHITESPACE@861..862 "\n"
+            PIPE@862..863 "|"
+            WHITESPACE@863..864 " "
+            WHERE_OPERATOR@864..923
+              WHERE_KW@864..869 "where"
+              WHITESPACE@869..870 " "
+              COMPARISON_EXPR@870..923
+                NAME_REF@870..877
+                  IDENT@870..877 "process"
+                WHITESPACE@877..878 " "
+                CMP_OP@878..880 "=~"
+                WHITESPACE@880..881 " "
+                LITERAL@881..923
+                  STRING@881..923 "\"Microsoft.IdentityServer.ServiceHost.exe\""
+            WHITESPACE@923..924 "\n"
+            PIPE@924..925 "|"
+            WHITESPACE@925..926 " "
+            SUMMARIZE_OPERATOR@926..947
+              SUMMARIZE_KW@926..935 "summarize"
+              WHITESPACE@935..936 " "
+              BY_KW@936..938 "by"
+              WHITESPACE@938..939 " "
+              NAME_REF@939..947
+                IDENT@939..947 "Computer"
+          R_PAREN@947..948 ")"
+    SEMICOLON@948..949 ";"
+  WHITESPACE@949..950 "\n"
+  COMMENT@950..1010 "// Look for ADFS servers where Named Pipes event are present"
+  WHITESPACE@1010..1011 "\n"
+  QUERY@1011..2874
+    TABULAR_EXPRESSION@1011..2874
+      TABULAR_SOURCE@1011..1016
+        TABLE_REF@1011..1016
+          IDENT@1011..1016 "Event"
+      WHITESPACE@1016..1017 "\n"
+      COMMENT@1017..1057 "//| where TimeGenerated > ago(timeframe)"
+      WHITESPACE@1057..1058 "\n"
+      PIPE@1058..1059 "|"
+      WHITESPACE@1059..1060 " "
+      WHERE_OPERATOR@1060..1102
+        WHERE_KW@1060..1065 "where"
+        WHITESPACE@1065..1066 " "
+        COMPARISON_EXPR@1066..1102
+          NAME_REF@1066..1072
+            IDENT@1066..1072 "Source"
+          WHITESPACE@1072..1073 " "
+          CMP_OP@1073..1075 "=="
+          WHITESPACE@1075..1076 " "
+          LITERAL@1076..1102
+            STRING@1076..1102 "\"Microsoft-Windows-Sysmon\""
+      WHITESPACE@1102..1103 "\n"
+      PIPE@1103..1104 "|"
+      WHITESPACE@1104..1105 " "
+      WHERE_OPERATOR@1105..1124
+        WHERE_KW@1105..1110 "where"
+        WHITESPACE@1110..1111 " "
+        COMPARISON_EXPR@1111..1124
+          NAME_REF@1111..1118
+            IDENT@1111..1118 "EventID"
+          WHITESPACE@1118..1119 " "
+          CMP_OP@1119..1121 "=="
+          WHITESPACE@1121..1122 " "
+          LITERAL@1122..1124
+            NUMBER@1122..1124 "18"
+      WHITESPACE@1124..1125 "\n"
+      PIPE@1125..1126 "|"
+      WHITESPACE@1126..1127 " "
+      WHERE_OPERATOR@1127..1160
+        WHERE_KW@1127..1132 "where"
+        WHITESPACE@1132..1133 " "
+        IN_EXPR@1133..1160
+          NAME_REF@1133..1141
+            IDENT@1133..1141 "Computer"
+          WHITESPACE@1141..1142 " "
+          SET_OP@1142..1145 "in~"
+          WHITESPACE@1145..1146 " "
+          EXPRESSION_LIST@1146..1160
+            L_PAREN@1146..1147 "("
+            TABULAR_EXPRESSION@1147..1159
+              TABULAR_SOURCE@1147..1159
+                TABLE_REF@1147..1159
+                  IDENT@1147..1159 "ADFS_Servers"
+            R_PAREN@1159..1160 ")"
+      WHITESPACE@1160..1161 "\n"
+      PIPE@1161..1162 "|"
+      WHITESPACE@1162..1163 " "
+      EXTEND_OPERATOR@1163..1236
+        EXTEND_KW@1163..1169 "extend"
+        WHITESPACE@1169..1170 " "
+        ASSIGNMENT@1170..1236
+          NAME_REF@1170..1189
+            IDENT@1170..1189 "RenderedDescription"
+          WHITESPACE@1189..1190 " "
+          EQ@1190..1191 "="
+          WHITESPACE@1191..1192 " "
+          FUNCTION_CALL@1192..1236
+            IDENT@1192..1200 "tostring"
+            L_PAREN@1200..1201 "("
+            INDEX_EXPR@1201..1235
+              FUNCTION_CALL@1201..1232
+                IDENT@1201..1206 "split"
+                L_PAREN@1206..1207 "("
+                NAME_REF@1207..1226
+                  IDENT@1207..1226 "RenderedDescription"
+                COMMA@1226..1227 ","
+                WHITESPACE@1227..1228 " "
+                LITERAL@1228..1231
+                  STRING@1228..1231 "\":\""
+                R_PAREN@1231..1232 ")"
+              L_BRACKET@1232..1233 "["
+              LITERAL@1233..1234
+                NUMBER@1233..1234 "0"
+              R_BRACKET@1234..1235 "]"
+            R_PAREN@1235..1236 ")"
+      WHITESPACE@1236..1237 "\n"
+      PIPE@1237..1238 "|"
+      WHITESPACE@1238..1239 " "
+      EXTEND_OPERATOR@1239..1302
+        EXTEND_KW@1239..1245 "extend"
+        WHITESPACE@1245..1246 " "
+        ASSIGNMENT@1246..1302
+          NAME_REF@1246..1255
+            IDENT@1246..1255 "EventData"
+          WHITESPACE@1255..1256 " "
+          EQ@1256..1257 "="
+          WHITESPACE@1257..1258 " "
+          MEMBER_EXPR@1258..1302
+            MEMBER_EXPR@1258..1297
+              MEMBER_EXPR@1258..1287
+                FUNCTION_CALL@1258..1278
+                  IDENT@1258..1267 "parse_xml"
+                  L_PAREN@1267..1268 "("
+                  NAME_REF@1268..1277
+                    IDENT@1268..1277 "EventData"
+                  R_PAREN@1277..1278 ")"
+                DOT@1278..1279 "."
+                IDENT@1279..1287 "DataItem"
+              DOT@1287..1288 "."
+              IDENT@1288..1297 "EventData"
+            DOT@1297..1298 "."
+            IDENT@1298..1302 "Data"
+      WHITESPACE@1302..1303 "\n"
+      PIPE@1303..1304 "|"
+      WHITESPACE@1304..1305 " "
+      MV_EXPAND_OPERATOR@1305..1343
+        MV_EXPAND_KW@1305..1314 "mv-expand"
+        WHITESPACE@1314..1315 " "
+        MV_OPTION@1315..1333
+          BAGEXPANSION_KW@1315..1327 "bagexpansion"
+          EQ@1327..1328 "="
+          OPTION_VALUE@1328..1333
+            IDENT@1328..1333 "array"
+        WHITESPACE@1333..1334 " "
+        MV_EXPAND_ITEM@1334..1343
+          NAME_REF@1334..1343
+            IDENT@1334..1343 "EventData"
+      WHITESPACE@1343..1344 "\n"
+      PIPE@1344..1345 "|"
+      WHITESPACE@1345..1346 " "
+      EVALUATE_OPERATOR@1346..1376
+        EVALUATE_KW@1346..1354 "evaluate"
+        WHITESPACE@1354..1355 " "
+        FUNCTION_CALL@1355..1376
+          IDENT@1355..1365 "bag_unpack"
+          L_PAREN@1365..1366 "("
+          NAME_REF@1366..1375
+            IDENT@1366..1375 "EventData"
+          R_PAREN@1375..1376 ")"
+      WHITESPACE@1376..1377 "\n"
+      PIPE@1377..1378 "|"
+      WHITESPACE@1378..1379 " "
+      EXTEND_OPERATOR@1379..1468
+        EXTEND_KW@1379..1385 "extend"
+        WHITESPACE@1385..1386 " "
+        ASSIGNMENT@1386..1430
+          NAME_REF@1386..1389
+            IDENT@1386..1389 "Key"
+          WHITESPACE@1389..1390 " "
+          EQ@1390..1391 "="
+          WHITESPACE@1391..1392 " "
+          FUNCTION_CALL@1392..1430
+            IDENT@1392..1400 "tostring"
+            L_PAREN@1400..1401 "("
+            FUNCTION_CALL@1401..1429
+              IDENT@1401..1416 "column_ifexists"
+              L_PAREN@1416..1417 "("
+              LITERAL@1417..1424
+                STRING@1417..1424 "'@Name'"
+              COMMA@1424..1425 ","
+              WHITESPACE@1425..1426 " "
+              LITERAL@1426..1428
+                STRING@1426..1428 "\"\""
+              R_PAREN@1428..1429 ")"
+            R_PAREN@1429..1430 ")"
+        COMMA@1430..1431 ","
+        WHITESPACE@1431..1432 " "
+        ASSIGNMENT@1432..1468
+          NAME_REF@1432..1437
+            IDENT@1432..1437 "Value"
+          WHITESPACE@1437..1438 " "
+          EQ@1438..1439 "="
+          WHITESPACE@1439..1440 " "
+          FUNCTION_CALL@1440..1468
+            IDENT@1440..1455 "column_ifexists"
+            L_PAREN@1455..1456 "("
+            LITERAL@1456..1463
+              STRING@1456..1463 "'#text'"
+            COMMA@1463..1464 ","
+            WHITESPACE@1464..1465 " "
+            LITERAL@1465..1467
+              STRING@1465..1467 "\"\""
+            R_PAREN@1467..1468 ")"
+      WHITESPACE@1468..1469 "\n"
+      PIPE@1469..1470 "|"
+      WHITESPACE@1470..1471 " "
+      EVALUATE_OPERATOR@1471..1657
+        EVALUATE_KW@1471..1479 "evaluate"
+        WHITESPACE@1479..1480 " "
+        FUNCTION_CALL@1480..1657
+          IDENT@1480..1485 "pivot"
+          L_PAREN@1485..1486 "("
+          NAME_REF@1486..1489
+            IDENT@1486..1489 "Key"
+          COMMA@1489..1490 ","
+          WHITESPACE@1490..1491 " "
+          FUNCTION_CALL@1491..1501
+            IDENT@1491..1494 "any"
+            L_PAREN@1494..1495 "("
+            NAME_REF@1495..1500
+              IDENT@1495..1500 "Value"
+            R_PAREN@1500..1501 ")"
+          COMMA@1501..1502 ","
+          WHITESPACE@1502..1503 " "
+          NAME_REF@1503..1516
+            IDENT@1503..1516 "TimeGenerated"
+          COMMA@1516..1517 ","
+          WHITESPACE@1517..1518 " "
+          NAME_REF@1518..1524
+            IDENT@1518..1524 "Source"
+          COMMA@1524..1525 ","
+          WHITESPACE@1525..1526 " "
+          NAME_REF@1526..1534
+            IDENT@1526..1534 "EventLog"
+          COMMA@1534..1535 ","
+          WHITESPACE@1535..1536 " "
+          NAME_REF@1536..1544
+            IDENT@1536..1544 "Computer"
+          COMMA@1544..1545 ","
+          WHITESPACE@1545..1546 " "
+          NAME_REF@1546..1556
+            IDENT@1546..1556 "EventLevel"
+          COMMA@1556..1557 ","
+          WHITESPACE@1557..1558 " "
+          NAME_REF@1558..1572
+            IDENT@1558..1572 "EventLevelName"
+          COMMA@1572..1573 ","
+          WHITESPACE@1573..1574 " "
+          NAME_REF@1574..1581
+            IDENT@1574..1581 "EventID"
+          COMMA@1581..1582 ","
+          WHITESPACE@1582..1583 " "
+          NAME_REF@1583..1591
+            IDENT@1583..1591 "UserName"
+          COMMA@1591..1592 ","
+          WHITESPACE@1592..1593 " "
+          NAME_REF@1593..1612
+            IDENT@1593..1612 "RenderedDescription"
+          COMMA@1612..1613 ","
+          WHITESPACE@1613..1614 " "
+          NAME_REF@1614..1616
+            IDENT@1614..1616 "MG"
+          COMMA@1616..1617 ","
+          WHITESPACE@1617..1618 " "
+          NAME_REF@1618..1637
+            IDENT@1618..1637 "ManagementGroupName"
+          COMMA@1637..1638 ","
+          WHITESPACE@1638..1639 " "
+          NAME_REF@1639..1643
+            IDENT@1639..1643 "Type"
+          COMMA@1643..1644 ","
+          WHITESPACE@1644..1645 " "
+          NAME_REF@1645..1656
+            IDENT@1645..1656 "_ResourceId"
+          R_PAREN@1656..1657 ")"
+      WHITESPACE@1657..1658 "\n"
+      PIPE@1658..1659 "|"
+      WHITESPACE@1659..1660 " "
+      EXTEND_OPERATOR@1660..1961
+        EXTEND_KW@1660..1666 "extend"
+        WHITESPACE@1666..1667 " "
+        ASSIGNMENT@1667..1709
+          NAME_REF@1667..1675
+            IDENT@1667..1675 "RuleName"
+          WHITESPACE@1675..1676 " "
+          EQ@1676..1677 "="
+          WHITESPACE@1677..1678 " "
+          FUNCTION_CALL@1678..1709
+            IDENT@1678..1693 "column_ifexists"
+            L_PAREN@1693..1694 "("
+            LITERAL@1694..1704
+              STRING@1694..1704 "\"RuleName\""
+            COMMA@1704..1705 ","
+            WHITESPACE@1705..1706 " "
+            LITERAL@1706..1708
+              STRING@1706..1708 "\"\""
+            R_PAREN@1708..1709 ")"
+        COMMA@1709..1710 ","
+        WHITESPACE@1710..1715 "\n    "
+        ASSIGNMENT@1715..1763
+          NAME_REF@1715..1726
+            IDENT@1715..1726 "TechniqueId"
+          WHITESPACE@1726..1727 " "
+          EQ@1727..1728 "="
+          WHITESPACE@1728..1729 " "
+          FUNCTION_CALL@1729..1763
+            IDENT@1729..1744 "column_ifexists"
+            L_PAREN@1744..1745 "("
+            LITERAL@1745..1758
+              STRING@1745..1758 "\"TechniqueId\""
+            COMMA@1758..1759 ","
+            WHITESPACE@1759..1760 " "
+            LITERAL@1760..1762
+              STRING@1760..1762 "\"\""
+            R_PAREN@1762..1763 ")"
+        COMMA@1763..1764 ","
+        WHITESPACE@1764..1769 "\n    "
+        ASSIGNMENT@1769..1821
+          NAME_REF@1769..1782
+            IDENT@1769..1782 "TechniqueName"
+          WHITESPACE@1782..1783 " "
+          EQ@1783..1784 "="
+          WHITESPACE@1784..1785 " "
+          FUNCTION_CALL@1785..1821
+            IDENT@1785..1800 "column_ifexists"
+            L_PAREN@1800..1801 "("
+            LITERAL@1801..1816
+              STRING@1801..1816 "\"TechniqueName\""
+            COMMA@1816..1817 ","
+            WHITESPACE@1817..1818 " "
+            LITERAL@1818..1820
+              STRING@1818..1820 "\"\""
+            R_PAREN@1820..1821 ")"
+        COMMA@1821..1822 ","
+        WHITESPACE@1822..1827 "\n    "
+        ASSIGNMENT@1827..1863
+          NAME_REF@1827..1832
+            IDENT@1827..1832 "Image"
+          WHITESPACE@1832..1833 " "
+          EQ@1833..1834 "="
+          WHITESPACE@1834..1835 " "
+          FUNCTION_CALL@1835..1863
+            IDENT@1835..1850 "column_ifexists"
+            L_PAREN@1850..1851 "("
+            LITERAL@1851..1858
+              STRING@1851..1858 "\"Image\""
+            COMMA@1858..1859 ","
+            WHITESPACE@1859..1860 " "
+            LITERAL@1860..1862
+              STRING@1860..1862 "\"\""
+            R_PAREN@1862..1863 ")"
+        COMMA@1863..1864 ","
+        WHITESPACE@1864..1869 "\n    "
+        ASSIGNMENT@1869..1911
+          NAME_REF@1869..1877
+            IDENT@1869..1877 "PipeName"
+          WHITESPACE@1877..1878 " "
+          EQ@1878..1879 "="
+          WHITESPACE@1879..1880 " "
+          FUNCTION_CALL@1880..1911
+            IDENT@1880..1895 "column_ifexists"
+            L_PAREN@1895..1896 "("
+            LITERAL@1896..1906
+              STRING@1896..1906 "\"PipeName\""
+            COMMA@1906..1907 ","
+            WHITESPACE@1907..1908 " "
+            LITERAL@1908..1910
+              STRING@1908..1910 "\"\""
+            R_PAREN@1910..1911 ")"
+        COMMA@1911..1912 ","
+        WHITESPACE@1912..1917 "\n    "
+        ASSIGNMENT@1917..1961
+          NAME_REF@1917..1926
+            IDENT@1917..1926 "EventType"
+          WHITESPACE@1926..1927 " "
+          EQ@1927..1928 "="
+          WHITESPACE@1928..1929 " "
+          FUNCTION_CALL@1929..1961
+            IDENT@1929..1944 "column_ifexists"
+            L_PAREN@1944..1945 "("
+            LITERAL@1945..1956
+              STRING@1945..1956 "\"EventType\""
+            COMMA@1956..1957 ","
+            WHITESPACE@1957..1958 " "
+            LITERAL@1958..1960
+              STRING@1958..1960 "\"\""
+            R_PAREN@1960..1961 ")"
+      WHITESPACE@1961..1962 "\n"
+      PIPE@1962..1963 "|"
+      WHITESPACE@1963..1964 " "
+      PARSE_OPERATOR@1964..2051
+        PARSE_KW@1964..1969 "parse"
+        WHITESPACE@1969..1970 " "
+        NAME_REF@1970..1978
+          IDENT@1970..1978 "RuleName"
+        WHITESPACE@1978..1979 " "
+        WITH_KW@1979..1983 "with"
+        WHITESPACE@1983..1984 " "
+        PARSE_PIECE@1984..1985
+          STAR@1984..1985 "*"
+        WHITESPACE@1985..1986 " "
+        PARSE_PIECE@1986..2001
+          STRING@1986..2001 "'technique_id='"
+        WHITESPACE@2001..2002 " "
+        PARSE_COLUMN@2002..2013
+          IDENT@2002..2013 "TechniqueId"
+        WHITESPACE@2013..2014 " "
+        PARSE_PIECE@2014..2017
+          STRING@2014..2017 "','"
+        WHITESPACE@2017..2018 " "
+        PARSE_PIECE@2018..2019
+          STAR@2018..2019 "*"
+        WHITESPACE@2019..2020 " "
+        PARSE_PIECE@2020..2037
+          STRING@2020..2037 "'technique_name='"
+        WHITESPACE@2037..2038 " "
+        PARSE_COLUMN@2038..2051
+          IDENT@2038..2051 "TechniqueName"
+      WHITESPACE@2051..2052 "\n"
+      COMMENT@2052..2096 "// Look for Pipe related to querying the WID"
+      WHITESPACE@2096..2097 "\n"
+      PIPE@2097..2098 "|"
+      WHITESPACE@2098..2099 " "
+      WHERE_OPERATOR@2099..2148
+        WHERE_KW@2099..2104 "where"
+        WHITESPACE@2104..2105 " "
+        COMPARISON_EXPR@2105..2148
+          NAME_REF@2105..2113
+            IDENT@2105..2113 "PipeName"
+          WHITESPACE@2113..2114 " "
+          CMP_OP@2114..2116 "=="
+          WHITESPACE@2116..2117 " "
+          LITERAL@2117..2148
+            STRING@2117..2148 "\"\\\\MICROSOFT##WID\\\\tsql\\\\query\""
+      WHITESPACE@2148..2149 "\n"
+      PIPE@2149..2150 "|"
+      WHITESPACE@2150..2151 " "
+      EXTEND_OPERATOR@2151..2194
+        EXTEND_KW@2151..2157 "extend"
+        WHITESPACE@2157..2158 " "
+        ASSIGNMENT@2158..2194
+          NAME_REF@2158..2165
+            IDENT@2158..2165 "process"
+          WHITESPACE@2165..2166 " "
+          EQ@2166..2167 "="
+          WHITESPACE@2167..2168 " "
+          INDEX_EXPR@2168..2194
+            FUNCTION_CALL@2168..2190
+              IDENT@2168..2173 "split"
+              L_PAREN@2173..2174 "("
+              NAME_REF@2174..2179
+                IDENT@2174..2179 "Image"
+              COMMA@2179..2180 ","
+              WHITESPACE@2180..2181 " "
+              LITERAL@2181..2185
+                STRING@2181..2185 "'\\\\'"
+              COMMA@2185..2186 ","
+              WHITESPACE@2186..2187 " "
+              UNARY_EXPR@2187..2189
+                MINUS@2187..2188 "-"
+                LITERAL@2188..2189
+                  NUMBER@2188..2189 "1"
+              R_PAREN@2189..2190 ")"
+            L_BRACKET@2190..2191 "["
+            UNARY_EXPR@2191..2193
+              MINUS@2191..2192 "-"
+              LITERAL@2192..2193
+                NUMBER@2192..2193 "1"
+            R_BRACKET@2193..2194 "]"
+      WHITESPACE@2194..2195 "\n"
+      COMMENT@2195..2224 "// Exclude expected processes"
+      WHITESPACE@2224..2225 "\n"
+      PIPE@2225..2226 "|"
+      WHITESPACE@2226..2227 " "
+      WHERE_OPERATOR@2227..2435
+        WHERE_KW@2227..2232 "where"
+        WHITESPACE@2232..2233 " "
+        IN_EXPR@2233..2435
+          NAME_REF@2233..2240
+            IDENT@2233..2240 "process"
+          WHITESPACE@2240..2241 " "
+          SET_OP@2241..2244 "!in"
+          WHITESPACE@2244..2245 " "
+          EXPRESSION_LIST@2245..2435
+            L_PAREN@2245..2246 "("
+            LITERAL@2246..2288
+              STRING@2246..2288 "\"Microsoft.IdentityServer.ServiceHost.exe\""
+            COMMA@2288..2289 ","
+            WHITESPACE@2289..2290 " "
+            LITERAL@2290..2339
+              STRING@2290..2339 "\"Microsoft.Identity.Health.Adfs.PshSurrogate.exe\""
+            COMMA@2339..2340 ","
+            WHITESPACE@2340..2341 " "
+            LITERAL@2341..2361
+              STRING@2341..2361 "\"AzureADConnect.exe\""
+            COMMA@2361..2362 ","
+            WHITESPACE@2362..2363 " "
+            LITERAL@2363..2389
+              STRING@2363..2389 "\"Microsoft.Tri.Sensor.exe\""
+            COMMA@2389..2390 ","
+            WHITESPACE@2390..2391 " "
+            LITERAL@2391..2408
+              STRING@2391..2408 "\"wsmprovhost.exe\""
+            COMMA@2408..2409 ","
+            LITERAL@2409..2418
+              STRING@2409..2418 "\"mmc.exe\""
+            COMMA@2418..2419 ","
+            WHITESPACE@2419..2420 " "
+            LITERAL@2420..2434
+              STRING@2420..2434 "\"sqlservr.exe\""
+            R_PAREN@2434..2435 ")"
+      WHITESPACE@2435..2436 "\n"
+      PIPE@2436..2437 "|"
+      WHITESPACE@2437..2438 " "
+      EXTEND_OPERATOR@2438..2476
+        EXTEND_KW@2438..2444 "extend"
+        WHITESPACE@2444..2445 " "
+        ASSIGNMENT@2445..2476
+          NAME_REF@2445..2454
+            IDENT@2445..2454 "Operation"
+          WHITESPACE@2454..2455 " "
+          EQ@2455..2456 "="
+          WHITESPACE@2456..2457 " "
+          NAME_REF@2457..2476
+            IDENT@2457..2476 "RenderedDescription"
+      WHITESPACE@2476..2477 "\n"
+      PIPE@2477..2478 "|"
+      WHITESPACE@2478..2479 " "
+      PROJECT_REORDER_OPERATOR@2479..2566
+        PROJECT_REORDER_KW@2479..2494 "project-reorder"
+        WHITESPACE@2494..2495 " "
+        REORDER_ITEM@2495..2508
+          NAME_REF@2495..2508
+            IDENT@2495..2508 "TimeGenerated"
+        COMMA@2508..2509 ","
+        WHITESPACE@2509..2510 " "
+        REORDER_ITEM@2510..2519
+          NAME_REF@2510..2519
+            IDENT@2510..2519 "EventType"
+        COMMA@2519..2520 ","
+        WHITESPACE@2520..2521 " "
+        REORDER_ITEM@2521..2530
+          NAME_REF@2521..2530
+            IDENT@2521..2530 "Operation"
+        COMMA@2530..2531 ","
+        WHITESPACE@2531..2532 " "
+        REORDER_ITEM@2532..2539
+          NAME_REF@2532..2539
+            IDENT@2532..2539 "process"
+        COMMA@2539..2540 ","
+        WHITESPACE@2540..2541 " "
+        REORDER_ITEM@2541..2546
+          NAME_REF@2541..2546
+            IDENT@2541..2546 "Image"
+        COMMA@2546..2547 ","
+        WHITESPACE@2547..2548 " "
+        REORDER_ITEM@2548..2556
+          NAME_REF@2548..2556
+            IDENT@2548..2556 "Computer"
+        COMMA@2556..2557 ","
+        WHITESPACE@2557..2558 " "
+        REORDER_ITEM@2558..2566
+          NAME_REF@2558..2566
+            IDENT@2558..2566 "UserName"
+      WHITESPACE@2566..2567 "\n"
+      PIPE@2567..2568 "|"
+      WHITESPACE@2568..2569 " "
+      EXTEND_OPERATOR@2569..2665
+        EXTEND_KW@2569..2575 "extend"
+        WHITESPACE@2575..2576 " "
+        ASSIGNMENT@2576..2620
+          NAME_REF@2576..2584
+            IDENT@2576..2584 "HostName"
+          WHITESPACE@2584..2585 " "
+          EQ@2585..2586 "="
+          WHITESPACE@2586..2587 " "
+          FUNCTION_CALL@2587..2620
+            IDENT@2587..2595 "tostring"
+            L_PAREN@2595..2596 "("
+            INDEX_EXPR@2596..2619
+              FUNCTION_CALL@2596..2616
+                IDENT@2596..2601 "split"
+                L_PAREN@2601..2602 "("
+                NAME_REF@2602..2610
+                  IDENT@2602..2610 "Computer"
+                COMMA@2610..2611 ","
+                WHITESPACE@2611..2612 " "
+                LITERAL@2612..2615
+                  STRING@2612..2615 "\".\""
+                R_PAREN@2615..2616 ")"
+              L_BRACKET@2616..2617 "["
+              LITERAL@2617..2618
+                NUMBER@2617..2618 "0"
+              R_BRACKET@2618..2619 "]"
+            R_PAREN@2619..2620 ")"
+        COMMA@2620..2621 ","
+        WHITESPACE@2621..2622 " "
+        ASSIGNMENT@2622..2665
+          NAME_REF@2622..2633
+            IDENT@2622..2633 "DomainIndex"
+          WHITESPACE@2633..2634 " "
+          EQ@2634..2635 "="
+          WHITESPACE@2635..2636 " "
+          FUNCTION_CALL@2636..2665
+            IDENT@2636..2641 "toint"
+            L_PAREN@2641..2642 "("
+            FUNCTION_CALL@2642..2664
+              IDENT@2642..2649 "indexof"
+              L_PAREN@2649..2650 "("
+              NAME_REF@2650..2658
+                IDENT@2650..2658 "Computer"
+              COMMA@2658..2659 ","
+              WHITESPACE@2659..2660 " "
+              LITERAL@2660..2663
+                STRING@2660..2663 "'.'"
+              R_PAREN@2663..2664 ")"
+            R_PAREN@2664..2665 ")"
+      WHITESPACE@2665..2666 "\n"
+      PIPE@2666..2667 "|"
+      WHITESPACE@2667..2668 " "
+      EXTEND_OPERATOR@2668..2762
+        EXTEND_KW@2668..2674 "extend"
+        WHITESPACE@2674..2675 " "
+        ASSIGNMENT@2675..2762
+          NAME_REF@2675..2689
+            IDENT@2675..2689 "HostNameDomain"
+          WHITESPACE@2689..2690 " "
+          EQ@2690..2691 "="
+          WHITESPACE@2691..2692 " "
+          FUNCTION_CALL@2692..2762
+            IDENT@2692..2695 "iff"
+            L_PAREN@2695..2696 "("
+            COMPARISON_EXPR@2696..2713
+              NAME_REF@2696..2707
+                IDENT@2696..2707 "DomainIndex"
+              WHITESPACE@2707..2708 " "
+              CMP_OP@2708..2710 "!="
+              WHITESPACE@2710..2711 " "
+              UNARY_EXPR@2711..2713
+                MINUS@2711..2712 "-"
+                LITERAL@2712..2713
+                  NUMBER@2712..2713 "1"
+            COMMA@2713..2714 ","
+            WHITESPACE@2714..2715 " "
+            FUNCTION_CALL@2715..2751
+              IDENT@2715..2724 "substring"
+              L_PAREN@2724..2725 "("
+              NAME_REF@2725..2733
+                IDENT@2725..2733 "Computer"
+              COMMA@2733..2734 ","
+              WHITESPACE@2734..2735 " "
+              ADDITIVE_EXPR@2735..2750
+                NAME_REF@2735..2746
+                  IDENT@2735..2746 "DomainIndex"
+                WHITESPACE@2746..2747 " "
+                PLUS@2747..2748 "+"
+                WHITESPACE@2748..2749 " "
+                LITERAL@2749..2750
+                  NUMBER@2749..2750 "1"
+              R_PAREN@2750..2751 ")"
+            COMMA@2751..2752 ","
+            WHITESPACE@2752..2753 " "
+            NAME_REF@2753..2761
+              IDENT@2753..2761 "Computer"
+            R_PAREN@2761..2762 ")"
+      WHITESPACE@2762..2763 "\n"
+      PIPE@2763..2764 "|"
+      WHITESPACE@2764..2765 " "
+      EXTEND_OPERATOR@2765..2874
+        EXTEND_KW@2765..2771 "extend"
+        WHITESPACE@2771..2772 " "
+        ASSIGNMENT@2772..2820
+          NAME_REF@2772..2783
+            IDENT@2772..2783 "AccountName"
+          WHITESPACE@2783..2784 " "
+          EQ@2784..2785 "="
+          WHITESPACE@2785..2786 " "
+          FUNCTION_CALL@2786..2820
+            IDENT@2786..2794 "tostring"
+            L_PAREN@2794..2795 "("
+            INDEX_EXPR@2795..2819
+              FUNCTION_CALL@2795..2816
+                IDENT@2795..2800 "split"
+                L_PAREN@2800..2801 "("
+                NAME_REF@2801..2809
+                  IDENT@2801..2809 "UserName"
+                COMMA@2809..2810 ","
+                WHITESPACE@2810..2811 " "
+                LITERAL@2811..2815
+                  STRING@2811..2815 "@'\\'"
+                R_PAREN@2815..2816 ")"
+              L_BRACKET@2816..2817 "["
+              LITERAL@2817..2818
+                NUMBER@2817..2818 "1"
+              R_BRACKET@2818..2819 "]"
+            R_PAREN@2819..2820 ")"
+        COMMA@2820..2821 ","
+        WHITESPACE@2821..2822 " "
+        ASSIGNMENT@2822..2874
+          NAME_REF@2822..2837
+            IDENT@2822..2837 "AccountNTDomain"
+          WHITESPACE@2837..2838 " "
+          EQ@2838..2839 "="
+          WHITESPACE@2839..2840 " "
+          FUNCTION_CALL@2840..2874
+            IDENT@2840..2848 "tostring"
+            L_PAREN@2848..2849 "("
+            INDEX_EXPR@2849..2873
+              FUNCTION_CALL@2849..2870
+                IDENT@2849..2854 "split"
+                L_PAREN@2854..2855 "("
+                NAME_REF@2855..2863
+                  IDENT@2855..2863 "UserName"
+                COMMA@2863..2864 ","
+                WHITESPACE@2864..2865 " "
+                LITERAL@2865..2869
+                  STRING@2865..2869 "@'\\'"
+                R_PAREN@2869..2870 ")"
+              L_BRACKET@2870..2871 "["
+              LITERAL@2871..2872
+                NUMBER@2871..2872 "0"
+              R_BRACKET@2872..2873 "]"
+            R_PAREN@2873..2874 ")"
+  WHITESPACE@2874..2875 "\n"

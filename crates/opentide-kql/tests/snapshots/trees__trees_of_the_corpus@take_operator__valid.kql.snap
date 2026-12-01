@@ -1,0 +1,22 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/take_operator__valid.kql
+---
+SOURCE_FILE@0..51
+  COMMENT@0..27 "// prod:take_operator valid"
+  WHITESPACE@27..28 "\n"
+  QUERY@28..50
+    TABULAR_EXPRESSION@28..50
+      TABULAR_SOURCE@28..41
+        TABLE_REF@28..41
+          IDENT@28..41 "SecurityEvent"
+      WHITESPACE@41..42 " "
+      PIPE@42..43 "|"
+      WHITESPACE@43..44 " "
+      TAKE_OPERATOR@44..50
+        TAKE_KW@44..48 "take"
+        WHITESPACE@48..49 " "
+        LITERAL@49..50
+          NUMBER@49..50 "1"
+  WHITESPACE@50..51 "\n"

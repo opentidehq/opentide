@@ -1,0 +1,57 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/mv_apply_operator__valid.kql
+---
+SOURCE_FILE@0..136
+  COMMENT@0..31 "// prod:mv_apply_operator valid"
+  WHITESPACE@31..32 "\n"
+  QUERY@32..135
+    TABULAR_EXPRESSION@32..135
+      TABULAR_SOURCE@32..41
+        TABLE_REF@32..41
+          IDENT@32..41 "AuditLogs"
+      WHITESPACE@41..42 " "
+      PIPE@42..43 "|"
+      WHITESPACE@43..44 " "
+      MV_APPLY_OPERATOR@44..135
+        MV_APPLY_KW@44..52 "mv-apply"
+        WHITESPACE@52..53 " "
+        MV_EXPAND_ITEM@53..85
+          ASSIGNMENT@53..85
+            NAME_REF@53..67
+              IDENT@53..67 "TargetResource"
+            WHITESPACE@67..68 " "
+            EQ@68..69 "="
+            WHITESPACE@69..70 " "
+            NAME_REF@70..85
+              IDENT@70..85 "TargetResources"
+        WHITESPACE@85..86 " "
+        ON_KW@86..88 "on"
+        WHITESPACE@88..89 " "
+        L_PAREN@89..90 "("
+        SUBQUERY@90..134
+          WHERE_OPERATOR@90..125
+            WHERE_KW@90..95 "where"
+            WHITESPACE@95..96 " "
+            COMPARISON_EXPR@96..125
+              MEMBER_EXPR@96..115
+                NAME_REF@96..110
+                  IDENT@96..110 "TargetResource"
+                DOT@110..111 "."
+                IDENT@111..115 "type"
+              WHITESPACE@115..116 " "
+              CMP_OP@116..118 "=="
+              WHITESPACE@118..119 " "
+              LITERAL@119..125
+                STRING@119..125 "\"User\""
+          WHITESPACE@125..126 " "
+          PIPE@126..127 "|"
+          WHITESPACE@127..128 " "
+          TAKE_OPERATOR@128..134
+            TAKE_KW@128..132 "take"
+            WHITESPACE@132..133 " "
+            LITERAL@133..134
+              NUMBER@133..134 "1"
+        R_PAREN@134..135 ")"
+  WHITESPACE@135..136 "\n"

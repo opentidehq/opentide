@@ -1,0 +1,120 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/make_graph_operator__valid.kql
+---
+SOURCE_FILE@0..333
+  COMMENT@0..130 "// prod:make_graph_operator prod:make_graph_arrow prod:make_graph_nodes prod:make_graph_node_table prod:make_graph_partition valid"
+  WHITESPACE@130..131 "\n"
+  QUERY@131..332
+    TABULAR_EXPRESSION@131..332
+      TABULAR_SOURCE@131..150
+        TABLE_REF@131..150
+          IDENT@131..150 "DeviceNetworkEvents"
+      WHITESPACE@150..151 " "
+      PIPE@151..152 "|"
+      WHITESPACE@152..153 " "
+      MAKE_GRAPH_OPERATOR@153..332
+        MAKE_GRAPH_KW@153..163 "make-graph"
+        WHITESPACE@163..164 " "
+        NAME_REF@164..174
+          IDENT@164..174 "DeviceName"
+        WHITESPACE@174..175 " "
+        MAKE_GRAPH_ARROW@175..178
+          MINUS@175..176 "-"
+          MINUS@176..177 "-"
+          CMP_OP@177..178 ">"
+        WHITESPACE@178..179 " "
+        NAME_REF@179..187
+          IDENT@179..187 "RemoteIP"
+        WHITESPACE@187..188 " "
+        MAKE_GRAPH_NODES@188..248
+          WITH_KW@188..192 "with"
+          WHITESPACE@192..193 " "
+          MAKE_GRAPH_NODE_TABLE@193..212
+            TABULAR_SOURCE@193..198
+              TABLE_REF@193..198
+                IDENT@193..198 "Hosts"
+            WHITESPACE@198..199 " "
+            ON_KW@199..201 "on"
+            WHITESPACE@201..202 " "
+            NAME_REF@202..212
+              IDENT@202..212 "DeviceName"
+          COMMA@212..213 ","
+          WHITESPACE@213..214 " "
+          MAKE_GRAPH_NODE_TABLE@214..248
+            TABULAR_SOURCE@214..236
+              PAREN_TABULAR@214..236
+                L_PAREN@214..215 "("
+                TABULAR_EXPRESSION@215..235
+                  TABULAR_SOURCE@215..218
+                    TABLE_REF@215..218
+                      IDENT@215..218 "Ips"
+                  WHITESPACE@218..219 " "
+                  PIPE@219..220 "|"
+                  WHITESPACE@220..221 " "
+                  WHERE_OPERATOR@221..235
+                    WHERE_KW@221..226 "where"
+                    WHITESPACE@226..227 " "
+                    COMPARISON_EXPR@227..235
+                      NAME_REF@227..231
+                        IDENT@227..231 "Risk"
+                      WHITESPACE@231..232 " "
+                      CMP_OP@232..233 ">"
+                      WHITESPACE@233..234 " "
+                      LITERAL@234..235
+                        NUMBER@234..235 "1"
+                R_PAREN@235..236 ")"
+            WHITESPACE@236..237 " "
+            ON_KW@237..239 "on"
+            WHITESPACE@239..240 " "
+            NAME_REF@240..248
+              IDENT@240..248 "RemoteIP"
+        WHITESPACE@248..249 " "
+        MAKE_GRAPH_PARTITION@249..332
+          IDENT@249..260 "partitioned"
+          MINUS@260..261 "-"
+          BY_KW@261..263 "by"
+          WHITESPACE@263..264 " "
+          IDENT@264..272 "TenantId"
+          WHITESPACE@272..273 " "
+          L_PAREN@273..274 "("
+          SUBQUERY@274..331
+            GRAPH_MATCH_OPERATOR@274..331
+              GRAPH_MATCH_KW@274..285 "graph-match"
+              WHITESPACE@285..286 " "
+              GRAPH_PATTERN@286..298
+                GRAPH_PATH@286..298
+                  GRAPH_NODE@286..289
+                    L_PAREN@286..287 "("
+                    IDENT@287..288 "a"
+                    R_PAREN@288..289 ")"
+                  GRAPH_EDGE@289..295
+                    MINUS@289..290 "-"
+                    L_BRACKET@290..291 "["
+                    IDENT@291..292 "e"
+                    R_BRACKET@292..293 "]"
+                    MINUS@293..294 "-"
+                    CMP_OP@294..295 ">"
+                  GRAPH_NODE@295..298
+                    L_PAREN@295..296 "("
+                    IDENT@296..297 "b"
+                    R_PAREN@297..298 ")"
+              WHITESPACE@298..299 " "
+              GRAPH_PROJECT@299..331
+                PROJECT_KW@299..306 "project"
+                WHITESPACE@306..307 " "
+                MEMBER_EXPR@307..319
+                  NAME_REF@307..308
+                    IDENT@307..308 "a"
+                  DOT@308..309 "."
+                  IDENT@309..319 "DeviceName"
+                COMMA@319..320 ","
+                WHITESPACE@320..321 " "
+                MEMBER_EXPR@321..331
+                  NAME_REF@321..322
+                    IDENT@321..322 "b"
+                  DOT@322..323 "."
+                  IDENT@323..331 "RemoteIP"
+          R_PAREN@331..332 ")"
+  WHITESPACE@332..333 "\n"

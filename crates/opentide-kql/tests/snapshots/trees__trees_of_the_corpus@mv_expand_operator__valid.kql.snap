@@ -1,0 +1,23 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/mv_expand_operator__valid.kql
+---
+SOURCE_FILE@0..69
+  COMMENT@0..32 "// prod:mv_expand_operator valid"
+  WHITESPACE@32..33 "\n"
+  QUERY@33..68
+    TABULAR_EXPRESSION@33..68
+      TABULAR_SOURCE@33..46
+        TABLE_REF@33..46
+          IDENT@33..46 "SecurityEvent"
+      WHITESPACE@46..47 " "
+      PIPE@47..48 "|"
+      WHITESPACE@48..49 " "
+      MV_EXPAND_OPERATOR@49..68
+        MV_EXPAND_KW@49..58 "mv-expand"
+        WHITESPACE@58..59 " "
+        MV_EXPAND_ITEM@59..68
+          NAME_REF@59..68
+            IDENT@59..68 "EventData"
+  WHITESPACE@68..69 "\n"

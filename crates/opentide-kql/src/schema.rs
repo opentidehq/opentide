@@ -22,7 +22,7 @@
 //!
 //! The pass never reports on a query that does not parse.
 
-use crate::{Catalog, Dialect, tables};
+use crate::{Catalog, Dialect, catalog};
 use foldhash::{HashMap, HashMapExt, HashSet};
 use opentide_core::datasets::glob_matches;
 use opentide_core::{ByteSpan, Diagnostic, codes};
@@ -857,7 +857,7 @@ fn build_table_schema(catalog: &Catalog, name: &str) -> Option<Schema> {
     };
     // Every Log Analytics table has the standard columns.
     if catalog.profile == Dialect::Sentinel && table.documented {
-        for (column, type_name) in tables::STANDARD_COLUMNS {
+        for (column, type_name) in catalog::STANDARD_COLUMNS {
             if !schema.has(column) {
                 Arc::make_mut(&mut schema.columns).push(Arc::new(
                     Column::new(*column, Some((*type_name).to_string()))
@@ -871,7 +871,7 @@ fn build_table_schema(catalog: &Catalog, name: &str) -> Option<Schema> {
 
 fn build_asim_schema(catalog: &Catalog, name: &str) -> Option<Schema> {
     let parser = catalog.asim_parser(name)?;
-    let asim = tables::asim();
+    let asim = catalog::asim();
     let schema = asim.schemas.get(&parser.schema)?;
     let schema_name: Arc<str> = Arc::from(parser.schema.as_str());
     Some(Schema {
@@ -1212,7 +1212,7 @@ pub(crate) fn unknown_column(
         .iter()
         .copied()
         .find(|s| !s.has(name) && s.known != Known::Open)?;
-    if schema.custom_columns && tables::is_custom_column(name) {
+    if schema.custom_columns && catalog::is_custom_column(name) {
         return None;
     }
     // A column an operator removed is gone, whatever the source documents.

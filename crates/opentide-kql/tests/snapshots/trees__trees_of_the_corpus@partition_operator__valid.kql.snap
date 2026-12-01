@@ -1,0 +1,46 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/partition_operator__valid.kql
+---
+SOURCE_FILE@0..121
+  COMMENT@0..32 "// prod:partition_operator valid"
+  WHITESPACE@32..33 "\n"
+  QUERY@33..120
+    TABULAR_EXPRESSION@33..120
+      TABULAR_SOURCE@33..46
+        TABLE_REF@33..46
+          IDENT@33..46 "SecurityEvent"
+      WHITESPACE@46..47 "\n"
+      PIPE@47..48 "|"
+      WHITESPACE@48..49 " "
+      PARTITION_OPERATOR@49..120
+        PARTITION_KW@49..58 "partition"
+        WHITESPACE@58..59 " "
+        HINT_OPTION@59..79
+          HINT_NAME@59..72 "hint.strategy"
+          EQ@72..73 "="
+          OPTION_VALUE@73..79
+            IDENT@73..79 "native"
+        WHITESPACE@79..80 " "
+        BY_KW@80..82 "by"
+        WHITESPACE@82..83 " "
+        IDENT@83..90 "Account"
+        WHITESPACE@90..91 " "
+        L_PAREN@91..92 "("
+        SUBQUERY@92..119
+          TOP_OPERATOR@92..119
+            TOP_KW@92..95 "top"
+            WHITESPACE@95..96 " "
+            LITERAL@96..97
+              NUMBER@96..97 "1"
+            WHITESPACE@97..98 " "
+            BY_KW@98..100 "by"
+            WHITESPACE@100..101 " "
+            SORT_ITEM@101..119
+              NAME_REF@101..114
+                IDENT@101..114 "TimeGenerated"
+              WHITESPACE@114..115 " "
+              DESC_KW@115..119 "desc"
+        R_PAREN@119..120 ")"
+  WHITESPACE@120..121 "\n"

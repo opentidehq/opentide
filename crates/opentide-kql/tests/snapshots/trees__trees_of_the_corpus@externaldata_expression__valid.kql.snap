@@ -1,0 +1,61 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/externaldata_expression__valid.kql
+---
+SOURCE_FILE@0..164
+  COMMENT@0..37 "// prod:externaldata_expression valid"
+  WHITESPACE@37..38 "\n"
+  QUERY@38..163
+    TABULAR_EXPRESSION@38..163
+      TABULAR_SOURCE@38..153
+        EXTERNALDATA_EXPRESSION@38..153
+          EXTERNALDATA_KW@38..50 "externaldata"
+          WHITESPACE@50..51 " "
+          L_PAREN@51..52 "("
+          DATATABLE_COLUMN@52..62
+            IDENT@52..54 "Ip"
+            COLON@54..55 ":"
+            WHITESPACE@55..56 " "
+            TYPE@56..62
+              IDENT@56..62 "string"
+          COMMA@62..63 ","
+          WHITESPACE@63..64 " "
+          DATATABLE_COLUMN@64..75
+            IDENT@64..67 "Tag"
+            COLON@67..68 ":"
+            WHITESPACE@68..69 " "
+            TYPE@69..75
+              IDENT@69..75 "string"
+          R_PAREN@75..76 ")"
+          WHITESPACE@76..77 " "
+          L_BRACKET@77..78 "["
+          LITERAL@78..108
+            STRING@78..108 "@\"https://example.com/ips.csv\""
+          R_BRACKET@108..109 "]"
+          WHITESPACE@109..110 " "
+          WITH_KW@110..114 "with"
+          WHITESPACE@114..115 " "
+          L_PAREN@115..116 "("
+          OPERATOR_OPTION@116..128
+            IDENT@116..122 "format"
+            EQ@122..123 "="
+            OPTION_VALUE@123..128
+              STRING@123..128 "\"csv\""
+          COMMA@128..129 ","
+          WHITESPACE@129..130 " "
+          OPERATOR_OPTION@130..152
+            IDENT@130..147 "ignoreFirstRecord"
+            EQ@147..148 "="
+            OPTION_VALUE@148..152
+              BOOLEAN@148..152 "true"
+          R_PAREN@152..153 ")"
+      WHITESPACE@153..154 "\n"
+      PIPE@154..155 "|"
+      WHITESPACE@155..156 " "
+      TAKE_OPERATOR@156..163
+        TAKE_KW@156..160 "take"
+        WHITESPACE@160..161 " "
+        LITERAL@161..163
+          NUMBER@161..163 "10"
+  WHITESPACE@163..164 "\n"

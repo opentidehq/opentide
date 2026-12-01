@@ -1,0 +1,42 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/quoted_identifier__valid.kql
+---
+SOURCE_FILE@0..115
+  COMMENT@0..31 "// prod:quoted_identifier valid"
+  WHITESPACE@31..32 "\n"
+  QUERY@32..114
+    TABULAR_EXPRESSION@32..114
+      TABULAR_SOURCE@32..42
+        TABLE_REF@32..42
+          IDENT@32..42 "SigninLogs"
+      WHITESPACE@42..43 " "
+      PIPE@43..44 "|"
+      WHITESPACE@44..45 " "
+      PROJECT_OPERATOR@45..86
+        PROJECT_KW@45..52 "project"
+        WHITESPACE@52..53 " "
+        ASSIGNMENT@53..86
+          NAME_REF@53..66
+            QUOTED_IDENT@53..66 "['User Name']"
+          WHITESPACE@66..67 " "
+          EQ@67..68 "="
+          WHITESPACE@68..69 " "
+          NAME_REF@69..86
+            IDENT@69..86 "UserPrincipalName"
+      WHITESPACE@86..87 " "
+      PIPE@87..88 "|"
+      WHITESPACE@88..89 " "
+      WHERE_OPERATOR@89..114
+        WHERE_KW@89..94 "where"
+        WHITESPACE@94..95 " "
+        COMPARISON_EXPR@95..114
+          NAME_REF@95..108
+            QUOTED_IDENT@95..108 "['User Name']"
+          WHITESPACE@108..109 " "
+          CMP_OP@109..111 "!="
+          WHITESPACE@111..112 " "
+          LITERAL@112..114
+            STRING@112..114 "\"\""
+  WHITESPACE@114..115 "\n"

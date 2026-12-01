@@ -1,0 +1,57 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/top_hitters_operator__valid.kql
+---
+SOURCE_FILE@0..148
+  COMMENT@0..54 "// prod:top_hitters_operator prod:top_hitters_by valid"
+  WHITESPACE@54..55 "\n"
+  QUERY@55..147
+    TABULAR_EXPRESSION@55..147
+      TABULAR_SOURCE@55..68
+        TABLE_REF@55..68
+          IDENT@55..68 "SecurityEvent"
+      WHITESPACE@68..69 " "
+      PIPE@69..70 "|"
+      WHITESPACE@70..71 " "
+      EXTEND_OPERATOR@71..109
+        EXTEND_KW@71..77 "extend"
+        WHITESPACE@77..78 " "
+        ASSIGNMENT@78..109
+          NAME_REF@78..84
+            IDENT@78..84 "Failed"
+          WHITESPACE@84..85 " "
+          EQ@85..86 "="
+          WHITESPACE@86..87 " "
+          FUNCTION_CALL@87..109
+            IDENT@87..92 "toint"
+            L_PAREN@92..93 "("
+            COMPARISON_EXPR@93..108
+              NAME_REF@93..100
+                IDENT@93..100 "EventID"
+              WHITESPACE@100..101 " "
+              CMP_OP@101..103 "=="
+              WHITESPACE@103..104 " "
+              LITERAL@104..108
+                NUMBER@104..108 "4625"
+            R_PAREN@108..109 ")"
+      WHITESPACE@109..110 " "
+      PIPE@110..111 "|"
+      WHITESPACE@111..112 " "
+      TOP_HITTERS_OPERATOR@112..147
+        TOP_HITTERS_KW@112..123 "top-hitters"
+        WHITESPACE@123..124 " "
+        LITERAL@124..126
+          NUMBER@124..126 "10"
+        WHITESPACE@126..127 " "
+        OF_KW@127..129 "of"
+        WHITESPACE@129..130 " "
+        NAME_REF@130..137
+          IDENT@130..137 "Account"
+        WHITESPACE@137..138 " "
+        TOP_HITTERS_BY@138..147
+          BY_KW@138..140 "by"
+          WHITESPACE@140..141 " "
+          NAME_REF@141..147
+            IDENT@141..147 "Failed"
+  WHITESPACE@147..148 "\n"

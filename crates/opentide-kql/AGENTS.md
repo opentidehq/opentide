@@ -9,6 +9,25 @@ Kibana's KQL is `opentide-kuery`.
 
 foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opentide-analysis and -lsp.
 
+## Layout
+
+ADR 0017's layout ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)):
+`src/lib.rs` (the API, `Engine`, the `Catalog` of a dialect and a workspace), `src/syntax.rs`,
+`src/lexer.rs`, `src/parser/` (with its unit tests and snapshots), `src/kql.ungram` and
+`src/generated/ast.rs`, `src/check.rs` (the one walk: the diagnostics, the HIR, the highlight
+tokens), `src/highlight.rs` (a token's capture), `src/assist.rs` (hover, completion, signature
+help), `src/catalog.rs` (the Azure Monitor and ASIM tables, compiled in; also reachable as
+`opentide_kql::tables`) and `src/catalog_model.rs` (their serde model, shared with `build.rs`).
+Domain modules:
+
+- `src/schema.rs` and `src/schema/new_tree.rs`: the column pass.
+- `src/output.rs`: the columns a query returns.
+- `src/shape.rs`: what a query reads and which constructs it uses.
+- `src/perf.rs`: the slow-shape warnings.
+- `src/rows_model.rs`: the hand-written catalog files' rows.
+- `src/syntax_util.rs`: helpers on the tree; `src/inspect.rs`: the tokens and the tree as plain
+  data for the tests and the corpus gate (hidden, not an API).
+
 ## Invariants
 
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
@@ -22,6 +41,11 @@ foundation, tier 2: depends on opentide-core, -syntax, -highlight. Used by opent
 cargo nextest run --profile fast -p opentide-kql
 ```
 
+ADR 0017's tests: `tests/lexer_corpus.rs`, `tests/parser_corpus.rs`, `tests/ast_conformance.rs`,
+`tests/parser_depth.rs` (the nesting limit of each construct on a 1 MB stack),
+`tests/long_runs.rs` (`n` against `4n` on long and broken queries; a `union` of many legs is
+quadratic and its case is ignored until fixed), `tests/keywords.rs` and `tests/trees.rs` (a
+snapshot per corpus file and external rule, `tests/snapshots/`).
 `tests/oracle_probes.rs` holds the recorded verdicts of Microsoft's own KQL parser;
 `scripts/engine/ci-oracle.sh` re-runs that oracle where its reference is installed. The crate's
 package is licence-scanned for oracle names (`scripts/engine/license-scan.sh`): never name the

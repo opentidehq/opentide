@@ -1,0 +1,29 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/summarize_operator__valid.kql
+---
+SOURCE_FILE@0..79
+  COMMENT@0..32 "// prod:summarize_operator valid"
+  WHITESPACE@32..33 "\n"
+  QUERY@33..78
+    TABULAR_EXPRESSION@33..78
+      TABULAR_SOURCE@33..46
+        TABLE_REF@33..46
+          IDENT@33..46 "SecurityEvent"
+      WHITESPACE@46..47 " "
+      PIPE@47..48 "|"
+      WHITESPACE@48..49 " "
+      SUMMARIZE_OPERATOR@49..78
+        SUMMARIZE_KW@49..58 "summarize"
+        WHITESPACE@58..59 " "
+        FUNCTION_CALL@59..66
+          IDENT@59..64 "count"
+          L_PAREN@64..65 "("
+          R_PAREN@65..66 ")"
+        WHITESPACE@66..67 " "
+        BY_KW@67..69 "by"
+        WHITESPACE@69..70 " "
+        NAME_REF@70..78
+          IDENT@70..78 "Computer"
+  WHITESPACE@78..79 "\n"

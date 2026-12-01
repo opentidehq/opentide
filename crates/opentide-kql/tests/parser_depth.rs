@@ -1,0 +1,143 @@
+//! The parser's nesting limit on the 1 MB stack of the browser module: every
+//! nesting construct (a parenthesised expression, a sub-pipeline, a `union`
+//! leg, a call, a `join` leg, an `in` list) parses at the limit, is one
+//! `TooDeep` error one level past it and far past it, and the tree keeps
+//! every byte (ADR 0012, decision 4).
+//!
+//! A construct stands inside a query that takes levels of its own (the
+//! pipeline, the `where`, the expression), so each reaches the limit a few
+//! levels short of `MAX_DEPTH`: its `overhead` below.
+
+#![expect(
+    clippy::string_slice,
+    reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
+)]
+#![expect(
+    clippy::expect_used,
+    reason = "test helpers outside #[test] functions: a panic fails the test"
+)]
+
+use opentide_kql::inspect::{MAX_DEPTH, parse_error_kinds, parse_is_lossless};
+use opentide_parse::ErrorKind;
+
+/// The nesting floor of `crates/opentide-analysis/tests/deep_queries.rs`
+/// (`KQL_NEST_FLOOR`, `T | where (…)`): the limit never drops below it.
+const FLOOR: usize = 254;
+
+/// The stack the depth checks run on: the browser WASM module's 1 MB.
+#[cfg(not(any(coverage, windows)))]
+const SMALL_STACK: usize = 1 << 20;
+/// A Windows debug build's frames are larger, and `cargo llvm-cov`'s
+/// instrumentation enlarges every frame: neither binary is the WASM budget,
+/// which the Linux and macOS test jobs keep enforcing at 1 MB. The same rule
+/// as `SMALL_STACK` in `crates/opentide-analysis/tests/deep_queries.rs`.
+#[cfg(any(coverage, windows))]
+const SMALL_STACK: usize = 8 << 20;
+
+/// Runs `f` on a thread with a [`SMALL_STACK`], as the browser module has.
+fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(f)
+        .expect("a thread")
+        .join()
+        .expect("no stack overflow, no panic");
+}
+
+/// A nesting construct: its name, the levels its query takes around it, and
+/// the query at `n` levels.
+type Construct = (&'static str, usize, fn(usize) -> String);
+
+const CONSTRUCTS: [Construct; 6] = [
+    ("expression", 2, |n| {
+        format!("T | where {}a == 1{}", "(".repeat(n), ")".repeat(n))
+    }),
+    ("sub-pipeline", 2, |n| {
+        format!("{}T | take 1{}", "(".repeat(n), ")".repeat(n))
+    }),
+    ("union", 1, |n| {
+        format!("{}T{}", "union (".repeat(n), ")".repeat(n))
+    }),
+    ("call", 2, |n| {
+        format!("T | extend x = {}1{}", "f(".repeat(n), ")".repeat(n))
+    }),
+    ("join", 1, |n| {
+        format!("T{}{}", " | join (T".repeat(n), ") on a".repeat(n))
+    }),
+    ("in list", 3, |n| {
+        format!("T | where a in {}b{}", "(".repeat(n), ")".repeat(n))
+    }),
+];
+
+fn limit() -> usize {
+    usize::try_from(MAX_DEPTH).expect("fits")
+}
+
+/// The errors of `source`, after checking that its tree holds every byte.
+fn errors(source: &str) -> Vec<ErrorKind> {
+    assert!(parse_is_lossless(source), "the tree lost bytes");
+    parse_error_kinds(source)
+}
+
+fn too_deep(errors: &[ErrorKind]) -> usize {
+    errors
+        .iter()
+        .filter(|e| matches!(e, ErrorKind::TooDeep { .. }))
+        .count()
+}
+
+#[test]
+fn every_construct_parses_at_the_limit() {
+    assert!(limit() - 2 >= FLOOR, "the limit is {}", limit());
+    on_small_stack(|| {
+        for (name, overhead, query) in CONSTRUCTS {
+            assert_eq!(errors(&query(limit() - overhead)), [], "{name}");
+        }
+    });
+}
+
+#[test]
+fn one_level_past_the_limit_is_one_too_deep_error() {
+    on_small_stack(|| {
+        for (name, overhead, query) in CONSTRUCTS {
+            let errors = errors(&query(limit() - overhead + 1));
+            assert_eq!(errors.len(), 1, "{name}: {errors:?}");
+            assert_eq!(too_deep(&errors), 1, "{name}: {errors:?}");
+        }
+    });
+}
+
+#[test]
+fn far_past_the_limit_is_one_too_deep_error() {
+    on_small_stack(|| {
+        for (name, _, query) in CONSTRUCTS {
+            let errors = errors(&query(50_000));
+            assert_eq!(
+                errors.len(),
+                1,
+                "{name}: {:?}",
+                &errors[..errors.len().min(3)]
+            );
+            assert_eq!(too_deep(&errors), 1, "{name}");
+        }
+        for source in [
+            "(".repeat(200_000),
+            format!("T | where {}", "(".repeat(100_000)),
+            format!("T | where a in {}", "(".repeat(100_000)),
+        ] {
+            assert_eq!(too_deep(&errors(&source)), 1, "{}", &source[..12]);
+        }
+    });
+}
+
+/// Found by review (#1314): function definitions nest through `let` without
+/// the nesting guard; 15,000 of them aborted on a 1 MB stack, and 2,000 gave
+/// 6,000 errors. Now: one `TooDeep`.
+#[test]
+fn nested_function_definitions_stop_at_the_limit() {
+    on_small_stack(|| {
+        let errors = errors(&"let f = () { ".repeat(15_000));
+        assert_eq!(errors.len(), 1, "{:?}", &errors[..errors.len().min(3)]);
+        assert_eq!(too_deep(&errors), 1);
+    });
+}

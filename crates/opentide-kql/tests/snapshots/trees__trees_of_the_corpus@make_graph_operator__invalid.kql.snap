@@ -1,0 +1,31 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/make_graph_operator__invalid.kql
+---
+SOURCE_FILE@0..93
+  COMMENT@0..35 "// prod:make_graph_operator invalid"
+  WHITESPACE@35..36 "\n"
+  QUERY@36..80
+    TABULAR_EXPRESSION@36..80
+      TABULAR_SOURCE@36..55
+        TABLE_REF@36..55
+          IDENT@36..55 "DeviceNetworkEvents"
+      WHITESPACE@55..56 " "
+      PIPE@56..57 "|"
+      WHITESPACE@57..58 " "
+      MAKE_GRAPH_OPERATOR@58..80
+        MAKE_GRAPH_KW@58..68 "make-graph"
+        WHITESPACE@68..69 " "
+        NAME_REF@69..79
+          IDENT@69..79 "DeviceName"
+        WHITESPACE@79..80 " "
+        MAKE_GRAPH_ARROW@80..80
+  ERROR@80..92
+    CMP_OP@80..81 "<"
+    MINUS@81..82 "-"
+    MINUS@82..83 "-"
+    WHITESPACE@83..84 " "
+    IDENT@84..92 "RemoteIP"
+  WHITESPACE@92..93 "\n"
+79..80: expected `-->` or `--` (expected MINUS)

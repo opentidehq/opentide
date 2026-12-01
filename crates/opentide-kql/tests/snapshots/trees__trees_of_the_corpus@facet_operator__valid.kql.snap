@@ -1,0 +1,51 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/facet_operator__valid.kql
+---
+SOURCE_FILE@0..110
+  COMMENT@0..28 "// prod:facet_operator valid"
+  WHITESPACE@28..29 "\n"
+  QUERY@29..109
+    TABULAR_EXPRESSION@29..109
+      TABULAR_SOURCE@29..42
+        TABLE_REF@29..42
+          IDENT@29..42 "SecurityEvent"
+      WHITESPACE@42..43 "\n"
+      PIPE@43..44 "|"
+      WHITESPACE@44..45 " "
+      FACET_OPERATOR@45..109
+        FACET_KW@45..50 "facet"
+        WHITESPACE@50..51 " "
+        BY_KW@51..53 "by"
+        WHITESPACE@53..54 " "
+        IDENT@54..61 "Account"
+        COMMA@61..62 ","
+        WHITESPACE@62..63 " "
+        IDENT@63..71 "Computer"
+        WHITESPACE@71..72 " "
+        WITH_KW@72..76 "with"
+        WHITESPACE@76..77 " "
+        L_PAREN@77..78 "("
+        SUBQUERY@78..108
+          WHERE_OPERATOR@78..99
+            WHERE_KW@78..83 "where"
+            WHITESPACE@83..84 " "
+            COMPARISON_EXPR@84..99
+              NAME_REF@84..91
+                IDENT@84..91 "EventID"
+              WHITESPACE@91..92 " "
+              CMP_OP@92..94 "=="
+              WHITESPACE@94..95 " "
+              LITERAL@95..99
+                NUMBER@95..99 "4625"
+          WHITESPACE@99..100 " "
+          PIPE@100..101 "|"
+          WHITESPACE@101..102 " "
+          TAKE_OPERATOR@102..108
+            TAKE_KW@102..106 "take"
+            WHITESPACE@106..107 " "
+            LITERAL@107..108
+              NUMBER@107..108 "5"
+        R_PAREN@108..109 ")"
+  WHITESPACE@109..110 "\n"

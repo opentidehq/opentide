@@ -1,0 +1,1147 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/conformance/external/kql/ExcessiveLogonFailures.broken.kql
+---
+SOURCE_FILE@0..3833
+  LET_STATEMENT@0..19
+    LET_KW@0..3 "let"
+    WHITESPACE@3..4 " "
+    IDENT@4..13 "starttime"
+    WHITESPACE@13..14 " "
+    EQ@14..15 "="
+    WHITESPACE@15..16 " "
+    LITERAL@16..18
+      TIMESPAN@16..18 "8d"
+    SEMICOLON@18..19 ";"
+  WHITESPACE@19..20 "\n"
+  LET_STATEMENT@20..37
+    LET_KW@20..23 "let"
+    WHITESPACE@23..24 " "
+    IDENT@24..31 "endtime"
+    WHITESPACE@31..32 " "
+    EQ@32..33 "="
+    WHITESPACE@33..34 " "
+    LITERAL@34..36
+      TIMESPAN@34..36 "1d"
+    SEMICOLON@36..37 ";"
+  WHITESPACE@37..38 "\n"
+  LET_STATEMENT@38..60
+    LET_KW@38..41 "let"
+    WHITESPACE@41..42 " "
+    IDENT@42..51 "threshold"
+    WHITESPACE@51..52 " "
+    EQ@52..53 "="
+    WHITESPACE@53..54 " "
+    LITERAL@54..59
+      NUMBER@54..59 "0.333"
+    SEMICOLON@59..60 ";"
+  WHITESPACE@60..61 "\n"
+  LET_STATEMENT@61..81
+    LET_KW@61..64 "let"
+    WHITESPACE@64..65 " "
+    IDENT@65..75 "countlimit"
+    WHITESPACE@75..76 " "
+    EQ@76..77 "="
+    WHITESPACE@77..78 " "
+    LITERAL@78..80
+      NUMBER@78..80 "50"
+    SEMICOLON@80..81 ";"
+  WHITESPACE@81..82 "\n"
+  QUERY@82..3832
+    TABULAR_EXPRESSION@82..3832
+      TABULAR_SOURCE@82..95
+        TABLE_REF@82..95
+          IDENT@82..95 "SecurityEvent"
+      WHITESPACE@95..96 "\n"
+      PIPE@96..97 "|"
+      WHITESPACE@97..98 " "
+      UNKNOWN_OPERATOR@98..138
+        IDENT@98..108 "frobnicate"
+        WHITESPACE@108..109 " "
+        COMPARISON_EXPR@109..138
+          NAME_REF@109..122
+            IDENT@109..122 "TimeGenerated"
+          WHITESPACE@122..123 " "
+          CMP_OP@123..125 ">="
+          WHITESPACE@125..126 " "
+          FUNCTION_CALL@126..138
+            IDENT@126..129 "ago"
+            L_PAREN@129..130 "("
+            NAME_REF@130..137
+              IDENT@130..137 "endtime"
+            R_PAREN@137..138 ")"
+      WHITESPACE@138..139 "\n"
+      PIPE@139..140 "|"
+      WHITESPACE@140..141 " "
+      WHERE_OPERATOR@141..188
+        WHERE_KW@141..146 "where"
+        WHITESPACE@146..147 " "
+        AND_EXPR@147..188
+          COMPARISON_EXPR@147..162
+            NAME_REF@147..154
+              IDENT@147..154 "EventID"
+            WHITESPACE@154..155 " "
+            CMP_OP@155..157 "=="
+            WHITESPACE@157..158 " "
+            LITERAL@158..162
+              NUMBER@158..162 "4625"
+          WHITESPACE@162..163 " "
+          AND_KW@163..166 "and"
+          WHITESPACE@166..167 " "
+          COMPARISON_EXPR@167..188
+            NAME_REF@167..178
+              IDENT@167..178 "AccountType"
+            WHITESPACE@178..179 " "
+            CMP_OP@179..181 "=~"
+            WHITESPACE@181..182 " "
+            LITERAL@182..188
+              STRING@182..188 "\"User\""
+      WHITESPACE@188..189 "\n"
+      PIPE@189..190 "|"
+      WHITESPACE@190..191 " "
+      WHERE_OPERATOR@191..231
+        WHERE_KW@191..196 "where"
+        WHITESPACE@196..197 " "
+        IN_EXPR@197..231
+          NAME_REF@197..206
+            IDENT@197..206 "IpAddress"
+          WHITESPACE@206..207 " "
+          SET_OP@207..210 "!in"
+          WHITESPACE@210..211 " "
+          EXPRESSION_LIST@211..231
+            L_PAREN@211..212 "("
+            LITERAL@212..223
+              STRING@212..223 "\"127.0.0.1\""
+            COMMA@223..224 ","
+            WHITESPACE@224..225 " "
+            LITERAL@225..230
+              STRING@225..230 "\"::1\""
+            R_PAREN@230..231 ")"
+      WHITESPACE@231..232 "\n"
+      PIPE@232..233 "|"
+      WHITESPACE@233..234 " "
+      SUMMARIZE_OPERATOR@234..432
+        SUMMARIZE_KW@234..243 "summarize"
+        WHITESPACE@243..244 " "
+        ASSIGNMENT@244..274
+          NAME_REF@244..253
+            IDENT@244..253 "StartTime"
+          WHITESPACE@253..254 " "
+          EQ@254..255 "="
+          WHITESPACE@255..256 " "
+          FUNCTION_CALL@256..274
+            IDENT@256..259 "min"
+            L_PAREN@259..260 "("
+            NAME_REF@260..273
+              IDENT@260..273 "TimeGenerated"
+            R_PAREN@273..274 ")"
+        COMMA@274..275 ","
+        WHITESPACE@275..276 " "
+        ASSIGNMENT@276..304
+          NAME_REF@276..283
+            IDENT@276..283 "EndTime"
+          WHITESPACE@283..284 " "
+          EQ@284..285 "="
+          WHITESPACE@285..286 " "
+          FUNCTION_CALL@286..304
+            IDENT@286..289 "max"
+            L_PAREN@289..290 "("
+            NAME_REF@290..303
+              IDENT@290..303 "TimeGenerated"
+            R_PAREN@303..304 ")"
+        COMMA@304..305 ","
+        WHITESPACE@305..306 " "
+        ASSIGNMENT@306..326
+          NAME_REF@306..316
+            IDENT@306..316 "CountToday"
+          WHITESPACE@316..317 " "
+          EQ@317..318 "="
+          WHITESPACE@318..319 " "
+          FUNCTION_CALL@319..326
+            IDENT@319..324 "count"
+            L_PAREN@324..325 "("
+            R_PAREN@325..326 ")"
+        WHITESPACE@326..327 " "
+        BY_KW@327..329 "by"
+        WHITESPACE@329..330 " "
+        NAME_REF@330..337
+          IDENT@330..337 "EventID"
+        COMMA@337..338 ","
+        WHITESPACE@338..339 " "
+        NAME_REF@339..346
+          IDENT@339..346 "Account"
+        COMMA@346..347 ","
+        WHITESPACE@347..348 " "
+        NAME_REF@348..361
+          IDENT@348..361 "LogonTypeName"
+        COMMA@361..362 ","
+        WHITESPACE@362..363 " "
+        NAME_REF@363..372
+          IDENT@363..372 "SubStatus"
+        COMMA@372..373 ","
+        WHITESPACE@373..374 " "
+        NAME_REF@374..385
+          IDENT@374..385 "AccountType"
+        COMMA@385..386 ","
+        WHITESPACE@386..387 " "
+        NAME_REF@387..395
+          IDENT@387..395 "Computer"
+        COMMA@395..396 ","
+        WHITESPACE@396..397 " "
+        NAME_REF@397..412
+          IDENT@397..412 "WorkstationName"
+        COMMA@412..413 ","
+        WHITESPACE@413..414 " "
+        NAME_REF@414..423
+          IDENT@414..423 "IpAddress"
+        COMMA@423..424 ","
+        WHITESPACE@424..425 " "
+        NAME_REF@425..432
+          IDENT@425..432 "Process"
+      WHITESPACE@432..433 "\n"
+      PIPE@433..434 "|"
+      WHITESPACE@434..435 " "
+      JOIN_OPERATOR@435..878
+        JOIN_KW@435..439 "join"
+        WHITESPACE@439..440 " "
+        OPERATOR_OPTION@440..454
+          IDENT@440..444 "kind"
+          EQ@444..445 "="
+          OPTION_VALUE@445..454
+            IDENT@445..454 "leftouter"
+        WHITESPACE@454..455 " "
+        TABULAR_SOURCE@455..781
+          PAREN_TABULAR@455..781
+            L_PAREN@455..456 "("
+            WHITESPACE@456..461 "\n    "
+            TABULAR_EXPRESSION@461..779
+              TABULAR_SOURCE@461..474
+                TABLE_REF@461..474
+                  IDENT@461..474 "SecurityEvent"
+              WHITESPACE@474..479 "\n    "
+              PIPE@479..480 "|"
+              WHITESPACE@480..481 " "
+              WHERE_OPERATOR@481..541
+                WHERE_KW@481..486 "where"
+                WHITESPACE@486..487 " "
+                BETWEEN_EXPR@487..541
+                  NAME_REF@487..500
+                    IDENT@487..500 "TimeGenerated"
+                  WHITESPACE@500..501 " "
+                  BETWEEN_OP@501..508 "between"
+                  WHITESPACE@508..509 " "
+                  RANGE@509..541
+                    L_PAREN@509..510 "("
+                    FUNCTION_CALL@510..524
+                      IDENT@510..513 "ago"
+                      L_PAREN@513..514 "("
+                      NAME_REF@514..523
+                        IDENT@514..523 "starttime"
+                      R_PAREN@523..524 ")"
+                    WHITESPACE@524..525 " "
+                    DOT_DOT@525..527 ".."
+                    WHITESPACE@527..528 " "
+                    FUNCTION_CALL@528..540
+                      IDENT@528..531 "ago"
+                      L_PAREN@531..532 "("
+                      NAME_REF@532..539
+                        IDENT@532..539 "endtime"
+                      R_PAREN@539..540 ")"
+                    R_PAREN@540..541 ")"
+              WHITESPACE@541..546 "\n    "
+              PIPE@546..547 "|"
+              WHITESPACE@547..548 " "
+              WHERE_OPERATOR@548..595
+                WHERE_KW@548..553 "where"
+                WHITESPACE@553..554 " "
+                AND_EXPR@554..595
+                  COMPARISON_EXPR@554..569
+                    NAME_REF@554..561
+                      IDENT@554..561 "EventID"
+                    WHITESPACE@561..562 " "
+                    CMP_OP@562..564 "=="
+                    WHITESPACE@564..565 " "
+                    LITERAL@565..569
+                      NUMBER@565..569 "4625"
+                  WHITESPACE@569..570 " "
+                  AND_KW@570..573 "and"
+                  WHITESPACE@573..574 " "
+                  COMPARISON_EXPR@574..595
+                    NAME_REF@574..585
+                      IDENT@574..585 "AccountType"
+                    WHITESPACE@585..586 " "
+                    CMP_OP@586..588 "=~"
+                    WHITESPACE@588..589 " "
+                    LITERAL@589..595
+                      STRING@589..595 "\"User\""
+              WHITESPACE@595..600 "\n    "
+              PIPE@600..601 "|"
+              WHITESPACE@601..602 " "
+              WHERE_OPERATOR@602..642
+                WHERE_KW@602..607 "where"
+                WHITESPACE@607..608 " "
+                IN_EXPR@608..642
+                  NAME_REF@608..617
+                    IDENT@608..617 "IpAddress"
+                  WHITESPACE@617..618 " "
+                  SET_OP@618..621 "!in"
+                  WHITESPACE@621..622 " "
+                  EXPRESSION_LIST@622..642
+                    L_PAREN@622..623 "("
+                    LITERAL@623..634
+                      STRING@623..634 "\"127.0.0.1\""
+                    COMMA@634..635 ","
+                    WHITESPACE@635..636 " "
+                    LITERAL@636..641
+                      STRING@636..641 "\"::1\""
+                    R_PAREN@641..642 ")"
+              WHITESPACE@642..647 "\n    "
+              PIPE@647..648 "|"
+              WHITESPACE@648..649 " "
+              SUMMARIZE_OPERATOR@649..779
+                SUMMARIZE_KW@649..658 "summarize"
+                WHITESPACE@658..659 " "
+                ASSIGNMENT@659..682
+                  NAME_REF@659..672
+                    IDENT@659..672 "CountPrev7day"
+                  WHITESPACE@672..673 " "
+                  EQ@673..674 "="
+                  WHITESPACE@674..675 " "
+                  FUNCTION_CALL@675..682
+                    IDENT@675..680 "count"
+                    L_PAREN@680..681 "("
+                    R_PAREN@681..682 ")"
+                WHITESPACE@682..683 " "
+                BY_KW@683..685 "by"
+                WHITESPACE@685..686 " "
+                NAME_REF@686..693
+                  IDENT@686..693 "EventID"
+                COMMA@693..694 ","
+                WHITESPACE@694..695 " "
+                NAME_REF@695..702
+                  IDENT@695..702 "Account"
+                COMMA@702..703 ","
+                WHITESPACE@703..704 " "
+                NAME_REF@704..717
+                  IDENT@704..717 "LogonTypeName"
+                COMMA@717..718 ","
+                WHITESPACE@718..719 " "
+                NAME_REF@719..728
+                  IDENT@719..728 "SubStatus"
+                COMMA@728..729 ","
+                WHITESPACE@729..730 " "
+                NAME_REF@730..741
+                  IDENT@730..741 "AccountType"
+                COMMA@741..742 ","
+                WHITESPACE@742..743 " "
+                NAME_REF@743..751
+                  IDENT@743..751 "Computer"
+                COMMA@751..752 ","
+                WHITESPACE@752..753 " "
+                NAME_REF@753..768
+                  IDENT@753..768 "WorkstationName"
+                COMMA@768..769 ","
+                WHITESPACE@769..770 " "
+                NAME_REF@770..779
+                  IDENT@770..779 "IpAddress"
+            WHITESPACE@779..780 "\n"
+            R_PAREN@780..781 ")"
+        WHITESPACE@781..782 " "
+        ON_KW@782..784 "on"
+        WHITESPACE@784..785 " "
+        NAME_REF@785..792
+          IDENT@785..792 "EventID"
+        COMMA@792..793 ","
+        WHITESPACE@793..794 " "
+        NAME_REF@794..801
+          IDENT@794..801 "Account"
+        COMMA@801..802 ","
+        WHITESPACE@802..803 " "
+        NAME_REF@803..816
+          IDENT@803..816 "LogonTypeName"
+        COMMA@816..817 ","
+        WHITESPACE@817..818 " "
+        NAME_REF@818..827
+          IDENT@818..827 "SubStatus"
+        COMMA@827..828 ","
+        WHITESPACE@828..829 " "
+        NAME_REF@829..840
+          IDENT@829..840 "AccountType"
+        COMMA@840..841 ","
+        WHITESPACE@841..842 " "
+        NAME_REF@842..850
+          IDENT@842..850 "Computer"
+        COMMA@850..851 ","
+        WHITESPACE@851..852 " "
+        NAME_REF@852..867
+          IDENT@852..867 "WorkstationName"
+        COMMA@867..868 ","
+        WHITESPACE@868..869 " "
+        NAME_REF@869..878
+          IDENT@869..878 "IpAddress"
+      WHITESPACE@878..879 "\n"
+      PIPE@879..880 "|"
+      WHITESPACE@880..881 " "
+      WHERE_OPERATOR@881..965
+        WHERE_KW@881..886 "where"
+        WHITESPACE@886..887 " "
+        AND_EXPR@887..965
+          COMPARISON_EXPR@887..936
+            NAME_REF@887..897
+              IDENT@887..897 "CountToday"
+            WHITESPACE@897..898 " "
+            CMP_OP@898..900 ">="
+            WHITESPACE@900..901 " "
+            MULTIPLICATIVE_EXPR@901..936
+              FUNCTION_CALL@901..926
+                IDENT@901..909 "coalesce"
+                L_PAREN@909..910 "("
+                NAME_REF@910..923
+                  IDENT@910..923 "CountPrev7day"
+                COMMA@923..924 ","
+                LITERAL@924..925
+                  NUMBER@924..925 "0"
+                R_PAREN@925..926 ")"
+              STAR@926..927 "*"
+              NAME_REF@927..936
+                IDENT@927..936 "threshold"
+          WHITESPACE@936..937 " "
+          AND_KW@937..940 "and"
+          WHITESPACE@940..941 " "
+          COMPARISON_EXPR@941..965
+            NAME_REF@941..951
+              IDENT@941..951 "CountToday"
+            WHITESPACE@951..952 " "
+            CMP_OP@952..954 ">="
+            WHITESPACE@954..955 " "
+            NAME_REF@955..965
+              IDENT@955..965 "countlimit"
+      WHITESPACE@965..966 "\n"
+      COMMENT@966..1085 "//SubStatus Codes are detailed here - https://docs.microsoft.com/windows/security/threat-protection/auditing/event-4625"
+      WHITESPACE@1085..1086 "\n"
+      PIPE@1086..1087 "|"
+      WHITESPACE@1087..1088 " "
+      EXTEND_OPERATOR@1088..2916
+        EXTEND_KW@1088..1094 "extend"
+        WHITESPACE@1094..1095 " "
+        ASSIGNMENT@1095..2916
+          NAME_REF@1095..1101
+            IDENT@1095..1101 "Reason"
+          WHITESPACE@1101..1102 " "
+          EQ@1102..1103 "="
+          WHITESPACE@1103..1104 " "
+          FUNCTION_CALL@1104..2916
+            IDENT@1104..1108 "case"
+            L_PAREN@1108..1109 "("
+            WHITESPACE@1109..1110 "\n"
+            COMPARISON_EXPR@1110..1135
+              NAME_REF@1110..1119
+                IDENT@1110..1119 "SubStatus"
+              WHITESPACE@1119..1120 " "
+              CMP_OP@1120..1122 "=~"
+              WHITESPACE@1122..1123 " "
+              LITERAL@1123..1135
+                STRING@1123..1135 "'0xC000005E'"
+            COMMA@1135..1136 ","
+            WHITESPACE@1136..1137 " "
+            LITERAL@1137..1215
+              STRING@1137..1215 "'There are currently no logon servers available to service the logon request.'"
+            COMMA@1215..1216 ","
+            WHITESPACE@1216..1217 "\n"
+            COMPARISON_EXPR@1217..1242
+              NAME_REF@1217..1226
+                IDENT@1217..1226 "SubStatus"
+              WHITESPACE@1226..1227 " "
+              CMP_OP@1227..1229 "=~"
+              WHITESPACE@1229..1230 " "
+              LITERAL@1230..1242
+                STRING@1230..1242 "'0xC0000064'"
+            COMMA@1242..1243 ","
+            WHITESPACE@1243..1244 " "
+            LITERAL@1244..1292
+              STRING@1244..1292 "'User logon with misspelled or bad user account'"
+            COMMA@1292..1293 ","
+            WHITESPACE@1293..1294 "\n"
+            COMPARISON_EXPR@1294..1319
+              NAME_REF@1294..1303
+                IDENT@1294..1303 "SubStatus"
+              WHITESPACE@1303..1304 " "
+              CMP_OP@1304..1306 "=~"
+              WHITESPACE@1306..1307 " "
+              LITERAL@1307..1319
+                STRING@1307..1319 "'0xC000006A'"
+            COMMA@1319..1320 ","
+            WHITESPACE@1320..1321 " "
+            LITERAL@1321..1365
+              STRING@1321..1365 "'User logon with misspelled or bad password'"
+            COMMA@1365..1366 ","
+            WHITESPACE@1366..1367 "\n"
+            COMPARISON_EXPR@1367..1392
+              NAME_REF@1367..1376
+                IDENT@1367..1376 "SubStatus"
+              WHITESPACE@1376..1377 " "
+              CMP_OP@1377..1379 "=~"
+              WHITESPACE@1379..1380 " "
+              LITERAL@1380..1392
+                STRING@1380..1392 "'0xC000006D'"
+            COMMA@1392..1393 ","
+            WHITESPACE@1393..1394 " "
+            LITERAL@1394..1421
+              STRING@1394..1421 "'Bad user name or password'"
+            COMMA@1421..1422 ","
+            WHITESPACE@1422..1423 "\n"
+            COMPARISON_EXPR@1423..1448
+              NAME_REF@1423..1432
+                IDENT@1423..1432 "SubStatus"
+              WHITESPACE@1432..1433 " "
+              CMP_OP@1433..1435 "=~"
+              WHITESPACE@1435..1436 " "
+              LITERAL@1436..1448
+                STRING@1436..1448 "'0xC000006E'"
+            COMMA@1448..1449 ","
+            WHITESPACE@1449..1450 " "
+            LITERAL@1450..1485
+              STRING@1450..1485 "'Unknown user name or bad password'"
+            COMMA@1485..1486 ","
+            WHITESPACE@1486..1487 "\n"
+            COMPARISON_EXPR@1487..1512
+              NAME_REF@1487..1496
+                IDENT@1487..1496 "SubStatus"
+              WHITESPACE@1496..1497 " "
+              CMP_OP@1497..1499 "=~"
+              WHITESPACE@1499..1500 " "
+              LITERAL@1500..1512
+                STRING@1500..1512 "'0xC000006F'"
+            COMMA@1512..1513 ","
+            WHITESPACE@1513..1514 " "
+            LITERAL@1514..1551
+              STRING@1514..1551 "'User logon outside authorized hours'"
+            COMMA@1551..1552 ","
+            WHITESPACE@1552..1553 "\n"
+            COMPARISON_EXPR@1553..1578
+              NAME_REF@1553..1562
+                IDENT@1553..1562 "SubStatus"
+              WHITESPACE@1562..1563 " "
+              CMP_OP@1563..1565 "=~"
+              WHITESPACE@1565..1566 " "
+              LITERAL@1566..1578
+                STRING@1566..1578 "'0xC0000070'"
+            COMMA@1578..1579 ","
+            WHITESPACE@1579..1580 " "
+            LITERAL@1580..1622
+              STRING@1580..1622 "'User logon from unauthorized workstation'"
+            COMMA@1622..1623 ","
+            WHITESPACE@1623..1624 "\n"
+            COMPARISON_EXPR@1624..1649
+              NAME_REF@1624..1633
+                IDENT@1624..1633 "SubStatus"
+              WHITESPACE@1633..1634 " "
+              CMP_OP@1634..1636 "=~"
+              WHITESPACE@1636..1637 " "
+              LITERAL@1637..1649
+                STRING@1637..1649 "'0xC0000071'"
+            COMMA@1649..1650 ","
+            WHITESPACE@1650..1651 " "
+            LITERAL@1651..1685
+              STRING@1651..1685 "'User logon with expired password'"
+            COMMA@1685..1686 ","
+            WHITESPACE@1686..1687 "\n"
+            COMPARISON_EXPR@1687..1712
+              NAME_REF@1687..1696
+                IDENT@1687..1696 "SubStatus"
+              WHITESPACE@1696..1697 " "
+              CMP_OP@1697..1699 "=~"
+              WHITESPACE@1699..1700 " "
+              LITERAL@1700..1712
+                STRING@1700..1712 "'0xC0000072'"
+            COMMA@1712..1713 ","
+            WHITESPACE@1713..1714 " "
+            LITERAL@1714..1763
+              STRING@1714..1763 "'User logon to account disabled by administrator'"
+            COMMA@1763..1764 ","
+            WHITESPACE@1764..1765 "\n"
+            COMPARISON_EXPR@1765..1790
+              NAME_REF@1765..1774
+                IDENT@1765..1774 "SubStatus"
+              WHITESPACE@1774..1775 " "
+              CMP_OP@1775..1777 "=~"
+              WHITESPACE@1777..1778 " "
+              LITERAL@1778..1790
+                STRING@1778..1790 "'0xC00000DC'"
+            COMMA@1790..1791 ","
+            WHITESPACE@1791..1792 " "
+            LITERAL@1792..1874
+              STRING@1792..1874 "'Indicates the Sam Server was in the wrong state to perform the desired operation'"
+            COMMA@1874..1875 ","
+            WHITESPACE@1875..1876 "\n"
+            COMPARISON_EXPR@1876..1901
+              NAME_REF@1876..1885
+                IDENT@1876..1885 "SubStatus"
+              WHITESPACE@1885..1886 " "
+              CMP_OP@1886..1888 "=~"
+              WHITESPACE@1888..1889 " "
+              LITERAL@1889..1901
+                STRING@1889..1901 "'0xC0000133'"
+            COMMA@1901..1902 ","
+            WHITESPACE@1902..1903 " "
+            LITERAL@1903..1961
+              STRING@1903..1961 "'Clocks between DC and other computer too far out of sync'"
+            COMMA@1961..1962 ","
+            WHITESPACE@1962..1963 "\n"
+            COMPARISON_EXPR@1963..1988
+              NAME_REF@1963..1972
+                IDENT@1963..1972 "SubStatus"
+              WHITESPACE@1972..1973 " "
+              CMP_OP@1973..1975 "=~"
+              WHITESPACE@1975..1976 " "
+              LITERAL@1976..1988
+                STRING@1976..1988 "'0xC000015B'"
+            COMMA@1988..1989 ","
+            WHITESPACE@1989..1990 " "
+            LITERAL@1990..2080
+              STRING@1990..2080 "'The user has not been granted the requested logon type (aka logon right) at this machine'"
+            COMMA@2080..2081 ","
+            WHITESPACE@2081..2082 "\n"
+            COMPARISON_EXPR@2082..2107
+              NAME_REF@2082..2091
+                IDENT@2082..2091 "SubStatus"
+              WHITESPACE@2091..2092 " "
+              CMP_OP@2092..2094 "=~"
+              WHITESPACE@2094..2095 " "
+              LITERAL@2095..2107
+                STRING@2095..2107 "'0xC000018C'"
+            COMMA@2107..2108 ","
+            WHITESPACE@2108..2109 " "
+            LITERAL@2109..2223
+              STRING@2109..2223 "'The logon request failed because the trust relationship between the primary domain and the trusted domain failed'"
+            COMMA@2223..2224 ","
+            WHITESPACE@2224..2225 "\n"
+            COMPARISON_EXPR@2225..2250
+              NAME_REF@2225..2234
+                IDENT@2225..2234 "SubStatus"
+              WHITESPACE@2234..2235 " "
+              CMP_OP@2235..2237 "=~"
+              WHITESPACE@2237..2238 " "
+              LITERAL@2238..2250
+                STRING@2238..2250 "'0xC0000192'"
+            COMMA@2250..2251 ","
+            WHITESPACE@2251..2252 " "
+            LITERAL@2252..2324
+              STRING@2252..2324 "'An attempt was made to logon, but the Netlogon service was not started'"
+            COMMA@2324..2325 ","
+            WHITESPACE@2325..2326 "\n"
+            COMPARISON_EXPR@2326..2351
+              NAME_REF@2326..2335
+                IDENT@2326..2335 "SubStatus"
+              WHITESPACE@2335..2336 " "
+              CMP_OP@2336..2338 "=~"
+              WHITESPACE@2338..2339 " "
+              LITERAL@2339..2351
+                STRING@2339..2351 "'0xC0000193'"
+            COMMA@2351..2352 ","
+            WHITESPACE@2352..2353 " "
+            LITERAL@2353..2386
+              STRING@2353..2386 "'User logon with expired account'"
+            COMMA@2386..2387 ","
+            WHITESPACE@2387..2388 "\n"
+            COMPARISON_EXPR@2388..2413
+              NAME_REF@2388..2397
+                IDENT@2388..2397 "SubStatus"
+              WHITESPACE@2397..2398 " "
+              CMP_OP@2398..2400 "=~"
+              WHITESPACE@2400..2401 " "
+              LITERAL@2401..2413
+                STRING@2401..2413 "'0xC0000224'"
+            COMMA@2413..2414 ","
+            WHITESPACE@2414..2415 " "
+            LITERAL@2415..2466
+              STRING@2415..2466 "'User is required to change password at next logon'"
+            COMMA@2466..2467 ","
+            WHITESPACE@2467..2468 "\n"
+            COMPARISON_EXPR@2468..2493
+              NAME_REF@2468..2477
+                IDENT@2468..2477 "SubStatus"
+              WHITESPACE@2477..2478 " "
+              CMP_OP@2478..2480 "=~"
+              WHITESPACE@2480..2481 " "
+              LITERAL@2481..2493
+                STRING@2481..2493 "'0xC0000225'"
+            COMMA@2493..2494 ","
+            WHITESPACE@2494..2495 " "
+            LITERAL@2495..2538
+              STRING@2495..2538 "'Evidently a bug in Windows and not a risk'"
+            COMMA@2538..2539 ","
+            WHITESPACE@2539..2540 "\n"
+            COMPARISON_EXPR@2540..2565
+              NAME_REF@2540..2549
+                IDENT@2540..2549 "SubStatus"
+              WHITESPACE@2549..2550 " "
+              CMP_OP@2550..2552 "=~"
+              WHITESPACE@2552..2553 " "
+              LITERAL@2553..2565
+                STRING@2553..2565 "'0xC0000234'"
+            COMMA@2565..2566 ","
+            WHITESPACE@2566..2567 " "
+            LITERAL@2567..2599
+              STRING@2567..2599 "'User logon with account locked'"
+            COMMA@2599..2600 ","
+            WHITESPACE@2600..2601 "\n"
+            COMPARISON_EXPR@2601..2626
+              NAME_REF@2601..2610
+                IDENT@2601..2610 "SubStatus"
+              WHITESPACE@2610..2611 " "
+              CMP_OP@2611..2613 "=~"
+              WHITESPACE@2613..2614 " "
+              LITERAL@2614..2626
+                STRING@2614..2626 "'0xC00002EE'"
+            COMMA@2626..2627 ","
+            WHITESPACE@2627..2628 " "
+            LITERAL@2628..2676
+              STRING@2628..2676 "'Failure Reason: An Error occurred during Logon'"
+            COMMA@2676..2677 ","
+            WHITESPACE@2677..2678 "\n"
+            COMPARISON_EXPR@2678..2703
+              NAME_REF@2678..2687
+                IDENT@2678..2687 "SubStatus"
+              WHITESPACE@2687..2688 " "
+              CMP_OP@2688..2690 "=~"
+              WHITESPACE@2690..2691 " "
+              LITERAL@2691..2703
+                STRING@2691..2703 "'0xC0000413'"
+            COMMA@2703..2704 ","
+            WHITESPACE@2704..2705 " "
+            LITERAL@2705..2866
+              STRING@2705..2866 "'Logon Failure: The machine you are logging onto is protected by an authentication firewall. The specified account is not allowed to authenticate to the machine'"
+            COMMA@2866..2867 ","
+            WHITESPACE@2867..2868 "\n"
+            FUNCTION_CALL@2868..2915
+              IDENT@2868..2874 "strcat"
+              L_PAREN@2874..2875 "("
+              LITERAL@2875..2903
+                STRING@2875..2903 "'Unknown reason substatus: '"
+              COMMA@2903..2904 ","
+              WHITESPACE@2904..2905 " "
+              NAME_REF@2905..2914
+                IDENT@2905..2914 "SubStatus"
+              R_PAREN@2914..2915 ")"
+            R_PAREN@2915..2916 ")"
+      WHITESPACE@2916..2917 "\n"
+      PIPE@2917..2918 "|"
+      WHITESPACE@2918..2919 " "
+      EXTEND_OPERATOR@2919..3027
+        EXTEND_KW@2919..2925 "extend"
+        WHITESPACE@2925..2926 " "
+        ASSIGNMENT@2926..3027
+          NAME_REF@2926..2941
+            IDENT@2926..2941 "WorkstationName"
+          WHITESPACE@2941..2942 " "
+          EQ@2942..2943 "="
+          WHITESPACE@2943..2944 " "
+          FUNCTION_CALL@2944..3027
+            IDENT@2944..2947 "iff"
+            L_PAREN@2947..2948 "("
+            OR_EXPR@2948..2998
+              COMPARISON_EXPR@2948..2970
+                NAME_REF@2948..2963
+                  IDENT@2948..2963 "WorkstationName"
+                WHITESPACE@2963..2964 " "
+                CMP_OP@2964..2966 "=="
+                WHITESPACE@2966..2967 " "
+                LITERAL@2967..2970
+                  STRING@2967..2970 "\"-\""
+              WHITESPACE@2970..2971 " "
+              OR_KW@2971..2973 "or"
+              WHITESPACE@2973..2974 " "
+              FUNCTION_CALL@2974..2998
+                IDENT@2974..2981 "isempty"
+                L_PAREN@2981..2982 "("
+                NAME_REF@2982..2997
+                  IDENT@2982..2997 "WorkstationName"
+                R_PAREN@2997..2998 ")"
+            COMMA@2998..2999 ","
+            WHITESPACE@2999..3000 " "
+            NAME_REF@3000..3008
+              IDENT@3000..3008 "Computer"
+            WHITESPACE@3008..3009 " "
+            COMMA@3009..3010 ","
+            WHITESPACE@3010..3011 " "
+            NAME_REF@3011..3026
+              IDENT@3011..3026 "WorkstationName"
+            R_PAREN@3026..3027 ")"
+      WHITESPACE@3027..3028 "\n"
+      PIPE@3028..3029 "|"
+      WHITESPACE@3029..3030 " "
+      PROJECT_OPERATOR@3030..3236
+        PROJECT_KW@3030..3037 "project"
+        WHITESPACE@3037..3038 " "
+        NAME_REF@3038..3047
+          IDENT@3038..3047 "StartTime"
+        COMMA@3047..3048 ","
+        WHITESPACE@3048..3049 " "
+        NAME_REF@3049..3056
+          IDENT@3049..3056 "EndTime"
+        COMMA@3056..3057 ","
+        WHITESPACE@3057..3058 " "
+        NAME_REF@3058..3065
+          IDENT@3058..3065 "EventID"
+        COMMA@3065..3066 ","
+        WHITESPACE@3066..3067 " "
+        NAME_REF@3067..3074
+          IDENT@3067..3074 "Account"
+        COMMA@3074..3075 ","
+        WHITESPACE@3075..3076 " "
+        NAME_REF@3076..3089
+          IDENT@3076..3089 "LogonTypeName"
+        COMMA@3089..3090 ","
+        WHITESPACE@3090..3091 " "
+        NAME_REF@3091..3100
+          IDENT@3091..3100 "SubStatus"
+        COMMA@3100..3101 ","
+        WHITESPACE@3101..3102 " "
+        NAME_REF@3102..3108
+          IDENT@3102..3108 "Reason"
+        COMMA@3108..3109 ","
+        WHITESPACE@3109..3110 " "
+        NAME_REF@3110..3121
+          IDENT@3110..3121 "AccountType"
+        COMMA@3121..3122 ","
+        WHITESPACE@3122..3123 " "
+        NAME_REF@3123..3131
+          IDENT@3123..3131 "Computer"
+        COMMA@3131..3132 ","
+        WHITESPACE@3132..3133 " "
+        NAME_REF@3133..3148
+          IDENT@3133..3148 "WorkstationName"
+        COMMA@3148..3149 ","
+        WHITESPACE@3149..3150 " "
+        NAME_REF@3150..3159
+          IDENT@3150..3159 "IpAddress"
+        COMMA@3159..3160 ","
+        WHITESPACE@3160..3161 " "
+        NAME_REF@3161..3171
+          IDENT@3161..3171 "CountToday"
+        COMMA@3171..3172 ","
+        WHITESPACE@3172..3173 " "
+        NAME_REF@3173..3186
+          IDENT@3173..3186 "CountPrev7day"
+        COMMA@3186..3187 ","
+        WHITESPACE@3187..3188 " "
+        ASSIGNMENT@3188..3227
+          NAME_REF@3188..3195
+            IDENT@3188..3195 "Avg7Day"
+          WHITESPACE@3195..3196 " "
+          EQ@3196..3197 "="
+          WHITESPACE@3197..3198 " "
+          FUNCTION_CALL@3198..3227
+            IDENT@3198..3203 "round"
+            L_PAREN@3203..3204 "("
+            MULTIPLICATIVE_EXPR@3204..3224
+              NAME_REF@3204..3217
+                IDENT@3204..3217 "CountPrev7day"
+              STAR@3217..3218 "*"
+              LITERAL@3218..3222
+                NUMBER@3218..3222 "1.00"
+              SLASH@3222..3223 "/"
+              LITERAL@3223..3224
+                NUMBER@3223..3224 "7"
+            COMMA@3224..3225 ","
+            LITERAL@3225..3226
+              NUMBER@3225..3226 "2"
+            R_PAREN@3226..3227 ")"
+        COMMA@3227..3228 ","
+        WHITESPACE@3228..3229 " "
+        NAME_REF@3229..3236
+          IDENT@3229..3236 "Process"
+      WHITESPACE@3236..3237 "\n"
+      PIPE@3237..3238 "|"
+      WHITESPACE@3238..3239 " "
+      SUMMARIZE_OPERATOR@3239..3519
+        SUMMARIZE_KW@3239..3248 "summarize"
+        WHITESPACE@3248..3249 " "
+        ASSIGNMENT@3249..3275
+          NAME_REF@3249..3258
+            IDENT@3249..3258 "StartTime"
+          WHITESPACE@3258..3259 " "
+          EQ@3259..3260 "="
+          WHITESPACE@3260..3261 " "
+          FUNCTION_CALL@3261..3275
+            IDENT@3261..3264 "min"
+            L_PAREN@3264..3265 "("
+            NAME_REF@3265..3274
+              IDENT@3265..3274 "StartTime"
+            R_PAREN@3274..3275 ")"
+        COMMA@3275..3276 ","
+        WHITESPACE@3276..3277 " "
+        ASSIGNMENT@3277..3299
+          NAME_REF@3277..3284
+            IDENT@3277..3284 "EndTime"
+          WHITESPACE@3284..3285 " "
+          EQ@3285..3286 "="
+          WHITESPACE@3286..3287 " "
+          FUNCTION_CALL@3287..3299
+            IDENT@3287..3290 "max"
+            L_PAREN@3290..3291 "("
+            NAME_REF@3291..3298
+              IDENT@3291..3298 "EndTime"
+            R_PAREN@3298..3299 ")"
+        COMMA@3299..3300 ","
+        WHITESPACE@3300..3301 " "
+        ASSIGNMENT@3301..3334
+          NAME_REF@3301..3309
+            IDENT@3301..3309 "Computer"
+          WHITESPACE@3309..3310 " "
+          EQ@3310..3311 "="
+          WHITESPACE@3311..3312 " "
+          FUNCTION_CALL@3312..3334
+            IDENT@3312..3320 "make_set"
+            L_PAREN@3320..3321 "("
+            NAME_REF@3321..3329
+              IDENT@3321..3329 "Computer"
+            COMMA@3329..3330 ","
+            LITERAL@3330..3333
+              NUMBER@3330..3333 "128"
+            R_PAREN@3333..3334 ")"
+        COMMA@3334..3335 ","
+        WHITESPACE@3335..3336 " "
+        ASSIGNMENT@3336..3375
+          NAME_REF@3336..3349
+            IDENT@3336..3349 "IpAddressList"
+          WHITESPACE@3349..3350 " "
+          EQ@3350..3351 "="
+          WHITESPACE@3351..3352 " "
+          FUNCTION_CALL@3352..3375
+            IDENT@3352..3360 "make_set"
+            L_PAREN@3360..3361 "("
+            NAME_REF@3361..3370
+              IDENT@3361..3370 "IpAddress"
+            COMMA@3370..3371 ","
+            LITERAL@3371..3374
+              NUMBER@3371..3374 "128"
+            R_PAREN@3374..3375 ")"
+        COMMA@3375..3376 ","
+        WHITESPACE@3376..3377 " "
+        FUNCTION_CALL@3377..3392
+          IDENT@3377..3380 "sum"
+          L_PAREN@3380..3381 "("
+          NAME_REF@3381..3391
+            IDENT@3381..3391 "CountToday"
+          R_PAREN@3391..3392 ")"
+        COMMA@3392..3393 ","
+        WHITESPACE@3393..3394 " "
+        FUNCTION_CALL@3394..3412
+          IDENT@3394..3397 "sum"
+          L_PAREN@3397..3398 "("
+          NAME_REF@3398..3411
+            IDENT@3398..3411 "CountPrev7day"
+          R_PAREN@3411..3412 ")"
+        COMMA@3412..3413 ","
+        WHITESPACE@3413..3414 " "
+        FUNCTION_CALL@3414..3426
+          IDENT@3414..3417 "avg"
+          L_PAREN@3417..3418 "("
+          NAME_REF@3418..3425
+            IDENT@3418..3425 "Avg7Day"
+          R_PAREN@3425..3426 ")"
+        WHITESPACE@3426..3427 "\n"
+        BY_KW@3427..3429 "by"
+        WHITESPACE@3429..3430 " "
+        NAME_REF@3430..3437
+          IDENT@3430..3437 "EventID"
+        COMMA@3437..3438 ","
+        WHITESPACE@3438..3439 " "
+        NAME_REF@3439..3446
+          IDENT@3439..3446 "Account"
+        COMMA@3446..3447 ","
+        WHITESPACE@3447..3448 " "
+        NAME_REF@3448..3461
+          IDENT@3448..3461 "LogonTypeName"
+        COMMA@3461..3462 ","
+        WHITESPACE@3462..3463 " "
+        NAME_REF@3463..3472
+          IDENT@3463..3472 "SubStatus"
+        COMMA@3472..3473 ","
+        WHITESPACE@3473..3474 " "
+        NAME_REF@3474..3480
+          IDENT@3474..3480 "Reason"
+        COMMA@3480..3481 ","
+        WHITESPACE@3481..3482 " "
+        NAME_REF@3482..3493
+          IDENT@3482..3493 "AccountType"
+        COMMA@3493..3494 ","
+        WHITESPACE@3494..3495 " "
+        NAME_REF@3495..3510
+          IDENT@3495..3510 "WorkstationName"
+        COMMA@3510..3511 ","
+        WHITESPACE@3511..3512 " "
+        NAME_REF@3512..3519
+          IDENT@3512..3519 "Process"
+      WHITESPACE@3519..3520 "\n"
+      PIPE@3520..3521 "|"
+      WHITESPACE@3521..3522 " "
+      SORT_OPERATOR@3522..3561
+        ORDER_KW@3522..3527 "order"
+        WHITESPACE@3527..3528 " "
+        BY_KW@3528..3530 "by"
+        WHITESPACE@3530..3531 " "
+        SORT_ITEM@3531..3561
+          NAME_REF@3531..3545
+            IDENT@3531..3545 "sum_CountToday"
+          WHITESPACE@3545..3546 " "
+          DESC_KW@3546..3550 "desc"
+          WHITESPACE@3550..3551 " "
+          NULLS_KW@3551..3556 "nulls"
+          WHITESPACE@3556..3557 " "
+          LAST_KW@3557..3561 "last"
+      WHITESPACE@3561..3562 "\n"
+      PIPE@3562..3563 "|"
+      WHITESPACE@3563..3564 " "
+      EXTEND_OPERATOR@3564..3832
+        EXTEND_KW@3564..3570 "extend"
+        WHITESPACE@3570..3571 " "
+        ASSIGNMENT@3571..3592
+          NAME_REF@3571..3580
+            IDENT@3571..3580 "timestamp"
+          WHITESPACE@3580..3581 " "
+          EQ@3581..3582 "="
+          WHITESPACE@3582..3583 " "
+          NAME_REF@3583..3592
+            IDENT@3583..3592 "StartTime"
+        COMMA@3592..3593 ","
+        WHITESPACE@3593..3594 " "
+        ASSIGNMENT@3594..3641
+          NAME_REF@3594..3602
+            IDENT@3594..3602 "NTDomain"
+          WHITESPACE@3602..3603 " "
+          EQ@3603..3604 "="
+          WHITESPACE@3604..3605 " "
+          FUNCTION_CALL@3605..3641
+            IDENT@3605..3613 "tostring"
+            L_PAREN@3613..3614 "("
+            INDEX_EXPR@3614..3640
+              FUNCTION_CALL@3614..3637
+                IDENT@3614..3619 "split"
+                L_PAREN@3619..3620 "("
+                NAME_REF@3620..3627
+                  IDENT@3620..3627 "Account"
+                COMMA@3627..3628 ","
+                WHITESPACE@3628..3629 " "
+                LITERAL@3629..3633
+                  STRING@3629..3633 "'\\\\'"
+                COMMA@3633..3634 ","
+                WHITESPACE@3634..3635 " "
+                LITERAL@3635..3636
+                  NUMBER@3635..3636 "0"
+                R_PAREN@3636..3637 ")"
+              L_BRACKET@3637..3638 "["
+              LITERAL@3638..3639
+                NUMBER@3638..3639 "0"
+              R_BRACKET@3639..3640 "]"
+            R_PAREN@3640..3641 ")"
+        COMMA@3641..3642 ","
+        WHITESPACE@3642..3643 " "
+        ASSIGNMENT@3643..3686
+          NAME_REF@3643..3647
+            IDENT@3643..3647 "Name"
+          WHITESPACE@3647..3648 " "
+          EQ@3648..3649 "="
+          WHITESPACE@3649..3650 " "
+          FUNCTION_CALL@3650..3686
+            IDENT@3650..3658 "tostring"
+            L_PAREN@3658..3659 "("
+            INDEX_EXPR@3659..3685
+              FUNCTION_CALL@3659..3682
+                IDENT@3659..3664 "split"
+                L_PAREN@3664..3665 "("
+                NAME_REF@3665..3672
+                  IDENT@3665..3672 "Account"
+                COMMA@3672..3673 ","
+                WHITESPACE@3673..3674 " "
+                LITERAL@3674..3678
+                  STRING@3674..3678 "'\\\\'"
+                COMMA@3678..3679 ","
+                WHITESPACE@3679..3680 " "
+                LITERAL@3680..3681
+                  NUMBER@3680..3681 "1"
+                R_PAREN@3681..3682 ")"
+              L_BRACKET@3682..3683 "["
+              LITERAL@3683..3684
+                NUMBER@3683..3684 "0"
+              R_BRACKET@3684..3685 "]"
+            R_PAREN@3685..3686 ")"
+        COMMA@3686..3687 ","
+        WHITESPACE@3687..3688 " "
+        ASSIGNMENT@3688..3742
+          NAME_REF@3688..3696
+            IDENT@3688..3696 "HostName"
+          WHITESPACE@3696..3697 " "
+          EQ@3697..3698 "="
+          WHITESPACE@3698..3699 " "
+          FUNCTION_CALL@3699..3742
+            IDENT@3699..3707 "tostring"
+            L_PAREN@3707..3708 "("
+            INDEX_EXPR@3708..3741
+              FUNCTION_CALL@3708..3738
+                IDENT@3708..3713 "split"
+                L_PAREN@3713..3714 "("
+                NAME_REF@3714..3729
+                  IDENT@3714..3729 "WorkstationName"
+                COMMA@3729..3730 ","
+                WHITESPACE@3730..3731 " "
+                LITERAL@3731..3734
+                  STRING@3731..3734 "'.'"
+                COMMA@3734..3735 ","
+                WHITESPACE@3735..3736 " "
+                LITERAL@3736..3737
+                  NUMBER@3736..3737 "0"
+                R_PAREN@3737..3738 ")"
+              L_BRACKET@3738..3739 "["
+              LITERAL@3739..3740
+                NUMBER@3739..3740 "0"
+              R_BRACKET@3740..3741 "]"
+            R_PAREN@3741..3742 ")"
+        COMMA@3742..3743 ","
+        WHITESPACE@3743..3744 " "
+        ASSIGNMENT@3744..3832
+          NAME_REF@3744..3753
+            IDENT@3744..3753 "DnsDomain"
+          WHITESPACE@3753..3754 " "
+          EQ@3754..3755 "="
+          WHITESPACE@3755..3756 " "
+          FUNCTION_CALL@3756..3832
+            IDENT@3756..3764 "tostring"
+            L_PAREN@3764..3765 "("
+            FUNCTION_CALL@3765..3831
+              IDENT@3765..3777 "strcat_array"
+              L_PAREN@3777..3778 "("
+              FUNCTION_CALL@3778..3825
+                IDENT@3778..3789 "array_slice"
+                L_PAREN@3789..3790 "("
+                FUNCTION_CALL@3790..3817
+                  IDENT@3790..3795 "split"
+                  L_PAREN@3795..3796 "("
+                  NAME_REF@3796..3811
+                    IDENT@3796..3811 "WorkstationName"
+                  COMMA@3811..3812 ","
+                  WHITESPACE@3812..3813 " "
+                  LITERAL@3813..3816
+                    STRING@3813..3816 "'.'"
+                  R_PAREN@3816..3817 ")"
+                COMMA@3817..3818 ","
+                WHITESPACE@3818..3819 " "
+                LITERAL@3819..3820
+                  NUMBER@3819..3820 "1"
+                COMMA@3820..3821 ","
+                WHITESPACE@3821..3822 " "
+                UNARY_EXPR@3822..3824
+                  MINUS@3822..3823 "-"
+                  LITERAL@3823..3824
+                    NUMBER@3823..3824 "1"
+                R_PAREN@3824..3825 ")"
+              COMMA@3825..3826 ","
+              WHITESPACE@3826..3827 " "
+              LITERAL@3827..3830
+                STRING@3827..3830 "'.'"
+              R_PAREN@3830..3831 ")"
+            R_PAREN@3831..3832 ")"
+  WHITESPACE@3832..3833 "\n"

@@ -187,15 +187,6 @@ fn a_long_chain_is_flat_and_parses() {
 }
 
 #[test]
-fn nesting_up_to_the_limit_parses_and_past_it_is_one_error() {
-    let nest = |n: usize| format!("T | where {}a == 1{}", "(".repeat(n), ")".repeat(n));
-    assert!(parse(&nest(200)).errors.is_empty());
-    let deep = parse(&nest(5_000));
-    assert_eq!(deep.errors.len(), 1, "{:?}", deep.errors);
-    assert!(matches!(deep.errors[0].kind, ErrorKind::TooDeep { .. }));
-}
-
-#[test]
 fn a_long_member_chain_does_not_overflow() {
     let source = format!("T | where {}", vec!["a"; 10_000].join("."));
     let _ = parse(&source);
@@ -210,19 +201,6 @@ fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -
         .expect("spawn")
         .join()
         .expect("the parser panicked")
-}
-
-/// Found by review (#1314): function definitions nest through `let` without
-/// the nesting guard; 15,000 of them aborted on a 1 MB stack, and 2,000 gave
-/// 6,000 errors. Now: one `TooDeep`.
-#[test]
-fn nested_function_definitions_stop_at_the_limit() {
-    let errors = on_small_stack(|| {
-        let source = "let f = () { ".repeat(15_000);
-        parse(&source).errors
-    });
-    assert_eq!(errors.len(), 1, "{:?}", &errors[..errors.len().min(3)]);
-    assert!(matches!(errors[0].kind, ErrorKind::TooDeep { .. }));
 }
 
 /// Found by review (#1361): deciding whether `((...(T)...))` is a table read

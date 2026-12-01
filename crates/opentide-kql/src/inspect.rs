@@ -87,6 +87,29 @@ pub fn parse_is_lossless(source: &str) -> bool {
     SyntaxNode::new_root(parse(source).green).to_string() == source
 }
 
+/// The parser's nesting limit: deeper is one `TooDeep` error
+/// (`tests/parser_depth.rs`).
+pub const MAX_DEPTH: u32 = crate::parser::MAX_DEPTH;
+
+/// The kind of each syntax error of `source` (`tests/parser_depth.rs`).
+#[must_use]
+pub fn parse_error_kinds(source: &str) -> Vec<opentide_parse::ErrorKind> {
+    parse(source).errors.iter().map(|e| e.kind).collect()
+}
+
+/// The tree of `source` and its errors as indented text, for the tree
+/// snapshots (`tests/trees.rs`).
+#[must_use]
+pub fn debug_parse(source: &str) -> String {
+    let parsed = parse(source);
+    let root = SyntaxNode::new_root(parsed.green);
+    let mut out = opentide_parse::debug_tree(&root, |k| format!("{k:?}"));
+    out.push_str(&opentide_parse::debug_errors(&parsed.errors, |k| {
+        format!("{:?}", K::from_raw(k))
+    }));
+    out
+}
+
 /// How many syntax errors `source` has.
 #[must_use]
 pub fn parse_error_count(source: &str) -> usize {

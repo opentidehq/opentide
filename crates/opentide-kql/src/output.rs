@@ -350,7 +350,7 @@ mod tests {
                 continue;
             };
             assert!(out.column("Timestamp").is_some(), "{table}");
-            for (name, _) in crate::tables::STANDARD_COLUMNS {
+            for (name, _) in crate::catalog::STANDARD_COLUMNS {
                 assert!(out.column(name).is_none(), "{table}: {name}");
             }
         }

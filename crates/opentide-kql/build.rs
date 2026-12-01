@@ -4,7 +4,7 @@
 //!   decoded once on first use.
 //! - The Azure Monitor Logs table reference (3.4 MB of TOML, the largest dataset the engine
 //!   carries) and the ASIM schemas and parsers are parsed here, once, into the models of
-//!   `src/tables_model.rs` and stored pre-parsed (postcard, then zstd): the first KQL query of
+//!   `src/catalog_model.rs` and stored pre-parsed (postcard, then zstd): the first KQL query of
 //!   a Sentinel or Defender workspace used to parse them, a large part of its first answer.
 //! - The rows of the core catalogs (`data/catalogs/kql/core`: operators, functions, plugins, types,
 //!   options) and of the hand-written Sentinel and Defender tables and columns are parsed here
@@ -16,21 +16,21 @@
 //! that `scripts/engine/release.py vendor` puts inside a published crate; the checkout wins.
 //! `OPENTIDE_ASSETS` names that root for the crate's tests.
 
+#[path = "src/catalog_model.rs"]
+mod catalog_model;
 #[path = "src/rows_model.rs"]
 #[expect(
     dead_code,
     reason = "the build script writes the rows and the crate reads them (the flags the crate sets after reading)"
 )]
 mod rows_model;
-#[path = "src/tables_model.rs"]
-mod tables_model;
 
+use catalog_model::{AsimParser, AsimSchema, AzureMonitorTable};
 use rows_model::{
     ColumnRow, FunctionRow, OperatorOption, OperatorRow, PluginRow, ScalarOperatorRow, TableRow,
     TypeRow,
 };
 use serde::Deserialize;
-use tables_model::{AsimParser, AsimSchema, AzureMonitorTable};
 
 const AZURE_MONITOR: &str = "data/catalogs/kql/azure-monitor/tables.toml";
 const ASIM: &str = "data/catalogs/kql/asim/asim.toml";
@@ -112,12 +112,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| format!("{AZURE_MONITOR}: {error}"))?;
     // The tables' heads in one blob and their columns in shards of their own (#1767): the catalog
     // reads a table's columns when something asks for them.
-    let reference: std::collections::BTreeMap<&str, &[tables_model::AzureMonitorColumn]> = azure
+    let reference: std::collections::BTreeMap<&str, &[catalog_model::AzureMonitorColumn]> = azure
         .tables
         .iter()
         .filter_map(|table| Some((table.name.as_str(), table.columns.as_deref()?)))
         .collect();
-    let (heads, shards) = tables_model::split_azure_monitor(azure.tables.clone());
+    let (heads, shards) = catalog_model::split_azure_monitor(azure.tables.clone());
     datasets.value("kql-azure-monitor-heads", &[AZURE_MONITOR], &heads)?;
     let mut shard_table = String::from("pub(crate) const SHARDS: &[ShardFn] = &[\n");
     for (index, shard) in shards.iter().enumerate() {

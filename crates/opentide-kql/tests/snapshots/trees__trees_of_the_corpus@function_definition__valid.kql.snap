@@ -1,0 +1,80 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/function_definition__valid.kql
+---
+SOURCE_FILE@0..169
+  COMMENT@0..33 "// prod:function_definition valid"
+  WHITESPACE@33..34 "\n"
+  LET_STATEMENT@34..149
+    LET_KW@34..37 "let"
+    WHITESPACE@37..38 " "
+    IDENT@38..42 "Logs"
+    WHITESPACE@42..43 " "
+    EQ@43..44 "="
+    WHITESPACE@44..45 " "
+    FUNCTION_DEFINITION@45..148
+      L_PAREN@45..46 "("
+      PARAMETER@46..63
+        IDENT@46..55 "tableName"
+        COLON@55..56 ":"
+        WHITESPACE@56..57 " "
+        TYPE@57..63
+          IDENT@57..63 "string"
+      COMMA@63..64 ","
+      WHITESPACE@64..65 " "
+      PARAMETER@65..88
+        IDENT@65..73 "lookback"
+        COLON@73..74 ":"
+        WHITESPACE@74..75 " "
+        TYPE@75..83
+          IDENT@75..83 "timespan"
+        WHITESPACE@83..84 " "
+        EQ@84..85 "="
+        WHITESPACE@85..86 " "
+        LITERAL@86..88
+          TIMESPAN@86..88 "1d"
+      R_PAREN@88..89 ")"
+      WHITESPACE@89..90 " "
+      L_BRACE@90..91 "{"
+      WHITESPACE@91..92 " "
+      TABULAR_EXPRESSION@92..146
+        TABULAR_SOURCE@92..108
+          FUNCTION_CALL@92..108
+            IDENT@92..97 "table"
+            L_PAREN@97..98 "("
+            NAME_REF@98..107
+              IDENT@98..107 "tableName"
+            R_PAREN@107..108 ")"
+        WHITESPACE@108..109 " "
+        PIPE@109..110 "|"
+        WHITESPACE@110..111 " "
+        WHERE_OPERATOR@111..146
+          WHERE_KW@111..116 "where"
+          WHITESPACE@116..117 " "
+          COMPARISON_EXPR@117..146
+            NAME_REF@117..130
+              IDENT@117..130 "TimeGenerated"
+            WHITESPACE@130..131 " "
+            CMP_OP@131..132 ">"
+            WHITESPACE@132..133 " "
+            FUNCTION_CALL@133..146
+              IDENT@133..136 "ago"
+              L_PAREN@136..137 "("
+              NAME_REF@137..145
+                IDENT@137..145 "lookback"
+              R_PAREN@145..146 ")"
+      WHITESPACE@146..147 " "
+      R_BRACE@147..148 "}"
+    SEMICOLON@148..149 ";"
+  WHITESPACE@149..150 "\n"
+  QUERY@150..168
+    TABULAR_EXPRESSION@150..168
+      TABULAR_SOURCE@150..168
+        FUNCTION_CALL@150..168
+          IDENT@150..154 "Logs"
+          L_PAREN@154..155 "("
+          LITERAL@155..167
+            STRING@155..167 "\"SigninLogs\""
+          R_PAREN@167..168 ")"
+  WHITESPACE@168..169 "\n"

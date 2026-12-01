@@ -1,0 +1,67 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/qualified_table__valid.kql
+---
+SOURCE_FILE@0..154
+  COMMENT@0..29 "// prod:qualified_table valid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..153
+    TABULAR_EXPRESSION@30..153
+      TABULAR_SOURCE@30..143
+        UNION_OPERATOR@30..143
+          UNION_KW@30..35 "union"
+          WHITESPACE@35..36 " "
+          QUALIFIED_TABLE@36..83
+            FUNCTION_CALL@36..51
+              IDENT@36..43 "cluster"
+              L_PAREN@43..44 "("
+              LITERAL@44..50
+                STRING@44..50 "\"help\""
+              R_PAREN@50..51 ")"
+            DOT@51..52 "."
+            FUNCTION_CALL@52..71
+              IDENT@52..60 "database"
+              L_PAREN@60..61 "("
+              LITERAL@61..70
+                STRING@61..70 "\"Samples\""
+              R_PAREN@70..71 ")"
+            DOT@71..72 "."
+            TABLE_REF@72..83
+              IDENT@72..83 "StormEvents"
+          COMMA@83..84 ","
+          WHITESPACE@84..85 " "
+          QUALIFIED_TABLE@85..122
+            FUNCTION_CALL@85..105
+              IDENT@85..93 "database"
+              L_PAREN@93..94 "("
+              LITERAL@94..104
+                STRING@94..104 "\"Security\""
+              R_PAREN@104..105 ")"
+            DOT@105..106 "."
+            TABLE_REF@106..122
+              L_BRACKET@106..107 "["
+              STRING@107..121 "'Sign-in Logs'"
+              R_BRACKET@121..122 "]"
+          COMMA@122..123 ","
+          WHITESPACE@123..124 " "
+          QUALIFIED_TABLE@124..143
+            FUNCTION_CALL@124..138
+              IDENT@124..133 "workspace"
+              L_PAREN@133..134 "("
+              LITERAL@134..137
+                STRING@134..137 "\"w\""
+              R_PAREN@137..138 ")"
+            DOT@138..139 "."
+            TABLE_PATTERN@139..143
+              IDENT@139..142 "Sec"
+              STAR@142..143 "*"
+      WHITESPACE@143..144 "\n"
+      PIPE@144..145 "|"
+      WHITESPACE@145..146 " "
+      TAKE_OPERATOR@146..153
+        TAKE_KW@146..150 "take"
+        WHITESPACE@150..151 " "
+        LITERAL@151..153
+          NUMBER@151..153 "10"
+  WHITESPACE@153..154 "\n"

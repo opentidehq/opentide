@@ -1,0 +1,53 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/typed_literal__valid.kql
+---
+SOURCE_FILE@0..150
+  COMMENT@0..27 "// prod:typed_literal valid"
+  WHITESPACE@27..28 "\n"
+  QUERY@28..149
+    TABULAR_EXPRESSION@28..149
+      TABULAR_SOURCE@28..149
+        PRINT_OPERATOR@28..149
+          PRINT_KW@28..33 "print"
+          WHITESPACE@33..34 " "
+          ASSIGNMENT@34..67
+            NAME_REF@34..35
+              IDENT@34..35 "a"
+            WHITESPACE@35..36 " "
+            EQ@36..37 "="
+            WHITESPACE@37..38 " "
+            LITERAL@38..67
+              TYPED_LITERAL@38..67 "datetime(2024-01-01 10:00:00)"
+          COMMA@67..68 ","
+          WHITESPACE@68..69 " "
+          ASSIGNMENT@69..85
+            NAME_REF@69..70
+              IDENT@69..70 "b"
+            WHITESPACE@70..71 " "
+            EQ@71..72 "="
+            WHITESPACE@72..73 " "
+            LITERAL@73..85
+              TYPED_LITERAL@73..85 "timespan(1d)"
+          COMMA@85..86 ","
+          WHITESPACE@86..87 " "
+          ASSIGNMENT@87..101
+            NAME_REF@87..88
+              IDENT@87..88 "c"
+            WHITESPACE@88..89 " "
+            EQ@89..90 "="
+            WHITESPACE@90..91 " "
+            LITERAL@91..101
+              TYPED_LITERAL@91..101 "long(null)"
+          COMMA@101..102 ","
+          WHITESPACE@102..103 " "
+          ASSIGNMENT@103..149
+            NAME_REF@103..104
+              IDENT@103..104 "d"
+            WHITESPACE@104..105 " "
+            EQ@105..106 "="
+            WHITESPACE@106..107 " "
+            LITERAL@107..149
+              TYPED_LITERAL@107..149 "guid(00000000-0000-0000-0000-000000000000)"
+  WHITESPACE@149..150 "\n"

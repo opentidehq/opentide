@@ -1,0 +1,68 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/graph_to_table_operator__valid.kql
+---
+SOURCE_FILE@0..210
+  COMMENT@0..62 "// prod:graph_to_table_operator prod:graph_to_table_item valid"
+  WHITESPACE@62..63 "\n"
+  QUERY@63..209
+    TABULAR_EXPRESSION@63..209
+      TABULAR_SOURCE@63..82
+        TABLE_REF@63..82
+          IDENT@63..82 "DeviceNetworkEvents"
+      WHITESPACE@82..83 " "
+      PIPE@83..84 "|"
+      WHITESPACE@84..85 " "
+      MAKE_GRAPH_OPERATOR@85..119
+        MAKE_GRAPH_KW@85..95 "make-graph"
+        WHITESPACE@95..96 " "
+        NAME_REF@96..106
+          IDENT@96..106 "DeviceName"
+        WHITESPACE@106..107 " "
+        MAKE_GRAPH_ARROW@107..110
+          MINUS@107..108 "-"
+          MINUS@108..109 "-"
+          CMP_OP@109..110 ">"
+        WHITESPACE@110..111 " "
+        NAME_REF@111..119
+          IDENT@111..119 "RemoteIP"
+      WHITESPACE@119..120 " "
+      PIPE@120..121 "|"
+      WHITESPACE@121..122 " "
+      GRAPH_TO_TABLE_OPERATOR@122..209
+        GRAPH_TO_TABLE_KW@122..136 "graph-to-table"
+        WHITESPACE@136..137 " "
+        GRAPH_TO_TABLE_ITEM@137..163
+          IDENT@137..142 "nodes"
+          WHITESPACE@142..143 " "
+          AS_KW@143..145 "as"
+          WHITESPACE@145..146 " "
+          IDENT@146..147 "N"
+          WHITESPACE@147..148 " "
+          OPERATOR_OPTION@148..163
+            IDENT@148..160 "with_node_id"
+            EQ@160..161 "="
+            OPTION_VALUE@161..163
+              IDENT@161..163 "id"
+        COMMA@163..164 ","
+        WHITESPACE@164..165 " "
+        GRAPH_TO_TABLE_ITEM@165..209
+          IDENT@165..170 "edges"
+          WHITESPACE@170..171 " "
+          AS_KW@171..173 "as"
+          WHITESPACE@173..174 " "
+          IDENT@174..175 "E"
+          WHITESPACE@175..176 " "
+          OPERATOR_OPTION@176..192
+            IDENT@176..190 "with_source_id"
+            EQ@190..191 "="
+            OPTION_VALUE@191..192
+              IDENT@191..192 "s"
+          WHITESPACE@192..193 " "
+          OPERATOR_OPTION@193..209
+            IDENT@193..207 "with_target_id"
+            EQ@207..208 "="
+            OPTION_VALUE@208..209
+              IDENT@208..209 "t"
+  WHITESPACE@209..210 "\n"

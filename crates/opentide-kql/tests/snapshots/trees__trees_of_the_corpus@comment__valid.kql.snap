@@ -1,0 +1,24 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/comment__valid.kql
+---
+SOURCE_FILE@0..61
+  COMMENT@0..21 "// prod:comment valid"
+  WHITESPACE@21..22 "\n"
+  COMMENT@22..37 "// prod comment"
+  WHITESPACE@37..38 "\n"
+  QUERY@38..60
+    TABULAR_EXPRESSION@38..60
+      TABULAR_SOURCE@38..51
+        TABLE_REF@38..51
+          IDENT@38..51 "SecurityEvent"
+      WHITESPACE@51..52 " "
+      PIPE@52..53 "|"
+      WHITESPACE@53..54 " "
+      TAKE_OPERATOR@54..60
+        TAKE_KW@54..58 "take"
+        WHITESPACE@58..59 " "
+        LITERAL@59..60
+          NUMBER@59..60 "1"
+  WHITESPACE@60..61 "\n"

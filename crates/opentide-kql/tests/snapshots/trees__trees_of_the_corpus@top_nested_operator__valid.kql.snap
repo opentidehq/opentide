@@ -1,0 +1,76 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/top_nested_operator__valid.kql
+---
+SOURCE_FILE@0..183
+  COMMENT@0..56 "// prod:top_nested_operator prod:top_nested_clause valid"
+  WHITESPACE@56..57 "\n"
+  QUERY@57..182
+    TABULAR_EXPRESSION@57..182
+      TABULAR_SOURCE@57..70
+        TABLE_REF@57..70
+          IDENT@57..70 "SecurityEvent"
+      WHITESPACE@70..71 "\n"
+      PIPE@71..72 "|"
+      WHITESPACE@72..73 " "
+      TOP_NESTED_OPERATOR@73..182
+        TOP_NESTED_CLAUSE@73..119
+          TOP_NESTED_KW@73..83 "top-nested"
+          WHITESPACE@83..84 " "
+          LITERAL@84..85
+            NUMBER@84..85 "3"
+          WHITESPACE@85..86 " "
+          TOP_NESTED_OF@86..97
+            OF_KW@86..88 "of"
+            WHITESPACE@88..89 " "
+            NAME_REF@89..97
+              IDENT@89..97 "Computer"
+          WHITESPACE@97..98 " "
+          TOP_NESTED_BY@98..119
+            BY_KW@98..100 "by"
+            WHITESPACE@100..101 " "
+            ASSIGNMENT@101..119
+              NAME_REF@101..109
+                IDENT@101..109 "Failures"
+              WHITESPACE@109..110 " "
+              EQ@110..111 "="
+              WHITESPACE@111..112 " "
+              FUNCTION_CALL@112..119
+                IDENT@112..117 "count"
+                L_PAREN@117..118 "("
+                R_PAREN@118..119 ")"
+        COMMA@119..120 ","
+        WHITESPACE@120..121 " "
+        TOP_NESTED_CLAUSE@121..182
+          TOP_NESTED_KW@121..131 "top-nested"
+          WHITESPACE@131..132 " "
+          LITERAL@132..133
+            NUMBER@132..133 "2"
+          WHITESPACE@133..134 " "
+          TOP_NESTED_OF@134..144
+            OF_KW@134..136 "of"
+            WHITESPACE@136..137 " "
+            NAME_REF@137..144
+              IDENT@137..144 "Account"
+          WHITESPACE@144..145 " "
+          TOP_NESTED_OTHERS@145..166
+            WITH_KW@145..149 "with"
+            WHITESPACE@149..150 " "
+            OTHERS_KW@150..156 "others"
+            WHITESPACE@156..157 " "
+            EQ@157..158 "="
+            WHITESPACE@158..159 " "
+            LITERAL@159..166
+              STRING@159..166 "\"other\""
+          WHITESPACE@166..167 " "
+          TOP_NESTED_BY@167..182
+            BY_KW@167..169 "by"
+            WHITESPACE@169..170 " "
+            FUNCTION_CALL@170..177
+              IDENT@170..175 "count"
+              L_PAREN@175..176 "("
+              R_PAREN@176..177 ")"
+            WHITESPACE@177..178 " "
+            DESC_KW@178..182 "desc"
+  WHITESPACE@182..183 "\n"

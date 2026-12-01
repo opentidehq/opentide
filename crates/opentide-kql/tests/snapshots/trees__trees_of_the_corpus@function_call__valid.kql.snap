@@ -1,0 +1,32 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/function_call__valid.kql
+---
+SOURCE_FILE@0..74
+  COMMENT@0..27 "// prod:function_call valid"
+  WHITESPACE@27..28 "\n"
+  QUERY@28..73
+    TABULAR_EXPRESSION@28..73
+      TABULAR_SOURCE@28..41
+        TABLE_REF@28..41
+          IDENT@28..41 "SecurityEvent"
+      WHITESPACE@41..42 " "
+      PIPE@42..43 "|"
+      WHITESPACE@43..44 " "
+      WHERE_OPERATOR@44..73
+        WHERE_KW@44..49 "where"
+        WHITESPACE@49..50 " "
+        COMPARISON_EXPR@50..73
+          FUNCTION_CALL@50..57
+            IDENT@50..53 "ago"
+            L_PAREN@53..54 "("
+            LITERAL@54..56
+              TIMESPAN@54..56 "1d"
+            R_PAREN@56..57 ")"
+          WHITESPACE@57..58 " "
+          CMP_OP@58..59 "<"
+          WHITESPACE@59..60 " "
+          NAME_REF@60..73
+            IDENT@60..73 "TimeGenerated"
+  WHITESPACE@73..74 "\n"

@@ -1,0 +1,51 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/find_project__valid.kql
+---
+SOURCE_FILE@0..145
+  COMMENT@0..43 "// prod:find_project prod:find_column valid"
+  WHITESPACE@43..44 "\n"
+  QUERY@44..144
+    TABULAR_EXPRESSION@44..144
+      TABULAR_SOURCE@44..144
+        SEARCH_SOURCE@44..144
+          FIND_KW@44..48 "find"
+          WHITESPACE@48..49 " "
+          IN_KW@49..51 "in"
+          WHITESPACE@51..52 " "
+          L_PAREN@52..53 "("
+          IDENT@53..66 "SecurityEvent"
+          COMMA@66..67 ","
+          WHITESPACE@67..68 " "
+          IDENT@68..74 "Syslog"
+          R_PAREN@74..75 ")"
+          WHITESPACE@75..76 " "
+          WHERE_KW@76..81 "where"
+          WHITESPACE@81..82 " "
+          COMPARISON_EXPR@82..105
+            NAME_REF@82..95
+              IDENT@82..95 "TimeGenerated"
+            WHITESPACE@95..96 " "
+            CMP_OP@96..97 ">"
+            WHITESPACE@97..98 " "
+            FUNCTION_CALL@98..105
+              IDENT@98..101 "ago"
+              L_PAREN@101..102 "("
+              LITERAL@102..104
+                TIMESPAN@102..104 "1h"
+              R_PAREN@104..105 ")"
+          WHITESPACE@105..106 " "
+          FIND_PROJECT@106..144
+            PROJECT_KW@106..113 "project"
+            WHITESPACE@113..114 " "
+            FIND_COLUMN@114..127
+              IDENT@114..127 "TimeGenerated"
+            COMMA@127..128 ","
+            WHITESPACE@128..129 " "
+            FIND_COLUMN@129..144
+              IDENT@129..137 "Computer"
+              COLON@137..138 ":"
+              TYPE@138..144
+                IDENT@138..144 "string"
+  WHITESPACE@144..145 "\n"

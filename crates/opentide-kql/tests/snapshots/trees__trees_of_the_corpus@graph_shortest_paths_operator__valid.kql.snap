@@ -1,0 +1,111 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/graph_shortest_paths_operator__valid.kql
+---
+SOURCE_FILE@0..240
+  COMMENT@0..43 "// prod:graph_shortest_paths_operator valid"
+  WHITESPACE@43..44 "\n"
+  QUERY@44..239
+    TABULAR_EXPRESSION@44..239
+      TABULAR_SOURCE@44..63
+        TABLE_REF@44..63
+          IDENT@44..63 "DeviceNetworkEvents"
+      WHITESPACE@63..64 " "
+      PIPE@64..65 "|"
+      WHITESPACE@65..66 " "
+      MAKE_GRAPH_OPERATOR@66..100
+        MAKE_GRAPH_KW@66..76 "make-graph"
+        WHITESPACE@76..77 " "
+        NAME_REF@77..87
+          IDENT@77..87 "DeviceName"
+        WHITESPACE@87..88 " "
+        MAKE_GRAPH_ARROW@88..91
+          MINUS@88..89 "-"
+          MINUS@89..90 "-"
+          CMP_OP@90..91 ">"
+        WHITESPACE@91..92 " "
+        NAME_REF@92..100
+          IDENT@92..100 "RemoteIP"
+      WHITESPACE@100..101 " "
+      PIPE@101..102 "|"
+      WHITESPACE@102..103 " "
+      GRAPH_SHORTEST_PATHS_OPERATOR@103..239
+        GRAPH_SHORTEST_PATHS_KW@103..123 "graph-shortest-paths"
+        WHITESPACE@123..124 " "
+        OPERATOR_OPTION@124..134
+          IDENT@124..130 "output"
+          EQ@130..131 "="
+          OPTION_VALUE@131..134
+            IDENT@131..134 "any"
+        WHITESPACE@134..135 " "
+        GRAPH_PATTERN@135..152
+          GRAPH_PATH@135..152
+            GRAPH_NODE@135..138
+              L_PAREN@135..136 "("
+              IDENT@136..137 "a"
+              R_PAREN@137..138 ")"
+            GRAPH_EDGE@138..149
+              MINUS@138..139 "-"
+              L_BRACKET@139..140 "["
+              IDENT@140..141 "e"
+              GRAPH_RANGE@141..146
+                STAR@141..142 "*"
+                LITERAL@142..143
+                  NUMBER@142..143 "1"
+                DOT_DOT@143..145 ".."
+                LITERAL@145..146
+                  NUMBER@145..146 "5"
+              R_BRACKET@146..147 "]"
+              MINUS@147..148 "-"
+              CMP_OP@148..149 ">"
+            GRAPH_NODE@149..152
+              L_PAREN@149..150 "("
+              IDENT@150..151 "b"
+              R_PAREN@151..152 ")"
+        WHITESPACE@152..153 " "
+        WHERE_KW@153..158 "where"
+        WHITESPACE@158..159 " "
+        AND_EXPR@159..206
+          COMPARISON_EXPR@159..178
+            MEMBER_EXPR@159..171
+              NAME_REF@159..160
+                IDENT@159..160 "a"
+              DOT@160..161 "."
+              IDENT@161..171 "DeviceName"
+            WHITESPACE@171..172 " "
+            CMP_OP@172..174 "=="
+            WHITESPACE@174..175 " "
+            LITERAL@175..178
+              STRING@175..178 "\"x\""
+          WHITESPACE@178..179 " "
+          AND_KW@179..182 "and"
+          WHITESPACE@182..183 " "
+          COMPARISON_EXPR@183..206
+            MEMBER_EXPR@183..193
+              NAME_REF@183..184
+                IDENT@183..184 "b"
+              DOT@184..185 "."
+              IDENT@185..193 "RemoteIP"
+            WHITESPACE@193..194 " "
+            CMP_OP@194..196 "=="
+            WHITESPACE@196..197 " "
+            LITERAL@197..206
+              STRING@197..206 "\"1.2.3.4\""
+        WHITESPACE@206..207 " "
+        GRAPH_PROJECT@207..239
+          PROJECT_KW@207..214 "project"
+          WHITESPACE@214..215 " "
+          MEMBER_EXPR@215..227
+            NAME_REF@215..216
+              IDENT@215..216 "a"
+            DOT@216..217 "."
+            IDENT@217..227 "DeviceName"
+          COMMA@227..228 ","
+          WHITESPACE@228..229 " "
+          MEMBER_EXPR@229..239
+            NAME_REF@229..230
+              IDENT@229..230 "b"
+            DOT@230..231 "."
+            IDENT@231..239 "RemoteIP"
+  WHITESPACE@239..240 "\n"

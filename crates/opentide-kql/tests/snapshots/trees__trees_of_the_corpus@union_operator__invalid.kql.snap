@@ -1,0 +1,21 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/union_operator__invalid.kql
+---
+SOURCE_FILE@0..53
+  COMMENT@0..30 "// prod:union_operator invalid"
+  WHITESPACE@30..31 "\n"
+  QUERY@31..53
+    TABULAR_EXPRESSION@31..53
+      TABULAR_SOURCE@31..44
+        TABLE_REF@31..44
+          IDENT@31..44 "SecurityEvent"
+      WHITESPACE@44..45 " "
+      PIPE@45..46 "|"
+      WHITESPACE@46..47 " "
+      UNION_OPERATOR@47..53
+        UNION_KW@47..52 "union"
+        WHITESPACE@52..53 "\n"
+        TABLE_REF@53..53
+52..53: expected a name (expected QUOTED_IDENT, L_PAREN, L_BRACKET, STAR)

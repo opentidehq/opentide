@@ -1,0 +1,14 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/control_command__valid.kql
+---
+SOURCE_FILE@0..43
+  COMMENT@0..29 "// prod:control_command valid"
+  WHITESPACE@29..30 "\n"
+  CONTROL_COMMAND@30..42
+    DOT@30..31 "."
+    IDENT@31..35 "show"
+    WHITESPACE@35..36 " "
+    IDENT@36..42 "tables"
+  WHITESPACE@42..43 "\n"
