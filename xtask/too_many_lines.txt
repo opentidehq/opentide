@@ -47,7 +47,6 @@ crates/opentide-cli/src/mcp/queries.rs offline
 crates/opentide-cli/src/mcp/queries.rs run_query
 crates/opentide-cli/src/mcp/resources.rs index
 crates/opentide-cli/src/mcp/resources.rs object_vocabularies
-crates/opentide-cli/src/render/codeframe.rs diagnostic_lines
 crates/opentide-cli/src/tui/app.rs fill_tree
 crates/opentide-cli/src/tui/configuration.rs platform_cards
 crates/opentide-cli/src/tui/detail.rs object_page
