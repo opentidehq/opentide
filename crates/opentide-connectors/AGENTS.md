@@ -22,6 +22,7 @@ host is `bindings/python/src/plugins.rs`, the plugin API `src/opentide/plugins.p
 | `runtime.rs` | `block_on` (a runtime per call, for the synchronous CLI), `fan_out` over tenants (bounded, ordered, cancellable), `cancel_when` (Ctrl-C) |
 | `progress.rs` | `tenant` progress events (`OPENTIDE_PROGRESS=json`) |
 | `answer.rs` | `Answer`: a tenant's answer read whole (status, type, bytes, time to headers), `exchange`; `describe_answer` for one that is not the API's JSON (a gateway's page), quoting its title or body with Rust's `{:?}` |
+| `reply.rs` | The typed read of an answer (#1951): `Answer::read` reads a body as one object type (its default for JSON of another shape, `None` when it is not JSON), `lenient`/`object`/`object_or_none` are the `deserialize_with` of a member whose wrong type is a member that is not there, and `Member` keeps one as the JSON it holds (`null` apart from absent), so a platform's `Deserialize` types decode the answers its `.get("key")` chains did |
 | `text.rs` | `json_text`: a JSON value from an answer as text, where a client puts it into a message or a text field (a string as it is, anything else as its compact JSON) |
 | `encode.rs` | Query strings and form bodies as `requests` encodes them (`quote_plus`), through `percent-encoding`; `quote(text, safe)` for a path |
 | `token.rs` |
