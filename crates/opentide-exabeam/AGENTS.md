@@ -6,8 +6,18 @@ opentide never does, because `eql` is Elastic's: the language id is `exabeam`. E
 grammar and no parser, so the verdicts come from `check.rs`, a step-for-step port of the reference
 checker of opentidehq/specifications' `exabeam-1.0`; the fields, subjects, activity types and
 outcomes from Exabeam's Common Information Model (`data/catalogs/exabeam/`,
-`scripts/engine/sync_exabeam_catalog.py`). A tree on opentide-parse (`cst.rs`) drives highlighting.
+`scripts/engine/sync_exabeam_catalog.py`). A tree on opentide-parse (`parser.rs`) drives highlighting.
 Two profiles: `rule` and `search`. Design and conformance: `docs/engine/EXABEAM.md`.
+
+The files are the roles of ADR 0017's layout
+([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
+and `cargo xtask check-languages` holds them there. `lib.rs` is the API and its dispatch;
+`syntax.rs` the kinds and the rowan language, `lexer.rs` the context-free lexer (the pieces),
+`parser.rs` the grammar on opentide-parse that glues them into tokens and builds the tree,
+`highlight.rs` the captures read from that tree, `check.rs` the verdicts (the reference
+checker's port, which reads the text, not the tree), `assist.rs` hover and completion,
+`catalog.rs` and `catalog_model.rs` the Common Information Model. Beside the canonical tests:
+`tests/reference.rs`, `tests/conformance.rs`, `tests/captures.rs` and `tests/content_hub.rs`.
 
 ## Place
 
@@ -33,7 +43,11 @@ cargo nextest run --profile fast -p opentide-exabeam
 
 `tests/reference.rs` and `tests/conformance.rs` hold the engine to the reference checker;
 `tests/trees.rs` (snapshots), `tests/captures.rs` and `tests/keywords.rs` the tree and its
-highlighting; `tests/long_runs.rs` the length guards. `tests/content_hub.rs` measures Exabeam's
+highlighting; `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` the lexer and the parser over
+every `.exabeam` file of `crates/testdata` (the pieces tile it, the tree holds every byte, no
+toolkit guard fires, a query no one broke parses clean); `tests/parser_depth.rs` the tree's
+`MAX_DEPTH` (512 levels on a 1 MB stack, then one `TooDeep`) and flat chains;
+`tests/long_runs.rs` the length guards. `tests/content_hub.rs` measures Exabeam's
 published correlation rules, which may not be redistributed: it is ignored and reads a local
 checkout.
 

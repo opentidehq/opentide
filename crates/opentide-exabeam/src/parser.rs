@@ -1,24 +1,23 @@
 //! The Exabeam Query Language's concrete syntax tree: a parser over
 //! [`opentide_parse`] that accepts what `grammars/tree-sitter-opentide-exabeam`
-//! accepts, and the highlight captures read from the tree.
+//! accepts. The highlight captures read from the tree are
+//! [`crate::highlight`]'s.
 //!
 //! Diagnostics do not come from here: [`crate::check`] follows the
 //! specification's reference checker, and its verdicts decide what is an
 //! error. The tree is for highlighting, so it recovers rather than reports.
 //!
-//! The grammar lexes by what its state expects ([`crate::syntax`]): each rule
+//! The grammar lexes by what its state expects ([`crate::lexer`]): each rule
 //! here names the tokens valid where it reads one ([`T`]), and [`next`] picks
 //! among them as tree-sitter does: the longest match, then a literal over a
 //! pattern, then the token the grammar defines first. A run of `AND` (or `OR`)
 //! is one flat node, so a 20,000-term chain is not 20,000 levels deep.
 
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, lex};
-use opentide_core::ByteSpan;
+use crate::lexer::lex;
+use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{Grammar, Input, LastParse, Parse, Parser, build, debug_errors, debug_tree};
-use regex::Regex;
-use rowan::{NodeOrToken, TextSize, WalkEvent};
+use rowan::TextSize;
 use std::rc::Rc;
-use std::sync::OnceLock;
 
 /// Nesting deeper than this is one error. The analysis' own limit is 200
 /// levels ([`crate::check`]), and the floor this parser keeps is
@@ -184,7 +183,7 @@ const FOREACH_BODY: [T; 13] = cat(&[&STATEMENT_START, &[RBRACKET]]);
 const VALUE_OR_COMPARISON: [T; 11] = cat(&[&VALUE, &COMPARISONS]);
 
 /// The length of the number `text` starts with: `[+-]?[0-9]+(\.[0-9]+)?`.
-fn number_len(text: &[u8]) -> usize {
+pub(crate) fn number_len(text: &[u8]) -> usize {
     let digits = |s: &[u8]| s.iter().take_while(|b| b.is_ascii_digit()).count();
     let sign = usize::from(matches!(text.first(), Some(b'+' | b'-')));
     let rest = text.get(sign..).unwrap_or_default();
@@ -751,165 +750,6 @@ fn context_table(p: &mut Parser<'_>, top: bool) {
     if table(p) && eat(p, after_term(top, AfterTerm::Dot), DOT) {
         table(p);
     }
-}
-
-// ---------------------------------------------------------------------------
-// What the editor reads from the tree.
-
-fn span(range: rowan::TextRange) -> ByteSpan {
-    ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
-}
-
-/// An IPv4 or IPv6 address, as `highlights.scm` matches one.
-fn is_address(text: &str) -> bool {
-    static ADDRESS: OnceLock<Regex> = OnceLock::new();
-    #[expect(
-        clippy::expect_used,
-        reason = "a regex literal: an invalid pattern fails every test that reaches it"
-    )]
-    let address = ADDRESS.get_or_init(|| {
-        Regex::new(r"^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}|([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f.]*(%[^%]+)?)$")
-            .expect("regex")
-    });
-    address.is_match(text)
-}
-
-/// A value that is a name: `true`, `false`, `null`, or a string.
-fn name_value(text: &str) -> &'static str {
-    if text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false") {
-        "boolean"
-    } else if text.eq_ignore_ascii_case("null") {
-        "constant"
-    } else {
-        "string"
-    }
-}
-
-/// A bare value: `@field`, an address, or a string.
-fn bare_value(text: &str) -> &'static str {
-    if text.starts_with('@') {
-        "variable"
-    } else if is_address(text) {
-        "constant"
-    } else {
-        "string"
-    }
-}
-
-fn is_one_of(text: &str, names: &[&str]) -> bool {
-    names.iter().any(|n| text.eq_ignore_ascii_case(n))
-}
-
-/// What to do with a node: one capture for all of it, none for any of it,
-/// or look inside.
-enum Read {
-    Capture(&'static str),
-    Skip,
-    Inside,
-}
-
-fn node_read(node: &SyntaxNode) -> Read {
-    let parent = node.parent().map(|p| p.kind());
-    let text = || node.text().to_string();
-    Read::Capture(match node.kind() {
-        K::Keyword => "keyword",
-        K::EqEq | K::LtEq | K::GtEq => "operator",
-        K::NotEqual => "error",
-        K::FieldName => "property",
-        K::TableName | K::ContextTable => "type",
-        K::Alias => "variable",
-        // `highlights.scm` marks a free-text `*` as an error, but the
-        // free text's own capture, on the same span, comes first.
-        K::FreeText => "string",
-        K::Identifier => match parent {
-            Some(K::Call) if node.prev_sibling().is_none() => {
-                if is_one_of(&text(), &["rgx", "rgxi", "wld", "wldi"]) {
-                    "function.builtin"
-                } else {
-                    "error"
-                }
-            }
-            Some(K::Aggregate) => {
-                if is_one_of(
-                    &text(),
-                    &["count", "min", "max", "sum", "avg", "rgx_extract"],
-                ) {
-                    "function.builtin"
-                } else {
-                    "error"
-                }
-            }
-            Some(K::Call) => "error",
-            Some(K::FieldTerm | K::List) => name_value(&text()),
-            _ => return Read::Skip,
-        },
-        K::Number => {
-            if parent == Some(K::Call) {
-                "error"
-            } else {
-                "number"
-            }
-        }
-        K::BareWord => match parent {
-            Some(K::FieldTerm | K::List) => bare_value(&text()),
-            Some(K::Call) => "error",
-            _ => return Read::Skip,
-        },
-        K::Bound => {
-            let t = text();
-            if number_len(t.as_bytes()) == t.len() {
-                "number"
-            } else {
-                "constant"
-            }
-        }
-        K::TextWord => return Read::Skip,
-        _ => return Read::Inside,
-    })
-}
-
-fn token_capture(token: &SyntaxToken) -> Option<&'static str> {
-    Some(match token.kind() {
-        K::String => "string",
-        K::Colon | K::Eq | K::Lt | K::Gt | K::Star => "operator",
-        K::Pipe => "operator.pipe",
-        K::LParen | K::RParen | K::LBracket | K::RBracket | K::LBrace | K::RBrace => {
-            "punctuation.bracket"
-        }
-        K::Comma | K::Dot => "punctuation.delimiter",
-        _ => return None,
-    })
-}
-
-fn captures_of(root: &SyntaxNode) -> Vec<(ByteSpan, &'static str)> {
-    let mut out = Vec::new();
-    let mut walk = root.preorder_with_tokens();
-    while let Some(event) = walk.next() {
-        match event {
-            WalkEvent::Enter(NodeOrToken::Node(node)) => match node_read(&node) {
-                Read::Capture(capture) => {
-                    out.push((span(node.text_range()), capture));
-                    walk.skip_subtree();
-                }
-                Read::Skip => walk.skip_subtree(),
-                Read::Inside => {}
-            },
-            WalkEvent::Enter(NodeOrToken::Token(token)) => {
-                if let Some(capture) = token_capture(&token) {
-                    out.push((span(token.text_range()), capture));
-                }
-            }
-            WalkEvent::Leave(_) => {}
-        }
-    }
-    out
-}
-
-/// The highlight spans of `source`'s tree, in source order and not
-/// overlapping: `(span, HighlightSpec capture)`.
-#[must_use]
-pub fn highlight_captures(source: &str) -> Vec<(ByteSpan, &'static str)> {
-    captures_of(&parse_memo(source).0)
 }
 
 /// Whether the parser found a syntax error in `source`. Not the verdict of

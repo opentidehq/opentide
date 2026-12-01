@@ -26,14 +26,14 @@ Read `crates/opentide-parse/AGENTS.md` before changing a parser: the toolkit's i
 | Part | Where |
 |------|-------|
 | `SyntaxKind` (token kinds first, below `TokenSet::CAPACITY`, 512, then node kinds), `Lang` (the `rowan::Language`), `SyntaxNode`/`SyntaxToken` | `src/syntax.rs`; SPL `src/syntax/kind.rs` |
-| The lexer: whitespace and comments are trivia kinds, never `skip`ped | `src/lexer.rs` (KQL, ES\|QL, EQL, CQL, YARA-L, Datadog, Lucene, kuery, Falco); SPL `src/syntax/lexer.rs`; Exabeam in `src/syntax.rs`. CQL and ES\|QL lex by context (modes), Lucene by hand without logos; Exabeam's lexer is context-free and its parser glues the pieces |
-| The grammar: one function per production, `Marker`s, `enter`/`exit` around every recursive rule | `src/parser.rs` or `src/parser/`; SPL `src/syntax/parser.rs`; Falco and Exabeam `src/cst.rs` |
+| The lexer: whitespace and comments are trivia kinds, never `skip`ped | `src/lexer.rs` (KQL, ES\|QL, EQL, CQL, YARA-L, Datadog, Lucene, kuery, Falco); SPL `src/syntax/lexer.rs`; Exabeam `src/lexer.rs` too. CQL and ES\|QL lex by context (modes), Lucene by hand without logos; Exabeam's lexer is context-free and its parser glues the pieces |
+| The grammar: one function per production, `Marker`s, `enter`/`exit` around every recursive rule | `src/parser.rs` or `src/parser/`; SPL `src/syntax/parser.rs`; Falco `src/cst.rs` |
 | `src/<lang>.ungram`, and `src/generated/ast.rs` that `cargo xtask codegen` writes from it (`codegen --check` in CI) | KQL, SPL, ES\|QL, EQL, CQL, YARA-L, Datadog, Falco; kuery, Lucene and Exabeam have none (small trees, or highlighting only) |
 | `KEYWORDS`: the keywords and punctuation the TextMate grammar lists, each with its HighlightSpec capture | `crates/opentide-highlight/src/keywords/<lang>.rs`, every query language |
 
 A language has one tree per query: the checks, the highlight and the assists read the same rowan
 tree, in one walk (ADR 0014 §5a). Exabeam, which keeps a hand-written verdict parser (the port of
-the specification's reference checker) beside a CST (`src/cst.rs`) for highlighting and fields,
+the specification's reference checker) beside a CST (`src/parser.rs`) for highlighting and fields,
 is an exception (#1612), not a model. So is Falco's port of libsinsp's parser: one parse serves
 Falco's highlighting, which reads the tree's kinds, and its checks, which read libsinsp's AST off
 the tree's typed AST (`src/lower.rs`), but the port still reads a syntax error (whose message is
