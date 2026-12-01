@@ -705,12 +705,13 @@ fn write(
             }
         }
         if changed {
-            deploy_state::save_shard(&mut shard)
+            shard
+                .save()
                 .map_err(|error| format!("{}: {error}", shard.path.display()))?;
         }
         shard_file = Some(display(&shard.path, workspace));
     }
-    deploy_state::write_durable(path, edited)
+    opentide_workspace::fs::write_durable(path, edited)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     Ok((shard_file, changed))
 }

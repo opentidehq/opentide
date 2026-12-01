@@ -25,7 +25,7 @@ use indexmap::IndexMap;
 use opentide_compile::git::GitError;
 use opentide_workspace::OsFs;
 
-use super::deploy_state::{self, Shard, StateError};
+use super::deploy_state::{Shard, StateError};
 use super::result::{ExitCode, Status};
 use super::{Report, counted};
 use crate::env::Env;
@@ -221,7 +221,7 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
         if let Some(parent) = tip.path.parent() {
             std::fs::create_dir_all(parent).map_err(ReplayError::Io)?;
         }
-        deploy_state::save_shard(&mut tip).map_err(ReplayError::Io)?;
+        tip.save().map_err(ReplayError::Io)?;
         if tip.platforms.is_empty() {
             result.removed.push(path.to_owned());
         } else {
