@@ -37,7 +37,7 @@ use crate::connector::{
     QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
-use crate::reply::{Lenient, Member, Obj, lenient};
+use crate::reply::{Lenient, Member, Obj, lenient, object_or_none};
 use crate::retry::RetryPolicy;
 use crate::{Credential, HttpSettings};
 
@@ -1776,15 +1776,25 @@ fn write_failed(
     Ok(None)
 }
 
+/// What Kibana answers to a call it refuses: a `message`.
+#[derive(Default, Deserialize)]
+struct KibanaError {
+    #[serde(default)]
+    message: Member,
+}
+
 /// Kibana's `message`, else the body's text.
 fn kibana_error(answer: &Answer) -> String {
-    match answer.quotable_json() {
-        Some(body) => match body.get("message").filter(|m| m.is_filled()) {
-            Some(message) if body.as_object().is_some() => Json::to_text(message),
-            _ => answer.text(),
-        },
-        None => answer.text(),
-    }
+    answer
+        .read::<KibanaError>()
+        .and_then(|error| {
+            error
+                .message
+                .get()
+                .filter(|message| message.is_filled())
+                .map(|message| Json::to_text(&answer.quoted(message)))
+        })
+        .unwrap_or_else(|| answer.text())
 }
 
 /// The rule lookup's answer when it fails the tenant: a 401 or 403 (the
@@ -2099,6 +2109,41 @@ fn total(hits: &Hits) -> i64 {
     }
 }
 
+/// What Elasticsearch answers to a call that names a missing index: an
+/// `error`, and the `root_cause` it may wrap.
+#[derive(Default, Deserialize)]
+struct NotFound {
+    #[serde(default, deserialize_with = "object_or_none")]
+    error: Option<MissingIndex>,
+}
+
+/// The `error` of a [`NotFound`], or one of its `root_cause`: a `type`, and the
+/// `index` and `resource.id` it names (those that are text).
+#[derive(Default, Deserialize)]
+struct MissingIndex {
+    #[serde(default, rename = "type", deserialize_with = "lenient")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    index: Option<String>,
+    #[serde(default, rename = "resource.id", deserialize_with = "lenient")]
+    resource: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    root_cause: Vec<Lenient<Obj<MissingIndex>>>,
+}
+
+impl MissingIndex {
+    /// Whether it is the `index_not_found_exception` of `index`: of no other
+    /// index it names.
+    fn is_missing(&self, index: &str) -> bool {
+        self.kind.as_deref() == Some("index_not_found_exception")
+            && self
+                .index
+                .iter()
+                .chain(&self.resource)
+                .all(|name| name == index)
+    }
+}
+
 /// Whether `answer` is Elasticsearch's 404 for `index`, an index that does not
 /// exist (`index_not_found_exception`, at the error or in its root cause). When
 /// the error names the index (`index`, or `resource.id`), it must be `index`: a
@@ -2108,28 +2153,14 @@ fn is_index_not_found(answer: &Answer, index: &str) -> bool {
     if answer.status != 404 {
         return false;
     }
-    let Some(body) = answer.json() else {
+    let Some(NotFound { error: Some(error) }) = answer.read::<NotFound>() else {
         return false;
     };
-    let Some(error) = body.get("error") else {
-        return false;
-    };
-    let is_missing = |value: &Json| {
-        let missing = matches!(
-            value.get("type"),
-            Some(Json::Str(kind)) if kind == "index_not_found_exception"
-        );
-        let names = |key: &str| match value.get(key) {
-            Some(Json::Str(name)) => Some(name.clone()),
-            _ => None,
-        };
-        missing
-            && names("index")
-                .into_iter()
-                .chain(names("resource.id"))
-                .all(|name| name == index)
-    };
-    is_missing(error) || list(error.get("root_cause")).iter().any(is_missing)
+    error.is_missing(index)
+        || error
+            .root_cause
+            .iter()
+            .any(|Lenient(Obj(cause))| cause.is_missing(index))
 }
 
 fn exceeds(total: i64, limit: usize) -> bool {
@@ -2155,13 +2186,6 @@ fn event_row(hit: &Json) -> Json {
         row = front;
     }
     Json::Object(row)
-}
-
-fn list(value: Option<&Json>) -> Vec<Json> {
-    match value {
-        Some(Json::Array(items)) => items.clone(),
-        _ => Vec::new(),
-    }
 }
 
 /// The rows of a search answer's `hits`: each hit that is an object,
