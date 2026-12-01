@@ -284,7 +284,7 @@ pub enum LoadErrorKind {
     /// The text is not YAML (the parser's error).
     Syntax,
     /// A tab where the indentation belongs: YAML indents with spaces. The
-    /// scanner's three ways of saying so are [`TAB_INDENTATION`].
+    /// scanner has three messages that say so; the loader maps them all here.
     TabIndentation,
     /// A mapping repeats a key.
     DuplicateKey,
