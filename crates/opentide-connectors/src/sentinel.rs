@@ -4,7 +4,8 @@
 //!
 //! Both sign in to Entra ID with the tenant's app registration
 //! ([`crate::entra`]: `azure_tenant_id`, `azure_client_id`,
-//! `azure_client_secret`), one token per tenant and resource (ARM's,
+//! `azure_client_secret`, or an OpenID Connect token in place of the
+//! secret), one token per tenant and resource (ARM's,
 //! Log Analytics'), kept in the connector's [`TokenCache`] until it is due
 //! for renewal. An API's `401` gets one new token and one resend.
 
@@ -22,7 +23,7 @@ use crate::connector::{
     Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
     RULE_UNCHANGED, Row, TenantContext, kql_with_limit, probe_verdict,
 };
-use crate::entra::CredentialNames;
+use crate::entra::{CredentialNames, FederationNames};
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::RetryPolicy;
@@ -34,9 +35,17 @@ pub const PLATFORM: &str = "sentinel";
 
 /// The tenant setup's names for the app registration.
 pub const CREDENTIALS: CredentialNames = CredentialNames {
+    auth: "auth",
     tenant_id: "azure_tenant_id",
     client_id: "azure_client_id",
     client_secret: "azure_client_secret",
+    federation: FederationNames {
+        token: "azure_federated_token",
+        token_file: "azure_federated_token_file",
+        request_url: "azure_oidc_request_url",
+        request_token: "azure_oidc_request_token",
+        audience: "azure_oidc_audience",
+    },
 };
 /// Azure Resource Manager.
 pub const ARM_ENDPOINT: &str = "https://management.azure.com";
@@ -335,9 +344,10 @@ impl Sentinel {
         request: &QueryRequest,
     ) -> Result<QueryOutcome, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
-        for key in ["azure_tenant_id", "azure_client_id", "azure_client_secret"] {
+        for key in [CREDENTIALS.tenant_id, CREDENTIALS.client_id] {
             cx.tenant.secret(key)?;
         }
+        crate::entra::source(cx, CREDENTIALS)?;
         let workspace = cx.tenant.secret("workspace_id")?.expose().to_owned();
         let sent = kql_with_limit(&request.text, request.limit);
         let mut body = Object::new();
