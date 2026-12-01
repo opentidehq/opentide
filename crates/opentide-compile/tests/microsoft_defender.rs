@@ -120,6 +120,20 @@ fn the_complete_blocks_create_request_is_the_golden() {
     );
 }
 
+/// A block with no `alert.grouping` and no `incident` sends Graph's
+/// defaults for both, so an update resets what the YAML no longer sets
+/// (#1891, the specification's minimal golden).
+#[test]
+fn the_minimal_blocks_update_request_is_the_golden() {
+    let text = fixture("microsoft-defender-minimal.yaml");
+    let (body, warnings, id) = compiled(&text, &[], "contoso");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        request("PATCH", &rule_url(&id), body),
+        fixture("rule-microsoft-defender-minimal.update.api.json")
+    );
+}
+
 #[test]
 fn a_tenants_exclusion_is_appended_to_the_query() {
     let text = fixture("microsoft-defender-complete.yaml");

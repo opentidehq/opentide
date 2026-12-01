@@ -1,0 +1,29 @@
+# A registry value mapped without its key. Expected constraint code: microsoft_defender_entity_identifier.
+name: Microsoft Defender invalid block (rule-microsoft-defender-registry-key.yaml)
+metadata:
+  uuid: 00000000-0000-4000-8003-0000000000d7
+  schema: rule::1.1
+  version: 1
+  created: "2026-12-01"
+  modified: "2026-12-01"
+  tlp: clear
+description: |
+  Invalid Microsoft Defender block fixture: Graph refuses a registryValues mapping without keyColumn.
+status: STAGING
+response:
+  alert_severity: Medium
+configurations:
+  microsoft_defender:
+    enabled: true
+    schema: platform::microsoft_defender::1.0
+    status: STAGING
+    query: |
+      DeviceRegistryEvents
+      | project Timestamp, ReportId, DeviceId, RegistryKey, RegistryValueName
+    schedule:
+      frequency: 1H
+    entities:
+      hosts:
+        - device_id: DeviceId
+      registry_values:
+        - value_name: RegistryValueName
