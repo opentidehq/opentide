@@ -3383,6 +3383,94 @@ mod tests {
     }
 
     #[test]
+    fn kibana_says_its_message_when_it_is_filled_else_the_body() {
+        let said = |text: &str| kibana_error(&crate::answer::answer_to_bearer(text));
+        for (body, expected) in [
+            (r#"{"message":"m"}"#, "m"),
+            (r#"{"message":7}"#, "7"),
+            (r#"{"message":["a",1]}"#, r#"["a",1]"#),
+            (r#"{"message":{"k":"v"}}"#, r#"{"k":"v"}"#),
+            (r#"{"message":false}"#, "false"),
+        ] {
+            assert_eq!(said(body), expected, "{body}");
+        }
+        for body in [
+            r#"{"message":""}"#,
+            r#"{"message":null}"#,
+            r#"{"message":[]}"#,
+            r#"{"message":{}}"#,
+            "{}",
+            "[1]",
+            r#"[{"message":"m"}]"#,
+            "null",
+            "7",
+            r#""x""#,
+            "<html>",
+            "",
+        ] {
+            assert_eq!(said(body), body, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_missing_index_is_told_by_the_types_it_names_and_the_names_that_are_text() {
+        let found = |body: &str| {
+            let mut answer = crate::answer::answer_to_bearer(body);
+            answer.status = 404;
+            is_index_not_found(&answer, "idx")
+        };
+        for (body, expected) in [
+            (
+                r#"{"error":{"type":"index_not_found_exception","index":7}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"type":"index_not_found_exception","index":null,"resource.id":["idx"]}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"type":"index_not_found_exception","index":"idx","resource.id":"idx"}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"type":"index_not_found_exception","index":"idx","resource.id":"other"}}"#,
+                false,
+            ),
+            (r#"{"error":{"type":["index_not_found_exception"]}}"#, false),
+            (
+                r#"{"error":{"type":null,"root_cause":[{"type":"index_not_found_exception"}]}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"root_cause":[1,"x",null,{"type":"index_not_found_exception","index":"other"},{"type":"index_not_found_exception","index":"idx"}]}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"root_cause":{"type":"index_not_found_exception"}}}"#,
+                false,
+            ),
+            (
+                r#"{"error":{"root_cause":[[{"type":"index_not_found_exception"}]]}}"#,
+                false,
+            ),
+            (
+                r#"{"error":{"root_cause":"index_not_found_exception"}}"#,
+                false,
+            ),
+            (r#"{"error":[{"type":"index_not_found_exception"}]}"#, false),
+            (
+                r#"{"error":{"root_cause":[{"root_cause":[{"type":"index_not_found_exception"}]}]}}"#,
+                false,
+            ),
+            (r#"{"error":null}"#, false),
+            ("[1]", false),
+            ("null", false),
+        ] {
+            assert_eq!(found(body), expected, "{body}");
+        }
+    }
+
+    #[test]
     fn kibana_errors_do_not_quote_the_bearer() {
         use crate::answer::{TEST_BEARER, answer_to_bearer};
         let answer = answer_to_bearer(&format!(r#"{{"message":"no access for {TEST_BEARER}"}}"#));
