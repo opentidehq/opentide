@@ -1,0 +1,96 @@
+//! The Datadog compiler reads the block through `DatadogConfig`, the model
+//! `opentide validate` checks it with (#1951). The bodies it sends are the
+//! ones the compiler sent when it read the block as `Json` (`CASES`: every
+//! field of the model, written out of the model's order on purpose, under the
+//! block's status on a tenant, in a dry run and under `PREVIEW`), and a block
+//! the model refuses fails at the field it names.
+
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use opentide_compile::datadog::{self, compile_rule};
+use opentide_compile::strategy::StatusStrategy;
+use opentide_compile::{CompileError, Json, Owned, Rule};
+use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+
+const UUID: &str = "00000000-0000-4000-8004-000000000902";
+
+/// The rule around a block: a description with template braces, techniques
+/// and a response with a procedure, which the compile reads beside the block.
+fn rule_text(block: &str) -> String {
+    format!(
+        "name: Typed rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+         created: \"2026-01-01\"\n  modified: \"2026-01-02\"\n  tlp: clear\ndescription: Uses \
+         {{{{x}}}} braces.\ntechniques: [T1110.001, T1078, T1110]\nresponse:\n  alert_severity: \
+         High\n  procedure:\n    analysis: Look at {{{{the user}}}}.\n    containment: Reset it.\n\
+         configurations:\n  datadog:\n    schema: platform::datadog::1.0\n{block}"
+    )
+}
+
+fn workspace(rule: &str) -> Workspace {
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/ws/.opentide/configurations/platforms");
+    fs.create_dir("/ws/objects/rules");
+    fs.write("/ws/objects/rules/r.yaml", rule.to_owned());
+    Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        Options {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap()
+}
+
+fn tenant() -> Json {
+    serde_json::from_value::<Json>(serde_json::json!({
+        "name": "datadog-eu",
+        "setup": {
+            "site": "datadoghq.eu",
+            "tags": ["managed-by:opentide", "team:soc"],
+            "notifications": {"soc": "@slack-soc-alerts"},
+        },
+    }))
+    .unwrap()
+}
+
+/// The bodies of the rule around `block`: on a tenant under the block's
+/// status, in a dry run, and under `PREVIEW` on the tenant, a line each; or
+/// the error the first of them fails with.
+fn compile(block: &str) -> Result<String, CompileError> {
+    let workspace = workspace(&rule_text(block));
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    );
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let object = index.get("rule", UUID).unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    let tenant = tenant();
+    let deployed = datadog::compile_deployment(&cx, &rule, Some(&tenant))?;
+    let dry = datadog::compile_deployment(&cx, &rule, None)?;
+    let preview = compile_rule(&cx, &rule, StatusStrategy::Preview, Some(&tenant))?;
+    Ok(format!(
+        "{}\n{}\n{}",
+        deployed.body.to_compact(),
+        dry.body.to_compact(),
+        preview.body.to_compact()
+    ))
+}
+
+include!("datadog_typed/cases.rs");
+
+#[test]
+fn the_bodies_are_those_the_json_reader_sent() {
+    for (name, block, expected) in CASES {
+        let sent = compile(block).unwrap();
+        assert_eq!(sent, *expected, "{name}");
+    }
+}
