@@ -525,7 +525,7 @@ mod tests {
     #[test]
     fn open_range_bounds_are_refused_with_a_rewrite() {
         let found = |q: &str| {
-            crate::analyze_dialect(q, crate::Dialect::Graylog)
+            crate::analyze_with(q, crate::Dialect::Graylog)
                 .diagnostics
                 .into_iter()
                 .filter(|d| d.code == codes::GRAYLOG_OPEN_RANGE)
@@ -546,7 +546,7 @@ mod tests {
         assert!(both[0].0.ends_with("write `_exists_:é`"), "{both:?}");
         assert!(found("bytes:[1 TO 5]").is_empty());
         assert!(
-            crate::analyze_dialect("bytes:[1 TO *]", crate::Dialect::Elastic)
+            crate::analyze_with("bytes:[1 TO *]", crate::Dialect::Elastic)
                 .diagnostics
                 .iter()
                 .all(|d| d.code != codes::GRAYLOG_OPEN_RANGE)

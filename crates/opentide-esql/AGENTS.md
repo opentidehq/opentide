@@ -2,7 +2,7 @@
 
 The ES|QL engine for Elastic Security `esql` rules: parse, Elastic's generated function and
 command catalog (`data/catalogs/esql/`, `scripts/engine/sync_esql_catalog.py`), stack-version
-checks (`analyze_for` with a `StackTarget`), output columns, indices and ECS checks,
+checks (`analyze_with` with a `StackTarget`), output columns, indices and ECS checks,
 highlighting, hover, completion and signature help.
 
 ## Place

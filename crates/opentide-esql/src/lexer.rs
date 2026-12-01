@@ -296,7 +296,9 @@ fn block_comment(rest: &str, budget: &mut usize) -> Option<usize> {
 
 /// A string literal at the start of `rest` (which begins with `"`): a
 /// triple-quoted one on one line, or a double-quoted one with escapes. With
-/// none, whether the double-quoted reading ran to the end of `rest`.
+/// none, whether the double-quoted reading ran to the end of `rest` (a
+/// backslash that is its last byte is such a reading: it has nothing to
+/// escape, and nothing after it to stop at).
 fn string(rest: &str) -> Result<usize, bool> {
     let bytes = rest.as_bytes();
     if rest.starts_with("\"\"\"") {
@@ -318,6 +320,7 @@ fn string(rest: &str) -> Result<usize, bool> {
     while let Some(&b) = bytes.get(i) {
         match b {
             b'"' => return Ok(i + 1),
+            b'\\' if i + 1 == bytes.len() => return Err(true),
             b'\\' if bytes.get(i + 1).is_some_and(|&n| n != b'\n') => i += 2,
             b'\\' | b'\r' | b'\n' => return Err(false),
             _ => i += 1,
@@ -619,6 +622,38 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// What `no_string_close` rests on: a reading that ran to the end of the text
+    /// (`Err(true)`) means no later `"` closes one either. Every text of up to
+    /// eight bytes of quotes, backslashes, line breaks and a letter.
+    #[test]
+    fn a_reading_to_the_end_leaves_no_later_string() {
+        let alphabet = ['"', '\\', 'a', '\n', '\r'];
+        let mut ran_to_the_end = 0;
+        for len in 1..=8_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                for (at, _) in source.match_indices('"') {
+                    if string(crate::cut(&source, at, source.len())) != Err(true) {
+                        continue;
+                    }
+                    ran_to_the_end += 1;
+                    for (later, _) in source.match_indices('"').filter(|&(l, _)| l > at) {
+                        assert!(
+                            string(crate::cut(&source, later, source.len())).is_err(),
+                            "{source:?}: {at}, {later}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(ran_to_the_end > 1_000, "{ran_to_the_end}");
+        // A backslash that ends the text ran to the end; one before a line break did not.
+        assert_eq!(string("\"a\\"), Err(true));
+        assert_eq!(string("\"a\\\n"), Err(false));
     }
 
     #[test]

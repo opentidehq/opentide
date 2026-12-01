@@ -220,7 +220,7 @@ mod tests {
             let direct: Vec<_> = lucene
                 .iter()
                 .map(|source| {
-                    let r = opentide_lucene::analyze_dialect(source, dialect);
+                    let r = opentide_lucene::analyze_with(source, dialect);
                     (r.diagnostics, r.tokens)
                 })
                 .collect();
@@ -283,7 +283,7 @@ mod tests {
             let direct: Vec<_> = esql
                 .iter()
                 .map(|source| {
-                    let r = opentide_esql::analyze_for(source, target);
+                    let r = opentide_esql::analyze_with(source, target);
                     (r.diagnostics, r.tokens)
                 })
                 .collect();

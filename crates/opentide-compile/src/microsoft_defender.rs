@@ -12,7 +12,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use opentide_schema::objects::platform::microsoft_defender::{
-    ACTIONS, DEVICE_GROUPS, Duration, ENTITY_KINDS, GROUPINGS, Kind, PLATFORM,
+    ACTIONS, DEVICE_GROUPS, DefenderAlert, DefenderGrouping, Duration, ENTITY_KINDS, Kind,
+    MicrosoftDefenderConfig, PLATFORM,
 };
 
 use crate::Context;
@@ -22,6 +23,7 @@ use crate::json::{Json, Object};
 use crate::kql;
 use crate::rule::{CompileError, Rule, canonical_uuid};
 use crate::strategy::StatusStrategy;
+use crate::typed;
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Microsoft Defender";
@@ -81,11 +83,8 @@ fn severity(name: &str) -> Result<&'static str, CompileError> {
 }
 
 /// A string the block sets, not empty.
-fn text<'j>(value: Option<&'j Json>, key: &str) -> Option<&'j str> {
-    value
-        .and_then(|value| value.get(key))
-        .and_then(Json::as_str)
-        .filter(|text| !text.is_empty())
+fn set(value: Option<&String>) -> Option<&str> {
+    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// A block's warnings: `(code, message)`.
@@ -219,6 +218,11 @@ pub fn status(cx: &Context<'_>, block: &Json) -> Result<&'static str, CompileErr
         .get("status")
         .and_then(Json::as_str)
         .unwrap_or_default();
+    graph_status(cx, status)
+}
+
+/// [`status`] of the block's `status` text.
+fn graph_status(cx: &Context<'_>, status: &str) -> Result<&'static str, CompileError> {
     Ok(
         if deploy::strategy(cx, DISPLAY, status)? == StatusStrategy::Disablement {
             "disabled"
@@ -240,6 +244,23 @@ fn block(rule: &Rule) -> Result<&Json, CompileError> {
         })
 }
 
+/// The rule's block as the model `opentide validate` checks it with
+/// (`MicrosoftDefenderConfig`, #1951; [`typed::read_block`]), and as the
+/// rule wrote it: a block the model refuses fails with the field path the
+/// rule wrote and the model's reason (`configurations.microsoft_defender
+/// .schedule: Field required`). The entity mappings and the actions are sent
+/// from the written block (`kinds`), and so are the exclusions, once the
+/// model has read them: through serde a non-finite float of a `let` would
+/// become `null` and its statement be dropped.
+///
+/// A block whose only faults are values a field's or the block's own check
+/// refuses (`read_block`'s note) is compiled as before: `validate` reports
+/// them.
+fn block_of(rule: &Rule) -> Result<(MicrosoftDefenderConfig, &Json), CompileError> {
+    let written = block(rule)?;
+    Ok((typed::read_block(written, PLATFORM, DISPLAY)?, written))
+}
+
 /// A `schedule` duration as Graph takes it.
 fn duration(value: &str, field: &str) -> Result<String, CompileError> {
     Duration::parse(value)
@@ -256,61 +277,67 @@ fn duration(value: &str, field: &str) -> Result<String, CompileError> {
 fn alert_template(
     cx: &Context<'_>,
     rule: &Rule,
-    block: &Json,
+    block: &MicrosoftDefenderConfig,
+    written: &Json,
 ) -> Result<(Object, Warnings), CompileError> {
-    let alert = block.get("alert").filter(|alert| !alert.is_null());
+    let alert: Option<&DefenderAlert> = block.alert.as_ref();
     let mut template = Object::new();
     template.insert(
         "title".into(),
-        text(alert, "title").unwrap_or(&rule.name).into(),
+        alert
+            .and_then(|alert| set(alert.title.as_ref()))
+            .unwrap_or(&rule.name)
+            .into(),
     );
     template.insert(
         "description".into(),
-        text(alert, "description")
+        alert
+            .and_then(|alert| set(alert.description.as_ref()))
             .unwrap_or(rule.description())
             .into(),
     );
-    let named = text(alert, "severity").or_else(|| {
-        rule.response()
-            .and_then(|response| response.get("alert_severity"))
-            .and_then(Json::as_str)
-            .filter(|name| !name.is_empty())
-    });
+    let named = alert
+        .and_then(|alert| set(alert.severity.as_ref()))
+        .or_else(|| {
+            rule.response()
+                .and_then(|response| response.get("alert_severity"))
+                .and_then(Json::as_str)
+                .filter(|name| !name.is_empty())
+        });
     template.insert(
         "severity".into(),
         severity(named.unwrap_or("Medium"))?.into(),
     );
-    if let Some(recommendation) = text(alert, "recommendation") {
+    if let Some(recommendation) = alert.and_then(|alert| set(alert.recommendation.as_ref())) {
         template.insert("recommendedActions".into(), recommendation.into());
     }
-    let own = strings(alert.and_then(|alert| alert.get("techniques")));
+    let own = alert
+        .and_then(|alert| alert.techniques.clone())
+        .unwrap_or_default();
     let ids = deploy::platform_techniques(cx, DISPLAY, rule, own)?;
     let (tactics, warnings) = tactics(cx, rule, &ids);
     if let Some(tactics) = tactics {
         template.insert("tactics".into(), tactics);
     }
-    if let Some(mappings) = kinds(block, "entities", &ENTITY_KINDS) {
+    if let Some(mappings) = kinds(written, "entities", &ENTITY_KINDS) {
         template.insert("entityMappings".into(), mappings);
     }
-    if let Some(Json::Object(details)) = alert.and_then(|alert| alert.get("custom_details"))
-        && !details.is_empty()
+    if let Some(details) = alert
+        .and_then(|alert| alert.custom_details.as_ref())
+        .filter(|details| !details.is_empty())
     {
-        template.insert("customDetails".into(), Json::Object(details.clone()));
+        let details: Object = details
+            .iter()
+            .map(|(name, column)| (name.clone(), Json::from(column.as_str())))
+            .collect();
+        template.insert("customDetails".into(), Json::Object(details));
     }
     // Unset is `alert_per_event`, the kind Graph documents as the default:
     // an update that left it out would keep the kind a removed key set.
-    let grouping = text(alert, "grouping").unwrap_or(GROUPINGS[0].0);
-    let graph = GROUPINGS
-        .iter()
-        .find(|(name, _)| *name == grouping)
-        .map(|(_, graph)| *graph)
-        .ok_or_else(|| {
-            CompileError::failed(
-                DISPLAY,
-                &format!("alert.grouping {grouping:?} is not alert_per_event or single_alert"),
-            )
-        })?;
-    template.insert("eventGroupingKind".into(), graph.into());
+    let grouping = alert
+        .and_then(|alert| alert.grouping)
+        .unwrap_or(DefenderGrouping::AlertPerEvent);
+    template.insert("eventGroupingKind".into(), grouping.graph().into());
     Ok((template, warnings))
 }
 
@@ -321,60 +348,67 @@ pub fn body_with_warnings(
     rule: &Rule,
     tenant: &str,
 ) -> Result<(Json, Warnings), CompileError> {
-    let block = block(rule)?;
+    let (block, written) = block_of(rule)?;
     let mut body = Object::new();
     body.insert(
         "displayName".into(),
-        text(Some(block), "name").unwrap_or(&rule.name).into(),
+        Some(block.name.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&rule.name)
+            .into(),
     );
     body.insert("description".into(), rule.description().into());
-    body.insert("status".into(), status(cx, block)?.into());
-    let query = block
-        .get("query")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
+    body.insert("status".into(), graph_status(cx, &block.status)?.into());
     let mut condition = Object::new();
+    let exclusions = block
+        .exclusions
+        .as_ref()
+        .and_then(|_| written.get("exclusions"));
     condition.insert(
         "queryText".into(),
-        kql::compile_query(query, block.get("exclusions"), tenant).into(),
+        kql::compile_query(&block.query, exclusions, tenant).into(),
     );
     body.insert("queryCondition".into(), Json::Object(condition));
-    let schedule = block.get("schedule");
     let mut timing = Object::new();
     timing.insert(
         "frequency".into(),
-        duration(text(schedule, "frequency").unwrap_or_default(), "frequency")?.into(),
+        duration(&block.schedule.frequency, "frequency")?.into(),
     );
-    if let Some(lookback) = text(schedule, "lookback") {
+    if let Some(lookback) = set(block.schedule.lookback.as_ref()) {
         timing.insert("lookback".into(), duration(lookback, "lookback")?.into());
     }
     body.insert("schedule".into(), Json::Object(timing));
 
-    let (template, warnings) = alert_template(cx, rule, block)?;
+    let (template, warnings) = alert_template(cx, rule, &block, written)?;
     let mut detection = Object::new();
     detection.insert("alertTemplate".into(), Json::Object(template));
-    if let Some(actions) = kinds(block, "actions", &ACTIONS) {
+    if let Some(actions) = kinds(written, "actions", &ACTIONS) {
         detection.insert("automatedActions".into(), actions);
     }
-    if let Some(groups) = block
-        .get("scope")
-        .and_then(|scope| scope.get(DEVICE_GROUPS))
-        .filter(|groups| groups.is_filled())
+    if let Some(scope) = block
+        .scope
+        .as_ref()
+        .filter(|scope| !scope.device_groups.is_empty())
     {
-        let mut scope = Object::new();
-        scope.insert(
+        let mut organizational = Object::new();
+        organizational.insert(
             "deviceGroups".into(),
-            Json::Array(strings(Some(groups)).into_iter().map(Json::from).collect()),
+            Json::Array(
+                scope
+                    .device_groups
+                    .iter()
+                    .map(|group| Json::from(group.as_str()))
+                    .collect(),
+            ),
         );
-        detection.insert("organizationalScope".into(), Json::Object(scope));
+        detection.insert("organizationalScope".into(), Json::Object(organizational));
     }
     // Unset is `false`, Graph's default on create. On update Graph leaves an
     // omitted setting as it is, so a removed `incident` must say `false`.
     let exclude = block
-        .get("incident")
-        .and_then(|incident| incident.get("exclude_from_correlation"))
-        .and_then(Json::as_bool)
-        .unwrap_or(false);
+        .incident
+        .as_ref()
+        .is_some_and(|incident| incident.exclude_from_correlation);
     let mut incident = Object::new();
     incident.insert(
         "isExcludedFromIncidentCorrelation".into(),

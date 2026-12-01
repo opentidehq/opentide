@@ -155,6 +155,26 @@ fn a_run_of_equals_after_a_command_is_linear() {
     });
 }
 
+/// Each macro asked how long the raw text of a directive would be, which read
+/// to the end of a text with no space in it: a run of macros took the square
+/// of its length (4.6 s for 8,000 of them in a debug build, #2384).
+#[test]
+fn a_run_of_macros_is_linear() {
+    assert_linear("a run of macros", 2_000, |n| {
+        let _ = opentide_spl::analyze(&format!("a = {}", "`x`".repeat(n)));
+    });
+    assert_linear("a run of macros after a pipe", 2_000, |n| {
+        let _ = opentide_spl::analyze(&format!("| table {}", "`x`".repeat(n)));
+    });
+    assert_linear("a run of unclosed macros", 2_000, |n| {
+        let _ = opentide_spl::analyze(&format!("a = {}", "`x".repeat(n)));
+    });
+    // The text of a directive, which is read to its end once, then the macros.
+    assert_linear("a run of macros after a directive", 2_000, |n| {
+        let _ = opentide_spl::analyze(&format!("TERM({}", "`x`".repeat(n)));
+    });
+}
+
 /// Each empty `where` asks whether its pipeline is broken: that walked the
 /// whole query once per stage (2.2 s for 4,000 stages, 9.0 s for 8,000).
 #[test]
