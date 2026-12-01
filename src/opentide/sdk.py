@@ -23,7 +23,7 @@ import json
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
@@ -541,7 +541,7 @@ def _instant(name: str, at: object) -> str | None:
         return at
     if isinstance(at, datetime):
         if at.tzinfo is None:
-            at = at.replace(tzinfo=timezone.utc)
+            at = at.replace(tzinfo=UTC)
         return at.isoformat()
     raise OpentideError(
         "usage_invalid_value",

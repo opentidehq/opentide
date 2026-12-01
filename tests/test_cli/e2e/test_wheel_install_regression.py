@@ -419,8 +419,8 @@ def test_bare_wheel_installs_the_engine_with_no_extra(tmp_path: Path, wheel_cach
         pytest.skip("uv is required to build and install the wheel")
 
     wheel = _build_wheel(uv, tmp_path / "dist", wheel_cache)
-    # One wheel carries the engine, for every CPython from 3.10 on.
-    assert "-cp310-abi3-" in wheel.name, wheel.name
+    # One wheel carries the engine, for every CPython from 3.11 on.
+    assert "-cp311-abi3-" in wheel.name, wheel.name
     python = _install(uv, tmp_path / "engine-venv", str(wheel))
     probe = _run(
         [
@@ -506,8 +506,8 @@ def test_a_wheelhouse_wheel_is_used_without_building(
     monkeypatch.setattr(sys.modules[__name__], "_run", no_build)
     wheelhouse = tmp_path / "wheelhouse"
     wheelhouse.mkdir()
-    (wheelhouse / "opentide-1.0.0-cp310-abi3-linux_x86_64.whl").write_bytes(b"wheel")
+    (wheelhouse / "opentide-1.0.0-cp311-abi3-linux_x86_64.whl").write_bytes(b"wheel")
     monkeypatch.setenv("OPENTIDE_TEST_WHEELHOUSE", str(wheelhouse))
     wheel = _build_wheel("uv", tmp_path / "dist", tmp_path / "shared")
-    assert wheel == tmp_path / "dist" / "opentide-1.0.0-cp310-abi3-linux_x86_64.whl"
+    assert wheel == tmp_path / "dist" / "opentide-1.0.0-cp311-abi3-linux_x86_64.whl"
     assert wheel.read_bytes() == b"wheel"

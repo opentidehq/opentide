@@ -18,12 +18,8 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import sys
+import tomllib
 from pathlib import Path
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10, which opentide's tests also run on
-    import tomli as tomllib  # the dev group's tomli there
 
 DEFAULT_BUDGETS = Path(__file__).resolve().parents[2] / "tests" / "bench" / "sizes.toml"
 

@@ -1,7 +1,7 @@
 //! The sample as Python sees it: a frozen class with attribute access, imported
 //! from a module (ADR 0001, "The derive stack"). The test embeds CPython: it
-//! needs a shared libpython of 3.10 or later (`PYO3_PYTHON` names the
-//! interpreter whose library is linked; CI uses 3.10, the abi3 floor).
+//! needs a shared libpython of 3.11 or later (`PYO3_PYTHON` names the
+//! interpreter whose library is linked; 3.11 is the abi3 floor).
 #![cfg(feature = "python")]
 
 use std::ffi::CString;

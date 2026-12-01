@@ -27,7 +27,7 @@ Every check has a code that keeps its meaning. A check that repeats per platform
 
 | Code | Checks | `fail` | `warn` | `skip` |
 |------|--------|--------|--------|--------|
-| `python_version` | The running Python | Older than 3.10 | | |
+| `python_version` | The running Python | Older than 3.11 | | |
 | `opentide_version` | The installed opentide version | | | |
 | `opentide_latest` | Whether PyPI has a newer release | | A newer release exists, or PyPI did not answer | `--offline` |
 | `workspace` | Where the workspace is and why: `.opentide/` or `objects/`, found from the current directory or set by `--repo` / `OPENTIDE_REPO_ROOT` | Neither folder is there, or the folder `OPENTIDE_REPO_ROOT` or `OPENTIDE_TIDE_WORKSPACE` names does not exist or is not a directory (other commands exit `2` on it; a `--repo` naming no folder exits `2` here too) | `objects/` without `.opentide/` | |

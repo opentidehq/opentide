@@ -17,7 +17,7 @@
 #       (scripts/engine/npm-local-registry/test.mjs: npm chooses exactly this
 #       platform's native package; npx, the SDK, runJson, tsc).
 #   scripts/build/smoke_release.sh shape      the PyPI dist's shape: one
-#       version, the six cp310-abi3 wheels, one sdist.
+#       version, the six cp311-abi3 wheels, one sdist.
 #   scripts/build/smoke_release.sh sdist      `pip install` from the sdist
 #       with the machine's Rust (the sdist leaves rust-toolchain.toml out), as
 #       on a platform without a wheel, and scripts/build/smoke_package.py. It
@@ -96,8 +96,8 @@ if versions != {expected}:
 # A release's version is never a development build's.
 if "dev" not in expected and any("dev" in v or "+" in v for v in versions):
     problems.append(f"a development version in a release: {sorted(versions)}")
-if not all("-cp310-abi3-" in name for name in wheels):
-    problems.append(f"a wheel is not cp310-abi3: {wheels}")
+if not all("-cp311-abi3-" in name for name in wheels):
+    problems.append(f"a wheel is not cp311-abi3: {wheels}")
 if any("musllinux" in name for name in wheels):
     problems.append(f"a musllinux wheel: {wheels}")
 found = {name.removesuffix(".whl").rsplit("-", 1)[1] for name in wheels}

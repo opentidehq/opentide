@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Coroutine, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
 import pytest
@@ -178,7 +178,7 @@ def test_a_refused_query_raises_its_code_and_the_vendors_words(connection: Conne
 
 
 def test_a_window_that_ends_before_it_starts_is_refused(connection: Connection) -> None:
-    end = datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc)
+    end = datetime(2026, 11, 12, 10, 0, tzinfo=UTC)
     with pytest.raises(OpentideError) as raised:
         run(connection.query("x", start=end + timedelta(seconds=1), end=end))
     assert raised.value.code == "usage_invalid_value"

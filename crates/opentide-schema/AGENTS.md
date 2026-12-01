@@ -133,7 +133,7 @@ cargo xtask codegen --check                                # the committed artif
 ```
 
 `tests/python.rs` embeds CPython: it links the shared libpython of `PYO3_PYTHON` (or `python3`),
-which must be 3.10 or later; put its `LIBDIR` on `LD_LIBRARY_PATH` if the loader cannot find it.
+which must be 3.11 or later; put its `LIBDIR` on `LD_LIBRARY_PATH` if the loader cannot find it.
 The Pydantic models tables are regenerated with the Pydantic models' interpreter (opentide 0.28.1's wheel):
 `<oracle python> tests/oracle/yaml_table.py`, `from_node_table.py` and `objects_table.py`; after a change to what the
 loader reads, `UPDATE_YAML_TABLE=1 cargo test -p opentide-schema --test yaml_table` rewrites

@@ -31,14 +31,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10, which opentide's tests also run on
-    import tomli as tomllib  # an opentide dependency there
 
 ROOT = Path(__file__).resolve().parents[2]
 METRIC = "start_to_first_diag_ms"

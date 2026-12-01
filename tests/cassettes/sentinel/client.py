@@ -40,7 +40,7 @@ import json
 import os
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 COUNTER = {"next": 0}
@@ -66,12 +66,12 @@ from opentide.platforms.sentinel.client import SentinelApiError, SentinelService
 from opentide.query.models import QueryRefused, QueryRequest, TimeWindow  # noqa: E402
 
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 CHECK_WINDOW = TimeWindow(
-    datetime(2026, 10, 27, 7, 59, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 27, 7, 59, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 QUERIES: list[dict[str, Any]] = [
     {

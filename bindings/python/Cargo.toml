@@ -21,10 +21,10 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-# abi3: one wheel per platform serves CPython 3.10 and later. A free-threaded
+# abi3: one wheel per platform serves CPython 3.11 and later. A free-threaded
 # interpreter (3.14t) has no stable ABI, so it builds from the sdist.
 # generate-import-lib: a Windows build needs no python3.lib on the machine.
-pyo3 = { workspace = true, features = ["abi3-py310", "generate-import-lib"] }
+pyo3 = { workspace = true, features = ["abi3-py311", "generate-import-lib"] }
 # The facade, and only the facade (ADR 0005, UC-5.1 #836): this crate wraps it
 # and nothing else from the workspace.
 #   `cli`        the command line the `opentide` console script runs in process

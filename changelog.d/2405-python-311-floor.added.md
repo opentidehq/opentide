@@ -1,0 +1,1 @@
+- **Python 3.15 is supported.** The package declares it, and CI runs the test suite on it with 3.11, 3.12 and 3.13 in release pull requests and the nightly.

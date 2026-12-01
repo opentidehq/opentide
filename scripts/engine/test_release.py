@@ -19,14 +19,10 @@ import sys
 import tempfile
 import textwrap
 import threading
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10
-    import tomli as tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 

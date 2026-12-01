@@ -41,7 +41,7 @@ import os
 import shutil
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -68,12 +68,12 @@ from opentide.query.models import QueryRefused, QueryRequest, TimeWindow  # noqa
 
 DOCUMENT = yaml.safe_load((ROOT / "objects" / "rules" / RULE_FILE).read_text(encoding="utf-8"))
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, 0, 250000, tzinfo=UTC),
 )
 CHECK_WINDOW = TimeWindow(
-    datetime(2026, 10, 27, 7, 59, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 27, 7, 59, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 QUERIES: list[dict[str, Any]] = [
     {"text": "index=main sourcetype=WinEventLog:Security EventCode=4688", "limit": 2},

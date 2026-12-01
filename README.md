@@ -36,4 +36,4 @@ Contributors: see [`AGENTS.md`](https://github.com/opentidehq/opentide/blob/deve
 
 ## Repository
 
-[opentidehq/opentide](https://github.com/opentidehq/opentide) · Python 3.10–3.14 · Trunk: `development`
+[opentidehq/opentide](https://github.com/opentidehq/opentide) · Python 3.11–3.15 · Trunk: `development`

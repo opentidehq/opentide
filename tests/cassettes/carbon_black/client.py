@@ -38,7 +38,7 @@ import os
 import shutil
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -66,12 +66,12 @@ RULE_PATH = ROOT / "objects" / "rules" / RULE_FILE
 DOCUMENT = yaml.safe_load(RULE_PATH.read_text(encoding="utf-8"))
 NOW = 1793088000
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 CHECK_WINDOW = TimeWindow(
-    datetime(2026, 10, 27, 7, 59, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 27, 7, 59, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 QUERIES: list[dict[str, Any]] = [
     {"text": "process_name:cmd.exe AND device_name:ws-*", "limit": 2},

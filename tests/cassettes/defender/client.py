@@ -21,7 +21,7 @@ import contextlib
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from opentide.models.system_config import ConfigurationModels as C
@@ -29,12 +29,12 @@ from opentide.platforms.defender_for_endpoint import runner as mde_runner
 from opentide.query.models import QueryRefused, QueryRequest, TimeWindow
 
 WINDOW = TimeWindow(
-    datetime(2026, 10, 26, 8, 0, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 26, 8, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 CHECK_WINDOW = TimeWindow(
-    datetime(2026, 10, 27, 7, 59, tzinfo=timezone.utc),
-    datetime(2026, 10, 27, 8, 0, tzinfo=timezone.utc),
+    datetime(2026, 10, 27, 7, 59, tzinfo=UTC),
+    datetime(2026, 10, 27, 8, 0, tzinfo=UTC),
 )
 
 QUERIES = [

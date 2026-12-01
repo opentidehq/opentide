@@ -42,16 +42,16 @@ license-files = [
 authors = [
     { name = "opentide", email = "digit-ec-opentide@ec.europa.eu" },
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Typing :: Typed",
 ]
 # None: the command line, the SDK, the Tide models and the platform connectors
@@ -67,7 +67,6 @@ plugins = ["pydantic>=2.0"]
 
 [dependency-groups]
 dev = [
-    "tomli>=2.0",
     # The plugin API's tests and the sample plugin (the `plugins` extra).
     "pydantic>=2.0",
     "pytest>=8.0",
@@ -79,12 +78,8 @@ dev = [
     "pyyaml>=6.0",
     "ruff>=0.17.2",
     "ty>=0.0.65",
-    # The git hooks (.pre-commit-config.yaml) run on 3.11 and later only.
-    # pre-commit's virtualenv takes filelock, and every filelock release
-    # with the 4.2.1 security fixes needs Python 3.11, so on 3.10 the lock
-    # would hold a vulnerable one (filelock <= 4.2.0). Python 3.10 runs the
-    # test suite (the nightly), which never runs pre-commit.
-    "pre-commit>=4.0; python_full_version >= '3.11'",
+    # The git hooks (.pre-commit-config.yaml).
+    "pre-commit>=4.0",
 ]
 # The language server against real editors' capabilities
 # (scripts/engine/clients, the nightly's `clients` job): pytest-lsp, with
@@ -135,9 +130,9 @@ opentide = "opentide._cli:main"
 # The wheel: src/opentide (python-source: the package data and the stubs of
 # _native/*.pyi with it) and bindings/python/ compiled into it as
 # opentide/_native (.abi3.so, or .pyd on Windows). The extension uses the stable
-# ABI from CPython 3.10 (pyo3's abi3-py310 feature, bindings/python/Cargo.toml),
-# so the wheel is tagged cp310-abi3-<platform>: one wheel per platform serves
-# every CPython from 3.10 on. A free-threaded CPython (3.14t) has no stable ABI:
+# ABI from CPython 3.11 (pyo3's abi3-py311 feature, bindings/python/Cargo.toml),
+# so the wheel is tagged cp311-abi3-<platform>: one wheel per platform serves
+# every CPython from 3.11 on. A free-threaded CPython (3.14t) has no stable ABI:
 # it builds from the sdist, and no cp314t wheel is published. No musllinux
 # wheel either: the maintainer decided against musl builds; Alpine builds from
 # the sdist too (docs/internal/publishing.md, "The release train").
@@ -225,7 +220,7 @@ directory = "htmlcov"
 output = "coverage.xml"
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
 

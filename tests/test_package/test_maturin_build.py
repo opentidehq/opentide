@@ -3,13 +3,8 @@
 from __future__ import annotations
 
 import re
-import sys
+import tomllib
 from pathlib import Path
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - Python 3.10
-    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -54,9 +49,9 @@ def test_the_version_is_the_cargo_workspaces() -> None:
 
 
 def test_one_abi3_wheel_per_platform() -> None:
-    """pyo3's abi3-py310 feature: maturin tags the wheel cp310-abi3-<platform>."""
+    """pyo3's abi3-py311 feature: maturin tags the wheel cp311-abi3-<platform>."""
     binding = _toml("bindings/python/Cargo.toml")
-    assert "abi3-py310" in binding["dependencies"]["pyo3"]["features"]
+    assert "abi3-py311" in binding["dependencies"]["pyo3"]["features"]
     assert binding["lib"] == {"name": "_native", "crate-type": ["cdylib"]}
 
 

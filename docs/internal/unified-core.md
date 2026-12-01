@@ -135,7 +135,7 @@ These do not change at any step. A change to one is a separate, explicit decisio
 5. **MCP**: tool names, input schemas and payload shapes; the server instructions.
 6. **Workspace formats**: object YAML (every published revision), configuration TOML, `.opentide/` layout, deployment state, generated files' paths and contents.
 7. **SDK import paths** for one deprecation cycle: `from opentide import Opentide`, `opentide.models.*`, `opentide.validation.session.run_validation`, platform plugin entry points.
-8. **Supported platforms**: CPython 3.10–3.14; the wheel targets of today plus native `win_arm64`.
+8. **Supported platforms**: CPython 3.11–3.15; the wheel targets of today plus native `win_arm64`.
 9. **Security posture**: no secret in logs, JSON, crash logs or webviews; per-tenant TLS and CA settings; proxies from `OPENTIDE_PROXY` and the standard variables; nothing deploys on a dry run.
 
 ## 4. Target architecture
@@ -336,7 +336,7 @@ Work items are numbered `UC-<phase>.<n>` and filed as sub-issues of the epic, on
 
 | Channel | Package | Contents |
 |---------|---------|----------|
-| PyPI | `opentide` | abi3 wheel (CPython 3.10+): `opentide._native` (SDK + `main`), a thin Python layer, `.pyi` |
+| PyPI | `opentide` | abi3 wheel (CPython 3.11+): `opentide._native` (SDK + `main`), a thin Python layer, `.pyi` |
 | crates.io | `opentide` and internal crates | Lockstep versions; internal crates documented as internal |
 | npm | `@opentide/opentide`, `@opentide/opentide-<platform>`, `opentide` | napi-rs 3 SDK + CLI (Node.js), native binaries, alias |
 | GitHub Releases | `opentide`, `opentide-lsp` binaries | cargo-dist installers, checksums, attestations |

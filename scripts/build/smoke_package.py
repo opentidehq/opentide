@@ -21,9 +21,8 @@ Python layer over it, with no dependency; the `plugins` extra adds pydantic. It 
   its rules and validates it as the command line did, `run_json(["info"])`,
   `opentide.models` (the Rust classes) and `opentide.analysis.check_query`.
 
-The standard library only (Python 3.11 or later, for tomllib), and nothing of
-the checkout is imported: `-I` keeps the script's folder off sys.path, and the
-package lives under `src/`.
+The standard library only, and nothing of the checkout is imported: `-I`
+keeps the script's folder off sys.path, and the package lives under `src/`.
 """
 
 from __future__ import annotations
@@ -36,9 +35,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
-
 import tomllib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests" / "fixtures" / "tide_corpus" / "current"

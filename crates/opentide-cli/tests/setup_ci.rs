@@ -100,7 +100,7 @@ fn a_misspelled_provider_suggests_the_closest() {
 fn a_python_version_the_pipeline_cannot_hold_is_refused() {
     let (_scratch, ws) = tide_corpus();
     let before = replay::files(&ws);
-    for version in ["2.7", "abc\"; x", "3.12\nevil: true"] {
+    for version in ["2.7", "3.10", "abc\"; x", "3.12\nevil: true"] {
         let (code, stdout, stderr) = opentide(
             &ws,
             &[
@@ -114,7 +114,7 @@ fn a_python_version_the_pipeline_cannot_hold_is_refused() {
         );
         assert_eq!(code, 2, "{version:?}: {stdout}{stderr}");
         assert!(stderr.contains("--python-version"), "{stderr}");
-        assert!(stderr.contains("use 3.10 or later"), "{stderr}");
+        assert!(stderr.contains("use 3.11 or later"), "{stderr}");
     }
     let (code, stdout, stderr) = opentide(
         &ws,

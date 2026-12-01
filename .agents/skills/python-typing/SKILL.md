@@ -26,8 +26,8 @@ for `src/`, annotating new and touched functions is a review requirement.
 - `from __future__ import annotations` is the norm, but pydantic models (a plugin's
   `configuration_model`) evaluate annotations at runtime: names used there must be importable at runtime, not only
   under `TYPE_CHECKING`.
-- Python 3.10 is the floor: no `Self` from `typing` (use `typing_extensions`), no PEP 695
-  `type X = ...` / `def f[T]()` syntax.
+- Python 3.11 is the floor: `typing.Self`, `tomllib` and `except*` are fine; no PEP 695
+  `type X = ...` / `def f[T]()` syntax (3.12).
 
 ## Typed boundaries
 

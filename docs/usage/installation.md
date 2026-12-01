@@ -9,7 +9,7 @@ One install gets the CLI, the MCP server (`opentide mcp start`), all fourteen pl
 
 ## Requirements
 
-- Python **3.10–3.14**
+- Python **3.11–3.15**
 - A detection content repository (or use `opentide setup repo` to scaffold one)
 - Platform credentials when deploying or running live queries — configured under `.opentide/configurations/`, see [Configuration → credentials](./configuration.md#credentials)
 
@@ -129,7 +129,7 @@ An older command such as `pip install 'opentide[mcp]'` still installs opentide: 
 
 The offline query checks (`opentide validate`, `opentide validate query`, `opentide lint`), the language server (`opentide lsp start`) and MCP `validate_query` run a compiled engine, which is part of the opentide package: `pip install opentide` installs it, with nothing else to install. There is no `opentide[lsp]` extra and no separate `opentide-lsp` to install.
 
-opentide has a wheel for CPython 3.10 and later on Linux (x86_64 and arm64, glibc), macOS (Intel and Apple silicon) and Windows (x64 and Arm), with the engine compiled in. There is no wheel for musl Linux (Alpine), by decision. On musl, on any other platform, or on a free-threaded interpreter (`python3.14t`), pip builds opentide from its sdist, which compiles the engine and needs a Rust toolchain ([rustup.rs](https://rustup.rs)) and a C compiler. On Alpine:
+opentide has a wheel for CPython 3.11 and later on Linux (x86_64 and arm64, glibc), macOS (Intel and Apple silicon) and Windows (x64 and Arm), with the engine compiled in. There is no wheel for musl Linux (Alpine), by decision. On musl, on any other platform, or on a free-threaded interpreter (`python3.14t`), pip builds opentide from its sdist, which compiles the engine and needs a Rust toolchain ([rustup.rs](https://rustup.rs)) and a C compiler. On Alpine:
 
 ```bash
 apk add build-base curl
@@ -153,7 +153,7 @@ opentide --version
 
 **The language server** on Windows is the command line's: point Neovim, Helix, Zed or any other LSP client at `opentide lsp start` (stdio) where it would run `opentide-lsp` ([`opentide lsp`](../cli/lsp.md)). The VS Code extension runs its own WebAssembly build and needs nothing installed.
 
-On Windows on Arm, `pip install opentide` installs opentide's own Arm wheel and nothing else: the package has no Python dependencies. Only the `plugins` extra adds one, pydantic, whose pydantic-core publishes Windows on Arm wheels from CPython 3.11, so on CPython 3.10 pip compiles it, which needs a Rust toolchain and the MSVC build tools.
+On Windows on Arm, `pip install opentide` installs opentide's own Arm wheel and nothing else: the package has no Python dependencies. Only the `plugins` extra adds one, pydantic, whose pydantic-core publishes Windows on Arm wheels from CPython 3.11, the oldest Python opentide supports.
 
 If `opentide` is not found, the launcher's directory is not on `PATH` (`uv tool update-shell` adds uv's; pip puts it in the active environment's `Scripts` directory):
 
