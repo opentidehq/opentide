@@ -2739,6 +2739,7 @@ dependencies = [
  "rustls-native-certs",
  "rustls-pki-types",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "shlex",
  "thiserror 2.0.21",
