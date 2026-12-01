@@ -1,0 +1,86 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/dynamic_literal__valid.kql
+---
+SOURCE_FILE@0..165
+  COMMENT@0..29 "// prod:dynamic_literal valid"
+  WHITESPACE@29..30 "\n"
+  LET_STATEMENT@30..74
+    LET_KW@30..33 "let"
+    WHITESPACE@33..34 " "
+    IDENT@34..41 "Servers"
+    WHITESPACE@41..42 " "
+    EQ@42..43 "="
+    WHITESPACE@43..44 " "
+    DYNAMIC_LITERAL@44..73
+      DYNAMIC_KW@44..51 "dynamic"
+      L_PAREN@51..52 "("
+      JSON_ARRAY@52..72
+        L_BRACKET@52..53 "["
+        JSON_SCALAR@53..61
+          STRING@53..61 "\"ADFS01\""
+        COMMA@61..62 ","
+        WHITESPACE@62..63 " "
+        JSON_SCALAR@63..71
+          STRING@63..71 "\"ADFS02\""
+        R_BRACKET@71..72 "]"
+      R_PAREN@72..73 ")"
+    SEMICOLON@73..74 ";"
+  WHITESPACE@74..75 "\n"
+  LET_STATEMENT@75..120
+    LET_KW@75..78 "let"
+    WHITESPACE@78..79 " "
+    IDENT@79..85 "Limits"
+    WHITESPACE@85..86 " "
+    EQ@86..87 "="
+    WHITESPACE@87..88 " "
+    DYNAMIC_LITERAL@88..119
+      DYNAMIC_KW@88..95 "dynamic"
+      L_PAREN@95..96 "("
+      JSON_OBJECT@96..118
+        L_BRACE@96..97 "{"
+        JSON_PROPERTY@97..106
+          STRING@97..102 "\"max\""
+          COLON@102..103 ":"
+          WHITESPACE@103..104 " "
+          JSON_SCALAR@104..106
+            NUMBER@104..106 "10"
+        COMMA@106..107 ","
+        WHITESPACE@107..108 " "
+        JSON_PROPERTY@108..117
+          STRING@108..113 "\"min\""
+          COLON@113..114 ":"
+          WHITESPACE@114..115 " "
+          JSON_SCALAR@115..117
+            MINUS@115..116 "-"
+            NUMBER@116..117 "1"
+        R_BRACE@117..118 "}"
+      R_PAREN@118..119 ")"
+    SEMICOLON@119..120 ";"
+  WHITESPACE@120..121 "\n"
+  QUERY@121..164
+    TABULAR_EXPRESSION@121..164
+      TABULAR_SOURCE@121..134
+        TABLE_REF@121..134
+          IDENT@121..134 "SecurityEvent"
+      WHITESPACE@134..135 " "
+      PIPE@135..136 "|"
+      WHITESPACE@136..137 " "
+      WHERE_OPERATOR@137..164
+        WHERE_KW@137..142 "where"
+        WHITESPACE@142..143 " "
+        IN_EXPR@143..164
+          NAME_REF@143..151
+            IDENT@143..151 "Computer"
+          WHITESPACE@151..152 " "
+          IN_KW@152..154 "in"
+          WHITESPACE@154..155 " "
+          EXPRESSION_LIST@155..164
+            L_PAREN@155..156 "("
+            TABULAR_EXPRESSION@156..163
+              TABULAR_SOURCE@156..163
+                TABLE_REF@156..163
+                  IDENT@156..163 "Servers"
+            R_PAREN@163..164 ")"
+  WHITESPACE@164..165 "\n"

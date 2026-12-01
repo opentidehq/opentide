@@ -1,0 +1,53 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/star_expr__valid.kql
+---
+SOURCE_FILE@0..109
+  COMMENT@0..23 "// prod:star_expr valid"
+  WHITESPACE@23..24 "\n"
+  QUERY@24..108
+    TABULAR_EXPRESSION@24..108
+      TABULAR_SOURCE@24..37
+        TABLE_REF@24..37
+          IDENT@24..37 "SecurityEvent"
+      WHITESPACE@37..38 " "
+      PIPE@38..39 "|"
+      WHITESPACE@39..40 " "
+      WHERE_OPERATOR@40..108
+        WHERE_KW@40..45 "where"
+        WHITESPACE@45..46 " "
+        OR_EXPR@46..108
+          COMPARISON_EXPR@46..62
+            STAR_EXPR@46..47
+              STAR@46..47 "*"
+            WHITESPACE@47..48 " "
+            CMP_OP@48..51 "has"
+            WHITESPACE@51..52 " "
+            LITERAL@52..62
+              STRING@52..62 "\"mimikatz\""
+          WHITESPACE@62..63 " "
+          OR_KW@63..65 "or"
+          WHITESPACE@65..66 " "
+          COMPARISON_EXPR@66..85
+            STAR_EXPR@66..67
+              STAR@66..67 "*"
+            WHITESPACE@67..68 " "
+            CMP_OP@68..76 "contains"
+            WHITESPACE@76..77 " "
+            LITERAL@77..85
+              STRING@77..85 "\"psexec\""
+          WHITESPACE@85..86 " "
+          OR_KW@86..88 "or"
+          WHITESPACE@88..89 " "
+          COMPARISON_EXPR@89..108
+            STAR_EXPR@89..90
+              STAR@89..90 "*"
+            WHITESPACE@90..91 " "
+            MATCHES_KW@91..98 "matches"
+            WHITESPACE@98..99 " "
+            REGEX_KW@99..104 "regex"
+            WHITESPACE@104..105 " "
+            LITERAL@105..108
+              STRING@105..108 "\"x\""
+  WHITESPACE@108..109 "\n"

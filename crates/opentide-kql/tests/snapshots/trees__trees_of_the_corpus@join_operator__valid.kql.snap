@@ -1,0 +1,34 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/join_operator__valid.kql
+---
+SOURCE_FILE@0..85
+  COMMENT@0..27 "// prod:join_operator valid"
+  WHITESPACE@27..28 "\n"
+  QUERY@28..84
+    TABULAR_EXPRESSION@28..84
+      TABULAR_SOURCE@28..41
+        TABLE_REF@28..41
+          IDENT@28..41 "SecurityEvent"
+      WHITESPACE@41..42 " "
+      PIPE@42..43 "|"
+      WHITESPACE@43..44 " "
+      JOIN_OPERATOR@44..84
+        JOIN_KW@44..48 "join"
+        WHITESPACE@48..49 " "
+        OPERATOR_OPTION@49..59
+          IDENT@49..53 "kind"
+          EQ@53..54 "="
+          OPTION_VALUE@54..59
+            IDENT@54..59 "inner"
+        WHITESPACE@59..60 " "
+        TABULAR_SOURCE@60..73
+          TABLE_REF@60..73
+            IDENT@60..73 "SecurityAlert"
+        WHITESPACE@73..74 " "
+        ON_KW@74..76 "on"
+        WHITESPACE@76..77 " "
+        NAME_REF@77..84
+          IDENT@77..84 "EventID"
+  WHITESPACE@84..85 "\n"

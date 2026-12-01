@@ -492,13 +492,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     // ADR 0017's layout (#2239): each entry says where the role is today, or
     // "none" for a part the crate lacks. A crate's rename pull request removes
     // its entries.
-    layout("kql", "check", "src/diagnose.rs"),
-    layout("kql", "assist", "src/lib.rs"),
-    layout("kql", "catalog", "src/tables.rs"),
-    layout("kql", "catalog model", "src/tables_model.rs"),
-    layout("kql", "parser depth", "none in the crate"),
-    layout("kql", "long runs", "none"),
-    layout("kql", "trees", "none"),
     layout("spl", "lexer", "src/syntax/lexer.rs"),
     layout("spl", "parser", "src/syntax/parser.rs"),
     layout("spl", "check", "src/syntax/analyze.rs, src/scan.rs"),
@@ -510,10 +503,6 @@ pub const EXCEPTIONS: &[Exception] = &[
     layout("spl", "parser depth", "tests/depth.rs"),
     layout("spl", "long runs", "none"),
     layout("spl", "trees", "tests/*_parse.rs"),
-    layout("esql", "keywords", "none"),
-    layout("lucene", "lexer corpus", "none"),
-    layout("lucene", "parser depth", "none in the crate"),
-    layout("lucene", "keywords", "none"),
     layout("falco", "lexer corpus", "none"),
     layout("falco", "parser corpus", "tests/trees.rs"),
     layout("falco", "parser depth", "none in the crate"),

@@ -1,7 +1,7 @@
 //! The data model of the Azure Monitor Logs table reference and the ASIM schemas, and the
 //! interning of the Kusto type names their columns share (#1071).
 //!
-//! Shared by the crate (`tables.rs` reads the models) and by its build script
+//! Shared by the crate (`catalog.rs` reads the models) and by its build script
 //! (`#[path]`), which parses both catalogs once and stores them pre-parsed
 //! (#1743): this file depends on `serde` and `std` and on nothing else of the crate.
 

@@ -1,0 +1,53 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/column_pattern__valid.kql
+---
+SOURCE_FILE@0..130
+  COMMENT@0..28 "// prod:column_pattern valid"
+  WHITESPACE@28..29 "\n"
+  QUERY@29..129
+    TABULAR_EXPRESSION@29..129
+      TABULAR_SOURCE@29..39
+        TABLE_REF@29..39
+          IDENT@29..39 "SigninLogs"
+      WHITESPACE@39..40 " "
+      PIPE@40..41 "|"
+      WHITESPACE@41..42 " "
+      PROJECT_AWAY_OPERATOR@42..58
+        PROJECT_AWAY_KW@42..54 "project-away"
+        WHITESPACE@54..55 " "
+        COLUMN_PATTERN@55..58
+          STAR@55..56 "*"
+          IDENT@56..58 "Id"
+      WHITESPACE@58..59 " "
+      PIPE@59..60 "|"
+      WHITESPACE@60..61 " "
+      PROJECT_KEEP_OPERATOR@61..94
+        PROJECT_KEEP_KW@61..73 "project-keep"
+        WHITESPACE@73..74 " "
+        COLUMN_PATTERN@74..83
+          IDENT@74..78 "User"
+          STAR@78..79 "*"
+          IDENT@79..83 "Name"
+        COMMA@83..84 ","
+        WHITESPACE@84..85 " "
+        NAME_REF@85..94
+          IDENT@85..94 "IPAddress"
+      WHITESPACE@94..95 " "
+      PIPE@95..96 "|"
+      WHITESPACE@96..97 " "
+      PROJECT_REORDER_OPERATOR@97..129
+        PROJECT_REORDER_KW@97..112 "project-reorder"
+        WHITESPACE@112..113 " "
+        REORDER_ITEM@113..114
+          COLUMN_PATTERN@113..114
+            STAR@113..114 "*"
+        COMMA@114..115 ","
+        WHITESPACE@115..116 " "
+        REORDER_ITEM@116..129
+          NAME_REF@116..125
+            IDENT@116..125 "IPAddress"
+          WHITESPACE@125..126 " "
+          ASC_KW@126..129 "asc"
+  WHITESPACE@129..130 "\n"

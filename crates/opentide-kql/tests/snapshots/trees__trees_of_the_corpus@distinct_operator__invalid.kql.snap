@@ -1,0 +1,24 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/distinct_operator__invalid.kql
+---
+SOURCE_FILE@0..69
+  COMMENT@0..33 "// prod:distinct_operator invalid"
+  WHITESPACE@33..34 "\n"
+  QUERY@34..68
+    TABULAR_EXPRESSION@34..68
+      TABULAR_SOURCE@34..47
+        TABLE_REF@34..47
+          IDENT@34..47 "SecurityEvent"
+      WHITESPACE@47..48 " "
+      PIPE@48..49 "|"
+      WHITESPACE@49..50 " "
+      DISTINCT_OPERATOR@50..68
+        DISTINCT_KW@50..58 "distinct"
+        WHITESPACE@58..59 " "
+        NAME_REF@59..67
+          IDENT@59..67 "Computer"
+        COMMA@67..68 ","
+  WHITESPACE@68..69 "\n"
+68..69: expected an expression (expected QUOTED_IDENT)

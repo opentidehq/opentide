@@ -1,0 +1,33 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: "format!(\"{source}\\n{}\", debug_parse(source))"
+---
+T | wehre a == 1 | take 1
+SOURCE_FILE@0..25
+  QUERY@0..25
+    TABULAR_EXPRESSION@0..25
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      UNKNOWN_OPERATOR@4..16
+        IDENT@4..9 "wehre"
+        WHITESPACE@9..10 " "
+        COMPARISON_EXPR@10..16
+          NAME_REF@10..11
+            IDENT@10..11 "a"
+          WHITESPACE@11..12 " "
+          CMP_OP@12..14 "=="
+          WHITESPACE@14..15 " "
+          LITERAL@15..16
+            NUMBER@15..16 "1"
+      WHITESPACE@16..17 " "
+      PIPE@17..18 "|"
+      WHITESPACE@18..19 " "
+      TAKE_OPERATOR@19..25
+        TAKE_KW@19..23 "take"
+        WHITESPACE@23..24 " "
+        LITERAL@24..25
+          NUMBER@24..25 "1"

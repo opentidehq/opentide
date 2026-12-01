@@ -1,0 +1,55 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/materialize_expression__valid.kql
+---
+SOURCE_FILE@0..118
+  COMMENT@0..36 "// prod:materialize_expression valid"
+  WHITESPACE@36..37 "\n"
+  LET_STATEMENT@37..101
+    LET_KW@37..40 "let"
+    WHITESPACE@40..41 " "
+    IDENT@41..47 "Logons"
+    WHITESPACE@47..48 " "
+    EQ@48..49 "="
+    WHITESPACE@49..50 " "
+    TABULAR_EXPRESSION@50..100
+      TABULAR_SOURCE@50..100
+        MATERIALIZE_EXPRESSION@50..100
+          MATERIALIZE_KW@50..61 "materialize"
+          L_PAREN@61..62 "("
+          TABULAR_EXPRESSION@62..99
+            TABULAR_SOURCE@62..75
+              TABLE_REF@62..75
+                IDENT@62..75 "SecurityEvent"
+            WHITESPACE@75..76 " "
+            PIPE@76..77 "|"
+            WHITESPACE@77..78 " "
+            WHERE_OPERATOR@78..99
+              WHERE_KW@78..83 "where"
+              WHITESPACE@83..84 " "
+              COMPARISON_EXPR@84..99
+                NAME_REF@84..91
+                  IDENT@84..91 "EventID"
+                WHITESPACE@91..92 " "
+                CMP_OP@92..94 "=="
+                WHITESPACE@94..95 " "
+                LITERAL@95..99
+                  NUMBER@95..99 "4624"
+          R_PAREN@99..100 ")"
+    SEMICOLON@100..101 ";"
+  WHITESPACE@101..102 "\n"
+  QUERY@102..117
+    TABULAR_EXPRESSION@102..117
+      TABULAR_SOURCE@102..108
+        TABLE_REF@102..108
+          IDENT@102..108 "Logons"
+      WHITESPACE@108..109 " "
+      PIPE@109..110 "|"
+      WHITESPACE@110..111 " "
+      TAKE_OPERATOR@111..117
+        TAKE_KW@111..115 "take"
+        WHITESPACE@115..116 " "
+        LITERAL@116..117
+          NUMBER@116..117 "1"
+  WHITESPACE@117..118 "\n"

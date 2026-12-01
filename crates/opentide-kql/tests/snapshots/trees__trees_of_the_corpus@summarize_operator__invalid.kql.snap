@@ -1,0 +1,27 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/summarize_operator__invalid.kql
+---
+SOURCE_FILE@0..72
+  COMMENT@0..34 "// prod:summarize_operator invalid"
+  WHITESPACE@34..35 "\n"
+  QUERY@35..71
+    TABULAR_EXPRESSION@35..71
+      TABULAR_SOURCE@35..48
+        TABLE_REF@35..48
+          IDENT@35..48 "SecurityEvent"
+      WHITESPACE@48..49 " "
+      PIPE@49..50 "|"
+      WHITESPACE@50..51 " "
+      SUMMARIZE_OPERATOR@51..71
+        SUMMARIZE_KW@51..60 "summarize"
+        WHITESPACE@60..61 " "
+        FUNCTION_CALL@61..68
+          IDENT@61..66 "count"
+          L_PAREN@66..67 "("
+          R_PAREN@67..68 ")"
+        WHITESPACE@68..69 " "
+        BY_KW@69..71 "by"
+  WHITESPACE@71..72 "\n"
+71..72: expected an expression (expected QUOTED_IDENT)

@@ -1,0 +1,52 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/search_operator__valid.kql
+---
+SOURCE_FILE@0..127
+  COMMENT@0..29 "// prod:search_operator valid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..126
+    TABULAR_EXPRESSION@30..126
+      TABULAR_SOURCE@30..43
+        TABLE_REF@30..43
+          IDENT@30..43 "SecurityEvent"
+      WHITESPACE@43..44 " "
+      PIPE@44..45 "|"
+      WHITESPACE@45..46 " "
+      SEARCH_OPERATOR@46..126
+        SEARCH_KW@46..52 "search"
+        WHITESPACE@52..53 " "
+        OPERATOR_OPTION@53..72
+          IDENT@53..57 "kind"
+          EQ@57..58 "="
+          OPTION_VALUE@58..72
+            IDENT@58..72 "case_sensitive"
+        WHITESPACE@72..73 " "
+        IN_KW@73..75 "in"
+        WHITESPACE@75..76 " "
+        L_PAREN@76..77 "("
+        IDENT@77..90 "SecurityEvent"
+        R_PAREN@90..91 ")"
+        WHITESPACE@91..92 " "
+        AND_EXPR@92..126
+          COMPARISON_EXPR@92..109
+            NAME_REF@92..99
+              IDENT@92..99 "Account"
+            WHITESPACE@99..100 " "
+            COLON@100..101 ":"
+            WHITESPACE@101..102 " "
+            LITERAL@102..109
+              STRING@102..109 "\"admin\""
+          WHITESPACE@109..110 " "
+          AND_KW@110..113 "and"
+          WHITESPACE@113..114 " "
+          COMPARISON_EXPR@114..126
+            STAR_EXPR@114..115
+              STAR@114..115 "*"
+            WHITESPACE@115..116 " "
+            CMP_OP@116..119 "has"
+            WHITESPACE@119..120 " "
+            LITERAL@120..126
+              STRING@120..126 "\"4625\""
+  WHITESPACE@126..127 "\n"

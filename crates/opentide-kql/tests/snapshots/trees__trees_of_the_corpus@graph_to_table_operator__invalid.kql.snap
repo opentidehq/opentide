@@ -1,0 +1,36 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/graph_to_table_operator__invalid.kql
+---
+SOURCE_FILE@0..114
+  COMMENT@0..39 "// prod:graph_to_table_operator invalid"
+  WHITESPACE@39..40 "\n"
+  QUERY@40..113
+    TABULAR_EXPRESSION@40..113
+      TABULAR_SOURCE@40..59
+        TABLE_REF@40..59
+          IDENT@40..59 "DeviceNetworkEvents"
+      WHITESPACE@59..60 " "
+      PIPE@60..61 "|"
+      WHITESPACE@61..62 " "
+      MAKE_GRAPH_OPERATOR@62..96
+        MAKE_GRAPH_KW@62..72 "make-graph"
+        WHITESPACE@72..73 " "
+        NAME_REF@73..83
+          IDENT@73..83 "DeviceName"
+        WHITESPACE@83..84 " "
+        MAKE_GRAPH_ARROW@84..87
+          MINUS@84..85 "-"
+          MINUS@85..86 "-"
+          CMP_OP@86..87 ">"
+        WHITESPACE@87..88 " "
+        NAME_REF@88..96
+          IDENT@88..96 "RemoteIP"
+      WHITESPACE@96..97 " "
+      PIPE@97..98 "|"
+      WHITESPACE@98..99 " "
+      GRAPH_TO_TABLE_OPERATOR@99..113
+        GRAPH_TO_TABLE_KW@99..113 "graph-to-table"
+  WHITESPACE@113..114 "\n"
+113..114: expected `nodes` or `edges`

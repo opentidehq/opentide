@@ -1,0 +1,330 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/conformance/external/kql/AccountCreatedDeletedByNonApprovedUser.kql
+---
+SOURCE_FILE@0..1059
+  COMMENT@0..121 "// Add non-approved user principal names or apps to the list below to search for their account creation/deletion activity"
+  WHITESPACE@121..122 "\n"
+  COMMENT@122..156 "// ex: dynamic([\"UPN1\", \"upn123\"])"
+  WHITESPACE@156..157 "\n"
+  LET_STATEMENT@157..193
+    LET_KW@157..160 "let"
+    WHITESPACE@160..161 " "
+    IDENT@161..178 "nonapproved_users"
+    WHITESPACE@178..179 " "
+    EQ@179..180 "="
+    WHITESPACE@180..181 " "
+    DYNAMIC_LITERAL@181..192
+      DYNAMIC_KW@181..188 "dynamic"
+      L_PAREN@188..189 "("
+      JSON_ARRAY@189..191
+        L_BRACKET@189..190 "["
+        R_BRACKET@190..191 "]"
+      R_PAREN@191..192 ")"
+    SEMICOLON@192..193 ";"
+  WHITESPACE@193..194 "\n"
+  LET_STATEMENT@194..229
+    LET_KW@194..197 "let"
+    WHITESPACE@197..198 " "
+    IDENT@198..214 "nonapproved_apps"
+    WHITESPACE@214..215 " "
+    EQ@215..216 "="
+    WHITESPACE@216..217 " "
+    DYNAMIC_LITERAL@217..228
+      DYNAMIC_KW@217..224 "dynamic"
+      L_PAREN@224..225 "("
+      JSON_ARRAY@225..227
+        L_BRACKET@225..226 "["
+        R_BRACKET@226..227 "]"
+      R_PAREN@227..228 ")"
+    SEMICOLON@228..229 ";"
+  WHITESPACE@229..230 "\n"
+  QUERY@230..1058
+    TABULAR_EXPRESSION@230..1058
+      TABULAR_SOURCE@230..239
+        TABLE_REF@230..239
+          IDENT@230..239 "AuditLogs"
+      WHITESPACE@239..240 "\n"
+      PIPE@240..241 "|"
+      WHITESPACE@241..242 " "
+      WHERE_OPERATOR@242..309
+        WHERE_KW@242..247 "where"
+        WHITESPACE@247..248 " "
+        OR_EXPR@248..309
+          COMPARISON_EXPR@248..275
+            NAME_REF@248..261
+              IDENT@248..261 "OperationName"
+            WHITESPACE@261..262 " "
+            CMP_OP@262..264 "=~"
+            WHITESPACE@264..265 " "
+            LITERAL@265..275
+              STRING@265..275 "\"Add user\""
+          WHITESPACE@275..276 " "
+          OR_KW@276..278 "or"
+          WHITESPACE@278..279 " "
+          COMPARISON_EXPR@279..309
+            NAME_REF@279..292
+              IDENT@279..292 "OperationName"
+            WHITESPACE@292..293 " "
+            CMP_OP@293..295 "=~"
+            WHITESPACE@295..296 " "
+            LITERAL@296..309
+              STRING@296..309 "\"Delete user\""
+      WHITESPACE@309..310 "\n"
+      PIPE@310..311 "|"
+      WHITESPACE@311..312 " "
+      WHERE_OPERATOR@312..337
+        WHERE_KW@312..317 "where"
+        WHITESPACE@317..318 " "
+        COMPARISON_EXPR@318..337
+          NAME_REF@318..324
+            IDENT@318..324 "Result"
+          WHITESPACE@324..325 " "
+          CMP_OP@325..327 "=~"
+          WHITESPACE@327..328 " "
+          LITERAL@328..337
+            STRING@328..337 "\"success\""
+      WHITESPACE@337..338 "\n"
+      PIPE@338..339 "|"
+      WHITESPACE@339..340 " "
+      EXTEND_OPERATOR@340..404
+        EXTEND_KW@340..346 "extend"
+        WHITESPACE@346..347 " "
+        ASSIGNMENT@347..404
+          NAME_REF@347..364
+            IDENT@347..364 "InitiatingAppName"
+          WHITESPACE@364..365 " "
+          EQ@365..366 "="
+          WHITESPACE@366..367 " "
+          FUNCTION_CALL@367..404
+            IDENT@367..375 "tostring"
+            L_PAREN@375..376 "("
+            MEMBER_EXPR@376..403
+              MEMBER_EXPR@376..391
+                NAME_REF@376..387
+                  IDENT@376..387 "InitiatedBy"
+                DOT@387..388 "."
+                IDENT@388..391 "app"
+              DOT@391..392 "."
+              IDENT@392..403 "displayName"
+            R_PAREN@403..404 ")"
+      WHITESPACE@404..405 "\n"
+      PIPE@405..406 "|"
+      WHITESPACE@406..407 " "
+      EXTEND_OPERATOR@407..492
+        EXTEND_KW@407..413 "extend"
+        WHITESPACE@413..414 " "
+        ASSIGNMENT@414..492
+          NAME_REF@414..445
+            IDENT@414..445 "InitiatingAppServicePrincipalId"
+          WHITESPACE@445..446 " "
+          EQ@446..447 "="
+          WHITESPACE@447..448 " "
+          FUNCTION_CALL@448..492
+            IDENT@448..456 "tostring"
+            L_PAREN@456..457 "("
+            MEMBER_EXPR@457..491
+              MEMBER_EXPR@457..472
+                NAME_REF@457..468
+                  IDENT@457..468 "InitiatedBy"
+                DOT@468..469 "."
+                IDENT@469..472 "app"
+              DOT@472..473 "."
+              IDENT@473..491 "servicePrincipalId"
+            R_PAREN@491..492 ")"
+      WHITESPACE@492..493 "\n"
+      PIPE@493..494 "|"
+      WHITESPACE@494..495 " "
+      EXTEND_OPERATOR@495..576
+        EXTEND_KW@495..501 "extend"
+        WHITESPACE@501..502 " "
+        ASSIGNMENT@502..576
+          NAME_REF@502..529
+            IDENT@502..529 "InitiatingUserPrincipalName"
+          WHITESPACE@529..530 " "
+          EQ@530..531 "="
+          WHITESPACE@531..532 " "
+          FUNCTION_CALL@532..576
+            IDENT@532..540 "tostring"
+            L_PAREN@540..541 "("
+            MEMBER_EXPR@541..575
+              MEMBER_EXPR@541..557
+                NAME_REF@541..552
+                  IDENT@541..552 "InitiatedBy"
+                DOT@552..553 "."
+                IDENT@553..557 "user"
+              DOT@557..558 "."
+              IDENT@558..575 "userPrincipalName"
+            R_PAREN@575..576 ")"
+      WHITESPACE@576..577 "\n"
+      PIPE@577..578 "|"
+      WHITESPACE@578..579 " "
+      EXTEND_OPERATOR@579..637
+        EXTEND_KW@579..585 "extend"
+        WHITESPACE@585..586 " "
+        ASSIGNMENT@586..637
+          NAME_REF@586..605
+            IDENT@586..605 "InitiatingAadUserId"
+          WHITESPACE@605..606 " "
+          EQ@606..607 "="
+          WHITESPACE@607..608 " "
+          FUNCTION_CALL@608..637
+            IDENT@608..616 "tostring"
+            L_PAREN@616..617 "("
+            MEMBER_EXPR@617..636
+              MEMBER_EXPR@617..633
+                NAME_REF@617..628
+                  IDENT@617..628 "InitiatedBy"
+                DOT@628..629 "."
+                IDENT@629..633 "user"
+              DOT@633..634 "."
+              IDENT@634..636 "id"
+            R_PAREN@636..637 ")"
+      WHITESPACE@637..638 "\n"
+      PIPE@638..639 "|"
+      WHITESPACE@639..640 " "
+      EXTEND_OPERATOR@640..777
+        EXTEND_KW@640..646 "extend"
+        WHITESPACE@646..647 " "
+        ASSIGNMENT@647..777
+          NAME_REF@647..666
+            IDENT@647..666 "InitiatingIpAddress"
+          WHITESPACE@666..667 " "
+          EQ@667..668 "="
+          WHITESPACE@668..669 " "
+          FUNCTION_CALL@669..777
+            IDENT@669..677 "tostring"
+            L_PAREN@677..678 "("
+            FUNCTION_CALL@678..776
+              IDENT@678..681 "iff"
+              L_PAREN@681..682 "("
+              FUNCTION_CALL@682..720
+                IDENT@682..692 "isnotempty"
+                L_PAREN@692..693 "("
+                MEMBER_EXPR@693..719
+                  MEMBER_EXPR@693..709
+                    NAME_REF@693..704
+                      IDENT@693..704 "InitiatedBy"
+                    DOT@704..705 "."
+                    IDENT@705..709 "user"
+                  DOT@709..710 "."
+                  IDENT@710..719 "ipAddress"
+                R_PAREN@719..720 ")"
+              COMMA@720..721 ","
+              WHITESPACE@721..722 " "
+              MEMBER_EXPR@722..748
+                MEMBER_EXPR@722..738
+                  NAME_REF@722..733
+                    IDENT@722..733 "InitiatedBy"
+                  DOT@733..734 "."
+                  IDENT@734..738 "user"
+                DOT@738..739 "."
+                IDENT@739..748 "ipAddress"
+              COMMA@748..749 ","
+              WHITESPACE@749..750 " "
+              MEMBER_EXPR@750..775
+                MEMBER_EXPR@750..765
+                  NAME_REF@750..761
+                    IDENT@750..761 "InitiatedBy"
+                  DOT@761..762 "."
+                  IDENT@762..765 "app"
+                DOT@765..766 "."
+                IDENT@766..775 "ipAddress"
+              R_PAREN@775..776 ")"
+            R_PAREN@776..777 ")"
+      WHITESPACE@777..778 "\n"
+      PIPE@778..779 "|"
+      WHITESPACE@779..780 " "
+      WHERE_OPERATOR@780..889
+        WHERE_KW@780..785 "where"
+        WHITESPACE@785..786 " "
+        OR_EXPR@786..889
+          IN_EXPR@786..841
+            NAME_REF@786..813
+              IDENT@786..813 "InitiatingUserPrincipalName"
+            WHITESPACE@813..814 " "
+            SET_OP@814..821 "has_any"
+            WHITESPACE@821..822 " "
+            EXPRESSION_LIST@822..841
+              L_PAREN@822..823 "("
+              TABULAR_EXPRESSION@823..840
+                TABULAR_SOURCE@823..840
+                  TABLE_REF@823..840
+                    IDENT@823..840 "nonapproved_users"
+              R_PAREN@840..841 ")"
+          WHITESPACE@841..842 " "
+          OR_KW@842..844 "or"
+          WHITESPACE@844..845 " "
+          IN_EXPR@845..889
+            NAME_REF@845..862
+              IDENT@845..862 "InitiatingAppName"
+            WHITESPACE@862..863 " "
+            SET_OP@863..870 "has_any"
+            WHITESPACE@870..871 " "
+            EXPRESSION_LIST@871..889
+              L_PAREN@871..872 "("
+              TABULAR_EXPRESSION@872..888
+                TABULAR_SOURCE@872..888
+                  TABLE_REF@872..888
+                    IDENT@872..888 "nonapproved_apps"
+              R_PAREN@888..889 ")"
+      WHITESPACE@889..890 "\n"
+      PIPE@890..891 "|"
+      WHITESPACE@891..892 " "
+      EXTEND_OPERATOR@892..1058
+        EXTEND_KW@892..898 "extend"
+        WHITESPACE@898..899 " "
+        ASSIGNMENT@899..975
+          NAME_REF@899..920
+            IDENT@899..920 "InitiatingAccountName"
+          WHITESPACE@920..921 " "
+          EQ@921..922 "="
+          WHITESPACE@922..923 " "
+          FUNCTION_CALL@923..975
+            IDENT@923..931 "tostring"
+            L_PAREN@931..932 "("
+            INDEX_EXPR@932..974
+              FUNCTION_CALL@932..971
+                IDENT@932..937 "split"
+                L_PAREN@937..938 "("
+                NAME_REF@938..965
+                  IDENT@938..965 "InitiatingUserPrincipalName"
+                COMMA@965..966 ","
+                WHITESPACE@966..967 " "
+                LITERAL@967..970
+                  STRING@967..970 "\"@\""
+                R_PAREN@970..971 ")"
+              L_BRACKET@971..972 "["
+              LITERAL@972..973
+                NUMBER@972..973 "0"
+              R_BRACKET@973..974 "]"
+            R_PAREN@974..975 ")"
+        COMMA@975..976 ","
+        WHITESPACE@976..977 " "
+        ASSIGNMENT@977..1058
+          NAME_REF@977..1003
+            IDENT@977..1003 "InitiatingAccountUPNSuffix"
+          WHITESPACE@1003..1004 " "
+          EQ@1004..1005 "="
+          WHITESPACE@1005..1006 " "
+          FUNCTION_CALL@1006..1058
+            IDENT@1006..1014 "tostring"
+            L_PAREN@1014..1015 "("
+            INDEX_EXPR@1015..1057
+              FUNCTION_CALL@1015..1054
+                IDENT@1015..1020 "split"
+                L_PAREN@1020..1021 "("
+                NAME_REF@1021..1048
+                  IDENT@1021..1048 "InitiatingUserPrincipalName"
+                COMMA@1048..1049 ","
+                WHITESPACE@1049..1050 " "
+                LITERAL@1050..1053
+                  STRING@1050..1053 "\"@\""
+                R_PAREN@1053..1054 ")"
+              L_BRACKET@1054..1055 "["
+              LITERAL@1055..1056
+                NUMBER@1055..1056 "1"
+              R_BRACKET@1056..1057 "]"
+            R_PAREN@1057..1058 ")"
+  WHITESPACE@1058..1059 "\n"

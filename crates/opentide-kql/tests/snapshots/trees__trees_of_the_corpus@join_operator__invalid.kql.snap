@@ -1,0 +1,22 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/join_operator__invalid.kql
+---
+SOURCE_FILE@0..51
+  COMMENT@0..29 "// prod:join_operator invalid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..51
+    TABULAR_EXPRESSION@30..51
+      TABULAR_SOURCE@30..43
+        TABLE_REF@30..43
+          IDENT@30..43 "SecurityEvent"
+      WHITESPACE@43..44 " "
+      PIPE@44..45 "|"
+      WHITESPACE@45..46 " "
+      JOIN_OPERATOR@46..51
+        JOIN_KW@46..50 "join"
+        WHITESPACE@50..51 "\n"
+        TABULAR_SOURCE@51..51
+          TABLE_REF@51..51
+50..51: expected a name (expected QUOTED_IDENT, L_BRACKET)

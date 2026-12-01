@@ -1,0 +1,31 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/search_source__valid.kql
+---
+SOURCE_FILE@0..75
+  COMMENT@0..27 "// prod:search_source valid"
+  WHITESPACE@27..28 "\n"
+  QUERY@28..74
+    TABULAR_EXPRESSION@28..74
+      TABULAR_SOURCE@28..64
+        SEARCH_SOURCE@28..64
+          SEARCH_KW@28..34 "search"
+          WHITESPACE@34..35 " "
+          IN_KW@35..37 "in"
+          WHITESPACE@37..38 " "
+          L_PAREN@38..39 "("
+          IDENT@39..52 "SecurityEvent"
+          R_PAREN@52..53 ")"
+          WHITESPACE@53..54 " "
+          LITERAL@54..64
+            STRING@54..64 "\"mimikatz\""
+      WHITESPACE@64..65 " "
+      PIPE@65..66 "|"
+      WHITESPACE@66..67 " "
+      TAKE_OPERATOR@67..74
+        TAKE_KW@67..71 "take"
+        WHITESPACE@71..72 " "
+        LITERAL@72..74
+          NUMBER@72..74 "10"
+  WHITESPACE@74..75 "\n"

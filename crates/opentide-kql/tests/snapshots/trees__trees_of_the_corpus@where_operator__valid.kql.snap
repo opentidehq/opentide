@@ -1,0 +1,28 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/where_operator__valid.kql
+---
+SOURCE_FILE@0..67
+  COMMENT@0..28 "// prod:where_operator valid"
+  WHITESPACE@28..29 "\n"
+  QUERY@29..66
+    TABULAR_EXPRESSION@29..66
+      TABULAR_SOURCE@29..42
+        TABLE_REF@29..42
+          IDENT@29..42 "SecurityEvent"
+      WHITESPACE@42..43 " "
+      PIPE@43..44 "|"
+      WHITESPACE@44..45 " "
+      WHERE_OPERATOR@45..66
+        WHERE_KW@45..50 "where"
+        WHITESPACE@50..51 " "
+        COMPARISON_EXPR@51..66
+          NAME_REF@51..58
+            IDENT@51..58 "EventID"
+          WHITESPACE@58..59 " "
+          CMP_OP@59..61 "=="
+          WHITESPACE@61..62 " "
+          LITERAL@62..66
+            NUMBER@62..66 "4688"
+  WHITESPACE@66..67 "\n"

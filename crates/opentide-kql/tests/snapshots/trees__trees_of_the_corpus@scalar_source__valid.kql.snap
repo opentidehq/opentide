@@ -1,0 +1,29 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/scalar_source__valid.kql
+---
+SOURCE_FILE@0..43
+  COMMENT@0..27 "// prod:scalar_source valid"
+  WHITESPACE@27..28 "\n"
+  QUERY@28..42
+    TABULAR_EXPRESSION@28..42
+      TABULAR_SOURCE@28..33
+        SCALAR_SOURCE@28..33
+          MULTIPLICATIVE_EXPR@28..33
+            LITERAL@28..29
+              NUMBER@28..29 "2"
+            WHITESPACE@29..30 " "
+            STAR@30..31 "*"
+            WHITESPACE@31..32 " "
+            LITERAL@32..33
+              NUMBER@32..33 "3"
+      WHITESPACE@33..34 " "
+      PIPE@34..35 "|"
+      WHITESPACE@35..36 " "
+      TAKE_OPERATOR@36..42
+        TAKE_KW@36..40 "take"
+        WHITESPACE@40..41 " "
+        LITERAL@41..42
+          NUMBER@41..42 "1"
+  WHITESPACE@42..43 "\n"

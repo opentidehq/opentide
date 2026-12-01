@@ -1,0 +1,62 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/make_series_operator__valid.kql
+---
+SOURCE_FILE@0..139
+  COMMENT@0..34 "// prod:make_series_operator valid"
+  WHITESPACE@34..35 "\n"
+  QUERY@35..138
+    TABULAR_EXPRESSION@35..138
+      TABULAR_SOURCE@35..48
+        TABLE_REF@35..48
+          IDENT@35..48 "SecurityEvent"
+      WHITESPACE@48..49 " "
+      PIPE@49..50 "|"
+      WHITESPACE@50..51 " "
+      MAKE_SERIES_OPERATOR@51..138
+        MAKE_SERIES_KW@51..62 "make-series"
+        WHITESPACE@62..63 " "
+        SERIES_AGGREGATE@63..79
+          ASSIGNMENT@63..79
+            NAME_REF@63..69
+              IDENT@63..69 "Logons"
+            WHITESPACE@69..70 " "
+            EQ@70..71 "="
+            WHITESPACE@71..72 " "
+            FUNCTION_CALL@72..79
+              IDENT@72..77 "count"
+              L_PAREN@77..78 "("
+              R_PAREN@78..79 ")"
+        WHITESPACE@79..80 " "
+        ON_KW@80..82 "on"
+        WHITESPACE@82..83 " "
+        NAME_REF@83..96
+          IDENT@83..96 "TimeGenerated"
+        WHITESPACE@96..97 " "
+        FROM_KW@97..101 "from"
+        WHITESPACE@101..102 " "
+        FUNCTION_CALL@102..109
+          IDENT@102..105 "ago"
+          L_PAREN@105..106 "("
+          LITERAL@106..108
+            TIMESPAN@106..108 "7d"
+          R_PAREN@108..109 ")"
+        WHITESPACE@109..110 " "
+        TO_KW@110..112 "to"
+        WHITESPACE@112..113 " "
+        FUNCTION_CALL@113..118
+          IDENT@113..116 "now"
+          L_PAREN@116..117 "("
+          R_PAREN@117..118 ")"
+        WHITESPACE@118..119 " "
+        STEP_KW@119..123 "step"
+        WHITESPACE@123..124 " "
+        LITERAL@124..126
+          TIMESPAN@124..126 "1h"
+        WHITESPACE@126..127 " "
+        BY_KW@127..129 "by"
+        WHITESPACE@129..130 " "
+        NAME_REF@130..138
+          IDENT@130..138 "Computer"
+  WHITESPACE@138..139 "\n"

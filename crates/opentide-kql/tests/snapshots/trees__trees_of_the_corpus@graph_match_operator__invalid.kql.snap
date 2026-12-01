@@ -1,0 +1,65 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/graph_match_operator__invalid.kql
+---
+SOURCE_FILE@0..135
+  COMMENT@0..36 "// prod:graph_match_operator invalid"
+  WHITESPACE@36..37 "\n"
+  QUERY@37..134
+    TABULAR_EXPRESSION@37..134
+      TABULAR_SOURCE@37..56
+        TABLE_REF@37..56
+          IDENT@37..56 "DeviceNetworkEvents"
+      WHITESPACE@56..57 " "
+      PIPE@57..58 "|"
+      WHITESPACE@58..59 " "
+      MAKE_GRAPH_OPERATOR@59..93
+        MAKE_GRAPH_KW@59..69 "make-graph"
+        WHITESPACE@69..70 " "
+        NAME_REF@70..80
+          IDENT@70..80 "DeviceName"
+        WHITESPACE@80..81 " "
+        MAKE_GRAPH_ARROW@81..84
+          MINUS@81..82 "-"
+          MINUS@82..83 "-"
+          CMP_OP@83..84 ">"
+        WHITESPACE@84..85 " "
+        NAME_REF@85..93
+          IDENT@85..93 "RemoteIP"
+      WHITESPACE@93..94 " "
+      PIPE@94..95 "|"
+      WHITESPACE@95..96 " "
+      GRAPH_MATCH_OPERATOR@96..134
+        GRAPH_MATCH_KW@96..107 "graph-match"
+        WHITESPACE@107..108 " "
+        GRAPH_PATTERN@108..124
+          GRAPH_PATH@108..124
+            GRAPH_NODE@108..111
+              L_PAREN@108..109 "("
+              IDENT@109..110 "a"
+              R_PAREN@110..111 ")"
+            GRAPH_EDGE@111..121
+              MINUS@111..112 "-"
+              L_BRACKET@112..113 "["
+              IDENT@113..114 "e"
+              GRAPH_RANGE@114..118
+                STAR@114..115 "*"
+                LITERAL@115..116
+                  NUMBER@115..116 "1"
+                DOT_DOT@116..118 ".."
+              R_BRACKET@118..119 "]"
+              MINUS@119..120 "-"
+              CMP_OP@120..121 ">"
+            GRAPH_NODE@121..124
+              L_PAREN@121..122 "("
+              IDENT@122..123 "b"
+              R_PAREN@123..124 ")"
+        WHITESPACE@124..125 " "
+        GRAPH_PROJECT@125..134
+          PROJECT_KW@125..132 "project"
+          WHITESPACE@132..133 " "
+          NAME_REF@133..134
+            IDENT@133..134 "a"
+  WHITESPACE@134..135 "\n"
+118..118: expected an expression

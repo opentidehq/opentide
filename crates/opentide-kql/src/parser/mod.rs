@@ -20,7 +20,7 @@ use opentide_parse::{CompletedMarker, Grammar, Input, Marker, Parse, Parser, Tok
 /// The deepest nesting of expressions and sub-pipelines the parser takes
 /// (tree-sitter took 35 on a 1 MB stack). Past it: one error and the rest
 /// of the input in one error node.
-const MAX_DEPTH: u32 = 256;
+pub(crate) const MAX_DEPTH: u32 = 256;
 
 pub(crate) const GRAMMAR: Grammar = Grammar {
     eof: K::EOF.raw(),

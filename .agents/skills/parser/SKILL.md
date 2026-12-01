@@ -74,7 +74,7 @@ syntax, lexer, parser, `.ungram` or their tests: they are YARA-X's). "File or di
 | keywords | `tests/keywords.rs` | file | always |
 | trees | `tests/trees.rs` | file | always (`tests/snapshots/`) |
 
-Domain modules (KQL's `tables.rs`, SPL's `cim.rs`, the `ecs.rs` readers) and further tests (a
+Domain modules (KQL's `schema.rs`, SPL's `cim.rs`, the `ecs.rs` readers) and further tests (a
 `*_stack.rs`, a reference's verdicts as `reference.rs`) sit beside these under their own names;
 no canonical role lives in one of them, and none walks the tree a second time.
 

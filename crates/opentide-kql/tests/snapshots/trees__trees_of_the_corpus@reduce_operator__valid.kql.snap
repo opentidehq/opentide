@@ -1,0 +1,59 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/reduce_operator__valid.kql
+---
+SOURCE_FILE@0..141
+  COMMENT@0..29 "// prod:reduce_operator valid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..140
+    TABULAR_EXPRESSION@30..140
+      TABULAR_SOURCE@30..43
+        TABLE_REF@30..43
+          IDENT@30..43 "SecurityEvent"
+      WHITESPACE@43..44 " "
+      PIPE@44..45 "|"
+      WHITESPACE@45..46 " "
+      WHERE_OPERATOR@46..67
+        WHERE_KW@46..51 "where"
+        WHITESPACE@51..52 " "
+        COMPARISON_EXPR@52..67
+          NAME_REF@52..59
+            IDENT@52..59 "EventID"
+          WHITESPACE@59..60 " "
+          CMP_OP@60..62 "=="
+          WHITESPACE@62..63 " "
+          LITERAL@63..67
+            NUMBER@63..67 "4688"
+      WHITESPACE@67..68 " "
+      PIPE@68..69 "|"
+      WHITESPACE@69..70 " "
+      REDUCE_OPERATOR@70..140
+        REDUCE_KW@70..76 "reduce"
+        WHITESPACE@76..77 " "
+        OPERATOR_OPTION@77..88
+          IDENT@77..81 "kind"
+          EQ@81..82 "="
+          OPTION_VALUE@82..88
+            IDENT@82..88 "source"
+        WHITESPACE@88..89 " "
+        BY_KW@89..91 "by"
+        WHITESPACE@91..92 " "
+        NAME_REF@92..103
+          IDENT@92..103 "CommandLine"
+        WHITESPACE@103..104 " "
+        WITH_KW@104..108 "with"
+        WHITESPACE@108..109 " "
+        OPERATOR_OPTION@109..122
+          IDENT@109..118 "threshold"
+          EQ@118..119 "="
+          OPTION_VALUE@119..122
+            NUMBER@119..122 "0.1"
+        COMMA@122..123 ","
+        WHITESPACE@123..124 " "
+        OPERATOR_OPTION@124..140
+          IDENT@124..134 "characters"
+          EQ@134..135 "="
+          OPTION_VALUE@135..140
+            STRING@135..140 "\"/\\\\\""
+  WHITESPACE@140..141 "\n"

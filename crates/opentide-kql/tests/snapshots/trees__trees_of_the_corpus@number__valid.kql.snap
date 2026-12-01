@@ -1,0 +1,17 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/number__valid.kql
+---
+SOURCE_FILE@0..30
+  COMMENT@0..20 "// prod:number valid"
+  WHITESPACE@20..21 "\n"
+  QUERY@21..29
+    TABULAR_EXPRESSION@21..29
+      TABULAR_SOURCE@21..29
+        PRINT_OPERATOR@21..29
+          PRINT_KW@21..26 "print"
+          WHITESPACE@26..27 " "
+          LITERAL@27..29
+            NUMBER@27..29 "42"
+  WHITESPACE@29..30 "\n"

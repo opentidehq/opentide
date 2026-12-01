@@ -1,0 +1,28 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/extend_operator__valid.kql
+---
+SOURCE_FILE@0..59
+  COMMENT@0..29 "// prod:extend_operator valid"
+  WHITESPACE@29..30 "\n"
+  QUERY@30..58
+    TABULAR_EXPRESSION@30..58
+      TABULAR_SOURCE@30..43
+        TABLE_REF@30..43
+          IDENT@30..43 "SecurityEvent"
+      WHITESPACE@43..44 " "
+      PIPE@44..45 "|"
+      WHITESPACE@45..46 " "
+      EXTEND_OPERATOR@46..58
+        EXTEND_KW@46..52 "extend"
+        WHITESPACE@52..53 " "
+        ASSIGNMENT@53..58
+          NAME_REF@53..54
+            IDENT@53..54 "x"
+          WHITESPACE@54..55 " "
+          EQ@55..56 "="
+          WHITESPACE@56..57 " "
+          LITERAL@57..58
+            NUMBER@57..58 "1"
+  WHITESPACE@58..59 "\n"

@@ -1,0 +1,74 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/query_parameters_statement__valid.kql
+---
+SOURCE_FILE@0..193
+  COMMENT@0..40 "// prod:query_parameters_statement valid"
+  WHITESPACE@40..41 "\n"
+  QUERY_PARAMETERS_STATEMENT@41..116
+    DECLARE_KW@41..48 "declare"
+    WHITESPACE@48..49 " "
+    IDENT@49..65 "query_parameters"
+    L_PAREN@65..66 "("
+    PARAMETER@66..90
+      IDENT@66..73 "account"
+      COLON@73..74 ":"
+      TYPE@74..80
+        IDENT@74..80 "string"
+      WHITESPACE@80..81 " "
+      EQ@81..82 "="
+      WHITESPACE@82..83 " "
+      LITERAL@83..90
+        STRING@83..90 "\"admin\""
+    COMMA@90..91 ","
+    WHITESPACE@91..92 " "
+    PARAMETER@92..114
+      IDENT@92..100 "lookback"
+      COLON@100..101 ":"
+      TYPE@101..109
+        IDENT@101..109 "timespan"
+      WHITESPACE@109..110 " "
+      EQ@110..111 "="
+      WHITESPACE@111..112 " "
+      LITERAL@112..114
+        TIMESPAN@112..114 "1d"
+    R_PAREN@114..115 ")"
+    SEMICOLON@115..116 ";"
+  WHITESPACE@116..117 "\n"
+  QUERY@117..192
+    TABULAR_EXPRESSION@117..192
+      TABULAR_SOURCE@117..130
+        TABLE_REF@117..130
+          IDENT@117..130 "SecurityEvent"
+      WHITESPACE@130..131 " "
+      PIPE@131..132 "|"
+      WHITESPACE@132..133 " "
+      WHERE_OPERATOR@133..192
+        WHERE_KW@133..138 "where"
+        WHITESPACE@138..139 " "
+        AND_EXPR@139..192
+          COMPARISON_EXPR@139..168
+            NAME_REF@139..152
+              IDENT@139..152 "TimeGenerated"
+            WHITESPACE@152..153 " "
+            CMP_OP@153..154 ">"
+            WHITESPACE@154..155 " "
+            FUNCTION_CALL@155..168
+              IDENT@155..158 "ago"
+              L_PAREN@158..159 "("
+              NAME_REF@159..167
+                IDENT@159..167 "lookback"
+              R_PAREN@167..168 ")"
+          WHITESPACE@168..169 " "
+          AND_KW@169..172 "and"
+          WHITESPACE@172..173 " "
+          COMPARISON_EXPR@173..192
+            NAME_REF@173..180
+              IDENT@173..180 "Account"
+            WHITESPACE@180..181 " "
+            CMP_OP@181..184 "has"
+            WHITESPACE@184..185 " "
+            NAME_REF@185..192
+              IDENT@185..192 "account"
+  WHITESPACE@192..193 "\n"

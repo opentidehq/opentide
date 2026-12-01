@@ -1,0 +1,57 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/serialize_operator__valid.kql
+---
+SOURCE_FILE@0..138
+  COMMENT@0..32 "// prod:serialize_operator valid"
+  WHITESPACE@32..33 "\n"
+  QUERY@33..137
+    TABULAR_EXPRESSION@33..137
+      TABULAR_SOURCE@33..46
+        TABLE_REF@33..46
+          IDENT@33..46 "SecurityEvent"
+      WHITESPACE@46..47 " "
+      PIPE@47..48 "|"
+      WHITESPACE@48..49 " "
+      SORT_OPERATOR@49..74
+        SORT_KW@49..53 "sort"
+        WHITESPACE@53..54 " "
+        BY_KW@54..56 "by"
+        WHITESPACE@56..57 " "
+        SORT_ITEM@57..74
+          NAME_REF@57..70
+            IDENT@57..70 "TimeGenerated"
+          WHITESPACE@70..71 " "
+          ASC_KW@71..74 "asc"
+      WHITESPACE@74..75 " "
+      PIPE@75..76 "|"
+      WHITESPACE@76..77 " "
+      SERIALIZE_OPERATOR@77..137
+        SERIALIZE_KW@77..86 "serialize"
+        WHITESPACE@86..87 " "
+        ASSIGNMENT@87..104
+          NAME_REF@87..89
+            IDENT@87..89 "rn"
+          WHITESPACE@89..90 " "
+          EQ@90..91 "="
+          WHITESPACE@91..92 " "
+          FUNCTION_CALL@92..104
+            IDENT@92..102 "row_number"
+            L_PAREN@102..103 "("
+            R_PAREN@103..104 ")"
+        COMMA@104..105 ","
+        WHITESPACE@105..106 " "
+        ASSIGNMENT@106..137
+          NAME_REF@106..121
+            IDENT@106..121 "PreviousAccount"
+          WHITESPACE@121..122 " "
+          EQ@122..123 "="
+          WHITESPACE@123..124 " "
+          FUNCTION_CALL@124..137
+            IDENT@124..128 "prev"
+            L_PAREN@128..129 "("
+            NAME_REF@129..136
+              IDENT@129..136 "Account"
+            R_PAREN@136..137 ")"
+  WHITESPACE@137..138 "\n"

@@ -1,0 +1,47 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/datatable_expression__valid.kql
+---
+SOURCE_FILE@0..100
+  COMMENT@0..34 "// prod:datatable_expression valid"
+  WHITESPACE@34..35 "\n"
+  QUERY@35..99
+    TABULAR_EXPRESSION@35..99
+      TABULAR_SOURCE@35..99
+        DATATABLE_EXPRESSION@35..99
+          DATATABLE_KW@35..44 "datatable"
+          L_PAREN@44..45 "("
+          DATATABLE_COLUMN@45..60
+            IDENT@45..52 "Account"
+            COLON@52..53 ":"
+            WHITESPACE@53..54 " "
+            TYPE@54..60
+              IDENT@54..60 "string"
+          COMMA@60..61 ","
+          WHITESPACE@61..62 " "
+          DATATABLE_COLUMN@62..73
+            IDENT@62..67 "Count"
+            COLON@67..68 ":"
+            WHITESPACE@68..69 " "
+            TYPE@69..73
+              IDENT@69..73 "long"
+          R_PAREN@73..74 ")"
+          WHITESPACE@74..75 " "
+          L_BRACKET@75..76 "["
+          LITERAL@76..83
+            STRING@76..83 "\"admin\""
+          COMMA@83..84 ","
+          WHITESPACE@84..85 " "
+          LITERAL@85..86
+            NUMBER@85..86 "1"
+          COMMA@86..87 ","
+          WHITESPACE@87..88 " "
+          LITERAL@88..95
+            STRING@88..95 "\"guest\""
+          COMMA@95..96 ","
+          WHITESPACE@96..97 " "
+          LITERAL@97..98
+            NUMBER@97..98 "2"
+          R_BRACKET@98..99 "]"
+  WHITESPACE@99..100 "\n"

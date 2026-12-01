@@ -1,0 +1,27 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/sort_operator__valid.kql
+---
+SOURCE_FILE@0..71
+  COMMENT@0..27 "// prod:sort_operator valid"
+  WHITESPACE@27..28 "\n"
+  QUERY@28..70
+    TABULAR_EXPRESSION@28..70
+      TABULAR_SOURCE@28..41
+        TABLE_REF@28..41
+          IDENT@28..41 "SecurityEvent"
+      WHITESPACE@41..42 " "
+      PIPE@42..43 "|"
+      WHITESPACE@43..44 " "
+      SORT_OPERATOR@44..70
+        SORT_KW@44..48 "sort"
+        WHITESPACE@48..49 " "
+        BY_KW@49..51 "by"
+        WHITESPACE@51..52 " "
+        SORT_ITEM@52..70
+          NAME_REF@52..65
+            IDENT@52..65 "TimeGenerated"
+          WHITESPACE@65..66 " "
+          DESC_KW@66..70 "desc"
+  WHITESPACE@70..71 "\n"

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-pub use crate::tables_model::{
+pub use crate::catalog_model::{
     AsimColumn, AsimParam, AsimParser, AsimSchema, AzureMonitorColumn, AzureMonitorHead,
     AzureMonitorTable, ColumnsAt, kusto_type,
 };

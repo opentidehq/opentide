@@ -1,0 +1,610 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/conformance/external/kql/AnomalousUserAppSigninLocationIncrease-detection.kql
+---
+SOURCE_FILE@0..1674
+  COMMENT@0..63 "// Adjust this figure to adjust how sensitive this detection is"
+  WHITESPACE@63..64 "\n"
+  LET_STATEMENT@64..86
+    LET_KW@64..67 "let"
+    WHITESPACE@67..68 " "
+    IDENT@68..79 "sensitivity"
+    WHITESPACE@79..80 " "
+    EQ@80..81 "="
+    WHITESPACE@81..82 " "
+    LITERAL@82..85
+      NUMBER@82..85 "2.5"
+    SEMICOLON@85..86 ";"
+  WHITESPACE@86..87 "\n"
+  COMMENT@87..232 "// Adjust this figure to set the value that defines the requested estimation accuracy. The default value is 1. Possible values are 0, 1, 2, 3, 4."
+  WHITESPACE@232..233 "\n"
+  LET_STATEMENT@233..256
+    LET_KW@233..236 "let"
+    WHITESPACE@236..237 " "
+    IDENT@237..251 "dcountAccuracy"
+    WHITESPACE@251..252 " "
+    EQ@252..253 "="
+    WHITESPACE@253..254 " "
+    LITERAL@254..255
+      NUMBER@254..255 "1"
+    SEMICOLON@255..256 ";"
+  WHITESPACE@256..257 "\n"
+  LET_STATEMENT@257..614
+    LET_KW@257..260 "let"
+    WHITESPACE@260..261 " "
+    IDENT@261..271 "AuthEvents"
+    WHITESPACE@271..272 " "
+    EQ@272..273 "="
+    WHITESPACE@273..274 " "
+    TABULAR_EXPRESSION@274..613
+      TABULAR_SOURCE@274..613
+        MATERIALIZE_EXPRESSION@274..613
+          MATERIALIZE_KW@274..285 "materialize"
+          L_PAREN@285..286 "("
+          WHITESPACE@286..287 "\n"
+          TABULAR_EXPRESSION@287..612
+            TABULAR_SOURCE@287..349
+              UNION_OPERATOR@287..349
+                UNION_KW@287..292 "union"
+                WHITESPACE@292..293 " "
+                OPERATOR_OPTION@293..305
+                  IDENT@293..300 "isfuzzy"
+                  EQ@300..301 "="
+                  OPTION_VALUE@301..305
+                    BOOLEAN@301..305 "True"
+                WHITESPACE@305..306 " "
+                TABLE_REF@306..316
+                  IDENT@306..316 "SigninLogs"
+                COMMA@316..317 ","
+                WHITESPACE@317..318 " "
+                TABLE_REF@318..349
+                  IDENT@318..349 "AADNonInteractiveUserSignInLogs"
+            WHITESPACE@349..350 "\n"
+            PIPE@350..351 "|"
+            WHITESPACE@351..352 " "
+            WHERE_OPERATOR@352..398
+              WHERE_KW@352..357 "where"
+              WHITESPACE@357..358 " "
+              BETWEEN_EXPR@358..398
+                NAME_REF@358..371
+                  IDENT@358..371 "TimeGenerated"
+                WHITESPACE@371..372 " "
+                BETWEEN_OP@372..379 "between"
+                WHITESPACE@379..380 " "
+                RANGE@380..398
+                  L_PAREN@380..381 "("
+                  FUNCTION_CALL@381..388
+                    IDENT@381..384 "ago"
+                    L_PAREN@384..385 "("
+                    LITERAL@385..387
+                      TIMESPAN@385..387 "7d"
+                    R_PAREN@387..388 ")"
+                  WHITESPACE@388..389 " "
+                  DOT_DOT@389..391 ".."
+                  WHITESPACE@391..392 " "
+                  FUNCTION_CALL@392..397
+                    IDENT@392..395 "now"
+                    L_PAREN@395..396 "("
+                    R_PAREN@396..397 ")"
+                  R_PAREN@397..398 ")"
+            WHITESPACE@398..399 "\n"
+            PIPE@399..400 "|"
+            WHITESPACE@400..401 " "
+            WHERE_OPERATOR@401..422
+              WHERE_KW@401..406 "where"
+              WHITESPACE@406..407 " "
+              COMPARISON_EXPR@407..422
+                NAME_REF@407..417
+                  IDENT@407..417 "ResultType"
+                WHITESPACE@417..418 " "
+                CMP_OP@418..420 "=="
+                WHITESPACE@420..421 " "
+                LITERAL@421..422
+                  NUMBER@421..422 "0"
+            WHITESPACE@422..423 "\n"
+            PIPE@423..424 "|"
+            WHITESPACE@424..425 " "
+            EXTEND_OPERATOR@425..473
+              EXTEND_KW@425..431 "extend"
+              WHITESPACE@431..432 " "
+              ASSIGNMENT@432..473
+                NAME_REF@432..447
+                  IDENT@432..447 "LocationDetails"
+                WHITESPACE@447..448 " "
+                EQ@448..449 "="
+                WHITESPACE@449..450 " "
+                NAME_REF@450..473
+                  IDENT@450..473 "LocationDetails_dynamic"
+            WHITESPACE@473..474 "\n"
+            PIPE@474..475 "|"
+            WHITESPACE@475..476 " "
+            EXTEND_OPERATOR@476..587
+              EXTEND_KW@476..482 "extend"
+              WHITESPACE@482..483 " "
+              ASSIGNMENT@483..587
+                NAME_REF@483..491
+                  IDENT@483..491 "Location"
+                WHITESPACE@491..492 " "
+                EQ@492..493 "="
+                WHITESPACE@493..494 " "
+                FUNCTION_CALL@494..587
+                  IDENT@494..500 "strcat"
+                  L_PAREN@500..501 "("
+                  MEMBER_EXPR@501..532
+                    NAME_REF@501..516
+                      IDENT@501..516 "LocationDetails"
+                    DOT@516..517 "."
+                    IDENT@517..532 "countryOrRegion"
+                  COMMA@532..533 ","
+                  WHITESPACE@533..534 " "
+                  LITERAL@534..537
+                    STRING@534..537 "\"-\""
+                  COMMA@537..538 ","
+                  WHITESPACE@538..539 " "
+                  MEMBER_EXPR@539..560
+                    NAME_REF@539..554
+                      IDENT@539..554 "LocationDetails"
+                    DOT@554..555 "."
+                    IDENT@555..560 "state"
+                  COMMA@560..561 ","
+                  LITERAL@561..564
+                    STRING@561..564 "\"-\""
+                  COMMA@564..565 ","
+                  WHITESPACE@565..566 " "
+                  MEMBER_EXPR@566..586
+                    NAME_REF@566..581
+                      IDENT@566..581 "LocationDetails"
+                    DOT@581..582 "."
+                    IDENT@582..586 "city"
+                  R_PAREN@586..587 ")"
+            WHITESPACE@587..588 "\n"
+            PIPE@588..589 "|"
+            WHITESPACE@589..590 " "
+            WHERE_OPERATOR@590..612
+              WHERE_KW@590..595 "where"
+              WHITESPACE@595..596 " "
+              COMPARISON_EXPR@596..612
+                NAME_REF@596..604
+                  IDENT@596..604 "Location"
+                WHITESPACE@604..605 " "
+                CMP_OP@605..607 "!="
+                WHITESPACE@607..608 " "
+                LITERAL@608..612
+                  STRING@608..612 "\"--\""
+          R_PAREN@612..613 ")"
+    SEMICOLON@613..614 ";"
+  WHITESPACE@614..615 "\n"
+  QUERY@615..1673
+    TABULAR_EXPRESSION@615..1673
+      TABULAR_SOURCE@615..625
+        TABLE_REF@615..625
+          IDENT@615..625 "AuthEvents"
+      WHITESPACE@625..626 "\n"
+      PIPE@626..627 "|"
+      WHITESPACE@627..628 " "
+      SUMMARIZE_OPERATOR@628..758
+        SUMMARIZE_KW@628..637 "summarize"
+        WHITESPACE@637..638 " "
+        FUNCTION_CALL@638..670
+          IDENT@638..644 "dcount"
+          L_PAREN@644..645 "("
+          NAME_REF@645..653
+            IDENT@645..653 "Location"
+          COMMA@653..654 ","
+          WHITESPACE@654..655 " "
+          NAME_REF@655..669
+            IDENT@655..669 "dcountAccuracy"
+          R_PAREN@669..670 ")"
+        WHITESPACE@670..671 " "
+        BY_KW@671..673 "by"
+        WHITESPACE@673..674 " "
+        NAME_REF@674..688
+          IDENT@674..688 "AppDisplayName"
+        COMMA@688..689 ","
+        WHITESPACE@689..690 " "
+        NAME_REF@690..695
+          IDENT@690..695 "AppId"
+        COMMA@695..696 ","
+        WHITESPACE@696..697 " "
+        NAME_REF@697..714
+          IDENT@697..714 "UserPrincipalName"
+        COMMA@714..715 ","
+        WHITESPACE@715..716 " "
+        NAME_REF@716..722
+          IDENT@716..722 "UserId"
+        COMMA@722..723 ","
+        WHITESPACE@723..724 " "
+        FUNCTION_CALL@724..758
+          IDENT@724..727 "bin"
+          L_PAREN@727..728 "("
+          FUNCTION_CALL@728..753
+            IDENT@728..738 "startofday"
+            L_PAREN@738..739 "("
+            NAME_REF@739..752
+              IDENT@739..752 "TimeGenerated"
+            R_PAREN@752..753 ")"
+          COMMA@753..754 ","
+          WHITESPACE@754..755 " "
+          LITERAL@755..757
+            TIMESPAN@755..757 "1d"
+          R_PAREN@757..758 ")"
+      WHITESPACE@758..759 "\n"
+      PIPE@759..760 "|"
+      WHITESPACE@760..761 " "
+      WHERE_OPERATOR@761..786
+        WHERE_KW@761..766 "where"
+        WHITESPACE@766..767 " "
+        COMPARISON_EXPR@767..786
+          NAME_REF@767..782
+            IDENT@767..782 "dcount_Location"
+          WHITESPACE@782..783 " "
+          CMP_OP@783..784 ">"
+          WHITESPACE@784..785 " "
+          LITERAL@785..786
+            NUMBER@785..786 "2"
+      WHITESPACE@786..787 "\n"
+      PIPE@787..788 "|"
+      WHITESPACE@788..789 " "
+      MAKE_SERIES_OPERATOR@789..883
+        MAKE_SERIES_KW@789..800 "make-series"
+        WHITESPACE@800..801 " "
+        SERIES_AGGREGATE@801..840
+          ASSIGNMENT@801..840
+            NAME_REF@801..817
+              IDENT@801..817 "CountOfLocations"
+            WHITESPACE@817..818 " "
+            EQ@818..819 "="
+            WHITESPACE@819..820 " "
+            FUNCTION_CALL@820..840
+              IDENT@820..823 "sum"
+              L_PAREN@823..824 "("
+              NAME_REF@824..839
+                IDENT@824..839 "dcount_Location"
+              R_PAREN@839..840 ")"
+        WHITESPACE@840..841 " "
+        ON_KW@841..843 "on"
+        WHITESPACE@843..844 " "
+        NAME_REF@844..857
+          IDENT@844..857 "TimeGenerated"
+        WHITESPACE@857..859 "  "
+        STEP_KW@859..863 "step"
+        WHITESPACE@863..864 " "
+        LITERAL@864..866
+          TIMESPAN@864..866 "1d"
+        WHITESPACE@866..867 " "
+        BY_KW@867..869 "by"
+        WHITESPACE@869..870 " "
+        NAME_REF@870..875
+          IDENT@870..875 "AppId"
+        COMMA@875..876 ","
+        WHITESPACE@876..877 " "
+        NAME_REF@877..883
+          IDENT@877..883 "UserId"
+      WHITESPACE@883..884 "\n"
+      PIPE@884..885 "|"
+      WHITESPACE@885..886 " "
+      EXTEND_OPERATOR@886..996
+        EXTEND_KW@886..892 "extend"
+        WHITESPACE@892..893 " "
+        TUPLE_ASSIGNMENT@893..996
+          NAME_TUPLE@893..921
+            L_PAREN@893..894 "("
+            NAME_REF@894..903
+              IDENT@894..903 "Anomalies"
+            COMMA@903..904 ","
+            WHITESPACE@904..905 " "
+            NAME_REF@905..910
+              IDENT@905..910 "Score"
+            COMMA@910..911 ","
+            WHITESPACE@911..912 " "
+            NAME_REF@912..920
+              IDENT@912..920 "Baseline"
+            R_PAREN@920..921 ")"
+          WHITESPACE@921..922 " "
+          EQ@922..923 "="
+          WHITESPACE@923..924 " "
+          FUNCTION_CALL@924..996
+            IDENT@924..950 "series_decompose_anomalies"
+            L_PAREN@950..951 "("
+            NAME_REF@951..967
+              IDENT@951..967 "CountOfLocations"
+            COMMA@967..968 ","
+            WHITESPACE@968..969 " "
+            NAME_REF@969..980
+              IDENT@969..980 "sensitivity"
+            COMMA@980..981 ","
+            WHITESPACE@981..982 " "
+            UNARY_EXPR@982..984
+              MINUS@982..983 "-"
+              LITERAL@983..984
+                NUMBER@983..984 "1"
+            COMMA@984..985 ","
+            WHITESPACE@985..986 " "
+            LITERAL@986..995
+              STRING@986..995 "'linefit'"
+            R_PAREN@995..996 ")"
+      WHITESPACE@996..997 "\n"
+      PIPE@997..998 "|"
+      WHITESPACE@998..999 " "
+      MV_EXPAND_OPERATOR@999..1158
+        MV_EXPAND_KW@999..1008 "mv-expand"
+        WHITESPACE@1008..1009 " "
+        MV_EXPAND_ITEM@1009..1043
+          NAME_REF@1009..1025
+            IDENT@1009..1025 "CountOfLocations"
+          WHITESPACE@1025..1026 " "
+          TO_KW@1026..1028 "to"
+          WHITESPACE@1028..1029 " "
+          TYPEOF_KW@1029..1035 "typeof"
+          L_PAREN@1035..1036 "("
+          TYPE@1036..1042
+            IDENT@1036..1042 "double"
+          R_PAREN@1042..1043 ")"
+        COMMA@1043..1044 ","
+        WHITESPACE@1044..1045 " "
+        MV_EXPAND_ITEM@1045..1078
+          NAME_REF@1045..1058
+            IDENT@1045..1058 "TimeGenerated"
+          WHITESPACE@1058..1059 " "
+          TO_KW@1059..1061 "to"
+          WHITESPACE@1061..1062 " "
+          TYPEOF_KW@1062..1068 "typeof"
+          L_PAREN@1068..1069 "("
+          TYPE@1069..1077
+            IDENT@1069..1077 "datetime"
+          R_PAREN@1077..1078 ")"
+        COMMA@1078..1079 ","
+        WHITESPACE@1079..1080 " "
+        MV_EXPAND_ITEM@1080..1107
+          NAME_REF@1080..1089
+            IDENT@1080..1089 "Anomalies"
+          WHITESPACE@1089..1090 " "
+          TO_KW@1090..1092 "to"
+          WHITESPACE@1092..1093 " "
+          TYPEOF_KW@1093..1099 "typeof"
+          L_PAREN@1099..1100 "("
+          TYPE@1100..1106
+            IDENT@1100..1106 "double"
+          R_PAREN@1106..1107 ")"
+        COMMA@1107..1108 ","
+        WHITESPACE@1108..1109 " "
+        MV_EXPAND_ITEM@1109..1132
+          NAME_REF@1109..1114
+            IDENT@1109..1114 "Score"
+          WHITESPACE@1114..1115 " "
+          TO_KW@1115..1117 "to"
+          WHITESPACE@1117..1118 " "
+          TYPEOF_KW@1118..1124 "typeof"
+          L_PAREN@1124..1125 "("
+          TYPE@1125..1131
+            IDENT@1125..1131 "double"
+          R_PAREN@1131..1132 ")"
+        COMMA@1132..1133 ","
+        WHITESPACE@1133..1134 " "
+        MV_EXPAND_ITEM@1134..1158
+          NAME_REF@1134..1142
+            IDENT@1134..1142 "Baseline"
+          WHITESPACE@1142..1143 " "
+          TO_KW@1143..1145 "to"
+          WHITESPACE@1145..1146 " "
+          TYPEOF_KW@1146..1152 "typeof"
+          L_PAREN@1152..1153 "("
+          TYPE@1153..1157
+            IDENT@1153..1157 "long"
+          R_PAREN@1157..1158 ")"
+      WHITESPACE@1158..1159 "\n"
+      PIPE@1159..1160 "|"
+      WHITESPACE@1160..1161 " "
+      WHERE_OPERATOR@1161..1197
+        WHERE_KW@1161..1166 "where"
+        WHITESPACE@1166..1167 " "
+        AND_EXPR@1167..1197
+          COMPARISON_EXPR@1167..1180
+            NAME_REF@1167..1176
+              IDENT@1167..1176 "Anomalies"
+            WHITESPACE@1176..1177 " "
+            CMP_OP@1177..1178 ">"
+            WHITESPACE@1178..1179 " "
+            LITERAL@1179..1180
+              NUMBER@1179..1180 "0"
+          WHITESPACE@1180..1181 " "
+          AND_KW@1181..1184 "and"
+          WHITESPACE@1184..1185 " "
+          COMPARISON_EXPR@1185..1197
+            NAME_REF@1185..1193
+              IDENT@1185..1193 "Baseline"
+            WHITESPACE@1193..1194 " "
+            CMP_OP@1194..1195 ">"
+            WHITESPACE@1195..1196 " "
+            LITERAL@1196..1197
+              NUMBER@1196..1197 "0"
+      WHITESPACE@1197..1198 "\n"
+      PIPE@1198..1199 "|"
+      WHITESPACE@1199..1200 " "
+      JOIN_OPERATOR@1200..1292
+        JOIN_KW@1200..1204 "join"
+        WHITESPACE@1204..1205 " "
+        OPERATOR_OPTION@1205..1215
+          IDENT@1205..1209 "kind"
+          EQ@1209..1210 "="
+          OPTION_VALUE@1210..1215
+            IDENT@1210..1215 "inner"
+        TABULAR_SOURCE@1215..1275
+          PAREN_TABULAR@1215..1275
+            L_PAREN@1215..1216 "("
+            WHITESPACE@1216..1217 " "
+            TABULAR_EXPRESSION@1217..1274
+              TABULAR_SOURCE@1217..1227
+                TABLE_REF@1217..1227
+                  IDENT@1217..1227 "AuthEvents"
+              WHITESPACE@1227..1228 " "
+              PIPE@1228..1229 "|"
+              WHITESPACE@1229..1230 " "
+              EXTEND_OPERATOR@1230..1274
+                EXTEND_KW@1230..1236 "extend"
+                WHITESPACE@1236..1237 " "
+                ASSIGNMENT@1237..1274
+                  NAME_REF@1237..1246
+                    IDENT@1237..1246 "TimeStamp"
+                  WHITESPACE@1246..1247 " "
+                  EQ@1247..1248 "="
+                  WHITESPACE@1248..1249 " "
+                  FUNCTION_CALL@1249..1274
+                    IDENT@1249..1259 "startofday"
+                    L_PAREN@1259..1260 "("
+                    NAME_REF@1260..1273
+                      IDENT@1260..1273 "TimeGenerated"
+                    R_PAREN@1273..1274 ")"
+            R_PAREN@1274..1275 ")"
+        WHITESPACE@1275..1276 " "
+        ON_KW@1276..1278 "on"
+        WHITESPACE@1278..1279 " "
+        NAME_REF@1279..1285
+          IDENT@1279..1285 "UserId"
+        COMMA@1285..1286 ","
+        WHITESPACE@1286..1287 " "
+        NAME_REF@1287..1292
+          IDENT@1287..1292 "AppId"
+      WHITESPACE@1292..1293 "\n"
+      PIPE@1293..1294 "|"
+      WHITESPACE@1294..1295 " "
+      EXTEND_OPERATOR@1295..1434
+        EXTEND_KW@1295..1301 "extend"
+        WHITESPACE@1301..1302 " "
+        ASSIGNMENT@1302..1434
+          NAME_REF@1302..1315
+            IDENT@1302..1315 "SignInDetails"
+          WHITESPACE@1315..1316 " "
+          EQ@1316..1317 "="
+          WHITESPACE@1317..1318 " "
+          FUNCTION_CALL@1318..1434
+            IDENT@1318..1326 "bag_pack"
+            L_PAREN@1326..1327 "("
+            LITERAL@1327..1342
+              STRING@1327..1342 "\"TimeGenerated\""
+            COMMA@1342..1343 ","
+            WHITESPACE@1343..1344 " "
+            NAME_REF@1344..1358
+              IDENT@1344..1358 "TimeGenerated1"
+            COMMA@1358..1359 ","
+            WHITESPACE@1359..1360 " "
+            LITERAL@1360..1370
+              STRING@1360..1370 "\"Location\""
+            COMMA@1370..1371 ","
+            WHITESPACE@1371..1372 " "
+            NAME_REF@1372..1380
+              IDENT@1372..1380 "Location"
+            COMMA@1380..1381 ","
+            WHITESPACE@1381..1382 " "
+            LITERAL@1382..1390
+              STRING@1382..1390 "\"Source\""
+            COMMA@1390..1391 ","
+            WHITESPACE@1391..1392 " "
+            NAME_REF@1392..1401
+              IDENT@1392..1401 "IPAddress"
+            COMMA@1401..1402 ","
+            WHITESPACE@1402..1403 " "
+            LITERAL@1403..1411
+              STRING@1403..1411 "\"Device\""
+            COMMA@1411..1412 ","
+            WHITESPACE@1412..1413 " "
+            NAME_REF@1413..1433
+              IDENT@1413..1433 "DeviceDetail_dynamic"
+            R_PAREN@1433..1434 ")"
+      WHITESPACE@1434..1435 "\n"
+      PIPE@1435..1436 "|"
+      WHITESPACE@1436..1437 " "
+      SUMMARIZE_OPERATOR@1437..1578
+        SUMMARIZE_KW@1437..1446 "summarize"
+        WHITESPACE@1446..1447 " "
+        ASSIGNMENT@1447..1493
+          NAME_REF@1447..1463
+            IDENT@1447..1463 "SignInDetailsSet"
+          EQ@1463..1464 "="
+          FUNCTION_CALL@1464..1493
+            IDENT@1464..1472 "make_set"
+            L_PAREN@1472..1473 "("
+            NAME_REF@1473..1486
+              IDENT@1473..1486 "SignInDetails"
+            COMMA@1486..1487 ","
+            WHITESPACE@1487..1488 " "
+            LITERAL@1488..1492
+              NUMBER@1488..1492 "1000"
+            R_PAREN@1492..1493 ")"
+        WHITESPACE@1493..1494 " "
+        BY_KW@1494..1496 "by"
+        WHITESPACE@1496..1497 " "
+        NAME_REF@1497..1503
+          IDENT@1497..1503 "UserId"
+        COMMA@1503..1504 ","
+        WHITESPACE@1504..1505 " "
+        NAME_REF@1505..1522
+          IDENT@1505..1522 "UserPrincipalName"
+        COMMA@1522..1523 ","
+        WHITESPACE@1523..1524 " "
+        NAME_REF@1524..1540
+          IDENT@1524..1540 "CountOfLocations"
+        COMMA@1540..1541 ","
+        WHITESPACE@1541..1542 " "
+        NAME_REF@1542..1555
+          IDENT@1542..1555 "TimeGenerated"
+        COMMA@1555..1556 ","
+        WHITESPACE@1556..1557 " "
+        NAME_REF@1557..1562
+          IDENT@1557..1562 "AppId"
+        COMMA@1562..1563 ","
+        WHITESPACE@1563..1564 " "
+        NAME_REF@1564..1578
+          IDENT@1564..1578 "AppDisplayName"
+      WHITESPACE@1578..1579 "\n"
+      PIPE@1579..1580 "|"
+      WHITESPACE@1580..1581 " "
+      EXTEND_OPERATOR@1581..1673
+        EXTEND_KW@1581..1587 "extend"
+        WHITESPACE@1587..1588 " "
+        ASSIGNMENT@1588..1627
+          NAME_REF@1588..1592
+            IDENT@1588..1592 "Name"
+          WHITESPACE@1592..1593 " "
+          EQ@1593..1594 "="
+          WHITESPACE@1594..1595 " "
+          INDEX_EXPR@1595..1627
+            FUNCTION_CALL@1595..1624
+              IDENT@1595..1600 "split"
+              L_PAREN@1600..1601 "("
+              NAME_REF@1601..1618
+                IDENT@1601..1618 "UserPrincipalName"
+              COMMA@1618..1619 ","
+              WHITESPACE@1619..1620 " "
+              LITERAL@1620..1623
+                STRING@1620..1623 "\"@\""
+              R_PAREN@1623..1624 ")"
+            L_BRACKET@1624..1625 "["
+            LITERAL@1625..1626
+              NUMBER@1625..1626 "0"
+            R_BRACKET@1626..1627 "]"
+        COMMA@1627..1628 ","
+        WHITESPACE@1628..1629 " "
+        ASSIGNMENT@1629..1673
+          NAME_REF@1629..1638
+            IDENT@1629..1638 "UPNSuffix"
+          WHITESPACE@1638..1639 " "
+          EQ@1639..1640 "="
+          WHITESPACE@1640..1641 " "
+          INDEX_EXPR@1641..1673
+            FUNCTION_CALL@1641..1670
+              IDENT@1641..1646 "split"
+              L_PAREN@1646..1647 "("
+              NAME_REF@1647..1664
+                IDENT@1647..1664 "UserPrincipalName"
+              COMMA@1664..1665 ","
+              WHITESPACE@1665..1666 " "
+              LITERAL@1666..1669
+                STRING@1666..1669 "\"@\""
+              R_PAREN@1669..1670 ")"
+            L_BRACKET@1670..1671 "["
+            LITERAL@1671..1672
+              NUMBER@1671..1672 "1"
+            R_BRACKET@1672..1673 "]"
+  WHITESPACE@1673..1674 "\n"

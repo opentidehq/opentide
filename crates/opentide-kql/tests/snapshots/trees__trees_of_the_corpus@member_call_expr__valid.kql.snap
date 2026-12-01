@@ -1,0 +1,53 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/member_call_expr__valid.kql
+---
+SOURCE_FILE@0..97
+  COMMENT@0..30 "// prod:member_call_expr valid"
+  WHITESPACE@30..31 "\n"
+  QUERY@31..96
+    TABULAR_EXPRESSION@31..96
+      TABULAR_SOURCE@31..41
+        TABLE_REF@31..41
+          IDENT@31..41 "SigninLogs"
+      WHITESPACE@41..42 " "
+      PIPE@42..43 "|"
+      WHITESPACE@43..44 " "
+      EXTEND_OPERATOR@44..96
+        EXTEND_KW@44..50 "extend"
+        WHITESPACE@50..51 " "
+        ASSIGNMENT@51..96
+          NAME_REF@51..55
+            IDENT@51..55 "City"
+          WHITESPACE@55..56 " "
+          EQ@56..57 "="
+          WHITESPACE@57..58 " "
+          MEMBER_CALL_EXPR@58..96
+            MEMBER_EXPR@58..94
+              MEMBER_CALL_EXPR@58..88
+                MEMBER_EXPR@58..78
+                  NAME_REF@58..73
+                    IDENT@58..73 "LocationDetails"
+                  DOT@73..74 "."
+                  IDENT@74..78 "city"
+                ARGUMENT_LIST@78..88
+                  L_PAREN@78..79 "("
+                  LITERAL@79..80
+                    NUMBER@79..80 "1"
+                  COMMA@80..81 ","
+                  WHITESPACE@81..82 " "
+                  NAMED_ARGUMENT@82..87
+                    IDENT@82..83 "n"
+                    WHITESPACE@83..84 " "
+                    EQ@84..85 "="
+                    WHITESPACE@85..86 " "
+                    LITERAL@86..87
+                      NUMBER@86..87 "2"
+                  R_PAREN@87..88 ")"
+              DOT@88..89 "."
+              IDENT@89..94 "state"
+            ARGUMENT_LIST@94..96
+              L_PAREN@94..95 "("
+              R_PAREN@95..96 ")"
+  WHITESPACE@96..97 "\n"

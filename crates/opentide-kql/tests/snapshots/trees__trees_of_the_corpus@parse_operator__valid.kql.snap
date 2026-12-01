@@ -1,0 +1,27 @@
+---
+source: crates/opentide-kql/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/kql/parse_operator__valid.kql
+---
+SOURCE_FILE@0..75
+  COMMENT@0..28 "// prod:parse_operator valid"
+  WHITESPACE@28..29 "\n"
+  QUERY@29..74
+    TABULAR_EXPRESSION@29..74
+      TABULAR_SOURCE@29..42
+        TABLE_REF@29..42
+          IDENT@29..42 "SecurityEvent"
+      WHITESPACE@42..43 " "
+      PIPE@43..44 "|"
+      WHITESPACE@44..45 " "
+      PARSE_OPERATOR@45..74
+        PARSE_KW@45..50 "parse"
+        WHITESPACE@50..51 " "
+        NAME_REF@51..62
+          IDENT@51..62 "CommandLine"
+        WHITESPACE@62..63 " "
+        WITH_KW@63..67 "with"
+        WHITESPACE@67..68 " "
+        PARSE_PIECE@68..74
+          STRING@68..74 "\"cmd \""
+  WHITESPACE@74..75 "\n"
