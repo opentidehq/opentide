@@ -221,7 +221,7 @@ pub(crate) fn is_field(source: &str, at: usize, end: usize) -> bool {
 /// reported the query, and every level a walk descends rescans the text
 /// inside it.
 pub(crate) const MAX_SUBSEARCH_DEPTH: usize =
-    (crate::syntax::MAX_DEPTH / crate::syntax::SUBSEARCH_WEIGHT_LEVELS) as usize;
+    (crate::parser::MAX_DEPTH / crate::parser::SUBSEARCH_WEIGHT_LEVELS) as usize;
 
 /// When a stage's subsearches are walked: before its own checks or after.
 #[derive(Clone, Copy, PartialEq, Eq)]

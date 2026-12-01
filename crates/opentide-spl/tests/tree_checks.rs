@@ -1,6 +1,6 @@
 //! The checks that read the tree (formerly `stages.rs`, `rejects.rs` and
 //! `parse_errors.rs`, on the tree-sitter tree), on the analysis of the pure-
-//! Rust tree (`syntax::analyze`): the same tests, unchanged.
+//! Rust tree (`check::analyze`): the same tests, unchanged.
 
 #![expect(
     clippy::string_slice,

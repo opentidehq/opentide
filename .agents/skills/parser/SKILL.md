@@ -25,9 +25,9 @@ Read `crates/opentide-parse/AGENTS.md` before changing a parser: the toolkit's i
 
 | Part | Where |
 |------|-------|
-| `SyntaxKind` (token kinds first, below `TokenSet::CAPACITY`, 512, then node kinds), `Lang` (the `rowan::Language`), `SyntaxNode`/`SyntaxToken` | `src/syntax.rs`; SPL `src/syntax/kind.rs` |
-| The lexer: whitespace and comments are trivia kinds, never `skip`ped | `src/lexer.rs` (KQL, ES\|QL, EQL, CQL, YARA-L, Datadog, Lucene, kuery, Falco); SPL `src/syntax/lexer.rs`; Exabeam `src/lexer.rs` too. CQL and ES\|QL lex by context (modes), Lucene by hand without logos; Exabeam's lexer is context-free and its parser glues the pieces |
-| The grammar: one function per production, `Marker`s, `enter`/`exit` around every recursive rule | `src/parser.rs` or `src/parser/`; SPL `src/syntax/parser.rs`; Falco `src/cst.rs` |
+| `SyntaxKind` (token kinds first, below `TokenSet::CAPACITY`, 512, then node kinds), `Lang` (the `rowan::Language`), `SyntaxNode`/`SyntaxToken` | `src/syntax.rs` |
+| The lexer: whitespace and comments are trivia kinds, never `skip`ped | `src/lexer.rs` (KQL, SPL, ES\|QL, EQL, CQL, YARA-L, Datadog, Lucene, kuery, Falco, Exabeam). CQL and ES\|QL lex by context (modes), Lucene by hand without logos; Exabeam's lexer is context-free and its parser glues the pieces |
+| The grammar: one function per production, `Marker`s, `enter`/`exit` around every recursive rule | `src/parser.rs` or `src/parser/` (SPL: `parser.rs` and its families in `parser/`); Falco `src/cst.rs` |
 | `src/<lang>.ungram`, and `src/generated/ast.rs` that `cargo xtask codegen` writes from it (`codegen --check` in CI) | KQL, SPL, ES\|QL, EQL, CQL, YARA-L, Datadog, Falco; kuery, Lucene and Exabeam have none (small trees, or highlighting only) |
 | `KEYWORDS`: the keywords and punctuation the TextMate grammar lists, each with its HighlightSpec capture | `crates/opentide-highlight/src/keywords/<lang>.rs`, every query language |
 
@@ -117,7 +117,7 @@ check-languages` fails a crate that uses no generated node outside `generated/`.
 that repeats in one rule, label tokens you need apart. Each language with a `.ungram` checks every
 corpus tree that parses without an error against it (`opentide_parse::conformance::check` or
 `assert_conforms` with the generated `RULES`: the `tests/ast_conformance.rs` of CQL, Datadog,
-ES|QL, EQL, Falco, KQL and YARA-L, SPL's `tests/conformance.rs`), so a
+ES|QL, EQL, Falco, KQL, SPL and YARA-L), so a
 parser change that breaks the documented shape fails.
 
 ## Corpus gate
