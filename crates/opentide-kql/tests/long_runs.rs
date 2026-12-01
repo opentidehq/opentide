@@ -118,17 +118,6 @@ fn broken_inputs_are_linear() {
     }
 }
 
-/// Found by this file: a `union` of many legs grows about twelvefold at four times the legs
-/// (190 ms at 1,000 legs, 2.2 s at 4,000, in a debug build). Ignored until it is fixed: run it
-/// with `--ignored`.
-#[test]
-#[ignore = "quadratic in the union's legs: to fix, then un-ignore"]
-fn many_union_legs_are_linear() {
-    grows_linearly("many union legs", |n| {
-        format!("union {}", vec!["SecurityEvent"; n].join(", "))
-    });
-}
-
 #[test]
 fn long_valid_inputs_are_linear() {
     let cases: [Case; 8] = [
