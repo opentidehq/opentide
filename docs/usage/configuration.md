@@ -203,7 +203,7 @@ Full field contract: [Deployment spec](/docs/specifications/specs/deployment/).
 
 ### Which tenants a rule reaches
 
-A tenant in a platform file lists the strategies it accepts, `PREVIEW`, `RELEASE`, or both (the default when `strategies` is omitted). `manual = true` keeps a tenant to the rules that name it under their block's `tenants`.
+A tenant in a platform file lists the strategies it accepts, `PREVIEW`, `RELEASE`, or both (the default when `strategies` is omitted). `strategies = "PREVIEW"` means the one strategy, as `strategies = ["PREVIEW"]` does; any other value, or a name that is not `PREVIEW` or `RELEASE`, fails when the configuration loads, naming the file and key. `manual = true` keeps a tenant to the rules that name it under their block's `tenants`.
 
 ```toml
 # .opentide/configurations/platforms/sentinel.toml
