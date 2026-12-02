@@ -5017,3 +5017,133 @@ fn a_watcher_event_for_one_of_two_linked_object_files_reads_both_again() {
         }
     }
 }
+
+/// The result ids a client holds after `report`, as the next pull sends them.
+fn pull_ids(report: &Value) -> Vec<Value> {
+    report["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let id = item.get("resultId").or_else(|| {
+                item.get("unchangedDocumentDiagnosticReport")
+                    .map(|unchanged| &unchanged["resultId"])
+            });
+            json!({ "uri": item["uri"], "value": id.unwrap() })
+        })
+        .collect()
+}
+
+/// Each file `report` reports, with the kind of its report.
+fn pull_kinds(report: &Value) -> Vec<(String, String)> {
+    report["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["uri"].as_str().unwrap().to_string(),
+                item["kind"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// #2502: a workspace pull of an unchanged workspace visits no file, and
+/// answers `unchanged` for each file the client holds a result id of; so
+/// does a pull after a keystroke in an open object. A closed file written on
+/// disk is visited again, and only it is answered in full.
+#[test]
+fn an_unchanged_workspace_pull_visits_no_file() {
+    let scratch = workspace("workspace-pull-visits", true);
+    let root = &scratch.0;
+    let (mut lsp, _) =
+        start(json!({ "capabilities": watching_relative(), "rootUri": file_uri(root) }));
+    let objective = file_uri(&root.join("objects/objectives/objective-1.0.yaml"));
+    let objective_text = fixture(OBJECTIVE);
+    open(&mut lsp, &objective, "opentide-yaml", &objective_text);
+    let stat = |lsp: &mut Lsp, key: &str| {
+        lsp.request("opentide/__stats", Value::Null)["result"][key]
+            .as_u64()
+            .unwrap()
+    };
+    let pull = |lsp: &mut Lsp, previous: &[Value]| {
+        lsp.request(
+            "workspace/diagnostic",
+            json!({ "previousResultIds": previous }),
+        )
+    };
+    let first = pull(&mut lsp, &[]);
+    assert!(pull_kinds(&first).iter().all(|(_, kind)| kind == "full"));
+    let visited = stat(&mut lsp, "filesVisited");
+    assert!(visited > 0);
+
+    let held = pull_ids(&first);
+    let again = pull(&mut lsp, &held);
+    assert!(
+        pull_kinds(&again)
+            .iter()
+            .all(|(_, kind)| kind == "unchanged")
+    );
+    assert_eq!(stat(&mut lsp, "filesVisited"), visited, "an unchanged pull");
+
+    // A keystroke in the open object.
+    lsp.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": objective, "version": 2 },
+                "contentChanges": [{ "text": format!("{objective_text}\n# typed\n") }] }),
+    );
+    let typed = pull(&mut lsp, &pull_ids(&again));
+    assert!(
+        pull_kinds(&typed)
+            .iter()
+            .all(|(_, kind)| kind == "unchanged")
+    );
+    assert_eq!(stat(&mut lsp, "filesVisited"), visited, "after a keystroke");
+
+    // The rule, closed, written on disk: it alone is visited and reported.
+    let rule = root.join("objects/rules/rule-1.0.yaml");
+    std::fs::write(
+        &rule,
+        fixture(RULE).replace("severity: High", "severity: Nope"),
+    )
+    .unwrap();
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&rule), "type": 2 }] }),
+    );
+    let written = pull(&mut lsp, &pull_ids(&typed));
+    let full: Vec<String> = pull_kinds(&written)
+        .into_iter()
+        .filter(|(_, kind)| kind == "full")
+        .map(|(uri, _)| uri)
+        .collect();
+    assert_eq!(full, vec![file_uri(&rule)]);
+    assert!(stat(&mut lsp, "filesVisited") > visited);
+    let fresh = start(json!({ "capabilities": watching_relative(), "rootUri": file_uri(root) })).0;
+    let mut fresh = fresh;
+    open(&mut fresh, &objective, "opentide-yaml", &objective_text);
+    let fresh = pull(&mut fresh, &[]);
+    let by_uri = |report: &Value| -> Vec<(String, Value)> {
+        let mut found: Vec<(String, Value)> = report["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "full")
+            .map(|item| {
+                (
+                    item["uri"].as_str().unwrap().to_string(),
+                    item["items"].clone(),
+                )
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    };
+    let written_all = pull(&mut lsp, &[]);
+    assert_eq!(
+        by_uri(&written_all),
+        by_uri(&fresh),
+        "as a fresh server reports"
+    );
+}

@@ -543,6 +543,25 @@ fn start_editor(
     Ok(())
 }
 
+/// The next `workspace/diagnostic` request: the result id of each file the
+/// answer reported, as a client keeps them.
+fn next_pull(answer: &Value) -> Value {
+    let ids: Vec<Value> = answer
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = item.get("resultId").or_else(|| {
+                item.get("unchangedDocumentDiagnosticReport")?
+                    .get("resultId")
+            })?;
+            Some(json!({ "uri": item.get("uri")?, "value": id }))
+        })
+        .collect();
+    json!({ "previousResultIds": ids })
+}
+
 fn drive_editor(
     stdin: &mut ChildStdin,
     messages: &mpsc::Receiver<Result<Option<Value>>>,
@@ -564,11 +583,15 @@ fn drive_editor(
     )?;
     wait_for_all(stdin, messages, session.start, &[2])?;
 
-    let pull = json!({ "previousResultIds": [] });
+    // A client sends back what its last pull answered (`previousResultIds`),
+    // so an unchanged workspace is answered `unchanged` (#2502): the pull is
+    // rebuilt from each answer.
+    let mut pull = json!({ "previousResultIds": [] });
     let began = Instant::now();
     request(stdin, 3, "workspace/diagnostic", pull.clone())?;
-    let arrived = wait_for_all(stdin, messages, session.start, &[3])?;
+    let arrived = wait_for_results(stdin, messages, session.start, &[3])?;
     let first_pull = arrived[0].1.duration_since(began);
+    pull = next_pull(&arrived[0].2);
 
     // Two more pulls, unmeasured: the catalogs the server generates for the
     // workspace's own configuration arrive after the first one and make the
@@ -576,7 +599,8 @@ fn drive_editor(
     // is what the user spends the day in.
     for settle in 0..SETTLE_PULLS {
         request(stdin, 4 + settle, "workspace/diagnostic", pull.clone())?;
-        wait_for_all(stdin, messages, session.start, &[4 + settle])?;
+        let arrived = wait_for_results(stdin, messages, session.start, &[4 + settle])?;
+        pull = next_pull(&arrived[0].2);
     }
 
     let mut worst = Duration::ZERO;
@@ -628,11 +652,12 @@ fn drive_editor(
         if typing {
             waiting.push(document_id);
         }
-        for (id, at) in wait_for_all(stdin, messages, session.start, &waiting)? {
+        for (id, at, result) in wait_for_results(stdin, messages, session.start, &waiting)? {
             if id == completion_id {
                 worst = worst.max(at.duration_since(completion_sent));
             } else if id == pull_id {
                 pulls.push(at.duration_since(pull_sent));
+                pull = next_pull(&result);
             }
         }
     }
@@ -659,6 +684,17 @@ fn wait_for_all(
     start: Instant,
     ids: &[i64],
 ) -> Result<Vec<(i64, Instant)>> {
+    wait_for_results(stdin, messages, start, ids)
+        .map(|arrived| arrived.into_iter().map(|(id, at, _)| (id, at)).collect())
+}
+
+/// [`wait_for_all`], with each answer's `result` too.
+fn wait_for_results(
+    stdin: &mut ChildStdin,
+    messages: &mpsc::Receiver<Result<Option<Value>>>,
+    start: Instant,
+    ids: &[i64],
+) -> Result<Vec<(i64, Instant, Value)>> {
     let mut left: Vec<i64> = ids.to_vec();
     let mut arrived = Vec::with_capacity(ids.len());
     while !left.is_empty() {
@@ -681,7 +717,11 @@ fn wait_for_all(
                 bail!("the language server answered {id} with an error: {error}");
             }
             left.swap_remove(index);
-            arrived.push((id, at));
+            arrived.push((
+                id,
+                at,
+                message.get("result").cloned().unwrap_or(Value::Null),
+            ));
         } else if let (Some(id), Some(_)) = (message.get("id"), message.get("method")) {
             write_message(
                 stdin,

@@ -933,6 +933,24 @@ impl RootChecks {
         }
     }
 
+    /// The revision the findings are at and the base stamp (the revision of
+    /// the last run over every object).
+    pub(crate) fn revision(&self) -> (u64, u64) {
+        (self.revision, self.base_stamp)
+    }
+
+    /// The files whose findings changed since `at` ([`revision`](Self::revision)
+    /// then), or `None` when a run over every object came since.
+    pub(crate) fn changed_since(&self, at: (u64, u64)) -> Option<Vec<&Path>> {
+        (self.base_stamp == at.1).then(|| {
+            self.stamps
+                .iter()
+                .filter(|(_, stamp)| **stamp > at.0)
+                .map(|(file, _)| file.as_path())
+                .collect()
+        })
+    }
+
     /// What identifies `file`'s entry of [`all_findings`](Self::all_findings):
     /// the same number for as long as the findings of that file are the same.
     pub(crate) fn stamp_of(&self, file: &Path) -> u64 {

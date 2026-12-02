@@ -521,6 +521,7 @@ fn debug_stats(s: &Session) -> Value {
         "catalogInstalled": opentide_analysis::catalog_is_workspace(),
         "closedAnalyses": s.closed_analyses.get(),
         "workspaceReportHits": s.workspace_report_hits.get(),
+        "filesVisited": s.files_visited.get(),
         "pullYields": s.pull_yields.get(),
         "validateStops": s.validate_stops(),
         "validations": { "full": s.validation_runs().0, "partial": s.validation_runs().1 },
@@ -1563,14 +1564,22 @@ fn cleared(
     // Compared as paths: the client may spell a URI another way (VS Code
     // escapes a drive's `:`) than the server does.
     let key = |uri: &str| crate::session::path_key(&uri_to_path(uri));
-    let reported: HashSet<String> = entries.iter().map(|entry| key(entry.0.as_str())).collect();
+    // A URI the entries spell as the client does is reported: only the rest
+    // is compared as paths, which at 5,000 files was most of an unchanged
+    // pull (#2502).
+    let spelled: HashSet<&str> = entries.iter().map(|entry| entry.0.as_str()).collect();
+    let reported: std::cell::OnceCell<HashSet<String>> = std::cell::OnceCell::new();
+    let is_reported = |uri: &str| {
+        spelled.contains(uri)
+            || reported
+                .get_or_init(|| entries.iter().map(|entry| key(entry.0.as_str())).collect())
+                .contains(&key(uri))
+    };
     let empty = result_id(&[]);
     let mut cleared: Vec<lsp::WorkspaceDocumentDiagnosticReport> = previous
         .iter()
         .filter(|(uri, id)| {
-            **id != empty
-                && !reported.contains(&key(uri))
-                && !session.docs.contains_key(uri.as_str())
+            **id != empty && !is_reported(uri) && !session.docs.contains_key(uri.as_str())
         })
         .filter_map(|(uri, _)| {
             Some(lsp::WorkspaceDocumentDiagnosticReport::Full(
