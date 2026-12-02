@@ -14,8 +14,8 @@
 
 use crate::ast;
 use crate::cst::{Parsed, is_number};
+use crate::expr::{Expr, ParseError, Span, unescape_str};
 use crate::loader::TUNED;
-use crate::parser::{Expr, ParseError, Span, unescape_str};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
@@ -755,5 +755,59 @@ mod tests {
             )
             .is_some()
         );
+    }
+}
+
+#[cfg(test)]
+mod parse_tests {
+    //! The cases of the port of libsinsp's parser (#1612), read off the tree.
+    use super::*;
+
+    fn s(input: &str) -> String {
+        parse_plain(input).unwrap().as_string()
+    }
+
+    fn parse(input: &str) -> Result<Expr, ParseError> {
+        parse_plain(input)
+    }
+
+    #[test]
+    fn precedence_and_ast_strings() {
+        assert_eq!(s("a and b or c"), "((a and b) or c)");
+        assert_eq!(s("not not a"), "a");
+        assert_eq!(s("not(a)"), "not a");
+        assert_eq!(s("proc.name in (a, \"b c\")"), "proc.name in (a, \"b c\")");
+        assert_eq!(
+            s(r#"getopt(proc.args, "nt:")[t] = value"#),
+            "getopt(proc.args,nt:)[t] = value"
+        );
+        assert_eq!(s("fd.name = anyof (a, b)"), "fd.name = anyof (a, b)");
+        assert_eq!(s("fd.name contains allof x"), "fd.name contains allof x");
+    }
+
+    #[test]
+    fn libs_quirks() {
+        // Word operators need a blank after them; `in` does not.
+        assert!(parse("proc.name contains(x)").is_err());
+        assert!(parse("proc.name in(a)").is_ok());
+        // A list's first element that fails to lex leaves the list empty.
+        assert!(parse("proc.name in (\"\\q\")").is_ok());
+        // Numbers: an exponent needs a sign; hex needs a digit.
+        assert!(parse("proc.pid > 1e+5").is_ok());
+        assert!(parse("proc.pid > abc").is_err());
+        // `not` at the end of input is a macro name.
+        assert_eq!(s("not"), "not");
+        let err = parse("proc.name = a b").unwrap_err();
+        assert_eq!(
+            err.message,
+            "unexpected token after 'a', expecting 'or', 'and'"
+        );
+    }
+
+    #[test]
+    fn depth_limit() {
+        let err = parse(&"(".repeat(100_000)).unwrap_err();
+        assert_eq!(err.message, "exceeded max depth limit of 100");
+        assert!(parse("((((((((((a))))))))))").is_ok());
     }
 }

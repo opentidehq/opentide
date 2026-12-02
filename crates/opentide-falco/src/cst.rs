@@ -14,8 +14,8 @@
 //! `or` < `and` < `not`; a run of `and` (or `or`) is one flat node, so a
 //! 20,000-term chain is not 20,000 levels deep.
 
+use crate::expr::{MODIFIERS, unescape_str};
 use crate::lexer::lex;
-use crate::parser::{MODIFIERS, unescape_str};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Grammar, Input, LastParse, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
@@ -103,7 +103,7 @@ mod says {
 }
 
 /// libsinsp's refusal of a text: its message and where its cursor stopped,
-/// byte for byte (`parser::parse`'s `sinsp_exception`). The message is
+/// byte for byte (`parser::parse`'s `sinsp_exception` in libsinsp). The message is
 /// written when it is read ([`Refusal::message`]): a parse alone allocates
 /// none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

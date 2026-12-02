@@ -11,7 +11,7 @@
 mod common;
 
 use common::all_texts;
-use opentide_falco::{debug_expansion, debug_lower, parser::Expr};
+use opentide_falco::{debug_expansion, debug_lower, expr::Expr};
 
 /// The bare items of the lists of `e`: the names a block list can take.
 fn list_items(e: &Expr, out: &mut Vec<String>) {

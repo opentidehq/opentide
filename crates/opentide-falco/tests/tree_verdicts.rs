@@ -1,12 +1,14 @@
 //! The tree's verdict is libsinsp's (#1612): the parse of a text records
-//! libsinsp's refusal, its message and its cursor byte for byte, exactly when
-//! `parser::parse` refuses it. Held over libs' parser and compiler tests, the
-//! corpus and the public Falco rules, each text with every prefix and every
-//! one-character deletion and insertion (more than 800,000 texts), and over
-//! nesting around libsinsp's depth limit. A tuning's fragment is judged as
-//! `check.rs` judges it: after the tuned rule's condition. The tree's own
-//! errors, which place the broken pieces for the editor, are there exactly
-//! when libsinsp refuses but for what the grammar reads as trivia.
+//! libsinsp's refusal, its message and its cursor byte for byte, exactly
+//! where libsinsp's parser refuses it. Held to the port of that parser over
+//! libs' parser and compiler tests, the corpus and the public Falco rules,
+//! each text with every prefix and every one-character deletion and insertion
+//! (more than 800,000 texts), and over nesting around libsinsp's depth
+//! limit, until the port was deleted: what they agreed on is recorded, a
+//! digest per source of texts (`common::digest`). A tuning's fragment is
+//! judged as `check.rs` judges it: after the tuned rule's condition. The
+//! tree's own errors, which place the broken pieces for the editor, are there
+//! exactly when libsinsp refuses but for what the grammar reads as trivia.
 
 #![expect(
     clippy::unwrap_used,
@@ -15,11 +17,8 @@
 
 mod common;
 
-use common::all_texts;
-use opentide_falco::{debug_refusal, parser::parse, tree_has_error};
-
-/// What `check.rs` puts before a tuning's fragment.
-const TUNED: &str = "tuned_rule_condition ";
+use common::{digest, texts_by_source};
+use opentide_falco::{debug_refusal, tree_has_error};
 
 /// Whether `check.rs` reads `text` as a tuning's fragment (`leading_bool_op`):
 /// `and` or `or` first, then a blank or a `(`.
@@ -31,66 +30,59 @@ fn is_fragment(text: &str) -> bool {
     })
 }
 
-/// libsinsp's refusal of `text` as the analysis parses it: its message and
-/// its offset in `text`.
-fn libsinsp(text: &str) -> Option<(String, usize)> {
-    if is_fragment(text) {
-        parse(&format!("{TUNED}{text}"))
-            .err()
-            .map(|e| (e.message, e.offset - TUNED.len()))
-    } else {
-        parse(text).err().map(|e| (e.message, e.offset))
+/// Each text's refusal, a line each; and the texts whose tree has an error
+/// where libsinsp accepts them, or none where it refuses them, but for what
+/// the grammar reads as trivia: an empty or blank text, a tuning's fragment,
+/// and the vertical tab and the form feed, where libsinsp's cursor stops.
+fn read(texts: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut lines = Vec::with_capacity(texts.len());
+    let mut wrong = Vec::new();
+    for text in texts {
+        let refusal = debug_refusal(text);
+        let trivia = text.trim().is_empty()
+            || is_fragment(text)
+            || text.bytes().any(|b| matches!(b, 11 | 12));
+        if !trivia && tree_has_error(text) != refusal.is_some() {
+            wrong.push(format!("{text:?}: {refusal:?}"));
+        }
+        lines.push(format!("{refusal:?}"));
     }
+    (lines, wrong)
 }
 
-/// The texts of `texts` whose refusal is not libsinsp's, each with both;
-/// and those whose tree has an error where libsinsp accepts them, or none
-/// where it refuses them, but for what the grammar reads as trivia: an empty
-/// or blank text, a tuning's fragment, and the vertical tab and the form
-/// feed, where libsinsp's cursor stops.
-fn disagreements(texts: &[String]) -> Vec<String> {
-    texts
-        .iter()
-        .filter_map(|text| {
-            let (tree, libs) = (debug_refusal(text), libsinsp(text));
-            if tree != libs {
-                return Some(format!("{text:?}\n  tree: {tree:?}\n  libs: {libs:?}"));
-            }
-            let trivia = text.trim().is_empty()
-                || is_fragment(text)
-                || text.bytes().any(|b| matches!(b, 11 | 12));
-            (!trivia && tree_has_error(text) != libs.is_some())
-                .then(|| format!("{text:?}: the tree's error is not libsinsp's verdict"))
-        })
-        .collect()
-}
-
-/// `check` over `texts` on four threads.
-fn in_parallel(texts: &[String], check: fn(&[String]) -> Vec<String>) -> Vec<String> {
+/// [`read`] over `texts` on four threads, the lines in order.
+fn read_in_parallel(texts: &[String]) -> (Vec<String>, Vec<String>) {
     let chunk = texts.len().div_ceil(4).max(1);
-    std::thread::scope(|s| {
-        let runs: Vec<_> = texts.chunks(chunk).map(|c| s.spawn(|| check(c))).collect();
+    let parts: Vec<(Vec<String>, Vec<String>)> = std::thread::scope(|s| {
+        let runs: Vec<_> = texts.chunks(chunk).map(|c| s.spawn(|| read(c))).collect();
         runs.into_iter()
             // A worker that panicked fails the test.
-            .flat_map(|r| r.join().unwrap())
+            .map(|r| r.join().unwrap())
             .collect()
-    })
-}
-
-fn assert_none(wrong: &[String]) {
-    assert!(
-        wrong.is_empty(),
-        "{} texts:\n{}",
-        wrong.len(),
-        wrong[..wrong.len().min(10)].join("\n")
-    );
+    });
+    let mut out = (Vec::new(), Vec::new());
+    for (lines, wrong) in parts {
+        out.0.extend(lines);
+        out.1.extend(wrong);
+    }
+    out
 }
 
 #[test]
 fn the_tree_refuses_as_libsinsp_refuses() {
-    let texts = all_texts();
-    assert!(texts.len() > 800_000, "{}", texts.len());
-    assert_none(&in_parallel(&texts, disagreements));
+    let mut total = 0;
+    for (source, texts) in texts_by_source() {
+        total += texts.len();
+        let (lines, wrong) = read_in_parallel(&texts);
+        assert!(
+            wrong.is_empty(),
+            "{} texts:\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(10)].join("\n")
+        );
+        insta::assert_snapshot!(format!("refusals_{source}"), digest(lines));
+    }
+    assert!(total > 800_000, "{total}");
 }
 
 /// libsinsp fails at 100 frames of its descent, which a level of
@@ -143,17 +135,17 @@ fn the_depth_limit_is_libsinsps() {
         texts.push(format!("proc.name = {calls}fd.name{closes}"));
         texts.push(format!("concat(({calls}proc.name{closes})) exists"));
     }
+    let refusals: Vec<Option<(String, usize)>> = texts.iter().map(|t| debug_refusal(t)).collect();
     assert!(
-        texts
+        refusals
             .iter()
-            .any(|t| libsinsp(t).is_some_and(|(m, _)| m.contains("depth")))
+            .flatten()
+            .any(|(m, _)| m == "exceeded max depth limit of 100")
     );
     // The tree's own nesting limit is its own (`MAX_DEPTH`): the refusal
     // alone is libsinsp's.
-    let wrong: Vec<String> = texts
-        .iter()
-        .filter(|text| debug_refusal(text) != libsinsp(text))
-        .cloned()
-        .collect();
-    assert_none(&wrong);
+    insta::assert_snapshot!(
+        "refusals_nesting",
+        digest(refusals.iter().map(|r| format!("{r:?}")))
+    );
 }

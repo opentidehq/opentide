@@ -25,7 +25,7 @@ Surveyed on `development` at `6ab7cb85`:
 |---|---|
 | Syntax kinds | `src/syntax.rs` (most); `src/syntax/kind.rs` (SPL) |
 | Lexer | `src/lexer.rs` (KQL, ES\|QL, EQL, CQL, YARA-L, Datadog); `src/syntax/lexer.rs` (SPL); inside `src/syntax.rs` (kuery, Lucene, Falco, Exabeam) |
-| Grammar | `src/parser.rs`, `src/parser/`; `src/syntax/parser.rs` (SPL); `src/cst.rs` (Exabeam, and Falco, whose `parser.rs` is the public port of libsinsp's parser, not the grammar) |
+| Grammar | `src/parser.rs`, `src/parser/`; `src/syntax/parser.rs` (SPL); `src/cst.rs` (Exabeam, and Falco, whose `parser.rs` was the public port of libsinsp's parser, not the grammar, until #1612 deleted it) |
 | Checks | `check.rs` (CQL, Datadog, Exabeam, YARA), `diagnose.rs` (KQL), `semantics.rs` (EQL), `gates.rs` and `lib.rs` (ES\|QL), `analysis/checker.rs` (YARA-L), `syntax/analyze.rs` and `scan.rs` (SPL), inside `lib.rs` (kuery, Lucene, Falco) |
 | Highlight | `highlight.rs` (KQL, EQL, CQL), `analysis/highlight.rs` (YARA-L), inside `check.rs` (Datadog), `cst.rs` (Exabeam, YARA), `syntax/analyze.rs` (SPL), `lib.rs` (ES\|QL, kuery, Lucene, Falco) |
 | Hover, completion, signature help | `assist.rs` (CQL, Datadog, Exabeam), `editor.rs` (YARA, YARA-L), `lib.rs` (KQL, SPL, ES\|QL, EQL, kuery, Lucene, Falco) |
@@ -168,11 +168,12 @@ exceptions owned by ADR 0012, and it is the only part of the table that stays.
 
 After [#1612](https://github.com/opentidehq/opentide/issues/1612) (#2250 to #2252) Falco has one
 tree: the grammar on opentide-parse is `src/cst.rs`, read through `falco.ungram`'s typed AST. Its
-`src/parser.rs` is a different thing: the public, step-for-step port of libsinsp's filter parser
-(`opentide_falco::parser::{parse, Expr, Span}`), which the analysis runs only where the tree cannot
-stand for it (`lower.rs`, `check.rs`). The survey above, written before #1612 landed, took
-`parser.rs` for the grammar. Renaming a public module to make the layout literal is a decision of
-its own, so the `parser` role stays Falco's `cst.rs` and the port is a domain module. The check
+`src/parser.rs` was a different thing: the public, step-for-step port of libsinsp's filter parser
+(`opentide_falco::parser::{parse, Expr, Span}`), which the analysis ran only where the tree could
+not stand for it. #1612 then made the tree give libsinsp's verdict, message and cursor and deleted
+the port (its AST is `src/expr.rs`, a domain module). The survey above, written before #1612
+landed, took `parser.rs` for the grammar. Renaming a public module to make the layout literal is a decision of
+its own, so the `parser` role stays Falco's `cst.rs` and the port was a domain module. The check
 reads this from `RELOCATED` in `xtask/src/languages.rs` (`("falco", "parser", "src/cst.rs")`):
 the role is held at that path only, so the port at the canonical path cannot stand for it. This
 is not an `EXCEPTIONS` entry: nothing is missing, and the table only shrinks.

@@ -1,20 +1,15 @@
 //! An output's `%` token is the field or transformer libsinsp's formatter
 //! reads at its start (`parse_field_or_transformer`, partially), shrunk from
 //! the end until one compiles. The analysis reads it off the tree (#1612):
-//! held here to libsinsp's parser, the AST and the bytes read, over every
-//! prefix of the texts of the verdict tests from each of their fields and
-//! transformers, and over output tokens written for it.
+//! held to the port of libsinsp's parser, the AST and the bytes read, over
+//! every prefix of the texts of the verdict tests from each of their fields
+//! and transformers, and over output tokens written for it, until the port
+//! was deleted. What they agreed on is recorded (`common::digest`).
 
 mod common;
 
-use common::all_texts;
-use opentide_falco::{debug_operand, parser::Parser};
-
-/// libsinsp's reading of the operand at the start of `text`.
-fn libsinsp(text: &str) -> Option<(opentide_falco::parser::Expr, usize)> {
-    let mut p = Parser::new(text);
-    p.parse_field_or_transformer().ok().map(|e| (e, p.pos()))
-}
+use common::{all_texts, digest};
+use opentide_falco::debug_operand;
 
 /// The texts an output token's operand may start: each text from each place
 /// a field or a transformer starts, and its prefixes from there.
@@ -66,26 +61,19 @@ fn the_tree_reads_the_operand_libsinsp_reads() {
         .map(str::to_owned),
     );
     let mut read = 0;
-    let mut wrong = Vec::new();
+    let mut lines = Vec::new();
     for case in &cases {
         // The formatter's shrinking reads every prefix.
         let mut size = case.len();
         while size > 0 {
             if let Some(head) = case.get(..size) {
-                let (tree, libs) = (debug_operand(head), libsinsp(head));
+                let tree = debug_operand(head);
                 read += usize::from(tree.is_some());
-                if tree != libs {
-                    wrong.push(format!("{head:?}\n  tree: {tree:?}\n  libs: {libs:?}"));
-                }
+                lines.push(format!("{tree:?}"));
             }
             size -= 1;
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "{} of {read}:\n{}",
-        wrong.len(),
-        wrong[..wrong.len().min(10)].join("\n")
-    );
     assert!(read > 5_000, "{read}");
+    insta::assert_snapshot!("operands", digest(lines));
 }

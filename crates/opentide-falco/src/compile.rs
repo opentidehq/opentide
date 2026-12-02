@@ -1,6 +1,6 @@
 //! What libsinsp's filter compiler (`filter.cpp`, `sinsp_filtercheck*.cpp`,
 //! `filter_compare.cpp`, `value_parser.cpp`, the transformers) checks once a
-//! condition parses, over [`crate::parser::Expr`]:
+//! condition parses, over [`crate::expr::Expr`]:
 //!
 //! - **field resolution**, class by class in libsinsp's order: a name is
 //!   resolved by the first class that knows a prefix of it, and only when that
@@ -30,7 +30,7 @@
 //! the Sysdig agent add fields.
 
 use crate::catalog::{ArgRule, Catalog, Field};
-use crate::parser::{Expr, Span, TRANSFORMERS};
+use crate::expr::{Expr, Span, TRANSFORMERS};
 use opentide_core::codes;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -1585,7 +1585,7 @@ mod tests {
             );
         }
     }
-    use crate::parser::parse;
+    use crate::lower::parse_plain as parse;
 
     fn codes(text: &str, source: &str) -> Vec<&'static str> {
         let c = Catalog::cached();

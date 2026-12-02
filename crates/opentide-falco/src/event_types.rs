@@ -4,7 +4,7 @@
 //! them. A domain module of ADR 0017.
 
 use crate::loader::expand_lists;
-use crate::{Catalog, Context, parser};
+use crate::{Catalog, Context, expr};
 
 /// A set of event codes, one bit per code of `Catalog::all_codes` (in its
 /// order): the sets [`EventCodes`] intersects, unites and inverts at every
@@ -91,7 +91,7 @@ pub(crate) struct EventCodes<'a> {
     /// Each macro's condition, its lists expanded and parsed, once per
     /// analysis (`None`: unknown, or it does not parse); a condition names
     /// the same macros again and again (ADR 0014 §3).
-    pub(crate) macros: std::collections::HashMap<String, Option<std::rc::Rc<parser::Expr>>>,
+    pub(crate) macros: std::collections::HashMap<String, Option<std::rc::Rc<expr::Expr>>>,
     /// The codes of each macro reached, by its name, sign and depth: the
     /// depth is in the key because the walk stops at 32 levels (ADR 0014
     /// §3).
@@ -104,7 +104,7 @@ thread_local! {
     /// catalog only, so they are kept across analyses, bounded by it (ADR
     /// 0014 §3).
     static CATALOG_MACROS: std::cell::RefCell<
-        std::collections::HashMap<&'static str, std::rc::Rc<parser::Expr>>,
+        std::collections::HashMap<&'static str, std::rc::Rc<expr::Expr>>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
@@ -137,7 +137,7 @@ impl<'a> EventCodes<'a> {
     }
 
     /// The parsed condition of macro `name`, read once.
-    fn macro_ast(&mut self, name: &str) -> Option<std::rc::Rc<parser::Expr>> {
+    fn macro_ast(&mut self, name: &str) -> Option<std::rc::Rc<expr::Expr>> {
         if let Some(known) = self.macros.get(name) {
             return known.clone();
         }
@@ -165,7 +165,7 @@ impl<'a> EventCodes<'a> {
     }
 
     /// Macro `name`'s condition, its lists expanded, parsed.
-    fn parse_macro(&self, name: &str) -> Option<std::rc::Rc<parser::Expr>> {
+    fn parse_macro(&self, name: &str) -> Option<std::rc::Rc<expr::Expr>> {
         self.ctx
             .macros
             .get(name)
@@ -185,13 +185,8 @@ impl<'a> EventCodes<'a> {
             .map(std::rc::Rc::new)
     }
 
-    pub(crate) fn codes(
-        &mut self,
-        e: &parser::Expr,
-        negated: bool,
-        depth: usize,
-    ) -> Option<CodeSet> {
-        use parser::Expr;
+    pub(crate) fn codes(&mut self, e: &expr::Expr, negated: bool, depth: usize) -> Option<CodeSet> {
+        use expr::Expr;
         if depth > 32 {
             return None;
         }
@@ -270,12 +265,8 @@ thread_local! {
 
 /// `evaluate_field_invariant`: `evt.num` starts at 1. `Some(true)` for a
 /// tautology, `Some(false)` for an unsatisfiable check.
-pub(crate) fn evt_num_invariant(
-    left: &parser::Expr,
-    op: &str,
-    right: &parser::Expr,
-) -> Option<bool> {
-    use parser::Expr;
+pub(crate) fn evt_num_invariant(left: &expr::Expr, op: &str, right: &expr::Expr) -> Option<bool> {
+    use expr::Expr;
     if !matches!(left, Expr::Field { name, arg: None, .. } if name == "evt.num") {
         return None;
     }

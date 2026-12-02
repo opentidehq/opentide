@@ -5,7 +5,7 @@
 //! domain module of ADR 0017: it holds what the loader knows, and `check.rs`
 //! runs it.
 
-use crate::{Catalog, Context, cut, parser};
+use crate::{Catalog, Context, cut, expr};
 use std::collections::BTreeMap;
 
 /// The placeholder for the tuned rule's condition a tuning is appended to.
@@ -33,7 +33,7 @@ impl Expanded {
     }
 
     /// The span of the original text a span of this one stands for.
-    pub(crate) fn original(&self, span: parser::Span) -> (usize, usize) {
+    pub(crate) fn original(&self, span: expr::Span) -> (usize, usize) {
         let len = self.text.len();
         let at = |i: usize| {
             if i < len {
@@ -293,11 +293,11 @@ pub(crate) fn expand_lists(text: &str, ctx: &Context) -> Expanded {
 /// that is no plain space, an empty one), or an item that names a list the
 /// expansion reaches after it. The caller then parses the expanded text.
 pub(crate) fn expand_in_ast(
-    ast: &parser::Expr,
+    ast: &expr::Expr,
     text: &str,
     expanded: &Expanded,
     ctx: &Context,
-) -> Option<parser::Expr> {
+) -> Option<expr::Expr> {
     let lists = lists_in_order(ctx);
     // Each name the expansion rewrites, at each place, with its items. A
     // name only the expansion wrote is an item of a list that is not
@@ -367,7 +367,7 @@ fn read_back(item: &str) -> Option<(String, bool)> {
         // `lex_quoted_str`: the first delimiter no backslash comes before,
         // past the opening one, closes the string; it must end the item.
         let close = (1..b.len()).find(|&k| b[k] == q && b[k - 1] != b'\\')?;
-        let value = (close == b.len() - 1).then(|| parser::unescape_str(b).ok())??;
+        let value = (close == b.len() - 1).then(|| expr::unescape_str(b).ok())??;
         return Some((String::from_utf8_lossy(&value).into_owned(), false));
     }
     if item.contains(' ') {
@@ -387,12 +387,12 @@ fn mentions(item: &str, name: &str) -> bool {
 /// `e` with each list item at a place of `at` replaced by that list's items,
 /// each spanning the place; `seen` counts the places met.
 fn put_items(
-    e: &parser::Expr,
+    e: &expr::Expr,
     text: &str,
     at: &BTreeMap<(usize, usize), &[String]>,
     seen: &mut usize,
-) -> parser::Expr {
-    use parser::Expr;
+) -> expr::Expr {
+    use expr::Expr;
     let mut go = |c: &Expr| put_items(c, text, at, seen);
     match e {
         Expr::And(c, s) => Expr::And(c.iter().map(&mut go).collect(), *s),
@@ -447,12 +447,12 @@ pub(crate) fn leading_bool_op(text: &str) -> Option<(usize, usize)> {
 /// as the value of a scalar operator, or after a list operator without
 /// parentheses, in `ast`, the condition before expansion.
 pub(crate) fn misplaced_lists(
-    ast: &parser::Expr,
+    ast: &expr::Expr,
     ctx: &Context,
-) -> Option<Vec<(parser::Span, String)>> {
+) -> Option<Vec<(expr::Span, String)>> {
     let mut out = Vec::new();
-    fn walk(e: &parser::Expr, ctx: &Context, out: &mut Vec<(parser::Span, String)>) {
-        use parser::Expr;
+    fn walk(e: &expr::Expr, ctx: &Context, out: &mut Vec<(expr::Span, String)>) {
+        use expr::Expr;
         match e {
             Expr::And(c, _) | Expr::Or(c, _) => c.iter().for_each(|x| walk(x, ctx, out)),
             Expr::Not(c, _) => walk(c, ctx, out),
@@ -520,8 +520,8 @@ pub fn occurs_delimited(text: &str, name: &str) -> bool {
     false
 }
 
-pub(crate) fn collect_identifiers(e: &parser::Expr, out: &mut Vec<(String, parser::Span)>) {
-    use parser::Expr;
+pub(crate) fn collect_identifiers(e: &expr::Expr, out: &mut Vec<(String, expr::Span)>) {
+    use expr::Expr;
     match e {
         Expr::And(c, _) | Expr::Or(c, _) => c.iter().for_each(|x| collect_identifiers(x, out)),
         Expr::Not(c, _) => collect_identifiers(c, out),
@@ -532,13 +532,13 @@ pub(crate) fn collect_identifiers(e: &parser::Expr, out: &mut Vec<(String, parse
 
 /// A list operator's right side that is a bare name (no parentheses): after
 /// list expansion it is not a known list, so libsinsp compares the name itself.
-pub(crate) fn collect_list_identifiers(e: &parser::Expr, out: &mut Vec<(String, parser::Span)>) {
-    use parser::Expr;
+pub(crate) fn collect_list_identifiers(e: &expr::Expr, out: &mut Vec<(String, expr::Span)>) {
+    use expr::Expr;
     match e {
         Expr::And(c, _) | Expr::Or(c, _) => c.iter().for_each(|x| collect_list_identifiers(x, out)),
         Expr::Not(c, _) => collect_list_identifiers(c, out),
         Expr::Binary { op, right, .. } => {
-            let list_op = parser::LIST_OPERATORS.contains(&op.as_str()) || op.contains(' ');
+            let list_op = expr::LIST_OPERATORS.contains(&op.as_str()) || op.contains(' ');
             if list_op && let Expr::Value(v, span) = &**right {
                 out.push((v.clone(), *span));
             }

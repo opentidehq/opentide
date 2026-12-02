@@ -34,10 +34,9 @@ Read `crates/opentide-parse/AGENTS.md` before changing a parser: the toolkit's i
 A language has one tree per query: the checks, the highlight and the assists read the same rowan
 tree, in one walk (ADR 0014 §5a). Exabeam, which keeps a hand-written verdict parser (the port of
 the specification's reference checker) beside a CST (`src/parser.rs`) for highlighting and fields,
-is an exception (#1612), not a model. So is Falco's port of libsinsp's parser: one parse serves
-Falco's highlighting, which reads the tree's kinds, and its checks, which read libsinsp's AST off
-the tree's typed AST (`src/lower.rs`), but the port still reads a syntax error (whose message is
-libsinsp's), a text list expansion rewrote, a tuning and the lexing differences `lower.rs` lists.
+is an exception (#1612), not a model. Falco is one: one parse serves its highlighting, which reads
+the tree's kinds, and its checks, which read libsinsp's AST off the tree's typed AST
+(`src/lower.rs`), a syntax error's message and cursor, a tuning and a list expansion included.
 The
 [`add-language`](../add-language/SKILL.md) skill lists every exception once.
 

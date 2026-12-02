@@ -9,7 +9,7 @@ The Falco language engine (`crates/opentide-falco`) checks a Sysdig Secure / Fal
 
 | Layer | Source of truth | Engine |
 |-------|-----------------|--------|
-| Syntax | falcosecurity/libs `userspace/libsinsp/filter/parser.{h,cpp}`, `escaping.cpp` | `parser.rs`, a step-for-step port |
+| Syntax | falcosecurity/libs `userspace/libsinsp/filter/parser.{h,cpp}`, `escaping.cpp` | `cst.rs`, a grammar that follows `parser.cpp` to its verdict, message and cursor; `lower.rs` reads libsinsp's AST (`expr.rs`) off its tree. Until #1612, `parser.rs` was a step-for-step port, the tree held to it on over 800,000 texts before it was deleted |
 | Compile checks | libs `filter.cpp`, `filter_compare.cpp`, `value_parser.cpp`, `sinsp_filtercheck*.cpp`, `plugin_filtercheck.cpp`, `sinsp_filter_transformers/`, `sinsp_filtercheck_multivalue_transformer.cpp`, `filter/ppm_codes.cpp` | `compile.rs` |
 | Rule loading | falcosecurity/falco `userspace/engine/rule_loader_{reader,collector,compiler}.cpp`, `filter_warning_resolver.cpp`, `falco_load_result.cpp`, `falco_common.cpp` | `loader.rs`, `check.rs`, `event_types.rs`, `exceptions.rs` |
 | Fields, events | libs field tables, `driver/event_table.c`, `driver/ppm_events_public.h`; plugin READMEs | `data/catalogs/falco/` (`scripts/engine/sync_falco_catalog.py`) |
@@ -42,7 +42,7 @@ Both harnesses were checked to fail when the engine is wrong (a reordered list-o
 |------------|--------|-----------|
 | `Expr ::= OrExpr`; `OrExpr ::= AndExpr ('or' OrExprTail)*`; `OrExprTail ::= ' ' AndExpr \| '(' Expr ')'` (`or(`) | yes | parser.json `parse_smoke_test`, `expr_parenthesis` |
 | `AndExpr`, `AndExprTail` (`and(`) | yes | parser.json |
-| `NotExpr ::= ('not ')* NotExprTail`; `NotExprTail ::= 'not(' Expr ')' \| Check`; `not` + POSIX `[[:space:]]+`; double negation cancels | yes | `expr_multi_negation`; `parser.rs` `precedence_and_ast_strings` |
+| `NotExpr ::= ('not ')* NotExprTail`; `NotExprTail ::= 'not(' Expr ')' \| Check`; `not` + POSIX `[[:space:]]+`; double negation cancels | yes | `expr_multi_negation`; `lower.rs` `precedence_and_ast_strings` |
 | `Check ::= Field Condition \| FieldTransformer Condition \| Identifier \| '(' Expr ')'` | yes | parser.json |
 | `FieldTransformer`, `FieldTransformerTail` with a trailing `[FieldArg]` | yes | `parse_transformer_with_arg`, `transformer_arg_optional` |
 | `FieldTransformerArg ::= FieldTransformer \| Field \| QuotedStr \| NumValue \| TransformerList` | yes | `parse_transformer_list_*` |
@@ -63,7 +63,7 @@ Both harnesses were checked to fail when the engine is wrong (a reordered list-o
 | `FieldArgBareStr ::= [^][\"'[:space:]]+` | yes | |
 | `HexNumber ::= 0[xX][0-9a-fA-F]+`; `Number ::= [+-]?[0-9]+\.?[0-9]*([eE][+-][0-9]+)?` | yes | an exponent needs a sign, as in libs |
 | `QuotedStr`, both quote styles; a quote after a backslash never closes | yes | `parse_str` |
-| Escapes `\b \f \n \r \t \\ \/ \" \' \xHH`, legacy `\ `; the wrong quote escape and unknown escapes refused | yes | `parse_str`; `parser.rs` `unescape_str` |
+| Escapes `\b \f \n \r \t \\ \/ \" \' \xHH`, legacy `\ `; the wrong quote escape and unknown escapes refused | yes | `parse_str`; `expr.rs` `unescape_str` |
 | `BareStr ::= [^()\"'[:space:]=,]+` (`evt.dir = <` compares with `<`) | yes | |
 | Blanks: space, tab, `\b`, `\r`, `\n` | yes | |
 | Keywords matched as prefixes (`and`, `or`), word operators need a blank after them, `in`/`intersects`/`pmatch`/`exists` do not | yes | `parse_operators`; `libs_quirks` |

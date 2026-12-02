@@ -19,7 +19,7 @@
 
 use crate::compile::{Compiler, Level};
 use crate::loader::expand_lists;
-use crate::{Catalog, Context, parser};
+use crate::{Catalog, Context, expr};
 use opentide_core::codes;
 
 /// A YAML string or list of strings (`fields`, `comps`).
@@ -58,7 +58,7 @@ pub struct ExceptionFinding {
 }
 
 fn is_operator(op: &str) -> bool {
-    parser::OPERATORS.contains(&op)
+    expr::OPERATORS.contains(&op)
 }
 
 /// `is_str_operator_with_modifier`.
@@ -66,7 +66,7 @@ fn is_modifier_op(op: &str) -> bool {
     let Some((base, modifier)) = op.split_once(' ') else {
         return false;
     };
-    parser::MODIFIERS.contains(&modifier)
+    expr::MODIFIERS.contains(&modifier)
         && matches!(
             base,
             "=" | "=="
@@ -84,7 +84,7 @@ fn is_modifier_op(op: &str) -> bool {
 }
 
 fn is_list_op(op: &str) -> bool {
-    parser::LIST_OPERATORS.contains(&op) || is_modifier_op(op)
+    expr::LIST_OPERATORS.contains(&op) || is_modifier_op(op)
 }
 
 /// Falco's `normalize_comp`.

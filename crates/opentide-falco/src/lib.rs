@@ -4,8 +4,10 @@
 //!
 //! The verdicts follow the sources Falco itself runs, not documentation:
 //!
-//! - [`parser`] is a port of libsinsp's filter parser, step for step; libs' own
-//!   parser tests (`crates/testdata/conformance/libsinsp/parser.json`) all agree;
+//! - the grammar (`cst`) follows libsinsp's filter parser to its verdict,
+//!   message and cursor, and the checks read libsinsp's AST ([`expr`]) off its
+//!   tree; libs' own parser tests (`crates/testdata/conformance/libsinsp/parser.json`)
+//!   all agree;
 //! - [`compile`] is what libsinsp's filter compiler checks next: field
 //!   resolution and arguments, operator and type, values, transformers,
 //!   right-hand side fields, compile warnings; libs' compiler tests
@@ -59,7 +61,7 @@ pub mod catalog;
 mod catalog_model;
 pub mod compile;
 pub mod exceptions;
-pub mod parser;
+pub mod expr;
 
 #[doc(hidden)]
 pub use assist::hover_target;
@@ -282,7 +284,7 @@ pub const MAX_DEPTH: u32 = cst::MAX_DEPTH;
 /// libsinsp's parser. A tuning's fragment is read after the tuned rule's
 /// condition, unless `plain`. Not part of the API.
 #[doc(hidden)]
-pub fn debug_lower(source: &str, plain: bool) -> Result<parser::Expr, (String, usize)> {
+pub fn debug_lower(source: &str, plain: bool) -> Result<expr::Expr, (String, usize)> {
     if plain {
         lower::parse_plain(source)
     } else {
@@ -302,7 +304,7 @@ pub fn debug_lower(source: &str, plain: bool) -> Result<parser::Expr, (String, u
 pub fn debug_expansion(
     source: &str,
     lists: &[(String, Vec<String>)],
-) -> Option<(Option<parser::Expr>, Result<parser::Expr, String>)> {
+) -> Option<(Option<expr::Expr>, Result<expr::Expr, String>)> {
     let ctx = Context {
         lists: lists.iter().cloned().collect(),
         list_order: lists.iter().map(|(n, _)| n.clone()).collect(),
@@ -318,7 +320,7 @@ pub fn debug_expansion(
         .map(|e| {
             e.map_spans(&|s| {
                 let (start, end) = expanded.original(s);
-                parser::Span { start, end }
+                expr::Span { start, end }
             })
         })
         .map_err(|e| e.message);
@@ -331,7 +333,7 @@ pub fn debug_expansion(
 /// API.
 #[doc(hidden)]
 #[must_use]
-pub fn debug_operand(source: &str) -> Option<(parser::Expr, usize)> {
+pub fn debug_operand(source: &str) -> Option<(expr::Expr, usize)> {
     lower::operand(source)
 }
 

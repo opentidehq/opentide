@@ -1,18 +1,18 @@
 //! The analysis reads libsinsp's AST off the tree (`debug_lower`, #1612),
 //! and libsinsp's refusal where it refuses the text: no second parse. Held
-//! here to libsinsp's parser, over libs' parser and compiler tests, the
-//! corpus and the public Falco rules, each text with every prefix and every
-//! one-character deletion and insertion, read as a rule's condition (a
-//! tuning's fragment after the tuned rule's) and as a condition of its own:
-//! the same AST, spans and values included, or the same message and cursor.
+//! to the port of libsinsp's parser, over libs' parser and compiler tests,
+//! the corpus and the public Falco rules, each text with every prefix and
+//! every one-character deletion and insertion, read as a rule's condition (a
+//! tuning's fragment after the tuned rule's) and as a condition of its own,
+//! until the port was deleted: the same AST, spans and values included, or
+//! the same message and cursor. What they agreed on is recorded, a digest per
+//! source of texts (`common::digest`), and in full for the texts libsinsp
+//! lexes otherwise than the context-free lexer.
 
 mod common;
 
-use common::{all_texts, falco_files, testdata};
-use opentide_falco::{debug_lower, parser::parse};
-
-/// What `check.rs` puts before a tuning's fragment.
-const TUNED: &str = "tuned_rule_condition ";
+use common::{digest, falco_files, testdata, texts_by_source};
+use opentide_falco::debug_lower;
 
 /// Whether `check.rs` reads `text` as a tuning's fragment (`leading_bool_op`).
 fn is_fragment(text: &str) -> bool {
@@ -23,21 +23,11 @@ fn is_fragment(text: &str) -> bool {
     })
 }
 
-/// libsinsp's parse of `text`, a fragment after the tuned rule's condition
-/// unless `plain`: the AST (spans in the text libsinsp reads), or the
-/// message and the cursor in `text`.
-fn libsinsp(text: &str, plain: bool) -> Result<opentide_falco::parser::Expr, (String, usize)> {
-    if !plain && is_fragment(text) {
-        parse(&format!("{TUNED}{text}")).map_err(|e| (e.message, e.offset - TUNED.len()))
-    } else {
-        parse(text).map_err(|e| (e.message, e.offset))
-    }
-}
-
-/// `(texts read off the tree, failures)` over `texts`.
-fn agree(texts: &[String]) -> (usize, Vec<String>) {
-    let mut read = 0;
-    let mut failures = Vec::new();
+/// What the tree reads of each text, a line each: as a rule's condition and,
+/// for a fragment, alone too. And how many it read an AST of.
+fn read(texts: &[String]) -> (usize, Vec<String>) {
+    let mut ok = 0;
+    let mut lines = Vec::with_capacity(texts.len());
     for text in texts {
         // Read alone, only a fragment reads otherwise.
         for plain in [false, true]
@@ -45,44 +35,29 @@ fn agree(texts: &[String]) -> (usize, Vec<String>) {
             .take(1 + usize::from(is_fragment(text)))
         {
             let lowered = debug_lower(text, plain);
-            read += usize::from(lowered.is_ok());
-            let parsed = libsinsp(text, plain);
-            if lowered != parsed {
-                failures.push(format!(
-                    "{text:?} (plain: {plain})\n  tree:   {lowered:?}\n  parser: {parsed:?}"
-                ));
-            }
+            ok += usize::from(lowered.is_ok());
+            lines.push(format!("{lowered:?}"));
         }
     }
-    (read, failures)
+    (ok, lines)
 }
 
 #[test]
 fn what_the_tree_reads_is_the_parse() {
-    let texts = all_texts();
-    let chunk = texts.len().div_ceil(4);
-    let results: Vec<(usize, Vec<String>)> = std::thread::scope(|s| {
-        let runs: Vec<_> = texts.chunks(chunk).map(|c| s.spawn(|| agree(c))).collect();
-        runs.into_iter().map(|r| r.join().unwrap()).collect()
-    });
-    let read: usize = results.iter().map(|(n, _)| n).sum();
-    let failures: Vec<&String> = results.iter().flat_map(|(_, f)| f).collect();
-    assert!(
-        failures.is_empty(),
-        "{} texts read otherwise:\n{}",
-        failures.len(),
-        failures
-            .iter()
-            .take(20)
-            .map(|f| f.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
-    assert!(
-        texts.len() > 800_000 && read > 100_000,
-        "{read} of {}",
-        texts.len()
-    );
+    let mut read_off = 0;
+    for (source, texts) in texts_by_source() {
+        let chunk = texts.len().div_ceil(4);
+        let parts: Vec<(usize, Vec<String>)> = std::thread::scope(|s| {
+            let runs: Vec<_> = texts.chunks(chunk).map(|c| s.spawn(|| read(c))).collect();
+            runs.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        read_off += parts.iter().map(|(n, _)| n).sum::<usize>();
+        insta::assert_snapshot!(
+            format!("lowered_{source}"),
+            digest(parts.into_iter().flat_map(|(_, lines)| lines))
+        );
+    }
+    assert!(read_off > 100_000, "{read_off}");
 }
 
 #[test]
@@ -101,7 +76,7 @@ fn the_tree_reads_every_public_condition() {
 
 /// Where libsinsp lexes otherwise than the context-free lexer, the tree reads
 /// what libsinsp reads: blanks, spaces and backspaces, a tuning's fragment,
-/// nesting near the depth limit.
+/// nesting near the depth limit. Recorded in full.
 #[test]
 fn the_tree_reads_where_libsinsp_lexes_otherwise() {
     let mut texts: Vec<String> = [
@@ -146,18 +121,30 @@ fn the_tree_reads_where_libsinsp_lexes_otherwise() {
             ")".repeat(depth)
         ));
     }
-    let (read, failures) = agree(&texts);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(read >= 20, "{read}");
+    let (ok, lines) = read(&texts);
+    assert!(ok >= 20, "{ok}");
+    let recorded: Vec<String> = texts
+        .iter()
+        .flat_map(|t| std::iter::repeat_n(t, 1 + usize::from(is_fragment(t))))
+        .zip(&lines)
+        .map(|(text, line)| format!("{text:?}\n  {line}"))
+        .collect();
+    insta::assert_snapshot!("lexed_otherwise", recorded.join("\n"));
 }
 
 /// A list's first item with an escape libsinsp refuses is dropped: libsinsp
 /// catches the failure past the string, and the list is empty (#1612).
 #[test]
 fn a_first_list_item_libsinsp_drops_is_an_empty_list() {
-    for text in [r#"proc.name in ("\q")"#, r"proc.name = anyof ('a\x4')"] {
+    for (text, read) in [
+        (r#"proc.name in ("\q")"#, "proc.name in ()"),
+        (r"proc.name = anyof ('a\x4')", "proc.name = anyof ()"),
+    ] {
         let lowered = debug_lower(text, false);
-        assert!(lowered.is_ok(), "{text:?}");
-        assert_eq!(lowered, libsinsp(text, false), "{text:?}");
+        assert_eq!(
+            lowered.map(|e| e.as_string()),
+            Ok(read.to_owned()),
+            "{text:?}"
+        );
     }
 }

@@ -580,8 +580,8 @@ mod event_code_tests {
             self.all.difference(set).cloned().collect()
         }
 
-        fn codes(&self, e: &parser::Expr, negated: bool, depth: usize) -> Option<BTreeSet<String>> {
-            use parser::Expr;
+        fn codes(&self, e: &expr::Expr, negated: bool, depth: usize) -> Option<BTreeSet<String>> {
+            use expr::Expr;
             if depth > 32 {
                 return None;
             }
@@ -609,7 +609,7 @@ mod event_code_tests {
                             .map(|m| m.condition.clone())
                     })?;
                     let expanded = expand_lists(&condition, self.ctx);
-                    let ast = parser::parse(&expanded.text).ok()?;
+                    let ast = crate::lower::parse_plain(&expanded.text).ok()?;
                     self.codes(&ast, negated, depth + 1)?
                 }
                 Expr::Binary {
@@ -700,7 +700,7 @@ mod event_code_tests {
                 all: Catalog::cached().all_codes.clone(),
             };
             for condition in conditions() {
-                let Ok(ast) = parser::parse(&expand_lists(&condition, ctx).text) else {
+                let Ok(ast) = crate::lower::parse_plain(&expand_lists(&condition, ctx).text) else {
                     continue;
                 };
                 for negated in [false, true] {
@@ -726,7 +726,7 @@ mod event_code_tests {
     fn a_block_is_not_served_the_catalogs_expansion() {
         let condition = "spawned_process";
         let plain = Context::default();
-        let ast = parser::parse(condition).expect("a condition");
+        let ast = crate::lower::parse_plain(condition).expect("a condition");
         let filled = EventCodes::new(&plain)
             .codes(&ast, false, 0)
             .map(|s| s.len());
@@ -759,7 +759,7 @@ mod event_code_tests {
                 list.clone(),
                 vec!["x) or evt.type = open or proc.name in (y".to_owned()],
             );
-            let ast = parser::parse(name).expect("a macro name");
+            let ast = crate::lower::parse_plain(name).expect("a macro name");
             let old = ByStrings {
                 ctx: &block,
                 all: catalog.all_codes.clone(),
@@ -777,14 +777,16 @@ mod event_code_tests {
     #[test]
     fn a_macro_is_resolved_once_per_depth_and_sign() {
         let ctx = Context::default();
-        let ast = parser::parse("open_write or open_write or open_write or not open_write")
-            .expect("a condition");
+        let ast =
+            crate::lower::parse_plain("open_write or open_write or open_write or not open_write")
+                .expect("a condition");
         let before = MACRO_RESOLUTIONS.get();
         EventCodes::new(&ctx).codes(&ast, false, 0);
         // `open_write` at depth 1 in each sign, then the macros below it once.
         let first = MACRO_RESOLUTIONS.get() - before;
         let before = MACRO_RESOLUTIONS.get();
-        let single = parser::parse("open_write or not open_write").expect("a condition");
+        let single =
+            crate::lower::parse_plain("open_write or not open_write").expect("a condition");
         EventCodes::new(&ctx).codes(&single, false, 0);
         assert_eq!(first, MACRO_RESOLUTIONS.get() - before);
     }
@@ -800,7 +802,8 @@ mod event_code_tests {
         block
             .lists
             .insert("my_list".to_owned(), vec!["a".to_owned()]);
-        let ast = parser::parse(&expand_lists(condition, &block).text).expect("a condition");
+        let ast =
+            crate::lower::parse_plain(&expand_lists(condition, &block).text).expect("a condition");
         let mut resolver = EventCodes::new(&block);
         let before = MACRO_PARSES.get();
         resolver.codes(&ast, false, 0);
@@ -824,36 +827,26 @@ mod event_code_tests {
     #[test]
     fn one_parse_per_analysis() {
         let count = |text: &str, ctx: &Context| {
-            let (trees, parses, macros) = (
-                cst::TREE_PARSES.get(),
-                parser::PARSES.get(),
-                MACRO_PARSES.get(),
-            );
+            let (trees, macros) = (cst::TREE_PARSES.get(), MACRO_PARSES.get());
             let result = analyze_with(text, ctx);
             assert!(!result.tokens.is_empty(), "{text}");
-            (
-                cst::TREE_PARSES.get() - trees - (MACRO_PARSES.get() - macros),
-                parser::PARSES.get() - parses,
-            )
+            cst::TREE_PARSES.get() - trees - (MACRO_PARSES.get() - macros)
         };
         let plain = Context::default();
-        assert_eq!(
-            count("spawned_process and proc.name = bash", &plain),
-            (1, 0)
-        );
+        assert_eq!(count("spawned_process and proc.name = bash", &plain), 1);
         assert_eq!(
             count(
                 "spawned_process and not proc.name in (shell_binaries)",
                 &plain
             ),
-            (1, 0)
+            1
         );
-        assert_eq!(count("spawned_process and proc.name = (", &plain), (1, 0));
+        assert_eq!(count("spawned_process and proc.name = (", &plain), 1);
         let tuning = Context {
             append: Some(true),
             ..Context::default()
         };
-        assert_eq!(count("and proc.name = bash", &tuning), (1, 0));
+        assert_eq!(count("and proc.name = bash", &tuning), 1);
     }
 
     /// One walk per analysis (ADR 0014 §5a): the highlight reads the walk of

@@ -1,7 +1,7 @@
 //! The checks of a condition and of an output template: the diagnostics, and
 //! the highlight tokens handed back with them, from the one parse and the
 //! one walk of its tree (#1612, ADR 0014 §5a, ADR 0017 §3.3). The rules are
-//! libsinsp's (`compile`, `parser`) and Falco's rule loader's (`loader`,
+//! libsinsp's (`compile`, `cst`) and Falco's rule loader's (`loader`,
 //! `event_types`); this file runs them in order and turns what they find into
 //! diagnostics. The walk hands each element to [`crate::highlight::capture`].
 
@@ -12,7 +12,7 @@ use crate::loader::{
     TUNED, collect_identifiers, collect_list_identifiers, expand_in_ast, expand_lists,
     leading_bool_op, misplaced_lists,
 };
-use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, lower, parser};
+use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, expr, lower};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
 use opentide_highlight::{HighlightSpec, tokens_from_spans};
 use opentide_parse::walk_once;
@@ -131,7 +131,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     // libsinsp's AST of the text before list expansion, read off the tree,
     // or its refusal, its message and cursor (`lower`, `cst::Refusal`); in
     // the text libsinsp reads, the tuned rule's condition before a fragment.
-    let original = lower::lower(tree, text).map_err(|e| parser::ParseError {
+    let original = lower::lower(tree, text).map_err(|e| expr::ParseError {
         offset: e.offset + prefix.len(),
         ..e
     });
@@ -172,7 +172,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         }
     });
     // Where a span of the AST stands in the text before expansion.
-    let place = |span: parser::Span| {
+    let place = |span: expr::Span| {
         if in_place {
             (span.start, span.end)
         } else {
@@ -182,7 +182,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     let ast = match after.as_ref().unwrap_or(&original) {
         Ok(ast) => ast,
         Err(e) => {
-            let at = expanded.original(parser::Span {
+            let at = expanded.original(expr::Span {
                 start: e.offset,
                 end: e.offset + 1,
             });
@@ -325,7 +325,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
 pub(crate) fn unknown_field_finding(
     name: &str,
     source: &str,
-    span: parser::Span,
+    span: expr::Span,
 ) -> compile::Finding {
     let catalog = Catalog::cached();
     let message = match catalog.lookup(name, source) {
@@ -469,7 +469,7 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         }
         // Shrink from the end until a prefix parses and compiles.
         let mut chosen: Option<usize> = None;
-        let mut first_failure: Option<(parser::Expr, Vec<compile::Finding>)> = None;
+        let mut first_failure: Option<(expr::Expr, Vec<compile::Finding>)> = None;
         for (expr, consumed) in compile::output_prefixes(rest) {
             let mut compiler = compile::Compiler::new(catalog, ctx.source());
             let ok = compiler.output_token(&expr);
