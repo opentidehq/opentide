@@ -293,7 +293,6 @@ fn framework_tls_and_ca_per_tenant_in_one_run() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn framework_proxy_per_tenant_no_proxy_and_explicit_proxy() {
     let (_runtime, upstream) = wiremock();
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -312,16 +311,26 @@ fn framework_proxy_per_tenant_no_proxy_and_explicit_proxy() {
     .unwrap();
     let bundle = write_ca(proxy.ca_pem());
     let ca = bundle.path().to_str().unwrap().to_owned();
-    // Tenant A goes through the proxy the environment names.
-    let through = Environment::from_pairs([
-        ("HTTPS_PROXY", proxy.url().as_str()),
-        ("SSL_CERT_FILE", ca.as_str()),
-    ]);
     let settings = HttpSettings::default();
+    the_environment_names_the_proxy_or_exempts_the_host(&proxy, &upstream.uri(), &ca, &settings);
+    an_explicit_proxy_wins_over_the_variables(&proxy, &ca, &settings);
+}
+
+/// Tenants A, B and C: the environment's proxy, `no_proxy` and a plain HTTP
+/// proxy; three requests reach the proxy.
+fn the_environment_names_the_proxy_or_exempts_the_host(
+    proxy: &Proxy,
+    upstream: &str,
+    ca: &str,
+    settings: &HttpSettings,
+) {
+    // Tenant A goes through the proxy the environment names.
+    let through =
+        Environment::from_pairs([("HTTPS_PROXY", proxy.url().as_str()), ("SSL_CERT_FILE", ca)]);
     assert_eq!(
         get(
             "a",
-            &settings,
+            settings,
             &through,
             None,
             "https://tenant-a.invalid/ping"
@@ -341,14 +350,7 @@ fn framework_proxy_per_tenant_no_proxy_and_explicit_proxy() {
         .with("NO_PROXY", "nothing.invalid")
         .with("no_proxy", "127.0.0.1");
     assert_eq!(
-        get(
-            "b",
-            &settings,
-            &direct,
-            None,
-            &format!("{}/ping", upstream.uri())
-        )
-        .unwrap(),
+        get("b", settings, &direct, None, &format!("{upstream}/ping")).unwrap(),
         200
     );
     assert_eq!(
@@ -358,7 +360,7 @@ fn framework_proxy_per_tenant_no_proxy_and_explicit_proxy() {
     );
     // An entry with the tenant's port sends it direct; with another port,
     // through the proxy (curl's and Go's reading of `host:port`).
-    let port = url::Url::parse(&upstream.uri()).unwrap().port().unwrap();
+    let port = url::Url::parse(upstream).unwrap().port().unwrap();
     for (entry, proxied) in [
         (format!("127.0.0.1:{port}"), 1),
         ("127.0.0.1:9".to_owned(), 2),
@@ -367,34 +369,33 @@ fn framework_proxy_per_tenant_no_proxy_and_explicit_proxy() {
             .clone()
             .with("HTTP_PROXY", &proxy.url())
             .with("no_proxy", &entry);
-        let ping = format!("{}/ping", upstream.uri());
-        assert_eq!(get("b", &settings, &env, None, &ping).unwrap(), 200);
+        let ping = format!("{upstream}/ping");
+        assert_eq!(get("b", settings, &env, None, &ping).unwrap(), 200);
         assert_eq!(proxy.interactions().len(), proxied, "no_proxy={entry}");
     }
     // The same request without no_proxy is proxied (plain HTTP, absolute form).
     let proxied = Environment::from_pairs([("http_proxy", proxy.url().as_str())]);
     assert_eq!(
-        get(
-            "c",
-            &settings,
-            &proxied,
-            None,
-            &format!("{}/ping", upstream.uri())
-        )
-        .unwrap(),
+        get("c", settings, &proxied, None, &format!("{upstream}/ping")).unwrap(),
         200
     );
     assert_eq!(proxy.interactions().len(), 3);
+}
+
+/// Tenants D and E: `--proxy` and `OPENTIDE_PROXY` win over variables that
+/// name a proxy that refuses every connection; two more requests reach the
+/// proxy.
+fn an_explicit_proxy_wins_over_the_variables(proxy: &Proxy, ca: &str, settings: &HttpSettings) {
     // --proxy (or OPENTIDE_PROXY) wins over the variables, which name a
     // proxy that refuses every connection.
     let refusing = Environment::from_pairs([
         ("HTTPS_PROXY", "http://127.0.0.1:9"),
         ("https_proxy", "http://127.0.0.1:9"),
-        ("SSL_CERT_FILE", ca.as_str()),
+        ("SSL_CERT_FILE", ca),
     ]);
     let error = get(
         "d",
-        &settings,
+        settings,
         &refusing,
         None,
         "https://tenant-a.invalid/ping",
@@ -404,7 +405,7 @@ fn framework_proxy_per_tenant_no_proxy_and_explicit_proxy() {
     assert_eq!(
         get(
             "d",
-            &settings,
+            settings,
             &refusing,
             Some(&proxy.url()),
             "https://tenant-a.invalid/ping"
@@ -416,7 +417,7 @@ fn framework_proxy_per_tenant_no_proxy_and_explicit_proxy() {
     assert_eq!(
         get(
             "e",
-            &settings,
+            settings,
             &from_env,
             None,
             "https://tenant-a.invalid/ping"
@@ -1527,13 +1528,117 @@ fn framework_a_send_stops_when_cancelled() {
 /// taken unless the tenant answered it with a 4xx. `opentide deploy` reads
 /// these to tell a tenant that failed before any rule.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one client's counts across every outcome, in order"
-)]
 fn framework_counts_the_requests_sent_and_the_writes_the_tenant_may_have_taken() {
     let (_runtime, server) = wiremock();
     let rt = tokio::runtime::Runtime::new().unwrap();
+    mount_counted_routes(&rt, &server);
+    let dropped = dropping_server();
+    let ca = TestCa::new().unwrap();
+    let (_tls, port) = tls_server(&ca);
+    let settings = HttpSettings {
+        retry: RetryPolicy::none(),
+        ..HttpSettings::default()
+    };
+    let client =
+        HttpClient::new(&label("counted"), &settings, &Environment::default(), None).unwrap();
+    let clone = client.clone();
+    let plain: Shape = |builder| builder;
+    let never = CancellationToken::new();
+    let url = |route: &str| format!("{}{route}", server.uri());
+    let write = reqwest::Method::POST;
+    let tls = format!("https://localhost:{port}/");
+    let cases: [CountedCase<'_>; 9] = [
+        // Never sent: a refused connection, a refused certificate.
+        (
+            write.clone(),
+            "http://127.0.0.1:1/",
+            plain,
+            (0, 0),
+            "a refused connection",
+        ),
+        (write.clone(), &tls, plain, (0, 0), "a refused certificate"),
+        // Sent and refused: not taken.
+        (
+            write.clone(),
+            &url("/unauthorized"),
+            plain,
+            (1, 0),
+            "a POST answered 401",
+        ),
+        (
+            write.clone(),
+            &url("/invalid"),
+            plain,
+            (2, 0),
+            "a POST answered 400",
+        ),
+        // Sent, and changing nothing.
+        (
+            reqwest::Method::GET,
+            &url("/ok"),
+            plain,
+            (3, 0),
+            "a GET answered 200",
+        ),
+        (
+            write.clone(),
+            &url("/ok"),
+            |builder| builder.read_only(),
+            (4, 0),
+            "a read-only POST answered 200",
+        ),
+        // Sent, and it may have landed.
+        (
+            write.clone(),
+            &url("/unavailable"),
+            plain,
+            (5, 1),
+            "a POST answered 503",
+        ),
+        (
+            write.clone(),
+            &dropped,
+            plain,
+            (6, 2),
+            "a POST whose connection dropped unanswered",
+        ),
+        (
+            write.clone(),
+            &url("/slow"),
+            |builder| builder.timeout(Duration::from_millis(200)),
+            (7, 3),
+            "a POST whose answer timed out",
+        ),
+    ];
+    for (verb, target, shape, expected, note) in cases {
+        assert_eq!(
+            send_counted(&client, verb, target, shape, &never),
+            expected,
+            "{note}"
+        );
+    }
+    let counts = send_cancelled_on_the_second_slow_post(&rt, &server, &client, &url("/slow"));
+    assert_eq!(counts, (8, 4), "a POST cancelled while it was on its way");
+    // A clone shares the counts.
+    assert_eq!(
+        send_counted(&clone, write, &url("/ok"), plain, &never),
+        (9, 5),
+        "a POST answered 200, through a clone"
+    );
+    assert_eq!((client.requests_sent(), client.writes_taken()), (9, 5));
+}
+
+/// One request of the counting test: its verb, URL and shape, the counts
+/// after it, and what it was.
+type CountedCase<'a> = (reqwest::Method, &'a str, Shape, (usize, usize), &'a str);
+
+/// How a test shapes a request before it is sent.
+type Shape = fn(
+    opentide_connectors::transport::RequestBuilder,
+) -> opentide_connectors::transport::RequestBuilder;
+
+/// The routes the counting test calls: `/ok`, the refusals and `/slow`.
+fn mount_counted_routes(rt: &tokio::runtime::Runtime, server: &MockServer) {
     rt.block_on(async {
         for (route, status) in [
             ("/ok", 200),
@@ -1543,15 +1648,19 @@ fn framework_counts_the_requests_sent_and_the_writes_the_tenant_may_have_taken()
         ] {
             Mock::given(path(route))
                 .respond_with(ResponseTemplate::new(status))
-                .mount(&server)
+                .mount(server)
                 .await;
         }
         Mock::given(path("/slow"))
             .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(10)))
-            .mount(&server)
+            .mount(server)
             .await;
     });
-    // Reads the request, then closes the connection unanswered.
+}
+
+/// A server that reads the request, then closes the connection unanswered:
+/// its URL.
+fn dropping_server() -> String {
     let dropping = TcpListener::bind("127.0.0.1:0").unwrap();
     let dropped = format!("http://{}/", dropping.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -1562,125 +1671,35 @@ fn framework_counts_the_requests_sent_and_the_writes_the_tenant_may_have_taken()
             let _ = stream.read(&mut buffer);
         }
     });
-    let ca = TestCa::new().unwrap();
-    let (_tls, port) = tls_server(&ca);
-    let settings = HttpSettings {
-        retry: RetryPolicy::none(),
-        ..HttpSettings::default()
-    };
-    let client =
-        HttpClient::new(&label("counted"), &settings, &Environment::default(), None).unwrap();
-    let clone = client.clone();
-    let send = |client: &HttpClient,
-                verb: reqwest::Method,
-                url: &str,
-                shape: fn(
-        opentide_connectors::transport::RequestBuilder,
-    ) -> opentide_connectors::transport::RequestBuilder,
-                cancel: &CancellationToken| {
-        block_on(async {
-            let request = shape(client.request(verb, url)).build().unwrap();
-            let _ignored = client.send(request, cancel).await;
-        })
-        .unwrap();
-        (client.requests_sent(), client.writes_taken())
-    };
-    let plain = |builder| builder;
-    let never = CancellationToken::new();
-    let url = |route: &str| format!("{}{route}", server.uri());
-    // Never sent: a refused connection, a refused certificate.
-    assert_eq!(
-        send(
-            &client,
-            reqwest::Method::POST,
-            "http://127.0.0.1:1/",
-            plain,
-            &never
-        ),
-        (0, 0),
-        "a refused connection"
-    );
-    assert_eq!(
-        send(
-            &client,
-            reqwest::Method::POST,
-            &format!("https://localhost:{port}/"),
-            plain,
-            &never
-        ),
-        (0, 0),
-        "a refused certificate"
-    );
-    // Sent and refused: not taken.
-    assert_eq!(
-        send(
-            &client,
-            reqwest::Method::POST,
-            &url("/unauthorized"),
-            plain,
-            &never
-        ),
-        (1, 0),
-        "a POST answered 401"
-    );
-    assert_eq!(
-        send(
-            &client,
-            reqwest::Method::POST,
-            &url("/invalid"),
-            plain,
-            &never
-        ),
-        (2, 0),
-        "a POST answered 400"
-    );
-    // Sent, and changing nothing.
-    assert_eq!(
-        send(&client, reqwest::Method::GET, &url("/ok"), plain, &never),
-        (3, 0),
-        "a GET answered 200"
-    );
-    assert_eq!(
-        send(
-            &client,
-            reqwest::Method::POST,
-            &url("/ok"),
-            |builder| builder.read_only(),
-            &never
-        ),
-        (4, 0),
-        "a read-only POST answered 200"
-    );
-    // Sent, and it may have landed.
-    assert_eq!(
-        send(
-            &client,
-            reqwest::Method::POST,
-            &url("/unavailable"),
-            plain,
-            &never
-        ),
-        (5, 1),
-        "a POST answered 503"
-    );
-    assert_eq!(
-        send(&client, reqwest::Method::POST, &dropped, plain, &never),
-        (6, 2),
-        "a POST whose connection dropped unanswered"
-    );
-    assert_eq!(
-        send(
-            &client,
-            reqwest::Method::POST,
-            &url("/slow"),
-            |builder| builder.timeout(Duration::from_millis(200)),
-            &never
-        ),
-        (7, 3),
-        "a POST whose answer timed out"
-    );
-    // Cancelled once the server holds the POST (its second at `/slow`), so it was sent: a
-    // cancel on a timer could land before the request left.
+    dropped
+}
+
+/// Sends one request of *verb* to *url*, shaped by *shape*, and returns the
+/// client's counts: the requests sent and the writes taken.
+fn send_counted(
+    client: &HttpClient,
+    verb: reqwest::Method,
+    url: &str,
+    shape: Shape,
+    cancel: &CancellationToken,
+) -> (usize, usize) {
+    block_on(async {
+        let request = shape(client.request(verb, url)).build().unwrap();
+        let _ignored = client.send(request, cancel).await;
+    })
+    .unwrap();
+    (client.requests_sent(), client.writes_taken())
+}
+
+/// Sends a POST to *url*, cancelled once the server holds it (its second at
+/// `/slow`), so it was sent: a cancel on a timer could land before the
+/// request left. The client's counts.
+fn send_cancelled_on_the_second_slow_post(
+    rt: &tokio::runtime::Runtime,
+    server: &MockServer,
+    client: &HttpClient,
+    url: &str,
+) -> (usize, usize) {
     let cancel = CancellationToken::new();
     let trigger = cancel.clone();
     let slow_posts = || {
@@ -1690,7 +1709,7 @@ fn framework_counts_the_requests_sent_and_the_writes_the_tenant_may_have_taken()
             .filter(|request| request.url.path() == "/slow")
             .count()
     };
-    let counts = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         scope.spawn(|| {
             // The 10 s only keep a broken send from hanging the test; it then fails on the counts.
             let backstop = std::time::Instant::now() + Duration::from_secs(10);
@@ -1699,22 +1718,14 @@ fn framework_counts_the_requests_sent_and_the_writes_the_tenant_may_have_taken()
             }
             trigger.cancel();
         });
-        send(
-            &client,
+        send_counted(
+            client,
             reqwest::Method::POST,
-            &url("/slow"),
-            plain,
+            url,
+            |builder| builder,
             &cancel,
         )
-    });
-    assert_eq!(counts, (8, 4), "a POST cancelled while it was on its way");
-    // A clone shares the counts.
-    assert_eq!(
-        send(&clone, reqwest::Method::POST, &url("/ok"), plain, &never),
-        (9, 5),
-        "a POST answered 200, through a clone"
-    );
-    assert_eq!((client.requests_sent(), client.writes_taken()), (9, 5));
+    })
 }
 
 #[test]

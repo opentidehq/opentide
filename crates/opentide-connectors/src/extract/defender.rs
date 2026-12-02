@@ -179,51 +179,13 @@ fn imported_kinds(
     Ok(out)
 }
 
-/// The block `microsoft_defender` of one custom detection, listed in Graph's
-/// beta shape (microsoft-defender-1.0), deployed to `tenant_names`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the block's keys, one by one, in the specification's order"
-)]
-fn block(rule: &Json, tenant_names: &[String]) -> Result<Object, FieldError> {
-    use opentide_schema::objects::platform::microsoft_defender::{
-        ACTIONS, ENTITY_KINDS, GROUPINGS,
-    };
-    let author = optional_text(rule, "createdBy", "createdBy")?;
-    let mut block = Object::new();
-    block.insert(
-        "schema".into(),
-        Json::from("platform::microsoft_defender::1.0"),
-    );
-    let status = match optional_text(rule, "status", "status")? {
-        Some("disabled") => "DISABLED",
-        _ => "PRODUCTION",
-    };
-    block.insert("status".into(), status.into());
-    block.insert(
-        "tenants".into(),
-        Json::Array(
-            tenant_names
-                .iter()
-                .map(|name| Json::from(name.as_str()))
-                .collect(),
-        ),
-    );
-    // A rule last changed by someone other than its author names them.
-    if let Some(editor) = optional_text(rule, "lastModifiedBy", "lastModifiedBy")?
-        && Some(editor) != author
-    {
-        block.insert("contributors".into(), Json::Array(vec![editor.into()]));
-    }
-    let query = need_text(
-        need(rule, "queryCondition", "queryCondition")?,
-        "queryText",
-        "queryCondition.queryText",
-    )?;
-    block.insert(
-        "query".into(),
-        block_text(query, "queryCondition.queryText")?.into(),
-    );
+/// The path of an alert template's *key* in an error.
+fn shown(key: &str) -> String {
+    format!("detectionAction.alertTemplate.{key}")
+}
+
+/// The rule's `schedule` into *block*.
+fn insert_schedule(block: &mut Object, rule: &Json) -> Result<(), FieldError> {
     let schedule = need(rule, "schedule", "schedule")?;
     let mut timing = Object::new();
     let frequency = need_text(schedule, "frequency", "schedule.frequency")?;
@@ -243,11 +205,12 @@ fn block(rule: &Json, tenant_names: &[String]) -> Result<Object, FieldError> {
         );
     }
     block.insert("schedule".into(), Json::Object(timing));
+    Ok(())
+}
 
-    let action = need(rule, "detectionAction", "detectionAction")?;
-    let empty = Json::Object(Object::new());
-    let template = action.get("alertTemplate").unwrap_or(&empty);
-    let shown = |key: &str| format!("detectionAction.alertTemplate.{key}");
+/// The `alert` block of an alert template.
+fn alert_block(template: &Json) -> Result<Object, FieldError> {
+    use opentide_schema::objects::platform::microsoft_defender::GROUPINGS;
     let mut alert = Object::new();
     if let Some(title) = optional_text(template, "title", &shown("title"))? {
         alert.insert("title".into(), title.into());
@@ -287,9 +250,12 @@ fn block(rule: &Json, tenant_names: &[String]) -> Result<Object, FieldError> {
             })?;
         alert.insert("grouping".into(), grouping.into());
     }
-    if !alert.is_empty() {
-        block.insert("alert".into(), Json::Object(alert));
-    }
+    Ok(alert)
+}
+
+/// The entities, actions, scope and incident blocks of the detection action.
+fn insert_actions(block: &mut Object, action: &Json, template: &Json) -> Result<(), FieldError> {
+    use opentide_schema::objects::platform::microsoft_defender::{ACTIONS, ENTITY_KINDS};
     if let Some(mappings) = template
         .get("entityMappings")
         .filter(|value| !value.is_null())
@@ -344,6 +310,57 @@ fn block(rule: &Json, tenant_names: &[String]) -> Result<Object, FieldError> {
             }
         }
     }
+    Ok(())
+}
+
+/// The block `microsoft_defender` of one custom detection, listed in Graph's
+/// beta shape (microsoft-defender-1.0), deployed to `tenant_names`.
+fn block(rule: &Json, tenant_names: &[String]) -> Result<Object, FieldError> {
+    let author = optional_text(rule, "createdBy", "createdBy")?;
+    let mut block = Object::new();
+    block.insert(
+        "schema".into(),
+        Json::from("platform::microsoft_defender::1.0"),
+    );
+    let status = match optional_text(rule, "status", "status")? {
+        Some("disabled") => "DISABLED",
+        _ => "PRODUCTION",
+    };
+    block.insert("status".into(), status.into());
+    block.insert(
+        "tenants".into(),
+        Json::Array(
+            tenant_names
+                .iter()
+                .map(|name| Json::from(name.as_str()))
+                .collect(),
+        ),
+    );
+    // A rule last changed by someone other than its author names them.
+    if let Some(editor) = optional_text(rule, "lastModifiedBy", "lastModifiedBy")?
+        && Some(editor) != author
+    {
+        block.insert("contributors".into(), Json::Array(vec![editor.into()]));
+    }
+    let query = need_text(
+        need(rule, "queryCondition", "queryCondition")?,
+        "queryText",
+        "queryCondition.queryText",
+    )?;
+    block.insert(
+        "query".into(),
+        block_text(query, "queryCondition.queryText")?.into(),
+    );
+    insert_schedule(&mut block, rule)?;
+
+    let action = need(rule, "detectionAction", "detectionAction")?;
+    let empty = Json::Object(Object::new());
+    let template = action.get("alertTemplate").unwrap_or(&empty);
+    let alert = alert_block(template)?;
+    if !alert.is_empty() {
+        block.insert("alert".into(), Json::Object(alert));
+    }
+    insert_actions(&mut block, action, template)?;
     Ok(block)
 }
 

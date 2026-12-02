@@ -289,7 +289,6 @@ pub async fn sign_in(
 /// # Errors
 ///
 /// As [`sign_in`].
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub async fn sign_in_at(
     cx: TenantContext<'_>,
     authority: &str,
@@ -368,6 +367,25 @@ pub async fn sign_in_at(
             lifetime: lifetime(body.as_ref().and_then(|body| body.get("expires_in"))),
         });
     }
+    Err(token_refusal(cx, &source, &proof, &url, answer))
+}
+
+/// The error for an answer that issued no token: the credentials' refusal, or
+/// the identity platform's own state.
+fn token_refusal(
+    cx: TenantContext<'_>,
+    source: &Source<'_>,
+    proof: &Secret,
+    url: &url::Url,
+    answer: Answer,
+) -> ConnectorError {
+    let label = &cx.tenant.label;
+    let failed = |message: String| ConnectorError::Authentication {
+        platform: label.platform.clone(),
+        tenant: label.tenant.clone(),
+        message,
+        detail: None,
+    };
     // Entra never echoes the secret. Should an answer do (a proxy or server
     // echoing the form it was sent), in any form it may take there, it is
     // masked in the whole body before any of it is read, so an excerpt can
@@ -402,10 +420,10 @@ pub async fn sign_in_at(
         } else {
             ""
         };
-        return Err(failed(mask(format!(
+        return failed(mask(format!(
             "Entra ID issued no token for tenant {}: {reason}{hint}",
             label.tenant
-        ))));
+        )));
     }
     // Anything else (a rate limit or an outage still there after the
     // retries, a proxy's page) is the identity platform's state, not the
@@ -418,7 +436,7 @@ pub async fn sign_in_at(
     let said = mask(said);
     let status = answer.status;
     if let Some(hint) = gateway_answer(status, Some(answer.elapsed)) {
-        return Err(ConnectorError::Gateway {
+        return ConnectorError::Gateway {
             platform: label.platform.clone(),
             tenant: label.tenant.clone(),
             message: format!(
@@ -426,14 +444,14 @@ pub async fn sign_in_at(
                 label.tenant
             ),
             status,
-        });
+        };
     }
-    Err(ConnectorError::Answer {
+    ConnectorError::Answer {
         platform: label.platform.clone(),
         tenant: label.tenant.clone(),
-        address: crate::error::origin(&url),
+        address: crate::error::origin(url),
         reason: format!("Entra ID answered HTTP {status} and issued no token: {said}"),
-    })
+    }
 }
 
 /// What to check when Entra refuses an OIDC token, from the `AADSTS` code in
