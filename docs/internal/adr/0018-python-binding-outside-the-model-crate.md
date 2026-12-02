@@ -80,7 +80,7 @@ What the table says:
 - Python's behaviour is the same: class names, attributes, `model_validate`, `model_dump`, `model_copy`, `errors()`, `repr`, equality, hashing and pickling. `tests/test_package/test_public_api.py`, the SDK suite and the embedded-CPython tests (moved to the binding) pass unchanged in what they assert; the before/after differential over the corpus's object files and the oracle cases is in the pull request.
 - The core crate has one build configuration, and `Model::FIELD_TYPES` is the one thing the binding's generator asks of it. It is reflection (the type as written), usable by the other generators (TypeScript's `.d.ts`), not a Python shape.
 - The wrapper structs are not the model structs: Rust code outside the binding never sees them, and the facade's Python-facing functions that take a model (`render_rule`, `document_rule`) read the wrapper's `Arc`.
-- Attribute access costs 10 to 20 ns more than `get_all` until the cache of decision 7 lands; validation and dumping cost the same.
+- Measured on the implementation (`scripts/bench_models.py`, same container): `model_validate` is the same (rule 15.0 µs against 16.3 µs, within noise), attribute access is 10 to 30 ns slower, and `model_dump` is up to 40% slower (rule 29 µs against 20.5 µs, `by_alias, exclude_none` 23.5 µs against 16.8 µs), because every field goes through a getter that clones it. Dumping from the `Arc`'d value through serde, which the design leaves open, removes that; it and the nested-wrapper cache of decision 7 are the follow-ups.
 - The generated file is committed (`--check` keeps it current), as `codegen`'s artifacts are. A new model is a row in the xtask's table and a regenerate; a missing row fails the completeness test.
 
 ## Evidence
