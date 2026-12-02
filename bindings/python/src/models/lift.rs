@@ -132,7 +132,9 @@ macro_rules! scalar_dump {
     )+};
 }
 
-scalar_dump!(String, bool, u8, u16, u32, u64, i8, i16, i32, i64, usize, f32, f64);
+scalar_dump!(
+    String, bool, u8, u16, u32, u64, i8, i16, i32, i64, usize, f32, f64
+);
 
 impl<T: Dump> Dump for Option<T> {
     fn dump<'py>(

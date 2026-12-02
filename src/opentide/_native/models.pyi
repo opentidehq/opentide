@@ -22,7 +22,7 @@ have `errors()` (each error's `type`, `loc`, `msg`, and `input` and
 @final
 class BitdefenderActions:
     """
-    `BitdefenderActions`: a frozen wrapper of [`schema::objects::platform::bitdefender::BitdefenderActions`].
+    Automatic actions (`BitdefenderActions`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -34,13 +34,26 @@ class BitdefenderActions:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def antimalware_scan(self, /) -> str | None: ...
+    def antimalware_scan(self, /) -> str | None:
+        """
+        Run an antimalware scan (type 5): `quick` or `full`.
+        """
     @property
-    def collect_investigation_package(self, /) -> bool | None: ...
+    def collect_investigation_package(self, /) -> bool | None:
+        """
+        Collect an investigation package (type 2).
+        """
     @property
-    def isolate(self, /) -> bool | None: ...
+    def isolate(self, /) -> bool | None:
+        """
+        Isolate the endpoint (type 1).
+        """
     @property
-    def kill_process(self, /) -> bool | BitdefenderProcessScope | None: ...
+    def kill_process(self, /) -> bool | BitdefenderProcessScope | None:
+        """
+        Kill the process (type 4): `true`, or `{include_parent, include_children}`. Basic rules
+        only.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> BitdefenderActions:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -75,16 +88,25 @@ class BitdefenderActions:
         `model_validate` of a JSON document.
         """
     @property
-    def quarantine(self, /) -> bool | BitdefenderProcessScope | None: ...
+    def quarantine(self, /) -> bool | BitdefenderProcessScope | None:
+        """
+        Quarantine the file (type 6): `true`, or `{include_parent, include_children}`.
+        """
     @property
-    def risk_scan(self, /) -> bool | None: ...
+    def risk_scan(self, /) -> bool | None:
+        """
+        Run a risk scan (type 7).
+        """
     @property
-    def sandbox(self, /) -> bool | None: ...
+    def sandbox(self, /) -> bool | None:
+        """
+        Submit to the Sandbox Analyzer (type 3).
+        """
 
 @final
 class BitdefenderConfig:
     """
-    `BitdefenderConfig`: a frozen wrapper of [`schema::objects::platform::bitdefender::BitdefenderConfig`].
+    Bitdefender GravityZone custom detection rule (`BitdefenderConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -97,15 +119,30 @@ class BitdefenderConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def actions(self, /) -> BitdefenderActions | None: ...
+    def actions(self, /) -> BitdefenderActions | None:
+        """
+        Automatic actions.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def detection(self, /) -> BitdefenderDetection | None: ...
+    def detection(self, /) -> BitdefenderDetection | None:
+        """
+        A Basic detection rule (`type: 1`, `subtype: 0`). Exactly one of `detection` and `yara`.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> BitdefenderConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -140,9 +177,15 @@ class BitdefenderConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -155,22 +198,42 @@ class BitdefenderConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        `Low`, `Medium`, or `High`. Derived from `response.alert_severity` when omitted.
+        """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tags(self, /) -> list[str] | None: ...
+    def tags(self, /) -> list[str] | None:
+        """
+        Extra GravityZone tags. Deploy adds the derived tags.
+        """
     @property
-    def targets(self, /) -> BitdefenderTargets | None: ...
+    def targets(self, /) -> BitdefenderTargets | None:
+        """
+        Endpoint tags, or companies on a partner tenant, the rule applies to. Neither means the
+        whole company. Default: the tenant `targets`.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
     @property
-    def yara(self, /) -> BitdefenderYara | None: ...
+    def yara(self, /) -> BitdefenderYara | None:
+        """
+        A YARA detection rule (`type: 1`, `subtype: 1`). Exactly one of `detection` and `yara`.
+        """
 
 @final
 class BitdefenderCriterion:
     """
-    `BitdefenderCriterion`: a frozen wrapper of [`schema::objects::platform::bitdefender::BitdefenderCriterion`].
+    One criterion (`BitdefenderCriterion`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -182,13 +245,25 @@ class BitdefenderCriterion:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def any_(self, /) -> list[str | int] | None: ...
+    def any_(self, /) -> list[str | int] | None:
+        """
+        Any of the values. Sent as `relation: "any"`.
+        """
     @property
-    def contains(self, /) -> str | None: ...
+    def contains(self, /) -> str | None:
+        """
+        Substring, with `*` and `?` wildcards. Sent as `relation: "contains"`.
+        """
     @property
-    def field(self, /) -> str: ...
+    def field(self, /) -> str:
+        """
+        API field name (`Process.CommandLine`) from the criteria catalogue for the `target`.
+        """
     @property
-    def is_(self, /) -> str | int | None: ...
+    def is_(self, /) -> str | int | None:
+        """
+        Exact match. Sent as `relation: "is"`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> BitdefenderCriterion:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -226,7 +301,7 @@ class BitdefenderCriterion:
 @final
 class BitdefenderDetection:
     """
-    `BitdefenderDetection`: a frozen wrapper of [`schema::objects::platform::bitdefender::BitdefenderDetection`].
+    A Basic detection rule's criteria (`BitdefenderDetection`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -238,9 +313,16 @@ class BitdefenderDetection:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def alert(self, /) -> str | None: ...
+    def alert(self, /) -> str | None:
+        """
+        A GravityZone alert (detection) name. Sent as
+        `filters: [{"field": "detection", "value": <alert>}]`.
+        """
     @property
-    def criteria(self, /) -> list[BitdefenderCriterion]: ...
+    def criteria(self, /) -> list[BitdefenderCriterion]:
+        """
+        At least one. All criteria must match (AND).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> BitdefenderDetection:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -275,12 +357,20 @@ class BitdefenderDetection:
         `model_validate` of a JSON document.
         """
     @property
-    def target(self, /) -> str: ...
+    def target(self, /) -> str:
+        """
+        A GravityZone detection target, as the API spells it: `process`, `file`, `connection`,
+        `registry`, `user connection`, `email`, `application`, `key vault`, `role`, `policy`,
+        `sharing link`, `url`, `ssh key`, `launch template`, `service principal`, `user group`,
+        `automation account`, `automation account hook`, `certificate authority`, `api`, `bucket`,
+        `jira project`, or `confluence page`.
+        """
 
 @final
 class BitdefenderProcessScope:
     """
-    `BitdefenderProcessScope`: a frozen wrapper of [`schema::objects::platform::bitdefender::BitdefenderProcessScope`].
+    `{include_parent, include_children}` of a process action
+    (`BitdefenderProcessScope`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -292,9 +382,15 @@ class BitdefenderProcessScope:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def include_children(self, /) -> bool: ...
+    def include_children(self, /) -> bool:
+        """
+        Also act on the child processes.
+        """
     @property
-    def include_parent(self, /) -> bool: ...
+    def include_parent(self, /) -> bool:
+        """
+        Also act on the parent process.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> BitdefenderProcessScope:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -332,7 +428,7 @@ class BitdefenderProcessScope:
 @final
 class BitdefenderTargets:
     """
-    `BitdefenderTargets`: a frozen wrapper of [`schema::objects::platform::bitdefender::BitdefenderTargets`].
+    Endpoint tags or companies a rule applies to (`BitdefenderTargets`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -344,9 +440,16 @@ class BitdefenderTargets:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def companies(self, /) -> list[str] | None: ...
+    def companies(self, /) -> list[str] | None:
+        """
+        Partner tenants: aliases from the tenant's `companies` table. Each resolves to a company
+        id.
+        """
     @property
-    def endpoint_tags(self, /) -> list[str] | None: ...
+    def endpoint_tags(self, /) -> list[str] | None:
+        """
+        Aliases from the tenant's `endpoint_tags` table. Each resolves to `{tagId, companyId}`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> BitdefenderTargets:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -384,7 +487,7 @@ class BitdefenderTargets:
 @final
 class BitdefenderYara:
     """
-    `BitdefenderYara`: a frozen wrapper of [`schema::objects::platform::bitdefender::BitdefenderYara`].
+    A YARA detection rule (`BitdefenderYara`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -429,14 +532,22 @@ class BitdefenderYara:
         `model_validate` of a JSON document.
         """
     @property
-    def on_access(self, /) -> bool: ...
+    def on_access(self, /) -> bool:
+        """
+        On-access scanning with this rule (`settings.status`). With `false`, the rule serves
+        on-demand scans only.
+        """
     @property
-    def signature(self, /) -> str: ...
+    def signature(self, /) -> str:
+        """
+        The YARA signature: imports, then one or more YARA rules, written out in the block. Sent as
+        `settings.yaraQuery`, verbatim.
+        """
 
 @final
 class CarbonBlackConfig:
     """
-    `CarbonBlackConfig`: a frozen wrapper of [`schema::objects::platform::carbon_black::CarbonBlackConfig`].
+    Carbon Black Cloud watchlist report (`CarbonBlackConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -449,11 +560,20 @@ class CarbonBlackConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> CarbonBlackConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -488,15 +608,31 @@ class CarbonBlackConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def organizations(self, /) -> list[str] | None: ...
+    def organizations(self, /) -> list[str] | None:
+        """
+        Accepted. The current deployer targets the tenant
+        the run selects and does not filter on this list.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        Lucene query. Multiline in YAML. Deploy joins lines with spaces.
+        """
     @property
-    def report(self, /) -> str | None: ...
+    def report(self, /) -> str | None:
+        """
+        Report title. Deploy uses the Tide rule `name` when omitted.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -509,18 +645,32 @@ class CarbonBlackConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tags(self, /) -> list[str] | None: ...
+    def tags(self, /) -> list[str] | None:
+        """
+        Extra report tags, appended after the tags opentide always writes.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
     @property
-    def watchlist(self, /) -> str | None: ...
+    def watchlist(self, /) -> str | None:
+        """
+        Watchlist name. Deploy uses the tenant watchlist when omitted. The watchlist must already
+        exist.
+        """
 
 @final
 class CrowdstrikeConfig:
     """
-    `CrowdstrikeConfig`: a frozen wrapper of [`schema::objects::platform::crowdstrike::CrowdstrikeConfig`].
+    CrowdStrike Falcon correlation rule (`CrowdstrikeConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -533,13 +683,25 @@ class CrowdstrikeConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def details(self, /) -> CrowdstrikeDetails: ...
+    def details(self, /) -> CrowdstrikeDetails:
+        """
+        Correlation outcome, trigger mode, and alert metadata.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> CrowdstrikeConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -574,13 +736,25 @@ class CrowdstrikeConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        Correlation filter. Multiline. Sent as the rule `filter`.
+        """
     @property
-    def schedule(self, /) -> CrowdstrikeSchedule: ...
+    def schedule(self, /) -> CrowdstrikeSchedule:
+        """
+        How often the correlation search runs and how far it looks back.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -593,14 +767,21 @@ class CrowdstrikeConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
 
 @final
 class CrowdstrikeDetails:
     """
-    `CrowdstrikeDetails`: a frozen wrapper of [`schema::objects::platform::crowdstrike::CrowdstrikeDetails`].
+    Correlation outcome, trigger mode, and alert metadata (`CrowdstrikeDetails`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -612,7 +793,10 @@ class CrowdstrikeDetails:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def description(self, /) -> str | None: ...
+    def description(self, /) -> str | None:
+        """
+        Falcon description. Deploy uses the Tide rule `description` when omitted.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> CrowdstrikeDetails:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -647,22 +831,41 @@ class CrowdstrikeDetails:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        Falcon rule name. Deploy uses the Tide rule `name` when omitted.
+        """
     @property
-    def outcome(self, /) -> str: ...
+    def outcome(self, /) -> str:
+        """
+        `detection` or `incident`, any case. Deploy lowercases the value.
+        """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        `Informational`, `Low`, `Medium`, `High`, or `Critical`. Deploy uses
+        `response.alert_severity` when omitted.
+        """
     @property
-    def tactic(self, /) -> str | None: ...
+    def tactic(self, /) -> str | None:
+        """
+        Falcon tactic. Sent as given.
+        """
     @property
-    def technique(self, /) -> str | None: ...
+    def technique(self, /) -> str | None:
+        """
+        Falcon technique. Sent as given.
+        """
     @property
-    def trigger(self, /) -> str: ...
+    def trigger(self, /) -> str:
+        """
+        `verbose` or `summary`, any case. Deploy lowercases the value.
+        """
 
 @final
 class CrowdstrikeSchedule:
     """
-    `CrowdstrikeSchedule`: a frozen wrapper of [`schema::objects::platform::crowdstrike::CrowdstrikeSchedule`].
+    How often the search runs and how far it looks back (`CrowdstrikeSchedule`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -674,11 +877,20 @@ class CrowdstrikeSchedule:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def end(self, /) -> str | None: ...
+    def end(self, /) -> str | None:
+        """
+        Stop running at this UTC time.
+        """
     @property
-    def frequency(self, /) -> str: ...
+    def frequency(self, /) -> str:
+        """
+        Run interval. Deploy sends it as `@every <frequency>` (`@every 1h`).
+        """
     @property
-    def lookback(self, /) -> str: ...
+    def lookback(self, /) -> str:
+        """
+        How far back each run searches. Sent as the search lookback.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> CrowdstrikeSchedule:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -713,12 +925,15 @@ class CrowdstrikeSchedule:
         `model_validate` of a JSON document.
         """
     @property
-    def start(self, /) -> str | None: ...
+    def start(self, /) -> str | None:
+        """
+        Do not run before this UTC time.
+        """
 
 @final
 class DatadogCase:
     """
-    `DatadogCase`: a frozen wrapper of [`schema::objects::platform::datadog::DatadogCase`].
+    When a match becomes a signal (`DatadogCase`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -730,7 +945,12 @@ class DatadogCase:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def condition(self, /) -> str | None: ...
+    def condition(self, /) -> str | None:
+        """
+        Comparisons of query names with numbers, joined by `&&` or `||`: `failed > 10 && success > 0`.
+        Required with `threshold` and `anomaly`; under `anomaly`, the number is a percentile between 0
+        and 1.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogCase:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -765,16 +985,26 @@ class DatadogCase:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        The case's name.
+        """
     @property
-    def notify(self, /) -> list[str] | None: ...
+    def notify(self, /) -> list[str] | None:
+        """
+        Tenant notification aliases or raw `@handles`. Left out in a `PREVIEW` deploy.
+        """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        `info`, `low`, `medium`, `high`, or `critical`. Default: from `response.alert_severity`, else
+        `info`.
+        """
 
 @final
 class DatadogConfig:
     """
-    `DatadogConfig`: a frozen wrapper of [`schema::objects::platform::datadog::DatadogConfig`].
+    Datadog Cloud SIEM detection rule (`DatadogConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -787,17 +1017,36 @@ class DatadogConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def cases(self, /) -> list[DatadogCase]: ...
+    def cases(self, /) -> list[DatadogCase]:
+        """
+        One or more cases, tested in order: the first that matches creates or updates the signal.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def detection(self, /) -> DatadogDetection | None: ...
+    def detection(self, /) -> DatadogDetection | None:
+        """
+        How the queries become a match. Default: `method: threshold`, `window: 5m`.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     @property
-    def message(self, /) -> str | None: ...
+    def message(self, /) -> str | None:
+        """
+        The signal's message: Markdown with Datadog template variables. Default: derived from the
+        rule's description and response.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -832,11 +1081,20 @@ class DatadogConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def queries(self, /) -> list[DatadogQuery]: ...
+    def queries(self, /) -> list[DatadogQuery]:
+        """
+        One or more searches, each with the name conditions call it by.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -849,18 +1107,31 @@ class DatadogConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def signal(self, /) -> DatadogSignal | None: ...
+    def signal(self, /) -> DatadogSignal | None:
+        """
+        What happens to the signal: grouping, how long it stays open, how it reads.
+        """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tags(self, /) -> list[str] | None: ...
+    def tags(self, /) -> list[str] | None:
+        """
+        Datadog tags, added to the derived ones: lower case, such as `team:identity`.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
 
 @final
 class DatadogDetection:
     """
-    `DatadogDetection`: a frozen wrapper of [`schema::objects::platform::datadog::DatadogDetection`].
+    How the queries become a match (`DatadogDetection`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -872,15 +1143,33 @@ class DatadogDetection:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def bucket(self, /) -> str | None: ...
+    def bucket(self, /) -> str | None:
+        """
+        `anomaly` only: the time bucket the baseline is computed on: `5m`, `10m`, `15m`, `30m`, `1h`,
+        or `3h`.
+        """
     @property
-    def detect_ip_transitions(self, /) -> bool | None: ...
+    def detect_ip_transitions(self, /) -> bool | None:
+        """
+        `impossible_travel` only: detect transitions between IP addresses of the same user.
+        """
     @property
-    def forget_after(self, /) -> str | None: ...
+    def forget_after(self, /) -> str | None:
+        """
+        `new_value` only, required: a learned value unseen for this long is new again, `1d` to `30d`.
+        """
     @property
-    def learning(self, /) -> str | None: ...
+    def learning(self, /) -> str | None:
+        """
+        How long Datadog learns what is normal. `new_value`: `0d` to `30d` (default `1d`).
+        `anomaly`: `1h`, `6h`, `12h`, `1d`, `2d`, `7d`, or `14d`. `impossible_travel`: `1d` to `30d`,
+        a baseline of each user's locations.
+        """
     @property
-    def method(self, /) -> str | None: ...
+    def method(self, /) -> str | None:
+        """
+        `threshold`, `new_value`, `anomaly`, or `impossible_travel`. Default: `threshold`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogDetection:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -915,14 +1204,21 @@ class DatadogDetection:
         `model_validate` of a JSON document.
         """
     @property
-    def tolerance(self, /) -> int | None: ...
+    def tolerance(self, /) -> int | None:
+        """
+        `anomaly` only: how far above the baseline counts as anomalous, 1 to 5.
+        """
     @property
-    def window(self, /) -> str | None: ...
+    def window(self, /) -> str | None:
+        """
+        The sliding window the cases are tested over: `0`, `1m`, `5m`, `10m`, `15m`, `30m`, `1h`,
+        `2h`, `3h`, `6h`, `12h`, or `1d`. Default: `5m`.
+        """
 
 @final
 class DatadogQuery:
     """
-    `DatadogQuery`: a frozen wrapper of [`schema::objects::platform::datadog::DatadogQuery`].
+    One search over a data source (`DatadogQuery`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -934,15 +1230,31 @@ class DatadogQuery:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def count_distinct(self, /) -> str | None: ...
+    def count_distinct(self, /) -> str | None:
+        """
+        The cases compare the number of distinct values of this field instead of events.
+        """
     @property
-    def from_(self, /) -> str | None: ...
+    def from_(self, /) -> str | None:
+        """
+        `logs`, `audit`, `events`, or `signals` (security signals). Default: `logs`.
+        """
     @property
-    def group_by(self, /) -> list[str] | None: ...
+    def group_by(self, /) -> list[str] | None:
+        """
+        Matches are counted per distinct combination of these fields' values.
+        """
     @property
-    def keep_missing_groups(self, /) -> bool | None: ...
+    def keep_missing_groups(self, /) -> bool | None:
+        """
+        Keep an event that lacks a `group_by` value, grouped as `N/A`, instead of dropping it.
+        Default: `false`.
+        """
     @property
-    def max(self, /) -> str | None: ...
+    def max(self, /) -> str | None:
+        """
+        The cases compare this numeric field's maximum.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogQuery:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -977,18 +1289,31 @@ class DatadogQuery:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        What conditions call the query: `[a-z][a-z0-9_]*`, unique in the block. Default: `a`, `b`, …
+        by position. Not allowed on a `new_value` query.
+        """
     @property
-    def new_value(self, /) -> list[str] | None: ...
+    def new_value(self, /) -> list[str] | None:
+        """
+        `method: new_value` only: one to five fields whose unseen values trigger.
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        The Datadog search syntax, profile `rule`. Multiline in YAML.
+        """
     @property
-    def sum(self, /) -> str | None: ...
+    def sum(self, /) -> str | None:
+        """
+        The cases compare this numeric field's sum.
+        """
 
 @final
 class DatadogSignal:
     """
-    `DatadogSignal`: a frozen wrapper of [`schema::objects::platform::datadog::DatadogSignal`].
+    What happens to a signal once it exists (`DatadogSignal`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1000,15 +1325,34 @@ class DatadogSignal:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def downgrade_non_production(self, /) -> bool | None: ...
+    def downgrade_non_production(self, /) -> bool | None:
+        """
+        One severity level lower when the `env` tag starts with `staging`, `test`, or `dev`. Default:
+        `false`.
+        """
     @property
-    def group_by(self, /) -> list[str] | None: ...
+    def group_by(self, /) -> list[str] | None:
+        """
+        Matches with the same values of these fields update one signal. Each is in some query's
+        `group_by`. Default: no signal grouping.
+        """
     @property
-    def group_in_notification_title(self, /) -> bool | None: ...
+    def group_in_notification_title(self, /) -> bool | None:
+        """
+        Notifications put the group-by values in their title. Default: `false`.
+        """
     @property
-    def keep_alive(self, /) -> str | None: ...
+    def keep_alive(self, /) -> str | None:
+        """
+        The signal stays open while a case matches again within this time: a `detection.window` value,
+        at least the window. Default: `1h`.
+        """
     @property
-    def max_duration(self, /) -> str | None: ...
+    def max_duration(self, /) -> str | None:
+        """
+        The signal closes this long after its first match: a `detection.window` value, at least the
+        window. Default: `1d`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DatadogSignal:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1046,7 +1390,8 @@ class DatadogSignal:
 @final
 class DefenderAccountMapping:
     """
-    `DefenderAccountMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderAccountMapping`].
+    A user account: `alertTemplate.entityMappings.accounts`
+    (`DefenderAccountMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1058,9 +1403,15 @@ class DefenderAccountMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def aad_user_id(self, /) -> str | None: ...
+    def aad_user_id(self, /) -> str | None:
+        """
+        Column holding the Microsoft Entra object id (`aadUserIdColumn`).
+        """
     @property
-    def dns_domain(self, /) -> str | None: ...
+    def dns_domain(self, /) -> str | None:
+        """
+        Column holding the DNS domain (`dnsDomainColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderAccountMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1095,20 +1446,35 @@ class DefenderAccountMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        Column holding the account name (`nameColumn`).
+        """
     @property
-    def nt_domain(self, /) -> str | None: ...
+    def nt_domain(self, /) -> str | None:
+        """
+        Column holding the NT domain (`ntDomainColumn`).
+        """
     @property
-    def sid(self, /) -> str | None: ...
+    def sid(self, /) -> str | None:
+        """
+        Column holding the SID (`sidColumn`).
+        """
     @property
-    def upn(self, /) -> str | None: ...
+    def upn(self, /) -> str | None:
+        """
+        Column holding the user principal name (`upnColumn`).
+        """
     @property
-    def upn_suffix(self, /) -> str | None: ...
+    def upn_suffix(self, /) -> str | None:
+        """
+        Column holding the UPN suffix (`upnSuffixColumn`).
+        """
 
 @final
 class DefenderAccountObjectTarget:
     """
-    `DefenderAccountObjectTarget`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderAccountObjectTarget`].
+    A target of `mark_users_as_compromised` (`DefenderAccountObjectTarget`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1120,7 +1486,11 @@ class DefenderAccountObjectTarget:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def account_object_id(self, /) -> str | None: ...
+    def account_object_id(self, /) -> str | None:
+        """
+        Column holding the account's Microsoft Entra object id
+        (`accountObjectIdColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderAccountObjectTarget:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1158,7 +1528,8 @@ class DefenderAccountObjectTarget:
 @final
 class DefenderAccountSidTarget:
     """
-    `DefenderAccountSidTarget`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderAccountSidTarget`].
+    A target of `disable_users` and `force_user_password_resets`
+    (`DefenderAccountSidTarget`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1170,7 +1541,10 @@ class DefenderAccountSidTarget:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def account_sid(self, /) -> str | None: ...
+    def account_sid(self, /) -> str | None:
+        """
+        Column holding the account's SID (`accountSidColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderAccountSidTarget:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1208,7 +1582,8 @@ class DefenderAccountSidTarget:
 @final
 class DefenderActions:
     """
-    `DefenderActions`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderActions`].
+    Automated actions run on the entities a detection finds
+    (`DefenderActions`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1220,23 +1595,50 @@ class DefenderActions:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def allow_files(self, /) -> list[DefenderFileTarget] | None: ...
+    def allow_files(self, /) -> list[DefenderFileTarget] | None:
+        """
+        Allow the files (`allowFiles`).
+        """
     @property
-    def block_files(self, /) -> list[DefenderFileTarget] | None: ...
+    def block_files(self, /) -> list[DefenderFileTarget] | None:
+        """
+        Block the files (`blockFiles`).
+        """
     @property
-    def collect_investigation_packages(self, /) -> list[DefenderDeviceTarget] | None: ...
+    def collect_investigation_packages(self, /) -> list[DefenderDeviceTarget] | None:
+        """
+        Collect an investigation package (`collectInvestigationPackages`).
+        """
     @property
-    def disable_users(self, /) -> list[DefenderAccountSidTarget] | None: ...
+    def disable_users(self, /) -> list[DefenderAccountSidTarget] | None:
+        """
+        Disable the users (`disableUsers`).
+        """
     @property
-    def force_user_password_resets(self, /) -> list[DefenderAccountSidTarget] | None: ...
+    def force_user_password_resets(self, /) -> list[DefenderAccountSidTarget] | None:
+        """
+        Force a password reset (`forceUserPasswordResets`).
+        """
     @property
-    def hard_delete_emails(self, /) -> list[DefenderEmailTarget] | None: ...
+    def hard_delete_emails(self, /) -> list[DefenderEmailTarget] | None:
+        """
+        Hard-delete the emails (`hardDeleteEmails`).
+        """
     @property
-    def initiate_investigations(self, /) -> list[DefenderDeviceTarget] | None: ...
+    def initiate_investigations(self, /) -> list[DefenderDeviceTarget] | None:
+        """
+        Start an automated investigation (`initiateInvestigations`).
+        """
     @property
-    def isolate_devices(self, /) -> list[DefenderIsolationTarget] | None: ...
+    def isolate_devices(self, /) -> list[DefenderIsolationTarget] | None:
+        """
+        Isolate the devices (`isolateDevices`).
+        """
     @property
-    def mark_users_as_compromised(self, /) -> list[DefenderAccountObjectTarget] | None: ...
+    def mark_users_as_compromised(self, /) -> list[DefenderAccountObjectTarget] | None:
+        """
+        Mark the users as compromised (`markUsersAsCompromised`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderActions:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1271,24 +1673,46 @@ class DefenderActions:
         `model_validate` of a JSON document.
         """
     @property
-    def move_emails_to_deleted_items(self, /) -> list[DefenderEmailTarget] | None: ...
+    def move_emails_to_deleted_items(self, /) -> list[DefenderEmailTarget] | None:
+        """
+        Move the emails to Deleted Items (`moveEmailsToDeletedItems`).
+        """
     @property
-    def move_emails_to_inbox(self, /) -> list[DefenderEmailTarget] | None: ...
+    def move_emails_to_inbox(self, /) -> list[DefenderEmailTarget] | None:
+        """
+        Move the emails to the inbox (`moveEmailsToInbox`).
+        """
     @property
-    def move_emails_to_junk(self, /) -> list[DefenderEmailTarget] | None: ...
+    def move_emails_to_junk(self, /) -> list[DefenderEmailTarget] | None:
+        """
+        Move the emails to Junk (`moveEmailsToJunk`).
+        """
     @property
-    def restrict_app_executions(self, /) -> list[DefenderDeviceTarget] | None: ...
+    def restrict_app_executions(self, /) -> list[DefenderDeviceTarget] | None:
+        """
+        Restrict app execution (`restrictAppExecutions`).
+        """
     @property
-    def run_antivirus_scans(self, /) -> list[DefenderDeviceTarget] | None: ...
+    def run_antivirus_scans(self, /) -> list[DefenderDeviceTarget] | None:
+        """
+        Run an antivirus scan (`runAntivirusScans`).
+        """
     @property
-    def soft_delete_emails(self, /) -> list[DefenderEmailTarget] | None: ...
+    def soft_delete_emails(self, /) -> list[DefenderEmailTarget] | None:
+        """
+        Soft-delete the emails (`softDeleteEmails`).
+        """
     @property
-    def stop_and_quarantine_files(self, /) -> list[DefenderQuarantineTarget] | None: ...
+    def stop_and_quarantine_files(self, /) -> list[DefenderQuarantineTarget] | None:
+        """
+        Stop and quarantine the files (`stopAndQuarantineFiles`).
+        """
 
 @final
 class DefenderAlert:
     """
-    `DefenderAlert`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderAlert`].
+    The alert template (`DefenderAlert`). Every field has a deploy-time
+    default.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1300,11 +1724,22 @@ class DefenderAlert:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def custom_details(self, /) -> dict[str, str] | None: ...
+    def custom_details(self, /) -> dict[str, str] | None:
+        """
+        Alert custom details: detail name to result column. Not sent when unset.
+        """
     @property
-    def description(self, /) -> str | None: ...
+    def description(self, /) -> str | None:
+        """
+        Alert description. No Graph constraint.
+        """
     @property
-    def grouping(self, /) -> str | None: ...
+    def grouping(self, /) -> str | None:
+        """
+        **Beta-only.** `alert_per_event` (sent as `alertPerEvent`) or `single_alert`
+        (`singleAlert`). `single_alert` groups the events of one run into one alert; it does not
+        merge alerts across runs. Omitted, Defender creates one alert per event.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderAlert:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1339,18 +1774,34 @@ class DefenderAlert:
         `model_validate` of a JSON document.
         """
     @property
-    def recommendation(self, /) -> str | None: ...
+    def recommendation(self, /) -> str | None:
+        """
+        Recommended actions text. Not sent when unset. No Graph constraint.
+        """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        `Informational`, `Low`, `Medium`, `High`, or `Critical`, sent lower-cased; `Critical` is
+        sent as `high`.
+        """
     @property
-    def techniques(self, /) -> list[str] | None: ...
+    def techniques(self, /) -> list[str] | None:
+        """
+        MITRE ATT&CK technique or sub-technique ids (`T1528`, `T1059.001`). An empty list counts
+        as unset. Left out, the techniques of the rule's objective are used. Sent grouped by
+        tactic (ATT&CK).
+        """
     @property
-    def title(self, /) -> str | None: ...
+    def title(self, /) -> str | None:
+        """
+        Alert title. No Graph constraint.
+        """
 
 @final
 class DefenderAmazonResourceMapping:
     """
-    `DefenderAmazonResourceMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderAmazonResourceMapping`].
+    An Amazon resource: `alertTemplate.entityMappings.amazonResources`
+    (`DefenderAmazonResourceMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1362,7 +1813,10 @@ class DefenderAmazonResourceMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def amazon_resource_id(self, /) -> str | None: ...
+    def amazon_resource_id(self, /) -> str | None:
+        """
+        Column holding the Amazon resource id (`amazonResourceIdColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderAmazonResourceMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1400,7 +1854,8 @@ class DefenderAmazonResourceMapping:
 @final
 class DefenderAzureResourceMapping:
     """
-    `DefenderAzureResourceMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderAzureResourceMapping`].
+    An Azure resource: `alertTemplate.entityMappings.azureResources`
+    (`DefenderAzureResourceMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1445,12 +1900,16 @@ class DefenderAzureResourceMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def resource_id(self, /) -> str | None: ...
+    def resource_id(self, /) -> str | None:
+        """
+        Column holding the resource id (`resourceIdColumn`).
+        """
 
 @final
 class DefenderCloudApplicationMapping:
     """
-    `DefenderCloudApplicationMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderCloudApplicationMapping`].
+    A cloud application: `alertTemplate.entityMappings.cloudApplications`
+    (`DefenderCloudApplicationMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1462,7 +1921,10 @@ class DefenderCloudApplicationMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def app_id(self, /) -> str | None: ...
+    def app_id(self, /) -> str | None:
+        """
+        Column holding the application id (`appIdColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderCloudApplicationMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1497,12 +1959,15 @@ class DefenderCloudApplicationMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        Column holding the application name (`nameColumn`).
+        """
 
 @final
 class DefenderDeviceTarget:
     """
-    `DefenderDeviceTarget`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderDeviceTarget`].
+    A target of a device action (`DefenderDeviceTarget`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1514,7 +1979,10 @@ class DefenderDeviceTarget:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def device_id(self, /) -> str | None: ...
+    def device_id(self, /) -> str | None:
+        """
+        Column holding the device id (`deviceIdColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderDeviceTarget:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1552,7 +2020,8 @@ class DefenderDeviceTarget:
 @final
 class DefenderDnsMapping:
     """
-    `DefenderDnsMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderDnsMapping`].
+    A DNS resolution: `alertTemplate.entityMappings.dns`
+    (`DefenderDnsMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1564,9 +2033,15 @@ class DefenderDnsMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def domain_name(self, /) -> str | None: ...
+    def domain_name(self, /) -> str | None:
+        """
+        Column holding the domain name (`domainNameColumn`).
+        """
     @property
-    def host_ip_address(self, /) -> str | None: ...
+    def host_ip_address(self, /) -> str | None:
+        """
+        Column holding the host's IP address (`hostIpAddressColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderDnsMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1601,12 +2076,15 @@ class DefenderDnsMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def server_ip(self, /) -> str | None: ...
+    def server_ip(self, /) -> str | None:
+        """
+        Column holding the DNS server's IP (`serverIpColumn`).
+        """
 
 @final
 class DefenderEmailTarget:
     """
-    `DefenderEmailTarget`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderEmailTarget`].
+    A target of an email action (`DefenderEmailTarget`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1651,14 +2129,20 @@ class DefenderEmailTarget:
         `model_validate` of a JSON document.
         """
     @property
-    def network_message_id(self, /) -> str | None: ...
+    def network_message_id(self, /) -> str | None:
+        """
+        Column holding the network message id (`networkMessageIdColumn`).
+        """
     @property
-    def recipient(self, /) -> str | None: ...
+    def recipient(self, /) -> str | None:
+        """
+        Column holding the recipient (`recipientColumn`).
+        """
 
 @final
 class DefenderEntities:
     """
-    `DefenderEntities`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderEntities`].
+    Result columns mapped to the alert's entities (`DefenderEntities`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1670,29 +2154,65 @@ class DefenderEntities:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def accounts(self, /) -> list[DefenderAccountMapping] | None: ...
+    def accounts(self, /) -> list[DefenderAccountMapping] | None:
+        """
+        User accounts (`accounts`).
+        """
     @property
-    def amazon_resources(self, /) -> list[DefenderAmazonResourceMapping] | None: ...
+    def amazon_resources(self, /) -> list[DefenderAmazonResourceMapping] | None:
+        """
+        Amazon resources (`amazonResources`).
+        """
     @property
-    def azure_resources(self, /) -> list[DefenderAzureResourceMapping] | None: ...
+    def azure_resources(self, /) -> list[DefenderAzureResourceMapping] | None:
+        """
+        Azure resources (`azureResources`).
+        """
     @property
-    def cloud_applications(self, /) -> list[DefenderCloudApplicationMapping] | None: ...
+    def cloud_applications(self, /) -> list[DefenderCloudApplicationMapping] | None:
+        """
+        Cloud applications (`cloudApplications`).
+        """
     @property
-    def dns(self, /) -> list[DefenderDnsMapping] | None: ...
+    def dns(self, /) -> list[DefenderDnsMapping] | None:
+        """
+        DNS resolutions (`dns`).
+        """
     @property
-    def files(self, /) -> list[DefenderFileMapping] | None: ...
+    def files(self, /) -> list[DefenderFileMapping] | None:
+        """
+        Files (`files`).
+        """
     @property
-    def google_cloud_resources(self, /) -> list[DefenderGoogleCloudResourceMapping] | None: ...
+    def google_cloud_resources(self, /) -> list[DefenderGoogleCloudResourceMapping] | None:
+        """
+        Google Cloud resources (`googleCloudResources`).
+        """
     @property
-    def hosts(self, /) -> list[DefenderHostMapping] | None: ...
+    def hosts(self, /) -> list[DefenderHostMapping] | None:
+        """
+        Devices (`hosts`).
+        """
     @property
-    def ips(self, /) -> list[DefenderIpMapping] | None: ...
+    def ips(self, /) -> list[DefenderIpMapping] | None:
+        """
+        IP addresses (`ips`).
+        """
     @property
-    def mail_clusters(self, /) -> list[DefenderMailClusterMapping] | None: ...
+    def mail_clusters(self, /) -> list[DefenderMailClusterMapping] | None:
+        """
+        Mail clusters (`mailClusters`).
+        """
     @property
-    def mail_messages(self, /) -> list[DefenderMailMessageMapping] | None: ...
+    def mail_messages(self, /) -> list[DefenderMailMessageMapping] | None:
+        """
+        Mail messages (`mailMessages`).
+        """
     @property
-    def mailboxes(self, /) -> list[DefenderMailboxMapping] | None: ...
+    def mailboxes(self, /) -> list[DefenderMailboxMapping] | None:
+        """
+        Mailboxes (`mailboxes`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderEntities:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1727,20 +2247,35 @@ class DefenderEntities:
         `model_validate` of a JSON document.
         """
     @property
-    def oauth_applications(self, /) -> list[DefenderOAuthApplicationMapping] | None: ...
+    def oauth_applications(self, /) -> list[DefenderOAuthApplicationMapping] | None:
+        """
+        OAuth applications (`oAuthApplications`).
+        """
     @property
-    def processes(self, /) -> list[DefenderProcessMapping] | None: ...
+    def processes(self, /) -> list[DefenderProcessMapping] | None:
+        """
+        Processes (`processes`).
+        """
     @property
-    def registry_values(self, /) -> list[DefenderRegistryValueMapping] | None: ...
+    def registry_values(self, /) -> list[DefenderRegistryValueMapping] | None:
+        """
+        Registry values (`registryValues`).
+        """
     @property
-    def security_groups(self, /) -> list[DefenderSecurityGroupMapping] | None: ...
+    def security_groups(self, /) -> list[DefenderSecurityGroupMapping] | None:
+        """
+        Security groups (`securityGroups`).
+        """
     @property
-    def urls(self, /) -> list[DefenderUrlMapping] | None: ...
+    def urls(self, /) -> list[DefenderUrlMapping] | None:
+        """
+        URLs (`urls`).
+        """
 
 @final
 class DefenderExclusion:
     """
-    `DefenderExclusion`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderExclusion`].
+    A per-tenant KQL fragment (`DefenderExclusion`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1752,7 +2287,10 @@ class DefenderExclusion:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def let(self, /) -> dict[str, Any] | None: ...
+    def let(self, /) -> dict[str, Any] | None:
+        """
+        KQL `let` bindings. String, number, or boolean.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderExclusion:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1787,16 +2325,26 @@ class DefenderExclusion:
         `model_validate` of a JSON document.
         """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        KQL fragment appended after the base query. The key is required. An empty string is
+        accepted.
+        """
     @property
-    def reason(self, /) -> str: ...
+    def reason(self, /) -> str:
+        """
+        Why the exclusion exists. Not sent to Defender.
+        """
     @property
-    def tenant(self, /) -> str | None: ...
+    def tenant(self, /) -> str | None:
+        """
+        Limit the exclusion to one tenant name.
+        """
 
 @final
 class DefenderFileMapping:
     """
-    `DefenderFileMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderFileMapping`].
+    A file: `alertTemplate.entityMappings.files` (`DefenderFileMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1841,16 +2389,25 @@ class DefenderFileMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        Column holding the file name (`nameColumn`).
+        """
     @property
-    def sha1(self, /) -> str | None: ...
+    def sha1(self, /) -> str | None:
+        """
+        Column holding the SHA-1 (`sha1Column`).
+        """
     @property
-    def sha256(self, /) -> str | None: ...
+    def sha256(self, /) -> str | None:
+        """
+        Column holding the SHA-256 (`sha256Column`).
+        """
 
 @final
 class DefenderFileTarget:
     """
-    `DefenderFileTarget`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderFileTarget`].
+    A target of `allow_files` and `block_files` (`DefenderFileTarget`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1862,7 +2419,10 @@ class DefenderFileTarget:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def device_groups(self, /) -> list[str] | None: ...
+    def device_groups(self, /) -> list[str] | None:
+        """
+        Device group names the action applies to (`deviceGroupNames`). Omitted: every device group.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderFileTarget:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1897,14 +2457,22 @@ class DefenderFileTarget:
         `model_validate` of a JSON document.
         """
     @property
-    def sha1(self, /) -> str | None: ...
+    def sha1(self, /) -> str | None:
+        """
+        Column holding the file's SHA-1 (`sha1Column`).
+        """
     @property
-    def sha256(self, /) -> str | None: ...
+    def sha256(self, /) -> str | None:
+        """
+        Column holding the file's SHA-256 (`sha256Column`).
+        """
 
 @final
 class DefenderGoogleCloudResourceMapping:
     """
-    `DefenderGoogleCloudResourceMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderGoogleCloudResourceMapping`].
+    A Google Cloud resource:
+    `alertTemplate.entityMappings.googleCloudResources`
+    (`DefenderGoogleCloudResourceMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1916,7 +2484,10 @@ class DefenderGoogleCloudResourceMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def full_resource_name(self, /) -> str | None: ...
+    def full_resource_name(self, /) -> str | None:
+        """
+        Column holding the full resource name (`fullResourceNameColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderGoogleCloudResourceMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -1954,7 +2525,7 @@ class DefenderGoogleCloudResourceMapping:
 @final
 class DefenderHostMapping:
     """
-    `DefenderHostMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderHostMapping`].
+    A device: `alertTemplate.entityMappings.hosts` (`DefenderHostMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -1966,9 +2537,15 @@ class DefenderHostMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def device_id(self, /) -> str | None: ...
+    def device_id(self, /) -> str | None:
+        """
+        Column holding the device id (`deviceIdColumn`).
+        """
     @property
-    def dns_domain(self, /) -> str | None: ...
+    def dns_domain(self, /) -> str | None:
+        """
+        Column holding the DNS domain (`dnsDomainColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderHostMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2003,16 +2580,25 @@ class DefenderHostMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        Column holding the device name (`nameColumn`).
+        """
     @property
-    def netbios_name(self, /) -> str | None: ...
+    def netbios_name(self, /) -> str | None:
+        """
+        Column holding the NetBIOS name (`netBiosNameColumn`).
+        """
     @property
-    def nt_domain(self, /) -> str | None: ...
+    def nt_domain(self, /) -> str | None:
+        """
+        Column holding the NT domain (`ntDomainColumn`).
+        """
 
 @final
 class DefenderIncident:
     """
-    `DefenderIncident`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderIncident`].
+    Incident correlation (`DefenderIncident`). **Beta-only.**
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2024,7 +2610,11 @@ class DefenderIncident:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def exclude_from_correlation(self, /) -> bool: ...
+    def exclude_from_correlation(self, /) -> bool:
+        """
+        `true`: each alert opens its own single-alert incident. `false`: alerts may be correlated
+        with related alerts (Defender's default).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderIncident:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2062,7 +2652,7 @@ class DefenderIncident:
 @final
 class DefenderIpMapping:
     """
-    `DefenderIpMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderIpMapping`].
+    An IP address: `alertTemplate.entityMappings.ips` (`DefenderIpMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2074,7 +2664,10 @@ class DefenderIpMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def address(self, /) -> str | None: ...
+    def address(self, /) -> str | None:
+        """
+        Column holding the address (`addressColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderIpMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2109,12 +2702,15 @@ class DefenderIpMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def scope(self, /) -> str | None: ...
+    def scope(self, /) -> str | None:
+        """
+        Column holding the address's scope (`scopeColumn`).
+        """
 
 @final
 class DefenderIsolationTarget:
     """
-    `DefenderIsolationTarget`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderIsolationTarget`].
+    A target of `isolate_devices` (`DefenderIsolationTarget`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2126,9 +2722,15 @@ class DefenderIsolationTarget:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def device_id(self, /) -> str | None: ...
+    def device_id(self, /) -> str | None:
+        """
+        Column holding the device id (`deviceIdColumn`).
+        """
     @property
-    def isolation_type(self, /) -> str | None: ...
+    def isolation_type(self, /) -> str | None:
+        """
+        `full` or `selective` (`isolationType`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderIsolationTarget:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2166,7 +2768,8 @@ class DefenderIsolationTarget:
 @final
 class DefenderMailClusterMapping:
     """
-    `DefenderMailClusterMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderMailClusterMapping`].
+    A mail cluster: `alertTemplate.entityMappings.mailClusters`
+    (`DefenderMailClusterMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2211,14 +2814,21 @@ class DefenderMailClusterMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def query(self, /) -> str | None: ...
+    def query(self, /) -> str | None:
+        """
+        Column holding the cluster's query (`queryColumn`).
+        """
     @property
-    def source(self, /) -> str | None: ...
+    def source(self, /) -> str | None:
+        """
+        Column holding the cluster's source (`sourceColumn`).
+        """
 
 @final
 class DefenderMailMessageMapping:
     """
-    `DefenderMailMessageMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderMailMessageMapping`].
+    A mail message: `alertTemplate.entityMappings.mailMessages`
+    (`DefenderMailMessageMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2263,18 +2873,31 @@ class DefenderMailMessageMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def network_message_id(self, /) -> str | None: ...
+    def network_message_id(self, /) -> str | None:
+        """
+        Column holding the network message id (`networkMessageIdColumn`).
+        """
     @property
-    def recipient(self, /) -> str | None: ...
+    def recipient(self, /) -> str | None:
+        """
+        Column holding the recipient (`recipientColumn`).
+        """
     @property
-    def sender(self, /) -> str | None: ...
+    def sender(self, /) -> str | None:
+        """
+        Column holding the sender (`senderColumn`).
+        """
     @property
-    def subject(self, /) -> str | None: ...
+    def subject(self, /) -> str | None:
+        """
+        Column holding the subject (`subjectColumn`).
+        """
 
 @final
 class DefenderMailboxMapping:
     """
-    `DefenderMailboxMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderMailboxMapping`].
+    A mailbox: `alertTemplate.entityMappings.mailboxes`
+    (`DefenderMailboxMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2319,12 +2942,16 @@ class DefenderMailboxMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def primary_address(self, /) -> str | None: ...
+    def primary_address(self, /) -> str | None:
+        """
+        Column holding the primary address (`primaryAddressColumn`).
+        """
 
 @final
 class DefenderOAuthApplicationMapping:
     """
-    `DefenderOAuthApplicationMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderOAuthApplicationMapping`].
+    An OAuth application: `alertTemplate.entityMappings.oAuthApplications`
+    (`DefenderOAuthApplicationMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2369,12 +2996,16 @@ class DefenderOAuthApplicationMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def oauth_app_id(self, /) -> str | None: ...
+    def oauth_app_id(self, /) -> str | None:
+        """
+        Column holding the OAuth application id (`oAuthAppIdColumn`).
+        """
 
 @final
 class DefenderProcessMapping:
     """
-    `DefenderProcessMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderProcessMapping`].
+    A process: `alertTemplate.entityMappings.processes`
+    (`DefenderProcessMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2419,14 +3050,20 @@ class DefenderProcessMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def sha1(self, /) -> str | None: ...
+    def sha1(self, /) -> str | None:
+        """
+        Column holding the image's SHA-1 (`sha1Column`).
+        """
     @property
-    def sha256(self, /) -> str | None: ...
+    def sha256(self, /) -> str | None:
+        """
+        Column holding the image's SHA-256 (`sha256Column`).
+        """
 
 @final
 class DefenderQuarantineTarget:
     """
-    `DefenderQuarantineTarget`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderQuarantineTarget`].
+    A target of `stop_and_quarantine_files` (`DefenderQuarantineTarget`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2438,7 +3075,10 @@ class DefenderQuarantineTarget:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def device_id(self, /) -> str | None: ...
+    def device_id(self, /) -> str | None:
+        """
+        Column holding the device id (`deviceIdColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderQuarantineTarget:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2473,12 +3113,16 @@ class DefenderQuarantineTarget:
         `model_validate` of a JSON document.
         """
     @property
-    def sha1(self, /) -> str | None: ...
+    def sha1(self, /) -> str | None:
+        """
+        Column holding the file's SHA-1 (`sha1Column`).
+        """
 
 @final
 class DefenderRegistryValueMapping:
     """
-    `DefenderRegistryValueMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderRegistryValueMapping`].
+    A registry value: `alertTemplate.entityMappings.registryValues`
+    (`DefenderRegistryValueMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2490,7 +3134,10 @@ class DefenderRegistryValueMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def key(self, /) -> str | None: ...
+    def key(self, /) -> str | None:
+        """
+        Column holding the registry key (`keyColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderRegistryValueMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2525,12 +3172,16 @@ class DefenderRegistryValueMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def value_name(self, /) -> str | None: ...
+    def value_name(self, /) -> str | None:
+        """
+        Column holding the value name (`valueNameColumn`).
+        """
 
 @final
 class DefenderSchedule:
     """
-    `DefenderSchedule`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderSchedule`].
+    How often the rule runs and how far back each run reads
+    (`DefenderSchedule`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2542,9 +3193,15 @@ class DefenderSchedule:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def frequency(self, /) -> str: ...
+    def frequency(self, /) -> str:
+        """
+        `NRT`, `<n>H`, or `<n>D`, `n` a positive integer without a leading zero.
+        """
     @property
-    def lookback(self, /) -> str | None: ...
+    def lookback(self, /) -> str | None:
+        """
+        **Beta-only.** `<n>H` or `<n>D`. Omitted, Defender derives the lookback from the frequency.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderSchedule:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2582,7 +3239,7 @@ class DefenderSchedule:
 @final
 class DefenderScope:
     """
-    `DefenderScope`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderScope`].
+    Device groups the rule applies to (`DefenderScope`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2594,7 +3251,10 @@ class DefenderScope:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def device_groups(self, /) -> list[str]: ...
+    def device_groups(self, /) -> list[str]:
+        """
+        Device group names.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderScope:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2632,7 +3292,8 @@ class DefenderScope:
 @final
 class DefenderSecurityGroupMapping:
     """
-    `DefenderSecurityGroupMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderSecurityGroupMapping`].
+    A security group: `alertTemplate.entityMappings.securityGroups`
+    (`DefenderSecurityGroupMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2644,7 +3305,10 @@ class DefenderSecurityGroupMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def distinguished_name(self, /) -> str | None: ...
+    def distinguished_name(self, /) -> str | None:
+        """
+        Column holding the distinguished name (`distinguishedNameColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderSecurityGroupMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2679,14 +3343,20 @@ class DefenderSecurityGroupMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def object_id(self, /) -> str | None: ...
+    def object_id(self, /) -> str | None:
+        """
+        Column holding the group's object id (`objectIdColumn`).
+        """
     @property
-    def sid(self, /) -> str | None: ...
+    def sid(self, /) -> str | None:
+        """
+        Column holding the group's SID (`sidColumn`).
+        """
 
 @final
 class DefenderUrlMapping:
     """
-    `DefenderUrlMapping`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::DefenderUrlMapping`].
+    A URL: `alertTemplate.entityMappings.urls` (`DefenderUrlMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2698,7 +3368,10 @@ class DefenderUrlMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def address(self, /) -> str | None: ...
+    def address(self, /) -> str | None:
+        """
+        Column holding the URL (`addressColumn`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderUrlMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2736,7 +3409,7 @@ class DefenderUrlMapping:
 @final
 class DetectionExample:
     """
-    `DetectionExample`: a frozen wrapper of [`schema::objects::objective::DetectionExample`].
+    An example query (`DetectionExample`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -2748,11 +3421,20 @@ class DetectionExample:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def description(self, /) -> str: ...
+    def description(self, /) -> str:
+        """
+        Example description.
+        """
     @property
-    def language(self, /) -> str | None: ...
+    def language(self, /) -> str | None:
+        """
+        Query language.
+        """
     @property
-    def link(self, /) -> str: ...
+    def link(self, /) -> str:
+        """
+        Example URL.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DetectionExample:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2787,12 +3469,15 @@ class DetectionExample:
         `model_validate` of a JSON document.
         """
     @property
-    def query(self, /) -> str | None: ...
+    def query(self, /) -> str | None:
+        """
+        Example query text.
+        """
 
 @final
 class DetectionObjective:
     """
-    `DetectionObjective`: a frozen wrapper of [`schema::objects::objective::ObjectiveV1_0`].
+    Code-first detection objective model.
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -2805,7 +3490,10 @@ class DetectionObjective:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def metadata(self, /) -> ObjectMetadata: ...
+    def metadata(self, /) -> ObjectMetadata:
+        """
+        Object metadata: identifier, schema, version, dates and TLP.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DetectionObjective:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2840,11 +3528,20 @@ class DetectionObjective:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Objective display name.
+        """
     @property
-    def objective(self, /) -> ObjectiveBody: ...
+    def objective(self, /) -> ObjectiveBody:
+        """
+        Detection objective body.
+        """
     @property
-    def references(self, /) -> ObjectReferences | None: ...
+    def references(self, /) -> ObjectReferences | None:
+        """
+        External and internal references.
+        """
     @classmethod
     def schema_identifier(cls, /) -> str:
         """
@@ -2854,7 +3551,7 @@ class DetectionObjective:
 @final
 class DetectionRule:
     """
-    `DetectionRule`: a frozen wrapper of [`schema::objects::rule::RuleV1_0`].
+    Code-first detection rule with registry-backed delegation helpers.
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -2873,11 +3570,21 @@ class DetectionRule:
         response.
         """
     @property
-    def configurations(self, /) -> RuleConfigurations | None: ...
+    def configurations(self, /) -> RuleConfigurations | None:
+        """
+        Typed per-platform configuration blocks.
+        """
     @property
-    def description(self, /) -> str: ...
+    def description(self, /) -> str:
+        """
+        Rule narrative (multiline YAML encouraged).
+        """
     @property
-    def detection_model(self, /) -> str | None: ...
+    def detection_model(self, /) -> str | None:
+        """
+        UUID of the objective, or of a signal defined under an objective, that this rule implements
+        (`objective::1.0` or `objective::1.1`).
+        """
     @property
     def displayed_severity(self, /) -> str | None:
         """
@@ -2885,9 +3592,15 @@ class DetectionRule:
         else the authored `severity`.
         """
     @property
-    def file(self, /) -> str | None: ...
+    def file(self, /) -> str | None:
+        """
+        Path of the file the rule was loaded from. Set by the loader, not written by authors.
+        """
     @property
-    def metadata(self, /) -> ObjectMetadata: ...
+    def metadata(self, /) -> ObjectMetadata:
+        """
+        Object metadata: identifier, schema, version, dates and TLP.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DetectionRule:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -2922,7 +3635,10 @@ class DetectionRule:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Rule display name.
+        """
     def platform_configs(self, /) -> RuleConfigurations:
         """
         `configurations`, or a `ValueError` naming the rule when
@@ -2936,27 +3652,47 @@ class DetectionRule:
         container's order: what deploy and promotion use.
         """
     @property
-    def platforms(self, /) -> dict[str, dict[str, Any]]: ...
+    def platforms(self, /) -> dict[str, dict[str, Any]]:
+        """
+        Legacy flat platform dict (prefer `configurations`).
+        """
     @property
-    def references(self, /) -> ObjectReferences | None: ...
+    def references(self, /) -> ObjectReferences | None:
+        """
+        External and internal references.
+        """
     @property
-    def response(self, /) -> RuleResponse | None: ...
+    def response(self, /) -> RuleResponse | None:
+        """
+        Alert and response configuration.
+        """
     @classmethod
     def schema_identifier(cls, /) -> str:
         """
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        `alert_severity::1.0`. Deploy sends `response.alert_severity`
+        (`alert_severity`); this is shown only when the rule has no `response`.
+        """
     @property
-    def status(self, /) -> str | None: ...
+    def status(self, /) -> str | None:
+        """
+        Read by no command: a rule deploys by each platform block's `status`
+        (`platform_statuses`), the value promotion moves. Left out, it stays unset.
+        """
     @property
-    def techniques(self, /) -> list[str]: ...
+    def techniques(self, /) -> list[str]:
+        """
+        MITRE ATT&CK technique ids (`att&ck::1.2`).
+        """
 
 @final
 class DetectionRule_v1_1:
     """
-    `DetectionRule_v1_1`: a frozen wrapper of [`schema::objects::rule::RuleV1_1`].
+    Detection rule schema ``rule::1.1`` with optional ``metadata.reviewed``.
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -2975,11 +3711,21 @@ class DetectionRule_v1_1:
         response.
         """
     @property
-    def configurations(self, /) -> RuleConfigurations | None: ...
+    def configurations(self, /) -> RuleConfigurations | None:
+        """
+        Typed per-platform configuration blocks.
+        """
     @property
-    def description(self, /) -> str: ...
+    def description(self, /) -> str:
+        """
+        Rule narrative (multiline YAML encouraged).
+        """
     @property
-    def detection_model(self, /) -> str | None: ...
+    def detection_model(self, /) -> str | None:
+        """
+        UUID of the objective, or of a signal defined under an objective, that this rule implements
+        (`objective::1.0` or `objective::1.1`).
+        """
     @property
     def displayed_severity(self, /) -> str | None:
         """
@@ -2987,9 +3733,16 @@ class DetectionRule_v1_1:
         else the authored `severity`.
         """
     @property
-    def file(self, /) -> str | None: ...
+    def file(self, /) -> str | None:
+        """
+        Path of the file the rule was loaded from. Set by the loader, not written by authors.
+        """
     @property
-    def metadata(self, /) -> RuleMetadata: ...
+    def metadata(self, /) -> RuleMetadata:
+        """
+        Object metadata: identifier, schema, version, dates and TLP. This revision adds optional
+        `reviewed`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DetectionRule_v1_1:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3024,7 +3777,10 @@ class DetectionRule_v1_1:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Rule display name.
+        """
     def platform_configs(self, /) -> RuleConfigurations:
         """
         `configurations`, or a `ValueError` naming the rule when
@@ -3038,27 +3794,47 @@ class DetectionRule_v1_1:
         container's order: what deploy and promotion use.
         """
     @property
-    def platforms(self, /) -> dict[str, dict[str, Any]]: ...
+    def platforms(self, /) -> dict[str, dict[str, Any]]:
+        """
+        Legacy flat platform dict (prefer `configurations`).
+        """
     @property
-    def references(self, /) -> ObjectReferences | None: ...
+    def references(self, /) -> ObjectReferences | None:
+        """
+        External and internal references.
+        """
     @property
-    def response(self, /) -> RuleResponse | None: ...
+    def response(self, /) -> RuleResponse | None:
+        """
+        Alert and response configuration.
+        """
     @classmethod
     def schema_identifier(cls, /) -> str:
         """
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        `alert_severity::1.0`. Deploy sends `response.alert_severity`
+        (`alert_severity`); this is shown only when the rule has no `response`.
+        """
     @property
-    def status(self, /) -> str | None: ...
+    def status(self, /) -> str | None:
+        """
+        Read by no command: a rule deploys by each platform block's `status`
+        (`platform_statuses`), the value promotion moves. Left out, it stays unset.
+        """
     @property
-    def techniques(self, /) -> list[str]: ...
+    def techniques(self, /) -> list[str]:
+        """
+        MITRE ATT&CK technique ids (`att&ck::1.2`).
+        """
 
 @final
 class DetectionSignal:
     """
-    `DetectionSignal`: a frozen wrapper of [`schema::objects::objective::DetectionSignal`].
+    Nested detection signal within a detection objective.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3070,19 +3846,42 @@ class DetectionSignal:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def data(self, /) -> SignalData: ...
+    def data(self, /) -> SignalData:
+        """
+        Data availability and requirements.
+        """
     @property
-    def description(self, /) -> str: ...
+    def description(self, /) -> str:
+        """
+        Signal description.
+        """
     @property
-    def detectors(self, /) -> list[ExternalDetector] | None: ...
+    def detectors(self, /) -> list[ExternalDetector] | None:
+        """
+        External detector references.
+        """
     @property
-    def effort(self, /) -> int | None: ...
+    def effort(self, /) -> int | None:
+        """
+        Implementation effort of the signal, a score from `1` (lowest) to `10` (highest). Values
+        SHOULD be within that range. Not a vocabulary term.
+        """
     @property
-    def entities(self, /) -> list[str]: ...
+    def entities(self, /) -> list[str]:
+        """
+        Signal entity vocabulary values, stage-scoped (`signal.entities::1.0`; e.g. `Host::Process`,
+        `Cloud::Account`).
+        """
     @property
-    def examples(self, /) -> list[DetectionExample] | None: ...
+    def examples(self, /) -> list[DetectionExample] | None:
+        """
+        Example queries.
+        """
     @property
-    def methodology(self, /) -> str: ...
+    def methodology(self, /) -> str:
+        """
+        Detection methodology vocabulary.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DetectionSignal:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3117,18 +3916,30 @@ class DetectionSignal:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Signal name.
+        """
     @property
-    def parent(self, /) -> str | None: ...
+    def parent(self, /) -> str | None:
+        """
+        Parent signal UUID.
+        """
     @property
-    def severity(self, /) -> str: ...
+    def severity(self, /) -> str:
+        """
+        Alert severity vocabulary (`alert_severity::1.0`).
+        """
     @property
-    def uuid(self, /) -> str: ...
+    def uuid(self, /) -> str:
+        """
+        Signal UUID.
+        """
 
 @final
 class ElasticActions:
     """
-    `ElasticActions`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticActions`].
+    Rule actions, response actions, and the Timeline template (`ElasticActions`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3173,16 +3984,26 @@ class ElasticActions:
         `model_validate` of a JSON document.
         """
     @property
-    def notify(self, /) -> list[dict[str, Any]] | None: ...
+    def notify(self, /) -> list[dict[str, Any]] | None:
+        """
+        Rule actions: connector `id`, `action_type_id`, `group`, `params`, and `frequency`, in
+        Kibana's shape. Copied unchanged.
+        """
     @property
-    def respond(self, /) -> list[dict[str, Any]] | None: ...
+    def respond(self, /) -> list[dict[str, Any]] | None:
+        """
+        Response actions: `{endpoint: <command>, field?, comment?}` or `{osquery: {...}}`.
+        """
     @property
-    def timeline(self, /) -> ElasticTimeline | None: ...
+    def timeline(self, /) -> ElasticTimeline | None:
+        """
+        Timeline template attached to the rule: `id` and `title`, both optional strings.
+        """
 
 @final
 class ElasticCardinality:
     """
-    `ElasticCardinality`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticCardinality`].
+    Count of distinct values (`ElasticCardinality`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3194,7 +4015,10 @@ class ElasticCardinality:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str: ...
+    def field(self, /) -> str:
+        """
+        Field whose distinct values are counted.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticCardinality:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3229,12 +4053,15 @@ class ElasticCardinality:
         `model_validate` of a JSON document.
         """
     @property
-    def value(self, /) -> int: ...
+    def value(self, /) -> int:
+        """
+        Minimum number of distinct values.
+        """
 
 @final
 class ElasticConfig:
     """
-    `ElasticConfig`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticConfig`].
+    Elastic Security detection rule (`ElasticConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -3247,37 +4074,88 @@ class ElasticConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def actions(self, /) -> ElasticActions | None: ...
+    def actions(self, /) -> ElasticActions | None:
+        """
+        Rule actions, response actions, and the Timeline template.
+        """
     @property
-    def building_block(self, /) -> bool: ...
+    def building_block(self, /) -> bool:
+        """
+        Building block rule: alerts are hidden from the default Alerts view.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def data_view_id(self, /) -> str | None: ...
+    def data_view_id(self, /) -> str | None:
+        """
+        One existing Kibana data view. Replaces `index`.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def eql(self, /) -> ElasticEql | None: ...
+    def eql(self, /) -> ElasticEql | None:
+        """
+        EQL-only settings.
+        """
     @property
-    def exceptions(self, /) -> ElasticExceptions | None: ...
+    def exceptions(self, /) -> ElasticExceptions | None:
+        """
+        Exception lists to attach.
+        """
     @property
-    def false_positives(self, /) -> list[str] | None: ...
+    def false_positives(self, /) -> list[str] | None:
+        """
+        Known false positives.
+        """
     @property
-    def filters(self, /) -> list[ElasticFilter] | None: ...
+    def filters(self, /) -> list[ElasticFilter] | None:
+        """
+        Rule query filters. Not Elastic Defend event filters.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     @property
-    def guide(self, /) -> ElasticGuide | None: ...
+    def guide(self, /) -> ElasticGuide | None:
+        """
+        Investigation guide and Setup guide.
+        """
     @property
-    def highlighted_fields(self, /) -> list[str] | None: ...
+    def highlighted_fields(self, /) -> list[str] | None:
+        """
+        Custom highlighted fields on the alert.
+        """
     @property
-    def index(self, /) -> list[str] | None: ...
+    def index(self, /) -> list[str] | None:
+        """
+        Index patterns. A single pattern is a one-item list (`[logs-*]`). Omitted uses the tenant
+        `setup.index`.
+        """
     @property
-    def integration(self, /) -> list[str | ElasticIntegration] | None: ...
+    def integration(self, /) -> list[str | ElasticIntegration] | None:
+        """
+        Integrations the rule expects. Recorded on the rule; Fleet is not touched.
+        """
     @property
-    def language(self, /) -> str | None: ...
+    def language(self, /) -> str | None:
+        """
+        `kuery` (KQL) or `lucene`, for the event query of `query`, `threshold`, `new_terms`, and
+        `threat_match`. Compiled as `kuery` when omitted. MUST NOT be set for `eql`, `esql`, or
+        `machine_learning`.
+        """
     @property
-    def machine_learning(self, /) -> ElasticMachineLearning | None: ...
+    def machine_learning(self, /) -> ElasticMachineLearning | None:
+        """
+        Anomaly jobs and threshold.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3312,21 +4190,46 @@ class ElasticConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def new_terms(self, /) -> ElasticNewTerms | None: ...
+    def new_terms(self, /) -> ElasticNewTerms | None:
+        """
+        Fields whose new values alert, and the history window.
+        """
     @property
-    def overrides(self, /) -> ElasticOverrides | None: ...
+    def overrides(self, /) -> ElasticOverrides | None:
+        """
+        Rule name override and timestamp override.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def query(self, /) -> str | None: ...
+    def query(self, /) -> str | None:
+        """
+        The event query, in the language the type selects. Multiline. Not sent for
+        `machine_learning`.
+        """
     @property
-    def required_fields(self, /) -> list[ElasticRequiredField] | None: ...
+    def required_fields(self, /) -> list[ElasticRequiredField] | None:
+        """
+        Fields the rule needs, with their mapping types.
+        """
     @property
-    def risk(self, /) -> int | ElasticRisk | None: ...
+    def risk(self, /) -> int | ElasticRisk | None:
+        """
+        Risk score 0–100, or a score plus risk score overrides.
+        """
     @property
-    def scheduling(self, /) -> ElasticScheduling | None: ...
+    def scheduling(self, /) -> ElasticScheduling | None:
+        """
+        Runs every, additional look-back, and max alerts per run.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -3339,26 +4242,52 @@ class ElasticConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def severity(self, /) -> str | ElasticSeverity | None: ...
+    def severity(self, /) -> str | ElasticSeverity | None:
+        """
+        An `alert_severity` value, or a default plus severity overrides.
+        """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def suppression(self, /) -> ElasticSuppression | None: ...
+    def suppression(self, /) -> ElasticSuppression | None:
+        """
+        Alert suppression.
+        """
     @property
-    def tags(self, /) -> list[str] | None: ...
+    def tags(self, /) -> list[str] | None:
+        """
+        Rule tags, after `opentide` and the tenant tags.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
     @property
-    def threat(self, /) -> ElasticThreatMatch | None: ...
+    def threat(self, /) -> ElasticThreatMatch | None:
+        """
+        The indicator side of an indicator match rule. Not the ATT&CK array.
+        """
     @property
-    def threshold(self, /) -> ElasticThreshold | None: ...
+    def threshold(self, /) -> ElasticThreshold | None:
+        """
+        Group-by fields and count.
+        """
     @property
-    def type(self, /) -> str: ...
+    def type(self, /) -> str:
+        """
+        Rule type: `query`, `eql`, `esql`, `threshold`, `new_terms`, `threat_match` or
+        `machine_learning`. Kibana cannot change the type of an existing rule in place.
+        """
 
 @final
 class ElasticEql:
     """
-    `ElasticEql`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticEql`].
+    EQL-only settings (`ElasticEql`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3370,7 +4299,10 @@ class ElasticEql:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def event_category_override(self, /) -> str | None: ...
+    def event_category_override(self, /) -> str | None:
+        """
+        Event category field.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticEql:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3405,14 +4337,20 @@ class ElasticEql:
         `model_validate` of a JSON document.
         """
     @property
-    def tiebreaker_field(self, /) -> str | None: ...
+    def tiebreaker_field(self, /) -> str | None:
+        """
+        Tiebreaker for events with equal timestamps.
+        """
     @property
-    def timestamp_field(self, /) -> str | None: ...
+    def timestamp_field(self, /) -> str | None:
+        """
+        Timestamp field for EQL sequencing.
+        """
 
 @final
 class ElasticExceptionList:
     """
-    `ElasticExceptionList`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticExceptionList`].
+    An existing exception list (`ElasticExceptionList`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3424,9 +4362,15 @@ class ElasticExceptionList:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def id(self, /) -> str: ...
+    def id(self, /) -> str:
+        """
+        Exception list id.
+        """
     @property
-    def list_id(self, /) -> str: ...
+    def list_id(self, /) -> str:
+        """
+        Exception list `list_id`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticExceptionList:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3461,14 +4405,20 @@ class ElasticExceptionList:
         `model_validate` of a JSON document.
         """
     @property
-    def namespace_type(self, /) -> str: ...
+    def namespace_type(self, /) -> str:
+        """
+        `single` (one space) or `agnostic` (every space).
+        """
     @property
-    def type(self, /) -> str: ...
+    def type(self, /) -> str:
+        """
+        `detection` or `rule_default`.
+        """
 
 @final
 class ElasticExceptions:
     """
-    `ElasticExceptions`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticExceptions`].
+    Exception lists to attach (`ElasticExceptions`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3480,9 +4430,15 @@ class ElasticExceptions:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def endpoint(self, /) -> bool: ...
+    def endpoint(self, /) -> bool:
+        """
+        Attach the Elastic Endpoint exception list.
+        """
     @property
-    def lists(self, /) -> list[ElasticExceptionList] | None: ...
+    def lists(self, /) -> list[ElasticExceptionList] | None:
+        """
+        Existing exception lists.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticExceptions:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3520,7 +4476,7 @@ class ElasticExceptions:
 @final
 class ElasticFilter:
     """
-    `ElasticFilter`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticFilter`].
+    A rule query filter (`ElasticFilter`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3532,9 +4488,15 @@ class ElasticFilter:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str | None: ...
+    def field(self, /) -> str | None:
+        """
+        Phrase shorthand: field to match.
+        """
     @property
-    def meta(self, /) -> dict[str, Any] | None: ...
+    def meta(self, /) -> dict[str, Any] | None:
+        """
+        Raw detection-engine filter `meta`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticFilter:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3569,16 +4531,25 @@ class ElasticFilter:
         `model_validate` of a JSON document.
         """
     @property
-    def negate(self, /) -> bool: ...
+    def negate(self, /) -> bool:
+        """
+        Phrase shorthand: exclude matches.
+        """
     @property
-    def query(self, /) -> dict[str, Any] | None: ...
+    def query(self, /) -> dict[str, Any] | None:
+        """
+        Raw detection-engine filter query.
+        """
     @property
-    def value(self, /) -> str | None: ...
+    def value(self, /) -> str | None:
+        """
+        Phrase shorthand: value to match.
+        """
 
 @final
 class ElasticGuide:
     """
-    `ElasticGuide`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticGuide`].
+    Investigation guide and Setup guide (`ElasticGuide`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3590,7 +4561,10 @@ class ElasticGuide:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def investigation(self, /) -> str | None: ...
+    def investigation(self, /) -> str | None:
+        """
+        Investigation guide (Kibana `note`). Markdown.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticGuide:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3625,12 +4599,15 @@ class ElasticGuide:
         `model_validate` of a JSON document.
         """
     @property
-    def setup(self, /) -> str | None: ...
+    def setup(self, /) -> str | None:
+        """
+        Setup guide (Kibana `setup`). Not the tenant `setup` table.
+        """
 
 @final
 class ElasticIntegration:
     """
-    `ElasticIntegration`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticIntegration`].
+    An integration the rule expects (`ElasticIntegration`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3642,7 +4619,10 @@ class ElasticIntegration:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def integration(self, /) -> str | None: ...
+    def integration(self, /) -> str | None:
+        """
+        Policy template inside the package, for example `cloudtrail`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticIntegration:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3677,14 +4657,20 @@ class ElasticIntegration:
         `model_validate` of a JSON document.
         """
     @property
-    def package(self, /) -> str: ...
+    def package(self, /) -> str:
+        """
+        Integration package, for example `windows`, `endpoint`, `aws`.
+        """
     @property
-    def version(self, /) -> str: ...
+    def version(self, /) -> str:
+        """
+        Semver range, for example `^2.0.0`.
+        """
 
 @final
 class ElasticMachineLearning:
     """
-    `ElasticMachineLearning`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticMachineLearning`].
+    Anomaly jobs and threshold (`ElasticMachineLearning`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3696,9 +4682,16 @@ class ElasticMachineLearning:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def anomaly_threshold(self, /) -> int: ...
+    def anomaly_threshold(self, /) -> int:
+        """
+        Anomaly score cutoff on Kibana's 0–100 scale.
+        """
     @property
-    def job_id(self, /) -> str | list[str]: ...
+    def job_id(self, /) -> str | list[str]:
+        """
+        Existing anomaly detection job id or ids. Sent unchanged, in either shape. The block does not
+        create jobs.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticMachineLearning:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3736,7 +4729,7 @@ class ElasticMachineLearning:
 @final
 class ElasticNewTerms:
     """
-    `ElasticNewTerms`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticNewTerms`].
+    Fields whose new values alert, and the history window (`ElasticNewTerms`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3748,9 +4741,15 @@ class ElasticNewTerms:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def fields(self, /) -> list[str]: ...
+    def fields(self, /) -> list[str]:
+        """
+        1–3 fields whose value, or combination of values, must be new.
+        """
     @property
-    def history_window_start(self, /) -> str: ...
+    def history_window_start(self, /) -> str:
+        """
+        History window size. Sent as `now-<duration>`. Separate from the schedule.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticNewTerms:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3788,7 +4787,7 @@ class ElasticNewTerms:
 @final
 class ElasticOverrides:
     """
-    `ElasticOverrides`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticOverrides`].
+    Rule name override and timestamp override (`ElasticOverrides`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3800,7 +4799,10 @@ class ElasticOverrides:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def disable_fallback(self, /) -> bool | None: ...
+    def disable_fallback(self, /) -> bool | None:
+        """
+        "Do not use @timestamp as a fallback timestamp field".
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticOverrides:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3835,14 +4837,20 @@ class ElasticOverrides:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        Rule name override: the alert title comes from this field.
+        """
     @property
-    def timestamp(self, /) -> str | None: ...
+    def timestamp(self, /) -> str | None:
+        """
+        Timestamp override: the rule's time range runs on this field instead of `@timestamp`.
+        """
 
 @final
 class ElasticRequiredField:
     """
-    `ElasticRequiredField`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticRequiredField`].
+    A field the rule needs (`ElasticRequiredField`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3887,14 +4895,23 @@ class ElasticRequiredField:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Field name.
+        """
     @property
-    def type(self, /) -> str: ...
+    def type(self, /) -> str:
+        """
+        Elasticsearch mapping type: `keyword`, `constant_keyword`, `wildcard`, `text`,
+        `match_only_text`, `long`, `integer`, `short`, `byte`, `unsigned_long`, `double`, `float`,
+        `half_float`, `scaled_float`, `date`, `date_nanos`, `boolean`, `ip`, `version`, `binary`,
+        `geo_point`, `geo_shape`, `object`, `flattened`, or `nested`.
+        """
 
 @final
 class ElasticRisk:
     """
-    `ElasticRisk`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticRisk`].
+    A score plus risk score overrides (`ElasticRisk`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3906,7 +4923,10 @@ class ElasticRisk:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def mapping(self, /) -> list[ElasticRiskScoreMapping] | None: ...
+    def mapping(self, /) -> list[ElasticRiskScoreMapping] | None:
+        """
+        Risk score override: the alert takes its score from `field`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticRisk:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3941,12 +4961,15 @@ class ElasticRisk:
         `model_validate` of a JSON document.
         """
     @property
-    def score(self, /) -> int | None: ...
+    def score(self, /) -> int | None:
+        """
+        0–100. Omitted derives the score from the severity.
+        """
 
 @final
 class ElasticRiskScoreMapping:
     """
-    `ElasticRiskScoreMapping`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticRiskScoreMapping`].
+    A risk score override (`ElasticRiskScoreMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -3958,7 +4981,10 @@ class ElasticRiskScoreMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str: ...
+    def field(self, /) -> str:
+        """
+        Source event field holding a score.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticRiskScoreMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -3993,14 +5019,20 @@ class ElasticRiskScoreMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def operator(self, /) -> str: ...
+    def operator(self, /) -> str:
+        """
+        `equals` is the only operator.
+        """
     @property
-    def value(self, /) -> str: ...
+    def value(self, /) -> str:
+        """
+        Kibana sends an empty string.
+        """
 
 @final
 class ElasticScheduling:
     """
-    `ElasticScheduling`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticScheduling`].
+    Runs every, additional look-back, and max alerts per run (`ElasticScheduling`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4012,11 +5044,20 @@ class ElasticScheduling:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def interval(self, /) -> str: ...
+    def interval(self, /) -> str:
+        """
+        How often the rule runs, as a duration such as 5m.
+        """
     @property
-    def lookback(self, /) -> str: ...
+    def lookback(self, /) -> str:
+        """
+        Additional look-back time. `0m` is valid.
+        """
     @property
-    def max_alerts(self, /) -> int | None: ...
+    def max_alerts(self, /) -> int | None:
+        """
+        Max alerts per run (`max_signals`). Omitted leaves the detection engine's default of 100.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticScheduling:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4054,7 +5095,7 @@ class ElasticScheduling:
 @final
 class ElasticSeverity:
     """
-    `ElasticSeverity`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticSeverity`].
+    A default severity plus severity overrides (`ElasticSeverity`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4066,9 +5107,15 @@ class ElasticSeverity:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def default(self, /) -> str: ...
+    def default(self, /) -> str:
+        """
+        An `alert_severity` value.
+        """
     @property
-    def mapping(self, /) -> list[ElasticSeverityMapping] | None: ...
+    def mapping(self, /) -> list[ElasticSeverityMapping] | None:
+        """
+        Severity override: alerts whose `field` equals `value` get `severity`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticSeverity:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4106,7 +5153,7 @@ class ElasticSeverity:
 @final
 class ElasticSeverityMapping:
     """
-    `ElasticSeverityMapping`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticSeverityMapping`].
+    A severity override (`ElasticSeverityMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4118,7 +5165,10 @@ class ElasticSeverityMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str: ...
+    def field(self, /) -> str:
+        """
+        Source event field.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticSeverityMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4153,16 +5203,25 @@ class ElasticSeverityMapping:
         `model_validate` of a JSON document.
         """
     @property
-    def operator(self, /) -> str: ...
+    def operator(self, /) -> str:
+        """
+        `equals` is the only operator.
+        """
     @property
-    def severity(self, /) -> str: ...
+    def severity(self, /) -> str:
+        """
+        Kibana severity: `low`, `medium`, `high`, or `critical`.
+        """
     @property
-    def value(self, /) -> str: ...
+    def value(self, /) -> str:
+        """
+        The value the field must equal.
+        """
 
 @final
 class ElasticSuppression:
     """
-    `ElasticSuppression`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticSuppression`].
+    Alert suppression (`ElasticSuppression`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4174,11 +5233,22 @@ class ElasticSuppression:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def duration(self, /) -> str | None: ...
+    def duration(self, /) -> str | None:
+        """
+        Suppression window. Required for `threshold`. Omitted on other types suppresses for the rule
+        execution only.
+        """
     @property
-    def group_by(self, /) -> list[str] | None: ...
+    def group_by(self, /) -> list[str] | None:
+        """
+        1–3 field names. Required for every type except `threshold`, where it is forbidden.
+        """
     @property
-    def missing_fields_strategy(self, /) -> str: ...
+    def missing_fields_strategy(self, /) -> str:
+        """
+        `suppress` or `doNotSuppress`: whether alerts missing a `group_by` field are suppressed
+        together. Not sent for `threshold`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticSuppression:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4216,7 +5286,7 @@ class ElasticSuppression:
 @final
 class ElasticThreatEntry:
     """
-    `ElasticThreatEntry`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticThreatEntry`].
+    An indicator field mapping (`ElasticThreatEntry`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4228,7 +5298,10 @@ class ElasticThreatEntry:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str: ...
+    def field(self, /) -> str:
+        """
+        Field of the event that is compared with the indicator.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticThreatEntry:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4263,16 +5336,25 @@ class ElasticThreatEntry:
         `model_validate` of a JSON document.
         """
     @property
-    def negate(self, /) -> bool | None: ...
+    def negate(self, /) -> bool | None:
+        """
+        `true` is the UI's DOES NOT MATCH. Not sent when null.
+        """
     @property
-    def type(self, /) -> str: ...
+    def type(self, /) -> str:
+        """
+        `mapping` is the only type.
+        """
     @property
-    def value(self, /) -> str: ...
+    def value(self, /) -> str:
+        """
+        Field of the indicator index that holds the value to match.
+        """
 
 @final
 class ElasticThreatGroup:
     """
-    `ElasticThreatGroup`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticThreatGroup`].
+    A group of indicator mappings (`ElasticThreatGroup`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4284,7 +5366,10 @@ class ElasticThreatGroup:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def entries(self, /) -> list[ElasticThreatEntry]: ...
+    def entries(self, /) -> list[ElasticThreatEntry]:
+        """
+        Field mappings in this group. Every entry must match (AND).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticThreatGroup:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4322,7 +5407,7 @@ class ElasticThreatGroup:
 @final
 class ElasticThreatMatch:
     """
-    `ElasticThreatMatch`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticThreatMatch`].
+    The indicator side of an indicator match rule (`ElasticThreatMatch`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4334,15 +5419,30 @@ class ElasticThreatMatch:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def filters(self, /) -> list[dict[str, Any]] | None: ...
+    def filters(self, /) -> list[dict[str, Any]] | None:
+        """
+        Indicator filters, in the same two shapes as the block `filters`.
+        """
     @property
-    def index(self, /) -> list[str]: ...
+    def index(self, /) -> list[str]:
+        """
+        Indicator index patterns. Always a list.
+        """
     @property
-    def indicator_path(self, /) -> str | None: ...
+    def indicator_path(self, /) -> str | None:
+        """
+        Indicator prefix override. Kibana's default is `threat.indicator`.
+        """
     @property
-    def language(self, /) -> str | None: ...
+    def language(self, /) -> str | None:
+        """
+        `kuery` or `lucene`, for the indicator query.
+        """
     @property
-    def mapping(self, /) -> list[ElasticThreatGroup]: ...
+    def mapping(self, /) -> list[ElasticThreatGroup]:
+        """
+        Groups are OR. Entries in a group are AND.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticThreatMatch:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4377,12 +5477,15 @@ class ElasticThreatMatch:
         `model_validate` of a JSON document.
         """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        Indicator query.
+        """
 
 @final
 class ElasticThreshold:
     """
-    `ElasticThreshold`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticThreshold`].
+    Group-by fields and count (`ElasticThreshold`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4394,9 +5497,15 @@ class ElasticThreshold:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def cardinality(self, /) -> ElasticCardinality | None: ...
+    def cardinality(self, /) -> ElasticCardinality | None:
+        """
+        Count: alert only when `field` has at least `value` distinct values.
+        """
     @property
-    def field(self, /) -> list[str]: ...
+    def field(self, /) -> list[str]:
+        """
+        Group by, 0–5 fields. `[]` counts all matches.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticThreshold:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4431,12 +5540,15 @@ class ElasticThreshold:
         `model_validate` of a JSON document.
         """
     @property
-    def value(self, /) -> int: ...
+    def value(self, /) -> int:
+        """
+        Threshold, at least 1.
+        """
 
 @final
 class ElasticTimeline:
     """
-    `ElasticTimeline`: a frozen wrapper of [`schema::objects::platform::elastic::ElasticTimeline`].
+    The Timeline template (`ElasticTimeline`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4448,7 +5560,10 @@ class ElasticTimeline:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def id(self, /) -> str | None: ...
+    def id(self, /) -> str | None:
+        """
+        Timeline template id.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ElasticTimeline:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4483,12 +5598,15 @@ class ElasticTimeline:
         `model_validate` of a JSON document.
         """
     @property
-    def title(self, /) -> str | None: ...
+    def title(self, /) -> str | None:
+        """
+        Timeline template title.
+        """
 
 @final
 class ExabeamConfig:
     """
-    `ExabeamConfig`: a frozen wrapper of [`schema::objects::platform::exabeam::ExabeamConfig`].
+    Exabeam New-Scale SIEM correlation rule (`ExabeamConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -4501,17 +5619,35 @@ class ExabeamConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def correlation(self, /) -> ExabeamCorrelation | None: ...
+    def correlation(self, /) -> ExabeamCorrelation | None:
+        """
+        Required with two or more sequences; not allowed with one.
+        """
     @property
-    def delay(self, /) -> str | None: ...
+    def delay(self, /) -> str | None:
+        """
+        Evaluation delay, `7m` to `180m` (`3h`). Omitted: Exabeam's default of 7 minutes.
+        """
     @property
-    def email(self, /) -> ExabeamEmail | None: ...
+    def email(self, /) -> ExabeamEmail | None:
+        """
+        Also send an email when the rule triggers.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ExabeamConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4546,13 +5682,25 @@ class ExabeamConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def outcome(self, /) -> str | None: ...
+    def outcome(self, /) -> str | None:
+        """
+        `alert` (an alert in Threat Center), `case`, or `none`. Default: `alert`.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def schedule(self, /) -> list[ExabeamRecurrence] | None: ...
+    def schedule(self, /) -> list[ExabeamRecurrence] | None:
+        """
+        When the rule is active. Omitted: always.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -4565,22 +5713,44 @@ class ExabeamConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def sequences(self, /) -> list[ExabeamSequence]: ...
+    def sequences(self, /) -> list[ExabeamSequence]:
+        """
+        One or more sequences, in the order the events happen. Each is a filter and a condition:
+        any match, or a threshold.
+        """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        `none`, `low`, `medium`, `high`, or `critical`. Derived from `response.alert_severity`
+        when omitted.
+        """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def suppression(self, /) -> ExabeamSuppression | None: ...
+    def suppression(self, /) -> ExabeamSuppression | None:
+        """
+        Suppress repeated triggers.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
     @property
-    def test_mode(self, /) -> bool | None: ...
+    def test_mode(self, /) -> bool | None:
+        """
+        Run the rule in test mode: it triggers and writes a `rule-trigger-test` event, with no
+        outcome. Default: the tenant `test_mode`.
+        """
 
 @final
 class ExabeamCorrelation:
     """
-    `ExabeamCorrelation`: a frozen wrapper of [`schema::objects::platform::exabeam::ExabeamCorrelation`].
+    The window two or more sequences correlate in (`ExabeamCorrelation`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4592,7 +5762,10 @@ class ExabeamCorrelation:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def group_by(self, /) -> list[str] | None: ...
+    def group_by(self, /) -> list[str] | None:
+        """
+        Up to three fields every sequence shares (the API's limit; the console allows more)
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ExabeamCorrelation:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4627,12 +5800,15 @@ class ExabeamCorrelation:
         `model_validate` of a JSON document.
         """
     @property
-    def within(self, /) -> str: ...
+    def within(self, /) -> str:
+        """
+        The window every sequence's condition must be met in: whole `m`, `h`, or `d`
+        """
 
 @final
 class ExabeamEmail:
     """
-    `ExabeamEmail`: a frozen wrapper of [`schema::objects::platform::exabeam::ExabeamEmail`].
+    An email when the rule triggers (`ExabeamEmail`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4644,7 +5820,10 @@ class ExabeamEmail:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def attach_csv(self, /) -> bool | None: ...
+    def attach_csv(self, /) -> bool | None:
+        """
+        Attach the matching events as CSV
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ExabeamEmail:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4679,14 +5858,21 @@ class ExabeamEmail:
         `model_validate` of a JSON document.
         """
     @property
-    def recipients(self, /) -> list[str]: ...
+    def recipients(self, /) -> list[str]:
+        """
+        One or more email addresses
+        """
     @property
-    def subject(self, /) -> str | None: ...
+    def subject(self, /) -> str | None:
+        """
+        Email subject
+        """
 
 @final
 class ExabeamRecurrence:
     """
-    `ExabeamRecurrence`: a frozen wrapper of [`schema::objects::platform::exabeam::ExabeamRecurrence`].
+    When the rule is active (`ExabeamRecurrence`). The YAML key is `from`
+    (the Rust field is `from_`): `from_` as a key is an unknown key.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4698,17 +5884,37 @@ class ExabeamRecurrence:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def days(self, /) -> list[str] | list[int] | None: ...
+    def days(self, /) -> list[str] | list[int] | None:
+        """
+        `week`: one or more weekday names (`monday` … `sunday`). `month`: day numbers 1–31. Not
+        allowed otherwise.
+        """
     @property
-    def every(self, /) -> str: ...
+    def every(self, /) -> str:
+        """
+        `day`, `week`, `month`, or `days` (a range of weekdays)
+        """
     @property
-    def first(self, /) -> str | None: ...
+    def first(self, /) -> str | None:
+        """
+        `days` only: the first weekday of the range
+        """
     @property
-    def from_(self, /) -> str: ...
+    def from_(self, /) -> str:
+        """
+        Start time, UTC, `H:MMZ` or `HH:MMZ` (`8:00Z`, `08:00Z`)
+        """
     @property
-    def last(self, /) -> str | None: ...
+    def last(self, /) -> str | None:
+        """
+        `days` only: the last weekday of the range
+        """
     @property
-    def last_day(self, /) -> bool | None: ...
+    def last_day(self, /) -> bool | None:
+        """
+        `month` only: also the last day of the month. A `month` recurrence has `days`,
+        `last_day: true`, or both.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ExabeamRecurrence:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4743,12 +5949,15 @@ class ExabeamRecurrence:
         `model_validate` of a JSON document.
         """
     @property
-    def to(self, /) -> str: ...
+    def to(self, /) -> str:
+        """
+        End time, UTC, `H:MMZ` or `HH:MMZ`
+        """
 
 @final
 class ExabeamSequence:
     """
-    `ExabeamSequence`: a frozen wrapper of [`schema::objects::platform::exabeam::ExabeamSequence`].
+    One sequence: a filter and a condition (`ExabeamSequence`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4760,7 +5969,12 @@ class ExabeamSequence:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def group_by(self, /) -> list[str] | None: ...
+    def group_by(self, /) -> list[str] | None:
+        """
+        One to three fields. A threshold is evaluated per value. With any match, the rule still
+        triggers on every matching event; to trigger once per value, also set `suppression.group_by`
+        to these fields (Exabeam's granular suppression).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ExabeamSequence:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4795,16 +6009,26 @@ class ExabeamSequence:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        Sequence name, shown in the console
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        A filter in the Exabeam Query Language, profile `rule`. Multiline in YAML.
+        """
     @property
-    def threshold(self, /) -> ExabeamThreshold | None: ...
+    def threshold(self, /) -> ExabeamThreshold | None:
+        """
+        The condition. Without it, the sequence triggers on any matching event.
+        """
 
 @final
 class ExabeamSuppression:
     """
-    `ExabeamSuppression`: a frozen wrapper of [`schema::objects::platform::exabeam::ExabeamSuppression`].
+    Repeated triggers suppressed (`ExabeamSuppression`). The YAML key is
+    `for` (the Rust field is `for_`): `for_` as a key is an unknown key.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4816,9 +6040,15 @@ class ExabeamSuppression:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def for_(self, /) -> str: ...
+    def for_(self, /) -> str:
+        """
+        Suppress repeated triggers for this long: whole `m`, `h`, `d`, or `w`
+        """
     @property
-    def group_by(self, /) -> list[str] | None: ...
+    def group_by(self, /) -> list[str] | None:
+        """
+        One to three fields. Suppress per value instead of for the whole rule.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ExabeamSuppression:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4856,7 +6086,7 @@ class ExabeamSuppression:
 @final
 class ExabeamThreshold:
     """
-    `ExabeamThreshold`: a frozen wrapper of [`schema::objects::platform::exabeam::ExabeamThreshold`].
+    A sequence's condition (`ExabeamThreshold`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4868,9 +6098,16 @@ class ExabeamThreshold:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str | None: ...
+    def field(self, /) -> str | None:
+        """
+        The field the function reads. Required except for `count`. `count` without a field counts
+        events.
+        """
     @property
-    def function(self, /) -> str: ...
+    def function(self, /) -> str:
+        """
+        `count`, `unique_count`, `value`, `max`, `min`, `sum`, or `average`
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ExabeamThreshold:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4905,16 +6142,26 @@ class ExabeamThreshold:
         `model_validate` of a JSON document.
         """
     @property
-    def operator(self, /) -> str: ...
+    def operator(self, /) -> str:
+        """
+        `more_than`, `less_than`, `in`, or `not_in`
+        """
     @property
-    def value(self, /) -> int | float | list[str | int | float] | None: ...
+    def value(self, /) -> int | float | list[str | int | float] | None:
+        """
+        `more_than` and `less_than`: a number (`count` and `unique_count`: a non-negative
+        integer). `in` and `not_in`: a non-empty list of strings or numbers.
+        """
     @property
-    def within(self, /) -> str: ...
+    def within(self, /) -> str:
+        """
+        The window: whole `m`, `h`, or `d`
+        """
 
 @final
 class ExternalDetector:
     """
-    `ExternalDetector`: a frozen wrapper of [`schema::objects::objective::ExternalDetector`].
+    An external detector reference (`ExternalDetector`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -4926,9 +6173,15 @@ class ExternalDetector:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def description(self, /) -> str: ...
+    def description(self, /) -> str:
+        """
+        Detector description.
+        """
     @property
-    def link(self, /) -> str | None: ...
+    def link(self, /) -> str | None:
+        """
+        Reference URL.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ExternalDetector:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -4963,14 +6216,20 @@ class ExternalDetector:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Detector name.
+        """
     @property
-    def technology(self, /) -> str: ...
+    def technology(self, /) -> str:
+        """
+        Technology identifier.
+        """
 
 @final
 class GoogleSecopsConfig:
     """
-    `GoogleSecopsConfig`: a frozen wrapper of [`schema::objects::platform::google_secops::GoogleSecopsConfig`].
+    Google Security Operations YARA-L 2.0 detection rule (`GoogleSecopsConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -4983,23 +6242,52 @@ class GoogleSecopsConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def alerting(self, /) -> bool | None: ...
+    def alerting(self, /) -> bool | None:
+        """
+        Whether detections become alerts. Default: `false` under
+        `PREVIEW`, `true` under `RELEASE` and `UNIVERSAL`.
+        """
     @property
-    def condition(self, /) -> str: ...
+    def condition(self, /) -> str:
+        """
+        YARA-L `condition` section text.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def events(self, /) -> str: ...
+    def events(self, /) -> str:
+        """
+        YARA-L `events` section text.
+        """
     @property
-    def export(self, /) -> str | None: ...
+    def export(self, /) -> str | None:
+        """
+        YARA-L `export` section text.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     @property
-    def match(self, /) -> GoogleSecopsMatch | None: ...
+    def match(self, /) -> GoogleSecopsMatch | None:
+        """
+        `group_by`, `window`, and `type` (`hop`, `tumbling`, `sliding` with `pivot` and
+        `direction`). Required with two or more event variables.
+        """
     @property
-    def meta(self, /) -> dict[str, str] | None: ...
+    def meta(self, /) -> dict[str, str] | None:
+        """
+        Extra meta keys, written after the derived meta in the order given.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GoogleSecopsConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5034,19 +6322,41 @@ class GoogleSecopsConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def options(self, /) -> GoogleSecopsOptions | None: ...
+    def options(self, /) -> GoogleSecopsOptions | None:
+        """
+        `allow_zero_values`, `suppression_window`.
+        """
     @property
-    def outcome(self, /) -> str | None: ...
+    def outcome(self, /) -> str | None:
+        """
+        YARA-L `outcome` section text.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def priority(self, /) -> str | None: ...
+    def priority(self, /) -> str | None:
+        """
+        Same values. Written as meta `priority`. Default: the severity.
+        """
     @property
-    def run_frequency(self, /) -> str | None: ...
+    def run_frequency(self, /) -> str | None:
+        """
+        `LIVE`, `LIVE_CUSTOMIZABLE`, `HOURLY_CUSTOMIZABLE`, or `DAILY`. Not sent when omitted: a new
+        rule gets Google's default, and an existing rule keeps its own.
+        """
     @property
-    def schedule(self, /) -> GoogleSecopsSchedule | None: ...
+    def schedule(self, /) -> GoogleSecopsSchedule | None:
+        """
+        Schedule customizations, for `LIVE_CUSTOMIZABLE` and `HOURLY_CUSTOMIZABLE` only.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -5059,18 +6369,32 @@ class GoogleSecopsConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def setup(self, /) -> str | None: ...
+    def setup(self, /) -> str | None:
+        """
+        YARA-L `setup` section text.
+        """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        `Info`, `Low`, `Medium`, `High`, or `Critical`. Written as meta `severity`. Derived from
+        `response.alert_severity` when omitted.
+        """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
 
 @final
 class GoogleSecopsMatch:
     """
-    `GoogleSecopsMatch`: a frozen wrapper of [`schema::objects::platform::google_secops::GoogleSecopsMatch`].
+    The rule's match window (`GoogleSecopsMatch`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5082,9 +6406,16 @@ class GoogleSecopsMatch:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def direction(self, /) -> str | None: ...
+    def direction(self, /) -> str | None:
+        """
+        With `sliding`: `before` or `after`.
+        """
     @property
-    def group_by(self, /) -> list[str]: ...
+    def group_by(self, /) -> list[str]:
+        """
+        The placeholders the rule groups by, each `$name`, non-empty, no repeats. Rendered joined
+        with `, `.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GoogleSecopsMatch:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5119,16 +6450,27 @@ class GoogleSecopsMatch:
         `model_validate` of a JSON document.
         """
     @property
-    def pivot(self, /) -> str | None: ...
+    def pivot(self, /) -> str | None:
+        """
+        With `sliding`: the event variable the window is anchored on, `$name`.
+        """
     @property
-    def type(self, /) -> str | None: ...
+    def type(self, /) -> str | None:
+        """
+        `hop` (the default) renders `over`, `tumbling` renders `by`, `sliding` renders
+        `over … before|after $pivot`.
+        """
     @property
-    def window(self, /) -> str: ...
+    def window(self, /) -> str:
+        """
+        The match window: `<n>m`, `<n>h`, or `<n>d`. A hop or sliding window is at most `14d`, a
+        tumbling window at most `72h`.
+        """
 
 @final
 class GoogleSecopsOptions:
     """
-    `GoogleSecopsOptions`: a frozen wrapper of [`schema::objects::platform::google_secops::GoogleSecopsOptions`].
+    The rule's options (`GoogleSecopsOptions`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5140,7 +6482,11 @@ class GoogleSecopsOptions:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def allow_zero_values(self, /) -> bool | None: ...
+    def allow_zero_values(self, /) -> bool | None:
+        """
+        Keep zero values of match placeholders (`false` by default). Rendered
+        `allow_zero_values = true`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GoogleSecopsOptions:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5175,12 +6521,16 @@ class GoogleSecopsOptions:
         `model_validate` of a JSON document.
         """
     @property
-    def suppression_window(self, /) -> str | None: ...
+    def suppression_window(self, /) -> str | None:
+        """
+        Suppress repeated detections for this duration (`m`, `h`, `d`). Rendered
+        `suppression_window = 1h`.
+        """
 
 @final
 class GoogleSecopsSchedule:
     """
-    `GoogleSecopsSchedule`: a frozen wrapper of [`schema::objects::platform::google_secops::GoogleSecopsSchedule`].
+    Schedule customizations (`GoogleSecopsSchedule`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5192,9 +6542,17 @@ class GoogleSecopsSchedule:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def ensure_enrichment_completeness(self, /) -> bool | None: ...
+    def ensure_enrichment_completeness(self, /) -> bool | None:
+        """
+        Sent as `scheduleCustomizations.ensureEnrichmentCompleteness`. Google's default when
+        omitted.
+        """
     @property
-    def late_arriving_data_adjustment(self, /) -> str | None: ...
+    def late_arriving_data_adjustment(self, /) -> str | None:
+        """
+        A duration (`30m`, `2h`), sent as `scheduleCustomizations.lateArrivingDataAdjustment` in
+        seconds (`"1800s"`). Google's default when omitted.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GoogleSecopsSchedule:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5232,7 +6590,7 @@ class GoogleSecopsSchedule:
 @final
 class GraylogAggregation:
     """
-    `GraylogAggregation`: a frozen wrapper of [`schema::objects::platform::graylog::GraylogAggregation`].
+    Turns the filter into an aggregation (`GraylogAggregation`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5244,9 +6602,15 @@ class GraylogAggregation:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def condition(self, /) -> str: ...
+    def condition(self, /) -> str:
+        """
+        A boolean expression over series, in the condition grammar
+        """
     @property
-    def group_by(self, /) -> str | list[str] | None: ...
+    def group_by(self, /) -> str | list[str] | None:
+        """
+        Message fields the events are grouped by
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GraylogAggregation:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5284,7 +6648,7 @@ class GraylogAggregation:
 @final
 class GraylogConfig:
     """
-    `GraylogConfig`: a frozen wrapper of [`schema::objects::platform::graylog::GraylogConfig`].
+    Graylog event definition, Filter & Aggregation (`GraylogConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -5297,25 +6661,55 @@ class GraylogConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def aggregation(self, /) -> GraylogAggregation | None: ...
+    def aggregation(self, /) -> GraylogAggregation | None:
+        """
+        Turns the filter into an aggregation
+        """
     @property
-    def alert(self, /) -> bool: ...
+    def alert(self, /) -> bool:
+        """
+        `false` makes fired events plain events, not alerts
+        """
     @property
-    def backlog(self, /) -> int | None: ...
+    def backlog(self, /) -> int | None:
+        """
+        Messages attached to a notification, 0 or more
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def event_fields(self, /) -> dict[str, str | GraylogEventTemplate | GraylogEventLookup] | None: ...
+    def event_fields(self, /) -> dict[str, str | GraylogEventTemplate | GraylogEventLookup] | None:
+        """
+        Event field name → a value
+        """
     @property
-    def event_key(self, /) -> str | list[str] | None: ...
+    def event_key(self, /) -> str | list[str] | None:
+        """
+        Event fields that make up the event key
+        """
     @property
-    def event_limit(self, /) -> int | None: ...
+    def event_limit(self, /) -> int | None:
+        """
+        Filters only: the most events one run creates, 1–1,000
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     @property
-    def grace_period(self, /) -> str | None: ...
+    def grace_period(self, /) -> str | None:
+        """
+        No second notification for the same event key within this time
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GraylogConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5350,19 +6744,40 @@ class GraylogConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def notifications(self, /) -> str | list[str] | None: ...
+    def notifications(self, /) -> str | list[str] | None:
+        """
+        Aliases from the tenant's `notification_ids` table
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def priority(self, /) -> str | None: ...
+    def priority(self, /) -> str | None:
+        """
+        `Informational`, `Low`, `Medium`, `High`, or `Critical`
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        A Graylog search query, in the Graylog dialect
+        """
     @property
-    def remediation(self, /) -> str | None: ...
+    def remediation(self, /) -> str | None:
+        """
+        Remediation steps shown with the event
+        """
     @property
-    def schedule(self, /) -> GraylogSchedule | None: ...
+    def schedule(self, /) -> GraylogSchedule | None:
+        """
+        When the definition runs and the time range it searches
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -5375,22 +6790,41 @@ class GraylogConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def stream_categories(self, /) -> str | list[str] | None: ...
+    def stream_categories(self, /) -> str | list[str] | None:
+        """
+        Graylog stream categories, as written
+        """
     @property
-    def streams(self, /) -> str | list[str] | None: ...
+    def streams(self, /) -> str | list[str] | None:
+        """
+        Aliases from the tenant's `stream_ids` table
+        """
     @property
-    def summary(self, /) -> str | None: ...
+    def summary(self, /) -> str | None:
+        """
+        Event summary template (Graylog 7.1+)
+        """
     @property
-    def tags(self, /) -> str | list[str] | None: ...
+    def tags(self, /) -> str | list[str] | None:
+        """
+        Extra Graylog tags (Graylog 7.2+). Deploy adds the derived tags.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
 
 @final
 class GraylogEventLookup:
     """
-    `GraylogEventLookup`: a frozen wrapper of [`schema::objects::platform::graylog::GraylogEventLookup`].
+    A lookup-table event field value (`GraylogEventLookup`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5402,7 +6836,10 @@ class GraylogEventLookup:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def lookup(self, /) -> GraylogLookupTable: ...
+    def lookup(self, /) -> GraylogLookupTable:
+        """
+        A lookup-table value keyed by a message field.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GraylogEventLookup:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5440,7 +6877,7 @@ class GraylogEventLookup:
 @final
 class GraylogEventTemplate:
     """
-    `GraylogEventTemplate`: a frozen wrapper of [`schema::objects::platform::graylog::GraylogEventTemplate`].
+    A constant or template event field value (`GraylogEventTemplate`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5485,12 +6922,15 @@ class GraylogEventTemplate:
         `model_validate` of a JSON document.
         """
     @property
-    def template(self, /) -> str: ...
+    def template(self, /) -> str:
+        """
+        A Graylog template (`${source.<field>}`) or constant text, sent as written.
+        """
 
 @final
 class GraylogLookupTable:
     """
-    `GraylogLookupTable`: a frozen wrapper of [`schema::objects::platform::graylog::GraylogLookupTable`].
+    A lookup table and the message field keying it (`GraylogLookupTable`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5502,7 +6942,10 @@ class GraylogLookupTable:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def key_field(self, /) -> str: ...
+    def key_field(self, /) -> str:
+        """
+        The message field whose value is the lookup key.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GraylogLookupTable:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5537,12 +6980,16 @@ class GraylogLookupTable:
         `model_validate` of a JSON document.
         """
     @property
-    def table(self, /) -> str: ...
+    def table(self, /) -> str:
+        """
+        The Graylog lookup table name.
+        """
 
 @final
 class GraylogSchedule:
     """
-    `GraylogSchedule`: a frozen wrapper of [`schema::objects::platform::graylog::GraylogSchedule`].
+    When the definition runs and the time range it searches
+    (`GraylogSchedule`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5554,9 +7001,15 @@ class GraylogSchedule:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def cron(self, /) -> str | None: ...
+    def cron(self, /) -> str | None:
+        """
+        A Quartz cron expression of 6 or 7 fields (`0 */5 * * * ?`). Exclusive with `every`.
+        """
     @property
-    def every(self, /) -> str | None: ...
+    def every(self, /) -> str | None:
+        """
+        How often the definition runs (`execute_every_ms`). Exclusive with `cron`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> GraylogSchedule:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5591,14 +7044,20 @@ class GraylogSchedule:
         `model_validate` of a JSON document.
         """
     @property
-    def timezone(self, /) -> str | None: ...
+    def timezone(self, /) -> str | None:
+        """
+        The IANA time zone `cron` runs in
+        """
     @property
-    def window(self, /) -> str | None: ...
+    def window(self, /) -> str | None:
+        """
+        The time range each run searches (`search_within_ms`)
+        """
 
 @final
 class HarfangLabConfig:
     """
-    `HarfangLabConfig`: a frozen wrapper of [`schema::objects::platform::harfanglab::HarfangLabConfig`].
+    HarfangLab Sigma or YARA rule (`HarfangLabConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -5611,17 +7070,35 @@ class HarfangLabConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def action(self, /) -> str: ...
+    def action(self, /) -> str:
+        """
+        What the agent does on a match. Mapped to `global_state`.
+        """
     @property
-    def confidence(self, /) -> str: ...
+    def confidence(self, /) -> str:
+        """
+        Analyst confidence. Mapped to `rule_confidence_override`.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     @property
-    def maturity(self, /) -> str: ...
+    def maturity(self, /) -> str:
+        """
+        Rule maturity. Mapped to HarfangLab `hl_status`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5656,9 +7133,15 @@ class HarfangLabConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -5671,20 +7154,36 @@ class HarfangLabConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def sigma(self, /) -> HarfangLabSigma | None: ...
+    def sigma(self, /) -> HarfangLabSigma | None:
+        """
+        Behavioural rule. Not with `yara`.
+        """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tags(self, /) -> list[str] | None: ...
+    def tags(self, /) -> list[str] | None:
+        """
+        Sigma tags, and the YARA `tags` meta line of the decomposed form.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
     @property
-    def yara(self, /) -> HarfangLabYara | None: ...
+    def yara(self, /) -> HarfangLabYara | None:
+        """
+        File or memory scan rule. Not with `sigma`.
+        """
 
 @final
 class HarfangLabSigma:
     """
-    `HarfangLabSigma`: a frozen wrapper of [`schema::objects::platform::harfanglab::HarfangLabSigma`].
+    Behavioural rule (`HarfangLabSigma`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5696,11 +7195,20 @@ class HarfangLabSigma:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def condition(self, /) -> str: ...
+    def condition(self, /) -> str:
+        """
+        Sigma condition expression (`selection`, `selection1 and selection2`).
+        """
     @property
-    def false_positives(self, /) -> list[str] | None: ...
+    def false_positives(self, /) -> list[str] | None:
+        """
+        Sigma false-positive notes.
+        """
     @property
-    def logsource(self, /) -> HarfangLabSigmaLogSource: ...
+    def logsource(self, /) -> HarfangLabSigmaLogSource:
+        """
+        Sigma logsource: `category` and `product`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigma:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5735,12 +7243,15 @@ class HarfangLabSigma:
         `model_validate` of a JSON document.
         """
     @property
-    def selections(self, /) -> list[HarfangLabSigmaSelection]: ...
+    def selections(self, /) -> list[HarfangLabSigmaSelection]:
+        """
+        Named selections.
+        """
 
 @final
 class HarfangLabSigmaLogSource:
     """
-    `HarfangLabSigmaLogSource`: a frozen wrapper of [`schema::objects::platform::harfanglab::HarfangLabSigmaLogSource`].
+    Sigma logsource (`HarfangLabSigmaLogSource`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5752,7 +7263,10 @@ class HarfangLabSigmaLogSource:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def category(self, /) -> str: ...
+    def category(self, /) -> str:
+        """
+        Sigma logsource category (`process_creation`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigmaLogSource:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5787,12 +7301,15 @@ class HarfangLabSigmaLogSource:
         `model_validate` of a JSON document.
         """
     @property
-    def product(self, /) -> str: ...
+    def product(self, /) -> str:
+        """
+        Sigma logsource product (`windows`).
+        """
 
 @final
 class HarfangLabSigmaSelection:
     """
-    `HarfangLabSigmaSelection`: a frozen wrapper of [`schema::objects::platform::harfanglab::HarfangLabSigmaSelection`].
+    A named selection (`HarfangLabSigmaSelection`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5804,7 +7321,10 @@ class HarfangLabSigmaSelection:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str: ...
+    def field(self, /) -> str:
+        """
+        Event field (`Image`, `CommandLine`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigmaSelection:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5839,16 +7359,25 @@ class HarfangLabSigmaSelection:
         `model_validate` of a JSON document.
         """
     @property
-    def modifiers(self, /) -> list[str] | None: ...
+    def modifiers(self, /) -> list[str] | None:
+        """
+        Sigma modifiers (`contains`, `endswith`). Empty when omitted.
+        """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Selection name used by `condition`.
+        """
     @property
-    def value(self, /) -> str | list[str] | bool | int | float: ...
+    def value(self, /) -> str | list[str] | bool | int | float:
+        """
+        Match value. A list is a Sigma list.
+        """
 
 @final
 class HarfangLabYara:
     """
-    `HarfangLabYara`: a frozen wrapper of [`schema::objects::platform::harfanglab::HarfangLabYara`].
+    One form: `signature`, or the decomposed `meta`, `strings`, `condition`, and `imports`.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5860,11 +7389,22 @@ class HarfangLabYara:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def condition(self, /) -> str | None: ...
+    def condition(self, /) -> str | None:
+        """
+        Decomposed form: YARA condition body, without the `condition:` header. Required without
+        `signature`.
+        """
     @property
-    def imports(self, /) -> list[str] | None: ...
+    def imports(self, /) -> list[str] | None:
+        """
+        Decomposed form: YARA modules (`pe`, `elf`). Each becomes `import "<module>"`.
+        """
     @property
-    def meta(self, /) -> HarfangLabYaraMeta | None: ...
+    def meta(self, /) -> HarfangLabYaraMeta | None:
+        """
+        Decomposed form: scan context, OS, and optional score override. Required without
+        `signature`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabYara:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5899,14 +7439,22 @@ class HarfangLabYara:
         `model_validate` of a JSON document.
         """
     @property
-    def signature(self, /) -> str | None: ...
+    def signature(self, /) -> str | None:
+        """
+        A whole YARA text: imports, then one or more YARA rules, written out in the block. Deploy
+        sends it as the YaraFile `content`, verbatim.
+        """
     @property
-    def strings(self, /) -> str | None: ...
+    def strings(self, /) -> str | None:
+        """
+        Decomposed form: YARA string section body, one definition per line, without the
+        `strings:` header. Required without `signature`.
+        """
 
 @final
 class HarfangLabYaraMeta:
     """
-    `HarfangLabYaraMeta`: a frozen wrapper of [`schema::objects::platform::harfanglab::HarfangLabYaraMeta`].
+    Scan context, OS, and optional score override (`HarfangLabYaraMeta`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -5918,11 +7466,21 @@ class HarfangLabYaraMeta:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def arch(self, /) -> list[str] | None: ...
+    def arch(self, /) -> list[str] | None:
+        """
+        Architectures, joined with commas.
+        """
     @property
-    def classification(self, /) -> str | None: ...
+    def classification(self, /) -> str | None:
+        """
+        Free-form classification written to meta.
+        """
     @property
-    def context(self, /) -> list[str]: ...
+    def context(self, /) -> list[str]:
+        """
+        Scan contexts. The value `file` is rewritten from `os`: `Windows` → `file.pe`, `MacOS` →
+        `file.macho`, `Linux` → `file.elf`. Other context values are kept.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabYaraMeta:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -5957,14 +7515,23 @@ class HarfangLabYaraMeta:
         `model_validate` of a JSON document.
         """
     @property
-    def os(self, /) -> str: ...
+    def os(self, /) -> str:
+        """
+        `Windows`, `MacOS`, or `Linux`. Also written to meta `os`.
+        """
     @property
-    def score(self, /) -> str | None: ...
+    def score(self, /) -> str | None:
+        """
+        `Informational`, `Low`, `Medium`, `High`, or `Critical`. A known value overrides the score
+        taken from `response.alert_severity`. An unknown value falls back to that severity, then to
+        50.
+        """
 
 @final
 class MicrosoftDefenderConfig:
     """
-    `MicrosoftDefenderConfig`: a frozen wrapper of [`schema::objects::platform::microsoft_defender::MicrosoftDefenderConfig`].
+    Microsoft Defender custom detection rule, on the Microsoft Graph beta custom detection API
+    (`MicrosoftDefenderConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -5977,21 +7544,45 @@ class MicrosoftDefenderConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def actions(self, /) -> DefenderActions | None: ...
+    def actions(self, /) -> DefenderActions | None:
+        """
+        Automated actions run on the entities a detection finds.
+        """
     @property
-    def alert(self, /) -> DefenderAlert | None: ...
+    def alert(self, /) -> DefenderAlert | None:
+        """
+        The alert template. Every field has a deploy-time default.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def entities(self, /) -> DefenderEntities | None: ...
+    def entities(self, /) -> DefenderEntities | None:
+        """
+        Result columns mapped to the alert's entities.
+        """
     @property
-    def exclusions(self, /) -> list[DefenderExclusion] | None: ...
+    def exclusions(self, /) -> list[DefenderExclusion] | None:
+        """
+        Per-tenant KQL fragments appended to `query`.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     @property
-    def incident(self, /) -> DefenderIncident | None: ...
+    def incident(self, /) -> DefenderIncident | None:
+        """
+        **Beta-only.** Incident correlation.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> MicrosoftDefenderConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6026,13 +7617,25 @@ class MicrosoftDefenderConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        KQL. Multiline. Compiled with matching `exclusions` before deploy.
+        """
     @property
-    def schedule(self, /) -> DefenderSchedule: ...
+    def schedule(self, /) -> DefenderSchedule:
+        """
+        How often the rule runs, and how far back each run reads.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -6045,16 +7648,26 @@ class MicrosoftDefenderConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def scope(self, /) -> DefenderScope | None: ...
+    def scope(self, /) -> DefenderScope | None:
+        """
+        Device groups the rule applies to. Omitted: every device.
+        """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
 
 @final
 class ObjectMetadata:
     """
-    `ObjectMetadata`: a frozen wrapper of [`schema::objects::metadata::ObjectMetadata`].
+    The metadata of every Tide object (`ObjectMetadata`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6066,11 +7679,20 @@ class ObjectMetadata:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def author(self, /) -> str | None: ...
+    def author(self, /) -> str | None:
+        """
+        Primary author.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Additional contributors.
+        """
     @property
-    def created(self, /) -> str: ...
+    def created(self, /) -> str:
+        """
+        Creation date.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ObjectMetadata:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6105,9 +7727,15 @@ class ObjectMetadata:
         `model_validate` of a JSON document.
         """
     @property
-    def modified(self, /) -> str: ...
+    def modified(self, /) -> str:
+        """
+        Last modification date.
+        """
     @property
-    def organisation(self, /) -> Organisation | None: ...
+    def organisation(self, /) -> Organisation | None:
+        """
+        Owning organisation.
+        """
     @property
     def schema(self, /) -> str:
         """
@@ -6115,18 +7743,31 @@ class ObjectMetadata:
         read-only (`metadata.schema`, `block.schema`).
         """
     @property
-    def schema_id(self, /) -> str: ...
+    def schema_id(self, /) -> str:
+        """
+        Schema identifier, for example `rule::1.0`. Selects the revision schema that validates this
+        object.
+        """
     @property
-    def tlp(self, /) -> str: ...
+    def tlp(self, /) -> str:
+        """
+        Traffic Light Protocol classification.
+        """
     @property
-    def uuid(self, /) -> str: ...
+    def uuid(self, /) -> str:
+        """
+        Globally unique object identifier.
+        """
     @property
-    def version(self, /) -> str | int: ...
+    def version(self, /) -> str | int:
+        """
+        Business version of this instance.
+        """
 
 @final
 class ObjectReferences:
     """
-    `ObjectReferences`: a frozen wrapper of [`schema::objects::metadata::ObjectReferences`].
+    External and internal references (`ObjectReferences`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6138,7 +7779,10 @@ class ObjectReferences:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def internal(self, /) -> dict[str, str] | None: ...
+    def internal(self, /) -> dict[str, str] | None:
+        """
+        Internal reference keys to URLs.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ObjectReferences:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6173,14 +7817,20 @@ class ObjectReferences:
         `model_validate` of a JSON document.
         """
     @property
-    def public(self, /) -> dict[int, str] | None: ...
+    def public(self, /) -> dict[int, str] | None:
+        """
+        Public reference IDs to URLs (YAML int keys coerced on load).
+        """
     @property
-    def reports(self, /) -> list[str] | None: ...
+    def reports(self, /) -> list[str] | None:
+        """
+        Report links.
+        """
 
 @final
 class ObjectiveBody:
     """
-    `ObjectiveBody`: a frozen wrapper of [`schema::objects::objective::ObjectiveBody`].
+    The detection objective body (`ObjectiveBody`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6192,13 +7842,25 @@ class ObjectiveBody:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def composition(self, /) -> ObjectiveComposition: ...
+    def composition(self, /) -> ObjectiveComposition:
+        """
+        Nested composition (same semantics as top-level).
+        """
     @property
-    def description(self, /) -> str: ...
+    def description(self, /) -> str:
+        """
+        Objective narrative.
+        """
     @property
-    def investment(self, /) -> str | None: ...
+    def investment(self, /) -> str | None:
+        """
+        Investment level.
+        """
     @property
-    def mitre_attack(self, /) -> list[str] | None: ...
+    def mitre_attack(self, /) -> list[str] | None:
+        """
+        ATT&CK technique ids (`att&ck::1.2`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ObjectiveBody:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6233,18 +7895,30 @@ class ObjectiveBody:
         `model_validate` of a JSON document.
         """
     @property
-    def priority(self, /) -> str: ...
+    def priority(self, /) -> str:
+        """
+        Priority level.
+        """
     @property
-    def signals(self, /) -> list[DetectionSignal]: ...
+    def signals(self, /) -> list[DetectionSignal]:
+        """
+        Detection signals. At least one.
+        """
     @property
-    def threats(self, /) -> list[str] | None: ...
+    def threats(self, /) -> list[str] | None:
+        """
+        Threat vector UUIDs.
+        """
     @property
-    def type(self, /) -> str: ...
+    def type(self, /) -> str:
+        """
+        Detection type vocabulary.
+        """
 
 @final
 class ObjectiveComposition:
     """
-    `ObjectiveComposition`: a frozen wrapper of [`schema::objects::objective::ObjectiveComposition`].
+    How an objective's signals compose (`ObjectiveComposition`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6256,7 +7930,10 @@ class ObjectiveComposition:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def description(self, /) -> str: ...
+    def description(self, /) -> str:
+        """
+        How signals compose.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ObjectiveComposition:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6291,12 +7968,15 @@ class ObjectiveComposition:
         `model_validate` of a JSON document.
         """
     @property
-    def strategy(self, /) -> str: ...
+    def strategy(self, /) -> str:
+        """
+        Detection composition strategy vocabulary.
+        """
 
 @final
 class Organisation:
     """
-    `Organisation`: a frozen wrapper of [`schema::objects::metadata::Organisation`].
+    The owning organisation of an object (`Organisation`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6341,14 +8021,20 @@ class Organisation:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Organisation display name.
+        """
     @property
-    def uuid(self, /) -> str: ...
+    def uuid(self, /) -> str:
+        """
+        Organisation UUID. Sharing uses it as the default publishing organisation.
+        """
 
 @final
 class ResponseProcedure:
     """
-    `ResponseProcedure`: a frozen wrapper of [`schema::objects::response::ResponseProcedure`].
+    The analysis and containment procedure (`ResponseProcedure`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6360,9 +8046,15 @@ class ResponseProcedure:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def analysis(self, /) -> str: ...
+    def analysis(self, /) -> str:
+        """
+        Analysis steps narrative.
+        """
     @property
-    def containment(self, /) -> str | None: ...
+    def containment(self, /) -> str | None:
+        """
+        Containment guidance.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ResponseProcedure:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6397,12 +8089,15 @@ class ResponseProcedure:
         `model_validate` of a JSON document.
         """
     @property
-    def searches(self, /) -> list[ResponseSearch] | None: ...
+    def searches(self, /) -> list[ResponseSearch] | None:
+        """
+        Supplemental hunt searches.
+        """
 
 @final
 class ResponseSearch:
     """
-    `ResponseSearch`: a frozen wrapper of [`schema::objects::response::ResponseSearch`].
+    One supplemental hunt search (`ResponseSearch`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6447,16 +8142,25 @@ class ResponseSearch:
         `model_validate` of a JSON document.
         """
     @property
-    def purpose(self, /) -> str: ...
+    def purpose(self, /) -> str:
+        """
+        Why this search is run.
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        Query text.
+        """
     @property
-    def system(self, /) -> str: ...
+    def system(self, /) -> str:
+        """
+        Target platform or system.
+        """
 
 @final
 class RuleConfigurations:
     """
-    `RuleConfigurations`: a frozen wrapper of [`schema::objects::rule::RuleConfigurations`].
+    Dynamically composed rule platform configurations.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6468,25 +8172,55 @@ class RuleConfigurations:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def bitdefender(self, /) -> BitdefenderConfig | None: ...
+    def bitdefender(self, /) -> BitdefenderConfig | None:
+        """
+        Bitdefender GravityZone custom detection rule (`platform::bitdefender::1.0`).
+        """
     @property
-    def carbon_black_cloud(self, /) -> CarbonBlackConfig | None: ...
+    def carbon_black_cloud(self, /) -> CarbonBlackConfig | None:
+        """
+        Carbon Black Cloud watchlist report (`platform::carbon_black_cloud::1.0`).
+        """
     @property
-    def crowdstrike(self, /) -> CrowdstrikeConfig | None: ...
+    def crowdstrike(self, /) -> CrowdstrikeConfig | None:
+        """
+        CrowdStrike Falcon correlation rule (`platform::crowdstrike::1.0`).
+        """
     @property
-    def datadog(self, /) -> DatadogConfig | None: ...
+    def datadog(self, /) -> DatadogConfig | None:
+        """
+        Datadog Cloud SIEM detection rule (`platform::datadog::1.0`).
+        """
     @property
-    def elastic(self, /) -> ElasticConfig | None: ...
+    def elastic(self, /) -> ElasticConfig | None:
+        """
+        Elastic Security detection rule (`platform::elastic::1.0`).
+        """
     @property
-    def exabeam(self, /) -> ExabeamConfig | None: ...
+    def exabeam(self, /) -> ExabeamConfig | None:
+        """
+        Exabeam New-Scale SIEM correlation rule (`platform::exabeam::1.0`).
+        """
     @property
-    def google_secops(self, /) -> GoogleSecopsConfig | None: ...
+    def google_secops(self, /) -> GoogleSecopsConfig | None:
+        """
+        Google Security Operations YARA-L 2.0 detection rule (`platform::google_secops::1.0`).
+        """
     @property
-    def graylog(self, /) -> GraylogConfig | None: ...
+    def graylog(self, /) -> GraylogConfig | None:
+        """
+        Graylog event definition (`platform::graylog::1.0`).
+        """
     @property
-    def harfanglab(self, /) -> HarfangLabConfig | None: ...
+    def harfanglab(self, /) -> HarfangLabConfig | None:
+        """
+        HarfangLab Sigma or YARA rule (`platform::harfanglab::1.0`).
+        """
     @property
-    def microsoft_defender(self, /) -> MicrosoftDefenderConfig | None: ...
+    def microsoft_defender(self, /) -> MicrosoftDefenderConfig | None:
+        """
+        Microsoft Defender custom detection (`platform::microsoft_defender::1.0`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> RuleConfigurations:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6521,18 +8255,30 @@ class RuleConfigurations:
         `model_validate` of a JSON document.
         """
     @property
-    def sentinel(self, /) -> SentinelConfig | None: ...
+    def sentinel(self, /) -> SentinelConfig | None:
+        """
+        Microsoft Sentinel analytics rule (`platform::sentinel::1.0`).
+        """
     @property
-    def sentinel_one(self, /) -> SentinelOneConfig | None: ...
+    def sentinel_one(self, /) -> SentinelOneConfig | None:
+        """
+        SentinelOne STAR rule (`platform::sentinel_one::1.0`).
+        """
     @property
-    def splunk(self, /) -> SplunkConfig | None: ...
+    def splunk(self, /) -> SplunkConfig | None:
+        """
+        Splunk saved search (`platform::splunk::1.0`).
+        """
     @property
-    def sysdig(self, /) -> SysdigConfig | None: ...
+    def sysdig(self, /) -> SysdigConfig | None:
+        """
+        Sysdig Secure or Falco rule (`platform::sysdig::1.0`).
+        """
 
 @final
 class RuleMetadata:
     """
-    `RuleMetadata`: a frozen wrapper of [`schema::objects::metadata::RuleMetadata`].
+    ``rule::1.1`` metadata: optional ISO 8601 ``reviewed`` instant.
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6544,11 +8290,20 @@ class RuleMetadata:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def author(self, /) -> str | None: ...
+    def author(self, /) -> str | None:
+        """
+        Primary author.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Additional contributors.
+        """
     @property
-    def created(self, /) -> str: ...
+    def created(self, /) -> str:
+        """
+        Creation date.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> RuleMetadata:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6583,11 +8338,21 @@ class RuleMetadata:
         `model_validate` of a JSON document.
         """
     @property
-    def modified(self, /) -> str: ...
+    def modified(self, /) -> str:
+        """
+        Last modification date.
+        """
     @property
-    def organisation(self, /) -> Organisation | None: ...
+    def organisation(self, /) -> Organisation | None:
+        """
+        Owning organisation.
+        """
     @property
-    def reviewed(self, /) -> str | None: ...
+    def reviewed(self, /) -> str | None:
+        """
+        Last human review of this rule, as an ISO 8601 date or datetime. Omitted means no recorded
+        review.
+        """
     @property
     def schema(self, /) -> str:
         """
@@ -6595,18 +8360,31 @@ class RuleMetadata:
         read-only (`metadata.schema`, `block.schema`).
         """
     @property
-    def schema_id(self, /) -> str: ...
+    def schema_id(self, /) -> str:
+        """
+        Schema identifier, for example `rule::1.0`. Selects the revision schema that validates this
+        object.
+        """
     @property
-    def tlp(self, /) -> str: ...
+    def tlp(self, /) -> str:
+        """
+        Traffic Light Protocol classification.
+        """
     @property
-    def uuid(self, /) -> str: ...
+    def uuid(self, /) -> str:
+        """
+        Globally unique object identifier.
+        """
     @property
-    def version(self, /) -> str | int: ...
+    def version(self, /) -> str | int:
+        """
+        Business version of this instance.
+        """
 
 @final
 class RuleResponse:
     """
-    `RuleResponse`: a frozen wrapper of [`schema::objects::response::RuleResponse`].
+    A rule's alert and response configuration (`RuleResponse`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6618,7 +8396,10 @@ class RuleResponse:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def alert_severity(self, /) -> str: ...
+    def alert_severity(self, /) -> str:
+        """
+        Alert severity vocabulary.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> RuleResponse:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6653,16 +8434,26 @@ class RuleResponse:
         `model_validate` of a JSON document.
         """
     @property
-    def playbook(self, /) -> str | None: ...
+    def playbook(self, /) -> str | None:
+        """
+        Playbook identifier or URL.
+        """
     @property
-    def procedure(self, /) -> ResponseProcedure | None: ...
+    def procedure(self, /) -> ResponseProcedure | None:
+        """
+        Analysis and containment procedure.
+        """
     @property
-    def responders(self, /) -> str | None: ...
+    def responders(self, /) -> str | None:
+        """
+        Alert-handling team. Free text, not a vocabulary: teams are configured per organisation in
+        `deployment.toml`.
+        """
 
 @final
 class SentinelAlert:
     """
-    `SentinelAlert`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelAlert`].
+    Alert and incident presentation (`SentinelAlert`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6674,13 +8465,25 @@ class SentinelAlert:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def create_incident(self, /) -> bool: ...
+    def create_incident(self, /) -> bool:
+        """
+        Whether a firing alert opens an incident.
+        """
     @property
-    def custom_details(self, /) -> list[SentinelCustomDetails] | None: ...
+    def custom_details(self, /) -> list[SentinelCustomDetails] | None:
+        """
+        Extra alert properties.
+        """
     @property
-    def description(self, /) -> str | None: ...
+    def description(self, /) -> str | None:
+        """
+        Alert description format.
+        """
     @property
-    def dynamic_properties(self, /) -> list[SentinelDynamicProperties] | None: ...
+    def dynamic_properties(self, /) -> list[SentinelDynamicProperties] | None:
+        """
+        Column-driven alert properties.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelAlert:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6715,20 +8518,43 @@ class SentinelAlert:
         `model_validate` of a JSON document.
         """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        Sentinel severity. When omitted, deploy uses `response.alert_severity`. `Critical` is sent as
+        `High`.
+        """
     @property
-    def suppression(self, /) -> str | bool: ...
+    def suppression(self, /) -> str | bool:
+        """
+        `false` disables suppression and sends a one-hour duration. A duration, ISO 8601 or
+        shorthand, enables suppression for that long. Boolean `true` fails deploy.
+        """
     @property
-    def tactics(self, /) -> list[str] | None: ...
+    def tactics(self, /) -> list[str] | None:
+        """
+        Sentinel tactic names (the ARM `AttackTactic` enum), sent when set; an empty list counts
+        as unset. Left out, the tactics are those of the techniques that are sent: each `att&ck`
+        stage maps to the tactic of the same name. Stealth, Defense Impairment, and the ICS Evasion
+        tactic map to `DefenseEvasion`. A stage with no Sentinel tactic is dropped.
+        """
     @property
-    def techniques(self, /) -> list[str] | None: ...
+    def techniques(self, /) -> list[str] | None:
+        """
+        ATT&CK v18 technique and sub-technique ids, the ATT&CK version Sentinel is aligned to. A
+        sub-technique is sent in `subTechniques` and its parent in `techniques`. Sent when set; an
+        empty list counts as unset. Left out, the techniques of the rule's objective are sent.
+        """
     @property
-    def title(self, /) -> str | None: ...
+    def title(self, /) -> str | None:
+        """
+        Alert display-name format. Empty leaves the Sentinel default. The rule `name` is still the
+        analytics-rule display name.
+        """
 
 @final
 class SentinelAlertGrouping:
     """
-    `SentinelAlertGrouping`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelAlertGrouping`].
+    Incident grouping (`SentinelAlertGrouping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6740,17 +8566,36 @@ class SentinelAlertGrouping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Group alerts into one incident.
+        """
     @property
-    def group_by_alert_details(self, /) -> list[str] | None: ...
+    def group_by_alert_details(self, /) -> list[str] | None:
+        """
+        Alert-detail fields used when matching is selective.
+        """
     @property
-    def group_by_custom_details(self, /) -> list[str] | None: ...
+    def group_by_custom_details(self, /) -> list[str] | None:
+        """
+        Custom-detail keys used when matching is selective.
+        """
     @property
-    def group_by_entities(self, /) -> list[str] | None: ...
+    def group_by_entities(self, /) -> list[str] | None:
+        """
+        Entity types used when matching is selective.
+        """
     @property
-    def grouping_lookback(self, /) -> str | None: ...
+    def grouping_lookback(self, /) -> str | None:
+        """
+        Duration: ISO 8601, or shorthand converted to ISO 8601. Required at deploy when `enabled` is
+        true. When `enabled` is false and this is omitted, deploy sends `PT1H`.
+        """
     @property
-    def matching(self, /) -> str | None: ...
+    def matching(self, /) -> str | None:
+        """
+        Sentinel matching method. Deploy sends `AllEntities` when omitted.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelAlertGrouping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6785,12 +8630,15 @@ class SentinelAlertGrouping:
         `model_validate` of a JSON document.
         """
     @property
-    def reopen_closed_incidents(self, /) -> bool | None: ...
+    def reopen_closed_incidents(self, /) -> bool | None:
+        """
+        Reopen a matching closed incident. Deploy sends `false` when omitted.
+        """
 
 @final
 class SentinelConfig:
     """
-    `SentinelConfig`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelConfig`].
+    Microsoft Sentinel analytics rule (`SentinelConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -6803,19 +8651,40 @@ class SentinelConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def alert(self, /) -> SentinelAlert: ...
+    def alert(self, /) -> SentinelAlert:
+        """
+        Alert and incident presentation.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def entities(self, /) -> list[SentinelEntityMapping] | None: ...
+    def entities(self, /) -> list[SentinelEntityMapping] | None:
+        """
+        Entity mappings from result columns.
+        """
     @property
-    def exclusions(self, /) -> list[SentinelExclusion] | None: ...
+    def exclusions(self, /) -> list[SentinelExclusion] | None:
+        """
+        Per-tenant KQL fragments appended to `query`.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     @property
-    def grouping(self, /) -> SentinelGrouping | None: ...
+    def grouping(self, /) -> SentinelGrouping | None:
+        """
+        Event grouping and incident grouping. Required at deploy.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6850,13 +8719,25 @@ class SentinelConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        KQL. Multiline. Compiled with matching `exclusions` before deploy.
+        """
     @property
-    def scheduling(self, /) -> SentinelScheduling: ...
+    def scheduling(self, /) -> SentinelScheduling:
+        """
+        Run cadence, or NRT.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -6869,18 +8750,31 @@ class SentinelConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def template(self, /) -> SentinelTemplate | None: ...
+    def template(self, /) -> SentinelTemplate | None:
+        """
+        Analytics-rule template this rule was built from.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
     @property
-    def trigger(self, /) -> SentinelTrigger | None: ...
+    def trigger(self, /) -> SentinelTrigger | None:
+        """
+        Result threshold. Ignored when `scheduling.nrt` is true.
+        """
 
 @final
 class SentinelCustomDetails:
     """
-    `SentinelCustomDetails`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelCustomDetails`].
+    An extra alert property (`SentinelCustomDetails`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6892,9 +8786,15 @@ class SentinelCustomDetails:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def column(self, /) -> str: ...
+    def column(self, /) -> str:
+        """
+        Column of the query result that supplies its value.
+        """
     @property
-    def key(self, /) -> str: ...
+    def key(self, /) -> str:
+        """
+        Alert property name.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelCustomDetails:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6932,7 +8832,7 @@ class SentinelCustomDetails:
 @final
 class SentinelDynamicProperties:
     """
-    `SentinelDynamicProperties`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelDynamicProperties`].
+    A column-driven alert property (`SentinelDynamicProperties`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6944,7 +8844,10 @@ class SentinelDynamicProperties:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def column(self, /) -> str: ...
+    def column(self, /) -> str:
+        """
+        Column of the query result that supplies its value.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelDynamicProperties:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -6979,12 +8882,16 @@ class SentinelDynamicProperties:
         `model_validate` of a JSON document.
         """
     @property
-    def property(self, /) -> str: ...
+    def property(self, /) -> str:
+        """
+        Sentinel alert property. `Tactics` and `Severity` are sent as the tactics and severity column
+        overrides. Any other value is an alert dynamic property.
+        """
 
 @final
 class SentinelEntityMapping:
     """
-    `SentinelEntityMapping`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelEntityMapping`].
+    An entity mapping (`SentinelEntityMapping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -6996,9 +8903,15 @@ class SentinelEntityMapping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def entity(self, /) -> str: ...
+    def entity(self, /) -> str:
+        """
+        Sentinel entity type (`Account`, `Host`, `IP`, `URL`, …).
+        """
     @property
-    def mappings(self, /) -> list[SentinelMappingEntry]: ...
+    def mappings(self, /) -> list[SentinelMappingEntry]:
+        """
+        Column bindings for that entity.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelEntityMapping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7036,7 +8949,7 @@ class SentinelEntityMapping:
 @final
 class SentinelExclusion:
     """
-    `SentinelExclusion`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelExclusion`].
+    A per-tenant KQL fragment (`SentinelExclusion`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7048,7 +8961,11 @@ class SentinelExclusion:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def let(self, /) -> dict[str, Any] | None: ...
+    def let(self, /) -> dict[str, Any] | None:
+        """
+        KQL `let` bindings prepended to the query. Values may be string, number, or boolean. Other
+        types are skipped. The last definition of a name wins.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelExclusion:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7083,16 +9000,26 @@ class SentinelExclusion:
         `model_validate` of a JSON document.
         """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        KQL fragment appended after the base query. The key is required. An empty string is accepted
+        (this field is not the non-blank rule `query`).
+        """
     @property
-    def reason(self, /) -> str: ...
+    def reason(self, /) -> str:
+        """
+        Why the exclusion exists. Not sent to Sentinel.
+        """
     @property
-    def tenant(self, /) -> str | None: ...
+    def tenant(self, /) -> str | None:
+        """
+        Limit the exclusion to one tenant name.
+        """
 
 @final
 class SentinelGrouping:
     """
-    `SentinelGrouping`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelGrouping`].
+    Event grouping and incident grouping (`SentinelGrouping`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7104,9 +9031,16 @@ class SentinelGrouping:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def alert(self, /) -> SentinelAlertGrouping | None: ...
+    def alert(self, /) -> SentinelAlertGrouping | None:
+        """
+        Incident grouping. Required at deploy.
+        """
     @property
-    def event(self, /) -> str: ...
+    def event(self, /) -> str:
+        """
+        Sentinel `aggregationKind`. `SingleAlert` groups events into one alert. `AlertPerResult`
+        emits one alert per row.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelGrouping:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7144,7 +9078,7 @@ class SentinelGrouping:
 @final
 class SentinelMappingEntry:
     """
-    `SentinelMappingEntry`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelMappingEntry`].
+    A column binding (`SentinelMappingEntry`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7156,9 +9090,15 @@ class SentinelMappingEntry:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def column(self, /) -> str: ...
+    def column(self, /) -> str:
+        """
+        Column of the query result that holds the identifier.
+        """
     @property
-    def identifier(self, /) -> str: ...
+    def identifier(self, /) -> str:
+        """
+        Entity identifier (`Name`, `Address`, …).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelMappingEntry:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7196,7 +9136,7 @@ class SentinelMappingEntry:
 @final
 class SentinelOneCondition:
     """
-    `SentinelOneCondition`: a frozen wrapper of [`schema::objects::platform::sentinel_one::SentinelOneCondition`].
+    Single-event or correlation query (`SentinelOneCondition`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7208,9 +9148,16 @@ class SentinelOneCondition:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def cool_off(self, /) -> str | None: ...
+    def cool_off(self, /) -> str | None:
+        """
+        Renotify window (`30m`, `1h`). Intended to become `renotifyMinutes`. The current deployer
+        does not convert it.
+        """
     @property
-    def correlation(self, /) -> SentinelOneCorrelation | None: ...
+    def correlation(self, /) -> SentinelOneCorrelation | None:
+        """
+        Required at deploy when `type` is `Correlation`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelOneCondition:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7245,14 +9192,20 @@ class SentinelOneCondition:
         `model_validate` of a JSON document.
         """
     @property
-    def single_event(self, /) -> SentinelOneSingleEvent | None: ...
+    def single_event(self, /) -> SentinelOneSingleEvent | None:
+        """
+        Required at deploy when `type` is `Single Event`.
+        """
     @property
-    def type(self, /) -> str: ...
+    def type(self, /) -> str:
+        """
+        `Single Event` or `Correlation`.
+        """
 
 @final
 class SentinelOneConfig:
     """
-    `SentinelOneConfig`: a frozen wrapper of [`schema::objects::platform::sentinel_one::SentinelOneConfig`].
+    SentinelOne STAR rule (`SentinelOneConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -7265,15 +9218,30 @@ class SentinelOneConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def condition(self, /) -> SentinelOneCondition: ...
+    def condition(self, /) -> SentinelOneCondition:
+        """
+        Single-event or correlation query.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def details(self, /) -> SentinelOneDetails | None: ...
+    def details(self, /) -> SentinelOneDetails | None:
+        """
+        Overrides for name, description, severity, and expiration.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelOneConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7308,11 +9276,20 @@ class SentinelOneConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def response(self, /) -> SentinelOneResponse | None: ...
+    def response(self, /) -> SentinelOneResponse | None:
+        """
+        Threat verdict and network quarantine. Omitted means neither action is sent.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -7325,14 +9302,21 @@ class SentinelOneConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
 
 @final
 class SentinelOneCorrelation:
     """
-    `SentinelOneCorrelation`: a frozen wrapper of [`schema::objects::platform::sentinel_one::SentinelOneCorrelation`].
+    A correlation query (`SentinelOneCorrelation`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7344,9 +9328,15 @@ class SentinelOneCorrelation:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def entity(self, /) -> str: ...
+    def entity(self, /) -> str:
+        """
+        Entity the sub-queries correlate on (`host`, `user`, …).
+        """
     @property
-    def match_in_order(self, /) -> bool: ...
+    def match_in_order(self, /) -> bool:
+        """
+        Whether sub-queries must match in list order.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelOneCorrelation:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7381,14 +9371,20 @@ class SentinelOneCorrelation:
         `model_validate` of a JSON document.
         """
     @property
-    def sub_queries(self, /) -> list[SentinelOneSubQuery]: ...
+    def sub_queries(self, /) -> list[SentinelOneSubQuery]:
+        """
+        Each item has `query` (S1QL) and `matches_required` (int).
+        """
     @property
-    def time_window(self, /) -> str: ...
+    def time_window(self, /) -> str:
+        """
+        Correlation window (`1h`, `30m`).
+        """
 
 @final
 class SentinelOneDetails:
     """
-    `SentinelOneDetails`: a frozen wrapper of [`schema::objects::platform::sentinel_one::SentinelOneDetails`].
+    Overrides for name, description, severity, and expiration (`SentinelOneDetails`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7400,9 +9396,16 @@ class SentinelOneDetails:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def description(self, /) -> str | None: ...
+    def description(self, /) -> str | None:
+        """
+        STAR description. Deploy uses the Tide rule `description` when omitted.
+        """
     @property
-    def expiration(self, /) -> str | None: ...
+    def expiration(self, /) -> str | None:
+        """
+        When set, the rule is `Temporary` and this value is the expiration. When omitted, the rule is
+        `Permanent`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelOneDetails:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7437,14 +9440,21 @@ class SentinelOneDetails:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        STAR rule name. Deploy uses the Tide rule `name` when omitted.
+        """
     @property
-    def severity(self, /) -> str | None: ...
+    def severity(self, /) -> str | None:
+        """
+        Sent as the STAR severity string. When omitted, deploy maps `response.alert_severity`:
+        `Informational` and `Low` become `Low`; `Medium`, `High`, and `Critical` keep those names.
+        """
 
 @final
 class SentinelOneResponse:
     """
-    `SentinelOneResponse`: a frozen wrapper of [`schema::objects::platform::sentinel_one::SentinelOneResponse`].
+    Threat verdict and network quarantine (`SentinelOneResponse`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7489,14 +9499,20 @@ class SentinelOneResponse:
         `model_validate` of a JSON document.
         """
     @property
-    def network_quarantine(self, /) -> bool: ...
+    def network_quarantine(self, /) -> bool:
+        """
+        Quarantine the endpoint from the network.
+        """
     @property
-    def treat_as_threat(self, /) -> bool | str: ...
+    def treat_as_threat(self, /) -> bool | str:
+        """
+        `false` is sent as `UNDEFINED`.
+        """
 
 @final
 class SentinelOneSingleEvent:
     """
-    `SentinelOneSingleEvent`: a frozen wrapper of [`schema::objects::platform::sentinel_one::SentinelOneSingleEvent`].
+    A single-event query (`SentinelOneSingleEvent`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7541,12 +9557,15 @@ class SentinelOneSingleEvent:
         `model_validate` of a JSON document.
         """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        S1QL. Multiline. Sent as `queryType: events`.
+        """
 
 @final
 class SentinelOneSubQuery:
     """
-    `SentinelOneSubQuery`: a frozen wrapper of [`schema::objects::platform::sentinel_one::SentinelOneSubQuery`].
+    A correlation sub-query (`SentinelOneSubQuery`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7558,7 +9577,10 @@ class SentinelOneSubQuery:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def matches_required(self, /) -> int: ...
+    def matches_required(self, /) -> int:
+        """
+        Number of matches this sub-query needs within the correlation window.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelOneSubQuery:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7593,12 +9615,15 @@ class SentinelOneSubQuery:
         `model_validate` of a JSON document.
         """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        The sub-query, in S1QL.
+        """
 
 @final
 class SentinelScheduling:
     """
-    `SentinelScheduling`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelScheduling`].
+    Run cadence, or NRT (`SentinelScheduling`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7610,9 +9635,17 @@ class SentinelScheduling:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def frequency(self, /) -> str | None: ...
+    def frequency(self, /) -> str | None:
+        """
+        Duration: ISO 8601, or shorthand converted to ISO 8601. How often a scheduled rule runs
+        (`PT1H`). Required at deploy unless `nrt` is true.
+        """
     @property
-    def lookback(self, /) -> str | None: ...
+    def lookback(self, /) -> str | None:
+        """
+        Duration: ISO 8601, or shorthand converted to ISO 8601. Query window (`PT2H`). Required at
+        deploy unless `nrt` is true.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelScheduling:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7647,12 +9680,15 @@ class SentinelScheduling:
         `model_validate` of a JSON document.
         """
     @property
-    def nrt(self, /) -> bool | None: ...
+    def nrt(self, /) -> bool | None:
+        """
+        `true` deploys `kind: NRT` and skips frequency, lookback, and trigger.
+        """
 
 @final
 class SentinelTemplate:
     """
-    `SentinelTemplate`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelTemplate`].
+    Analytics-rule template (`SentinelTemplate`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7697,14 +9733,20 @@ class SentinelTemplate:
         `model_validate` of a JSON document.
         """
     @property
-    def uuid(self, /) -> str: ...
+    def uuid(self, /) -> str:
+        """
+        Sentinel alert-rule template name.
+        """
     @property
-    def version(self, /) -> str: ...
+    def version(self, /) -> str:
+        """
+        Version of the alert-rule template the rule follows.
+        """
 
 @final
 class SentinelTrigger:
     """
-    `SentinelTrigger`: a frozen wrapper of [`schema::objects::platform::sentinel::SentinelTrigger`].
+    Result threshold (`SentinelTrigger`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7749,14 +9791,20 @@ class SentinelTrigger:
         `model_validate` of a JSON document.
         """
     @property
-    def operator(self, /) -> str: ...
+    def operator(self, /) -> str:
+        """
+        Sentinel trigger operator.
+        """
     @property
-    def threshold(self, /) -> int: ...
+    def threshold(self, /) -> int:
+        """
+        Sentinel trigger threshold.
+        """
 
 @final
 class SignalData:
     """
-    `SignalData`: a frozen wrapper of [`schema::objects::objective::SignalData`].
+    A signal's data availability and requirements (`SignalData`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7768,9 +9816,15 @@ class SignalData:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def availability(self, /) -> str: ...
+    def availability(self, /) -> str:
+        """
+        Data availability level.
+        """
     @property
-    def logsources(self, /) -> list[str] | None: ...
+    def logsources(self, /) -> list[str] | None:
+        """
+        Log source names from the workspace `visibility.toml`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SignalData:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7805,12 +9859,15 @@ class SignalData:
         `model_validate` of a JSON document.
         """
     @property
-    def requirements(self, /) -> str: ...
+    def requirements(self, /) -> str:
+        """
+        Data source requirements.
+        """
 
 @final
 class SplunkActions:
     """
-    `SplunkActions`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkActions`].
+    Notable, risk, and email actions (`SplunkActions`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7822,7 +9879,10 @@ class SplunkActions:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def email(self, /) -> SplunkEmail | None: ...
+    def email(self, /) -> SplunkEmail | None:
+        """
+        Email action.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkActions:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7857,14 +9917,22 @@ class SplunkActions:
         `model_validate` of a JSON document.
         """
     @property
-    def notable(self, /) -> SplunkNotable | None: ...
+    def notable(self, /) -> SplunkNotable | None:
+        """
+        Enterprise Security notable event. Sent only when the tenant has Enterprise Security
+        enabled.
+        """
     @property
-    def risk(self, /) -> SplunkRisk | None: ...
+    def risk(self, /) -> SplunkRisk | None:
+        """
+        Enterprise Security risk action. Sent only when the tenant has Enterprise Security
+        enabled.
+        """
 
 @final
 class SplunkConfig:
     """
-    `SplunkConfig`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkConfig`].
+    Splunk saved search (`SplunkConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -7877,17 +9945,38 @@ class SplunkConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def actions(self, /) -> SplunkActions | None: ...
+    def actions(self, /) -> SplunkActions | None:
+        """
+        Notable, risk, and email actions.
+        """
     @property
-    def advanced(self, /) -> dict[str, str | int | float | bool | None] | None: ...
+    def advanced(self, /) -> dict[str, str | int | float | bool | None] | None:
+        """
+        `savedsearches.conf` keys no other field sets, sent as written at deploy: a custom alert
+        action's `action.<name>.param.*`, for instance. A value is a string, number, boolean
+        (`1` or `0`) or `null` (empty). A key the block also sets takes this value.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def correlation_search(self, /) -> bool | None: ...
+    def correlation_search(self, /) -> bool | None:
+        """
+        Force the Enterprise Security correlation-search action on or off. `null` follows the
+        tenant.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7922,13 +10011,25 @@ class SplunkConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def query(self, /) -> str: ...
+    def query(self, /) -> str:
+        """
+        The search the rule runs, in SPL.
+        """
     @property
-    def scheduling(self, /) -> SplunkScheduling | None: ...
+    def scheduling(self, /) -> SplunkScheduling | None:
+        """
+        Cron or frequency, and the search time range.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -7941,16 +10042,26 @@ class SplunkConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
     @property
-    def trigger(self, /) -> SplunkTrigger | None: ...
+    def trigger(self, /) -> SplunkTrigger | None:
+        """
+        Alert threshold, severity, and throttling.
+        """
 
 @final
 class SplunkEmail:
     """
-    `SplunkEmail`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkEmail`].
+    Email action (`SplunkEmail`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -7962,17 +10073,35 @@ class SplunkEmail:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def bcc(self, /) -> str | None: ...
+    def bcc(self, /) -> str | None:
+        """
+        Blind carbon-copy recipients.
+        """
     @property
-    def cc(self, /) -> str | None: ...
+    def cc(self, /) -> str | None:
+        """
+        Carbon-copy recipients.
+        """
     @property
-    def content_type(self, /) -> str | None: ...
+    def content_type(self, /) -> str | None:
+        """
+        `action.email.content_type`.
+        """
     @property
-    def include(self, /) -> SplunkEmailInclude | None: ...
+    def include(self, /) -> SplunkEmailInclude | None:
+        """
+        What the email includes: results link, search string, trigger condition and trigger time.
+        """
     @property
-    def inline_results(self, /) -> bool | None: ...
+    def inline_results(self, /) -> bool | None:
+        """
+        `action.email.inline` as 1 or 0.
+        """
     @property
-    def message(self, /) -> str | None: ...
+    def message(self, /) -> str | None:
+        """
+        Body. Deploy key `action.email.message.alert`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkEmail:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8007,20 +10136,35 @@ class SplunkEmail:
         `model_validate` of a JSON document.
         """
     @property
-    def priority(self, /) -> str | None: ...
+    def priority(self, /) -> str | None:
+        """
+        Mail priority.
+        """
     @property
-    def send_csv(self, /) -> bool | None: ...
+    def send_csv(self, /) -> bool | None:
+        """
+        `action.email.sendcsv` as 1 or 0.
+        """
     @property
-    def send_pdf(self, /) -> bool | None: ...
+    def send_pdf(self, /) -> bool | None:
+        """
+        `action.email.sendpdf` as 1 or 0.
+        """
     @property
-    def subject(self, /) -> str | None: ...
+    def subject(self, /) -> str | None:
+        """
+        Subject line. Deploy key `action.email.subject`.
+        """
     @property
-    def to(self, /) -> str | None: ...
+    def to(self, /) -> str | None:
+        """
+        Recipients.
+        """
 
 @final
 class SplunkEmailInclude:
     """
-    `SplunkEmailInclude`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkEmailInclude`].
+    What an email includes (`SplunkEmailInclude`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8065,18 +10209,30 @@ class SplunkEmailInclude:
         `model_validate` of a JSON document.
         """
     @property
-    def results_link(self, /) -> bool | None: ...
+    def results_link(self, /) -> bool | None:
+        """
+        `action.email.include.results_link`.
+        """
     @property
-    def search_string(self, /) -> bool | None: ...
+    def search_string(self, /) -> bool | None:
+        """
+        `action.email.include.search`.
+        """
     @property
-    def trigger_condition(self, /) -> bool | None: ...
+    def trigger_condition(self, /) -> bool | None:
+        """
+        `action.email.include.trigger`.
+        """
     @property
-    def trigger_time(self, /) -> bool | None: ...
+    def trigger_time(self, /) -> bool | None:
+        """
+        `action.email.include.trigger_time`.
+        """
 
 @final
 class SplunkNotable:
     """
-    `SplunkNotable`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkNotable`].
+    Enterprise Security notable event (`SplunkNotable`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8088,9 +10244,15 @@ class SplunkNotable:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def drilldown(self, /) -> SplunkNotableDrilldown | None: ...
+    def drilldown(self, /) -> SplunkNotableDrilldown | None:
+        """
+        Drilldown search name and query.
+        """
     @property
-    def event(self, /) -> SplunkNotableEvent | None: ...
+    def event(self, /) -> SplunkNotableEvent | None:
+        """
+        Notable event title and description.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkNotable:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8125,12 +10287,15 @@ class SplunkNotable:
         `model_validate` of a JSON document.
         """
     @property
-    def security_domain(self, /) -> str | None: ...
+    def security_domain(self, /) -> str | None:
+        """
+        `action.notable.param.security_domain`, lowercased.
+        """
 
 @final
 class SplunkNotableDrilldown:
     """
-    `SplunkNotableDrilldown`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkNotableDrilldown`].
+    Drilldown search name and query (`SplunkNotableDrilldown`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8175,14 +10340,20 @@ class SplunkNotableDrilldown:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str | None: ...
+    def name(self, /) -> str | None:
+        """
+        `action.notable.param.drilldown_name`.
+        """
     @property
-    def search(self, /) -> str | None: ...
+    def search(self, /) -> str | None:
+        """
+        `action.notable.param.drilldown_search`.
+        """
 
 @final
 class SplunkNotableEvent:
     """
-    `SplunkNotableEvent`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkNotableEvent`].
+    Notable event title and description (`SplunkNotableEvent`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8194,7 +10365,10 @@ class SplunkNotableEvent:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def description(self, /) -> str | None: ...
+    def description(self, /) -> str | None:
+        """
+        `action.notable.param.rule_description`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkNotableEvent:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8229,12 +10403,15 @@ class SplunkNotableEvent:
         `model_validate` of a JSON document.
         """
     @property
-    def title(self, /) -> str | None: ...
+    def title(self, /) -> str | None:
+        """
+        `action.notable.param.rule_title`.
+        """
 
 @final
 class SplunkRisk:
     """
-    `SplunkRisk`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkRisk`].
+    Enterprise Security risk action (`SplunkRisk`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8246,7 +10423,10 @@ class SplunkRisk:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def message(self, /) -> str | None: ...
+    def message(self, /) -> str | None:
+        """
+        `action.risk.param._risk_message`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkRisk:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8281,14 +10461,20 @@ class SplunkRisk:
         `model_validate` of a JSON document.
         """
     @property
-    def risk_objects(self, /) -> list[SplunkRiskObject] | None: ...
+    def risk_objects(self, /) -> list[SplunkRiskObject] | None:
+        """
+        Each item requires `field` (string), `type` (string), and `score` (int).
+        """
     @property
-    def threat_objects(self, /) -> list[SplunkThreatObject] | None: ...
+    def threat_objects(self, /) -> list[SplunkThreatObject] | None:
+        """
+        Each item requires `field` (string) and `type` (string).
+        """
 
 @final
 class SplunkRiskObject:
     """
-    `SplunkRiskObject`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkRiskObject`].
+    A risk object (`SplunkRiskObject`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8300,7 +10486,10 @@ class SplunkRiskObject:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str: ...
+    def field(self, /) -> str:
+        """
+        Result field holding the risk object.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkRiskObject:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8335,14 +10524,20 @@ class SplunkRiskObject:
         `model_validate` of a JSON document.
         """
     @property
-    def score(self, /) -> int: ...
+    def score(self, /) -> int:
+        """
+        Risk score added to the object.
+        """
     @property
-    def type(self, /) -> str: ...
+    def type(self, /) -> str:
+        """
+        Risk object type (`system`, `user`, `other`).
+        """
 
 @final
 class SplunkSchedule:
     """
-    `SplunkSchedule`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkSchedule`].
+    When the search runs (`SplunkSchedule`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8354,11 +10549,22 @@ class SplunkSchedule:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def cron(self, /) -> str | None: ...
+    def cron(self, /) -> str | None:
+        """
+        Cron expression. Wins over `frequency` when both are set.
+        """
     @property
-    def custom_time(self, /) -> str | None: ...
+    def custom_time(self, /) -> str | None:
+        """
+        Anchor for `frequency` when the tenant mode is `custom`. Format `HHhmm` (`09h15`). Required
+        at deploy for that mode.
+        """
     @property
-    def frequency(self, /) -> str | None: ...
+    def frequency(self, /) -> str | None:
+        """
+        `Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30
+        days. Values outside the range still convert, with a warning.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkSchedule:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8396,7 +10602,7 @@ class SplunkSchedule:
 @final
 class SplunkScheduling:
     """
-    `SplunkScheduling`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkScheduling`].
+    Cron or frequency, and the search time range (`SplunkScheduling`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8408,7 +10614,10 @@ class SplunkScheduling:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def expires(self, /) -> str | None: ...
+    def expires(self, /) -> str | None:
+        """
+        Splunk `alert.expires` (`2h`, `1d`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkScheduling:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8443,16 +10652,26 @@ class SplunkScheduling:
         `model_validate` of a JSON document.
         """
     @property
-    def schedule(self, /) -> SplunkSchedule | None: ...
+    def schedule(self, /) -> SplunkSchedule | None:
+        """
+        When the search runs.
+        """
     @property
-    def timerange(self, /) -> SplunkTimerange | None: ...
+    def timerange(self, /) -> SplunkTimerange | None:
+        """
+        Window the search covers.
+        """
     @property
-    def type(self, /) -> str | None: ...
+    def type(self, /) -> str | None:
+        """
+        `Real Time` deploys `dispatch.earliest_time` and `dispatch.latest_time` as `rt`. Any other
+        non-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.
+        """
 
 @final
 class SplunkThreatObject:
     """
-    `SplunkThreatObject`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkThreatObject`].
+    A threat object (`SplunkThreatObject`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8464,7 +10683,10 @@ class SplunkThreatObject:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def field(self, /) -> str: ...
+    def field(self, /) -> str:
+        """
+        Result field holding the threat object.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkThreatObject:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8499,12 +10721,15 @@ class SplunkThreatObject:
         `model_validate` of a JSON document.
         """
     @property
-    def type(self, /) -> str: ...
+    def type(self, /) -> str:
+        """
+        Threat object type (`ip_address`, `domain`, …).
+        """
 
 @final
 class SplunkThrottling:
     """
-    `SplunkThrottling`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkThrottling`].
+    Suppression window (`SplunkThrottling`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8516,11 +10741,20 @@ class SplunkThrottling:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def duration(self, /) -> str | None: ...
+    def duration(self, /) -> str | None:
+        """
+        `alert.suppress.period`. When set, deploy also sets `alert.suppress` true.
+        """
     @property
-    def fields(self, /) -> list[str] | None: ...
+    def fields(self, /) -> list[str] | None:
+        """
+        `alert.suppress.fields`, joined with commas.
+        """
     @property
-    def group_name(self, /) -> str | None: ...
+    def group_name(self, /) -> str | None:
+        """
+        `alert.suppress.group_name`.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkThrottling:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8558,7 +10792,7 @@ class SplunkThrottling:
 @final
 class SplunkTimerange:
     """
-    `SplunkTimerange`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkTimerange`].
+    The window the search covers (`SplunkTimerange`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8570,11 +10804,21 @@ class SplunkTimerange:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def earliest(self, /) -> str | None: ...
+    def earliest(self, /) -> str | None:
+        """
+        Raw Splunk earliest time. Wins over `lookback`.
+        """
     @property
-    def latest(self, /) -> str | None: ...
+    def latest(self, /) -> str | None:
+        """
+        Raw Splunk latest time.
+        """
     @property
-    def lookback(self, /) -> str | None: ...
+    def lookback(self, /) -> str | None:
+        """
+        `Nm`, `Nh`, or `Nd`. Deploy converts it to a Splunk earliest time (`-90m@m`), including the
+        tenant skew and offset.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkTimerange:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8612,7 +10856,7 @@ class SplunkTimerange:
 @final
 class SplunkTrigger:
     """
-    `SplunkTrigger`: a frozen wrapper of [`schema::objects::platform::splunk::SplunkTrigger`].
+    Alert threshold, severity, and throttling (`SplunkTrigger`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8624,11 +10868,20 @@ class SplunkTrigger:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def comparator(self, /) -> str | None: ...
+    def comparator(self, /) -> str | None:
+        """
+        Splunk `relation` (`greater than`, `less than`, …).
+        """
     @property
-    def condition(self, /) -> str | None: ...
+    def condition(self, /) -> str | None:
+        """
+        Splunk `counttype` (`number of events`, `number of hosts`, …).
+        """
     @property
-    def custom_condition(self, /) -> str | None: ...
+    def custom_condition(self, /) -> str | None:
+        """
+        Splunk `alert_condition` search.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkTrigger:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8663,18 +10916,30 @@ class SplunkTrigger:
         `model_validate` of a JSON document.
         """
     @property
-    def severity(self, /) -> int | None: ...
+    def severity(self, /) -> int | None:
+        """
+        Splunk `alert.severity` (1–6). When omitted, deploy maps `response.alert_severity`.
+        """
     @property
-    def threshold(self, /) -> int | None: ...
+    def threshold(self, /) -> int | None:
+        """
+        Splunk `quantity`.
+        """
     @property
-    def throttling(self, /) -> SplunkThrottling | None: ...
+    def throttling(self, /) -> SplunkThrottling | None:
+        """
+        Suppression window.
+        """
     @property
-    def type(self, /) -> str | None: ...
+    def type(self, /) -> str | None:
+        """
+        `once` (any case) sets `alert.digest_mode` true. Any other value sets it false.
+        """
 
 @final
 class SysdigConfig:
     """
-    `SysdigConfig`: a frozen wrapper of [`schema::objects::platform::sysdig::SysdigConfig`].
+    Sysdig Secure or Falco rule (`SysdigConfig`).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -8687,23 +10952,53 @@ class SysdigConfig:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def append_to_rule(self, /) -> str | None: ...
+    def append_to_rule(self, /) -> str | None:
+        """
+        Name of an existing Falco or Sysdig rule this block tunes.
+        """
     @property
-    def condition(self, /) -> str | None: ...
+    def condition(self, /) -> str | None:
+        """
+        Falco condition. Required for a new rule. With `append_to_rule`, the text appended to the
+        tuned rule's condition, usually starting with `and not`. Multiline; deploy joins lines with
+        single spaces.
+        """
     @property
-    def contributors(self, /) -> list[str] | None: ...
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
     @property
-    def enabled(self, /) -> bool: ...
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
     @property
-    def exceptions(self, /) -> list[SysdigException] | None: ...
+    def exceptions(self, /) -> list[SysdigException] | None:
+        """
+        Falco exceptions.
+        """
     @property
-    def flags(self, /) -> list[str] | None: ...
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
     @property
-    def lists(self, /) -> list[SysdigList] | None: ...
+    def lists(self, /) -> list[SysdigList] | None:
+        """
+        Lists only this rule uses, expanded into the condition at deploy.
+        """
     @property
-    def macros(self, /) -> list[SysdigMacro] | None: ...
+    def macros(self, /) -> list[SysdigMacro] | None:
+        """
+        Macros only this rule uses, expanded into the condition at deploy.
+        """
     @property
-    def minimum_engine_version(self, /) -> int | None: ...
+    def minimum_engine_version(self, /) -> int | None:
+        """
+        Minimum Falco engine version the rule needs, as Sysdig's integer
+        `minimumEngineVersion`. Omitted when unset.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SysdigConfig:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8738,15 +11033,33 @@ class SysdigConfig:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
     @property
-    def output(self, /) -> str | None: ...
+    def output(self, /) -> str | None:
+        """
+        Falco output template, with `%field` references. Derived from the event source when
+        omitted.
+        """
     @property
-    def platform_schema(self, /) -> str | None: ...
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
     @property
-    def policies(self, /) -> list[str] | None: ...
+    def policies(self, /) -> list[str] | None:
+        """
+        Names of Sysdig runtime policies the rule joins. Default: the tenant
+        `policies`.
+        """
     @property
-    def priority(self, /) -> str | None: ...
+    def priority(self, /) -> str | None:
+        """
+        Falco priority: `EMERGENCY`, `ALERT`, `CRITICAL`, `ERROR`, `WARNING`, `NOTICE`,
+        `INFORMATIONAL`, or `DEBUG`. Derived from `response.alert_severity` when omitted.
+        """
     @property
     def schema(self, /) -> str | None:
         """
@@ -8759,18 +11072,32 @@ class SysdigConfig:
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def source(self, /) -> str | None: ...
+    def source(self, /) -> str | None:
+        """
+        Falco event source: `syscall` (the default), `k8s_audit`, `aws_cloudtrail`,
+        `gcp_auditlog`, `azure_platformlogs`, `okta`, `github`, or another plugin's source.
+        """
     @property
-    def status(self, /) -> str: ...
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
     @property
-    def tags(self, /) -> list[str] | None: ...
+    def tags(self, /) -> list[str] | None:
+        """
+        Extra Falco tags. Deploy adds the derived ATT&CK, maturity, and tenant tags.
+        """
     @property
-    def tenants(self, /) -> list[str] | None: ...
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
 
 @final
 class SysdigException:
     """
-    `SysdigException`: a frozen wrapper of [`schema::objects::platform::sysdig::SysdigException`].
+    A Falco exception (`SysdigException`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8782,9 +11109,18 @@ class SysdigException:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def comps(self, /) -> str | list[str] | None: ...
+    def comps(self, /) -> str | list[str] | None:
+        """
+        Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with
+        `fields`, each a Falco operator or a modified operator; default `=` for each field.
+        Single-field form: `in`, `pmatch`, `intersects`, or a modified operator (`startswith oneof`);
+        default `in`.
+        """
     @property
-    def fields(self, /) -> str | list[str]: ...
+    def fields(self, /) -> str | list[str]:
+        """
+        One Falco field (the single-field form) or a list of fields (the tuple form).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SysdigException:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8819,14 +11155,23 @@ class SysdigException:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Exception name. Names SHOULD be unique in the block: Falco warns on a repeated name
+        (`LOAD_EXCEPTION_NAME_NOT_UNIQUE`) and the engine reports it as a warning.
+        """
     @property
-    def values(self, /) -> list[Any] | None: ...
+    def values(self, /) -> list[Any] | None:
+        """
+        Tuple form: a list of rows, each a list aligned with `fields`. An item is a value or a list
+        of values; a single value under a list comparison (`in`, `pmatch`, `intersects`, or a modified
+        operator) is one value list, or the name of a list. Single-field form: a flat list of values.
+        """
 
 @final
 class SysdigList:
     """
-    `SysdigList`: a frozen wrapper of [`schema::objects::platform::sysdig::SysdigList`].
+    A block list (`SysdigList`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8838,7 +11183,10 @@ class SysdigList:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def items(self, /) -> list[str | int | float]: ...
+    def items(self, /) -> list[str | int | float]:
+        """
+        List items. An item may name another list of this block.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SysdigList:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8873,12 +11221,15 @@ class SysdigList:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        List name, matching `^[A-Za-z_][A-Za-z0-9_]*$`.
+        """
 
 @final
 class SysdigMacro:
     """
-    `SysdigMacro`: a frozen wrapper of [`schema::objects::platform::sysdig::SysdigMacro`].
+    A block macro (`SysdigMacro`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8890,7 +11241,10 @@ class SysdigMacro:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def condition(self, /) -> str: ...
+    def condition(self, /) -> str:
+        """
+        Falco condition. It may reference other macros and lists of this block.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SysdigMacro:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -8925,12 +11279,15 @@ class SysdigMacro:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Macro name, matching `^[A-Za-z_][A-Za-z0-9_]*$`.
+        """
 
 @final
 class ThreatActor:
     """
-    `ThreatActor`: a frozen wrapper of [`schema::objects::threat::ThreatActor`].
+    One attributed actor on a threat vector (the ``actors`` vocabulary).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8975,16 +11332,25 @@ class ThreatActor:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Scoped `actors::1.0` value: `att&ck::<id>` or `misp::<id>`.
+        """
     @property
-    def references(self, /) -> list[str] | None: ...
+    def references(self, /) -> list[str] | None:
+        """
+        Optional actor reference URLs.
+        """
     @property
-    def sighting(self, /) -> str | None: ...
+    def sighting(self, /) -> str | None:
+        """
+        Optional sighting note or date.
+        """
 
 @final
 class ThreatBody:
     """
-    `ThreatBody`: a frozen wrapper of [`schema::objects::threat::ThreatBody`].
+    The threat assessment body (`ThreatBody`).
     """
     __tide_fields__: Final[list[tuple[str, str]]]
     """
@@ -8996,21 +11362,45 @@ class ThreatBody:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def actors(self, /) -> list[ThreatActor] | None: ...
+    def actors(self, /) -> list[ThreatActor] | None:
+        """
+        Threat actors attributed to this vector.
+        """
     @property
-    def chaining(self, /) -> list[dict[str, str]] | None: ...
+    def chaining(self, /) -> list[dict[str, str]] | None:
+        """
+        Vector chaining relationships.
+        """
     @property
-    def cve(self, /) -> list[str] | None: ...
+    def cve(self, /) -> list[str] | None:
+        """
+        CVE identifiers the threat exploits (`CVE-2024-3400`).
+        """
     @property
-    def description(self, /) -> str: ...
+    def description(self, /) -> str:
+        """
+        Narrative description.
+        """
     @property
-    def impact(self, /) -> list[str]: ...
+    def impact(self, /) -> list[str]:
+        """
+        Impact vocabulary names (`impact::1.0`); non-empty.
+        """
     @property
-    def killchain(self, /) -> str | list[str] | None: ...
+    def killchain(self, /) -> str | list[str] | None:
+        """
+        Kill chain stage(s).
+        """
     @property
-    def leverage(self, /) -> list[str]: ...
+    def leverage(self, /) -> list[str]:
+        """
+        Leverage vocabulary names (`leverage::1.0`); non-empty.
+        """
     @property
-    def mitre_attack(self, /) -> list[str]: ...
+    def mitre_attack(self, /) -> list[str]:
+        """
+        MITRE ATT&CK technique ids (`att&ck::1.2`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ThreatBody:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -9045,18 +11435,30 @@ class ThreatBody:
         `model_validate` of a JSON document.
         """
     @property
-    def severity(self, /) -> str: ...
+    def severity(self, /) -> str:
+        """
+        Threat severity vocabulary (`severity::1.0`).
+        """
     @property
-    def surface(self, /) -> list[str]: ...
+    def surface(self, /) -> list[str]:
+        """
+        Threat surface vocabulary values (`surface::1.0`).
+        """
     @property
-    def terrain(self, /) -> str: ...
+    def terrain(self, /) -> str:
+        """
+        Explanatory narrative about where/how the threat operates.
+        """
     @property
-    def viability(self, /) -> str: ...
+    def viability(self, /) -> str:
+        """
+        Viability vocabulary (`viability::1.0`).
+        """
 
 @final
 class ThreatVector:
     """
-    `ThreatVector`: a frozen wrapper of [`schema::objects::threat::ThreatVectorV1_0`].
+    Code-first threat vector model (replaces raw TVM dict entries).
     """
     __schema_identifier__: Final[str]
     __tide_fields__: Final[list[tuple[str, str]]]
@@ -9069,9 +11471,15 @@ class ThreatVector:
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
     @property
-    def criticality(self, /) -> str: ...
+    def criticality(self, /) -> str:
+        """
+        Criticality vocabulary value.
+        """
     @property
-    def metadata(self, /) -> ObjectMetadata: ...
+    def metadata(self, /) -> ObjectMetadata:
+        """
+        Object metadata: identifier, schema, version, dates and TLP.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ThreatVector:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -9106,13 +11514,22 @@ class ThreatVector:
         `model_validate` of a JSON document.
         """
     @property
-    def name(self, /) -> str: ...
+    def name(self, /) -> str:
+        """
+        Threat vector display name.
+        """
     @property
-    def references(self, /) -> ObjectReferences | None: ...
+    def references(self, /) -> ObjectReferences | None:
+        """
+        External and internal references.
+        """
     @classmethod
     def schema_identifier(cls, /) -> str:
         """
         The canonical schema identifier (`rule::1.0`).
         """
     @property
-    def threat(self, /) -> ThreatBody: ...
+    def threat(self, /) -> ThreatBody:
+        """
+        Threat assessment body.
+        """

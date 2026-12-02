@@ -90,6 +90,11 @@ def surface() -> dict[str, object]:
                 if a.startswith("__") and a not in dir(object) and a != "__tide_fields__"
             ),
             "frozen": _frozen(cls),
+            "doc": cls.__doc__,
+            "field_docs": {
+                attribute: getattr(getattr(cls, attribute, None), "__doc__", None)
+                for attribute, _ in getattr(cls, "__tide_fields__", ())
+            },
         }
     return out
 

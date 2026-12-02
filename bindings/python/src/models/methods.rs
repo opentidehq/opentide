@@ -159,14 +159,15 @@ pub fn json_schema_options(by_alias: bool, mode: &str) -> PyResult<()> {
 ///     RuleV1_1 = schema::objects::rule::RuleV1_1, "DetectionRule_v1_1", "A rule.";
 ///     identifier = schema::objects::rule::RuleV1_1::SCHEMA_IDENTIFIER;
 ///     schema_alias = ;
-///     rule = rule;
+///     rule = RuleConfigurations;
 ///     fields { name: String = "Display name.", metadata: schema::objects::metadata::RuleMetadata = "", }
 /// }
 /// ```
 ///
 /// `identifier` (an expression, or nothing) gives the class `__schema_identifier__` and
 /// `schema_identifier()`; `schema_alias = field: type` gives it `schema`,
-/// the serialised name of `field`, as a read-only attribute; `rule = true` the
+/// the serialised name of `field`, as a read-only attribute; `rule = <class>` (the
+/// wrapper of the rule's configurations) the
 /// rule's properties (`platform_statuses`, `displayed_severity`,
 /// `alert_severity`, `platform_configs()`).
 macro_rules! py_model {
@@ -251,7 +252,6 @@ macro_rules! py_model {
             )?
 
             $(
-                #[doc = stringify!($rule)]
 
             /// Each set block's `status`, keyed by platform, in the
             /// container's order: what deploy and promotion use.
@@ -286,7 +286,7 @@ macro_rules! py_model {
 
             /// `configurations`, or a `ValueError` naming the rule when
             /// it has none.
-            fn platform_configs(&self) -> ::pyo3::PyResult<RuleConfigurations> {
+            fn platform_configs(&self) -> ::pyo3::PyResult<$rule> {
                 self.0
                     .configurations
                     .as_ref()

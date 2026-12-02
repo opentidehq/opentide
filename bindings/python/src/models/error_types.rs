@@ -5,10 +5,9 @@
 //! command line, the language server and MCP report the engine's codes.
 //! [`sdk_error_type`] is the only table in the product.
 //!
-//! The file reads nothing of Python: the model crate's tests against the
-//! retired Pydantic models' recordings keep a copy of the same table
-//! (`crates/opentide-schema/tests/support/oracle_type.rs`), and
-//! `tests/error_types.rs` of this crate holds the two equal.
+//! The file reads nothing of Python, and the model crate's tests against the
+//! retired Pydantic models' recordings include it by path
+//! (`crates/opentide-schema/src/lib.rs`, its `tests/`): one table.
 
 use opentide_schema::error::{ErrorKind, ExpectedType, ValueRule};
 
@@ -58,12 +57,6 @@ pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
         other => return other.name(),
     })
 }
-
-/// The model crate's tests read the retired Pydantic models' recordings
-/// through a copy of this table; the two are one table.
-#[cfg(test)]
-#[path = "../../../../crates/opentide-schema/tests/support/mod.rs"]
-mod oracle;
 
 #[cfg(test)]
 mod tests {
@@ -133,25 +126,5 @@ mod tests {
             sdk_error_type(ErrorKind::Constraint("graylog_schedule")),
             Some("graylog_schedule")
         );
-    }
-
-    #[test]
-    fn the_model_crates_oracle_copy_is_this_table() {
-        let mut kinds = vec![
-            ErrorKind::Syntax,
-            ErrorKind::Limit,
-            ErrorKind::Missing,
-            ErrorKind::UnknownKey,
-            ErrorKind::Constraint("graylog_schedule"),
-        ];
-        kinds.extend(ExpectedType::ALL.iter().map(|&t| ErrorKind::InvalidType(t)));
-        kinds.extend(ValueRule::ALL.iter().map(|&r| ErrorKind::InvalidValue(r)));
-        for kind in kinds {
-            assert_eq!(
-                sdk_error_type(kind),
-                super::oracle::sdk_error_type(kind),
-                "{kind:?}"
-            );
-        }
     }
 }

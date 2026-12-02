@@ -16,6 +16,7 @@
     reason = "helpers of the tests: a fixture that does not parse fails them"
 )]
 
+#[path = "../../../bindings/python/src/models/error_types.rs"]
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};

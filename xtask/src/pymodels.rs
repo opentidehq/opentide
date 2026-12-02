@@ -6,8 +6,8 @@
 //! The binding's `py_model!` macro writes the class from one row of the file
 //! (the methods are written once, in the binding); a field's type is lifted
 //! to its Python-facing one by the binding's `Lift`. This module lists the
-//! types the binding wraps ([`MODELS`]), the types that are values and not
-//! classes ([`LEAVES`]: the literal enums and the unions, each with the
+//! types the binding wraps (`models()`), the types that are values and not
+//! classes (`leaves()`: the literal enums and the unions, each with the
 //! stub's type for it) and resolves each field type's names to paths.
 //! `cargo xtask codegen --check` holds the file current; a type a model uses
 //! and neither list names fails the generation with the model and field.
@@ -492,7 +492,11 @@ pub fn generate() -> Result<String> {
             writeln!(fields, "        {}: {ty} = {doc:?},", ident(attribute))?;
         }
         writeln!(out, "    schema_alias = {alias};")?;
-        writeln!(out, "    rule = {};", if model.rule { "rule" } else { "" })?;
+        writeln!(
+            out,
+            "    rule = {};",
+            if model.rule { "RuleConfigurations" } else { "" }
+        )?;
         writeln!(out, "    fields {{\n{fields}    }}")?;
         writeln!(out, "}}\n")?;
     }
@@ -503,7 +507,7 @@ pub fn generate() -> Result<String> {
     )?;
     writeln!(
         out,
-        "/// [`ValidationError`](super::ValidationError). `_native` exports it as a submodule."
+        "/// [`ValidationError`]. The binding exports it as a submodule."
     )?;
     writeln!(
         out,
@@ -591,6 +595,21 @@ mod tests {
         classes.dedup();
         assert_eq!(before, classes.len(), "a class name is listed twice");
         generate().expect("every field type of every model resolves");
+    }
+
+    #[test]
+    fn every_registered_revision_has_a_class_with_its_identifier() {
+        let models = models();
+        for revision in opentide_schema::revisions::REVISIONS {
+            let Some(model) = models.iter().find(|model| model.class == revision.model) else {
+                panic!("{} ({}) has no class", revision.model, revision.identifier);
+            };
+            assert!(
+                model.identifier != Identifier::No,
+                "{} is a revision and its class has no __schema_identifier__",
+                revision.model
+            );
+        }
     }
 
     #[test]

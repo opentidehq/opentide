@@ -29,11 +29,6 @@ mod lift;
 mod methods;
 pub(crate) mod read;
 
-#[allow(
-    unused_imports,
-    reason = "the SDK's one table of error names, read by the binding's tests"
-)]
-pub use error_types::sdk_error_type;
 pub use errors::ValidationErrorClass;
 pub use generated::models;
 
