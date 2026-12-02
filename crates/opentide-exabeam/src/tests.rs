@@ -290,6 +290,13 @@ fn deep_nesting_is_a_parse_error_not_a_crash() {
     assert!(found.contains(&codes::EXABEAM_PARSE_ERROR), "{found:?}");
     let nots = format!("{}a:\"b\"", "NOT ".repeat(5000));
     assert!(codes_of(&nots, Profile::Rule).contains(&codes::EXABEAM_PARSE_ERROR));
+    // FOREACH in a FOREACH's body, which overflowed the stack.
+    let foreach = format!("a:b | {}", "FOREACH a [".repeat(50_000));
+    let found = codes_of(&foreach, Profile::Search);
+    assert!(found.contains(&codes::EXABEAM_PARSE_ERROR), "{found:?}");
+    assert!(!crate::analyze(&foreach).diagnostics.is_empty());
+    let within = format!("a:b | {}c{}", "FOREACH a [".repeat(150), "]".repeat(150));
+    assert!(!codes_of(&within, Profile::Search).contains(&codes::EXABEAM_PARSE_ERROR));
     // A long flat query is fine.
     let wide = vec![r#"process_name:"a.exe""#; 3000].join(" OR ");
     assert!(codes_of(&wide, Profile::Rule).is_empty());
