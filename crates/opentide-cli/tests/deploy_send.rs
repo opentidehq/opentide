@@ -8145,3 +8145,145 @@ fn interleaved_rule_lines_each_come_under_their_tenants_header() {
     );
     assert_eq!(rows(&sent).len(), 4, "{stderr}");
 }
+
+/// A deployer that opens and deploys every request, answering the id
+/// `remote`, and keeps what it was asked.
+struct StandIn {
+    id: &'static str,
+    remote: &'static str,
+    opened: std::sync::atomic::AtomicUsize,
+    seen: Mutex<Vec<(String, Operation)>>,
+}
+
+impl Deployer for StandIn {
+    fn open<'a>(&'a self, _: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
+        self.opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn deploy<'a>(
+        &'a self,
+        _: TenantContext<'a>,
+        request: &'a DeployRequest,
+    ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((request.rule_id.clone(), request.operation));
+        let id = (request.operation != Operation::Delete).then(|| self.remote.to_owned());
+        deploying(async move { Ok(DeployOutcome::new(id, request.operation)) })
+    }
+}
+
+/// [`StandIn`], as a registered platform.
+struct StandInPlatform(&'static StandIn);
+
+impl Platform for StandInPlatform {
+    fn id(&self) -> &'static str {
+        self.0.id
+    }
+
+    fn deployer(&self) -> Option<&dyn Deployer> {
+        Some(self.0)
+    }
+}
+
+/// Sysdig, SentinelOne, Bitdefender, Datadog and Exabeam send through the deployer their
+/// platform has in the run's registry (#1954): the run opens the tenant with
+/// it once and sends each rule on it, where each platform's sender used to
+/// make its connector itself. The registry here holds a stand-in, so a send
+/// that still reached the real connector would meet its unreachable host.
+#[test]
+fn the_registrys_deployer_sends_the_rules_of_the_platforms_that_made_their_own() {
+    let uuid = "00000000-0000-4000-8099-0000000000a1";
+    let sysdig = "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    condition: \
+                  spawned_process and container\n    tags: [container]\n";
+    for (platform, setup, block, remote) in [
+        (
+            "sysdig",
+            "ssl = true\nurl = \"https://sysdig-tenant.invalid/\"\napi_token = \
+             \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            sysdig.to_owned(),
+            "17",
+        ),
+        (
+            "sentinel_one",
+            S1_SETUP,
+            s1_block("STAGING"),
+            "1900000000000000001",
+        ),
+        (
+            "bitdefender",
+            BITDEFENDER_SETUP,
+            bitdefender_block(false),
+            "aaaaaaaaaaaaaaaaaaaaaaaa",
+        ),
+        (
+            "datadog",
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"https://datadog.invalid/\"\n[tenants.setup.notifications]\nsoc = \
+             \"@slack-soc\"\n",
+            DATADOG_BLOCK.to_owned(),
+            "abc-def-ghi",
+        ),
+        (
+            "exabeam",
+            "region = \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\nclient_secret = \
+             \"$EXABEAM_CLIENT_SECRET\"\napi_url = \"https://exabeam.invalid/\"\n",
+            EXABEAM_BLOCK.to_owned(),
+            "0f8fad5b-d9cb-469f-a165-70867728950e",
+        ),
+    ] {
+        let ws = workspace(
+            platform,
+            "lab",
+            setup,
+            &[("a.yaml", rule("Recorded rule", uuid, "Recorded.", &block))],
+        );
+        let recording: &'static StandIn = Box::leak(Box::new(StandIn {
+            id: platform,
+            remote,
+            opened: std::sync::atomic::AtomicUsize::new(0),
+            seen: Mutex::new(Vec::new()),
+        }));
+        let mut registry = Registry::new();
+        registry
+            .register(Box::new(StandInPlatform(recording)))
+            .unwrap();
+        let env = Env::from_pairs([
+            ("SYSDIG_SECURE_API_TOKEN", "token"),
+            ("S1_API_TOKEN", "token"),
+            ("DD_API_KEY", "api"),
+            ("DD_APP_KEY", "app"),
+            ("EXABEAM_CLIENT_ID", "id"),
+            ("EXABEAM_CLIENT_SECRET", "secret"),
+        ]);
+        let (sent, stderr) = deploy(ws.path(), platform, &env, &registry, 0);
+        assert_eq!(
+            rows(&sent),
+            vec![("deployed".to_owned(), None)],
+            "{platform}: {stderr}"
+        );
+        assert_eq!(
+            recording.opened.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "{platform}"
+        );
+        let operations: Vec<Operation> = recording
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, operation)| *operation)
+            .collect();
+        assert_eq!(operations, [Operation::Create], "{platform}");
+        // The id the stand-in gave is the one deployment state keeps.
+        let shard = std::fs::read_to_string(
+            ws.path()
+                .join(format!(".opentide/states/deployment/{uuid}.json")),
+        )
+        .unwrap();
+        assert!(shard.contains(&format!("\"lab\": \"{remote}\"")), "{shard}");
+    }
+}
