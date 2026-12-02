@@ -293,7 +293,7 @@ fn list_len(ctx: &Context, name: &str) -> usize {
 /// context's lists are expanded as Falco does. `None` when it does not parse.
 pub fn check_position_names(text: &str, ctx: &Context) -> Option<Vec<String>> {
     let expanded = expand_lists(text, ctx);
-    let ast = parser::parse(&expanded.text).ok()?;
+    let ast = crate::lower::parse_plain(&expanded.text).ok()?;
     let mut out = Vec::new();
     collect_identifiers(&ast, &mut out);
     Some(out.into_iter().map(|(name, _)| name).collect())

@@ -815,12 +815,13 @@ mod event_code_tests {
     }
 
     /// One parse per analysis (#1612): the tree serves the highlighting and
-    /// the checks, and holds libsinsp's refusal of a text, its message and
-    /// cursor; libsinsp's parser reads only what the tree cannot stand for (a
-    /// text list expansion rewrote, a tuning's appended text). It read each condition three times, and the
-    /// tree a fourth. Every `parser::parse` call counts (`parser::PARSES`),
-    /// but for the macros resolved to event codes, each counted once on its
-    /// own (`each_macro_is_parsed_once`).
+    /// the checks, holds libsinsp's refusal of a text (its message and
+    /// cursor), and reads a tuning's fragment after the tuned rule's
+    /// condition; libsinsp's parser no longer runs. Before #1612 the parser
+    /// read each condition three times, and the tree a fourth. A text list
+    /// expansion rewrote is a second text, which Falco parses too: a second
+    /// tree. The macros resolved to event codes are counted on their own
+    /// (`each_macro_is_parsed_once`).
     #[test]
     fn one_parse_per_analysis() {
         let count = |text: &str, ctx: &Context| {
@@ -832,8 +833,8 @@ mod event_code_tests {
             let result = analyze_with(text, ctx);
             assert!(!result.tokens.is_empty(), "{text}");
             (
-                cst::TREE_PARSES.get() - trees,
-                parser::PARSES.get() - parses - (MACRO_PARSES.get() - macros),
+                cst::TREE_PARSES.get() - trees - (MACRO_PARSES.get() - macros),
+                parser::PARSES.get() - parses,
             )
         };
         let plain = Context::default();
@@ -846,14 +847,14 @@ mod event_code_tests {
                 "spawned_process and not proc.name in (shell_binaries)",
                 &plain
             ),
-            (1, 1)
+            (2, 0)
         );
         assert_eq!(count("spawned_process and proc.name = (", &plain), (1, 0));
         let tuning = Context {
             append: Some(true),
             ..Context::default()
         };
-        assert_eq!(count("and proc.name = bash", &tuning), (1, 1));
+        assert_eq!(count("and proc.name = bash", &tuning), (1, 0));
     }
 
     /// One walk per analysis (ADR 0014 §5a): the highlight reads the walk of

@@ -128,23 +128,13 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         )
     };
 
-    // libsinsp's AST of the text before list expansion: read off the tree
-    // where it can be, parsed otherwise (`lower`). Where libsinsp refuses the
-    // text, the tree holds its message and cursor (`cst::Refusal`).
-    let original = match (
-        &tree.2,
-        prefix
-            .is_empty()
-            .then(|| lower::lower(tree, text))
-            .flatten(),
-    ) {
-        (Some(refusal), _) => Err(parser::ParseError {
-            message: refusal.message(text),
-            offset: refusal.offset + prefix.len(),
-        }),
-        (None, Some(ast)) => Ok(ast),
-        (None, None) => parser::parse(&full),
-    };
+    // libsinsp's AST of the text before list expansion, read off the tree,
+    // or its refusal, its message and cursor (`lower`, `cst::Refusal`); in
+    // the text libsinsp reads, the tuned rule's condition before a fragment.
+    let original = lower::lower(tree, text).map_err(|e| parser::ParseError {
+        offset: e.offset + prefix.len(),
+        ..e
+    });
     if let Some(misplaced) = original
         .as_ref()
         .ok()
@@ -163,7 +153,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     let expanded = expand_lists(&full, ctx);
     // Falco parses the text after expansion; when no list expanded, that is
     // the text already read.
-    let after = (expanded.text != full).then(|| parser::parse(&expanded.text));
+    let after = (expanded.text != full).then(|| lower::parse_plain(&expanded.text));
     let ast = match after.as_ref().unwrap_or(&original) {
         Ok(ast) => ast,
         Err(e) => {
@@ -274,7 +264,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             .filter(|rule| rule.source == ctx.source())
             .and_then(|rule| {
                 let combined = format!("{} {text}", rule.condition);
-                parser::parse(&expand_lists(&combined, ctx).text).ok()
+                lower::parse_plain(&expand_lists(&combined, ctx).text).ok()
             })
     } else {
         None

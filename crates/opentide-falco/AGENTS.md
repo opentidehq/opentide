@@ -30,11 +30,12 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
   `cst.rs`'s tree, and `check::walk` visits each of its elements once (`walk_once`, held by
   `one_walk_visits_each_element_once`); the checks
   through the typed AST of `src/falco.ungram` (`cargo xtask codegen`), which `lower.rs` turns into
-  libsinsp's AST. Where libsinsp refuses a text, the parse records its refusal
-  (`cst::Refusal`): libsinsp's message and cursor, byte for byte, which `check.rs` reports
-  (`tests/tree_verdicts.rs`). `parser` runs only where the tree cannot stand for it: the lexing
-  differences `lower.rs` lists, and, decided in `check.rs`, a text list expansion rewrote and a
-  tuning's appended text. `tests/lowering.rs` holds the two to the same AST.
+  libsinsp's AST, a tuning's fragment after the tuned rule's condition. Where libsinsp refuses a
+  text, the parse records its refusal (`cst::Refusal`): libsinsp's message and cursor, byte for
+  byte, which `check.rs` reports (`tests/tree_verdicts.rs`). Every reader of a condition (the
+  checks, the event types of a macro, an exception, the loader) goes through `lower::parse`;
+  `parser` runs in no analysis, and `tests/lowering.rs` holds the lowering to it. A text list
+  expansion rewrote is a second text, as in Falco, and a second tree.
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
 - Falco findings are `opentide_core::Diagnostic`s with codes from `opentide_core::codes`; no error enum of its own.
 - `parser` follows libsinsp's `parser.cpp` step for step, error messages included; libs' own parser and compiler tests (`crates/testdata/conformance/libsinsp/`) all agree.

@@ -278,12 +278,17 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError
 pub const MAX_DEPTH: u32 = cst::MAX_DEPTH;
 
 /// libsinsp's AST of `source` read off its tree, as the analysis reads it,
-/// or `None` where the analysis runs libsinsp's parser instead: what
-/// `tests/lowering.rs` holds to [`parser::parse`]. Not part of the API.
+/// or its refusal (message and cursor): what `tests/lowering.rs` holds to
+/// libsinsp's parser. A tuning's fragment is read after the tuned rule's
+/// condition, unless `plain`. Not part of the API.
 #[doc(hidden)]
-#[must_use]
-pub fn debug_lower(source: &str) -> Option<parser::Expr> {
-    lower::lower(&cst::parse(source), source)
+pub fn debug_lower(source: &str, plain: bool) -> Result<parser::Expr, (String, usize)> {
+    if plain {
+        lower::parse_plain(source)
+    } else {
+        lower::parse(source)
+    }
+    .map_err(|r| (r.message, r.offset))
 }
 
 /// libsinsp's refusal of `source`, read off its parse: its message and its
