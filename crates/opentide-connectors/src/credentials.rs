@@ -164,7 +164,15 @@ pub const fn keys(platform: PlatformId) -> Option<Keys> {
     let (client, keys): (&'static str, &'static [&'static str]) = match platform {
         PlatformId::MicrosoftDefender => (
             "Microsoft Graph",
-            &["tenant_id", "client_id", "client_secret"],
+            &[
+                "tenant_id",
+                "client_id",
+                "client_secret",
+                "federated_token",
+                "federated_token_file",
+                "oidc_request_url",
+                "oidc_request_token",
+            ],
         ),
         PlatformId::Crowdstrike => ("CrowdStrike", &["client_id", "client_secret"]),
         PlatformId::SentinelOne => ("SentinelOne", &["url", "api_token"]),
@@ -174,7 +182,15 @@ pub const fn keys(platform: PlatformId) -> Option<Keys> {
         PlatformId::CarbonBlackCloud => ("CBC", &["url", "org_key", "token"]),
         PlatformId::Sentinel => (
             "Azure",
-            &["azure_tenant_id", "azure_client_id", "azure_client_secret"],
+            &[
+                "azure_tenant_id",
+                "azure_client_id",
+                "azure_client_secret",
+                "azure_federated_token",
+                "azure_federated_token_file",
+                "azure_oidc_request_url",
+                "azure_oidc_request_token",
+            ],
         ),
         PlatformId::Graylog => ("Graylog", &["url", "token"]),
         PlatformId::Sysdig
@@ -209,7 +225,7 @@ mod tests {
         );
         assert_eq!(
             keys(PlatformId::MicrosoftDefender).map(|found| found.keys.len()),
-            Some(3)
+            Some(7)
         );
         assert_eq!(
             keys(PlatformId::Splunk).map(|found| found.keys),
@@ -221,7 +237,7 @@ mod tests {
         );
         assert_eq!(
             keys(PlatformId::Sentinel).map(|found| found.keys.len()),
-            Some(3)
+            Some(7)
         );
         assert_eq!(
             keys(PlatformId::Graylog),

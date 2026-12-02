@@ -62,12 +62,12 @@ pub(crate) fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeR
                 K::UnquotedLiteral => {
                     diagnostics.extend(embedded_not(&node, source, &lines));
                     if !glued(&node)
-                        && let Some(d) = lucene_syntax(&node, source, &lines)
+                        && let Some((d, sign)) = lucene_syntax(&node, source, &lines)
                     {
                         if first_error.is_none() {
-                            diagnostics.push(d.clone());
+                            diagnostics.push(d);
                         }
-                        lucene_signals.push(d);
+                        lucene_signals.push(sign);
                     }
                     diagnostics.extend(unquoted_escapes(&node, source, &lines));
                     diagnostics.extend(question_mark(&node, source, &lines));
@@ -260,29 +260,60 @@ fn embedded_not(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Optio
     )
 }
 
+/// A kind of Lucene syntax KQL reads as text: what `looks_like_lucene` counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LuceneSign {
+    Range,
+    Exists,
+    Prefix,
+    AndOr,
+    Regex,
+    FuzzyOrBoost,
+}
+
+impl LuceneSign {
+    /// How the `looks_like_lucene` warning names it.
+    fn named(self) -> &'static str {
+        match self {
+            Self::Range => "ranges",
+            Self::Exists => "`_exists_`",
+            Self::Prefix => "`+`/`-` prefixes",
+            Self::AndOr => "`&&`/`||`",
+            Self::Regex => "a regular expression",
+            Self::FuzzyOrBoost => "fuzzy or boost suffixes",
+        }
+    }
+}
+
 /// Lucene syntax KQL parses as literal text, so the rule silently matches
-/// something else. Ranges, `_exists_`, and prefix operators are warnings;
-/// regex and fuzzy/boost shapes are hints, because paths and 8.3 names look
-/// alike.
-fn lucene_syntax(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+/// something else, and the kind of it found. Ranges, `_exists_`, and prefix
+/// operators are warnings; regex and fuzzy/boost shapes are hints, because
+/// paths and 8.3 names look alike.
+fn lucene_syntax(
+    node: &SyntaxNode,
+    source: &str,
+    lines: &LineIndex<'_>,
+) -> Option<(Diagnostic, LuceneSign)> {
     let literal = text(node.text_range(), source);
     let in_field = node.parent().is_some_and(|p| p.kind() == K::Field);
     let span = node_span(node.text_range());
-    let diagnostic = |severity: Severity, message: &str| {
+    let diagnostic = |severity: Severity, sign: LuceneSign, message: &str| {
         let mut d = Diagnostic::warning(codes::KUERY_LUCENE_SYNTAX, message, range(lines, span));
         d.severity = severity;
-        Some(d)
+        Some((d, sign))
     };
     let trimmed = literal.trim();
     if in_field {
         if literal == "_exists_" {
             diagnostic(
                 Severity::Warning,
+                LuceneSign::Exists,
                 "`_exists_:field` is Lucene; in KQL write `field:*`",
             )
         } else if literal.starts_with(['+', '-', '!']) {
             diagnostic(
                 Severity::Warning,
+                LuceneSign::Prefix,
                 "`+`, `-`, and `!` prefixes are Lucene; KQL reads them as part of the field name. Use `not field:value`",
             )
         } else {
@@ -293,21 +324,25 @@ fn lucene_syntax(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Opti
     {
         diagnostic(
             Severity::Warning,
+            LuceneSign::Range,
             "`[a TO b]` is a Lucene range; KQL searches it as text. Use `field >= a and field <= b`",
         )
     } else if matches!(trimmed, "&&" | "||") {
         diagnostic(
             Severity::Warning,
+            LuceneSign::AndOr,
             "`&&` and `||` are Lucene; KQL uses `and` and `or`",
         )
     } else if looks_like_regex(trimmed) {
         diagnostic(
             Severity::Hint,
+            LuceneSign::Regex,
             "`/regex/` is Lucene; KQL has no regular expressions and searches it as text",
         )
     } else if fuzzy_or_boost(trimmed) {
         diagnostic(
             Severity::Hint,
+            LuceneSign::FuzzyOrBoost,
             "`~` (fuzzy, proximity) and `^` (boost) are Lucene; KQL searches them as text",
         )
     } else {
@@ -489,28 +524,14 @@ fn looks_like_lucene(
     lucene_only: bool,
     source: &str,
     lines: &LineIndex<'_>,
-    found: &[Diagnostic],
+    found: &[LuceneSign],
 ) -> Option<Diagnostic> {
     let mut signals: Vec<&str> = Vec::new();
-    for d in found
-        .iter()
-        .filter(|d| d.code == codes::KUERY_LUCENE_SYNTAX)
-    {
-        let kind = if d.message.contains("TO b") {
-            "ranges"
-        } else if d.message.contains("_exists_") {
-            "`_exists_`"
-        } else if d.message.starts_with("`+`") {
-            "`+`/`-` prefixes"
-        } else if d.message.starts_with("`&&`") {
-            "`&&`/`||`"
-        } else if d.message.contains("/regex/") {
-            "a regular expression"
-        } else {
-            "fuzzy or boost suffixes"
-        };
-        if !signals.contains(&kind) {
-            signals.push(kind);
+    let mut seen: Vec<LuceneSign> = Vec::new();
+    for &sign in found {
+        if !seen.contains(&sign) {
+            seen.push(sign);
+            signals.push(sign.named());
         }
     }
     // Kibana rejects the text, and the Lucene grammar accepts it.

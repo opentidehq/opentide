@@ -622,3 +622,32 @@ fn an_error_records_the_nodes_it_was_recorded_in() {
     assert_eq!(within, [vec![ROOT, GROUP], vec![ROOT]]);
     assert_eq!(parse.errors[0].gap, parse.errors[1].gap, "the same gap");
 }
+
+/// `Parser::expected` words "expected *what*" and says so on the error; every other way of
+/// recording one leaves `says_expected` off, whatever its wording.
+#[test]
+fn an_expected_error_says_so_on_the_error() {
+    let source = "a b";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    let root = p.start();
+    p.expected("a name");
+    p.error("expected by hand");
+    p.expect(R, "expected by expect");
+    p.bump();
+    root.complete(&mut p, ROOT);
+    let parse = build(&input, p.finish());
+    let said: Vec<_> = parse
+        .errors
+        .iter()
+        .map(|e| (e.message.as_str(), e.says_expected))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("expected a name", true),
+            ("expected by hand", false),
+            ("expected by expect", false)
+        ]
+    );
+}

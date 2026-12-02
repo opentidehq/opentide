@@ -4,7 +4,7 @@
 use opentide_compile::Json as CJson;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
-    DeployError, DeployOutcome, DeployRequest, DeployScope, Deployer, Operation,
+    DeployError, DeployOutcome, DeployRequest, DeployScope, Operation,
 };
 use opentide_schema::platforms::PlatformId;
 
@@ -28,8 +28,8 @@ impl Sender<'_, '_> {
     /// One tenant's rules of [`elastic`](Self::elastic).
     fn elastic_tenant(&mut self, batch: &Batch, log: &mut DeployLog<'_>) -> Result<(), Raised> {
         const PLATFORM: &str = PlatformId::Elastic.as_str();
-        let opener = opentide_connectors::elastic::Elastic;
-        let Some(connection) = self.open_or_fail(PLATFORM, batch, log, &opener)? else {
+        let deployer = self.deployer(PLATFORM)?;
+        let Some(connection) = self.open_or_fail(PLATFORM, batch, log, deployer)? else {
             return Ok(());
         };
         let mut tenant_state = ElasticTenant {
@@ -106,7 +106,7 @@ impl Sender<'_, '_> {
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
         const PLATFORM: &str = PlatformId::Elastic.as_str();
-        use opentide_connectors::elastic::{Elastic, FAILURE_EVENTS};
+        use opentide_connectors::elastic::FAILURE_EVENTS;
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
         let Some(raw) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
@@ -137,8 +137,9 @@ impl Sender<'_, '_> {
             }
         };
         let context = self.context(connection);
+        let engine = self.deployer(PLATFORM)?;
         let deployed = self
-            .block(async { Ok(Elastic.deploy(context, &request).await) })
+            .block(async { Ok(engine.deploy(context, &request).await) })
             .unwrap_or_else(|error| {
                 let mut failed = DeployError::from(error);
                 failed.scope = DeployScope::Tenant;

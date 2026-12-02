@@ -527,6 +527,17 @@ pub fn runner_owned(name: &str) -> bool {
     NAMES.contains(&upper.as_str()) || PREFIXES.iter().any(|prefix| upper.starts_with(prefix))
 }
 
+/// Whether `name` is one of the two variables a GitHub Actions job with
+/// `id-token: write` gets from the runner, which a tenant that signs in with
+/// an OpenID Connect token (`auth = "oidc"`) names on purpose
+/// (`ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`). They
+/// stay [`runner_owned`], so a pipeline never maps them from the secret
+/// store, but a tenant naming them is not a mistake to warn about.
+pub fn identity_token_request(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper == "ACTIONS_ID_TOKEN_REQUEST_URL" || upper == "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+}
+
 /// The variables a configuration file's string values name as a whole
 /// (`$NAME` or `${NAME}`), anywhere in it, sorted: what `sharing.toml`'s
 /// destinations read from the environment. A file that is not TOML names
@@ -1456,6 +1467,17 @@ mod tests {
             ["MISP_API_KEY", "MISP_URL", "OTHER"]
         );
         assert!(env_references("not toml [").is_empty());
+        // A tenant's OpenID Connect token request is the runner's, named on purpose.
+        for request in [
+            "ACTIONS_ID_TOKEN_REQUEST_URL",
+            "actions_id_token_request_token",
+        ] {
+            assert!(
+                runner_owned(request) && identity_token_request(request),
+                "{request}"
+            );
+        }
+        assert!(!identity_token_request("ACTIONS_RUNTIME_TOKEN"));
         for owned in [
             "PATH",
             "home",

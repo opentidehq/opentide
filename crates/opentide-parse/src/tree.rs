@@ -14,6 +14,9 @@ pub struct SyntaxError {
     pub message: String,
     /// The kinds the parser looked for.
     pub expected: TokenSet,
+    /// Whether the message itself says what was expected ("expected a
+    /// name"), as [`Parser::expected`](crate::Parser::expected) records it.
+    pub says_expected: bool,
     /// From the end of the last token before the error to the start of the
     /// token after it: the error sits in this gap (its trivia).
     pub gap: TextRange,
@@ -115,6 +118,7 @@ pub(crate) fn build_or_fallback(
         kind: ErrorKind::Unbalanced,
         message: UNBALANCED.to_owned(),
         expected: TokenSet::EMPTY,
+        says_expected: false,
         gap: TextRange::empty(TextSize::from(0)),
         within: Vec::new(),
     });
@@ -201,6 +205,7 @@ fn replay(
                                 "the syntax tree nests deeper than {max_tree_depth} nodes"
                             ),
                             expected: TokenSet::EMPTY,
+                            says_expected: false,
                             gap: gap(input, next, last_end),
                             within: kinds.clone(),
                         });
@@ -235,11 +240,13 @@ fn replay(
                 kind,
                 message,
                 expected,
+                says_expected,
             } => {
                 errors.push(SyntaxError {
                     kind,
                     message,
                     expected,
+                    says_expected,
                     gap: gap(input, next, last_end),
                     within: kinds.clone(),
                 });
@@ -331,6 +338,7 @@ mod tests {
             kind: ErrorKind::Syntax,
             message: String::new(),
             expected: TokenSet::EMPTY,
+            says_expected: false,
             gap: TextRange::new(start.into(), end.into()),
             within: Vec::new(),
         };

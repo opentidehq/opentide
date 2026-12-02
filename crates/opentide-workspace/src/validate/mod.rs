@@ -2219,6 +2219,46 @@ impl Workspace {
 mod tests {
     use super::*;
 
+    /// #1950: `model_codes` reads a coded model's codes back out of the
+    /// `schema_validation` message the schema writes with
+    /// `platform::codes_message`, so the two must agree: what the schema
+    /// writes (the codes sorted and joined, with the detail the model adds
+    /// after them) is what is read back, and a message that is not one gives
+    /// none. The codes stay in the message, not in a field of the finding:
+    /// `Diagnostic` is the facade's exhaustive struct and its `context` is
+    /// the JSON output, so a new field or key would change the API or the
+    /// output.
+    #[test]
+    fn the_codes_a_model_writes_are_the_ones_read_back() {
+        use opentide_schema::objects::platform::codes_message;
+        let cases: [(&[&str], &str); 5] = [
+            (&["yara_include"], ""),
+            (&["harfanglab_sigma_level", "yara_include"], ""),
+            (&["a", "b2", "c_d"], " (rule 'x': the name is a keyword)"),
+            (&["elastic_x"], " (`14d` is not a duration)"),
+            (&["yara_include", "yara_import"], ": details after a colon"),
+        ];
+        for (codes, detail) in cases {
+            let set: BTreeSet<&str> = codes.iter().copied().collect();
+            let message = format!("{}{detail}", codes_message("HarfangLabConfig", &set));
+            let issue = Diagnostic::error("schema_validation", message.as_str());
+            let mut sorted = codes.to_vec();
+            sorted.sort_unstable();
+            assert_eq!(model_codes(&issue), sorted, "{message}");
+        }
+        // Not a model's message, or not a schema_validation finding.
+        let other = Diagnostic::error("schema_validation", "Field required");
+        assert!(model_codes(&other).is_empty());
+        let other = Diagnostic::error(
+            "invalid_ref",
+            "HarfangLabConfig validation failed with code(s): yara_include",
+        );
+        assert!(model_codes(&other).is_empty());
+        // Bitdefender reports each YARA code as its own finding.
+        let own = Diagnostic::error("bitdefender_yara_include", "included");
+        assert_eq!(model_codes(&own), ["bitdefender_yara_include"]);
+    }
+
     /// #1945: `graylog_title_duplicate`, `exabeam_name_duplicate` and
     /// `google_secops_name_duplicate` index the rules once and find each by its UUID, so their work grows with the
     /// rules, not with their square (a scan of every rule per rule).

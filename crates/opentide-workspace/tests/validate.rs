@@ -285,6 +285,31 @@ mod validate {
         assert!(found[0].fix.is_none());
     }
 
+    /// #1950: annotate words a missing key from the schema's own message for
+    /// it (`from_node::messages::FIELD_REQUIRED`), not from a copy of its text.
+    #[test]
+    fn a_missing_key_is_worded_from_the_schemas_message() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!("metadata:\n  uuid: {U1}\n  schema: rule::1.1\n"),
+        );
+        let validation = run(&fs, &Options::default());
+        let found: Vec<_> = with_code(&validation, "schema_validation")
+            .into_iter()
+            .filter(|d| d.field_path == ["name"])
+            .collect();
+        assert_eq!(found.len(), 1, "{:?}", all(&validation));
+        assert_eq!(
+            found[0].message,
+            opentide_schema::from_node::messages::FIELD_REQUIRED
+        );
+        assert_eq!(
+            found[0].headline.as_deref(),
+            Some("missing required field \"name\"")
+        );
+    }
+
     #[test]
     fn a_file_that_does_not_exist_is_file_not_found() {
         let fs = workspace();
@@ -1229,6 +1254,56 @@ mod validate {
                 "{finding:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_file_that_does_not_load_is_helped_by_why_it_did_not() {
+        // The help follows the kind of failure (a repeated key, a tab, an empty
+        // file, bytes that are not UTF-8), not the words the failure is reported in.
+        let fs = workspace();
+        fs.write("/ws/objects/rules/dup.yaml", "name: A\nname: B\n");
+        fs.write("/ws/objects/rules/tab.yaml", "name: A\n\tindent: tab\n");
+        fs.write("/ws/objects/rules/quoted.yaml", "a:\n  b: \"x\n\ty\"\n");
+        fs.write("/ws/objects/rules/empty.yaml", "# nothing yet\n");
+        fs.write("/ws/objects/rules/list.yaml", "- a\n- b\n");
+        fs.write("/ws/objects/rules/broken.yaml", "name: [A\n");
+        fs.write("/ws/objects/rules/latin.yaml", b"name: caf\xe9\n".to_vec());
+        let validation = run(&fs, &Options::default());
+        let helps: std::collections::BTreeMap<String, Option<String>> =
+            with_code(&validation, "yaml_parse")
+                .into_iter()
+                .map(|finding| {
+                    let path = finding.path.clone().unwrap_or_default();
+                    let note = finding
+                        .notes
+                        .iter()
+                        .find(|(kind, _)| kind == "help")
+                        .map(|(_, text)| text.clone());
+                    (path, finding.help.clone().or(note))
+                })
+                .collect();
+        let spaces = "indent with spaces: YAML does not allow a tab in indentation";
+        let general = "look at the indentation, a missing ':' or an unclosed quote at or just before this position";
+        let help = |name: &str| helps[&format!("objects/rules/{name}.yaml")].as_deref();
+        assert_eq!(
+            help("dup"),
+            Some("keep one of the two: a mapping holds each key once")
+        );
+        assert_eq!(help("tab"), Some(spaces));
+        assert_eq!(help("quoted"), Some(spaces));
+        assert_eq!(
+            help("empty"),
+            Some("fill it in from a template with opentide new, or delete it")
+        );
+        assert_eq!(
+            help("list"),
+            Some("an object file is one mapping of keys such as name, metadata and description")
+        );
+        assert_eq!(help("broken"), Some(general));
+        assert_eq!(
+            help("latin"),
+            Some("re-save it as UTF-8; most editors offer the encoding under Save As")
+        );
     }
 
     fn narrowed(fs: &Arc<MemoryFs>, check: Option<Check>, selection: &Selection) -> Validation {

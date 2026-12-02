@@ -25,5 +25,10 @@ Defender for Endpoint, Office 365, Identity and Cloud Apps.
 #tenant_id = "$MDE_TENANT_ID"
 #client_id = "$MDE_CLIENT_ID"
 #client_secret = "$MDE_CLIENT_SECRET"
+# To sign in with OpenID Connect instead of a secret (GitHub Actions with
+# `permissions: id-token: write`), drop the secret and set:
+#auth = "oidc"
+#oidc_request_url = "$ACTIONS_ID_TOKEN_REQUEST_URL"
+#oidc_request_token = "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 #[tenants.parameters]
 #device_groups = [""]

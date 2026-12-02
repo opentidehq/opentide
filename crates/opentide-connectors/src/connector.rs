@@ -132,21 +132,17 @@ impl DeployRequest {
 
     /// *error* as this request's recreate refusal when the platform failed
     /// the rule with it, so the failure keeps the refusal's code; any other
-    /// error as it is. The platform refuses with the refusal's message, alone
-    /// or after its code (`code: message`), as `opentide deploy` matches it;
-    /// an empty message matches nothing.
+    /// error as it is. The platform refuses with the refusal's message (a
+    /// [`ConnectorError::Refused`] whose `message` is it); a message with
+    /// anything else around it, a code in front of it included, is not the
+    /// refusal, and an empty message matches nothing.
     pub fn refused_recreate(&self, error: DeployError) -> DeployError {
         let refused_with = |refusal: &DeployFailure| {
-            let message = &error.failure.message;
             !refusal.message.is_empty()
                 && matches!(
                     error.connector.as_deref(),
-                    Some(ConnectorError::Refused { .. })
+                    Some(ConnectorError::Refused { message, .. }) if *message == refusal.message
                 )
-                && (*message == refusal.message
-                    || message
-                        .split_once(": ")
-                        .is_some_and(|(_, rest)| rest == refusal.message))
         };
         match &self.recreate_refusal {
             Some(refusal) if refused_with(refusal) => {
@@ -1323,7 +1319,8 @@ mod tests {
         let other = request
             .refused_recreate(ConnectorError::refused("sysdig", "soc", "HTTP 400", None).into());
         assert_eq!(other.failure.code, "tenant_refused");
-        // After its code, as Exabeam and Google SecOps refuse it.
+        // A code in front of the message is not the refusal: the platform refuses with the
+        // message alone, and the code is read from the refusal, never from the text.
         let coded = request.refused_recreate(
             ConnectorError::refused(
                 "exabeam",
@@ -1333,7 +1330,7 @@ mod tests {
             )
             .into(),
         );
-        assert_eq!(coded.failure.code, "deployment_state_unpersisted");
+        assert_eq!(coded.failure.code, "tenant_refused");
         // A tenant's failure is never the rule's refusal, nor does an empty one match.
         let unreachable = request.refused_recreate(
             ConnectorError::Setup {
