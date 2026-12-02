@@ -75,7 +75,7 @@ fn each_finding_is_placed_on_its_key() {
                 "missing_field",
                 &["misp", "1", "url"],
                 Severity::Error,
-                "Field required",
+                "missing required field",
             ),
             issue(
                 "missing_field",
@@ -113,7 +113,7 @@ fn each_finding_is_placed_on_its_key() {
     // A key the block lacks: the block's header, and the message names it.
     let missing = &found[2];
     assert_eq!(missing.range.start.line, 5, "{missing:?}");
-    assert_eq!(missing.message, "misp[1].url: Field required");
+    assert_eq!(missing.message, "misp[1].url: missing required field");
 
     // A message that names the key is left as it is.
     assert_eq!(found[3].range.start.line, 5);

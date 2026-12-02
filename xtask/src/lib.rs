@@ -17,6 +17,7 @@ pub mod layers;
 pub mod lsp;
 pub mod node_uses;
 pub mod parallel;
+pub mod pymodels;
 pub(crate) mod recorded;
 #[cfg(unix)]
 pub mod script;

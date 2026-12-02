@@ -2012,7 +2012,7 @@ mod validate {
             if !block["severity"].is_i64() {
                 found.push(opentide_workspace::validate::PlatformFinding::new(
                     vec!["severity".to_owned()],
-                    "Input should be a valid integer",
+                    "expected an integer",
                     false,
                 ));
             }
@@ -2076,7 +2076,7 @@ mod validate {
             .find(|d| d.field_path == place(&["configurations", "acme", "severity"]))
             .unwrap();
         assert_eq!(severity.code, "schema_validation");
-        assert_eq!(severity.message, "acme: Input should be a valid integer");
+        assert_eq!(severity.message, "acme: expected an integer");
         assert_eq!(severity.object_uuid, U1);
         assert_eq!(severity.line, Some(7));
         let note = with

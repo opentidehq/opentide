@@ -1,7 +1,7 @@
 //! Field types of the configuration models that carry a constraint or a
 //! pre-validation step, each reporting an error kind ([`ErrorKind`]) and a
 //! message, which the CLI prints as is (the SDK's `ValidationError.errors()`
-//! maps the kind in `crate::python`).
+//! maps the kind in the Python binding (`bindings/python/src/models/error_types.rs`)).
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -25,7 +25,7 @@ impl FromNode for NonEmptyString {
         if text.is_empty() {
             cx.error(
                 ErrorKind::InvalidValue(ValueRule::TextTooShort),
-                "String should have at least 1 character",
+                crate::from_node::messages::NOT_EMPTY,
                 node,
             );
             return None;
@@ -63,7 +63,7 @@ impl<T: FromNode> FromNode for NonEmptyList<T> {
         if items.is_empty() {
             cx.error(
                 ErrorKind::InvalidValue(ValueRule::TooFewItems),
-                "List should have at least 1 item after validation, not 0",
+                crate::from_node::messages::at_least_one_item(0),
                 node,
             );
             return None;
@@ -104,7 +104,7 @@ impl FromNode for PositiveFloat {
         }
         cx.error(
             ErrorKind::InvalidValue(ValueRule::NotGreater),
-            "Input should be greater than 0",
+            crate::from_node::messages::ABOVE_ZERO,
             node,
         );
         None
@@ -142,7 +142,7 @@ impl FromNode for NonNegativeInt {
         }
         cx.error(
             ErrorKind::InvalidValue(ValueRule::BelowMinimum),
-            "Input should be greater than or equal to 0",
+            crate::from_node::messages::ZERO_OR_MORE,
             node,
         );
         None
@@ -202,7 +202,7 @@ impl<P: Pattern> FromNode for Matching<P> {
         if P::NON_EMPTY && text.is_empty() {
             cx.error(
                 ErrorKind::InvalidValue(ValueRule::TextTooShort),
-                "String should have at least 1 character",
+                crate::from_node::messages::NOT_EMPTY,
                 node,
             );
             return None;
@@ -210,7 +210,7 @@ impl<P: Pattern> FromNode for Matching<P> {
         if !P::regex().is_match(&text) {
             cx.error_with(
                 ErrorKind::InvalidValue(ValueRule::PatternMismatch),
-                format!("String should match pattern {:?}", P::PATTERN),
+                crate::from_node::messages::pattern(P::PATTERN),
                 node,
                 &[("pattern", P::PATTERN.to_owned())],
             );
@@ -413,7 +413,7 @@ impl StatusStrategy {
 fn not_a_strategy(node: &Node, cx: &mut Context) {
     cx.error_with(
         ErrorKind::InvalidType(ExpectedType::Instance),
-        "Input should be an instance of StatusStrategy",
+        crate::from_node::messages::instance_of("StatusStrategy"),
         node,
         &[("class", "StatusStrategy".to_owned())],
     );
@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(
             errors::<NonEmptyString>("\"\""),
             [(
-                "String should have at least 1 character".to_owned(),
+                crate::from_node::messages::NOT_EMPTY.to_owned(),
                 "text_too_short"
             )]
         );
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(
             errors::<EnvPlaceholder>("\"x\""),
             [(
-                "String should match pattern \"^\\\\$\"".to_owned(),
+                crate::from_node::messages::pattern("^\\$"),
                 "pattern_mismatch"
             )]
         );
@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(
             errors::<StatusStrategyName>("5")[0],
             (
-                "Input should be an instance of StatusStrategy".to_owned(),
+                crate::from_node::messages::instance_of("StatusStrategy"),
                 "expected_instance"
             )
         );

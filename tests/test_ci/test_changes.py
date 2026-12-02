@@ -251,7 +251,7 @@ def test_the_python_job_runs_on_the_python_surface() -> None:
         "crates/opentide-cli/src/commands/serve.rs",
         # Its dependencies, direct and transitive: they alter its behaviour.
         "crates/opentide-compile/src/plan.rs",
-        "crates/opentide-schema/src/python.rs",
+        "crates/opentide-schema/src/lib.rs",
         "crates/opentide-kql/src/parse.rs",
         "crates/opentide-parse/src/lib.rs",
         # The facade and the binding, which the wheel links.
@@ -307,7 +307,7 @@ def test_a_changelog_fragment_alone_runs_the_docs_check_and_nothing_else(path: s
 
 
 def test_an_opentide_schema_change_runs_stubs_and_the_python_job() -> None:
-    outputs = plan("crates/opentide-schema/src/python.rs")
+    outputs = plan("crates/opentide-schema/src/lib.rs")
     assert outputs["stubs"] == "true"
     assert outputs["python"] == "true"
 
@@ -419,21 +419,20 @@ def test_pushes_and_the_nightly_check_everything(event: str, scope: str, mode: s
         ("src/opentide/data/pins/specifications.toml", {"vocab"}),
         ("data/specifications.lock.json", {"vocab"}),
         ("xtask/src/vocab/sync.rs", {"vocab"}),
-        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "schema_ui", "stubs"}),
+        ("crates/opentide-schema/src/objects/tide.rs", {"fields", "stubs"}),
         ("xtask/src/spec_fields.rs", {"fields"}),
-        ("crates/opentide-schema/src/lib.rs", {"schema_ui", "stubs"}),
-        ("crates/opentide-schema/tests/ui/missing_field.rs", {"schema_ui", "stubs"}),
-        ("crates/opentide-schema/Cargo.toml", {"schema_ui", "stubs"}),
-        ("crates/opentide-schema-derive/src/lib.rs", {"schema_ui", "stubs"}),
+        ("crates/opentide-schema/src/lib.rs", {"stubs"}),
+        ("crates/opentide-schema/Cargo.toml", {"stubs"}),
+        ("crates/opentide-schema-derive/src/lib.rs", {"stubs"}),
         # Not their inputs: another crate, another xtask command.
         ("crates/opentide-kql/src/lib.rs", set()),
         ("xtask/src/codegen.rs", set()),
         ("src/opentide/data/vocabulary/README.md", set()),
         # Shared configuration runs every check, as a push does.
-        ("Cargo.lock", {"vocab", "fields", "schema_ui", "stubs", "wiring", "website"}),
+        ("Cargo.lock", {"vocab", "fields", "stubs", "wiring", "website"}),
         (
             ".github/workflows/ci.yml",
-            {"vocab", "fields", "schema_ui", "stubs", "wiring", "website"},
+            {"vocab", "fields", "stubs", "wiring", "website"},
         ),
         # The files outside a crate that the language wiring test reads.
         ("scripts/engine/wasm-smoke.mjs", {"wiring"}),

@@ -7,7 +7,7 @@ description: "UC-1.9: the Tide models are frozen PyO3 classes under their Pydant
 
 | | |
 |---|---|
-| Status | Accepted (amended 2026-12-02: [#2486](https://github.com/opentidehq/opentide/issues/2486)) |
+| Status | Accepted (amended 2026-12-02: [#2486](https://github.com/opentidehq/opentide/issues/2486)). Partly superseded by [ADR 0018](./0018-python-binding-outside-the-model-crate.md): the classes are wrappers in `bindings/python`, not `#[pyclass]`es on the model crate's structs (decision 1), and the methods and the stub's inputs live there (decisions 2 and 3). The Python surface it decides stands. |
 | Date | 2026-11-10 |
 | Decision | UC-1.9 |
 | Issues | [#815](https://github.com/opentidehq/opentide/issues/815), epic [#790](https://github.com/opentidehq/opentide/issues/790) |

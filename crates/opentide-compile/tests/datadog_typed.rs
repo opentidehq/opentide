@@ -111,46 +111,46 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             format!("    status: PRODUCTION\n{QUERIES}{CASES}    surprise: 1\n"),
             "surprise",
-            "Extra inputs are not permitted",
+            "unknown field",
         ),
         (
             format!("    status: PRODUCTION\n{QUERIES}"),
             "cases",
-            "Field required",
+            "missing required field",
         ),
         (
             format!("    status: PRODUCTION\n{CASES}"),
             "queries",
-            "Field required",
+            "missing required field",
         ),
         (
             format!("    status: PRODUCTION\n{QUERIES}{CASES}    detection:\n      method: weird\n"),
             "detection.method",
-            "Input should be",
+            "expected",
         ),
         (
             format!(
                 "    status: PRODUCTION\n{QUERIES}{CASES}    detection:\n      method: anomaly\n      tolerance: '3'\n"
             ),
             "detection.tolerance",
-            "Input should be a valid integer",
+            "expected an integer",
         ),
         (
             "    status: PRODUCTION\n    queries:\n      - query: source:x\n    cases:\n      - condition: a > 1\n        notify: soc\n".to_owned(),
             "cases.0.notify",
-            "Input should be a valid list",
+            "expected a list",
         ),
         (
             format!(
                 "    status: PRODUCTION\n{QUERIES}{CASES}    signal:\n      downgrade_non_production: 'yes'\n"
             ),
             "signal.downgrade_non_production",
-            "Input should be a valid boolean",
+            "expected a boolean",
         ),
         (
             "    status: PRODUCTION\n    queries:\n      - {query: source:x, from: sql}\n    cases:\n      - condition: a > 1\n".to_owned(),
             "queries.0.from",
-            "Input should be",
+            "expected",
         ),
     ] {
         let error = compile(&block).unwrap_err();

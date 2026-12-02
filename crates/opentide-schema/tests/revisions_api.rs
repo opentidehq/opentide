@@ -2,6 +2,9 @@
 //! without `cfg(test)`; rules, with their platform blocks (UC-1.4, #810),
 //! threats and objectives are all read.
 
+#[path = "../../../bindings/python/src/models/error_types.rs"]
+mod support;
+
 use opentide_schema::node;
 use opentide_schema::revisions::{self, Selection, TideObject};
 
@@ -65,7 +68,7 @@ fn a_splunk_lookback_too_long_for_deploy_fails_the_rule() {
         .iter()
         .map(|error| {
             (
-                opentide_schema::python::sdk_error_type(error.kind),
+                support::sdk_error_type(error.kind),
                 error.field_path().join("."),
                 error.message.as_str(),
             )

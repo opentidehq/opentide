@@ -159,27 +159,23 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             format!("{QUERY}    surprise: 1\n"),
             "surprise",
-            "Extra inputs are not permitted",
+            "unknown field",
         ),
-        (
-            format!("{QUERY}    tags: one\n"),
-            "tags",
-            "Input should be a valid list",
-        ),
+        (format!("{QUERY}    tags: one\n"), "tags", "expected a list"),
         (
             format!("{QUERY}    tags:\n      - 1\n"),
             "tags.0",
-            "Input should be a valid string",
+            "expected a string",
         ),
         (
             format!("{QUERY}    watchlist:\n      - a\n"),
             "watchlist",
-            "Input should be a valid string",
+            "expected a string",
         ),
         (
             format!("{QUERY}    organizations: org\n"),
             "organizations",
-            "Input should be a valid list",
+            "expected a list",
         ),
     ] {
         let error = report(&rule("", &block)).unwrap_err();

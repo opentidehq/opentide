@@ -113,6 +113,11 @@ pub struct Diagnostic {
     /// The object the finding is about.
     #[serde(default)]
     pub object_uuid: Option<String>,
+    /// The engine's code for the kind of a schema error (`missing_field`,
+    /// `expected_string`, ...): what the report fingerprints hash, so that
+    /// rewording a message does not change them. Not in the JSON.
+    #[serde(skip)]
+    pub kind: Option<String>,
 }
 
 impl Diagnostic {
@@ -134,6 +139,7 @@ impl Diagnostic {
             label: None,
             notes: Vec::new(),
             object_uuid: None,
+            kind: None,
         }
     }
 

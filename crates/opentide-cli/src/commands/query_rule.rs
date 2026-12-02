@@ -166,7 +166,7 @@ mod tests {
             invalid
                 .message
                 .lines()
-                .any(|line| line == "metadata.version: Field required"),
+                .any(|line| line == "metadata.version: missing required field"),
             "{}",
             invalid.message
         );
