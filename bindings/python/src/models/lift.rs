@@ -74,8 +74,8 @@ impl<T: Lift> Lift for Vec<T> {
     }
 }
 
-impl<T: Lift> Lift for BTreeMap<String, T> {
-    type Out = BTreeMap<String, T::Out>;
+impl<K: Ord + Clone, T: Lift> Lift for BTreeMap<K, T> {
+    type Out = BTreeMap<K, T::Out>;
 
     fn lift(&self) -> Self::Out {
         self.iter()

@@ -72,7 +72,7 @@ py_model! {
     Organisation = schema::objects::metadata::Organisation, "Organisation";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         uuid: String,
         name: String,
@@ -83,7 +83,7 @@ py_model! {
     ObjectMetadata = schema::objects::metadata::ObjectMetadata, "ObjectMetadata";
     identifier = ;
     schema_alias = schema_id: String;
-    rule = false;
+    rule = ;
     fields {
         uuid: String,
         schema_id: String,
@@ -101,7 +101,7 @@ py_model! {
     RuleMetadata = schema::objects::metadata::RuleMetadata, "RuleMetadata";
     identifier = ;
     schema_alias = schema_id: String;
-    rule = false;
+    rule = ;
     fields {
         uuid: String,
         schema_id: String,
@@ -120,7 +120,7 @@ py_model! {
     ObjectReferences = schema::objects::metadata::ObjectReferences, "ObjectReferences";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         public: Option<BTreeMap<i64,String>>,
         internal: Option<IndexMap<String,String>>,
@@ -132,7 +132,7 @@ py_model! {
     SignalData = schema::objects::objective::SignalData, "SignalData";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         availability: String,
         requirements: String,
@@ -144,7 +144,7 @@ py_model! {
     ExternalDetector = schema::objects::objective::ExternalDetector, "ExternalDetector";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         technology: String,
@@ -157,7 +157,7 @@ py_model! {
     DetectionExample = schema::objects::objective::DetectionExample, "DetectionExample";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         description: String,
         link: String,
@@ -170,7 +170,7 @@ py_model! {
     DetectionSignal = schema::objects::objective::DetectionSignal, "DetectionSignal";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         uuid: String,
@@ -190,7 +190,7 @@ py_model! {
     ObjectiveComposition = schema::objects::objective::ObjectiveComposition, "ObjectiveComposition";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         strategy: String,
         description: String,
@@ -201,7 +201,7 @@ py_model! {
     ObjectiveBody = schema::objects::objective::ObjectiveBody, "ObjectiveBody";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         priority: String,
         r#type: String,
@@ -218,7 +218,7 @@ py_model! {
     ObjectiveV1_0 = schema::objects::objective::ObjectiveV1_0, "DetectionObjective";
     identifier = schema::objects::objective::ObjectiveV1_0::SCHEMA_IDENTIFIER;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         metadata: schema::objects::metadata::ObjectMetadata,
@@ -231,7 +231,7 @@ py_model! {
     ResponseSearch = schema::objects::response::ResponseSearch, "ResponseSearch";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         purpose: String,
         system: String,
@@ -243,7 +243,7 @@ py_model! {
     ResponseProcedure = schema::objects::response::ResponseProcedure, "ResponseProcedure";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         analysis: String,
         searches: Option<Vec<schema::objects::response::ResponseSearch>>,
@@ -255,7 +255,7 @@ py_model! {
     RuleResponse = schema::objects::response::RuleResponse, "RuleResponse";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         alert_severity: String,
         playbook: Option<String>,
@@ -268,7 +268,7 @@ py_model! {
     RuleConfigurations = schema::objects::rule::RuleConfigurations, "RuleConfigurations";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         sentinel: Option<schema::objects::platform::sentinel::SentinelConfig>,
         microsoft_defender: Option<schema::objects::platform::microsoft_defender::MicrosoftDefenderConfig>,
@@ -291,7 +291,7 @@ py_model! {
     RuleV1_0 = schema::objects::rule::RuleV1_0, "DetectionRule";
     identifier = schema::objects::rule::RuleV1_0::SCHEMA_IDENTIFIER;
     schema_alias = ;
-    rule = true;
+    rule = rule;
     fields {
         name: String,
         metadata: schema::objects::metadata::ObjectMetadata,
@@ -312,7 +312,7 @@ py_model! {
     RuleV1_1 = schema::objects::rule::RuleV1_1, "DetectionRule_v1_1";
     identifier = schema::objects::rule::RuleV1_1::SCHEMA_IDENTIFIER;
     schema_alias = ;
-    rule = true;
+    rule = rule;
     fields {
         name: String,
         metadata: schema::objects::metadata::RuleMetadata,
@@ -333,7 +333,7 @@ py_model! {
     ThreatActor = schema::objects::threat::ThreatActor, "ThreatActor";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         sighting: Option<String>,
@@ -345,7 +345,7 @@ py_model! {
     ThreatBody = schema::objects::threat::ThreatBody, "ThreatBody";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         description: String,
         severity: String,
@@ -366,7 +366,7 @@ py_model! {
     ThreatVectorV1_0 = schema::objects::threat::ThreatVectorV1_0, "ThreatVector";
     identifier = schema::objects::threat::ThreatVectorV1_0::SCHEMA_IDENTIFIER;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         criticality: String,
@@ -380,7 +380,7 @@ py_model! {
     BitdefenderCriterion = schema::objects::platform::bitdefender::BitdefenderCriterion, "BitdefenderCriterion";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: String,
         is_: Option<schema::objects::platform::bitdefender::CriterionValue>,
@@ -393,7 +393,7 @@ py_model! {
     BitdefenderDetection = schema::objects::platform::bitdefender::BitdefenderDetection, "BitdefenderDetection";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         target: String,
         criteria: Vec<schema::objects::platform::bitdefender::BitdefenderCriterion>,
@@ -405,7 +405,7 @@ py_model! {
     BitdefenderYara = schema::objects::platform::bitdefender::BitdefenderYara, "BitdefenderYara";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         signature: String,
         on_access: bool,
@@ -416,7 +416,7 @@ py_model! {
     BitdefenderTargets = schema::objects::platform::bitdefender::BitdefenderTargets, "BitdefenderTargets";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         endpoint_tags: Option<Vec<String>>,
         companies: Option<Vec<String>>,
@@ -427,7 +427,7 @@ py_model! {
     BitdefenderProcessScope = schema::objects::platform::bitdefender::BitdefenderProcessScope, "BitdefenderProcessScope";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         include_parent: bool,
         include_children: bool,
@@ -438,7 +438,7 @@ py_model! {
     BitdefenderActions = schema::objects::platform::bitdefender::BitdefenderActions, "BitdefenderActions";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         isolate: Option<bool>,
         collect_investigation_package: Option<bool>,
@@ -454,7 +454,7 @@ py_model! {
     BitdefenderConfig = schema::objects::platform::bitdefender::BitdefenderConfig, "BitdefenderConfig";
     identifier = <schema::objects::platform::bitdefender::BitdefenderConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -476,7 +476,7 @@ py_model! {
     CarbonBlackConfig = schema::objects::platform::carbon_black::CarbonBlackConfig, "CarbonBlackConfig";
     identifier = <schema::objects::platform::carbon_black::CarbonBlackConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -497,7 +497,7 @@ py_model! {
     CrowdstrikeDetails = schema::objects::platform::crowdstrike::CrowdstrikeDetails, "CrowdstrikeDetails";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         trigger: String,
         outcome: String,
@@ -513,7 +513,7 @@ py_model! {
     CrowdstrikeSchedule = schema::objects::platform::crowdstrike::CrowdstrikeSchedule, "CrowdstrikeSchedule";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         frequency: String,
         lookback: String,
@@ -526,7 +526,7 @@ py_model! {
     CrowdstrikeConfig = schema::objects::platform::crowdstrike::CrowdstrikeConfig, "CrowdstrikeConfig";
     identifier = <schema::objects::platform::crowdstrike::CrowdstrikeConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -545,7 +545,7 @@ py_model! {
     DefenderHostMapping = schema::objects::platform::microsoft_defender::DefenderHostMapping, "DefenderHostMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         device_id: Option<String>,
         name: Option<String>,
@@ -559,7 +559,7 @@ py_model! {
     DefenderAccountMapping = schema::objects::platform::microsoft_defender::DefenderAccountMapping, "DefenderAccountMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         aad_user_id: Option<String>,
         sid: Option<String>,
@@ -575,7 +575,7 @@ py_model! {
     DefenderMailboxMapping = schema::objects::platform::microsoft_defender::DefenderMailboxMapping, "DefenderMailboxMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         primary_address: Option<String>,
     }
@@ -585,7 +585,7 @@ py_model! {
     DefenderFileMapping = schema::objects::platform::microsoft_defender::DefenderFileMapping, "DefenderFileMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: Option<String>,
         sha1: Option<String>,
@@ -597,7 +597,7 @@ py_model! {
     DefenderProcessMapping = schema::objects::platform::microsoft_defender::DefenderProcessMapping, "DefenderProcessMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         sha1: Option<String>,
         sha256: Option<String>,
@@ -608,7 +608,7 @@ py_model! {
     DefenderIpMapping = schema::objects::platform::microsoft_defender::DefenderIpMapping, "DefenderIpMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         address: Option<String>,
         scope: Option<String>,
@@ -619,7 +619,7 @@ py_model! {
     DefenderUrlMapping = schema::objects::platform::microsoft_defender::DefenderUrlMapping, "DefenderUrlMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         address: Option<String>,
     }
@@ -629,7 +629,7 @@ py_model! {
     DefenderDnsMapping = schema::objects::platform::microsoft_defender::DefenderDnsMapping, "DefenderDnsMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         domain_name: Option<String>,
         host_ip_address: Option<String>,
@@ -641,7 +641,7 @@ py_model! {
     DefenderRegistryValueMapping = schema::objects::platform::microsoft_defender::DefenderRegistryValueMapping, "DefenderRegistryValueMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         key: Option<String>,
         value_name: Option<String>,
@@ -652,7 +652,7 @@ py_model! {
     DefenderMailMessageMapping = schema::objects::platform::microsoft_defender::DefenderMailMessageMapping, "DefenderMailMessageMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         network_message_id: Option<String>,
         recipient: Option<String>,
@@ -665,7 +665,7 @@ py_model! {
     DefenderMailClusterMapping = schema::objects::platform::microsoft_defender::DefenderMailClusterMapping, "DefenderMailClusterMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         query: Option<String>,
         source: Option<String>,
@@ -676,7 +676,7 @@ py_model! {
     DefenderCloudApplicationMapping = schema::objects::platform::microsoft_defender::DefenderCloudApplicationMapping, "DefenderCloudApplicationMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         app_id: Option<String>,
         name: Option<String>,
@@ -687,7 +687,7 @@ py_model! {
     DefenderOAuthApplicationMapping = schema::objects::platform::microsoft_defender::DefenderOAuthApplicationMapping, "DefenderOAuthApplicationMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         oauth_app_id: Option<String>,
     }
@@ -697,7 +697,7 @@ py_model! {
     DefenderSecurityGroupMapping = schema::objects::platform::microsoft_defender::DefenderSecurityGroupMapping, "DefenderSecurityGroupMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         object_id: Option<String>,
         sid: Option<String>,
@@ -709,7 +709,7 @@ py_model! {
     DefenderAzureResourceMapping = schema::objects::platform::microsoft_defender::DefenderAzureResourceMapping, "DefenderAzureResourceMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         resource_id: Option<String>,
     }
@@ -719,7 +719,7 @@ py_model! {
     DefenderAmazonResourceMapping = schema::objects::platform::microsoft_defender::DefenderAmazonResourceMapping, "DefenderAmazonResourceMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         amazon_resource_id: Option<String>,
     }
@@ -729,7 +729,7 @@ py_model! {
     DefenderGoogleCloudResourceMapping = schema::objects::platform::microsoft_defender::DefenderGoogleCloudResourceMapping, "DefenderGoogleCloudResourceMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         full_resource_name: Option<String>,
     }
@@ -739,7 +739,7 @@ py_model! {
     DefenderDeviceTarget = schema::objects::platform::microsoft_defender::DefenderDeviceTarget, "DefenderDeviceTarget";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         device_id: Option<String>,
     }
@@ -749,7 +749,7 @@ py_model! {
     DefenderIsolationTarget = schema::objects::platform::microsoft_defender::DefenderIsolationTarget, "DefenderIsolationTarget";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         device_id: Option<String>,
         isolation_type: Option<schema::objects::platform::microsoft_defender::DefenderIsolationType>,
@@ -760,7 +760,7 @@ py_model! {
     DefenderFileTarget = schema::objects::platform::microsoft_defender::DefenderFileTarget, "DefenderFileTarget";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         sha1: Option<String>,
         sha256: Option<String>,
@@ -772,7 +772,7 @@ py_model! {
     DefenderQuarantineTarget = schema::objects::platform::microsoft_defender::DefenderQuarantineTarget, "DefenderQuarantineTarget";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         device_id: Option<String>,
         sha1: Option<String>,
@@ -783,7 +783,7 @@ py_model! {
     DefenderAccountSidTarget = schema::objects::platform::microsoft_defender::DefenderAccountSidTarget, "DefenderAccountSidTarget";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         account_sid: Option<String>,
     }
@@ -793,7 +793,7 @@ py_model! {
     DefenderAccountObjectTarget = schema::objects::platform::microsoft_defender::DefenderAccountObjectTarget, "DefenderAccountObjectTarget";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         account_object_id: Option<String>,
     }
@@ -803,7 +803,7 @@ py_model! {
     DefenderEmailTarget = schema::objects::platform::microsoft_defender::DefenderEmailTarget, "DefenderEmailTarget";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         network_message_id: Option<String>,
         recipient: Option<String>,
@@ -814,7 +814,7 @@ py_model! {
     DefenderSchedule = schema::objects::platform::microsoft_defender::DefenderSchedule, "DefenderSchedule";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         frequency: String,
         lookback: Option<String>,
@@ -825,7 +825,7 @@ py_model! {
     DefenderAlert = schema::objects::platform::microsoft_defender::DefenderAlert, "DefenderAlert";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         title: Option<String>,
         description: Option<String>,
@@ -841,7 +841,7 @@ py_model! {
     DefenderEntities = schema::objects::platform::microsoft_defender::DefenderEntities, "DefenderEntities";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         hosts: Option<Vec<schema::objects::platform::microsoft_defender::DefenderHostMapping>>,
         accounts: Option<Vec<schema::objects::platform::microsoft_defender::DefenderAccountMapping>>,
@@ -867,7 +867,7 @@ py_model! {
     DefenderActions = schema::objects::platform::microsoft_defender::DefenderActions, "DefenderActions";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         isolate_devices: Option<Vec<schema::objects::platform::microsoft_defender::DefenderIsolationTarget>>,
         collect_investigation_packages: Option<Vec<schema::objects::platform::microsoft_defender::DefenderDeviceTarget>>,
@@ -892,7 +892,7 @@ py_model! {
     DefenderScope = schema::objects::platform::microsoft_defender::DefenderScope, "DefenderScope";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         device_groups: Vec<String>,
     }
@@ -902,7 +902,7 @@ py_model! {
     DefenderIncident = schema::objects::platform::microsoft_defender::DefenderIncident, "DefenderIncident";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         exclude_from_correlation: bool,
     }
@@ -912,7 +912,7 @@ py_model! {
     DefenderExclusion = schema::objects::platform::microsoft_defender::DefenderExclusion, "DefenderExclusion";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         query: String,
         reason: String,
@@ -925,7 +925,7 @@ py_model! {
     MicrosoftDefenderConfig = schema::objects::platform::microsoft_defender::MicrosoftDefenderConfig, "MicrosoftDefenderConfig";
     identifier = <schema::objects::platform::microsoft_defender::MicrosoftDefenderConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -949,7 +949,7 @@ py_model! {
     ElasticConfig = schema::objects::platform::elastic::ElasticConfig, "ElasticConfig";
     identifier = <schema::objects::platform::elastic::ElasticConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -990,7 +990,7 @@ py_model! {
     ElasticSuppression = schema::objects::platform::elastic::ElasticSuppression, "ElasticSuppression";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         group_by: Option<Vec<String>>,
         duration: Option<String>,
@@ -1002,7 +1002,7 @@ py_model! {
     ElasticCardinality = schema::objects::platform::elastic::ElasticCardinality, "ElasticCardinality";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: String,
         value: i64,
@@ -1013,7 +1013,7 @@ py_model! {
     ElasticThreshold = schema::objects::platform::elastic::ElasticThreshold, "ElasticThreshold";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: Vec<String>,
         value: i64,
@@ -1025,7 +1025,7 @@ py_model! {
     ElasticRequiredField = schema::objects::platform::elastic::ElasticRequiredField, "ElasticRequiredField";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         r#type: schema::objects::platform::elastic::FieldType,
@@ -1036,7 +1036,7 @@ py_model! {
     ElasticIntegration = schema::objects::platform::elastic::ElasticIntegration, "ElasticIntegration";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         package: String,
         integration: Option<String>,
@@ -1048,7 +1048,7 @@ py_model! {
     ElasticSeverityMapping = schema::objects::platform::elastic::ElasticSeverityMapping, "ElasticSeverityMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: String,
         value: String,
@@ -1061,7 +1061,7 @@ py_model! {
     ElasticRiskScoreMapping = schema::objects::platform::elastic::ElasticRiskScoreMapping, "ElasticRiskScoreMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: String,
         operator: schema::objects::platform::elastic::EqualsOperator,
@@ -1073,7 +1073,7 @@ py_model! {
     ElasticThreatEntry = schema::objects::platform::elastic::ElasticThreatEntry, "ElasticThreatEntry";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: String,
         value: String,
@@ -1086,7 +1086,7 @@ py_model! {
     ElasticThreatGroup = schema::objects::platform::elastic::ElasticThreatGroup, "ElasticThreatGroup";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         entries: Vec<schema::objects::platform::elastic::ElasticThreatEntry>,
     }
@@ -1096,7 +1096,7 @@ py_model! {
     ElasticScheduling = schema::objects::platform::elastic::ElasticScheduling, "ElasticScheduling";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         interval: String,
         lookback: String,
@@ -1108,7 +1108,7 @@ py_model! {
     ElasticSeverity = schema::objects::platform::elastic::ElasticSeverity, "ElasticSeverity";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         default: String,
         mapping: Option<Vec<schema::objects::platform::elastic::ElasticSeverityMapping>>,
@@ -1119,7 +1119,7 @@ py_model! {
     ElasticRisk = schema::objects::platform::elastic::ElasticRisk, "ElasticRisk";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         score: Option<i64>,
         mapping: Option<Vec<schema::objects::platform::elastic::ElasticRiskScoreMapping>>,
@@ -1130,7 +1130,7 @@ py_model! {
     ElasticOverrides = schema::objects::platform::elastic::ElasticOverrides, "ElasticOverrides";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: Option<String>,
         timestamp: Option<String>,
@@ -1142,7 +1142,7 @@ py_model! {
     ElasticGuide = schema::objects::platform::elastic::ElasticGuide, "ElasticGuide";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         investigation: Option<String>,
         setup: Option<String>,
@@ -1153,7 +1153,7 @@ py_model! {
     ElasticExceptionList = schema::objects::platform::elastic::ElasticExceptionList, "ElasticExceptionList";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         id: String,
         list_id: String,
@@ -1166,7 +1166,7 @@ py_model! {
     ElasticExceptions = schema::objects::platform::elastic::ElasticExceptions, "ElasticExceptions";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         endpoint: bool,
         lists: Option<Vec<schema::objects::platform::elastic::ElasticExceptionList>>,
@@ -1177,7 +1177,7 @@ py_model! {
     ElasticTimeline = schema::objects::platform::elastic::ElasticTimeline, "ElasticTimeline";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         id: Option<String>,
         title: Option<String>,
@@ -1188,7 +1188,7 @@ py_model! {
     ElasticActions = schema::objects::platform::elastic::ElasticActions, "ElasticActions";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         notify: Option<Vec<IndexMap<String,schema::objects::any::Any>>>,
         respond: Option<Vec<IndexMap<String,schema::objects::any::Any>>>,
@@ -1200,7 +1200,7 @@ py_model! {
     ElasticFilter = schema::objects::platform::elastic::ElasticFilter, "ElasticFilter";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: Option<String>,
         value: Option<String>,
@@ -1214,7 +1214,7 @@ py_model! {
     ElasticEql = schema::objects::platform::elastic::ElasticEql, "ElasticEql";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         timestamp_field: Option<String>,
         event_category_override: Option<String>,
@@ -1226,7 +1226,7 @@ py_model! {
     ElasticNewTerms = schema::objects::platform::elastic::ElasticNewTerms, "ElasticNewTerms";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         fields: Vec<String>,
         history_window_start: String,
@@ -1237,7 +1237,7 @@ py_model! {
     ElasticThreatMatch = schema::objects::platform::elastic::ElasticThreatMatch, "ElasticThreatMatch";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         index: Vec<String>,
         query: String,
@@ -1252,7 +1252,7 @@ py_model! {
     ElasticMachineLearning = schema::objects::platform::elastic::ElasticMachineLearning, "ElasticMachineLearning";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         job_id: schema::objects::platform::elastic::JobId,
         anomaly_threshold: i64,
@@ -1263,7 +1263,7 @@ py_model! {
     HarfangLabSigmaLogSource = schema::objects::platform::harfanglab::HarfangLabSigmaLogSource, "HarfangLabSigmaLogSource";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         category: String,
         product: String,
@@ -1274,7 +1274,7 @@ py_model! {
     HarfangLabSigmaSelection = schema::objects::platform::harfanglab::HarfangLabSigmaSelection, "HarfangLabSigmaSelection";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         field: String,
@@ -1287,7 +1287,7 @@ py_model! {
     HarfangLabSigma = schema::objects::platform::harfanglab::HarfangLabSigma, "HarfangLabSigma";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         logsource: schema::objects::platform::harfanglab::HarfangLabSigmaLogSource,
         selections: Vec<schema::objects::platform::harfanglab::HarfangLabSigmaSelection>,
@@ -1300,7 +1300,7 @@ py_model! {
     HarfangLabYaraMeta = schema::objects::platform::harfanglab::HarfangLabYaraMeta, "HarfangLabYaraMeta";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         context: Vec<String>,
         os: String,
@@ -1314,7 +1314,7 @@ py_model! {
     HarfangLabYara = schema::objects::platform::harfanglab::HarfangLabYara, "HarfangLabYara";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         signature: Option<String>,
         meta: Option<schema::objects::platform::harfanglab::HarfangLabYaraMeta>,
@@ -1328,7 +1328,7 @@ py_model! {
     HarfangLabConfig = schema::objects::platform::harfanglab::HarfangLabConfig, "HarfangLabConfig";
     identifier = <schema::objects::platform::harfanglab::HarfangLabConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -1350,7 +1350,7 @@ py_model! {
     SentinelTemplate = schema::objects::platform::sentinel::SentinelTemplate, "SentinelTemplate";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         uuid: String,
         version: String,
@@ -1361,7 +1361,7 @@ py_model! {
     SentinelTrigger = schema::objects::platform::sentinel::SentinelTrigger, "SentinelTrigger";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         operator: String,
         threshold: i64,
@@ -1372,7 +1372,7 @@ py_model! {
     SentinelScheduling = schema::objects::platform::sentinel::SentinelScheduling, "SentinelScheduling";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         nrt: Option<bool>,
         frequency: Option<String>,
@@ -1384,7 +1384,7 @@ py_model! {
     SentinelCustomDetails = schema::objects::platform::sentinel::SentinelCustomDetails, "SentinelCustomDetails";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         key: String,
         column: String,
@@ -1395,7 +1395,7 @@ py_model! {
     SentinelDynamicProperties = schema::objects::platform::sentinel::SentinelDynamicProperties, "SentinelDynamicProperties";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         property: String,
         column: String,
@@ -1406,7 +1406,7 @@ py_model! {
     SentinelAlert = schema::objects::platform::sentinel::SentinelAlert, "SentinelAlert";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         title: Option<String>,
         description: Option<String>,
@@ -1424,7 +1424,7 @@ py_model! {
     SentinelAlertGrouping = schema::objects::platform::sentinel::SentinelAlertGrouping, "SentinelAlertGrouping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         reopen_closed_incidents: Option<bool>,
@@ -1440,7 +1440,7 @@ py_model! {
     SentinelGrouping = schema::objects::platform::sentinel::SentinelGrouping, "SentinelGrouping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         event: String,
         alert: Option<schema::objects::platform::sentinel::SentinelAlertGrouping>,
@@ -1451,7 +1451,7 @@ py_model! {
     SentinelMappingEntry = schema::objects::platform::sentinel::SentinelMappingEntry, "SentinelMappingEntry";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         identifier: String,
         column: String,
@@ -1462,7 +1462,7 @@ py_model! {
     SentinelEntityMapping = schema::objects::platform::sentinel::SentinelEntityMapping, "SentinelEntityMapping";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         entity: String,
         mappings: Vec<schema::objects::platform::sentinel::SentinelMappingEntry>,
@@ -1473,7 +1473,7 @@ py_model! {
     SentinelExclusion = schema::objects::platform::sentinel::SentinelExclusion, "SentinelExclusion";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         query: String,
         reason: String,
@@ -1486,7 +1486,7 @@ py_model! {
     SentinelConfig = schema::objects::platform::sentinel::SentinelConfig, "SentinelConfig";
     identifier = <schema::objects::platform::sentinel::SentinelConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -1510,7 +1510,7 @@ py_model! {
     SentinelOneDetails = schema::objects::platform::sentinel_one::SentinelOneDetails, "SentinelOneDetails";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: Option<String>,
         description: Option<String>,
@@ -1523,7 +1523,7 @@ py_model! {
     SentinelOneSingleEvent = schema::objects::platform::sentinel_one::SentinelOneSingleEvent, "SentinelOneSingleEvent";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         query: String,
     }
@@ -1533,7 +1533,7 @@ py_model! {
     SentinelOneSubQuery = schema::objects::platform::sentinel_one::SentinelOneSubQuery, "SentinelOneSubQuery";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         query: String,
         matches_required: i64,
@@ -1544,7 +1544,7 @@ py_model! {
     SentinelOneCorrelation = schema::objects::platform::sentinel_one::SentinelOneCorrelation, "SentinelOneCorrelation";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         entity: String,
         match_in_order: bool,
@@ -1557,7 +1557,7 @@ py_model! {
     SentinelOneCondition = schema::objects::platform::sentinel_one::SentinelOneCondition, "SentinelOneCondition";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         r#type: schema::objects::platform::sentinel_one::ConditionType,
         single_event: Option<schema::objects::platform::sentinel_one::SentinelOneSingleEvent>,
@@ -1570,7 +1570,7 @@ py_model! {
     SentinelOneResponse = schema::objects::platform::sentinel_one::SentinelOneResponse, "SentinelOneResponse";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         treat_as_threat: schema::objects::platform::sentinel_one::TreatAsThreat,
         network_quarantine: bool,
@@ -1581,7 +1581,7 @@ py_model! {
     SentinelOneConfig = schema::objects::platform::sentinel_one::SentinelOneConfig, "SentinelOneConfig";
     identifier = <schema::objects::platform::sentinel_one::SentinelOneConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -1600,7 +1600,7 @@ py_model! {
     SplunkRiskObject = schema::objects::platform::splunk::SplunkRiskObject, "SplunkRiskObject";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: String,
         r#type: String,
@@ -1612,7 +1612,7 @@ py_model! {
     SplunkThreatObject = schema::objects::platform::splunk::SplunkThreatObject, "SplunkThreatObject";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         field: String,
         r#type: String,
@@ -1623,7 +1623,7 @@ py_model! {
     SplunkConfig = schema::objects::platform::splunk::SplunkConfig, "SplunkConfig";
     identifier = <schema::objects::platform::splunk::SplunkConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -1645,7 +1645,7 @@ py_model! {
     SplunkSchedule = schema::objects::platform::splunk::SplunkSchedule, "SplunkSchedule";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         frequency: Option<String>,
         cron: Option<String>,
@@ -1657,7 +1657,7 @@ py_model! {
     SplunkTimerange = schema::objects::platform::splunk::SplunkTimerange, "SplunkTimerange";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         lookback: Option<String>,
         earliest: Option<String>,
@@ -1669,7 +1669,7 @@ py_model! {
     SplunkScheduling = schema::objects::platform::splunk::SplunkScheduling, "SplunkScheduling";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         r#type: Option<String>,
         expires: Option<String>,
@@ -1682,7 +1682,7 @@ py_model! {
     SplunkThrottling = schema::objects::platform::splunk::SplunkThrottling, "SplunkThrottling";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         fields: Option<Vec<String>>,
         duration: Option<String>,
@@ -1694,7 +1694,7 @@ py_model! {
     SplunkTrigger = schema::objects::platform::splunk::SplunkTrigger, "SplunkTrigger";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         condition: Option<String>,
         comparator: Option<String>,
@@ -1710,7 +1710,7 @@ py_model! {
     SplunkNotableEvent = schema::objects::platform::splunk::SplunkNotableEvent, "SplunkNotableEvent";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         title: Option<String>,
         description: Option<String>,
@@ -1721,7 +1721,7 @@ py_model! {
     SplunkNotableDrilldown = schema::objects::platform::splunk::SplunkNotableDrilldown, "SplunkNotableDrilldown";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: Option<String>,
         search: Option<String>,
@@ -1732,7 +1732,7 @@ py_model! {
     SplunkNotable = schema::objects::platform::splunk::SplunkNotable, "SplunkNotable";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         event: Option<schema::objects::platform::splunk::SplunkNotableEvent>,
         drilldown: Option<schema::objects::platform::splunk::SplunkNotableDrilldown>,
@@ -1744,7 +1744,7 @@ py_model! {
     SplunkRisk = schema::objects::platform::splunk::SplunkRisk, "SplunkRisk";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         message: Option<String>,
         risk_objects: Option<Vec<schema::objects::platform::splunk::SplunkRiskObject>>,
@@ -1756,7 +1756,7 @@ py_model! {
     SplunkEmailInclude = schema::objects::platform::splunk::SplunkEmailInclude, "SplunkEmailInclude";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         results_link: Option<bool>,
         search_string: Option<bool>,
@@ -1769,7 +1769,7 @@ py_model! {
     SplunkEmail = schema::objects::platform::splunk::SplunkEmail, "SplunkEmail";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         to: Option<String>,
         cc: Option<String>,
@@ -1789,7 +1789,7 @@ py_model! {
     SplunkActions = schema::objects::platform::splunk::SplunkActions, "SplunkActions";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         notable: Option<schema::objects::platform::splunk::SplunkNotable>,
         risk: Option<schema::objects::platform::splunk::SplunkRisk>,
@@ -1801,7 +1801,7 @@ py_model! {
     SysdigException = schema::objects::platform::sysdig::SysdigException, "SysdigException";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         fields: schema::objects::platform::sysdig::OneOrMany,
@@ -1814,7 +1814,7 @@ py_model! {
     SysdigMacro = schema::objects::platform::sysdig::SysdigMacro, "SysdigMacro";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         condition: String,
@@ -1825,7 +1825,7 @@ py_model! {
     SysdigList = schema::objects::platform::sysdig::SysdigList, "SysdigList";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         name: String,
         items: Vec<schema::objects::platform::sysdig::ListItem>,
@@ -1836,7 +1836,7 @@ py_model! {
     SysdigConfig = schema::objects::platform::sysdig::SysdigConfig, "SysdigConfig";
     identifier = <schema::objects::platform::sysdig::SysdigConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -1863,7 +1863,7 @@ py_model! {
     GraylogSchedule = schema::objects::platform::graylog::GraylogSchedule, "GraylogSchedule";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         every: Option<String>,
         window: Option<String>,
@@ -1876,7 +1876,7 @@ py_model! {
     GraylogAggregation = schema::objects::platform::graylog::GraylogAggregation, "GraylogAggregation";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         group_by: Option<schema::objects::platform::graylog::StringOrList>,
         condition: String,
@@ -1887,7 +1887,7 @@ py_model! {
     GraylogEventTemplate = schema::objects::platform::graylog::GraylogEventTemplate, "GraylogEventTemplate";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         template: String,
     }
@@ -1897,7 +1897,7 @@ py_model! {
     GraylogLookupTable = schema::objects::platform::graylog::GraylogLookupTable, "GraylogLookupTable";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         table: String,
         key_field: String,
@@ -1908,7 +1908,7 @@ py_model! {
     GraylogEventLookup = schema::objects::platform::graylog::GraylogEventLookup, "GraylogEventLookup";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         lookup: schema::objects::platform::graylog::GraylogLookupTable,
     }
@@ -1918,7 +1918,7 @@ py_model! {
     GraylogConfig = schema::objects::platform::graylog::GraylogConfig, "GraylogConfig";
     identifier = <schema::objects::platform::graylog::GraylogConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -1950,7 +1950,7 @@ py_model! {
     ExabeamThreshold = schema::objects::platform::exabeam::ExabeamThreshold, "ExabeamThreshold";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         function: schema::objects::platform::exabeam::ExabeamFunction,
         field: Option<String>,
@@ -1964,7 +1964,7 @@ py_model! {
     ExabeamSequence = schema::objects::platform::exabeam::ExabeamSequence, "ExabeamSequence";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         query: String,
         name: Option<String>,
@@ -1977,7 +1977,7 @@ py_model! {
     ExabeamCorrelation = schema::objects::platform::exabeam::ExabeamCorrelation, "ExabeamCorrelation";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         within: String,
         group_by: Option<Vec<String>>,
@@ -1988,7 +1988,7 @@ py_model! {
     ExabeamSuppression = schema::objects::platform::exabeam::ExabeamSuppression, "ExabeamSuppression";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         for_: String,
         group_by: Option<Vec<String>>,
@@ -1999,7 +1999,7 @@ py_model! {
     ExabeamEmail = schema::objects::platform::exabeam::ExabeamEmail, "ExabeamEmail";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         recipients: Vec<String>,
         subject: Option<String>,
@@ -2011,7 +2011,7 @@ py_model! {
     ExabeamRecurrence = schema::objects::platform::exabeam::ExabeamRecurrence, "ExabeamRecurrence";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         every: schema::objects::platform::exabeam::ExabeamEvery,
         from_: String,
@@ -2027,7 +2027,7 @@ py_model! {
     ExabeamConfig = schema::objects::platform::exabeam::ExabeamConfig, "ExabeamConfig";
     identifier = <schema::objects::platform::exabeam::ExabeamConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -2052,7 +2052,7 @@ py_model! {
     GoogleSecopsMatch = schema::objects::platform::google_secops::GoogleSecopsMatch, "GoogleSecopsMatch";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         group_by: Vec<String>,
         window: String,
@@ -2066,7 +2066,7 @@ py_model! {
     GoogleSecopsOptions = schema::objects::platform::google_secops::GoogleSecopsOptions, "GoogleSecopsOptions";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         allow_zero_values: Option<bool>,
         suppression_window: Option<String>,
@@ -2077,7 +2077,7 @@ py_model! {
     GoogleSecopsSchedule = schema::objects::platform::google_secops::GoogleSecopsSchedule, "GoogleSecopsSchedule";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         ensure_enrichment_completeness: Option<bool>,
         late_arriving_data_adjustment: Option<String>,
@@ -2088,7 +2088,7 @@ py_model! {
     GoogleSecopsConfig = schema::objects::platform::google_secops::GoogleSecopsConfig, "GoogleSecopsConfig";
     identifier = <schema::objects::platform::google_secops::GoogleSecopsConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
@@ -2117,7 +2117,7 @@ py_model! {
     DatadogQuery = schema::objects::platform::datadog::DatadogQuery, "DatadogQuery";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         query: String,
         name: Option<String>,
@@ -2135,7 +2135,7 @@ py_model! {
     DatadogDetection = schema::objects::platform::datadog::DatadogDetection, "DatadogDetection";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         method: Option<schema::objects::platform::datadog::DatadogMethod>,
         window: Option<String>,
@@ -2151,7 +2151,7 @@ py_model! {
     DatadogCase = schema::objects::platform::datadog::DatadogCase, "DatadogCase";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         condition: Option<String>,
         name: Option<String>,
@@ -2164,7 +2164,7 @@ py_model! {
     DatadogSignal = schema::objects::platform::datadog::DatadogSignal, "DatadogSignal";
     identifier = ;
     schema_alias = ;
-    rule = false;
+    rule = ;
     fields {
         group_by: Option<Vec<String>>,
         keep_alive: Option<String>,
@@ -2178,7 +2178,7 @@ py_model! {
     DatadogConfig = schema::objects::platform::datadog::DatadogConfig, "DatadogConfig";
     identifier = <schema::objects::platform::datadog::DatadogConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
-    rule = false;
+    rule = ;
     fields {
         enabled: bool,
         name: String,
