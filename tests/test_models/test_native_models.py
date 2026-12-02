@@ -8,12 +8,13 @@ on every corpus is in `tests/test_package/test_public_api.py` and the Rust tests
 `opentide-schema` (`tests/oracle/`).
 """
 
-# ruff: noqa: ANN201, B015, B018, PT017, PT015, TRY003, EM101, EM102, S101, E501, ERA001, PLR2004, PT012, B017, SIM117, RUF012, C408, PLW0108, DTZ001, PLC0415
+# ruff: noqa: B018, E501
 from __future__ import annotations
+
+import datetime
 
 import opentide._native.models as m
 
-import datetime
 RULE = {
     "name": "Rule",
     "metadata": {
@@ -23,14 +24,20 @@ RULE = {
         "created": datetime.date(2026, 1, 1),
         "modified": "2026-01-02",
         "tlp": "clear",
-        "reviewed": datetime.datetime(2026, 1, 3, 10, 0, tzinfo=datetime.timezone.utc),
+        "reviewed": datetime.datetime(2026, 1, 3, 10, 0, tzinfo=datetime.UTC),
     },
     "description": "d",
     "platforms": {"b": {"z": 1, "a": [1.5, None, True]}, "a": {}},
-    "configurations": {"sentinel": {"status": "STAGING", "query": "T | take 1",
-        "scheduling": {"frequency": "PT1H", "lookback": "PT2H"},
-        "alert": {"severity": "High"}}},
+    "configurations": {
+        "sentinel": {
+            "status": "STAGING",
+            "query": "T | take 1",
+            "scheduling": {"frequency": "PT1H", "lookback": "PT2H"},
+            "alert": {"severity": "High"},
+        }
+    },
 }
+
 
 def fails(cls, value):
     try:
@@ -38,6 +45,7 @@ def fails(cls, value):
     except m.ValidationError as error:
         return error
     raise AssertionError(f"{value!r} was accepted")
+
 
 def errors_at(error, loc):
     return [(e["type"], e["msg"]) for e in error.errors() if e["loc"] == loc]
@@ -88,13 +96,19 @@ def test_a_rule_validates_reads_dumps_and_is_frozen():
     try:
         bare.platform_configs()
     except ValueError as error:
-        assert str(error) == "Rule 00000000-0000-4000-8000-000000000001 (Rule) has no configurations block"
+        assert (
+            str(error)
+            == "Rule 00000000-0000-4000-8000-000000000001 (Rule) has no configurations block"
+        )
     else:
         raise AssertionError("a rule without configurations gave some")
 
     dumped = rule.model_dump()
     assert dumped["metadata"]["schema_id"] == "rule::1.1" and "schema" not in dumped["metadata"]
-    assert dumped["severity"] is None and dumped["configurations"]["sentinel"]["platform_schema"] is None
+    assert (
+        dumped["severity"] is None
+        and dumped["configurations"]["sentinel"]["platform_schema"] is None
+    )
     by_alias = rule.model_dump(by_alias=True, exclude_none=True)
     assert by_alias["metadata"]["schema"] == "rule::1.1" and "severity" not in by_alias
     assert "schema" not in by_alias["configurations"]["sentinel"]
@@ -102,7 +116,12 @@ def test_a_rule_validates_reads_dumps_and_is_frozen():
     assert m.DetectionRule_v1_1.model_validate_json(rule.model_dump_json(by_alias=True)) == rule
     assert m.DetectionRule_v1_1.model_validate(rule) is not rule
     assert sentinel.schema is None and sentinel.platform_schema is None
-    assert m.SentinelConfig.model_validate(dict(RULE["configurations"]["sentinel"], schema="platform::sentinel::1.0")).schema == "platform::sentinel::1.0"
+    assert (
+        m.SentinelConfig.model_validate(
+            dict(RULE["configurations"]["sentinel"], schema="platform::sentinel::1.0")
+        ).schema
+        == "platform::sentinel::1.0"
+    )
 
     for target, name in ((rule, "name"), (rule.metadata, "uuid"), (sentinel, "query")):
         try:
@@ -114,7 +133,9 @@ def test_a_rule_validates_reads_dumps_and_is_frozen():
 
 
 def test_equality_hashing_repr_pickling_and_copies_go_by_value():
-    import copy, pickle
+    import copy
+    import pickle
+
     rule = m.DetectionRule_v1_1.model_validate(RULE)
     twin = m.DetectionRule_v1_1.model_validate(RULE)
     assert twin is not rule and twin == rule and hash(twin) == hash(rule) and len({rule, twin}) == 1
@@ -125,11 +146,15 @@ def test_equality_hashing_repr_pickling_and_copies_go_by_value():
     assert renamed.name == "Other" and renamed != rule and rule.name == "Rule"
     assert rule.model_copy() == rule and copy.deepcopy(rule) == rule
     assert pickle.loads(pickle.dumps(rule)) == rule
-    assert repr(rule).startswith("DetectionRule_v1_1(name='Rule', metadata=RuleMetadata(uuid='00000000-0000-4000-8000-000000000001', schema_id='rule::1.1', version=1,"), repr(rule)
+    assert repr(rule).startswith(
+        "DetectionRule_v1_1(name='Rule', metadata=RuleMetadata(uuid='00000000-0000-4000-8000-000000000001', schema_id='rule::1.1', version=1,"
+    ), repr(rule)
     try:
         rule.model_copy(update={"name": 3})
     except m.ValidationError as error:
-        assert error.errors() == [{"type": "string_type", "loc": ("name",), "msg": "Input should be a valid string"}]
+        assert error.errors() == [
+            {"type": "string_type", "loc": ("name",), "msg": "Input should be a valid string"}
+        ]
     else:
         raise AssertionError("an invalid copy was made")
     schema = m.DetectionRule_v1_1.model_json_schema()
@@ -162,7 +187,9 @@ def test_a_value_no_document_holds_is_a_validation_error_at_its_location():
     # conversion's, and every other error is still reported.
     error = fails(m.DetectionRule_v1_1, dict(RULE, name=2**70, description=None))
     assert errors_at(error, ("name",)) == [INT], error.errors()
-    assert errors_at(error, ("description",)) == [("string_type", "Input should be a valid string")], error.errors()
+    assert errors_at(error, ("description",)) == [
+        ("string_type", "Input should be a valid string")
+    ], error.errors()
     # In an optional field, which reads the stand-in `None` without an error.
     error = fails(m.DetectionRule_v1_1, dict(RULE, severity=-(2**63) - 1))
     assert [(e["type"], e["loc"]) for e in error.errors()] == [("int_parsing_size", ("severity",))]
@@ -173,8 +200,12 @@ def test_a_value_no_document_holds_is_a_validation_error_at_its_location():
         assert rule.platforms == {"x": {"v": edge}}
     # A type no document holds, under a key and in a list.
     TYPE = "Input should be None, a bool, int, float, str, date, time, list, tuple, dict or model, not "
-    error = fails(m.DetectionRule_v1_1, dict(RULE, platforms={"x": {"v": [1, object()]}}, name={1, 2}))
-    assert errors_at(error, ("platforms", "x", "v", 1)) == [("is_instance_of", TYPE + "object")], error.errors()
+    error = fails(
+        m.DetectionRule_v1_1, dict(RULE, platforms={"x": {"v": [1, object()]}}, name={1, 2})
+    )
+    assert errors_at(error, ("platforms", "x", "v", 1)) == [("is_instance_of", TYPE + "object")], (
+        error.errors()
+    )
     assert errors_at(error, ("name",)) == [("is_instance_of", TYPE + "set")], error.errors()
     # A key no document holds is refused where the conversion names the entry it
     # reads as `None` (`null`); the mapping's other errors are still reported.
@@ -185,11 +216,18 @@ def test_a_value_no_document_holds_is_a_validation_error_at_its_location():
         ("is_instance_of", ("metadata", "null")),
     ], error.errors()
     error = fails(m.DetectionRule, object())
-    assert [(e["type"], e["loc"], e["msg"]) for e in error.errors()] == [("is_instance_of", (), TYPE + "object")]
+    assert [(e["type"], e["loc"], e["msg"]) for e in error.errors()] == [
+        ("is_instance_of", (), TYPE + "object")
+    ]
     assert str(error) == TYPE + "object", str(error)
     # A str with a lone surrogate is not text.
     error = fails(m.DetectionRule_v1_1, dict(RULE, name="\ud800"))
-    assert errors_at(error, ("name",)) == [("string_unicode", "Input should be a valid string, unable to parse raw data as a unicode string")]
+    assert errors_at(error, ("name",)) == [
+        (
+            "string_unicode",
+            "Input should be a valid string, unable to parse raw data as a unicode string",
+        )
+    ]
     # A value nested past the limit (a list that holds itself too).
     nested = []
     deep = nested
@@ -210,13 +248,15 @@ def test_errors_carry_the_input_and_the_context_they_record():
     REVIEWED = "metadata.reviewed must be an ISO 8601 date (YYYY-MM-DD) or datetime"
     metadata = dict(RULE["metadata"], reviewed="yesterday")
     error = fails(m.DetectionRule_v1_1, dict(RULE, metadata=metadata))
-    assert error.errors() == [{
-        "type": "value_error",
-        "loc": ("metadata", "reviewed"),
-        "msg": REVIEWED,
-        "input": "yesterday",
-        "ctx": {"error": REVIEWED},
-    }], error.errors()
+    assert error.errors() == [
+        {
+            "type": "value_error",
+            "loc": ("metadata", "reviewed"),
+            "msg": REVIEWED,
+            "input": "yesterday",
+            "ctx": {"error": REVIEWED},
+        }
+    ], error.errors()
     # Not a string: no input; a model's type error names its class.
     error = fails(m.DetectionRule_v1_1, dict(RULE, metadata=3))
     [model] = error.errors()
@@ -232,7 +272,9 @@ def test_the_message_names_each_error_on_its_own_line():
     error = fails(m.DetectionRule_v1_1, dict(RULE, name=3))
     assert error.error_count() == 1
     assert str(error) == "name: Input should be a valid string", str(error)
-    error = fails(m.DetectionRule_v1_1, dict(RULE, name=3, configurations={"sentinel": {"status": 1}}))
+    error = fails(
+        m.DetectionRule_v1_1, dict(RULE, name=3, configurations={"sentinel": {"status": 1}})
+    )
     lines = str(error).splitlines()
     assert len(lines) == error.error_count(), lines
     assert "name: Input should be a valid string" in lines, lines
@@ -243,10 +285,13 @@ def test_the_message_names_each_error_on_its_own_line():
 
 def test_dumps_take_pydantic_modes_and_keep_non_ascii_text():
     import json
+
     rule = m.DetectionRule_v1_1.model_validate(dict(RULE, name="Règle ☃"))
     assert rule.model_dump(mode="json", by_alias=True) == rule.model_dump(by_alias=True)
     assert rule.model_dump(mode="python") == rule.model_dump()
-    assert rule.configurations.sentinel.model_dump(mode="json", by_alias=True)["status"] == "STAGING"
+    assert (
+        rule.configurations.sentinel.model_dump(mode="json", by_alias=True)["status"] == "STAGING"
+    )
     try:
         rule.model_dump(mode="yaml")
     except ValueError as error:
@@ -256,14 +301,19 @@ def test_dumps_take_pydantic_modes_and_keep_non_ascii_text():
     text = rule.model_dump_json()
     assert '"name": "Règle ☃"' in text and "\\u" not in text, text
     assert json.loads(text)["name"] == "Règle ☃"
-    assert rule.model_dump_json(indent=2).startswith('{\n  "name": "Règle ☃",'), rule.model_dump_json(indent=2)
+    assert rule.model_dump_json(indent=2).startswith('{\n  "name": "Règle ☃",'), (
+        rule.model_dump_json(indent=2)
+    )
 
     for cls in (m.ThreatVector, m.DetectionRule_v1_1, m.SentinelConfig):
         assert cls.model_json_schema(by_alias=True) == cls.model_json_schema()
         assert cls.model_json_schema(mode="serialization") == cls.model_json_schema()
     assert "schema" in m.ObjectMetadata.model_json_schema()["properties"]
     for options, message in (
-        ({"by_alias": False}, "model_json_schema names the fields by their serialised names only (by_alias=True)"),
+        (
+            {"by_alias": False},
+            "model_json_schema names the fields by their serialised names only (by_alias=True)",
+        ),
         ({"mode": "python"}, "mode must be 'validation' or 'serialization', not \"python\""),
     ):
         try:
@@ -280,11 +330,15 @@ def test_a_copy_updates_attributes_only():
     assert metadata.model_copy(update={"schema_id": "rule::1.1"}) == metadata
     # `schema` is the serialised name, which the conversion would read: an
     # update names attributes, and the copy refuses it before validating.
-    for target, key in ((metadata, "schema"), (rule.configurations.sentinel, "schema"), (rule, "nothing")):
+    for target, key in (
+        (metadata, "schema"),
+        (rule.configurations.sentinel, "schema"),
+        (rule, "nothing"),
+    ):
         try:
             target.model_copy(update={key: "rule::1.0"})
         except m.ValidationError as error:
-            raise AssertionError(f"{key} reached validation: {error}")
+            raise AssertionError(f"{key} reached validation: {error}")  # noqa: B904 -- the error is what the test reports
         except ValueError as error:
             assert str(error) == f'{type(target).__name__} has no field "{key}"', error
         else:
@@ -297,4 +351,6 @@ def test_the_deprecated_pydantic_methods_are_gone():
         for target in (m.DetectionRule_v1_1, m.SentinelConfig, rule):
             assert not hasattr(target, name), (name, target)
     # What they pointed to stays: the fields, and validation.
-    assert list(m.DetectionRule_v1_1.__tide_fields__)[0] == ("name", "name"), m.DetectionRule_v1_1.__tide_fields__
+    assert next(iter(m.DetectionRule_v1_1.__tide_fields__)) == ("name", "name"), (
+        m.DetectionRule_v1_1.__tide_fields__
+    )

@@ -99,7 +99,7 @@ def _frozen(cls: type) -> bool | None:
         return None
     try:
         instance = next(iter(_SAMPLES.get(cls.__name__, [])), None)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     if instance is None:
         return None
@@ -118,7 +118,7 @@ def attempt(operation: Callable[[], object]) -> object:
     """The operation's result, or the error it raised, as data."""
     try:
         return operation()
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         return {"raises": f"{type(error).__name__}: {error}"}
 
 
@@ -145,10 +145,11 @@ def snapshot(cls: type, document: object) -> dict[str, object]:
         "json_indent": lambda: model.model_dump_json(indent=2),
         "repr": lambda: repr(model),
         "hash": lambda: hash(model),
-        "round_trip": lambda: model
-        == cls.model_validate(model.model_dump(by_alias=True, exclude_none=True)),
+        "round_trip": lambda: (
+            model == cls.model_validate(model.model_dump(by_alias=True, exclude_none=True))
+        ),
         "copy": lambda: model == model.model_copy(),
-        "pickle": lambda: pickle.loads(pickle.dumps(model)) == model,  # noqa: S301
+        "pickle": lambda: pickle.loads(pickle.dumps(model)) == model,
         "schema_keys": lambda: sorted(cls.model_json_schema()),
     }
     out: dict[str, object] = {name: attempt(op) for name, op in ops.items()}

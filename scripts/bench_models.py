@@ -10,6 +10,7 @@ ADR 0018 records the numbers the binding design was chosen on; the same script, 
 extension before and after a change, gives the before/after figures of a pull request.
 """
 
+# ruff: noqa: B023 -- each lambda is timed inside the iteration that binds it
 from __future__ import annotations
 
 import argparse
@@ -34,7 +35,10 @@ def documents() -> dict[str, dict]:
     rule["metadata"]["reviewed"] = "2026-02-01"
     rule["metadata"]["author"] = "A. Analyst"
     rule["metadata"]["contributors"] = ["B. Reviewer", "C. Hunter"]
-    rule["metadata"]["organisation"] = {"uuid": "00000000-0000-4000-8000-000000000001", "name": "Org"}
+    rule["metadata"]["organisation"] = {
+        "uuid": "00000000-0000-4000-8000-000000000001",
+        "name": "Org",
+    }
     meta = dict(rule["metadata"])
     meta["schema"] = "rule::1.0"
     meta.pop("reviewed")
@@ -81,7 +85,9 @@ def measure(module_name: str) -> dict[str, dict[str, float]]:
         row["=="] = best(lambda: model == other, 20_000)
         row["hash"] = best(lambda: hash(model), 5_000)
         row["pickle round trip"] = best(lambda: pickle.loads(pickle.dumps(model)), 1_000)
-        row["model_copy(update)"] = best(lambda: model.model_copy(update={first: getattr(model, first)}), 1_000)
+        row["model_copy(update)"] = best(
+            lambda: model.model_copy(update={first: getattr(model, first)}), 1_000
+        )
         row["deepcopy"] = best(lambda: copy.deepcopy(model), 1_000)
         out[name] = row
     return out
