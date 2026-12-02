@@ -1,15 +1,13 @@
 //! The Exabeam Query Language's highlight captures: a token's capture, read
 //! from its kind, its node and its text. The tokens are the reference
 //! checker's ([`crate::parser`]), and so are the captures: exabeam-1.0's
-//! highlight table, in existing HighlightSpec captures.
+//! highlight table, in existing HighlightSpec captures. The walk of
+//! [`crate::check`] hands each token here.
 
-use crate::ast;
-use crate::check::{TIME_FIELDS, parse_ip};
+use crate::check::{highlight_spans, parse_ip};
 use crate::lexer::is_number;
-use crate::parser::parse_memo;
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::syntax::SyntaxKind as K;
 use opentide_core::ByteSpan;
-use opentide_parse::ast::AstNode;
 
 /// The filter functions.
 const FUNCTIONS: [&str; 4] = ["RGX", "RGXi", "WLD", "WLDi"];
@@ -44,23 +42,19 @@ fn bare_value(text: &str, time_field: bool) -> &'static str {
     }
 }
 
-/// Whether the field term `node`'s field is a time field.
-fn time_field(node: &SyntaxNode) -> bool {
-    ast::FieldTerm::cast(node.clone())
-        .and_then(|term| term.field_name()?.word_token())
-        .is_some_and(|name| {
-            TIME_FIELDS
-                .iter()
-                .any(|t| name.text().eq_ignore_ascii_case(t))
-        })
-}
-
-/// The capture of `token`, whose node is `parent`.
-pub(crate) fn capture(token: &SyntaxToken, parent: Option<&SyntaxNode>) -> Option<&'static str> {
-    let parent_kind = parent.map(SyntaxNode::kind);
-    Some(match token.kind() {
+/// The capture of a token of `kind` and `text` in a node of kind `parent`:
+/// `name` when it is a call's name, `time_field` when it is a field term's
+/// value on a time field, not after a comparison.
+pub(crate) fn capture(
+    kind: K,
+    text: &str,
+    parent: K,
+    name: bool,
+    time_field: bool,
+) -> Option<&'static str> {
+    Some(match kind {
         K::Keyword => "keyword",
-        K::String if parent_kind == Some(K::ContextTable) => "type",
+        K::String if parent == K::ContextTable => "type",
         K::String => "string",
         K::LParen | K::RParen | K::LBracket | K::RBracket | K::LBrace | K::RBrace => {
             "punctuation.bracket"
@@ -69,68 +63,51 @@ pub(crate) fn capture(token: &SyntaxToken, parent: Option<&SyntaxNode>) -> Optio
         K::Pipe => "operator.pipe",
         K::Colon | K::Eq | K::EqEq | K::Lt | K::Gt | K::LtEq | K::GtEq => "operator",
         K::NotEqual => "error",
-        K::Star => match parent_kind? {
+        K::Star => match parent {
             K::FreeText => "error",
             K::Column | K::Aggregate => "operator",
             _ => return None,
         },
-        K::Word => {
-            let text = token.text();
-            match parent_kind? {
-                K::FieldName => "property",
-                K::TableName => "type",
-                K::Alias => "variable",
-                K::FreeText => "string",
-                K::LimitClause => "number",
-                K::Range => {
-                    if text != "*" && is_number(text) {
-                        "number"
-                    } else {
-                        "constant"
-                    }
+        K::Word => match parent {
+            K::FieldName => "property",
+            K::TableName => "type",
+            K::Alias => "variable",
+            K::FreeText => "string",
+            K::LimitClause => "number",
+            K::Range => {
+                if text != "*" && is_number(text) {
+                    "number"
+                } else {
+                    "constant"
                 }
-                K::Call => {
-                    if token.prev_sibling_or_token().is_none() && is_one_of(text, &FUNCTIONS) {
-                        "function.builtin"
-                    } else {
-                        "error"
-                    }
-                }
-                K::Aggregate => {
-                    if is_one_of(text, &AGGREGATES) {
-                        "function.builtin"
-                    } else {
-                        "error"
-                    }
-                }
-                K::FieldTerm => bare_value(text, parent.is_some_and(time_field)),
-                K::List => bare_value(text, false),
-                _ => return None,
             }
-        }
+            K::Call => {
+                if name && is_one_of(text, &FUNCTIONS) {
+                    "function.builtin"
+                } else {
+                    "error"
+                }
+            }
+            K::Aggregate => {
+                if is_one_of(text, &AGGREGATES) {
+                    "function.builtin"
+                } else {
+                    "error"
+                }
+            }
+            K::FieldTerm => bare_value(text, time_field),
+            K::List => bare_value(text, false),
+            _ => return None,
+        },
         _ => return None,
     })
-}
-
-pub(crate) fn span(range: rowan::TextRange) -> ByteSpan {
-    ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
 }
 
 /// The highlight spans of `source`'s tree, in source order and not
 /// overlapping: `(span, HighlightSpec capture)`.
 #[must_use]
 pub fn highlight_captures(source: &str) -> Vec<(ByteSpan, &'static str)> {
-    let parsed = parse_memo(source);
-    parsed
-        .root
-        .descendants_with_tokens()
-        .filter_map(|element| {
-            let token = element.into_token()?;
-            let parent = token.parent();
-            let capture = capture(&token, parent.as_ref())?;
-            Some((span(token.text_range()), capture))
-        })
-        .collect()
+    highlight_spans(source)
 }
 
 /// The highlight spans of the tokens the grammar read in `source`: those
@@ -139,18 +116,9 @@ pub fn highlight_captures(source: &str) -> Vec<(ByteSpan, &'static str)> {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_read_captures(source: &str) -> Vec<(ByteSpan, &'static str)> {
-    let parsed = parse_memo(source);
-    parsed
-        .root
-        .descendants_with_tokens()
-        .filter_map(|element| {
-            let token = element.into_token()?;
-            let parent = token.parent();
-            if parent.as_ref().is_some_and(|p| p.kind() == K::Error) {
-                return None;
-            }
-            let capture = capture(&token, parent.as_ref())?;
-            Some((span(token.text_range()), capture))
-        })
+    crate::check::check(source, crate::Profile::Search)
+        .tokens
+        .iter()
+        .map(|t| (ByteSpan::new(t.start, t.end), t.capture))
         .collect()
 }
