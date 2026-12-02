@@ -57,6 +57,18 @@ const STOP: [&str; 8] = [
 /// Filter operators: never a term (exabeam-1.0: a missing operand).
 const OPERATOR_WORDS: [&str; 5] = ["AND", "OR", "NOT", "TO", "IN"];
 
+/// The tree's kinds for the toolkit: its end, its error node and its trivia.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "MAX_DEPTH is 200: it fits a u32"
+)]
+pub(crate) const GRAMMAR: Grammar = Grammar {
+    eof: K::Eof.raw(),
+    error: K::Error.raw(),
+    trivia: K::set(&[K::Whitespace]),
+    max_depth: MAX_DEPTH as u32,
+};
+
 /// The first error: what the reference checker says, and the byte offset it
 /// says it at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,13 +123,7 @@ pub(crate) fn parse(source: &str) -> Parsed {
             None => r.abandon(),
         }
     }
-    let grammar = Grammar {
-        eof: K::Eof.raw(),
-        error: K::Error.raw(),
-        trivia: K::set(&[K::Whitespace]),
-        max_depth: u32::try_from(MAX_DEPTH).unwrap_or(u32::MAX),
-    };
-    let input = Input::new(source, r.lexemes, grammar);
+    let input = Input::new(source, r.lexemes, GRAMMAR);
     let parse = build(&input, r.events);
     Parsed {
         root: SyntaxNode::new_root(parse.green.clone()),

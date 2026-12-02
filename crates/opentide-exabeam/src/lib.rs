@@ -31,6 +31,15 @@ mod lexer;
 mod parser;
 mod syntax;
 
+/// The typed AST `cargo xtask codegen` writes from `exabeam.ungram`: what the
+/// analysis reads the tree through. Public but hidden, for the crate's
+/// conformance tests (`tests/ast_conformance.rs`). Not an API.
+#[doc(hidden)]
+#[path = "generated/ast.rs"]
+pub mod ast;
+#[doc(hidden)]
+pub use syntax::{Exabeam as Lang, SyntaxKind, SyntaxNode, SyntaxToken};
+
 pub use assist::{completions, hover};
 pub use check::{Profile, check};
 #[doc(hidden)]
@@ -238,6 +247,25 @@ pub fn debug_kinds(source: &str) -> (bool, Vec<String>) {
 #[must_use]
 pub fn debug_error_kinds(source: &str) -> Vec<Vec<String>> {
     opentide_parse::debug_error_kinds::<syntax::Exabeam>(&parser::parse(source).parse)
+}
+
+/// Every node of the tree of `source` whose children do not match its rule in
+/// `exabeam.ungram`, as text. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_conformance(source: &str) -> Vec<String> {
+    opentide_parse::conformance::check(&parser::parse(source).root, ast::RULES, parser::GRAMMAR)
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// What reading every accessor of the typed AST over the tree of `source`
+/// found (the generated `exercise`). Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_accessor_visits(source: &str) -> opentide_parse::conformance::Visits {
+    ast::exercise(&parser::parse(source).root, parser::GRAMMAR)
 }
 
 /// The `Debug` names of the node kinds the grammar declares, the error node

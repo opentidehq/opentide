@@ -466,12 +466,6 @@ pub struct Exception {
 /// new language gets none.
 pub const EXCEPTIONS: &[Exception] = &[
     Exception {
-        language: "exabeam",
-        artefact: Artefact::Ungram,
-        owner: "#1612",
-        why: "a ported reference checker beside a rowan tree that only highlights",
-    },
-    Exception {
         language: "kuery",
         artefact: Artefact::Ungram,
         owner: "ADR 0012",
