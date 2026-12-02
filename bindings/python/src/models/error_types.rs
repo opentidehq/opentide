@@ -14,6 +14,10 @@ use opentide_schema::error::{ErrorKind, ExpectedType, ValueRule};
 /// The pydantic-core error `type` the SDK reports for `kind`, or `None` for
 /// [`ErrorKind::Syntax`] and [`ErrorKind::Limit`] (the loader reports those
 /// before validation runs). A platform constraint's code is its own `type`.
+#[allow(
+    unreachable_patterns,
+    reason = "the enums are non_exhaustive: the wildcard arms are needed in the binding, and unreachable where the model crate's tests include this file"
+)]
 pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
     Some(match kind {
         ErrorKind::Syntax | ErrorKind::Limit => return None,
