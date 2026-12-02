@@ -147,7 +147,7 @@ Every dataset compiled in is redistributed in every binary, wheel, crate, npm pa
 | ES\|QL, EQL (`esql/`, `eql/`) | elastic/elasticsearch documentation | AGPL-3.0, SSPL or Elastic License 2.0 (the repository's `LICENSE.txt`) | — (facts only; ES\|QL descriptions written here) | Named in `NOTICE`; EQL descriptions to be confirmed as written here |
 | CQL (`cql/`) | CrowdStrike reference (facts), logscale-community-content (Unlicense), others | Unlicense, MIT, Apache-2.0, LGPL-2.1 (names only) | Licence texts | Shipped |
 | Exabeam (`exabeam/`) | ExabeamLabs/CIMLibrary | Apache-2.0 | Licence text and NOTICE | Shipped |
-| Datadog (`datadog/`) | DataDog/documentation (the Default Standard Attributes table), facts only | BSD-3-Clause | Copyright, conditions, disclaimer in binary distributions | Shipped (`LICENSE-BSD-3-Clause.txt`, `NOTICE`) |
+| Datadog (`datadog/`) | DataDog/documentation (the Default Standard Attributes table, the notification variables page), DataDog/integrations-core (the integration pipelines' sources and attribute paths), facts only | BSD-3-Clause | Copyright, conditions, disclaimer in binary distributions | Shipped (`LICENSE-BSD-3-Clause.txt`, `LICENSE-BSD-3-Clause-integrations-core.txt`, `NOTICE`) |
 | YARA (`yara/`) | VirusTotal/yara-x, VirusTotal/yara | BSD-3-Clause | Copyright, conditions, disclaimer in binary distributions | Shipped |
 | YARA-L (`yaral/`) | Google Security Operations documentation | CC BY 4.0 | Credit, licence link | In `NOTICE`, `yaral/NOTICE` |
 | Bitdefender, Carbon Black (`bitdefender/`, `carbon_black/`) | Vendor pages and MIT repositories, facts only | — (no text copied) | — | In `NOTICE` and each `NOTICE` |

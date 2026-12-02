@@ -9,37 +9,10 @@ pub use opentide_workspace::state::shard::{
 pub use opentide_workspace::state::{record_created, record_deleted};
 
 /// The ignore line `opentide setup` writes, which a workspace that ignores
-/// deployment state should use instead.
-pub const SHARING_IGNORE: &str = ".opentide/states/sharing.jsonl";
+/// deployment state should use instead, and the refusal that names it
+/// (`opentide_compile::state_plan`).
+pub use opentide_compile::state_plan::{SHARING_IGNORE, ignored_message};
 
 /// The ignore rule that hides `.opentide/states/deployment/` from git
 /// (`IgnoreRule`), as a refusal names it.
 pub use opentide_compile::git::IgnoreRule;
-
-/// The refusal while git ignores the shards, naming the replacement line
-/// (`ignored_message`).
-pub fn ignored_message(rule: &IgnoreRule) -> String {
-    format!(
-        "git ignores .opentide/states/deployment/ ({}). Deployment state shards must be \
-         committed, or the next deploy creates a second remote rule. Replace that ignore line \
-         with {SHARING_IGNORE} so only the sharing cache is ignored.",
-        rule.describe()
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_refusal_names_the_ignore_line() {
-        let rule = IgnoreRule {
-            pattern: ".opentide/states/".into(),
-            source: Some(".gitignore".into()),
-            line: Some(3),
-        };
-        assert!(ignored_message(&rule).starts_with(
-            "git ignores .opentide/states/deployment/ (.gitignore:3: .opentide/states/). "
-        ));
-    }
-}

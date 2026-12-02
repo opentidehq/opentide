@@ -28,9 +28,11 @@ the facade's name, and cargo semver-checks runs on that pair. A signature or
 an attribute (`#[non_exhaustive]`) changed in the commit that moves the item
 fails there as it would in place.
 
-Majors only (`--release-type minor`): the facade's release decides the
+Majors only (`--release-type minor`, the default): the facade's release decides the
 version, and an addition, such as a variant of a `#[non_exhaustive]` enum, is
-a minor change, as cargo semver-checks reads it.
+a minor change, as cargo semver-checks reads it. `--release-type major` declares
+a deliberate break (a pull request labelled `semver-breaking`): the checks still run,
+but a major change is accepted.
 
 Each document is built once per tree, the two trees at once. `--save-dir`
 copies the change's documents out, and a later run at a commit whose parent
@@ -457,8 +459,12 @@ def close_over(
                     pending.append(named_crate)
 
 
-def semver_checks(current: Path, baseline: Path) -> bool:
-    """Whether cargo semver-checks finds no major change from `baseline` to `current`."""
+def semver_checks(current: Path, baseline: Path, release_type: str = "minor") -> bool:
+    """Whether cargo semver-checks finds no change that `release_type` forbids.
+
+    `minor` (the default) fails on a major change; `major` is a declared break
+    (ci.yml's `semver-breaking` label) and accepts one.
+    """
     started = time.monotonic()
     result = subprocess.run(
         [
@@ -469,7 +475,7 @@ def semver_checks(current: Path, baseline: Path) -> bool:
             "--baseline-rustdoc",
             str(baseline),
             "--release-type",
-            "minor",
+            release_type,
         ],
         check=False,
     )
@@ -511,6 +517,12 @@ def main() -> int:
         "--save-dir",
         type=Path,
         help="copy each rustdoc JSON document built for the change here",
+    )
+    parser.add_argument(
+        "--release-type",
+        choices=("minor", "major"),
+        default="minor",
+        help="`major` accepts a breaking change (a declared break); default `minor`",
     )
     args = parser.parse_args()
     work = args.work_dir or Path(tempfile.mkdtemp(prefix="facade-semver-"))
@@ -609,7 +621,7 @@ def main() -> int:
             documents[side] = work / f"{crate}.{side}.json"
             documents[side].write_text(json.dumps(doc), encoding="utf-8")
         print(f"==> {package}: the API the facade re-exports", flush=True)
-        if not semver_checks(documents["current"], documents["baseline"]):
+        if not semver_checks(documents["current"], documents["baseline"], args.release_type):
             failed.append(package)
 
     # A moved item, at its facade path: the old crate at the base against the
@@ -636,7 +648,7 @@ def main() -> int:
             documents[side] = work / f"moved.{old}.{new}.{side}.json"
             documents[side].write_text(json.dumps(doc), encoding="utf-8")
         print(f"==> {label}: the items that moved, at their facade paths", flush=True)
-        if not semver_checks(documents["current"], documents["baseline"]):
+        if not semver_checks(documents["current"], documents["baseline"], args.release_type):
             failed.append(label)
 
     if failed:

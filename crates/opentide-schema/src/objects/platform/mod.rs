@@ -594,11 +594,18 @@ pub(crate) fn before(model: &'static str, node: &Node, cx: &mut Context) -> bool
         }
         if let Some((path, value)) = placed {
             let keys: Vec<&str> = path.split('.').collect();
-            report_at(&keys, &Violation::value_error(message), value, cx);
+            report_at(
+                &keys,
+                &Violation::value_error(message).with_codes(codes.iter().copied()),
+                value,
+                cx,
+            );
             return false;
         }
     }
-    Violation::value_error(message).report(node, cx);
+    Violation::value_error(message)
+        .with_codes(codes.iter().copied())
+        .report(node, cx);
     false
 }
 
