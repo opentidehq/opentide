@@ -24,7 +24,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyModule, PyString, PyTuple, PyType};
 use serde::Serialize;
 
-use crate::error::{ErrorKind, PathSegment, SchemaError};
+use crate::error::{ErrorKind, PathSegment, PydanticType, SchemaError};
 use crate::from_node::{Context, FromNode, Model};
 use crate::node::{Entry, MAX_DEPTH, Mark, Node, Value};
 use crate::objects::any::Any;
@@ -365,7 +365,7 @@ fn leaf<'py>(value: &Bound<'py, PyAny>) -> PyResult<Leaf<'py>> {
             Ok(text) => Leaf::Value(Value::Str(text.into())),
             // Pydantic's type and message for a `str` with lone surrogates.
             Err(_) => Leaf::Unreadable((
-                ErrorKind::InvalidType("string_unicode"),
+                ErrorKind::InvalidType(PydanticType::StringUnicode),
                 "Input should be a valid string, unable to parse raw data as a unicode string"
                     .to_owned(),
             )),
@@ -385,7 +385,7 @@ fn leaf<'py>(value: &Bound<'py, PyAny>) -> PyResult<Leaf<'py>> {
         )?));
     }
     Ok(Leaf::Unreadable((
-        ErrorKind::InvalidType("is_instance_of"),
+        ErrorKind::InvalidType(PydanticType::IsInstanceOf),
         format!(
             "Input should be None, a bool, int, float, str, date, time, list, tuple, dict or \
              model, not {}",

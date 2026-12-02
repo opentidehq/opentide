@@ -10,7 +10,7 @@ use regex::Regex;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
 
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, PydanticType};
 use crate::from_node::{Context, FromNode, Shape};
 use crate::node::{Node, Value};
 
@@ -412,7 +412,7 @@ impl StatusStrategy {
 /// A value that is not a string is not a member (`is_instance_of`).
 fn not_a_strategy(node: &Node, cx: &mut Context) {
     cx.error_with(
-        ErrorKind::InvalidType("is_instance_of"),
+        ErrorKind::InvalidType(PydanticType::IsInstanceOf),
         "Input should be an instance of StatusStrategy",
         node,
         &[("class", "StatusStrategy".to_owned())],

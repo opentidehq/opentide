@@ -744,18 +744,33 @@ fn id_rows_named(n: usize) {
     ID_ROWS_NAMED.set(ID_ROWS_NAMED.get() + n);
 }
 
+/// The node `id_rows` lists for an object file: its `metadata.uuid`, when that
+/// holds a name. (The object's identity is `index::identifier`, which prefers
+/// a top-level `uuid`; the two differ in a file that has both.)
+fn metadata_uuid_node(root: &Node) -> Option<&std::sync::Arc<Node>> {
+    root.get("metadata")
+        .filter(|m| matches!(m.value, Value::Map(_)))
+        .and_then(|m| m.get("uuid"))
+        .filter(|uuid| crate::index::holds_name(uuid))
+}
+
+/// The UUID text `id_rows` lists for a document's own row, if any: what an
+/// edit that leaves the object's identity alone can still change of the rows.
+pub(crate) fn metadata_uuid_text(parsed: &crate::load::Parsed) -> Option<String> {
+    let crate::load::Parsed::Document(document) = parsed else {
+        return None;
+    };
+    let uuid = metadata_uuid_node(document.root()?)?;
+    Some(scalar_text(&uuid.value).into_owned())
+}
+
 fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
     let mut rows = Vec::new();
     for source in &index.sources {
         let Some(root) = source.document.root() else {
             continue;
         };
-        let uuid = root
-            .get("metadata")
-            .filter(|m| matches!(m.value, Value::Map(_)))
-            .and_then(|m| m.get("uuid"))
-            .filter(|uuid| crate::index::holds_name(uuid));
-        if let Some(uuid) = uuid {
+        if let Some(uuid) = metadata_uuid_node(root) {
             rows.push(IdRow {
                 path: &source.path,
                 family: &source.family,
@@ -938,9 +953,22 @@ fn name_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> 
         .collect()
 }
 
+/// Whether any UUID is written twice: some row of [`id_rows`] has the UUID of
+/// an earlier one, which is when [`id_uniqueness`] reports a `duplicate_id`.
+pub(crate) fn has_duplicate_ids(index: &Index) -> bool {
+    let rows = id_rows(index);
+    let mut seen: HashSet<&str> = HashSet::with_capacity(rows.len());
+    rows.iter().any(|row| !seen.insert(row.uuid.as_ref()))
+}
+
 /// `duplicate_id`: one per UUID written again, on the later file, naming
 /// the first (`_merge_id_duplicates`).
 fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic> {
+    // Nothing is reported when no UUID is written twice, as the workspace
+    // knows from the last run that listed them.
+    if !ws.has_duplicate_ids() {
+        return Vec::new();
+    }
     let fs = ws.fs().as_ref();
     let rows = id_rows(index);
     let mut first: IndexMap<&str, &IdRow<'_>> = IndexMap::new();

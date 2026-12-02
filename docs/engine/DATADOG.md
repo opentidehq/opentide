@@ -96,7 +96,7 @@ recovery rebuilt is noise. A fault inside a range is `datadog_range`, every othe
 | `datadog_full_text_in_rule` | warning | `*:term` in profile `rule` |
 | `datadog_calculated_field_in_rule` | warning | `#name` in profile `rule` |
 | `datadog_pipelines_only` | warning | `_exists_:`, `_missing_:`, a quoted field name |
-| `datadog_unknown_attribute` | hint | a dotted bare key (`evt.name:x`), searched as a tag where an attribute was probably meant |
+| `datadog_unknown_attribute` | hint | a dotted bare key (`evt.name:x`), searched as a tag where an attribute was probably meant|
 
 Each code has an explain page (`opentide explain <code>`, `src/opentide/data/diagnostics/`).
 
@@ -126,9 +126,29 @@ name: `host`, `device`, `source`, `status`, `service`, `trace_id`, `message`, `e
 not copied, and hover is written from the facts. The catalogue serves hover and completion; it
 never makes a finding, because a team's pipelines remap attributes (RFC §14).
 
-The source-pipeline catalogue of RFC §6.9 (integrations-core's 408 pipelines: `source:` values and
-each source's attributes) and the template-variable catalogue are follow-ups: they serve completion
-and an `@attribute` arm of `datadog_unknown_attribute`, which waits for them.
+Two more catalogues sit beside it (#1919), each a dataset of its own, loaded on first use:
+
+- `data/catalogs/datadog/sources.toml`, from the 204 integration pipelines of DataDog/integrations-core
+  (`*/assets/logs/<id>.yaml`; the 204 `*_tests.yaml` beside them are test samples and are not read,
+  so the RFC's 408 files are 204 pipelines): one row per pipeline with the `source:` values its filter
+  selects (219 names in all: `source:(a OR b)` is two) and the attribute paths it sets, from its facets,
+  its processors' targets and the names its grok rules extract. It completes the value after `source:`
+  and, after `@`, the attributes of the sources the query names.
+- `data/catalogs/datadog/template_variables.toml`, from the "Variables" page of the security
+  notifications: the 11 template variables, 5 conditional variables and 4 helpers
+  (`eval`, `local_time`, `urlencode`, `raw`), by name and kind. It is loaded and tested; the `message`
+  checks that read it are a later work item.
+
+`scripts/engine/sync_datadog_sources.py --integrations <integrations-core> --docs <documentation>`
+writes both (`--check` fails when they are stale); the pinned commits are in the script.
+
+Neither catalogue makes a finding. `datadog_unknown_attribute` stays what it was, a dotted bare key
+searched as a tag: an `@attribute` that no catalogue lists is not reported. The arm was built and
+removed (#1919): under a `source:` that names a catalogued pipeline it reported 20 findings in 17 of
+Datadog's 2,895 published queries, and every one was a valid attribute (the log's own JSON keys, such
+as `@notificationItems.NotificationRequestItem.success` under `source:adyen`); without that condition
+it reported 914 in 788 queries (27%). The pipelines set what their grok rules and processors write,
+not what a JSON log carries, so a catalogue of them cannot say an attribute is wrong.
 
 ## Conformance results
 

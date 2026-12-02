@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use opentide_workspace::state::migrate::{self, Binding, RuleIds, migrated_platform};
 use opentide_workspace::{OsFs, root};
 
-use super::deploy_state::{self, ExternalId, Shard};
+use super::deploy_state::{self, Shard};
 use super::result::{ExitCode, Status};
 use super::{Report, counted, placement};
 use crate::env::Env;
@@ -56,24 +56,6 @@ fn rule_files(rules_dir: &Path) -> Vec<PathBuf> {
         .collect();
     found.sort();
     found
-}
-
-/// Finds the ids in one file and computes its edited text.
-fn plan_rule(path: &Path) -> (RuleIds, Option<String>) {
-    let read = std::fs::read(path)
-        .map_err(|error| error.to_string())
-        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
-    match read {
-        Ok(text) => migrate::plan(path, &text),
-        Err(error) => {
-            let mut rule = RuleIds::default();
-            rule.fail(
-                "yaml_parse",
-                format!("cannot read {}: {error}", path.display()),
-            );
-            (rule, None)
-        }
-    }
 }
 
 /// Loads the shard and refuses ids that disagree with it.
@@ -137,7 +119,7 @@ pub fn migrate(
     let mut ids = 0usize;
 
     for path in rule_files(rules_dir) {
-        let (mut rule, edited) = plan_rule(&path);
+        let (mut rule, edited) = migrate::plan_file(&OsFs, &path);
         let shard = if edited.is_some() {
             check_shard(&mut rule, workspace)
         } else {
@@ -256,33 +238,11 @@ fn write(
     edited: &str,
     workspace: &Path,
 ) -> Result<(Option<String>, bool), String> {
-    let mut shard_file = None;
-    let mut changed = false;
-    if let Some(mut shard) = shard
-        && !bindings.is_empty()
-    {
-        for binding in bindings {
-            if shard.get(&binding.platform, &binding.tenant) != Some(binding.stored.as_str()) {
-                shard
-                    .set(
-                        &binding.platform,
-                        &binding.tenant,
-                        &ExternalId::Text(binding.stored.clone()),
-                    )
-                    .map_err(|error| error.to_string())?;
-                changed = true;
-            }
-        }
-        if changed {
-            shard
-                .save()
-                .map_err(|error| format!("{}: {error}", shard.path.display()))?;
-        }
-        shard_file = Some(display(&shard.path, workspace));
-    }
-    opentide_workspace::fs::write_durable(path, edited)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok((shard_file, changed))
+    let applied = migrate::apply(shard, bindings, path, edited)?;
+    Ok((
+        applied.shard.map(|shard| display(&shard, workspace)),
+        applied.shard_written,
+    ))
 }
 
 /// The run's report from what it did.

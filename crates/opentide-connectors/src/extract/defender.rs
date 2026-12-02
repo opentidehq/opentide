@@ -6,8 +6,8 @@
 use opentide_compile::json::{Json, Object};
 
 use super::{
-    FieldError, block_text, capitalised, date, need, need_text, optional_text, rule_yaml,
-    sanitize_filename, unwritable_reason,
+    FieldError, YamlError, block_text, capitalised, date, need, need_text, optional_text,
+    rule_yaml, sanitize_filename, unwritable_reason,
 };
 
 /// The platform's name in a rule's `configurations`.
@@ -475,15 +475,35 @@ fn document(rule: &Json, uuid: &str, tenant_names: &[String]) -> Result<Object, 
     Ok(document)
 }
 
+/// Why a custom detection is not imported ([`render`]).
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RenderError {
+    /// A field the import needs is missing or of another type.
+    #[error(transparent)]
+    Field(#[from] FieldError),
+    /// The rule cannot be written as YAML.
+    #[error(transparent)]
+    Yaml(#[from] YamlError),
+    /// The YAML would not load as a rule: the first error, counting the
+    /// others ([`unwritable_reason`]).
+    #[error("{0}")]
+    Unwritable(String),
+}
+
 /// The file name and YAML of one custom detection, or the field that keeps
 /// it from being imported, or why the YAML would not validate.
+///
+/// # Errors
+///
+/// A [`RenderError`] naming which of these it is.
 pub fn render(
     rule: &Json,
     uuid: &str,
     tenant_names: &[String],
-) -> Result<(String, String), String> {
-    let name = need_text(rule, "displayName", "displayName").map_err(|e| e.to_string())?;
-    let document = document(rule, uuid, tenant_names).map_err(|e| e.to_string())?;
+) -> Result<(String, String), RenderError> {
+    let name = need_text(rule, "displayName", "displayName")?;
+    let document = document(rule, uuid, tenant_names)?;
     let text = rule_yaml(&document)?;
     if let Some(reason) = unwritable_reason(
         &document,
@@ -491,7 +511,7 @@ pub fn render(
         PLATFORM,
         "platform::microsoft_defender::1.0",
     ) {
-        return Err(reason);
+        return Err(RenderError::Unwritable(reason));
     }
     Ok((sanitize_filename(name), text))
 }
@@ -705,6 +725,16 @@ configurations:
             }
             render(&rule, "8d7c6b5a-0000-4000-8000-000000000201", &[]).unwrap_err()
         };
+        // #1950: a missing field is the `Field` variant, a typed error whose
+        // text is the field's.
+        let missing = failed(&|rule| {
+            rule.shift_remove("displayName");
+        });
+        assert!(
+            matches!(&missing, RenderError::Field(field) if field.field == "displayName"),
+            "{missing:?}"
+        );
+        let failed = |change: &dyn Fn(&mut Object)| failed(change).to_string();
         assert_eq!(
             failed(&|rule| {
                 rule.shift_remove("displayName");

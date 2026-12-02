@@ -47,7 +47,7 @@ pub mod revisions;
 pub mod sample;
 pub mod vocab;
 
-pub use error::{ErrorKind, PathSegment, SchemaError, Surface};
+pub use error::{ErrorKind, PathSegment, PydanticType, SchemaError, Surface};
 pub use from_node::FromNode;
 pub use opentide_schema_derive::FromNode;
 pub use pins::{PinTable, Pins};

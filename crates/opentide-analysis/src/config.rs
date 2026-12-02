@@ -215,18 +215,39 @@ pub struct ConfigurationSchemas {
 /// The router key a platform file without a dedicated entry falls back to.
 const GENERIC_PLATFORM_FILE: &str = "platforms/*.toml";
 
+/// Why the configuration schemas could not be built. The `Display` text names
+/// the file at fault.
+#[derive(Debug, thiserror::Error)]
+pub enum SchemasError {
+    /// The router has no `files` table.
+    #[error("configurations.router.json: no `files` table")]
+    NoFiles,
+    /// The router is not JSON.
+    #[error("configurations.router.json: {0}")]
+    Router(#[source] serde_json::Error),
+    /// A schema document is not JSON.
+    #[error("{name}: {source}")]
+    Document {
+        /// The schema's file name.
+        name: String,
+        /// Why it did not parse.
+        #[source]
+        source: serde_json::Error,
+    },
+}
+
 impl ConfigurationSchemas {
     /// The schemas from the router document and the schema documents by file
-    /// name. A router without `files` is an error.
+    /// name. A router without `files` is [`SchemasError::NoFiles`].
     pub fn new(
         router: &Value,
         documents: impl IntoIterator<Item = (String, Value)>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, SchemasError> {
         let files = router
             .get("files")
             .and_then(Value::as_object)
             .cloned()
-            .ok_or("configurations.router.json: no `files` table")?;
+            .ok_or(SchemasError::NoFiles)?;
         Ok(Self {
             files,
             documents: documents.into_iter().collect(),
@@ -234,14 +255,16 @@ impl ConfigurationSchemas {
     }
 
     /// [`Self::new`] from the files' texts: the router, and each schema as
-    /// `(file name, text)`. Text that is not JSON is an error.
-    pub fn parse(router: &str, schemas: &[(String, String)]) -> Result<Self, String> {
-        let router: Value = serde_json::from_str(router)
-            .map_err(|err| format!("configurations.router.json: {err}"))?;
+    /// `(file name, text)`. Text that is not JSON is a [`SchemasError`].
+    pub fn parse(router: &str, schemas: &[(String, String)]) -> Result<Self, SchemasError> {
+        let router: Value = serde_json::from_str(router).map_err(SchemasError::Router)?;
         let mut documents = Vec::with_capacity(schemas.len());
         for (name, text) in schemas {
             let document: Value =
-                serde_json::from_str(text).map_err(|err| format!("{name}: {err}"))?;
+                serde_json::from_str(text).map_err(|source| SchemasError::Document {
+                    name: name.clone(),
+                    source,
+                })?;
             documents.push((name.clone(), document));
         }
         Self::new(&router, documents)

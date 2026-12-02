@@ -165,3 +165,11 @@ fn long_valid_inputs_are_linear() {
         grows_linearly(name, build);
     }
 }
+
+/// A `union` of `n` legs: the table check read the union's options again for each leg (#2402).
+#[test]
+fn many_union_legs_are_linear() {
+    grows_linearly("many union legs", |n| {
+        format!("union {}", vec!["SecurityEvent"; n].join(", "))
+    });
+}
