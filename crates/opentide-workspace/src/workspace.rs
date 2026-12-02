@@ -1108,6 +1108,62 @@ mod tests {
         assert_eq!(done.changed, [PathBuf::from(r0)]);
     }
 
+    /// #2122: a run for one file of a workspace, and the lint of it, put the
+    /// file's path to each object's path by how the paths end, and compare
+    /// in full only the paths that end alike; the findings are what they
+    /// were.
+    #[test]
+    fn a_run_for_one_file_compares_few_paths_in_full_and_reports_what_it_reported() {
+        use crate::paths::counts::{CALLS, IN_FULL};
+        use crate::validate::{Options as ValidateOptions, Selection};
+        const RULES: usize = 40;
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        for i in 0..RULES {
+            fs.write(
+                format!("/ws/objects/rules/rule-{i:04}.yaml"),
+                format!("name: r{i}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{i:012}\n"),
+            );
+        }
+        let ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let file = PathBuf::from("/ws/objects/rules/rule-0007.yaml");
+        let selection = Selection {
+            files: vec![file.to_string_lossy().into_owned()],
+            ..Selection::default()
+        };
+        let (calls, in_full) = (CALLS.get(), IN_FULL.get());
+        let validation = ws.validate(&ValidateOptions {
+            selection: Some(&selection),
+            ..ValidateOptions::default()
+        });
+        let findings = ws.editor_lint(Some(std::slice::from_ref(&file)));
+        assert_eq!(validation.report.stats.objects_checked, 1);
+        assert!(
+            findings.iter().all(|finding| finding
+                .diagnostic
+                .file_path
+                .as_deref()
+                .is_some_and(|path| path == file)),
+            "{findings:?}"
+        );
+        // Every object's path was put to the file's, and the one that is
+        // the file, and the ones the text of a path cannot tell apart, were
+        // compared in full.
+        let (calls, in_full) = (CALLS.get() - calls, IN_FULL.get() - in_full);
+        assert!(calls >= RULES, "{calls} comparisons");
+        assert!(in_full <= 8, "{in_full} compared in full of {calls}");
+    }
+
     /// #2122: an edit that leaves each file the object it was looks the
     /// objects up by `(family, uuid)` and compares no object's path with a file
     /// read again, and what it reads of them is what the comparison by path

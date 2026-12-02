@@ -1086,6 +1086,308 @@
           ]
         },
         {
+          "begin": "^(\\s+)(exabeam)(\\s*)(:)\\s*(?:#.*)?$",
+          "beginCaptures": {
+            "2": {
+              "name": "variable.other.property.tide"
+            },
+            "4": {
+              "name": "punctuation.separator.key-value.tide"
+            }
+          },
+          "comment": "configurations.{exabeam}.sequences[].query: exabeam queries (#1919)",
+          "end": "^(?!\\1\\s+\\S|\\s*$)",
+          "patterns": [
+            {
+              "begin": "^(\\s+)(sequences)(\\s*)(:)\\s*(?:#.*)?$",
+              "beginCaptures": {
+                "2": {
+                  "name": "variable.other.property.tide"
+                },
+                "4": {
+                  "name": "punctuation.separator.key-value.tide"
+                }
+              },
+              "end": "^(?!\\1(?:\\s+\\S|-\\s)|\\s*$)",
+              "patterns": [
+                {
+                  "begin": "^(\\s*)(-)(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
+                  "beginCaptures": {
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    }
+                  },
+                  "contentName": "meta.embedded.block.exabeam",
+                  "end": "^(?!\\1\\s\\s\\s+\\S|\\s*$)",
+                  "patterns": [
+                    {
+                      "include": "source.exabeam"
+                    }
+                  ]
+                },
+                {
+                  "begin": "^(\\s*)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
+                  "beginCaptures": {
+                    "2": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "4": {
+                      "name": "punctuation.separator.key-value.tide"
+                    }
+                  },
+                  "contentName": "meta.embedded.block.exabeam",
+                  "end": "^(?!\\1\\s+\\S|\\s*$)",
+                  "patterns": [
+                    {
+                      "include": "source.exabeam"
+                    }
+                  ]
+                },
+                {
+                  "captures": {
+                    "10": {
+                      "name": "meta.embedded.block.exabeam",
+                      "patterns": [
+                        {
+                          "include": "source.exabeam"
+                        }
+                      ]
+                    },
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    },
+                    "7": {
+                      "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
+                    },
+                    "8": {
+                      "name": "meta.embedded.block.exabeam",
+                      "patterns": [
+                        {
+                          "include": "source.exabeam"
+                        }
+                      ]
+                    },
+                    "9": {
+                      "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
+                    }
+                  },
+                  "match": "^(\\s*)(-)(\\s+)(query)(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\7)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
+                },
+                {
+                  "captures": {
+                    "10": {
+                      "name": "meta.embedded.block.exabeam",
+                      "patterns": [
+                        {
+                          "include": "source.exabeam"
+                        }
+                      ]
+                    },
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    },
+                    "7": {
+                      "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
+                    },
+                    "8": {
+                      "name": "meta.embedded.block.exabeam",
+                      "patterns": [
+                        {
+                          "include": "source.exabeam"
+                        }
+                      ]
+                    },
+                    "9": {
+                      "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
+                    }
+                  },
+                  "match": "^(\\s*)()()(query)(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\7)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
+                },
+                {
+                  "comment": "capture:comment",
+                  "match": "(?<=[ \\t])#.*$",
+                  "name": "comment.line.opentide"
+                },
+                {
+                  "include": "$self"
+                }
+              ]
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "begin": "^(\\s+)(datadog)(\\s*)(:)\\s*(?:#.*)?$",
+          "beginCaptures": {
+            "2": {
+              "name": "variable.other.property.tide"
+            },
+            "4": {
+              "name": "punctuation.separator.key-value.tide"
+            }
+          },
+          "comment": "configurations.{datadog}.queries[].query: datadog queries (#1919)",
+          "end": "^(?!\\1\\s+\\S|\\s*$)",
+          "patterns": [
+            {
+              "begin": "^(\\s+)(queries)(\\s*)(:)\\s*(?:#.*)?$",
+              "beginCaptures": {
+                "2": {
+                  "name": "variable.other.property.tide"
+                },
+                "4": {
+                  "name": "punctuation.separator.key-value.tide"
+                }
+              },
+              "end": "^(?!\\1(?:\\s+\\S|-\\s)|\\s*$)",
+              "patterns": [
+                {
+                  "begin": "^(\\s*)(-)(\\s+)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
+                  "beginCaptures": {
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    }
+                  },
+                  "contentName": "meta.embedded.block.datadog",
+                  "end": "^(?!\\1\\s\\s\\s+\\S|\\s*$)",
+                  "patterns": [
+                    {
+                      "include": "source.datadog"
+                    }
+                  ]
+                },
+                {
+                  "begin": "^(\\s*)(query)(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$",
+                  "beginCaptures": {
+                    "2": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "4": {
+                      "name": "punctuation.separator.key-value.tide"
+                    }
+                  },
+                  "contentName": "meta.embedded.block.datadog",
+                  "end": "^(?!\\1\\s+\\S|\\s*$)",
+                  "patterns": [
+                    {
+                      "include": "source.datadog"
+                    }
+                  ]
+                },
+                {
+                  "captures": {
+                    "10": {
+                      "name": "meta.embedded.block.datadog",
+                      "patterns": [
+                        {
+                          "include": "source.datadog"
+                        }
+                      ]
+                    },
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    },
+                    "7": {
+                      "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
+                    },
+                    "8": {
+                      "name": "meta.embedded.block.datadog",
+                      "patterns": [
+                        {
+                          "include": "source.datadog"
+                        }
+                      ]
+                    },
+                    "9": {
+                      "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
+                    }
+                  },
+                  "match": "^(\\s*)(-)(\\s+)(query)(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\7)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
+                },
+                {
+                  "captures": {
+                    "10": {
+                      "name": "meta.embedded.block.datadog",
+                      "patterns": [
+                        {
+                          "include": "source.datadog"
+                        }
+                      ]
+                    },
+                    "2": {
+                      "name": "punctuation.definition.list.begin.tide"
+                    },
+                    "4": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "6": {
+                      "name": "punctuation.separator.key-value.tide"
+                    },
+                    "7": {
+                      "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
+                    },
+                    "8": {
+                      "name": "meta.embedded.block.datadog",
+                      "patterns": [
+                        {
+                          "include": "source.datadog"
+                        }
+                      ]
+                    },
+                    "9": {
+                      "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
+                    }
+                  },
+                  "match": "^(\\s*)()()(query)(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\7)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
+                },
+                {
+                  "comment": "capture:comment",
+                  "match": "(?<=[ \\t])#.*$",
+                  "name": "comment.line.opentide"
+                },
+                {
+                  "include": "$self"
+                }
+              ]
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
           "include": "$self"
         }
       ]

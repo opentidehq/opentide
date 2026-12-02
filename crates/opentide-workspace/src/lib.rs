@@ -41,6 +41,7 @@ pub mod index;
 pub mod info;
 pub mod lint;
 pub mod load;
+mod paths;
 pub mod review;
 pub mod root;
 pub mod session;

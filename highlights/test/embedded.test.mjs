@@ -28,6 +28,8 @@ const files = {
   'source.kuery': 'kuery.tmLanguage.json',
   'source.falco': 'falco.tmLanguage.json',
   'source.opentide.cql': 'cql.tmLanguage.json',
+  'source.exabeam': 'exabeam.tmLanguage.json',
+  'source.datadog': 'datadog.tmLanguage.json',
 };
 const registry = new textmate.Registry({
   onigLib: Promise.resolve({
@@ -318,6 +320,8 @@ test('package-contributions.json maps each region to its language id', () => {
     'meta.embedded.block.esql': 'esql',
     'meta.embedded.block.eql': 'eql',
     'meta.embedded.block.kuery': 'kuery',
+    'meta.embedded.block.exabeam': 'exabeam',
+    'meta.embedded.block.datadog': 'datadog',
   });
 });
 
@@ -372,4 +376,89 @@ test('a trailing # note after an inline query stays a comment, quoted or not', (
   // And YAML after it is YAML again.
   const last = scopesOf(all, 'where').at(-1);
   assert.ok(!last.some((s) => s.startsWith('meta.embedded')), last.join(' '));
+});
+
+// A list item's query (#1919): Exabeam's `sequences[].query` and Datadog's `queries[].query`
+// are embedded regions of their language, whatever the item's key order, and the item's
+// other keys stay YAML.
+const LIST_RULE = (block) => `name: Rule
+metadata:
+  schema: rule::1.0
+configurations:
+${block}
+tags:
+  - after
+`;
+
+const embeddedIn = (all, language) =>
+  all.filter(([, s]) => s.includes(`meta.embedded.block.${language}`));
+
+test('Datadog queries[].query is embedded Datadog search syntax, a block scalar or inline', () => {
+  const all = tokens(
+    LIST_RULE(`  datadog:
+    schema: platform::datadog::1.0
+    queries:
+      - name: failed
+        query: |
+          source:okta @evt.outcome:FAILURE
+        group_by: ["@usr.email"]
+      - query: "source:okta @evt.outcome:SUCCESS"  # note
+        name: success
+      - query: source:okta @evt.name:login
+        name: third`),
+  );
+  const inner = embeddedIn(all, 'datadog');
+  for (const word of ['FAILURE', 'SUCCESS', 'login']) {
+    assert.ok(
+      inner.some(([t]) => t.includes(word)),
+      `${word} is Datadog: ${JSON.stringify(inner.map(([t]) => t))}`,
+    );
+  }
+  // Only the queries: the item's `name` and `group_by` values are not.
+  for (const word of ['failed', 'success', 'third', '@usr.email']) {
+    assert.ok(!inner.some(([t]) => t.includes(word)), word);
+  }
+  const note = all.find(([t]) => t.includes('# note'));
+  assert.ok(note && !note[1].some((s) => s.startsWith('meta.embedded')), 'the comment is YAML');
+  // The dash and the key keep YAML's scopes.
+  const dash = all.find(([t, s]) => t === '-' && s.some((x) => x.startsWith('punctuation.definition.list')));
+  assert.ok(dash);
+  const key = scopesOf(all, 'query')[0];
+  assert.ok(!key.some((s) => s.startsWith('meta.embedded')), key.join(' '));
+});
+
+test('Exabeam sequences[].query is embedded Exabeam Query Language', () => {
+  const all = tokens(
+    LIST_RULE(`  exabeam:
+    schema: platform::exabeam::1.0
+    sequences:
+      - query: |
+          event_type = "login" AND outcome = "failed"
+        name: one
+      - name: two
+        query: event_type = "logout"`),
+  );
+  const inner = embeddedIn(all, 'exabeam');
+  assert.ok(inner.some(([t]) => t.includes('login')), JSON.stringify(inner.map(([t]) => t)));
+  assert.ok(inner.some(([t]) => t.includes('logout')), JSON.stringify(inner.map(([t]) => t)));
+  assert.ok(!inner.some(([t]) => t.includes('one') || t.includes('two')));
+});
+
+test('a list-item region ends with its list, and another platform keeps its own', () => {
+  const all = tokens(
+    LIST_RULE(`  datadog:
+    schema: platform::datadog::1.0
+    queries:
+      - query: source:okta
+    status: STAGING
+  sentinel:
+    query: |
+      SecurityEvent | take 1`),
+  );
+  const status = scopesOf(all, 'STAGING')[0] ?? scopesOf(all, 'status')[0];
+  assert.ok(status && !status.some((s) => s.startsWith('meta.embedded')), status?.join(' '));
+  const take = all.find(([t]) => t.includes('take'));
+  assert.ok(take[1].includes('meta.embedded.block.kql'), take[1].join(' '));
+  const after = all.find(([t]) => t.trim() === 'after');
+  assert.ok(after && !after[1].some((s) => s.startsWith('meta.embedded')));
 });

@@ -1127,7 +1127,8 @@ fn generate_tm_language_from(
 /// `docs/engine/ARCHITECTURE.md`'s injection table lists them: each platform block
 /// under `configurations`, its query keys, and the language. Elastic is not
 /// here: its language follows the block's `type` and `language` keys, which
-/// [`ELASTIC_QUERY_LANGUAGES`] reads in order (#1809).
+/// [`ELASTIC_QUERY_LANGUAGES`] reads in order (#1809). The queries inside list items
+/// are [`EMBEDDED_LIST_QUERIES`].
 pub const EMBEDDED_QUERIES: &[(&[&str], &[&str], LanguageId)] = &[
     (
         &["sentinel", "microsoft_defender"],
@@ -1151,6 +1152,17 @@ pub const EMBEDDED_QUERIES: &[(&[&str], &[&str], LanguageId)] = &[
         &["setup", "events", "outcome", "condition", "export"],
         LanguageId::Yaral,
     ),
+];
+
+/// The queries inside the items of a list under a platform block, as
+/// `(platforms, list key, query key, language)`: Exabeam's `sequences[].query` and
+/// Datadog's `queries[].query` (#1919). A list item has no fixed key path, so the
+/// grammar reads the list's key and the items' dashes instead; one mechanism serves
+/// every row. Datadog's `queries[]` hold one query each; an item's other keys
+/// (`name`, `group_by`) stay YAML.
+pub const EMBEDDED_LIST_QUERIES: &[(&[&str], &str, &str, LanguageId)] = &[
+    (&["exabeam"], "sequences", "query", LanguageId::Exabeam),
+    (&["datadog"], "queries", "query", LanguageId::Datadog),
 ];
 
 /// The embedded region a query of `language` gets: `meta.embedded.block.<id>`.
@@ -1189,6 +1201,13 @@ fn tide_embedded_queries(spec: &HighlightSpec) -> serde_json::Value {
         .collect();
     let mut patterns = platforms;
     patterns.push(tide_elastic_queries(spec));
+    patterns.extend(
+        EMBEDDED_LIST_QUERIES
+            .iter()
+            .map(|(platforms, list, query, language)| {
+                tide_list_item_queries(platforms, list, query, *language, &key, &comment)
+            }),
+    );
     patterns.push(serde_json::json!({ "include": "$self" }));
     serde_json::json!({
         "comment": "configurations: the queries whose path fixes their language are embedded regions (#171); Elastic's follows its type and language (#1809)",
@@ -1358,10 +1377,113 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
     })
 }
 
+/// A platform block whose list holds one query per item (`sequences:` then
+/// `- query: |`), each query an embedded region of `language` (#1919): the item's
+/// query key, with or without the list dash in front of it, as a block scalar or an
+/// inline value. The list ends where the indentation returns to its key's, unless the
+/// next line is another dash (YAML lets a list sit at its key's indentation).
+fn tide_list_item_queries(
+    platforms: &[&str],
+    list: &str,
+    query: &str,
+    language: LanguageId,
+    key: &str,
+    comment: &str,
+) -> serde_json::Value {
+    let scope = embedded_scope(language);
+    let include = tm_scope_name(language);
+    let until_dedent = "^(?!\\1\\s+\\S|\\s*$)";
+    let until_list_end = "^(?!\\1(?:\\s+\\S|-\\s)|\\s*$)";
+    let dash = tide_grammar::LIST_DASH_SCOPE;
+    let colon = tide_grammar::KEY_VALUE_SCOPE;
+    // The key's own line is `(indent)(- )?query:`; its block text sits deeper than
+    // the key, which with a dash is the dash's indentation plus its two columns.
+    let block = |with_dash: bool| {
+        let (begin, end, key_at, colon_at) = if with_dash {
+            (
+                format!("^(\\s*)(-)(\\s+)({query})(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$"),
+                "^(?!\\1\\s\\s\\s+\\S|\\s*$)",
+                "4",
+                "6",
+            )
+        } else {
+            (
+                format!("^(\\s*)({query})(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$"),
+                until_dedent,
+                "2",
+                "4",
+            )
+        };
+        let mut captures = serde_json::Map::new();
+        if with_dash {
+            captures.insert("2".into(), serde_json::json!({ "name": dash }));
+        }
+        captures.insert(key_at.into(), serde_json::json!({ "name": key }));
+        captures.insert(colon_at.into(), serde_json::json!({ "name": colon }));
+        serde_json::json!({
+            "begin": begin,
+            "beginCaptures": captures,
+            "end": end,
+            "contentName": scope,
+            "patterns": [{ "include": include }],
+        })
+    };
+    let inline = |with_dash: bool| {
+        // As the fixed-path region's inline value: YAML's quotes, the language's
+        // text, and a trailing ` # note` is YAML's.
+        let lead = if with_dash {
+            "^(\\s*)(-)(\\s+)"
+        } else {
+            "^(\\s*)()()"
+        };
+        serde_json::json!({
+            "match": format!(
+                "{lead}({query})(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\7)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
+            ),
+            "captures": {
+                "2": { "name": dash },
+                "4": { "name": key },
+                "6": { "name": colon },
+                "7": { "name": "string.quoted.yaml punctuation.definition.string.begin.yaml" },
+                "8": { "name": scope, "patterns": [{ "include": include }] },
+                "9": { "name": "string.quoted.yaml punctuation.definition.string.end.yaml" },
+                "10": { "name": scope, "patterns": [{ "include": include }] },
+            },
+        })
+    };
+    serde_json::json!({
+        "comment": format!(
+            "configurations.{{{}}}.{list}[].{query}: {} queries (#1919)",
+            platforms.join(","),
+            language.as_str()
+        ),
+        "begin": format!("^(\\s+)({})(\\s*)(:)\\s*(?:#.*)?$", platforms.join("|")),
+        "beginCaptures": { "2": { "name": key }, "4": { "name": colon } },
+        "end": until_dedent,
+        "patterns": [{
+            "begin": format!("^(\\s+)({list})(\\s*)(:)\\s*(?:#.*)?$"),
+            "beginCaptures": { "2": { "name": key }, "4": { "name": colon } },
+            "end": until_list_end,
+            "patterns": [
+                block(true),
+                block(false),
+                inline(true),
+                inline(false),
+                {
+                    "name": comment,
+                    "match": "(?<=[ \\t])#.*$",
+                    "comment": "capture:comment",
+                },
+                { "include": "$self" },
+            ],
+        }, { "include": "$self" }],
+    })
+}
+
 /// The `contributes` fragment an editor extension copies for the Tide
 /// grammar: its scope and the language id of each embedded region (#171).
 pub fn generate_package_contributions() -> serde_json::Value {
-    let embedded: serde_json::Map<String, serde_json::Value> = EMBEDDED_QUERIES
+    let languages = EMBEDDED_QUERIES
         .iter()
         .map(|(_, _, language)| language)
         .chain(
@@ -1369,6 +1491,12 @@ pub fn generate_package_contributions() -> serde_json::Value {
                 .iter()
                 .map(|(_, _, language)| language),
         )
+        .chain(
+            EMBEDDED_LIST_QUERIES
+                .iter()
+                .map(|(_, _, _, language)| language),
+        );
+    let embedded: serde_json::Map<String, serde_json::Value> = languages
         .map(|language| {
             (
                 embedded_scope(*language),
@@ -1952,6 +2080,49 @@ mod tm_language_stub_bug {
             .expect("the elastic block region")["patterns"];
         // Five selector regions and the fall-through.
         assert_eq!(elastic.as_array().unwrap().len(), 6);
+    }
+
+    /// #1919: a list item's query is an embedded region too, from one table for every platform.
+    #[test]
+    fn list_item_queries_are_embedded_regions_of_their_language() {
+        let spec = super::HighlightSpec::load().expect("spec");
+        let tm = super::generate_tm_language(opentide_core::LanguageId::TideYaml, &spec);
+        let configurations = &tm["patterns"][0]["patterns"];
+        let comments: Vec<&str> = configurations
+            .as_array()
+            .expect("patterns")
+            .iter()
+            .filter_map(|p| p["comment"].as_str())
+            .collect();
+        for (platforms, list, query, language) in super::EMBEDDED_LIST_QUERIES {
+            let comment = format!(
+                "configurations.{{{}}}.{list}[].{query}: {} queries (#1919)",
+                platforms.join(","),
+                language.as_str()
+            );
+            assert!(
+                comments.contains(&comment.as_str()),
+                "{comment}: {comments:?}"
+            );
+        }
+        assert_eq!(
+            super::EMBEDDED_LIST_QUERIES
+                .iter()
+                .map(|(p, list, query, language)| (p[0], *list, *query, language.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("exabeam", "sequences", "query", "exabeam"),
+                ("datadog", "queries", "query", "datadog"),
+            ]
+        );
+        // The language's grammar is included, once for a block scalar and once inline.
+        let text = tm.to_string();
+        assert!(text.contains(r#""include":"source.exabeam""#));
+        assert!(text.contains(r#""include":"source.datadog""#));
+        let contributions = super::generate_package_contributions();
+        let embedded = &contributions["contributes"]["grammars"][0]["embeddedLanguages"];
+        assert_eq!(embedded["meta.embedded.block.exabeam"], "exabeam");
+        assert_eq!(embedded["meta.embedded.block.datadog"], "datadog");
     }
 
     /// CQL's grammar must not take Cassandra's `source.cql` scope, and its
