@@ -29,10 +29,12 @@ pub mod states;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::{self, Finding};
+use opentide_schema::node::Document;
 use opentide_schema::tree::{Node, Value};
 use rayon::prelude::*;
 use serde::Serialize;
@@ -1389,17 +1391,72 @@ pub fn validate(ws: &Workspace, options: &Options<'_>) -> Validation {
 /// [`validate`], which may stop ([`Options::stop`]) and go on later
 /// ([`Options::memo`]): `None` when it stopped, the same report an
 /// uninterrupted run makes otherwise.
+pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Validation> {
+    if let Some(refusal) = refusal(options) {
+        return Some(refusal);
+    }
+    prepare(ws, options, false).map(|prepared| finish(ws, options, prepared))
+}
+
+/// The refusal of a run whose selection names an unknown type.
+fn refusal(options: &Options<'_>) -> Option<Validation> {
+    options
+        .selection
+        .and_then(|selection| unknown_types(&selection.types))
+        .map(Validation::refusing)
+}
+
+/// The text of an object the queries check reads: its document's, or a copy
+/// once the index is released ([`Workspace::validate_releasing`]).
+enum QueryText {
+    Shared(Arc<Document>),
+    Owned(String),
+}
+
+impl QueryText {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Shared(document) => document.source(),
+            Self::Owned(text) => text,
+        }
+    }
+}
+
+/// An object the queries check reads, owning what it needs.
+struct QueryJob {
+    path: PathBuf,
+    uuid: String,
+    family: String,
+    text: QueryText,
+}
+
+/// What [`prepare`] found: every check but the queries, which [`finish`]
+/// runs. It borrows nothing from the workspace; when it was prepared to
+/// release the index, it holds of the index's documents only those of the
+/// files its findings name (annotation reads them), and the queries check's
+/// texts are copies of the others.
+struct Prepared {
+    started: Option<Instant>,
+    checks: BTreeSet<Check>,
+    root: PathBuf,
+    scope_full: bool,
+    issues: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
+    stats: Stats,
+    queries: Vec<QueryJob>,
+    /// The documents annotation reads, when the index is to be released;
+    /// `None`: annotation reads the index.
+    documents: Option<HashMap<PathBuf, Option<Arc<Document>>>>,
+}
+
+/// The checks of `validate` before the queries check, in the order they
+/// run; `None` when [`Options::stop`] said to stop. `release`: the index
+/// is released before [`finish`], so nothing prepared may need it.
 #[expect(
     clippy::too_many_lines,
     reason = "the run's phases in the order they run, read top to bottom"
 )]
-pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Validation> {
-    if let Some(refusal) = options
-        .selection
-        .and_then(|selection| unknown_types(&selection.types))
-    {
-        return Some(Validation::refusing(refusal));
-    }
+fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepared> {
     let started = clock_start();
     let fs = ws.fs().as_ref();
     let index = ws.index();
@@ -1714,7 +1771,7 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
             issues.extend(compile_findings(ws, compile, &work, enabled));
         }
     }
-    let mut stats = Stats {
+    let stats = Stats {
         objects_checked: if object_checks || has(Check::Queries) {
             work.len()
         } else {
@@ -1727,51 +1784,122 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
         queries_checked: None,
         wall_ms: 0.0,
     };
-
-    if has(Check::Queries) {
-        let objects: Vec<QueryObject<'_>> = work
+    // The documents annotation reads, once the index is released: those of
+    // the files with a finding so far. The queries check adds only findings
+    // the engine placed, which annotation leaves as they are, and the state
+    // scan files no object.
+    let documents = release.then(|| {
+        let named: BTreeSet<&Path> = issues
             .iter()
-            .map(|subject| QueryObject {
-                path: subject.path,
-                uuid: subject.uuid,
-                family: subject.family,
-                source: subject.document.source(),
-            })
+            .chain(&warnings)
+            .filter_map(|issue| issue.file_path.as_deref())
             .collect();
-        if let Some(query_check) = options.query_check {
-            let found = query_check.check(ws, &objects, options.queries == QueriesMode::Warn);
-            // A query the schema check rejects (an empty one) is its finding, once.
-            let rejected: BTreeSet<(Option<PathBuf>, Vec<String>)> = issues
-                .iter()
-                .filter(|issue| issue.field_path.last().is_some_and(|last| last == "query"))
-                .map(query_place)
-                .collect();
-            // A YARA code the model and the engine both find is shown once. Only
-            // an engine *error* replaces the model's: with --queries warn the
-            // model's error stays, so validate fails the rule as deploy would,
-            // and the engine's warning for the same code is dropped instead.
-            issues = without_engine_reported_yara(issues, &found.errors);
-            let modelled = model_yara_codes(&issues);
-            issues.extend(
-                found
-                    .errors
-                    .into_iter()
-                    .filter(|issue| !rejected.contains(&query_place(issue))),
-            );
-            warnings.extend(found.warnings.into_iter().filter(|issue| {
-                !rejected.contains(&query_place(issue))
-                    && !modelled.contains(&yara_place(issue, &issue.code))
-            }));
-            stats.queries_checked = Some(found.queries);
-        }
+        annotate::documents(index, &|path| named.contains(path))
+    });
+    let queries = if has(Check::Queries) && options.query_check.is_some() {
+        work.iter()
+            .map(|subject| QueryJob {
+                path: subject.path.to_path_buf(),
+                uuid: subject.uuid.to_owned(),
+                family: subject.family.to_owned(),
+                text: match &documents {
+                    // A document kept for annotation stays: its text is shared.
+                    Some(kept) if !kept.contains_key(subject.path) => {
+                        QueryText::Owned(subject.document.source().to_owned())
+                    }
+                    _ => QueryText::Shared(Arc::clone(subject.document)),
+                },
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some(Prepared {
+        started,
+        checks,
+        root,
+        scope_full: scope.is_full(),
+        issues,
+        warnings,
+        stats,
+        queries,
+        documents,
+    })
+}
+
+/// The queries check over `queries`: its findings join `issues` and
+/// `warnings`, as `validate` reports them; how many queries it checked.
+fn check_queries(
+    ws: &Workspace,
+    options: &Options<'_>,
+    queries: &[QueryJob],
+    issues: &mut Vec<Diagnostic>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Option<usize> {
+    let query_check = options.query_check?;
+    let objects: Vec<QueryObject<'_>> = queries
+        .iter()
+        .map(|job| QueryObject {
+            path: &job.path,
+            uuid: &job.uuid,
+            family: &job.family,
+            source: job.text.as_str(),
+        })
+        .collect();
+    let found = query_check.check(ws, &objects, options.queries == QueriesMode::Warn);
+    // A query the schema check rejects (an empty one) is its finding, once.
+    let rejected: BTreeSet<(Option<PathBuf>, Vec<String>)> = issues
+        .iter()
+        .filter(|issue| issue.field_path.last().is_some_and(|last| last == "query"))
+        .map(query_place)
+        .collect();
+    // A YARA code the model and the engine both find is shown once. Only
+    // an engine *error* replaces the model's: with --queries warn the
+    // model's error stays, so validate fails the rule as deploy would,
+    // and the engine's warning for the same code is dropped instead.
+    *issues = without_engine_reported_yara(std::mem::take(issues), &found.errors);
+    let modelled = model_yara_codes(issues);
+    issues.extend(
+        found
+            .errors
+            .into_iter()
+            .filter(|issue| !rejected.contains(&query_place(issue))),
+    );
+    warnings.extend(found.warnings.into_iter().filter(|issue| {
+        !rejected.contains(&query_place(issue))
+            && !modelled.contains(&yara_place(issue, &issue.code))
+    }));
+    Some(found.queries)
+}
+
+/// The queries check, then the state scan, annotation and the summary.
+fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validation {
+    let Prepared {
+        started,
+        checks,
+        root,
+        scope_full,
+        mut issues,
+        mut warnings,
+        mut stats,
+        queries,
+        documents,
+    } = prepared;
+    let fs = ws.fs().as_ref();
+    let has = |check: Check| checks.contains(&check);
+    if has(Check::Queries) {
+        stats.queries_checked = check_queries(ws, options, &queries, &mut issues, &mut warnings);
     }
 
-    if has(Check::Schema) && scope.is_full() {
+    if has(Check::Schema) && scope_full {
         issues.extend(state_issues(fs, &root));
     }
 
     issues.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
-    let mut sources = annotate::Sources::new(fs, index);
+    let mut sources = match documents {
+        Some(documents) => annotate::Sources::with_documents(fs, documents),
+        None => annotate::Sources::new(fs, ws.index()),
+    };
     annotate::annotate(&mut issues, &mut sources, &root);
     annotate::annotate(&mut warnings, &mut sources, &root);
     stats.wall_ms = started.map_or(0.0, |started| {
@@ -1822,14 +1950,14 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
             .changes
             .len(),
     };
-    Some(Validation {
+    Validation {
         checks: check_list,
         report,
         summary,
         failed,
         warned,
         refused: None,
-    })
+    }
 }
 
 /// The findings of each of `work`'s objects, in order, checked in batches
@@ -2164,6 +2292,31 @@ impl Workspace {
     /// ([`validate_resumable`]).
     pub fn validate_resumable(&self, options: &Options<'_>) -> Option<Validation> {
         validate_resumable(self, options)
+    }
+
+    /// Runs `validate` ([`validate`]) for a caller that reads no more of
+    /// the workspace's objects afterwards (the command line): the index and
+    /// the parsed files are released before the queries check, so the node
+    /// trees are freed before the query engines build their catalogs, where
+    /// the run's memory peaks (#1071). The findings are the same as
+    /// [`Workspace::validate`]'s; afterwards the workspace holds no objects
+    /// (its configuration and file system stay), so it is reloaded before
+    /// it is read again.
+    pub fn validate_releasing(&mut self, options: &Options<'_>) -> Validation {
+        let never = Options {
+            memo: None,
+            stop: None,
+            ..*options
+        };
+        if let Some(refusal) = refusal(options) {
+            return refusal;
+        }
+        let Some(prepared) = prepare(self, &never, true) else {
+            // Only a stop hook makes a run stop, and `never` has none.
+            return Validation::empty(None);
+        };
+        self.release_documents();
+        finish(self, &never, prepared)
     }
 
     /// The `deployment_state_*` findings a full `validate` run reports on the

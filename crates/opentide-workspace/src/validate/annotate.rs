@@ -147,7 +147,47 @@ pub struct Sources<'a> {
     texts: HashMap<PathBuf, Option<String>>,
 }
 
+/// The documents `index` holds for the files `keep` takes, by path: a
+/// duplicate's displaced file's over its object's, the last of each when
+/// several name a file, as [`Sources`] reads the index.
+pub fn documents(
+    index: &Index,
+    keep: &dyn Fn(&Path) -> bool,
+) -> HashMap<PathBuf, Option<Arc<Document>>> {
+    let mut by_path = HashMap::new();
+    let objects = index.objects.values().flat_map(|objects| objects.values());
+    for (path, document) in objects
+        .map(|object| (&object.path, &object.document))
+        .chain(
+            index
+                .duplicates
+                .iter()
+                .map(|duplicate| (&duplicate.path, &duplicate.document)),
+        )
+    {
+        if keep(path) {
+            by_path.insert(path.clone(), Some(Arc::clone(document)));
+        }
+    }
+    by_path
+}
+
 impl<'a> Sources<'a> {
+    /// `documents` ([`documents`]) for their files, and `fs` for any other
+    /// file: no index is read (`validate` once it released the index).
+    pub fn with_documents(
+        fs: &'a dyn FileSystem,
+        documents: HashMap<PathBuf, Option<Arc<Document>>>,
+    ) -> Self {
+        Self {
+            fs,
+            index: None,
+            looked_up: 0,
+            by_path: documents,
+            texts: HashMap::new(),
+        }
+    }
+
     /// The documents the index holds, and `fs` for any other file.
     ///
     /// Nothing is read or hashed before a finding asks for its file: a run

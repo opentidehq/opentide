@@ -460,6 +460,14 @@ impl Workspace {
             .is_ok_and(|now| now.tree == self.config.resolved.tree)
     }
 
+    /// Drops the index and the parsed files, and the node trees with them,
+    /// for a run that reads no more of them
+    /// ([`Workspace::validate_releasing`]).
+    pub(crate) fn release_documents(&mut self) {
+        self.parsed = HashMap::new();
+        self.index = Arc::new(Index::default());
+    }
+
     /// The objects loaded from the object folders, and the files that did
     /// not load.
     pub fn index(&self) -> &Arc<Index> {
