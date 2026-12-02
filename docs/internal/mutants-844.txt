@@ -868,7 +868,7 @@ workspace	crates/opentide-workspace/src/validate/objects.rs:961:57: replace && w
 workspace	crates/opentide-workspace/src/validate/scope.rs:113:9: replace Scope::object_types -> Vec<String> with vec![] # killed in #1614
 workspace	crates/opentide-workspace/src/validate/scope.rs:196:23: replace || with && in variants # killed in #1614
 workspace	crates/opentide-workspace/src/validate/scope.rs:52:9: replace Scope::full -> Self with Default::default() # equivalent: `full` is `Self::default()`
-workspace	crates/opentide-workspace/src/validate/scope.rs:93:21: replace && with || in Scope::has_filter # killed in #1614
+workspace	crates/opentide-workspace/src/validate/scope.rs:93:21: replace && with || in Scope::has_filter # equivalent: a narrowed scope always holds a target or a type, so `narrow && !(none)` and `narrow || !(none)` agree
 workspace	crates/opentide-workspace/src/validate/scope.rs:93:9: replace Scope::has_filter -> bool with true # killed in #1614
 workspace	crates/opentide-workspace/src/validate/scope.rs:98:9: replace Scope::has_file_targets -> bool with true # killed in #1614
 workspace	crates/opentide-workspace/src/validate/states.rs:153:31: replace || with && in check_shard # killed in #1614
@@ -910,3 +910,5 @@ workspace	crates/opentide-workspace/src/workspace.rs:388:65: replace + with - in
 workspace	crates/opentide-workspace/src/workspace.rs:407:42: replace += with *= in Workspace::invalidate
 workspace	crates/opentide-workspace/src/validate/scope.rs:177:34: replace <= with > in Scope::names_path # equivalent: both branches answer the set's membership (found by the #1614 re-run; the split only avoids a slow comparison, #2122)
 workspace	crates/opentide-workspace/src/validate/scope.rs:158:13: replace && with || in Scope::matches_file_keeping # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:1391:9: delete field memo from struct Options expression in validate # equivalent: with `stop` cleared, `memo` alone does nothing (found by the #1614 check run)
+workspace	crates/opentide-workspace/src/validate/mod.rs:1392:9: delete field stop from struct Options expression in validate # equivalent: with `memo` cleared, `stop` alone does nothing (found by the #1614 check run)

@@ -2172,6 +2172,46 @@ mod validate {
         );
     }
 
+    /// `validate` never stops, whatever hooks its options carry: a `stop`
+    /// that always says stop, with a memo, still gives the whole report (only
+    /// `validate_resumable` honours them), and leaves the memo untouched.
+    #[test]
+    fn validate_ignores_the_stop_and_memo_it_is_given() {
+        use opentide_workspace::validate::ObjectMemo;
+        let fs = workspace();
+        // More objects than a batch (`stop` is asked between batches), the
+        // first two sharing a UUID so that the report has a finding.
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        for n in 0..(32.max(4 * cores) * 2 + 2) {
+            let uuid = if n < 2 {
+                U1.to_owned()
+            } else {
+                format!("00000000-0000-4000-8000-{n:012}")
+            };
+            fs.write(
+                format!("/ws/objects/rules/r{n}.yaml"),
+                rule(&uuid, &format!("R{n}")),
+            );
+        }
+        let plain = run(&fs, &Options::default());
+        assert!(!with_code(&plain, "duplicate_id").is_empty());
+        let memo = ObjectMemo::default();
+        let stop = || true;
+        let options = Options {
+            memo: Some(&memo),
+            stop: Some(&stop),
+            ..Options::default()
+        };
+        let ws = open(&fs);
+        let hooked = ws.validate(&options);
+        assert_eq!(hooked.report.issues.len(), plain.report.issues.len());
+        assert_eq!(hooked.exit_code(), plain.exit_code());
+        assert!(
+            ws.validate_resumable(&options).is_none(),
+            "the hook does stop a run that is allowed to"
+        );
+    }
+
     /// A rule with one platform block, `block` indented under it.
     fn rule_with(uuid: &str, name: &str, platform: &str, block: &str) -> String {
         format!(
