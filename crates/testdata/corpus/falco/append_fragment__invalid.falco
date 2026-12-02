@@ -1,2 +1,2 @@
 # prod:append_fragment invalid
-and not
+and proc.name =
