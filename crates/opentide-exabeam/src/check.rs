@@ -125,7 +125,7 @@ pub const LANGUAGE_CODES: [&str; 35] = [
 ];
 
 /// The names of the filter functions and what each takes.
-pub(crate) fn filter_function(upper: &str) -> Option<bool> {
+fn filter_function(upper: &str) -> Option<bool> {
     // `Some(true)`: a regular expression; `Some(false)`: a wildcard pattern.
     match upper {
         "RGX" | "RGXI" => Some(true),
@@ -134,7 +134,7 @@ pub(crate) fn filter_function(upper: &str) -> Option<bool> {
     }
 }
 
-pub(crate) const AGGREGATES: [&str; 5] = ["COUNT", "MIN", "MAX", "SUM", "AVG"];
+const AGGREGATES: [&str; 5] = ["COUNT", "MIN", "MAX", "SUM", "AVG"];
 /// Time fields take a range only (exabeam-1.0, "Filter semantics").
 pub const TIME_FIELDS: [&str; 4] = ["approxlogtime", "ingest_time", "time", "raw_log_time"];
 pub const MAX_PIPES: usize = 5;
@@ -251,43 +251,43 @@ const EPOCH_MS_CAP: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
 
 /// A field name the catalogue is asked about once the whole query is read
 /// (an `AS` name later in the query does not count).
-pub(crate) struct FieldUse {
-    pub(crate) name: String,
-    pub(crate) start: usize,
-    pub(crate) end: usize,
+struct FieldUse {
+    name: String,
+    start: usize,
+    end: usize,
 }
 
 /// A literal an `activity_type`, `subject` or `outcome` filter compares with,
 /// checked once the whole query is read (the field may be an `AS` name).
-pub(crate) struct ValueUse {
-    pub(crate) field: ValueField,
+struct ValueUse {
+    field: ValueField,
     /// The name as written, for the `AS` lookup.
-    pub(crate) name: String,
+    name: String,
     /// The value, unescaped.
-    pub(crate) value: String,
-    pub(crate) start: usize,
-    pub(crate) end: usize,
+    value: String,
+    start: usize,
+    end: usize,
 }
 
 /// Whether a keyword is written in one case: every letter upper case, or
 /// every letter lower case, and at least one letter.
-pub(crate) fn one_case(word: &str) -> bool {
+fn one_case(word: &str) -> bool {
     let cased: Vec<char> = word.chars().filter(|c| c.is_alphabetic()).collect();
     !cased.is_empty()
         && (cased.iter().all(|c| c.is_uppercase()) || cased.iter().all(|c| c.is_lowercase()))
 }
 
-pub(crate) fn is_time_field(field: &str) -> bool {
+fn is_time_field(field: &str) -> bool {
     TIME_FIELDS.contains(&field.to_lowercase().as_str())
 }
 
 /// Ten or more digits: epoch milliseconds on a time field.
-pub(crate) fn is_epoch_ms(text: &str) -> bool {
+fn is_epoch_ms(text: &str) -> bool {
     text.len() >= 10 && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Epoch milliseconds, capped as the reference checker caps them.
-pub(crate) fn epoch_ms(text: &str) -> i128 {
+fn epoch_ms(text: &str) -> i128 {
     let digits = text.trim_start_matches('0');
     if digits.len() > 38 {
         return EPOCH_MS_CAP;
@@ -297,7 +297,7 @@ pub(crate) fn epoch_ms(text: &str) -> i128 {
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
 /// `days_from_civil`), as the reference checker computes it.
-pub(crate) fn days_from_civil(y: i128, m: i128, d: i128) -> i128 {
+fn days_from_civil(y: i128, m: i128, d: i128) -> i128 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -308,7 +308,7 @@ pub(crate) fn days_from_civil(y: i128, m: i128, d: i128) -> i128 {
 
 /// A `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime as epoch milliseconds
 /// (no zone is UTC), or `None` when `text` is not one.
-pub(crate) fn datetime_ms(text: &str) -> Option<i128> {
+fn datetime_ms(text: &str) -> Option<i128> {
     if !is_datetime(text) {
         return None;
     }
@@ -348,7 +348,7 @@ pub(crate) fn datetime_ms(text: &str) -> Option<i128> {
 }
 
 /// `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` as the whole text.
-pub(crate) fn is_datetime(text: &str) -> bool {
+fn is_datetime(text: &str) -> bool {
     let b = text.as_bytes();
     let digits =
         |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
@@ -425,7 +425,7 @@ pub fn unescape(body: &str) -> String {
 }
 
 /// Whether `text` has `target` at a position not right after a backslash.
-pub(crate) fn unescaped(text: &str, target: impl Fn(char) -> bool) -> bool {
+fn unescaped(text: &str, target: impl Fn(char) -> bool) -> bool {
     let mut previous = None;
     for c in text.chars() {
         if target(c) && previous != Some('\\') {
@@ -818,7 +818,7 @@ fn re2_message(err: &regex_syntax::Error) -> String {
 
 /// The Exabeam form of a function other SIEMs have (exabeam-1.0: "The engine
 /// names the Exabeam form in the diagnostic").
-pub(crate) fn foreign_hint(upper: &str) -> Option<&'static str> {
+fn foreign_hint(upper: &str) -> Option<&'static str> {
     Some(match upper {
         "CONTAINS" => "Exabeam writes contains as WLD(\"*x*\")",
         "STARTSWITH" | "SW" => "Exabeam writes startswith as RGX(\"^x\")",
@@ -833,7 +833,7 @@ pub(crate) fn foreign_hint(upper: &str) -> Option<&'static str> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Bound {
+enum Bound {
     Open,
     Number(f64),
     /// An instant, in epoch milliseconds.
@@ -842,7 +842,7 @@ pub(crate) enum Bound {
 }
 
 /// The IP version of a valid `address/prefix`, host bits allowed, or `None`.
-pub(crate) fn cidr_version(net: &str) -> Option<u8> {
+fn cidr_version(net: &str) -> Option<u8> {
     let (addr, prefix) = net.split_once('/')?;
     let prefix: u32 = prefix.parse().ok()?;
     if let Ok(_v4) = addr.parse::<Ipv4Addr>() {
@@ -859,7 +859,7 @@ const LISTED_ACTIVITY_TYPES: usize = 8;
 
 /// The message of `exabeam_unknown_value`: a near miss when there is one;
 /// otherwise the activity types of the value's subject, or the outcomes.
-pub(crate) fn unknown_value_message(catalog: &Catalog, field: ValueField, value: &str) -> String {
+fn unknown_value_message(catalog: &Catalog, field: ValueField, value: &str) -> String {
     let head = format!(
         "`{value}` is not {} of Exabeam's Common Information Model",
         field.noun()

@@ -467,8 +467,7 @@ fn multi_byte_text_is_read_whole_everywhere() {
 
 /// One parse per analysis, one walk of it (#1612, ADR 0014 §5a): the checks,
 /// the highlight and a second request on the same text share the parse, and
-/// the walk visits each element of the tree once; the verdict parser reads
-/// nothing.
+/// the walk visits each element of the tree once.
 #[test]
 fn one_parse_and_one_walk_per_analysis() {
     for text in [
@@ -479,11 +478,7 @@ fn one_parse_and_one_walk_per_analysis() {
         "",
     ] {
         let fresh = format!("{text} ");
-        let (parses, reads, visits) = (
-            crate::parser::parses(),
-            crate::verdict::reads(),
-            crate::check::visits(),
-        );
+        let (parses, visits) = (crate::parser::parses(), crate::check::visits());
         let result = analyze_with(&fresh, &Context::RULE);
         assert_eq!(crate::parser::parses() - parses, 1, "{fresh:?}");
         let elements = crate::parser::parse_memo(&fresh)
@@ -498,7 +493,6 @@ fn one_parse_and_one_walk_per_analysis() {
             1,
             "{fresh:?}: the memo serves the rest"
         );
-        assert_eq!(crate::verdict::reads() - reads, 0, "{fresh:?}");
         let _ = result;
     }
 }

@@ -18,9 +18,7 @@ and `cargo xtask check-languages` holds them there. `lib.rs` is the API and its 
 token with and the context-free pieces of the text it does not read, `parser.rs` the grammar on
 opentide-parse (the reference checker's reading, into the tree), `exabeam.ungram` the tree's shape
 and `generated/ast.rs` its typed AST (`cargo xtask codegen`), `highlight.rs` a token's capture,
-`check.rs` the one walk: the diagnostics, and each token handed to the highlight; `verdict.rs` the
-verdict parser it replaced, kept as the reference `tests/one_walk.rs` compares the walk with until it
-is deleted;
+`check.rs` the one walk: the diagnostics, and each token handed to the highlight;
 `assist.rs` hover and completion,
 `catalog.rs` and `catalog_model.rs` the Common Information Model. Beside the canonical tests:
 `tests/reference.rs`, `tests/conformance.rs`, `tests/captures.rs` and `tests/content_hub.rs`.
@@ -48,10 +46,9 @@ cargo nextest run --profile fast -p opentide-exabeam
 ```
 
 `tests/reference.rs` and `tests/conformance.rs` hold the engine to the reference checker;
-`tests/tree_verdicts.rs` the tree to the verdict parser (the same first error, message and
-offset, and the same tokens, over the corpus with every prefix and one-character edit);
-`tests/one_walk.rs` the walk's findings, tokens and context lookups to the verdict parser's, byte
-for byte, under both profiles, over the same texts;
+`tests/one_walk.rs` a digest of every finding, token and highlight span over the corpus with every
+prefix and one-character edit (about 230,000 texts, both profiles), recorded from the verdict
+parser the walk replaced (#1612);
 `tests/ast_conformance.rs` the trees against `exabeam.ungram` and its accessors;
 `tests/trees.rs` (snapshots), `tests/captures.rs` and `tests/keywords.rs` the tree and its
 highlighting; `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` the lexer and the parser over

@@ -30,8 +30,6 @@ mod highlight;
 mod lexer;
 mod parser;
 mod syntax;
-#[doc(hidden)]
-pub mod verdict;
 
 /// The typed AST `cargo xtask codegen` writes from `exabeam.ungram`: what the
 /// analysis reads the tree through. Public but hidden, for the crate's
@@ -161,17 +159,6 @@ pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
 #[must_use]
 pub fn parses(source: &str) -> bool {
     parser::parse(source).parse.errors.is_empty()
-}
-
-/// The tree's first error in `source`, as the reference checker words and places it: its
-/// message and byte offset. What `tests/tree_verdicts.rs` reads. Not part of the API.
-#[doc(hidden)]
-#[must_use]
-pub fn debug_tree_error(source: &str) -> Option<(String, usize)> {
-    parser::parse_memo(source)
-        .error
-        .as_ref()
-        .map(|e| (e.message.clone(), e.pos))
 }
 
 /// The pieces the lexer cuts `source` into, each its kind's `Debug` name and byte range: what
