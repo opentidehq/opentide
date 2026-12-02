@@ -151,7 +151,7 @@ impl Applied {
 /// What an `upsert` did, from its events: a create after the tenant did not
 /// have the rule (Kibana's `elastic_rule_created`, ARM's, Graph's), or an
 /// update (a replace, or a rule created again); `None` when it raised none.
-fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
+pub fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
     use crate::{microsoft_defender, sentinel};
     done.events.iter().find_map(|event| {
         match event.name.as_str() {

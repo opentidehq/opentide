@@ -9,7 +9,7 @@
 //! [`rendering`], not a copy of the rendering.
 
 use opentide_connectors::connector::{DeployError, DeployOutcome, DeployWarning};
-use opentide_connectors::deploy::outcome::{Applied, RuleOutcome};
+use opentide_connectors::deploy::outcome::{Applied, RuleOutcome, created_or_updated};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
@@ -288,16 +288,16 @@ impl Sender<'_, '_> {
                 // did (#1662, OT-3).
                 match applied {
                     Applied::Unchanged => result.action = Some(UNCHANGED.to_owned()),
-                    Applied::Created | Applied::Updated
-                        if log.planned_action(platform, Some(at.tenant), &at.rule.uuid)
-                            == Some("upsert") =>
+                    // Only where the deploy said which (its events): a plain
+                    // `upsert` stays one (Splunk's).
+                    _ if log.planned_action(platform, Some(at.tenant), &at.rule.uuid)
+                        == Some("upsert") =>
                     {
-                        let action = if applied == Applied::Created {
-                            "create"
-                        } else {
-                            "update"
-                        };
-                        result.action = Some(action.to_owned());
+                        match created_or_updated(&done) {
+                            Some(Applied::Created) => result.action = Some("create".to_owned()),
+                            Some(_) => result.action = Some("update".to_owned()),
+                            None => {}
+                        }
                     }
                     _ => {}
                 }
@@ -324,8 +324,12 @@ impl Sender<'_, '_> {
                 Ok(false)
             }
             // An interrupt stops the run, below, as the tenant's failure.
-            RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
-                self.tenant_failed_on_rule(at, error, result, log)?;
+            RuleOutcome::TenantFailed(error) => {
+                self.tenant_failed_on_rule(at, error, false, result, log)?;
+                Ok(true)
+            }
+            RuleOutcome::Interrupted(error) => {
+                self.tenant_failed_on_rule(at, error, true, result, log)?;
                 Ok(true)
             }
         }
@@ -469,8 +473,8 @@ impl Sender<'_, '_> {
         tracing::error!(
             uuid = at.rule.uuid.as_str(),
             tenant = at.tenant,
-            code = own.unwrap_or(failure.code),
             status_code = failure.status,
+            code = own.unwrap_or(failure.code),
             error = failure.message.as_str(),
             detail = failure.field("detail"),
             errors = failure.field("errors"),
@@ -534,12 +538,15 @@ impl Sender<'_, '_> {
         &mut self,
         at: &At<'_>,
         error: DeployError,
+        interrupted: bool,
         mut result: RuleResult,
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
         let rendering = rendering(at.platform);
         let platform = at.platform.as_str();
-        let before_any = self.before_any_rule(at.connection, platform, at.tenant, log);
+        // An interrupt is the run's, whichever request it came on.
+        let before_any =
+            !interrupted && self.before_any_rule(at.connection, platform, at.tenant, log);
         let code = (rendering.tenant_code)(&error);
         let (logged, row) = match rendering.tenant_text {
             TenantText::Coded => (error.failure.message.clone(), coded_text(&error.failure)),
@@ -584,7 +591,7 @@ impl Sender<'_, '_> {
         result.fail(&row);
         log.finished(result);
         // An interrupt stops the run, not the tenant.
-        if self.interrupted() {
+        if interrupted || self.interrupted() {
             return Err(Raised::new("interrupted").stopping(Stops::Run));
         }
         self.stop_tenant(platform, at.tenant, log);
