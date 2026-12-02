@@ -2703,18 +2703,22 @@ fn token_texts(lsp: &mut Lsp, init: &Value, uri: &str, rule: &str) -> Vec<(Strin
     decoded_tokens(init, &tokens)
         .into_iter()
         .map(|(line, start, len, kind)| {
-            let line = lines[usize::try_from(line).unwrap()];
-            // The server counts UTF-16 units; these rules are ASCII.
+            // Columns and lengths are UTF-16 units, as the protocol counts them.
+            let units: Vec<u16> = lines[usize::try_from(line).unwrap()]
+                .encode_utf16()
+                .collect();
             let from = usize::try_from(start).unwrap();
-            (
-                line[from..from + usize::try_from(len).unwrap()].to_owned(),
-                kind,
-            )
+            let to = from + usize::try_from(len).unwrap();
+            (String::from_utf16(&units[from..to]).unwrap(), kind)
         })
         .collect()
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rule after another over one server"
+)]
 fn conditions_and_message_templates_have_semantic_tokens_over_stdio() {
     // #1919: a Datadog case condition and `message`, and a Graylog aggregation condition are
     // no query language, so no engine coloured them; the platform model's field syntax does.
@@ -2763,6 +2767,64 @@ configurations:
     );
     // The query is still the Datadog engine's.
     assert!(has("@evt.outcome", "property"), "{found:?}");
+
+    // UTF-16 columns after a non-BMP and an accented character, with CRLF line ends.
+    let rule = "\
+name: Datadog unicode
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000093
+  schema: rule::1.0
+configurations:
+  datadog:
+    status: STAGING
+    cases:
+      - condition: failed > 10
+    message: |
+      Login \u{1F512} é {{@usr.id}} \u{1F512}{{severity}} ünï
+";
+    let rule = rule.replace('\n', "\r\n");
+    let found = token_texts(
+        &mut lsp,
+        &init,
+        "file:///tmp/objects/rules/datadog-unicode.yaml",
+        &rule,
+    );
+    let has = |text: &str, kind: &str| found.iter().any(|(t, k)| t == text && k == kind);
+    assert!(has("@usr.id", "property"), "{found:?}");
+    assert!(has("severity", "variable"), "{found:?}");
+    assert!(
+        has("\u{1F512}", "string") && has("é", "string") && has("ünï", "string"),
+        "{found:?}"
+    );
+    assert!(
+        has("failed", "variable") && has("10", "number"),
+        "{found:?}"
+    );
+
+    // A double-quoted message: the escaped quotes of its arguments are one token each.
+    let rule = "\
+name: Datadog quoted
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000094
+  schema: rule::1.0
+configurations:
+  datadog:
+    status: STAGING
+    message: \"Hi {{@usr.id}} {{#is_match \\\"@a\\\" \\\"b\\\"}}t{{/is_match}}\"
+";
+    let found = token_texts(
+        &mut lsp,
+        &init,
+        "file:///tmp/objects/rules/datadog-quoted.yaml",
+        rule,
+    );
+    let has = |text: &str, kind: &str| found.iter().any(|(t, k)| t == text && k == kind);
+    assert!(has("@usr.id", "property"), "{found:?}");
+    assert!(has("#is_match", "keyword"), "{found:?}");
+    assert!(
+        has("\\\"@a\\\"", "string") && has("\\\"b\\\"", "string"),
+        "{found:?}"
+    );
 
     let rule = "\
 name: Graylog slow requests

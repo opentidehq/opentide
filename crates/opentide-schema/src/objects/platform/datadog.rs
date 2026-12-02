@@ -1166,8 +1166,12 @@ pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
 /// `&&` and `||` in one condition.
 pub const CONDITION_MIXED: &str = "datadog_condition_mixed";
 
+/// A `message` tag that is a conditional or a helper by its form, which the template-variable
+/// catalogue does not list (#1919).
+pub const MESSAGE_TEMPLATE: &str = "datadog_message_template";
+
 /// Every advisory code.
-pub const ADVISORY_CODES: [&str; 1] = [CONDITION_MIXED];
+pub const ADVISORY_CODES: [&str; 2] = [CONDITION_MIXED, MESSAGE_TEMPLATE];
 
 /// A rule's `configurations.datadog` block, when it is a table.
 fn rule_block(rule: &Node) -> Option<&Node> {
@@ -1202,6 +1206,47 @@ pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
                     .to_owned(),
             });
         }
+    }
+    found.extend(message_advisories(block));
+    found
+}
+
+/// The `message` tags that name a conditional or a helper Datadog's notification variables page
+/// does not list: a sigiled word (`{{#is_mtach ...}}`) or a word with quoted arguments
+/// (`{{evl "..."}}`). A variable is never one: `{{env}}` and `{{service.name}}` are tag
+/// variables whatever they are called, so a misspelt variable cannot be told from a tag. Each
+/// word is reported once.
+fn message_advisories(block: &Node) -> Vec<super::Advisory> {
+    use opentide_datadog::template::{TemplateClass, tokens};
+    let Some(message) = text(field(block, "message")) else {
+        return Vec::new();
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    let mut found = Vec::new();
+    for token in tokens(message) {
+        let Some(word) = message
+            .get(token.start..token.end)
+            .filter(|_| token.class == TemplateClass::Unknown)
+        else {
+            continue;
+        };
+        if seen.contains(&word) {
+            continue;
+        }
+        seen.push(word);
+        found.push(super::Advisory {
+            code: MESSAGE_TEMPLATE,
+            field_path: vec![
+                "configurations".to_owned(),
+                "datadog".to_owned(),
+                "message".to_owned(),
+            ],
+            message: format!(
+                "`{{{{{word}}}}}` is no conditional or helper Datadog documents for a signal \
+                 message (conditionals: #is_match, ^is_match, #is_exact_match, ^is_exact_match, \
+                 #if; helpers: eval, local_time, urlencode, raw), so it renders as written"
+            ),
+        });
     }
     found
 }

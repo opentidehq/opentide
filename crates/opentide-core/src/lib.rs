@@ -1631,6 +1631,8 @@ pub mod codes {
             => "A Datadog tag would be refused or rewritten: upper case, a character outside a-z 0-9 _ - : . /, or longer than 200 characters.";
         DATADOG_CONDITION_MIXED = "datadog_condition_mixed"
             => "A Datadog case condition mixes && and ||, whose precedence Datadog does not document.";
+        DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
+            => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification variables page does not list.";
     }
 }
 

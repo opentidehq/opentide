@@ -27,6 +27,10 @@ pub enum TemplateClass {
     Function,
     /// A quoted argument.
     String,
+    /// A word that is a conditional or a helper by its form, which the catalogue does not list:
+    /// a sigiled word (`#is_mtach`), or a first word with quoted arguments (`evl "x"`). It
+    /// gets no colour, and `opentide lint` hints at it.
+    Unknown,
     /// A number argument.
     Number,
 }
@@ -92,7 +96,7 @@ pub fn tokens(text: &str) -> Vec<TemplateToken> {
             end: body_start,
             class: TemplateClass::Brace,
         });
-        tag_body(text, body_start, body_end, &mut out);
+        tag_body(text, body_start, body_end, raw, &mut out);
         at = body_end;
         if closed {
             out.push(TemplateToken {
@@ -116,7 +120,7 @@ pub fn tokens(text: &str) -> Vec<TemplateToken> {
 }
 
 /// The tokens of the tag body `text[start..end]`.
-fn tag_body(text: &str, start: usize, end: usize, out: &mut Vec<TemplateToken>) {
+fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<TemplateToken>) {
     let Some(body) = text.get(start..end) else {
         return;
     };
@@ -158,12 +162,26 @@ fn tag_body(text: &str, start: usize, end: usize, out: &mut Vec<TemplateToken>) 
                 } else if ch == '/' && is_helper(name) {
                     // `{{{{/raw}}}}`.
                     push(at, at + len, TemplateClass::Function);
+                } else {
+                    push(at, at + len, TemplateClass::Unknown);
                 }
             }
             c if c.is_ascii_digit() && word.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {
                 push(at, at + len, TemplateClass::Number);
             }
             _ if first && is_helper(word) => push(at, at + len, TemplateClass::Function),
+            // A raw tag names its conditional without the sigil: `{{{{is_match "a" "b"}}}}`.
+            _ if first && raw && is_conditional('#', word) => {
+                push(at, at + len, TemplateClass::Keyword);
+            }
+            // A word with quoted arguments is a helper or a conditional, never a variable.
+            _ if first
+                && body
+                    .get(at + len..)
+                    .is_some_and(|r| r.trim_start().starts_with('"')) =>
+            {
+                push(at, at + len, TemplateClass::Unknown);
+            }
             _ => {
                 // `service.name`, `[dot.key].name`: the key is the variable, the rest its property.
                 let split = if ch == '[' {
@@ -284,24 +302,40 @@ mod tests {
     }
 
     #[test]
-    fn a_conditional_the_catalogue_does_not_list_gets_no_token() {
-        let found = lexed("{{#is_mtach \"a\" \"b\"}}");
+    fn a_conditional_or_helper_the_catalogue_does_not_list_is_unknown() {
         assert_eq!(
-            found,
+            lexed("{{#is_mtach \"a\" \"b\"}}"),
             [
                 ("{{", Brace),
+                ("#is_mtach", Unknown),
                 ("\"a\"", String),
                 ("\"b\"", String),
                 ("}}", Brace)
             ]
         );
-        // `/` closes what `#` or `^` opened; `{{#unknown}}` has nothing to close.
+        // `/` closes what `#` or `^` opened; `{{/nonsense}}` and a helper's typo are unknown.
         assert!(
             lexed("{{/is_exact_match}}")
                 .iter()
                 .any(|(t, c)| *t == "/is_exact_match" && *c == Keyword)
         );
-        assert!(!lexed("{{/nonsense}}").iter().any(|(_, c)| *c == Keyword));
+        assert!(lexed("{{/nonsense}}").contains(&("/nonsense", Unknown)));
+        assert!(lexed("{{evl \"1+1\"}}").contains(&("evl", Unknown)));
+        assert!(lexed("{{^is_match \"a\" \"b\"}}").contains(&("^is_match", Keyword)));
+        // A tag variable is never unknown: a bare word, a dotted key, a bracketed key.
+        for tag in [
+            "{{env}}",
+            "{{TeamName}}",
+            "{{service.name}}",
+            "{{[a.b].name}}",
+            "{{ item }}",
+        ] {
+            assert!(!lexed(tag).iter().any(|(_, c)| *c == Unknown), "{tag}");
+        }
+        // A raw tag names its conditional bare, as the docs write it.
+        let raw = lexed("{{{{is_match \"host.name\" \"<HOST>\"}}}}x{{{{/is_match}}}}");
+        assert!(raw.contains(&("is_match", Keyword)), "{raw:?}");
+        assert!(!raw.iter().any(|(_, c)| *c == Unknown), "{raw:?}");
     }
 
     #[test]

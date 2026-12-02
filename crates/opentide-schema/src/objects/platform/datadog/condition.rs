@@ -379,6 +379,20 @@ pub fn parse(text: &str) -> Result<Condition, ConditionError> {
 mod tests {
     use super::*;
 
+    /// The tolerant tokenizer keeps the first error as the strict one gave it, whatever follows.
+    #[test]
+    fn an_unexpected_character_is_still_the_error_with_its_span() {
+        let error = parse("a > 1 && (b < 2) || c == 3").unwrap_err();
+        assert_eq!(
+            error.message,
+            "Datadog does not document parentheses in a condition (open question 3)"
+        );
+        assert_eq!((error.start, error.end), (9, 10));
+        let error = parse("a > 1 ! 2 (").unwrap_err();
+        assert_eq!((error.start, error.end), (6, 7));
+        assert!(error.message.starts_with("\"!"), "{error}");
+    }
+
     #[test]
     fn lex_classifies_the_tokens_and_skips_what_no_token_starts_with() {
         use TokenClass::*;

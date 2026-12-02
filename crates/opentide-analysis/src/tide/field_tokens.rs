@@ -76,6 +76,10 @@ pub(crate) struct FieldTokens {
 
 /// The tokens of every field of `source` that [`platform_field_syntax`] names, in source order.
 pub(crate) fn field_spans(source: &str) -> Vec<FieldTokens> {
+    // Only these platforms' blocks hold such a field: any other document skips the key pass.
+    if !source.contains("datadog") && !source.contains("graylog") {
+        return Vec::new();
+    }
     mapping_keys(source)
         .iter()
         .filter_map(|key| {
@@ -159,8 +163,10 @@ fn template_tokens(text: &str) -> Vec<(usize, usize, Capture)> {
     let found = tokens(text);
     let mut out: Vec<(usize, usize, Capture)> = found
         .iter()
-        .map(|t| {
+        .filter_map(|t| {
             let capture = match t.class {
+                // No colour: the typo is the one tag that stays plain.
+                C::Unknown => return None,
                 C::Brace => Capture::BRACKET,
                 C::Variable => Capture::VARIABLE,
                 C::Property => Capture::PROPERTY,
@@ -169,7 +175,7 @@ fn template_tokens(text: &str) -> Vec<(usize, usize, Capture)> {
                 C::String => Capture::STRING,
                 C::Number => Capture::NUMBER,
             };
-            (t.start, t.end, capture)
+            Some((t.start, t.end, capture))
         })
         .collect();
     // Each word of the text between tags, and of the unread text of a raw block.

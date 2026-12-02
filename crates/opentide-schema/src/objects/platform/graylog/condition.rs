@@ -635,6 +635,17 @@ mod tests {
         );
     }
 
+    /// The tolerant tokenizer keeps the first error as the strict one gave it: its message and
+    /// its span (the stray character), whatever follows it.
+    #[test]
+    fn a_stray_character_is_still_the_error_with_its_span() {
+        let text = "median(x) # 3 @ 4";
+        let error = parse_condition(text).unwrap_err();
+        assert_eq!(error.message, "unexpected \"# 3 @ 4\"");
+        assert_eq!((error.start, error.end), (10, 11));
+        assert_eq!(text.get(error.start..error.end), Some("#"));
+    }
+
     #[test]
     fn lex_colours_a_condition_that_does_not_parse() {
         use TokenClass::*;

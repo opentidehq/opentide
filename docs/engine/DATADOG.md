@@ -142,7 +142,9 @@ Two more catalogues sit beside it (#1919), each a dataset of its own, loaded on 
 `scripts/engine/sync_datadog_sources.py --integrations <integrations-core> --docs <documentation>`
 writes both (`--check` fails when they are stale); the pinned commits are in the script.
 
-Neither catalogue makes a finding. `datadog_unknown_attribute` stays what it was, a dotted bare key
+The template-variable catalogue makes one finding, `datadog_message_template` (a lint advisory of the `datadog` block, `opentide-schema`): a `message` tag that is a conditional or a helper by its form (a sigiled word, or a word with quoted arguments) and that the catalogue does not list. A variable is never reported, because `{{env}}` and `{{service.name}}` are tag variables whatever they are called. Measured on the 199 default rules of the Terraform provider's cassettes (not vendored: 77 messages with tags, 227 tags, among them `{{#is_exact_match}}`, tag variables and `{{ item }}`), it reports nothing: no false positive, and, there being no typo in them, no true positive either; the unit tests carry the typos. The attribute catalogue makes none.
+
+Neither the attribute catalogue nor the source catalogue makes a finding. `datadog_unknown_attribute` stays what it was, a dotted bare key
 searched as a tag: an `@attribute` that no catalogue lists is not reported. The arm was built and
 removed (#1919): under a `source:` that names a catalogued pipeline it reported 20 findings in 17 of
 Datadog's 2,895 published queries, and every one was a valid attribute (the log's own JSON keys, such

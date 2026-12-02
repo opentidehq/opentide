@@ -97,6 +97,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_full_text_in_rule`](#datadog_full_text_in_rule) | A detection rule's query searches every attribute with `*:term`, which Datadog documents for monitors, dashboards and notebooks, not for detection rules. |
 | [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator. |
 | [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or `new_value` does not match the method. |
+| [`datadog_message_template`](#datadog_message_template) | A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification variables page does not list. |
 | [`datadog_method_unsupported`](#datadog_method_unsupported) | `detection.method` is not a detection method of `platform::datadog::1.0`. |
 | [`datadog_mixed_boolean`](#datadog_mixed_boolean) | A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, as VRL reads it (unverified on Cloud SIEM). |
 | [`datadog_notification_alias`](#datadog_notification_alias) | A case's `notify` names an alias the tenant does not define. |
@@ -2095,6 +2096,25 @@ configurations:
 ### How to fix
 
 Keep one measure per query, and set `new_value` only under `method: new_value`.
+
+## datadog_message_template
+
+A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification variables page does not list.
+
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `datadog` block (`platform::datadog::1.0`). The page lists five conditionals (`#is_match`, `^is_match`, `#is_exact_match`, `^is_exact_match`, `#if`) and three helpers besides `raw` (`eval`, `local_time`, `urlencode`). A tag that starts with `#`, `^` or `/` followed by another word, or a word followed by quoted arguments, is read as one of them, so `{{#is_mtach "x" "y"}}` or `{{evl "1+1"}}` is a typo that Datadog renders as written. A variable is never reported: `{{env}}` and `{{service.name}}` are tag variables whatever they are called. It is an advisory: the rule validates and deploys.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    message: |
+      {{#is_mtach "@evt.name" "login"}}A login{{/is_mtach}}
+```
+
+### How to fix
+
+Spell the conditional or helper as the page does, or, if the text is meant to show braces, wrap it in a raw block (`{{{{raw}}}}` ... `{{{{/raw}}}}`).
 
 ## datadog_method_unsupported
 
