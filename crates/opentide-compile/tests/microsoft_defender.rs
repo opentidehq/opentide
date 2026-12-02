@@ -134,7 +134,7 @@ fn the_create_update_and_disable_requests_are_the_goldens() {
 fn the_complete_blocks_create_request_is_the_golden() {
     // Deployed to contoso: the exclusion scoped to fabrikam is left out.
     let text = fixture("microsoft-defender-complete.yaml");
-    let (body, warnings, id) = compiled(&text, &[], "contoso");
+    let (_, warnings, id) = compiled(&text, &[], "contoso");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(
         request(
