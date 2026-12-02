@@ -83,16 +83,6 @@ crates/opentide-schema/src/objects/platform/google_secops/yaral.rs match_finding
 crates/opentide-schema/src/objects/platform/tests.rs sysdig_each_constraint_reports_its_code
 crates/opentide-schema/tests/yaml_table.rs every_case_is_compared_with_the_models_and_every_difference_is_explained
 crates/opentide-analysis/tests/query_extraction.rs expected
-crates/opentide-workspace/src/catalogue.rs build_from
-crates/opentide-workspace/src/lint/mod.rs filename_findings
-crates/opentide-workspace/src/lint/mod.rs lint_with
-crates/opentide-workspace/src/state/shard.rs from_file
-crates/opentide-workspace/src/validate/annotate.rs annotate_one
-crates/opentide-workspace/src/validate/objects.rs check_object
-crates/opentide-workspace/src/validate/states.rs read_shard
-crates/opentide-workspace/src/views/object.rs build_object_view
-crates/opentide-workspace/src/vocabularies.rs object_vocabularies
-crates/opentide-workspace/src/workspace.rs invalidate
 crates/opentide/src/connectors.rs every_connector_error_has_its_code_and_keeps_its_tenant
 xtask/src/bench/mod.rs run_in
 xtask/src/conformance/cli.rs run

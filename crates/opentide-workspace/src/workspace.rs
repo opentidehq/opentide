@@ -543,66 +543,19 @@ impl Workspace {
     /// # Errors
     ///
     /// The configuration no longer resolves; the workspace is then unchanged.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next reread")]
     pub fn invalidate(&mut self, changes: &[Change]) -> Result<Invalidation, OpenError> {
         if changes.is_empty() {
             return Ok(Invalidation::default());
         }
         let root = self.roots.workspace.clone();
         let forms = self.forms(changes);
-        let touches =
-            |folder: &Path, path: &Path| path.starts_with(folder) || folder.starts_with(path);
-        let configuration = forms.iter().flatten().any(|path| {
-            self.config
-                .folders
-                .iter()
-                .any(|folder| touches(folder, path))
-        });
-        let outside = forms.iter().any(|forms| {
-            let configuration_only = forms.iter().any(|path| {
-                self.config
-                    .folders
-                    .iter()
-                    .any(|folder| path.starts_with(folder))
-            });
-            let contains_root = forms.iter().any(|path| root.starts_with(path));
-            let inside = forms.iter().any(|path| path.starts_with(&root));
-            !configuration_only && (contains_root || !inside)
-        });
+        let configuration = self.touches_configuration(&forms);
+        let outside = self.outside_configuration(&forms, &root);
         // A root marker (`.opentide/`, `objects/`) created or deleted moves the
         // workspace: everything is loaded again from the new one.
         let full = outside || root::resolve(self.fs.as_ref(), &self.options.roots) != self.roots;
         if full {
-            let before = Arc::clone(&self.index);
-            // Never through a session: this is how a kept one is refreshed.
-            let fresh = Self::open_observed(Arc::clone(&self.fs), self.options.clone(), |_, _| {})?;
-            let stats = Stats {
-                file_reads: self.stats.file_reads + fresh.stats.file_reads,
-                parses: self.stats.parses + fresh.stats.parses,
-                config_resolutions: self.stats.config_resolutions + 1,
-                config_files_read: self.stats.config_files_read + fresh.stats.config_files_read,
-            };
-            let reparsed = {
-                let mut files: Vec<PathBuf> = fresh.parsed.keys().cloned().collect();
-                files.sort();
-                files
-            };
-            *self = fresh;
-            self.stats = stats;
-            let reread = reparsed.clone();
-            return Ok(Invalidation {
-                full: true,
-                configuration: true,
-                reparsed,
-                affected: affected(
-                    &before,
-                    &self.index,
-                    &Edited::Files(&reread.iter().cloned().collect::<HashSet<PathBuf>>()),
-                ),
-                changed: reread,
-                identity_changed: true,
-                cross_changed: true,
-            });
+            return self.invalidate_full();
         }
         if configuration {
             let config = config::load(self.fs.as_ref(), &self.roots)?;
@@ -620,23 +573,7 @@ impl Workspace {
         // not read again. Anything else (a folder, a file the listing does not
         // hold, one that is gone, a configuration change that may move the
         // folders) lists them again.
-        let content_only = !configuration
-            && changes
-                .iter()
-                .all(|change| change.kind == ChangeKind::Changed)
-            && forms.iter().all(|forms| {
-                forms
-                    .iter()
-                    .any(|path| self.parsed.contains_key(path) && self.fs.is_file(path))
-            })
-            // Each file is the link it was, to the file it was, or no link
-            // as it was (#1777): one that became or stopped being a link, or
-            // points elsewhere, is listed again, which records its link.
-            && forms.iter().all(|forms| match forms.as_slice() {
-                [resolved, entry] => self.links.get(entry) == Some(resolved),
-                [resolved] => !self.links.contains_key(resolved),
-                _ => false,
-            });
+        let content_only = self.is_content_only(changes, &forms, configuration);
         let mut links_changed = false;
         let (before, mut reparsed) = if content_only {
             match self.reread_in_place(&stale) {
@@ -684,22 +621,7 @@ impl Workspace {
             || links_changed
             || !nested.is_empty()
             || needs_every_check(&before, &self.index, &paths);
-        if identity_changed {
-            self.lint_records.forget_stems();
-        }
-        if identity_changed || configuration {
-            self.validate_vocabularies = Arc::default();
-        }
-        // The files an edit of an objective, or one made while the index is
-        // held, reads again keep their identity with another `metadata.uuid`
-        // under a top-level `uuid`: compared, not reset on every edit.
-        if uuid_rows != uuid_row_facts(&self.parsed, &paths) {
-            self.lint_records.forget_stems();
-            self.duplicate_ids = Arc::default();
-        }
-        if identity_changed || configuration {
-            self.duplicate_ids = Arc::default();
-        }
+        self.forget_derived(identity_changed, configuration, &uuid_rows, &paths);
         self.keep_name_groups(names_kept && !identity_changed && !configuration);
         Ok(Invalidation {
             full: false,
@@ -750,6 +672,123 @@ fn nested_changed(before: &Index, after: &Index, forms: &[Vec<PathBuf>]) -> Vec<
 }
 
 impl Workspace {
+    /// Whether a change is in, or contains, a folder the configuration reads.
+    fn touches_configuration(&self, forms: &[Vec<PathBuf>]) -> bool {
+        let touches =
+            |folder: &Path, path: &Path| path.starts_with(folder) || folder.starts_with(path);
+        forms.iter().flatten().any(|path| {
+            self.config
+                .folders
+                .iter()
+                .any(|folder| touches(folder, path))
+        })
+    }
+
+    /// Whether a change is outside the workspace, or contains its root, and
+    /// is not in a configuration folder.
+    fn outside_configuration(&self, forms: &[Vec<PathBuf>], root: &Path) -> bool {
+        forms.iter().any(|forms| {
+            let configuration_only = forms.iter().any(|path| {
+                self.config
+                    .folders
+                    .iter()
+                    .any(|folder| path.starts_with(folder))
+            });
+            let contains_root = forms.iter().any(|path| root.starts_with(path));
+            let inside = forms.iter().any(|path| path.starts_with(root));
+            !configuration_only && (contains_root || !inside)
+        })
+    }
+
+    /// Loads everything again, from the workspace as it is now.
+    fn invalidate_full(&mut self) -> Result<Invalidation, OpenError> {
+        let before = Arc::clone(&self.index);
+        // Never through a session: this is how a kept one is refreshed.
+        let fresh = Self::open_observed(Arc::clone(&self.fs), self.options.clone(), |_, _| {})?;
+        let stats = Stats {
+            file_reads: self.stats.file_reads + fresh.stats.file_reads,
+            parses: self.stats.parses + fresh.stats.parses,
+            config_resolutions: self.stats.config_resolutions + 1,
+            config_files_read: self.stats.config_files_read + fresh.stats.config_files_read,
+        };
+        let reparsed = {
+            let mut files: Vec<PathBuf> = fresh.parsed.keys().cloned().collect();
+            files.sort();
+            files
+        };
+        *self = fresh;
+        self.stats = stats;
+        let reread = reparsed.clone();
+        Ok(Invalidation {
+            full: true,
+            configuration: true,
+            reparsed,
+            affected: affected(
+                &before,
+                &self.index,
+                &Edited::Files(&reread.iter().cloned().collect::<HashSet<PathBuf>>()),
+            ),
+            changed: reread,
+            identity_changed: true,
+            cross_changed: true,
+        })
+    }
+
+    /// Whether every change is an edit of a file already listed, so that the
+    /// folders are not listed again.
+    fn is_content_only(
+        &self,
+        changes: &[Change],
+        forms: &[Vec<PathBuf>],
+        configuration: bool,
+    ) -> bool {
+        !configuration
+            && changes
+                .iter()
+                .all(|change| change.kind == ChangeKind::Changed)
+            && forms.iter().all(|forms| {
+                forms
+                    .iter()
+                    .any(|path| self.parsed.contains_key(path) && self.fs.is_file(path))
+            })
+            // Each file is the link it was, to the file it was, or no link
+            // as it was (#1777): one that became or stopped being a link, or
+            // points elsewhere, is listed again, which records its link.
+            && forms.iter().all(|forms| match forms.as_slice() {
+                [resolved, entry] => self.links.get(entry) == Some(resolved),
+                [resolved] => !self.links.contains_key(resolved),
+                _ => false,
+            })
+    }
+
+    /// Forgets what an edit that changed an identity, the configuration or a
+    /// `metadata.uuid` makes stale: the expected file names, the vocabularies
+    /// and the duplicate UUIDs.
+    fn forget_derived(
+        &mut self,
+        identity_changed: bool,
+        configuration: bool,
+        uuid_rows: &HashMap<PathBuf, Option<String>>,
+        paths: &HashSet<PathBuf>,
+    ) {
+        if identity_changed {
+            self.lint_records.forget_stems();
+        }
+        if identity_changed || configuration {
+            self.validate_vocabularies = Arc::default();
+        }
+        // The files an edit of an objective, or one made while the index is
+        // held, reads again keep their identity with another `metadata.uuid`
+        // under a top-level `uuid`: compared, not reset on every edit.
+        if *uuid_rows != uuid_row_facts(&self.parsed, paths) {
+            self.lint_records.forget_stems();
+            self.duplicate_ids = Arc::default();
+        }
+        if identity_changed || configuration {
+            self.duplicate_ids = Arc::default();
+        }
+    }
+
     /// Each change in the two forms a cache key can take: resolved, and with
     /// only its folder resolved, as discovery names an object file that is a
     /// symbolic link.

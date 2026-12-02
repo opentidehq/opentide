@@ -153,6 +153,125 @@ pub fn normalise_external_id(platform: &str, value: &ExternalId) -> Result<Strin
     }
 }
 
+/// The UUID a shard file is named after, which must be a lowercase canonical
+/// one, and `expected` when that is given.
+fn shard_stem(path: &Path, expected: Option<&str>) -> Result<String, StateError> {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = name.strip_suffix(".json");
+    let Some(stem) = stem.filter(|stem| canonical(stem).as_deref() == Some(*stem)) else {
+        return Err(StateError::new(
+            "deployment_state_uuid_mismatch",
+            format!(
+                "{} is not named <uuid>.json with a lowercase canonical uuid",
+                path.display()
+            ),
+        ));
+    };
+    if let Some(expected) = expected
+        && stem != expected
+    {
+        return Err(StateError::new(
+            "deployment_state_uuid_mismatch",
+            format!("{} is not the shard of rule {expected}", path.display()),
+        ));
+    }
+    Ok(stem.to_owned())
+}
+
+/// The platforms of a shard's `platforms` object (`raw`, read from `text`),
+/// in the order the file writes them.
+fn read_platforms(
+    path: &Path,
+    text: &str,
+    raw: &serde_json::Map<String, serde_json::Value>,
+) -> Result<IndexMap<String, IndexMap<String, String>>, StateError> {
+    // The file's order is kept.
+    let ordered: IndexMap<String, IndexMap<String, serde_json::Value>> =
+        ordered_platforms(text).unwrap_or_default();
+    let mut platforms: IndexMap<String, IndexMap<String, String>> = IndexMap::new();
+    for platform in ordered_keys(&ordered, raw) {
+        let Some(tenants) = raw.get(&platform) else {
+            continue;
+        };
+        if !stores_ids(&platform) {
+            return Err(StateError::new(
+                "deployment_state_platform",
+                format!(
+                    "{} names platform {platform:?}; only {} store external ids",
+                    path.display(),
+                    super::state_platforms().join(", ")
+                ),
+            ));
+        }
+        let serde_json::Value::Object(tenants) = tenants else {
+            return Err(StateError::shape(
+                path,
+                &format!("platforms.{platform} is not an object"),
+            ));
+        };
+        let entries = read_tenants(path, &platform, tenants, ordered.get(&platform))?;
+        if !entries.is_empty() {
+            platforms.insert(platform, entries);
+        }
+    }
+    Ok(platforms)
+}
+
+/// One platform's tenants and their external ids, in the order the file
+/// writes them (`order`, when the file's own order could be read).
+fn read_tenants(
+    path: &Path,
+    platform: &str,
+    tenants: &serde_json::Map<String, serde_json::Value>,
+    order: Option<&IndexMap<String, serde_json::Value>>,
+) -> Result<IndexMap<String, String>, StateError> {
+    let order = order.map(|tenants| tenants.keys().cloned().collect::<Vec<String>>());
+    let names: Vec<String> = order.unwrap_or_else(|| tenants.keys().cloned().collect());
+    let mut entries: IndexMap<String, String> = IndexMap::new();
+    for tenant in names {
+        let Some(value) = tenants.get(&tenant) else {
+            continue;
+        };
+        let serde_json::Value::String(external_id) = value else {
+            return Err(StateError::shape(
+                path,
+                &format!(
+                    "platforms.{platform}.{tenant} is {}, not a string",
+                    json_kind(value)
+                ),
+            ));
+        };
+        if tenant.trim().is_empty() {
+            return Err(StateError::shape(
+                path,
+                &format!("platforms.{platform} has an empty tenant name"),
+            ));
+        }
+        if tenant != tenant.trim() {
+            return Err(StateError::shape(
+                path,
+                &format!(
+                    "platforms.{platform} tenant {tenant:?} has surrounding whitespace; \
+                     the key must be the tenant name exactly ({:?})",
+                    tenant.trim()
+                ),
+            ));
+        }
+        if let Err(error) = normalise_external_id(platform, &ExternalId::Text(external_id.clone()))
+        {
+            return Err(StateError::shape(
+                path,
+                &format!("platforms.{platform}.{tenant}: {}", error.message),
+            ));
+        }
+        entries.insert(tenant, external_id.clone());
+    }
+    Ok(entries)
+}
+
 /// What a JSON value is, as a message names it: `null`, `a boolean`,
 /// `a number`, `a string`, `an array`, `an object`.
 fn json_kind(value: &serde_json::Value) -> &'static str {
@@ -288,34 +407,12 @@ impl Shard {
     /// # Errors
     ///
     /// The file cannot be used ([`StateError::code`] says why).
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub fn from_file(
         fs: &dyn FileSystem,
         path: &Path,
         expected: Option<&str>,
     ) -> Result<Self, StateError> {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let stem = name.strip_suffix(".json");
-        let Some(stem) = stem.filter(|stem| canonical(stem).as_deref() == Some(*stem)) else {
-            return Err(StateError::new(
-                "deployment_state_uuid_mismatch",
-                format!(
-                    "{} is not named <uuid>.json with a lowercase canonical uuid",
-                    path.display()
-                ),
-            ));
-        };
-        if let Some(expected) = expected
-            && stem != expected
-        {
-            return Err(StateError::new(
-                "deployment_state_uuid_mismatch",
-                format!("{} is not the shard of rule {expected}", path.display()),
-            ));
-        }
+        let stem = shard_stem(path, expected)?;
         let text = fs
             .read(path)
             .map_err(|error| error.to_string())
@@ -355,78 +452,7 @@ impl Shard {
         let Some(serde_json::Value::Object(raw)) = payload.get("platforms") else {
             return Err(StateError::shape(path, "has no platforms object"));
         };
-        // The file's order is kept.
-        let ordered: IndexMap<String, IndexMap<String, serde_json::Value>> =
-            ordered_platforms(&text).unwrap_or_default();
-        let mut platforms: IndexMap<String, IndexMap<String, String>> = IndexMap::new();
-        for platform in ordered_keys(&ordered, raw) {
-            let Some(tenants) = raw.get(&platform) else {
-                continue;
-            };
-            if !stores_ids(&platform) {
-                return Err(StateError::new(
-                    "deployment_state_platform",
-                    format!(
-                        "{} names platform {platform:?}; only {} store external ids",
-                        path.display(),
-                        super::state_platforms().join(", ")
-                    ),
-                ));
-            }
-            let serde_json::Value::Object(tenants) = tenants else {
-                return Err(StateError::shape(
-                    path,
-                    &format!("platforms.{platform} is not an object"),
-                ));
-            };
-            let order = ordered
-                .get(&platform)
-                .map(|tenants| tenants.keys().cloned().collect::<Vec<String>>());
-            let names: Vec<String> = order.unwrap_or_else(|| tenants.keys().cloned().collect());
-            let mut entries: IndexMap<String, String> = IndexMap::new();
-            for tenant in names {
-                let Some(value) = tenants.get(&tenant) else {
-                    continue;
-                };
-                let serde_json::Value::String(external_id) = value else {
-                    return Err(StateError::shape(
-                        path,
-                        &format!(
-                            "platforms.{platform}.{tenant} is {}, not a string",
-                            json_kind(value)
-                        ),
-                    ));
-                };
-                if tenant.trim().is_empty() {
-                    return Err(StateError::shape(
-                        path,
-                        &format!("platforms.{platform} has an empty tenant name"),
-                    ));
-                }
-                if tenant != tenant.trim() {
-                    return Err(StateError::shape(
-                        path,
-                        &format!(
-                            "platforms.{platform} tenant {tenant:?} has surrounding whitespace; \
-                             the key must be the tenant name exactly ({:?})",
-                            tenant.trim()
-                        ),
-                    ));
-                }
-                if let Err(error) =
-                    normalise_external_id(&platform, &ExternalId::Text(external_id.clone()))
-                {
-                    return Err(StateError::shape(
-                        path,
-                        &format!("platforms.{platform}.{tenant}: {}", error.message),
-                    ));
-                }
-                entries.insert(tenant, external_id.clone());
-            }
-            if !entries.is_empty() {
-                platforms.insert(platform, entries);
-            }
-        }
+        let platforms = read_platforms(path, &text, raw)?;
         let extra = payload
             .iter()
             .filter(|(key, _)| !ROOT_KEYS.contains(&key.as_str()))
