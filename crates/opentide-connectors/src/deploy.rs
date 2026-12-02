@@ -5,6 +5,8 @@
 //!
 //! The builders are pure: they compile and encode, and send nothing.
 
+pub mod outcome;
+
 use opentide_compile::Json;
 use opentide_compile::compiler::{
     self, CarbonBlack, Compiler, Graylog, GraylogTarget, Harfanglab, MicrosoftDefender, Sentinel,
