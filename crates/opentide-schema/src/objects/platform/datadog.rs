@@ -414,7 +414,7 @@ model! {
     }
 }
 
-/// A list with `min_length=1` (`too_short`), its items converted first.
+/// A list with `min_length=1` (`too_few_items`), its items converted first.
 fn at_least_one<T: FromNode>(node: &Node, cx: &mut Context) -> Option<Vec<T>> {
     let items = Vec::<T>::from_node(node, cx)?;
     match check_at_least_one(items.len()) {

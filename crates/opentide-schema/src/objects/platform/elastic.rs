@@ -746,7 +746,7 @@ fn valid_response(action: &Node) -> bool {
 
 /// Whether an integer field's value is within `range`. Any other value fails
 /// the constraint, except a boolean: a boolean is no integer, and the field's
-/// type refuses it on the value itself (`int_type`).
+/// type refuses it on the value itself (`expected_integer`).
 fn int_within(node: Option<&Node>, range: &RangeInclusive<i64>) -> bool {
     match node.map(|node| &node.value) {
         Some(Value::Int(value)) => range.contains(value),

@@ -15,8 +15,8 @@
 //!   integer and `"yes"` is not a boolean, as the generated JSON Schemas say.
 //! - **Order.** Fields in declaration order (a missing field where it is
 //!   declared), then the keys no field takes, in the document's order: an
-//!   unknown key (`extra_forbidden`) or a key that is not a string
-//!   (`invalid_key`).
+//!   unknown key (`unknown_key`) or a key that is not a string
+//!   (`invalid_mapping_key`).
 //! - **Names.** The serialised name is looked up first, then each serde
 //!   `alias`; a second one present is an unknown key.
 //! - **Unions** (`#[from_node(union)]`): the first member that takes the
@@ -37,38 +37,38 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::error::{ErrorKind, PathSegment, PydanticType, SchemaError};
+use crate::error::{ErrorKind, ExpectedType, PathSegment, SchemaError, ValueRule};
 use crate::node::{Document, Entry, Mark, Node, Value};
 use crate::pins::Pins;
 
 /// The messages the conversion reports.
 pub mod messages {
-    /// `missing`.
+    /// `missing_field`.
     pub const FIELD_REQUIRED: &str = "Field required";
-    /// `extra_forbidden`.
+    /// `unknown_key`.
     pub const EXTRA_FORBIDDEN: &str = "Extra inputs are not permitted";
-    /// `invalid_key`: a mapping key that is not a string, on a model.
+    /// `invalid_mapping_key`: a mapping key that is not a string, on a model.
     pub const INVALID_KEY: &str = "Keys should be strings";
-    /// `string_type`.
+    /// `expected_string`.
     pub const STRING_TYPE: &str = "Input should be a valid string";
-    /// `int_type`.
+    /// `expected_integer`.
     pub const INT_TYPE: &str = "Input should be a valid integer";
-    /// `float_type`.
+    /// `expected_number`.
     pub const FLOAT_TYPE: &str = "Input should be a valid number";
-    /// `bool_type`.
+    /// `expected_bool`.
     pub const BOOL_TYPE: &str = "Input should be a valid boolean";
-    /// `list_type`.
+    /// `expected_list`.
     pub const LIST_TYPE: &str = "Input should be a valid list";
-    /// `dict_type`.
+    /// `expected_mapping`.
     pub const DICT_TYPE: &str = "Input should be a valid dictionary";
 
-    /// `model_type`, for the class `class_name`.
+    /// `expected_model`, for the class `class_name`.
     pub fn model_type(class_name: &str) -> String {
         format!("Input should be a valid dictionary or instance of {class_name}")
     }
 
     /// The expected values, quoted: `'a'`, `'a' or 'b'`, `'a', 'b' or 'c'`
-    /// (`literal_error`, `enum`).
+    /// (`not_a_literal`, `not_a_member`).
     pub fn expected(values: &[&str]) -> String {
         let quoted: Vec<String> = values.iter().map(|value| format!("{value:?}")).collect();
         match quoted.split_last() {
@@ -320,7 +320,7 @@ where
 // Models: what the derive's expansion calls.
 // ---------------------------------------------------------------------------
 
-/// The entries of a model's mapping, or `model_type` for anything else.
+/// The entries of a model's mapping, or `expected_model` for anything else.
 pub fn model_entries<'n>(
     node: &'n Node,
     cx: &mut Context,
@@ -333,7 +333,7 @@ pub fn model_entries<'n>(
         Some(entries)
     } else {
         cx.error_with(
-            ErrorKind::InvalidType(PydanticType::ModelType),
+            ErrorKind::InvalidType(ExpectedType::Model),
             messages::model_type(class_name),
             node,
             &[("class_name", class_name.to_owned())],
@@ -413,9 +413,9 @@ impl<'n> Fields<'n> {
         })
     }
 
-    /// The entries no field took, in the document's order: `invalid_key` for
+    /// The entries no field took, in the document's order: `invalid_mapping_key` for
     /// a key that is not a string, and, on a closed model (`closed`),
-    /// `extra_forbidden` for every other key that `tolerated` does not name.
+    /// `unknown_key` for every other key that `tolerated` does not name.
     pub fn finish(self, cx: &mut Context, closed: bool, tolerated: &[&str]) {
         for (entry, used) in self.entries.iter().zip(self.used) {
             if used {
@@ -437,7 +437,7 @@ impl<'n> Fields<'n> {
                     let key = entry.key.value.to_string();
                     cx.at_key(&key, |cx| {
                         cx.error(
-                            ErrorKind::InvalidType(PydanticType::InvalidKey),
+                            ErrorKind::InvalidType(ExpectedType::MappingKey),
                             messages::INVALID_KEY,
                             &entry.key,
                         );
@@ -449,7 +449,7 @@ impl<'n> Fields<'n> {
 }
 
 /// A unit enum's value: the variant whose serialised value equals the text.
-/// `literal` chooses `literal_error` (a `Literal[...]`) over `enum` (an
+/// `literal` chooses `not_a_literal` (a `Literal[...]`) over `not_a_member` (an
 /// `Enum`).
 pub fn enum_value<T: Copy>(
     node: &Node,
@@ -465,9 +465,9 @@ pub fn enum_value<T: Copy>(
     let names: Vec<&str> = variants.iter().map(|(name, _)| *name).collect();
     let expected = messages::expected(&names);
     let kind = if literal {
-        ErrorKind::InvalidValue("literal_error")
+        ErrorKind::InvalidValue(ValueRule::NotLiteral)
     } else {
-        ErrorKind::InvalidValue("enum")
+        ErrorKind::InvalidValue(ValueRule::NotMember)
     };
     cx.error_with(
         kind,
@@ -501,7 +501,7 @@ pub fn require_vocab_list(node: &Node, cx: &mut Context) -> bool {
         message.push_str(&format!("; list each name in {text:?} as its own item"));
     }
     cx.error_with(
-        ErrorKind::InvalidValue("vocab_list_type"),
+        ErrorKind::InvalidValue(ValueRule::VocabList),
         message,
         node,
         &[("field", field.clone()), ("value", text.to_owned())],
@@ -605,7 +605,7 @@ pub struct Member<T> {
 /// errors of the member whose shape fits the value (of several, the one with
 /// the fewest errors, then the first), at their own paths; when no member's
 /// shape fits, one error at the value's own path, of the first member's type
-/// (`string_type`, `model_type`, ...), naming what the union accepts.
+/// (`expected_string`, `expected_model`, ...), naming what the union accepts.
 pub fn union_value<T>(node: &Node, cx: &mut Context, members: &[Member<T>]) -> Option<T> {
     let mut fitting: Option<Vec<SchemaError>> = None;
     let mut first_kind = None;
@@ -643,7 +643,7 @@ pub fn union_value<T>(node: &Node, cx: &mut Context, members: &[Member<T>]) -> O
         let shapes: Vec<Shape> = members.iter().map(|member| (member.shape)()).collect();
         let expected = Shape::describe(&shapes);
         cx.error_with(
-            first_kind.unwrap_or(ErrorKind::InvalidType(PydanticType::UnionType)),
+            first_kind.unwrap_or(ErrorKind::InvalidType(ExpectedType::Variant)),
             format!("expected {expected}"),
             node,
             &[("expected", expected.clone())],
@@ -662,7 +662,7 @@ impl FromNode for String {
             return Some(text.to_string());
         }
         cx.error(
-            ErrorKind::InvalidType(PydanticType::StringType),
+            ErrorKind::InvalidType(ExpectedType::String),
             messages::STRING_TYPE,
             node,
         );
@@ -680,7 +680,7 @@ impl FromNode for i64 {
             return Some(integer);
         }
         cx.error(
-            ErrorKind::InvalidType(PydanticType::IntType),
+            ErrorKind::InvalidType(ExpectedType::Integer),
             messages::INT_TYPE,
             node,
         );
@@ -703,7 +703,7 @@ impl FromNode for f64 {
             Value::Int(integer) => Some(integer as f64),
             _ => {
                 cx.error(
-                    ErrorKind::InvalidType(PydanticType::FloatType),
+                    ErrorKind::InvalidType(ExpectedType::Number),
                     messages::FLOAT_TYPE,
                     node,
                 );
@@ -723,7 +723,7 @@ impl FromNode for bool {
             return Some(flag);
         }
         cx.error(
-            ErrorKind::InvalidType(PydanticType::BoolType),
+            ErrorKind::InvalidType(ExpectedType::Bool),
             messages::BOOL_TYPE,
             node,
         );
@@ -762,7 +762,7 @@ impl<T: FromNode> FromNode for Vec<T> {
     fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
         let Value::Seq(items) = &node.value else {
             cx.error(
-                ErrorKind::InvalidType(PydanticType::ListType),
+                ErrorKind::InvalidType(ExpectedType::List),
                 messages::LIST_TYPE,
                 node,
             );
@@ -796,7 +796,7 @@ fn string_map<V: FromNode, M: Default>(
 ) -> Option<M> {
     let Value::Map(entries) = &node.value else {
         cx.error(
-            ErrorKind::InvalidType(PydanticType::DictType),
+            ErrorKind::InvalidType(ExpectedType::Mapping),
             messages::DICT_TYPE,
             node,
         );
@@ -955,7 +955,7 @@ mod tests {
         assert_eq!(errors.len(), 1, "{errors:#?}");
         let error = &errors[0];
         assert!(error.path.is_empty(), "{error:#?}");
-        assert_eq!(error.kind, ErrorKind::InvalidType(PydanticType::ListType));
+        assert_eq!(error.kind, ErrorKind::InvalidType(ExpectedType::List));
         assert_eq!(
             error.message,
             "expected a list of strings or a list of integers"
@@ -972,17 +972,14 @@ mod tests {
         let errors = union_errors("[1, x]\n");
         assert_eq!(errors.len(), 1, "{errors:#?}");
         assert_eq!(errors[0].path, vec![PathSegment::Index(0)]);
-        assert_eq!(
-            errors[0].kind,
-            ErrorKind::InvalidType(PydanticType::StringType)
-        );
+        assert_eq!(errors[0].kind, ErrorKind::InvalidType(ExpectedType::String));
         // The member with the fewest errors is kept.
         let errors = union_errors("[1, 2, x]\n");
         assert_eq!(errors.len(), 1, "{errors:#?}");
         assert_eq!(errors[0].path, vec![PathSegment::Index(2)]);
         assert_eq!(
             errors[0].kind,
-            ErrorKind::InvalidType(PydanticType::IntType)
+            ErrorKind::InvalidType(ExpectedType::Integer)
         );
     }
 

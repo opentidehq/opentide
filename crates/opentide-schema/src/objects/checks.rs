@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::error::{ErrorKind, PydanticType};
+use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::from_node::{Context, FromNode, messages};
 use crate::node::{Node, Value};
 use crate::pins::Pins;
@@ -37,8 +37,8 @@ pub const REGISTERED: &[&str] = &[
 /// What a validator refused: the error `type`, its message and its `ctx`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Violation {
-    /// The error `type`: `value_error`, `vocab_packed_names`, `too_short`.
-    pub kind: &'static str,
+    /// The rule the value breaks.
+    pub kind: ValueRule,
     /// The message the CLI prints.
     pub message: String,
     /// The error `ctx`, each value as text.
@@ -54,7 +54,7 @@ impl Violation {
     pub(crate) fn value_error(text: impl Into<String>) -> Self {
         let text = text.into();
         Self {
-            kind: "value_error",
+            kind: ValueRule::Invalid,
             message: text.clone(),
             context: vec![("error", text)],
             codes: Vec::new(),
@@ -100,7 +100,7 @@ pub fn check_schema_identifier(value: &str) -> Result<(), Violation> {
 pub fn check_single_vocab_name(value: &str) -> Result<(), Violation> {
     if value.contains(';') {
         Err(Violation {
-            kind: "vocab_packed_names",
+            kind: ValueRule::PackedNames,
             message: format!(
                 "{value:?} packs several vocabulary names into one string; list each name as \
                  its own item"
@@ -113,13 +113,13 @@ pub fn check_single_vocab_name(value: &str) -> Result<(), Violation> {
     }
 }
 
-/// A list with `min_length=1` (`too_short`).
+/// A list with `min_length=1` (`too_few_items`).
 pub fn check_at_least_one(length: usize) -> Result<(), Violation> {
     if length >= 1 {
         Ok(())
     } else {
         Err(Violation {
-            kind: "too_short",
+            kind: ValueRule::TooFewItems,
             message: format!("List should have at least 1 item after validation, not {length}"),
             context: vec![
                 ("field_type", "List".to_owned()),
@@ -329,7 +329,7 @@ fn instant(field: &str, node: &Node, cx: &mut Context) -> Option<String> {
 
 /// `metadata.reviewed`: `null` is `None`; a string is trimmed, and an empty
 /// one is `None`; what is left must be a date or a datetime. Any other value
-/// (a number, a list, a mapping) is a `value_error` with the shape message,
+/// (a number, a list, a mapping) is an `invalid_value` with the shape message,
 /// [`REVIEWED_SHAPE`].
 pub fn reviewed(node: &Node, cx: &mut Context) -> Option<Option<String>> {
     let text = match &node.value {
@@ -358,7 +358,7 @@ pub fn reviewed(node: &Node, cx: &mut Context) -> Option<Option<String>> {
 pub fn vocab_names(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
     let Value::Seq(items) = &node.value else {
         cx.error(
-            ErrorKind::InvalidType(PydanticType::ListType),
+            ErrorKind::InvalidType(ExpectedType::List),
             messages::LIST_TYPE,
             node,
         );
@@ -399,8 +399,8 @@ pub fn vocab_names(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
 
 /// `references.public`: reference numbers to URLs. A key is an integer, or
 /// a string that is one (`"12"`, `"-1"`, `"+3"`: ASCII digits, an optional
-/// sign, within i64). Any other key is `int_parsing` (a string: a word,
-/// whitespace, `_`, other digits, a number wider than i64) or `int_type` (a
+/// sign, within i64). Any other key is `unparsable_integer` (a string: a word,
+/// whitespace, `_`, other digits, a number wider than i64) or `expected_integer` (a
 /// float, never truncated; a boolean; an integer wider than i64), at the
 /// key's `[key]` (`public-reference-keys` in
 /// tests/oracle/objects_cases.toml).
@@ -410,7 +410,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
         Value::Map(entries) => entries,
         _ => {
             cx.error(
-                ErrorKind::InvalidType(PydanticType::DictType),
+                ErrorKind::InvalidType(ExpectedType::Mapping),
                 messages::DICT_TYPE,
                 node,
             );
@@ -429,7 +429,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 Value::Int(number) => Some(*number),
                 Value::Str(text) => text.parse::<i64>().ok().or_else(|| {
                     cx.error(
-                        ErrorKind::InvalidType(PydanticType::IntParsing),
+                        ErrorKind::InvalidType(ExpectedType::IntegerText),
                         "Input should be a valid integer, unable to parse string as an integer",
                         &entry.key,
                     );
@@ -437,7 +437,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 }),
                 _ => {
                     cx.error(
-                        ErrorKind::InvalidType(PydanticType::IntType),
+                        ErrorKind::InvalidType(ExpectedType::Integer),
                         messages::INT_TYPE,
                         &entry.key,
                     );
@@ -535,7 +535,7 @@ mod tests {
             "2026-09-01T15:04:05+0200",
         ] {
             let violation = check_reviewed(text).unwrap_err();
-            assert_eq!(violation.kind, "value_error");
+            assert_eq!(violation.kind, ValueRule::Invalid);
             assert_eq!(violation.message, REVIEWED_SHAPE, "{text}");
         }
     }
@@ -553,7 +553,7 @@ mod tests {
             "2026-09-01\u{1f}",
         ] {
             let violation = check_reviewed(text).unwrap_err();
-            assert_eq!(violation.kind, "value_error");
+            assert_eq!(violation.kind, ValueRule::Invalid);
             assert_eq!(violation.message, REVIEWED_SHAPE, "{text:?}");
         }
     }
@@ -584,7 +584,7 @@ mod tests {
             ),
         ] {
             let violation = check_reviewed(text).unwrap_err();
-            assert_eq!(violation.kind, "value_error", "{text}");
+            assert_eq!(violation.kind, ValueRule::Invalid, "{text}");
             assert_eq!(
                 violation.message,
                 format!("metadata.reviewed is not a valid date or time: {why}"),
@@ -612,7 +612,7 @@ mod tests {
             "9999-12-31T23:59:59-23:59",
         ] {
             let violation = check_reviewed(text).unwrap_err();
-            assert_eq!(violation.kind, "value_error", "{text}");
+            assert_eq!(violation.kind, ValueRule::Invalid, "{text}");
             assert!(
                 violation
                     .message
@@ -627,14 +627,14 @@ mod tests {
     fn packed_names_and_empty_lists() {
         assert_eq!(check_single_vocab_name("Data Breach"), Ok(()));
         let packed = check_single_vocab_name("a; b").unwrap_err();
-        assert_eq!(packed.kind, "vocab_packed_names");
+        assert_eq!(packed.kind, ValueRule::PackedNames);
         assert_eq!(
             packed.message,
             "\"a; b\" packs several vocabulary names into one string; list each name as its own item"
         );
         assert_eq!(check_at_least_one(1), Ok(()));
         let short = check_at_least_one(0).unwrap_err();
-        assert_eq!(short.kind, "too_short");
+        assert_eq!(short.kind, ValueRule::TooFewItems);
         assert_eq!(
             short.message,
             "List should have at least 1 item after validation, not 0"
