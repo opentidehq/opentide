@@ -199,7 +199,8 @@ mod tests {
 
     /// The positions are those of a merge in place: the top table at the
     /// default mark, a merged table where its first layer has it, a key of
-    /// its first layer, and a replaced value at its own layer's place.
+    /// its first layer, and a replaced value at its own layer's place. A
+    /// node is equal to its layer's, positions included (a graft copies it).
     #[test]
     fn the_merge_keeps_the_first_layers_positions() {
         let base = parse("a = 1\n[t]\nx = 1\n").unwrap();
@@ -214,19 +215,18 @@ mod tests {
         fn entry<'n>(node: Node<'n>, key: &str) -> crate::tree::Entry<'n> {
             node.entry(key).unwrap()
         }
-        assert!(entry(root, "a").key.is_same(entry(base, "a").key));
-        assert!(entry(root, "a").value.is_same(entry(over, "a").value));
+        assert_eq!(entry(root, "a").key, entry(base, "a").key);
+        assert_eq!(entry(root, "a").value, entry(over, "a").value);
         let t = entry(root, "t").value;
         assert_eq!(
             (t.start(), t.end()),
             (base.get("t").unwrap().start(), base.get("t").unwrap().end())
         );
         assert!(!t.is_same(base.get("t").unwrap()));
-        assert!(entry(root, "u").value.is_same(entry(over, "u").value));
-        assert!(
-            entry(t, "y")
-                .value
-                .is_same(over.get("t").unwrap().get("y").unwrap())
+        assert_eq!(entry(root, "u").value, entry(over, "u").value);
+        assert_eq!(
+            entry(t, "y").value,
+            over.get("t").unwrap().get("y").unwrap()
         );
     }
 
@@ -239,7 +239,7 @@ mod tests {
         let three = parse("c = 3\n").unwrap();
         let scalar = two.node().get("b").unwrap();
         let merged = merge_layers([one.node(), scalar]);
-        assert!(merged.node().is_same(scalar));
+        assert_eq!(merged.node(), scalar);
         let merged = merge_layers([one.node(), scalar, two.node(), three.node()]);
         assert_eq!(to_json(merged.node()), serde_json::json!({"b": 2, "c": 3}));
         assert_eq!(merged.node().start(), two.node().start());
