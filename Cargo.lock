@@ -3327,6 +3327,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "shlex",
+ "soft-canonicalize",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

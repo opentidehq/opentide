@@ -58,6 +58,7 @@ pub mod retry;
 pub mod runtime;
 pub mod sentinel;
 pub mod sentinel_one;
+pub mod share;
 pub mod splunk;
 pub mod sysdig;
 pub mod tenant;
