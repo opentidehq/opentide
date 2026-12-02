@@ -166,7 +166,7 @@ fn long_valid_inputs_are_linear() {
     }
 }
 
-/// A `union` of `n` legs: each leg's columns are merged into the union's schema (#2402).
+/// A `union` of `n` legs: the table check read the union's options again for each leg (#2402).
 #[test]
 fn many_union_legs_are_linear() {
     grows_linearly("many union legs", |n| {

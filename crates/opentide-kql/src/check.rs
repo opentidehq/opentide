@@ -17,7 +17,7 @@ use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 use opentide_parse::SyntaxError;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// An analysis on the new parser.
@@ -738,10 +738,11 @@ fn tables(
     // and the node at each depth of the path to the current one.
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut path: Vec<usize> = Vec::new();
-    // Whether the `union` last asked about is fuzzy, by its index: its legs are
-    // consecutive, and reading its options for each one made `n` legs quadratic
-    // (#2402: `operator_options` walks all of the union's children).
-    let mut fuzzy_union: Option<(usize, bool)> = None;
+    // Whether each `union` asked about is fuzzy, by its index: reading its
+    // options for each leg made `n` legs quadratic (#2402: `operator_options`
+    // walks all of the union's children), and legs with unions between them
+    // defeat a single remembered answer.
+    let mut fuzzy_union: HashMap<usize, bool> = HashMap::new();
     for (index, (node, &depth)) in nodes.iter().zip(depths).enumerate() {
         while open.last().is_some_and(|&(at, _)| at >= depth) {
             open.pop();
@@ -764,15 +765,9 @@ fn tables(
                 let parent = parent_index.map(|i| &nodes[i]);
                 let fuzzy = match (parent_index, parent) {
                     (Some(at), Some(p)) if ast::UnionOperator::can_cast(p.kind()) => {
-                        match fuzzy_union {
-                            Some((seen, fuzzy)) if seen == at => fuzzy,
-                            _ => {
-                                let fuzzy = with_ast(p, |u: ast::UnionOperator| is_fuzzy_union(&u))
-                                    .unwrap_or(false);
-                                fuzzy_union = Some((at, fuzzy));
-                                fuzzy
-                            }
-                        }
+                        *fuzzy_union.entry(at).or_insert_with(|| {
+                            with_ast(p, |u: ast::UnionOperator| is_fuzzy_union(&u)).unwrap_or(false)
+                        })
                     }
                     _ => false,
                 };
@@ -879,6 +874,16 @@ mod tests {
             UNION_READS.get() - before
         };
         assert_eq!((reads(10), reads(400)), (1, 1));
+        // Legs with unions between them: one read for each union.
+        let alternating = |n: usize| {
+            let legs = ["SecurityEvent", "(union SecurityEvent)"];
+            let source = format!("union {}", legs.repeat(n).join(", "));
+            let catalog = Catalog::for_workspace(Dialect::Sentinel, &source);
+            let before = UNION_READS.get();
+            let _ = analyze(&source, &catalog);
+            UNION_READS.get() - before
+        };
+        assert_eq!((alternating(10), alternating(100)), (11, 101));
         // Two unions, one read each.
         let source = "union A1, A2, A3 | union isfuzzy=true B1, B2";
         let catalog = Catalog::for_workspace(Dialect::Sentinel, source);
