@@ -14,7 +14,7 @@ use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
-use crate::typed;
+use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "splunk";
@@ -219,13 +219,6 @@ struct Settings {
     enterprise_security: bool,
 }
 
-fn strings(value: Option<&Json>) -> Vec<String> {
-    match value {
-        Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
-        _ => Vec::new(),
-    }
-}
-
 fn settings(tenant: &Json) -> Result<Settings, CompileError> {
     let skew = match deploy::setup(tenant, "allow_skew").filter(|value| value.is_filled()) {
         Some(value) => Json::to_text(value)
@@ -251,8 +244,8 @@ fn settings(tenant: &Json) -> Result<Settings, CompileError> {
         })?,
     };
     Ok(Settings {
-        actions: strings(deploy::setup(tenant, "actions_enabled")),
-        default_actions: strings(deploy::setup(tenant, "default_actions")),
+        actions: deploy::texts(deploy::setup(tenant, "actions_enabled")),
+        default_actions: deploy::texts(deploy::setup(tenant, "default_actions")),
         mode: timerange_mode(deploy::setup(tenant, "frequency_scheduling")).to_owned(),
         skew,
         offset,
@@ -279,11 +272,6 @@ fn filled<'j>(value: Option<&'j Json>, key: &str) -> Option<&'j Json> {
 /// A switch as Splunk's `1` or `0`.
 fn flag(on: bool) -> Json {
     Json::Int(i64::from(on))
-}
-
-/// A text the block sets, not empty.
-fn set(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// The search a rule deploys: its block's `query`, trimmed, exactly as
@@ -462,7 +450,7 @@ fn saved_search_settings(
             "action.correlationsearch.label".into(),
             format!("{name} - Rule").into(),
         );
-        let mut raw: Vec<String> = strings(rule.data.get("techniques"));
+        let mut raw: Vec<String> = deploy::texts(rule.data.get("techniques"));
         if cx.index.get("rule", &rule.uuid).is_some() {
             raw.extend(deploy::inherited_techniques(cx, DISPLAY, rule)?);
         }
@@ -623,15 +611,19 @@ fn apply_modifiers(
         );
         let mut matched = default;
         if let Some(statuses) = filled(conditions, "status")
-            && strings(Some(statuses)).iter().any(|name| name == status)
+            && deploy::texts(Some(statuses))
+                .iter()
+                .any(|name| name == status)
         {
             matched = true;
         }
         if let Some(tenants) = filled(conditions, "tenants") {
-            matched = strings(Some(tenants)).iter().any(|name| name == tenant);
+            matched = deploy::texts(Some(tenants))
+                .iter()
+                .any(|name| name == tenant);
         }
         if let Some(wanted) = filled(conditions, "flags") {
-            let wanted = strings(Some(wanted));
+            let wanted = deploy::texts(Some(wanted));
             matched = flags.iter().any(|flag| wanted.contains(flag));
         }
         if !matched {
@@ -652,7 +644,7 @@ fn apply_modifiers(
         if let Some(value) = attributes.shift_remove("allowed_actions") {
             match value {
                 Json::Bool(false) | Json::Null => allowed = Vec::new(),
-                Json::Array(_) => allowed = strings(Some(&value)),
+                Json::Array(_) => allowed = deploy::texts(Some(&value)),
                 _ => {}
             }
         }

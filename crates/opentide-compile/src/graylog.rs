@@ -26,6 +26,7 @@ use opentide_schema::objects::platform::graylog::{
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
+use crate::typed::set;
 use crate::{Context, attack, typed};
 
 /// The platform's identifier.
@@ -257,11 +258,6 @@ pub fn attack_ids(cx: &Context<'_>, rule: &Rule) -> Vec<String> {
     techniques
 }
 
-/// A string the block sets, not empty: a missing key and `""` are none.
-fn set_text(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|value| !value.is_empty())
-}
-
 /// A string-or-list field of the block as owned strings (`as_list`).
 fn list(value: Option<&StringOrList>) -> Vec<String> {
     as_list(value).into_iter().map(str::to_owned).collect()
@@ -287,7 +283,7 @@ fn setup_list(value: Option<&Json>) -> Vec<String> {
 
 /// The shared `name`, else the opentide rule `name` (`derive_title`).
 pub fn derive_title(rule: &Rule, block: &GraylogConfig) -> String {
-    set_text(Some(&block.name)).unwrap_or(&rule.name).to_owned()
+    set(Some(&block.name)).unwrap_or(&rule.name).to_owned()
 }
 
 /// The rule description, whitespace collapsed; before 7.2, an `ATT&CK:` line
@@ -308,7 +304,7 @@ pub fn derive_description(rule: &Rule, ids: &[String], version: Version) -> Stri
 /// The block `priority`, else `response.alert_severity`, else none
 /// (`priority_label`).
 pub fn priority_label(rule: &Rule, block: &GraylogConfig) -> Option<String> {
-    if let Some(priority) = set_text(block.priority.as_ref()) {
+    if let Some(priority) = set(block.priority.as_ref()) {
         return Some(priority.to_owned());
     }
     let severity = rule.response()?.get("alert_severity")?;
@@ -451,9 +447,9 @@ fn duration_ms(value: &str, allow_zero: bool, field: &str) -> Result<i64, Compil
 /// (`window_ms`).
 pub fn window_ms(block: &GraylogConfig) -> Result<i64, CompileError> {
     let window = block.schedule.as_ref().and_then(|schedule| {
-        set_text(schedule.window.as_ref())
+        set(schedule.window.as_ref())
             .map(|value| (value, "schedule.window"))
-            .or_else(|| set_text(schedule.every.as_ref()).map(|value| (value, "schedule.every")))
+            .or_else(|| set(schedule.every.as_ref()).map(|value| (value, "schedule.every")))
     });
     let (value, field) = window.unwrap_or((DEFAULT_EVERY, "schedule.every"));
     duration_ms(value, false, field)
@@ -542,13 +538,13 @@ pub fn derive_config(
         Some(setup) => resolve(&aliases, setup, "stream_ids", "stream", tenant)?,
     };
     let schedule: Option<&GraylogSchedule> = block.schedule.as_ref();
-    let cron = schedule.and_then(|schedule| set_text(schedule.cron.as_ref()));
+    let cron = schedule.and_then(|schedule| set(schedule.cron.as_ref()));
     let window = window_ms(block)?;
     let every = match cron {
         Some(_) => window,
         None => duration_ms(
             schedule
-                .and_then(|schedule| set_text(schedule.every.as_ref()))
+                .and_then(|schedule| set(schedule.every.as_ref()))
                 .unwrap_or(DEFAULT_EVERY),
             false,
             "schedule.every",
@@ -599,7 +595,7 @@ pub fn derive_config(
         config.insert("cron_expression".into(), cron.into());
         config.insert(
             "cron_timezone".into(),
-            set_text(schedule.timezone.as_ref())
+            set(schedule.timezone.as_ref())
                 .unwrap_or(DEFAULT_TIMEZONE)
                 .into(),
         );
@@ -656,10 +652,10 @@ pub fn compile_definition(
     );
     definition.insert("priority".into(), Json::Int(priority));
     definition.insert("alert".into(), Json::Bool(block.alert));
-    if let Some(remediation) = set_text(block.remediation.as_ref()) {
+    if let Some(remediation) = set(block.remediation.as_ref()) {
         definition.insert("remediation_steps".into(), remediation.into());
     }
-    if let Some(summary) = set_text(block.summary.as_ref()) {
+    if let Some(summary) = set(block.summary.as_ref()) {
         if takes(version, "event_summary_template") {
             definition.insert("event_summary_template".into(), summary.into());
         } else {
@@ -692,7 +688,7 @@ pub fn compile_definition(
         Json::Object(derive_field_spec(block, &ids, version)),
     );
     definition.insert("key_spec".into(), strings(list(block.event_key.as_ref())));
-    let grace_period_ms = match set_text(block.grace_period.as_ref()) {
+    let grace_period_ms = match set(block.grace_period.as_ref()) {
         Some(grace) => duration_ms(grace, true, "grace_period")?,
         None => 0,
     };

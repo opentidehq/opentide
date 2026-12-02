@@ -11,7 +11,7 @@ use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
-use crate::typed;
+use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "sentinel_one";
@@ -61,11 +61,6 @@ fn severity(name: &str) -> Result<&'static str, CompileError> {
         "Critical" => "Critical",
         other => return Err(CompileError::failed(DISPLAY, &format!("{other:?}"))),
     })
-}
-
-/// A string the block sets, not empty.
-fn set(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// `value` without its `null` members and items.
