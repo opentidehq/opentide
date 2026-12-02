@@ -1,4 +1,4 @@
-- **The deprecated Pydantic methods of `opentide.models` are removed** ([#2486](https://github.com/opentidehq/opentide/issues/2486)). `model_fields`, `model_construct`, `model_rebuild` and `model_post_init` warned for one minor release; they now raise `AttributeError`.
+- **The deprecated Pydantic methods of `opentide.models` are removed** ([#2486](https://github.com/opentidehq/opentide/issues/2486)). `model_fields`, `model_construct`, `model_rebuild` and `model_post_init` warned for one minor release; they now raise `AttributeError`. In the Rust SDK, `opentide_schema::python::DeprecatedModelFields` and `deprecated` (the warning helper) are removed from the re-exported API.
   - Read `Model.__tide_fields__` (attribute and serialised names) where you read `model_fields`
   - Call `model_validate(values)` where you called `model_construct(**values)`: the values are validated
   - Drop calls to `model_rebuild` and `model_post_init`: a Rust class is complete when compiled and cannot be subclassed

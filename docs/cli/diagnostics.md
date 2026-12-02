@@ -97,6 +97,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_full_text_in_rule`](#datadog_full_text_in_rule) | A detection rule's query searches every attribute with `*:term`, which Datadog documents for monitors, dashboards and notebooks, not for detection rules. |
 | [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator. |
 | [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or `new_value` does not match the method. |
+| [`datadog_message_template`](#datadog_message_template) | A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list. |
 | [`datadog_method_unsupported`](#datadog_method_unsupported) | `detection.method` is not a detection method of `platform::datadog::1.0`. |
 | [`datadog_mixed_boolean`](#datadog_mixed_boolean) | A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, as VRL reads it (unverified on Cloud SIEM). |
 | [`datadog_notification_alias`](#datadog_notification_alias) | A case's `notify` names an alias the tenant does not define. |
@@ -2095,6 +2096,25 @@ configurations:
 ### How to fix
 
 Keep one measure per query, and set `new_value` only under `method: new_value`.
+
+## datadog_message_template
+
+A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list.
+
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `datadog` block (`platform::datadog::1.0`). Datadog's notification pages (a security rule's and a monitor's share one template language) list the conditionals `is_match`, `is_exact_match`, `if`, `is_alert`, `is_warning`, `is_recovery`, `is_warning_recovery`, `is_alert_recovery`, `is_alert_to_warning`, `is_no_data`, `is_no_data_recovery`, `is_priority`, `is_unknown`, `is_renotify` and `else`, and the helpers `eval`, `local_time`, `urlencode` and `raw`. `#` opens a conditional, `^` negates it and `/` closes it. A tag that starts with `#`, `^` or `/` followed by another word, or a word followed by quoted arguments, is read as one of them, so `{{#is_mtach "x" "y"}}` or `{{evl "1+1"}}` is a typo that Datadog may render as written. A backslash-escaped `\{{...}}` and the text of a raw block are not tags and are not read. A variable is never reported: `{{env}}` and `{{service.name}}` are tag variables whatever they are called. It is an advisory: the rule validates and deploys.
+
+### Example
+
+```yaml
+configurations:
+  datadog:
+    message: |
+      {{#is_mtach "@evt.name" "login"}}A login{{/is_mtach}}
+```
+
+### How to fix
+
+Spell the conditional or helper as the page does, or, if the text is meant to show braces, wrap it in a raw block (`{{{{raw}}}}` ... `{{{{/raw}}}}`).
 
 ## datadog_method_unsupported
 
@@ -8355,7 +8375,7 @@ Fix the path, file name or UUID. A `--file` path that does not exist on disk is 
 
 A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0), on `scheduling.frequency`. Microsoft's [scheduled analytics rules docs](https://learn.microsoft.com/en-us/azure/sentinel/scheduled-rules-overview) (read 2026-11-27) say of the query interval and the lookback period: "The allowed range for both of these parameters is from 5 minutes to 14 days." Sentinel refuses a rule outside that range at deploy. A near-real-time rule (`scheduling.nrt: true`) is not checked, because deploy sends no frequency for it. A value that is not a duration is reported by the `schema` check's `value_error` instead.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0), on `scheduling.frequency`. Microsoft's [scheduled analytics rules docs](https://learn.microsoft.com/en-us/azure/sentinel/scheduled-rules-overview) (read 2026-11-27) say of the query interval and the lookback period: "The allowed range for both of these parameters is from 5 minutes to 14 days." Sentinel refuses a rule outside that range at deploy. A near-real-time rule (`scheduling.nrt: true`) is not checked, because deploy sends no frequency for it. A value that is not a duration is reported by the `schema` check as `schema_validation` instead.
 
 ### Example
 
@@ -8375,7 +8395,7 @@ Run the rule every 5 minutes or more, at most every 14 days (`frequency: 5m`, `P
 
 A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency.
 
-Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0), on `scheduling.lookback`. Microsoft's [scheduled analytics rules docs](https://learn.microsoft.com/en-us/azure/sentinel/scheduled-rules-overview) (read 2026-11-27) say: "The allowed range for both of these parameters is from 5 minutes to 14 days", and "The query interval must be shorter than or equal to the lookback period": a lookback shorter than the frequency would leave gaps between runs. Sentinel refuses such a rule at deploy. Durations are compared in seconds (`1h` equals `PT60M`). A near-real-time rule (`scheduling.nrt: true`) is not checked, because deploy sends no lookback for it. A value that is not a duration is reported by the `schema` check's `value_error` instead.
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0), on `scheduling.lookback`. Microsoft's [scheduled analytics rules docs](https://learn.microsoft.com/en-us/azure/sentinel/scheduled-rules-overview) (read 2026-11-27) say: "The allowed range for both of these parameters is from 5 minutes to 14 days", and "The query interval must be shorter than or equal to the lookback period": a lookback shorter than the frequency would leave gaps between runs. Sentinel refuses such a rule at deploy. Durations are compared in seconds (`1h` equals `PT60M`). A near-real-time rule (`scheduling.nrt: true`) is not checked, because deploy sends no lookback for it. A value that is not a duration is reported by the `schema` check as `schema_validation` instead.
 
 ### Example
 
