@@ -161,3 +161,27 @@ fn a_word_operator_needs_a_blank_after_it() {
         assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
     }
 }
+
+/// `not` is a keyword with a blank or a `(` right after it; elsewhere it is a
+/// macro's name, as libsinsp reads it (#1612).
+#[test]
+fn a_not_with_nothing_after_it_is_a_macro() {
+    for (text, refused) in [
+        ("a and not", false),
+        ("not", false),
+        ("a or not not", false),
+        ("(a and not)", false),
+        ("a and not b", false),
+        ("a and not(b)", false),
+        ("a and not\n", true),
+        ("a and not.", true),
+        ("a and notb", false),
+    ] {
+        assert_eq!(
+            opentide_falco::parser::parse(text).is_err(),
+            refused,
+            "libsinsp: {text:?}"
+        );
+        assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
+    }
+}
