@@ -34,6 +34,9 @@ const IN_EXPRESSIONS: &[&str] = &[
     "with_itemindex", "with_match_id", "with_step_name", "writeaheadlog",
 ];
 
+/// The longest word of [`IN_EXPRESSIONS`].
+const MAX_RESERVED: usize = 27;
+
 /// What a `find … project` column refuses beyond [`IN_EXPRESSIONS`]: the
 /// operator's own option names and the booleans (`project kind`, `project
 /// true`).
@@ -57,7 +60,12 @@ const FIND_TYPES: &[&str] = &[
 
 /// Whether Kusto refuses `word` as a bare name in an expression.
 pub(super) fn in_expressions(word: &str) -> bool {
-    IN_EXPRESSIONS.binary_search(&word).is_ok()
+    // Every word of the list starts with `_` or a lower-case letter and is 2
+    // to 27 bytes long (a test holds both), and most names a query reads are
+    // neither: they skip the search (#2507).
+    matches!(word.as_bytes(), [b'_' | b'a'..=b'z', _, ..])
+        && word.len() <= MAX_RESERVED
+        && IN_EXPRESSIONS.binary_search(&word).is_ok()
 }
 
 /// Whether Kusto refuses `word` as a `find … project` column.
@@ -85,6 +93,16 @@ mod tests {
         for list in [IN_EXPRESSIONS, IN_FIND_PROJECT, TYPES, FIND_TYPES] {
             assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
         }
+    }
+
+    #[test]
+    fn the_prefilter_keeps_every_reserved_word() {
+        for word in IN_EXPRESSIONS {
+            assert!(in_expressions(word), "{word}");
+            assert!(word.len() <= MAX_RESERVED, "{word}");
+        }
+        assert!(IN_EXPRESSIONS.iter().map(|w| w.len()).max() == Some(MAX_RESERVED));
+        assert!(!in_expressions("") && !in_expressions("l") && !in_expressions("Long"));
     }
 
     #[test]
