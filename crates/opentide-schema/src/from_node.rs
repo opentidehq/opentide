@@ -29,9 +29,10 @@
 //!   type; a key that is not a string is written as YAML writes it (`true`,
 //!   `12`).
 //!
-//! The messages are the ones the CLI prints and the SDK's
-//! `ValidationError.errors()` reports as `msg`, in the wording of the retired
-//! Python models (the SDK documents it). Constraints (garde, with the
+//! The messages are the engine's own ([`messages`]): the CLI, the language
+//! server and MCP print them. The Python SDK's `ValidationError.errors()`
+//! reports pydantic-core's text as `msg`, rendered from the error's code and
+//! context in `crate::python`. Constraints (garde, with the
 //! [`crate::Pins`] context) run after a successful conversion: [`validate`].
 
 use std::collections::BTreeMap;
@@ -64,7 +65,7 @@ pub mod messages {
     /// `expected_mapping`.
     pub const DICT_TYPE: &str = "expected a mapping";
     /// `unparsable_integer`.
-    pub const INT_TEXT: &str = "expected an integer, found text that is not one";
+    pub const INT_TEXT: &str = "expected an integer, found text";
     /// `text_too_short`: a string that must not be empty.
     pub const NOT_EMPTY: &str = "must not be empty";
     /// `not_greater`: a number that must be above 0.
@@ -74,14 +75,25 @@ pub mod messages {
     /// `not_a_literal`: the literal `true`.
     pub const EXPECTED_TRUE: &str = "expected true";
 
-    /// `expected_model`, for the class `class_name`.
+    /// `a` or `an` for `noun`, by its first letter: `a Rule`, `an
+    /// ObjectMetadata`.
+    pub fn article(noun: &str) -> &'static str {
+        if noun.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) {
+            "an"
+        } else {
+            "a"
+        }
+    }
+
+    /// `expected_model`, for the class `class_name`: `expected a Rule
+    /// mapping`.
     pub fn model_type(class_name: &str) -> String {
-        format!("expected a mapping ({class_name})")
+        format!("expected {} {class_name} mapping", article(class_name))
     }
 
     /// `expected_instance`, for the class `class_name`.
     pub fn instance_of(class_name: &str) -> String {
-        format!("expected a {class_name}")
+        format!("expected {} {class_name}", article(class_name))
     }
 
     /// `not_a_literal`, `not_a_member`: `expected` is [`expected`]'s list.
@@ -94,15 +106,15 @@ pub mod messages {
         format!("needs at least 1 item, found {found}")
     }
 
-    /// `pattern_mismatch`.
+    /// `pattern_mismatch`: the pattern as written, in double quotes.
     pub fn pattern(pattern: &str) -> String {
-        format!("must match the pattern {pattern:?}")
+        format!("must match the pattern \"{pattern}\"")
     }
 
-    /// The expected values, quoted: `'a'`, `'a' or 'b'`, `'a', 'b' or 'c'`
-    /// (`not_a_literal`, `not_a_member`).
+    /// The expected values, in double quotes: `"a"`, `"a" or "b"`, `"a", "b"
+    /// or "c"` (`not_a_literal`, `not_a_member`).
     pub fn expected(values: &[&str]) -> String {
-        let quoted: Vec<String> = values.iter().map(|value| format!("{value:?}")).collect();
+        let quoted: Vec<String> = values.iter().map(|value| format!("\"{value}\"")).collect();
         match quoted.split_last() {
             None => String::new(),
             Some((last, [])) => last.clone(),
@@ -607,12 +619,7 @@ impl Shape {
         let mut names: Vec<String> = Vec::new();
         for shape in shapes {
             let noun = shape.noun(false);
-            let article = if noun.starts_with(['a', 'e', 'i', 'o', 'u']) {
-                "an"
-            } else {
-                "a"
-            };
-            let name = format!("{article} {noun}");
+            let name = format!("{} {noun}", messages::article(&noun));
             if !names.contains(&name) {
                 names.push(name);
             }

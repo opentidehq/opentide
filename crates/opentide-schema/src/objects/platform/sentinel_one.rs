@@ -208,7 +208,7 @@ pub enum TreatAsThreat {
 }
 
 /// The `expected` of the literal's error.
-const TREAT_AS_THREAT_EXPECTED: &str = "False, 'Malicious' or 'Suspicious'";
+const TREAT_AS_THREAT_EXPECTED: &str = "false, \"Malicious\" or \"Suspicious\"";
 
 impl FromNode for TreatAsThreat {
     fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {

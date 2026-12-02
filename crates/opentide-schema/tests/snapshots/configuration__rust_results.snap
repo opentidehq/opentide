@@ -194,7 +194,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "promotion"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "expected a mapping (PromotionSettings)",
+      "message": "expected a PromotionSettings mapping",
       "severity": "error"
     }
   ],
@@ -568,7 +568,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "default"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "expected 'github', 'gitlab', 'azure_devops' or 'generic'",
+      "message": "expected \"github\", \"gitlab\", \"azure_devops\" or \"generic\"",
       "severity": "error"
     }
   ],
@@ -656,7 +656,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "api_key"
       ],
       "file_path": "/w/.opentide/configurations/platforms/elastic.toml",
-      "message": "must match the pattern \"^\\\\$\"",
+      "message": "must match the pattern \"^\\$\"",
       "severity": "error"
     },
     {
@@ -682,7 +682,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "version"
       ],
       "file_path": "/w/.opentide/configurations/platforms/elastic.toml",
-      "message": "must match the pattern \"^(?:[0-9]+\\\\.[0-9]+|serverless)$\"",
+      "message": "must match the pattern \"^(?:[0-9]+\\.[0-9]+|serverless)$\"",
       "severity": "error"
     }
   ],
@@ -1168,7 +1168,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "opentide"
       ],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "expected a mapping (OpentidePaths)",
+      "message": "expected an OpentidePaths mapping",
       "severity": "error"
     },
     {
@@ -2527,7 +2527,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "correlation_searches"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "must match the pattern \"^\\\\$\"",
+      "message": "must match the pattern \"^\\$\"",
       "severity": "error"
     },
     {
@@ -2580,7 +2580,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "setup"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "expected a mapping (SplunkSetup)",
+      "message": "expected a SplunkSetup mapping",
       "severity": "error"
     }
   ],
@@ -2607,7 +2607,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "ssl"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "must match the pattern \"^\\\\$\"",
+      "message": "must match the pattern \"^\\$\"",
       "severity": "error"
     },
     {
@@ -2676,7 +2676,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "api_token"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sysdig.toml",
-      "message": "must match the pattern \"^\\\\$\"",
+      "message": "must match the pattern \"^\\$\"",
       "severity": "error"
     },
     {
@@ -2892,7 +2892,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "0"
       ],
       "file_path": "/w/.opentide/configurations/visibility.toml",
-      "message": "expected a mapping (VisibilityLogSource)",
+      "message": "expected a VisibilityLogSource mapping",
       "severity": "error"
     },
     {
@@ -3935,7 +3935,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "platform"
         ],
         "file_path": null,
-        "message": "platforms/splunk.toml.platform: expected a mapping (PlatformIdentity)",
+        "message": "platforms/splunk.toml.platform: expected a PlatformIdentity mapping",
         "severity": "error"
       }
     ],

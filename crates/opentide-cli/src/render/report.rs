@@ -189,13 +189,20 @@ pub fn artifact_location(path: &str) -> Json {
     ])
 }
 
-/// Stable across runs and line moves; repeated findings get their occurrence number.
+/// Stable across runs, line moves and rewordings; repeated findings get their
+/// occurrence number. A schema error is hashed by its kind (`missing_field`,
+/// `expected_string`), the engine's code, so the engine rewording a message
+/// does not open every code-scanning alert again; a finding with no kind is
+/// hashed by its message.
 fn fingerprint(diagnostic: &Diagnostic, path: &str, seen: &mut HashMap<String, usize>) -> String {
     let key = [
         diagnostic.code.as_str(),
         path,
         &diagnostic.field_path.join("/"),
-        diagnostic.message.as_str(),
+        diagnostic
+            .kind
+            .as_deref()
+            .unwrap_or(diagnostic.message.as_str()),
     ]
     .join("\u{1f}");
     let occurrence = seen.entry(key.clone()).or_insert(0);
@@ -636,6 +643,44 @@ mod tests {
         assert_eq!(quality(&items), quality(&items));
         // The first occurrence is the one a single finding gets.
         assert_eq!(sarif(&items[..1])[0], sarif(&items)[0]);
+    }
+
+    /// A schema finding's fingerprints hash its kind, so rewording the
+    /// message leaves them alone; a finding with no kind keeps hashing the
+    /// message.
+    #[test]
+    fn a_fingerprint_does_not_change_when_the_message_is_reworded() {
+        let make = |message: &str, kind: Option<&str>| {
+            let mut item = Diagnostic::new("schema_validation", Severity::Error, message);
+            item.path = Some("a.yaml".into());
+            item.field_path = vec!["name".into()];
+            item.kind = kind.map(str::to_owned);
+            item
+        };
+        let sarif = |item: Diagnostic| -> String {
+            parsed(&sarif_report(
+                &[item],
+                "validate",
+                "1",
+                &RuleCatalogue::default(),
+                &own_path,
+            ))["runs"][0]["results"][0]["partialFingerprints"]["opentide/v1"]
+                .to_string()
+        };
+        let quality = |item: Diagnostic| -> String {
+            parsed(&codequality_report(&[item], &own_path))[0]["fingerprint"].to_string()
+        };
+        for print in [sarif, quality] {
+            assert_eq!(
+                print(make("Field required", Some("missing_field"))),
+                print(make("missing required field", Some("missing_field")))
+            );
+            assert_ne!(
+                print(make("m", Some("missing_field"))),
+                print(make("m", Some("expected_string")))
+            );
+            assert_ne!(print(make("one", None)), print(make("two", None)));
+        }
     }
 
     #[test]

@@ -194,7 +194,7 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             format!("{SINGLE}    response:\n      treat_as_threat: yes\n      network_quarantine: true\n"),
             "response.treat_as_threat",
-            "expected False, 'Malicious' or 'Suspicious'",
+            "expected false, \"Malicious\" or \"Suspicious\"",
         ),
         (
             format!("{SINGLE}    response:\n      treat_as_threat: Malicious\n"),

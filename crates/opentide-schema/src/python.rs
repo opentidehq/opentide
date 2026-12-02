@@ -69,6 +69,21 @@ pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
     })
 }
 
+/// The values an error expected (`"a", "b" or "c"`, `false, "a" or "b"`), as
+/// pydantic-core prints them: single-quoted, with `False` and `True`.
+/// `True`.
+fn python_literals(expected: &str) -> String {
+    let text = expected.replace('"', "'");
+    for (word, python) in [("false", "False"), ("true", "True")] {
+        if let Some(rest) = text.strip_prefix(word)
+            && (rest.is_empty() || rest.starts_with([',', ' ']))
+        {
+            return format!("{python}{rest}");
+        }
+    }
+    text
+}
+
 /// The `msg` the SDK's `ValidationError.errors()` reports for `error`:
 /// pydantic-core's wording for an error the engine words with one of its
 /// [`messages`] (the variable parts read back from `error.context`), and the
@@ -106,7 +121,7 @@ pub fn sdk_message(error: &SchemaError) -> String {
         ErrorKind::InvalidValue(rule) => match rule {
             ValueRule::NotLiteral | ValueRule::NotMember => context("expected")
                 .filter(|expected| message == messages::expected_value(expected))
-                .map(|expected| format!("Input should be {expected}")),
+                .map(|expected| format!("Input should be {}", python_literals(expected))),
             ValueRule::TooFewItems => {
                 let found = context("actual_length")
                     .and_then(|length| length.parse().ok())
@@ -186,6 +201,90 @@ mod tests {
                 "sentinel_attack_technique",
             ]
         );
+    }
+
+    /// The SDK's `msg` for an error the engine words with one of its own
+    /// messages is pydantic-core's text, byte for byte (the strings the
+    /// retired Pydantic models reported).
+    #[test]
+    fn the_sdk_message_is_the_pydantic_core_text() {
+        let error = |kind, message: String, context: &[(&str, &str)]| {
+            let mut error = SchemaError::new(kind, Vec::new(), message);
+            for (key, value) in context {
+                error.context.insert((*key).to_owned(), (*value).to_owned());
+            }
+            error
+        };
+        let pattern = "^[a-z]+\\$";
+        let cases = [
+            (
+                error(
+                    ErrorKind::InvalidValue(ValueRule::PatternMismatch),
+                    messages::pattern(pattern),
+                    &[("pattern", pattern)],
+                ),
+                format!("String should match pattern {pattern:?}"),
+            ),
+            (
+                error(
+                    ErrorKind::InvalidValue(ValueRule::NotGreater),
+                    messages::ABOVE_ZERO.to_owned(),
+                    &[],
+                ),
+                "Input should be greater than 0".to_owned(),
+            ),
+            (
+                error(
+                    ErrorKind::InvalidValue(ValueRule::TextTooShort),
+                    messages::NOT_EMPTY.to_owned(),
+                    &[],
+                ),
+                "String should have at least 1 character".to_owned(),
+            ),
+            (
+                error(
+                    ErrorKind::InvalidType(ExpectedType::Instance),
+                    messages::instance_of("StatusStrategy"),
+                    &[("class", "StatusStrategy")],
+                ),
+                "Input should be an instance of StatusStrategy".to_owned(),
+            ),
+            (
+                error(
+                    ErrorKind::InvalidType(ExpectedType::Model),
+                    messages::model_type("ObjectMetadata"),
+                    &[("class_name", "ObjectMetadata")],
+                ),
+                "Input should be a valid dictionary or instance of ObjectMetadata".to_owned(),
+            ),
+            (
+                error(
+                    ErrorKind::InvalidType(ExpectedType::IntegerText),
+                    messages::INT_TEXT.to_owned(),
+                    &[],
+                ),
+                "Input should be a valid integer, unable to parse string as an integer".to_owned(),
+            ),
+            (
+                error(
+                    ErrorKind::InvalidValue(ValueRule::NotMember),
+                    messages::expected_value(&messages::expected(&["Allow", "Block"])),
+                    &[("expected", &messages::expected(&["Allow", "Block"]))],
+                ),
+                "Input should be 'Allow' or 'Block'".to_owned(),
+            ),
+            (
+                error(
+                    ErrorKind::InvalidValue(ValueRule::NotLiteral),
+                    messages::expected_value("false, \"Malicious\" or \"Suspicious\""),
+                    &[("expected", "false, \"Malicious\" or \"Suspicious\"")],
+                ),
+                "Input should be False, 'Malicious' or 'Suspicious'".to_owned(),
+            ),
+        ];
+        for (error, old) in cases {
+            assert_eq!(sdk_message(&error), old, "{}", error.message);
+        }
     }
 
     #[test]
