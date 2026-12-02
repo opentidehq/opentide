@@ -28,8 +28,8 @@ Phase 1 of the RFC brought the language; phase 2 brought the `datadog` platform:
 `queries[].query` is checked under the `rule` profile (`platform_field_language`), a hunt with
 `system: datadog` and a `.datadog` file under the `search` profile, in `opentide validate`,
 `opentide validate query` and the language server. A case's `condition` is not this language: the
-platform model parses it (`opentide-schema`'s `platform/datadog/condition.rs`), and it gets no
-tokens, as Graylog's conditions get none.
+platform model parses it (`opentide-schema`'s `platform/datadog/condition.rs`), and it gets
+semantic tokens from the model's lexer (`platform_field_syntax`, below), as does `message`.
 
 ## A new grammar, not a Lucene dialect
 

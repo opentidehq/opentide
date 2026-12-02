@@ -131,8 +131,11 @@ fn error(message: String, start: usize, end: usize) -> ConditionError {
     }
 }
 
-fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
+/// The condition's tokens. A character no token starts with is skipped, and the first one is
+/// the error: [`tokenize`] fails on it, [`lex`] colours what is around it.
+fn scan(text: &str) -> (Vec<Token<'_>>, Option<ConditionError>) {
     let mut tokens = Vec::new();
+    let mut first_error = None;
     let mut at = 0;
     while let Some(rest) = text.get(at..) {
         let Some(ch) = rest.chars().next() else {
@@ -159,6 +162,10 @@ fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
                 .unwrap_or(rest.len());
             (len, Kind::Word)
         } else {
+            if first_error.is_some() {
+                at += ch.len_utf8();
+                continue;
+            }
             let shown: String = rest.chars().take(12).collect();
             let message = match ch {
                 '(' | ')' => {
@@ -171,7 +178,9 @@ fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
                 ),
                 _ => format!("unexpected {}", quote(&shown)),
             };
-            return Err(error(message, at, at + ch.len_utf8()));
+            first_error = Some(error(message, at, at + ch.len_utf8()));
+            at += ch.len_utf8();
+            continue;
         };
         // Every length above ends a run of ASCII characters.
         let Some((token, _)) = rest.split_at_checked(len) else {
@@ -184,7 +193,60 @@ fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
         });
         at += len;
     }
-    Ok(tokens)
+    (tokens, first_error)
+}
+
+fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
+    match scan(text) {
+        (_, Some(error)) => Err(error),
+        (tokens, None) => Ok(tokens),
+    }
+}
+
+/// What a token of a condition is, for the editor's colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenClass {
+    /// A query name (`failed`): a word of the grammar's query-name form.
+    QueryName,
+    /// A word that is no query name (`Failed`): the parser rejects it.
+    BadName,
+    /// A number.
+    Number,
+    /// `>`, `>=`, `<`, `<=`.
+    Comparison,
+    /// `&&`, `||`.
+    Logic,
+}
+
+/// A token's byte range in the condition, and what it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LexToken {
+    /// The first byte.
+    pub start: usize,
+    /// The byte after the last one.
+    pub end: usize,
+    /// What it is.
+    pub class: TokenClass,
+}
+
+/// The classified tokens of `text`, for a condition that may not parse: a character no token
+/// starts with (a parenthesis, `==`) is skipped.
+pub fn lex(text: &str) -> Vec<LexToken> {
+    scan(text)
+        .0
+        .into_iter()
+        .map(|token| LexToken {
+            start: token.start,
+            end: token.end(),
+            class: match token.kind {
+                Kind::Word if query_name(token.text) => TokenClass::QueryName,
+                Kind::Word => TokenClass::BadName,
+                Kind::Number => TokenClass::Number,
+                Kind::Compare => TokenClass::Comparison,
+                Kind::Logic => TokenClass::Logic,
+            },
+        })
+        .collect()
 }
 
 /// The comparison whose query name is the token at `index`: the name, then
@@ -316,6 +378,33 @@ pub fn parse(text: &str) -> Result<Condition, ConditionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lex_classifies_the_tokens_and_skips_what_no_token_starts_with() {
+        use TokenClass::*;
+        let text = "failed > 10 && (Bad >= 0.5) || x < 3";
+        let lexed: Vec<_> = lex(text)
+            .into_iter()
+            .map(|t| (text.get(t.start..t.end).unwrap_or(""), t.class))
+            .collect();
+        assert_eq!(
+            lexed,
+            [
+                ("failed", QueryName),
+                (">", Comparison),
+                ("10", Number),
+                ("&&", Logic),
+                ("Bad", BadName),
+                (">=", Comparison),
+                ("0.5", Number),
+                ("||", Logic),
+                ("x", QueryName),
+                ("<", Comparison),
+                ("3", Number),
+            ]
+        );
+        assert!(parse(text).is_err());
+    }
 
     #[test]
     fn a_condition_is_comparisons_joined_by_operators() {
