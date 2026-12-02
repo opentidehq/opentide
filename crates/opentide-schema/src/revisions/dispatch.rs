@@ -17,7 +17,7 @@
 use serde::Serialize;
 
 use super::{Kind, Revision, SchemaId, lookup, newest};
-use crate::error::{ErrorKind, codes};
+use crate::error::{ErrorKind, PydanticType, codes};
 use crate::from_node::{self, messages};
 use crate::node::{Document, Node, Value};
 use crate::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
@@ -194,7 +194,7 @@ pub fn select(document: &Document, family: &str) -> Result<Selection, Rejection>
 /// The `dict_type` error at `metadata`, placed as the conversion places one.
 fn metadata_type(document: &Document, metadata: &Node) -> SchemaError {
     let mut error = SchemaError::new(
-        ErrorKind::InvalidType("dict_type"),
+        ErrorKind::InvalidType(PydanticType::DictType),
         vec![PathSegment::Key("metadata".to_owned())],
         messages::DICT_TYPE,
     );
