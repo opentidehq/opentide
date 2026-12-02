@@ -251,6 +251,16 @@ impl Answer {
         serde_json::from_slice(&self.body).ok()
     }
 
+    /// The body read as the object type `T` the client's answer is
+    /// (#1951): `T::default()` for JSON of another shape, and `None` when it
+    /// is not JSON, as [`json`](Self::json) is.
+    pub fn read<T>(&self) -> Option<T>
+    where
+        T: serde::de::DeserializeOwned + Default,
+    {
+        crate::reply::read(&self.body)
+    }
+
     /// The body as JSON for a field an error or a message copies out of it:
     /// each string and key that holds one of the request's credentials has
     /// it replaced by `***`, as [`Answer::text`] masks the text.

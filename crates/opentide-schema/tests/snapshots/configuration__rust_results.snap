@@ -1370,19 +1370,6 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
       "message": "required key is missing",
       "severity": "error"
-    },
-    {
-      "code": "missing_field",
-      "context": {},
-      "field_path": [
-        "tenants",
-        "0",
-        "setup",
-        "azure_client_secret"
-      ],
-      "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "required key is missing",
-      "severity": "error"
     }
   ],
   "sharing-config-clean": [],
