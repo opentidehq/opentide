@@ -4,8 +4,9 @@
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, Operation,
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, Operation,
 };
+use opentide_connectors::deploy::outcome::{RuleOutcome, settle};
 use opentide_connectors::graylog::Graylog;
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
@@ -14,7 +15,7 @@ use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
     coded_rule_text,
 };
-use crate::commands::deploy_state::{ExternalId, StateError};
+use crate::commands::deploy_state::StateError;
 
 impl Sender<'_, '_> {
     /// Graylog: the version is read once per tenant (a vulnerable one warned
@@ -278,22 +279,13 @@ impl Sender<'_, '_> {
         let deployed = self
             .block(async { Ok(graylog.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
-        match deployed {
-            Ok(done) => {
+        match settle(deployed, stored) {
+            RuleOutcome::Deployed { done, state } => {
                 self.graylog_done(&rule.uuid, &tenant, &done);
-                match done.remote_id.as_deref() {
-                    None => self.record_deleted(&mut result, PLATFORM, &tenant),
-                    Some(id) if Some(id) != stored => self.record_created(
-                        &mut result,
-                        PLATFORM,
-                        &tenant,
-                        &ExternalId::Text(id.to_owned()),
-                    ),
-                    Some(_) => {}
-                }
+                self.apply_state(&mut result, PLATFORM, &tenant, state);
                 log.finished(result);
             }
-            Err(error) if error.scope == DeployScope::Rule => {
+            RuleOutcome::RuleFailed(error) => {
                 self.graylog_rule_failed(
                     &mut result,
                     rule,
@@ -303,7 +295,8 @@ impl Sender<'_, '_> {
                 );
                 log.finished(result);
             }
-            Err(error) => {
+            // An interrupt stops the run, below, as the tenant's failure.
+            RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
                 let before_any = self.before_any_rule(connection, PLATFORM, &tenant, log);
                 let error = error.into_connector();
                 let text = error.text();

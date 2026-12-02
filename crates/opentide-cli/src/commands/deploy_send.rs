@@ -28,6 +28,8 @@ use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::deploy::outcome::StateChange;
+use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
@@ -500,8 +502,6 @@ fn deploy(
 }
 
 // ---------------------------------------------------------------- sending
-
-use opentide_connectors::deploy::resolved_table;
 
 /// `create`, `update` or `delete`: what a planned change does.
 fn action_verb(action: &Planned) -> &'static str {
@@ -1320,6 +1320,25 @@ impl<'c> Sender<'_, 'c> {
                 self.report_failure(&error, &result.id.clone(), platform, tenant);
                 result.fail(&error.message);
             }
+        }
+    }
+
+    /// A deployed rule's [`StateChange`], applied to deployment state: its id
+    /// is a text (the platforms that give one), each refusal reported on the
+    /// rule.
+    fn apply_state(
+        &mut self,
+        result: &mut RuleResult,
+        platform: &str,
+        tenant: &str,
+        change: StateChange,
+    ) {
+        match change {
+            StateChange::Forget => self.record_deleted(result, platform, tenant),
+            StateChange::Record(id) => {
+                self.record_created(result, platform, tenant, &ExternalId::Text(id));
+            }
+            StateChange::Keep => {}
         }
     }
 
