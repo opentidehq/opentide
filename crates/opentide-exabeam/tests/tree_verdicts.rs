@@ -7,7 +7,7 @@
 
 mod common;
 
-use opentide_exabeam::check::debug_reference_error;
+use opentide_exabeam::verdict::debug_reference_error;
 use opentide_exabeam::{Profile, check, debug_read_captures, debug_tree_error};
 
 /// What the tree and the verdict parser disagree on in `text`, if anything.
