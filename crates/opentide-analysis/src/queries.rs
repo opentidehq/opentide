@@ -242,13 +242,28 @@ pub struct Profiles {
     pub graylog_tenants: Vec<ConfiguredTenant>,
 }
 
+/// Why a workspace file that sets a profile could not be read
+/// ([`Profiles::install`]): what `visibility_problem` says, as data.
+#[derive(Debug, thiserror::Error)]
+enum ProfileFileError {
+    /// The file could not be read.
+    #[error("{0}")]
+    Read(std::io::Error),
+    /// The file is not UTF-8.
+    #[error("{0}")]
+    Encoding(std::str::Utf8Error),
+    /// The declared datasets are not a catalog.
+    #[error("{0}")]
+    Datasets(crate::CatalogError),
+}
+
 impl Profiles {
     /// Reads the profiles of the workspace at `root`: with its declared
     /// datasets, or the host's when there is no `visibility.toml`; none when
     /// it cannot be read or is not TOML (the configuration check reports
     /// that). Nothing is installed: the name says what it replaced.
     pub fn install(fs: &dyn FileSystem, root: Option<&Path>) -> Self {
-        let read = |relative: &str| -> Result<Option<String>, String> {
+        let read = |relative: &str| -> Result<Option<String>, ProfileFileError> {
             let Some(root) = root else {
                 return Ok(None);
             };
@@ -256,11 +271,11 @@ impl Profiles {
             if !fs.is_file(&path) {
                 return Ok(None);
             }
-            let bytes = fs.read(&path).map_err(|error| error.to_string())?;
-            decode(&bytes).map(Some).map_err(|error| error.to_string())
+            let bytes = fs.read(&path).map_err(ProfileFileError::Read)?;
+            decode(&bytes).map(Some).map_err(ProfileFileError::Encoding)
         };
         let (datasets, visibility_problem) = match read(VISIBILITY_CONFIGURATION).and_then(|text| {
-            crate::Datasets::of_workspace(text.as_deref()).map_err(|error| error.to_string())
+            crate::Datasets::of_workspace(text.as_deref()).map_err(ProfileFileError::Datasets)
         }) {
             Ok(datasets) => (datasets, None),
             Err(problem) => (
@@ -1552,6 +1567,32 @@ mod tests {
             .install(|| crate::declared_datasets().declares("sentinel"));
         assert!(crate::declared_datasets().declares("sentinel"));
         assert!(!on_the_pool);
+    }
+
+    /// #1950: why the declared datasets could not be read is a typed error
+    /// (the file's bytes, their encoding, the catalog) with the words
+    /// `visibility_problem` has always carried.
+    #[test]
+    fn the_declared_datasets_problem_says_why() {
+        let problem = |bytes: &[u8]| {
+            let fs = opentide_workspace::MemoryFs::new();
+            fs.create_dir("/ws/.opentide/configurations");
+            fs.write("/ws/.opentide/configurations/visibility.toml", bytes);
+            Profiles::install(&fs, Some(Path::new("/ws"))).visibility_problem
+        };
+        assert_eq!(problem(b"[[logsources]]\nname = \"a\"\n"), None);
+        assert_eq!(
+            problem(&[0xff]).as_deref(),
+            Some(
+                "the declared datasets could not be read: invalid utf-8 sequence of 1 bytes \
+                 from index 0"
+            )
+        );
+        let broken = problem(b"[[logsources").unwrap();
+        assert!(
+            broken.starts_with("the declared datasets could not be read: "),
+            "{broken}"
+        );
     }
 
     /// 64 rule files of a workspace in memory whose `visibility.toml` is

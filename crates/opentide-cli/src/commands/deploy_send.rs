@@ -861,22 +861,22 @@ impl<'c> Sender<'_, 'c> {
         }
     }
 
-    /// The tenant's connection: one client per tenant.
+    /// The tenant's connection: one client per tenant. A plugin's tenant must
+    /// have every `$NAME` of its setup set, since no built-in check names the
+    /// keys a plugin reads; a built-in platform's is counted
+    /// ([`Resolve::Counting`]).
     fn connect(&self, platform: &str, batch: &Batch) -> Result<Connection, Raised> {
-        let settings = opentide_connectors::deploy_http_settings(platform);
-        let tenant = Tenant::from_setup(
+        let mode = if crate::plugins::is_plugin(platform) {
+            Resolve::Required
+        } else {
+            Resolve::Counting
+        };
+        let (tenant, http) = opentide_connectors::deploy_connection(
             platform,
             &batch.tenant.name,
             &batch.tenant.setup,
             &self.environment,
-            Resolve::Counting,
-            &settings,
-        )
-        .map_err(|error| Raised::new(error.to_string()))?;
-        let http = HttpClient::new(
-            &tenant.label,
-            &tenant.http,
-            &self.environment,
+            mode,
             self.cx.proxy,
         )
         .map_err(|error| Raised::new(error.to_string()))?;
@@ -1144,12 +1144,7 @@ impl<'c> Sender<'_, 'c> {
         if self.interrupted() {
             return Err(Raised::new("interrupted").stopping(Stops::Run));
         }
-        let connected = if crate::plugins::is_plugin(platform) {
-            self.connect_plugin(platform, batch)
-        } else {
-            self.connect(platform, batch)
-        };
-        match connected {
+        match self.connect(platform, batch) {
             Ok(connection) => Ok(Some(connection)),
             Err(raised) => {
                 // Making a connection sends nothing: its failure is the tenant's.

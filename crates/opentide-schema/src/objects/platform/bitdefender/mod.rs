@@ -20,7 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, PydanticType};
 use crate::from_node::Context;
 use crate::node::{Node, Value};
 use crate::objects::platform::{literal_enum, platform_block};
@@ -374,7 +374,7 @@ pub fn process_action(node: &Node, cx: &mut Context) -> Option<Option<ProcessAct
             cx.at_key("literal[True]", |cx| not_true(node, cx));
             cx.at_key("BitdefenderProcessScope", |cx| {
                 cx.error_with(
-                    ErrorKind::InvalidType("model_type"),
+                    ErrorKind::InvalidType(PydanticType::ModelType),
                     crate::from_node::messages::model_type("BitdefenderProcessScope"),
                     node,
                     &[("class_name", "BitdefenderProcessScope".to_owned())],

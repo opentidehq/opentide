@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, PydanticType};
 use crate::from_node::{Context, FromNode, messages};
 use crate::node::{Node, Value};
 use crate::pins::Pins;
@@ -43,6 +43,9 @@ pub struct Violation {
     pub message: String,
     /// The error `ctx`, each value as text.
     pub context: Vec<(&'static str, String)>,
+    /// The codes a coded before-validator found ([`crate::SchemaError::codes`]),
+    /// sorted; empty for every other refusal.
+    pub codes: Vec<&'static str>,
 }
 
 impl Violation {
@@ -54,16 +57,25 @@ impl Violation {
             kind: "value_error",
             message: text.clone(),
             context: vec![("error", text)],
+            codes: Vec::new(),
         }
+    }
+
+    /// The same refusal, carrying the `codes` of a coded model validator.
+    #[must_use]
+    pub(crate) fn with_codes(mut self, codes: impl IntoIterator<Item = &'static str>) -> Self {
+        self.codes = codes.into_iter().collect();
+        self
     }
 
     /// Reports it in `cx`, about `node`.
     pub fn report(&self, node: &Node, cx: &mut Context) {
-        cx.error_with(
+        cx.error_coded(
             ErrorKind::InvalidValue(self.kind),
             self.message.clone(),
             node,
             &self.context,
+            &self.codes,
         );
     }
 
@@ -94,6 +106,7 @@ pub fn check_single_vocab_name(value: &str) -> Result<(), Violation> {
                  its own item"
             ),
             context: vec![("value", value.to_owned())],
+            codes: Vec::new(),
         })
     } else {
         Ok(())
@@ -113,6 +126,7 @@ pub fn check_at_least_one(length: usize) -> Result<(), Violation> {
                 ("min_length", "1".to_owned()),
                 ("actual_length", length.to_string()),
             ],
+            codes: Vec::new(),
         })
     }
 }
@@ -247,16 +261,27 @@ pub fn check_instant(field: &str, text: &str) -> Result<(), Violation> {
 
 /// A date of the proleptic Gregorian calendar, years 0001 to 9999
 /// (jiff's own go back to -9999, and include year 0).
-fn civil_date(year: i32, month: i32, day: i32) -> Result<jiff::civil::Date, String> {
+fn civil_date(year: i32, month: i32, day: i32) -> Result<jiff::civil::Date, DateError> {
     if !(1..=9999).contains(&year) {
-        return Err(format!("the year {year:04} is not between 0001 and 9999"));
+        return Err(DateError::YearOutOfRange(year));
     }
     jiff::civil::Date::new(
         i16::try_from(year).unwrap_or(i16::MAX),
         to_i8(month),
         to_i8(day),
     )
-    .map_err(|error| error.to_string())
+    .map_err(DateError::Calendar)
+}
+
+/// Why a written date is no date.
+#[derive(Debug, thiserror::Error)]
+enum DateError {
+    /// A year outside 0001 to 9999.
+    #[error("the year {0:04} is not between 0001 and 9999")]
+    YearOutOfRange(i32),
+    /// A month or day the calendar does not have (jiff's own words).
+    #[error("{0}")]
+    Calendar(jiff::Error),
 }
 
 /// Two decimal digits always fit; anything else is out of every range.
@@ -333,7 +358,7 @@ pub fn reviewed(node: &Node, cx: &mut Context) -> Option<Option<String>> {
 pub fn vocab_names(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
     let Value::Seq(items) = &node.value else {
         cx.error(
-            ErrorKind::InvalidType("list_type"),
+            ErrorKind::InvalidType(PydanticType::ListType),
             messages::LIST_TYPE,
             node,
         );
@@ -385,7 +410,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
         Value::Map(entries) => entries,
         _ => {
             cx.error(
-                ErrorKind::InvalidType("dict_type"),
+                ErrorKind::InvalidType(PydanticType::DictType),
                 messages::DICT_TYPE,
                 node,
             );
@@ -404,7 +429,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 Value::Int(number) => Some(*number),
                 Value::Str(text) => text.parse::<i64>().ok().or_else(|| {
                     cx.error(
-                        ErrorKind::InvalidType("int_parsing"),
+                        ErrorKind::InvalidType(PydanticType::IntParsing),
                         "Input should be a valid integer, unable to parse string as an integer",
                         &entry.key,
                     );
@@ -412,7 +437,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 }),
                 _ => {
                     cx.error(
-                        ErrorKind::InvalidType("int_type"),
+                        ErrorKind::InvalidType(PydanticType::IntType),
                         messages::INT_TYPE,
                         &entry.key,
                     );

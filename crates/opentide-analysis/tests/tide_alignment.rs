@@ -80,3 +80,55 @@ fn the_alignment_fixture_is_what_the_server_sends() {
         }
     }
 }
+
+/// The generated grammar embeds an Elastic query by the keys the server reads
+/// (`ELASTIC_QUERY_LANGUAGES`, #1809): each selector's value gives the
+/// language the server analyses the query as.
+#[test]
+fn the_grammar_embeds_the_language_the_server_reads_an_elastic_query_as() {
+    for (selector, values, language) in opentide_highlight::ELASTIC_QUERY_LANGUAGES {
+        for value in values.split('|') {
+            let (rule_type, lang) = if *selector == "type" {
+                (Some(value), None)
+            } else {
+                (Some("query"), Some(value))
+            };
+            assert_eq!(
+                opentide_analysis::tide::elastic_query_language(rule_type, lang),
+                Some(*language),
+                "{selector}: {value}"
+            );
+        }
+    }
+}
+
+/// And the other way: every `type` and `language` the server reads a query
+/// language from is in the table, with the same language (a new one fails
+/// here until the grammar learns it).
+#[test]
+fn the_table_has_every_language_the_server_reads_an_elastic_query_as() {
+    use opentide_highlight::ELASTIC_QUERY_LANGUAGES as TABLE;
+    let of = |selector: &str, value: &str| {
+        TABLE
+            .iter()
+            .find(|(s, values, _)| *s == selector && values.split('|').any(|v| v == value))
+            .map(|(_, _, language)| *language)
+    };
+    let types = opentide_highlight::load_tide_fields()
+        .into_iter()
+        .find(|f| f.path == "configurations.elastic.type")
+        .expect("elastic type");
+    let languages = opentide_highlight::load_tide_fields()
+        .into_iter()
+        .find(|f| f.path == "configurations.elastic.language")
+        .expect("elastic language");
+    assert!(!types.enum_values.is_empty() && !languages.enum_values.is_empty());
+    for value in types.enum_values.iter() {
+        let server = opentide_analysis::tide::elastic_query_language(Some(value), None);
+        assert_eq!(of("type", value), server, "type: {value}");
+    }
+    for value in languages.enum_values.iter() {
+        let server = opentide_analysis::tide::elastic_query_language(Some("query"), Some(value));
+        assert_eq!(of("language", value), server, "language: {value}");
+    }
+}

@@ -493,7 +493,7 @@ fn elastic_run(
                 continue;
             }
             let document = elastic::document(rule, true);
-            let text = rule_yaml(&document)?;
+            let text = rule_yaml(&document).map_err(|error| error.to_string())?;
             let name = document.get("name").map(CJson::to_text).unwrap_or_default();
             if let Some(reason) =
                 unwritable_reason(&document, &text, ELASTIC, "platform::elastic::1.0")

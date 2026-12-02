@@ -75,6 +75,22 @@ pub struct Newer {
     pub replaces: Vec<String>,
 }
 
+/// A value Sentinel does not take as an ATT&CK technique id
+/// ([`SentinelAttack::check`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{} is not an ATT&CK v{VERSION} technique or sub-technique id, which is what Sentinel is \
+     aligned to{hint}",
+    super::quote(value)
+)]
+pub struct NotAttackTechnique {
+    /// The value as written.
+    pub value: String,
+    /// What to write instead, as a clause starting `; `, or empty
+    /// ([`SentinelAttack::hint`]).
+    pub hint: String,
+}
+
 impl SentinelAttack {
     /// The bundled list.
     #[expect(
@@ -88,18 +104,16 @@ impl SentinelAttack {
         })
     }
 
-    /// `Ok` when Sentinel accepts `value`, else the error message, with what
-    /// to write instead when the list knows.
-    pub fn check(&self, value: &str) -> Result<(), String> {
+    /// `Ok` when Sentinel accepts `value`, else why not, with what to write
+    /// instead when the list knows.
+    pub fn check(&self, value: &str) -> Result<(), NotAttackTechnique> {
         if self.techniques.contains_key(value) {
             return Ok(());
         }
-        Err(format!(
-            "{} is not an ATT&CK v{VERSION} technique or sub-technique id, which is what \
-             Sentinel is aligned to{}",
-            super::quote(value),
-            self.hint(value)
-        ))
+        Err(NotAttackTechnique {
+            value: value.to_owned(),
+            hint: self.hint(value),
+        })
     }
 
     /// What to write instead of `value`, as a clause starting `; `, or empty.
@@ -278,13 +292,13 @@ mod tests {
     #[test]
     fn rejected_ids_say_what_to_write() {
         let list = SentinelAttack::bundled();
-        let message = list.check("T1086").unwrap_err();
+        let message = list.check("T1086").unwrap_err().to_string();
         assert!(
             message.starts_with("\"T1086\" is not an ATT&CK v18 technique"),
             "{message}"
         );
         assert!(message.contains("ATT&CK retired T1086 (PowerShell) before v18: use T1059.001"));
-        let typo = list.check("t1059.01").unwrap_err();
+        let typo = list.check("t1059.01").unwrap_err().to_string();
         assert!(
             typo.ends_with(
                 "; did you mean T1059.001 (Command and Scripting Interpreter: PowerShell)?"
@@ -294,7 +308,7 @@ mod tests {
         // An exact id in another case or with whitespace around it names
         // that id, never a sibling one edit away (T1059.010).
         for written in ["t1059.001", " T1059.001", "T1059.001 ", "\tt1059.001\n"] {
-            let message = list.check(written).unwrap_err();
+            let message = list.check(written).unwrap_err().to_string();
             assert!(
                 message.ends_with(
                     "; did you mean T1059.001 (Command and Scripting Interpreter: PowerShell)?"
@@ -303,7 +317,7 @@ mod tests {
             );
         }
         // A retired or newer id is recognised the same way.
-        let retired = list.check("t1086").unwrap_err();
+        let retired = list.check("t1086").unwrap_err().to_string();
         assert!(
             retired.contains("ATT&CK retired T1086 (PowerShell) before v18: use T1059.001"),
             "{retired}"
@@ -311,11 +325,13 @@ mod tests {
         assert!(
             list.check(" T1086 ")
                 .unwrap_err()
+                .to_string()
                 .contains("ATT&CK retired T1086")
         );
         assert!(
             list.check("T9999.999")
                 .unwrap_err()
+                .to_string()
                 .ends_with("Sentinel is aligned to")
         );
         if let Some((id, newer)) = list
@@ -324,13 +340,13 @@ mod tests {
             .iter()
             .find(|(_, n)| !n.replaces.is_empty())
         {
-            let message = list.check(id).unwrap_err();
+            let message = list.check(id).unwrap_err().to_string();
             assert!(
                 message.contains("is newer than ATT&CK v18: use"),
                 "{message}"
             );
             assert!(message.contains(&newer.replaces[0]));
-            let lower = list.check(&id.to_lowercase()).unwrap_err();
+            let lower = list.check(&id.to_lowercase()).unwrap_err().to_string();
             assert!(lower.contains(&format!("; {id} (")), "{lower}");
             assert!(lower.contains("is newer than ATT&CK v18: use"), "{lower}");
         }
