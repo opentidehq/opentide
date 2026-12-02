@@ -647,7 +647,7 @@ fn docs_config(
             let detail = ran.error.clone().unwrap_or_default();
             let mut report = phase_failed(command, "docs", &detail, Object::new(), vec![ran.step]);
             if let Some(failure) = report.outcome.failure.as_mut() {
-                failure.code = error.code().to_owned();
+                error.code().clone_into(&mut failure.code);
             }
             Box::new(report)
         },
