@@ -867,10 +867,6 @@ fn push_block(
     local
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one object's push, step by step, kept in one place"
-)]
 fn upsert(
     document: &TideDocument,
     probe: &Probe,
@@ -882,37 +878,123 @@ fn upsert(
 ) -> Record {
     let block = &probe.block;
     let uuid = document.uuid().unwrap_or_default();
-    let fail = |reason: &str, kind: Kind, notes: &[String]| {
-        Record::failed(uuid, block, reason, kind, notes.to_vec())
+    let (org, template_note) = match upsert_checks(document, probe) {
+        Ok(checked) => checked,
+        Err(record) => return *record,
     };
+    let (created_event, mut notes) =
+        match upsert_event(document, probe, client, known, template_note) {
+            Ok(built) => built,
+            Err(record) => return *record,
+        };
+    let found = match client.search_opentide_events(uuid) {
+        Ok(found) => found,
+        Err(error) => {
+            return Record::failed(uuid, block, "remote_lookup_failed", error.kind, notes);
+        }
+    };
+    let (ours, foreign) = matched(&found, &org, uuid);
+    notes.extend(foreign.iter().map(|event| format!("foreign_event:{event}")));
+    if ours.len() > 1 {
+        let listed: Vec<&str> = ours.iter().map(|event| event.event_uuid.as_str()).collect();
+        notes.push(format!("ambiguous_remote_event:{}", listed.join(",")));
+        return Record::failed(uuid, block, "ambiguous_remote_event", Kind::Other, notes);
+    }
+    let line = ledger
+        .lock()
+        .ok()
+        .and_then(|ledger| ledger.get(uuid, INTEGRATION_MISP, &block.name));
+    let push = Push {
+        document,
+        block,
+        client,
+        ledger,
+        org: &org,
+        publish,
+        stamp,
+        uuid,
+        hash: document.content_hash(),
+    };
+    if let ([remote], Some(line)) = (ours.as_slice(), &line)
+        && line.get("state").and_then(Json::as_str) == Some("synced")
+        && line.get("content_hash").and_then(Json::as_str) == Some(push.hash.as_str())
+    {
+        return push.unchanged(remote, notes);
+    }
+    let Some(remote) = ours.first() else {
+        return push.create(&created_event, notes);
+    };
+    push.update(remote, &created_event, notes)
+}
+
+/// The checks of an object's push that need no call to the tenant: its
+/// organisation, its event, its template. The organisation's uuid and the
+/// template's note, or the record that says why the push stops.
+fn upsert_checks(
+    document: &TideDocument,
+    probe: &Probe,
+) -> Result<(String, Option<String>), Box<Record>> {
+    let block = &probe.block;
+    let uuid = document.uuid().unwrap_or_default();
+    let fail =
+        |reason: &str| Box::new(Record::failed(uuid, block, reason, Kind::Other, Vec::new()));
     let (org, source) = organisation(block, document);
     if source == "missing" {
-        return fail("organisation_uuid_missing", Kind::Other, &[]);
+        return Err(fail("organisation_uuid_missing"));
     }
     let Some(org) = org.filter(|_| source != "invalid") else {
-        return fail("organisation_uuid_invalid", Kind::Other, &[]);
+        return Err(fail("organisation_uuid_invalid"));
     };
     if let Some(probed) = probe.org.as_ref().filter(|probed| !probed.is_empty())
         && org.to_lowercase() != probed.to_lowercase()
     {
-        return fail("organisation_uuid_mismatch", Kind::Other, &[]);
+        return Err(fail("organisation_uuid_mismatch"));
     }
     let built = event::build(document, &[]);
     if built.event.is_none() || built.reason.is_some() {
-        return fail(built.reason.unwrap_or("invalid_document"), Kind::Other, &[]);
+        return Err(fail(built.reason.unwrap_or("invalid_document")));
     }
     let family = document.family().unwrap_or_default();
     let (template_reason, template_note) = template_problem(probe.template.as_ref(), family);
     if let Some(reason) = template_reason {
-        return fail(reason, Kind::Other, &[]);
+        return Err(fail(reason));
     }
+    Ok((org, template_note))
+}
+
+/// The event to send for an object, with the notes its building leaves, or
+/// the record that says why the push stops.
+fn upsert_event(
+    document: &TideDocument,
+    probe: &Probe,
+    client: &dyn Misp,
+    known: &[&str],
+    template_note: Option<String>,
+) -> Result<(Json, Vec<String>), Box<Record>> {
+    let block = &probe.block;
+    let uuid = document.uuid().unwrap_or_default();
+    let built = event::build(document, &[]);
     let resolved = match event::resolve_clusters(client, &built.cluster_sources) {
         Ok(resolved) => resolved,
-        Err(error) => return fail("galaxy_lookup_failed", error.kind, &[]),
+        Err(error) => {
+            return Err(Box::new(Record::failed(
+                uuid,
+                block,
+                "galaxy_lookup_failed",
+                error.kind,
+                Vec::new(),
+            )));
+        }
     };
     let built = event::build(document, &resolved.tags);
     let Some(created_event) = built.event.clone() else {
-        return fail(built.reason.unwrap_or("invalid_document"), Kind::Other, &[]);
+        return Err(Box::new(Record::failed(
+            uuid,
+            block,
+            built.reason.unwrap_or("invalid_document"),
+            Kind::Other,
+            Vec::new(),
+        )));
     };
     let mut notes = resolved.notes;
     notes.extend(template_note);
@@ -923,23 +1005,31 @@ fn upsert(
             .filter(|relation| !known.contains(&relation.as_str()))
             .map(|relation| format!("relation_not_shared:{relation}")),
     );
-    let found = match client.search_opentide_events(uuid) {
-        Ok(found) => found,
-        Err(error) => return fail("remote_lookup_failed", error.kind, &notes),
-    };
-    let (ours, foreign) = matched(&found, &org, uuid);
-    notes.extend(foreign.iter().map(|event| format!("foreign_event:{event}")));
-    if ours.len() > 1 {
-        let listed: Vec<&str> = ours.iter().map(|event| event.event_uuid.as_str()).collect();
-        notes.push(format!("ambiguous_remote_event:{}", listed.join(",")));
-        return fail("ambiguous_remote_event", Kind::Other, &notes);
+    Ok((created_event, notes))
+}
+
+/// One object's push to the tenant: what its steps share.
+struct Push<'a> {
+    document: &'a TideDocument,
+    block: &'a Block,
+    client: &'a dyn Misp,
+    ledger: &'a Mutex<Ledger>,
+    org: &'a str,
+    publish: bool,
+    stamp: &'a str,
+    uuid: &'a str,
+    hash: String,
+}
+
+impl Push<'_> {
+    /// The failed record, with its *notes*.
+    fn fail(&self, reason: &str, kind: Kind, notes: &[String]) -> Record {
+        Record::failed(self.uuid, self.block, reason, kind, notes.to_vec())
     }
-    let line = ledger
-        .lock()
-        .ok()
-        .and_then(|ledger| ledger.get(uuid, INTEGRATION_MISP, &block.name));
-    let hash = document.content_hash();
-    let remember = |remote: &RemoteEvent, published: bool| -> Result<(), LedgerWriteFailed> {
+
+    /// The ledger's line for the object as it was just pushed to *remote*.
+    fn remember(&self, remote: &RemoteEvent, published: bool) -> Result<(), LedgerWriteFailed> {
+        let document = self.document;
         let version = match document.meta("version") {
             Some(Json::Int(number)) => Json::Int(*number),
             Some(other) => other.clone(),
@@ -948,7 +1038,7 @@ fn upsert(
         let mut record = Object::new();
         for (key, value) in [
             ("state", Json::Str("synced".into())),
-            ("object_uuid", Json::Str(uuid.to_owned())),
+            ("object_uuid", Json::Str(self.uuid.to_owned())),
             (
                 "object_schema",
                 document
@@ -956,87 +1046,106 @@ fn upsert(
                     .map_or(Json::Null, |schema| Json::Str(schema.to_owned())),
             ),
             ("object_version", version),
-            ("content_hash", Json::Str(hash.clone())),
+            ("content_hash", Json::Str(self.hash.clone())),
             ("integration", Json::Str(INTEGRATION_MISP.into())),
-            ("target", Json::Str(block.name.clone())),
-            ("organisation_uuid", Json::Str(org.clone())),
+            ("target", Json::Str(self.block.name.clone())),
+            ("organisation_uuid", Json::Str(self.org.to_owned())),
             ("remote_event_uuid", Json::Str(remote.event_uuid.clone())),
             (
                 "remote_event_id",
                 remote.event_id.map_or(Json::Null, Json::Int),
             ),
             ("published", Json::Bool(published)),
-            ("shared_at", Json::Str(stamp.to_owned())),
+            ("shared_at", Json::Str(self.stamp.to_owned())),
         ] {
             record.insert(key.to_owned(), value);
         }
-        let mut ledger = ledger.lock().map_err(|_| LedgerWriteFailed)?;
+        let mut ledger = self.ledger.lock().map_err(|_| LedgerWriteFailed)?;
         ledger.put(record);
         ledger.save().map_err(|_| LedgerWriteFailed)
-    };
-    let written =
-        |result: Result<(), LedgerWriteFailed>, record: Record, notes: &[String]| match result {
+    }
+
+    /// *record* when the ledger took the line, the failure otherwise.
+    fn written(
+        &self,
+        result: Result<(), LedgerWriteFailed>,
+        record: Record,
+        notes: &[String],
+    ) -> Record {
+        match result {
             Ok(()) => record,
-            Err(error) => fail(&error.to_string(), Kind::Other, notes),
-        };
-    if let ([remote], Some(line)) = (ours.as_slice(), &line)
-        && line.get("state").and_then(Json::as_str) == Some("synced")
-        && line.get("content_hash").and_then(Json::as_str) == Some(hash.as_str())
-    {
-        if publish && !remote.published {
-            if let Err(error) = client.publish_event(&remote.address()) {
-                return fail("publish_failed", error.kind, &notes);
+            Err(error) => self.fail(&error.to_string(), Kind::Other, notes),
+        }
+    }
+
+    /// The object is in the ledger as *remote* holds it: nothing to send,
+    /// bar the publication.
+    fn unchanged(&self, remote: &RemoteEvent, notes: Vec<String>) -> Record {
+        if self.publish && !remote.published {
+            if let Err(error) = self.client.publish_event(&remote.address()) {
+                return self.fail("publish_failed", error.kind, &notes);
             }
-            let record = Record::new(uuid, block, "updated")
+            let record = Record::new(self.uuid, self.block, "updated")
                 .with_remote(remote)
                 .with_notes(notes.clone());
-            return written(remember(remote, true), record, &notes);
+            return self.written(self.remember(remote, true), record, &notes);
         }
-        return Record::new(uuid, block, "unchanged")
+        Record::new(self.uuid, self.block, "unchanged")
             .with_remote(remote)
-            .with_notes(notes);
+            .with_notes(notes)
     }
-    let Some(remote) = ours.first() else {
-        let remote = match client.add_event(&created_event) {
+
+    /// No event of the object is in the tenant: add it.
+    fn create(&self, created_event: &Json, notes: Vec<String>) -> Record {
+        let remote = match self.client.add_event(created_event) {
             Ok(remote) => remote,
-            Err(error) => return fail(&write_reason(&error, false), error.kind, &notes),
+            Err(error) => {
+                return self.fail(&write_reason(&error, false), error.kind, &notes);
+            }
         };
         let mut published = false;
-        if publish {
-            if let Err(error) = client.publish_event(&remote.address()) {
-                return fail("publish_failed", error.kind, &notes);
+        if self.publish {
+            if let Err(error) = self.client.publish_event(&remote.address()) {
+                return self.fail("publish_failed", error.kind, &notes);
             }
             published = true;
         }
-        let record = Record::new(uuid, block, "created")
+        let record = Record::new(self.uuid, self.block, "created")
             .with_remote(&remote)
             .with_notes(notes.clone());
-        return written(remember(&remote, published), record, &notes);
-    };
-    if remote.event_attribute_count > 0
-        || remote.objects.iter().any(|object| !is_ours(object, uuid))
-    {
-        notes.push("remote_extra_content".to_owned());
+        self.written(self.remember(&remote, published), record, &notes)
     }
-    let body = match edit_body(&created_event, remote, uuid) {
-        Ok(body) => body,
-        Err(error) => return fail(&error.reason, error.kind, &notes),
-    };
-    let remote = match client.edit_event(&remote.address(), &body) {
-        Ok(remote) => remote,
-        Err(error) => return fail(&write_reason(&error, true), error.kind, &notes),
-    };
-    let mut published = false;
-    if publish {
-        if let Err(error) = client.publish_event(&remote.address()) {
-            return fail("publish_failed", error.kind, &notes);
+
+    /// The object's event is in the tenant and differs: edit it.
+    fn update(&self, remote: &RemoteEvent, created_event: &Json, mut notes: Vec<String>) -> Record {
+        let uuid = self.uuid;
+        if remote.event_attribute_count > 0
+            || remote.objects.iter().any(|object| !is_ours(object, uuid))
+        {
+            notes.push("remote_extra_content".to_owned());
         }
-        published = true;
+        let body = match edit_body(created_event, remote, uuid) {
+            Ok(body) => body,
+            Err(error) => return self.fail(&error.reason, error.kind, &notes),
+        };
+        let remote = match self.client.edit_event(&remote.address(), &body) {
+            Ok(remote) => remote,
+            Err(error) => {
+                return self.fail(&write_reason(&error, true), error.kind, &notes);
+            }
+        };
+        let mut published = false;
+        if self.publish {
+            if let Err(error) = self.client.publish_event(&remote.address()) {
+                return self.fail("publish_failed", error.kind, &notes);
+            }
+            published = true;
+        }
+        let record = Record::new(uuid, self.block, "updated")
+            .with_remote(&remote)
+            .with_notes(notes.clone());
+        self.written(self.remember(&remote, published), record, &notes)
     }
-    let record = Record::new(uuid, block, "updated")
-        .with_remote(&remote)
-        .with_notes(notes.clone());
-    written(remember(&remote, published), record, &notes)
 }
 
 fn retract_block(
@@ -1093,7 +1202,6 @@ fn retract_block(
         .collect()
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn retract_one(
     uuid: &str,
     document: Option<&TideDocument>,
@@ -1135,8 +1243,40 @@ fn retract_one(
     if ours.len() > 1 {
         return failed("ambiguous_remote_event", Kind::Other);
     }
+    let retract = Retract {
+        uuid,
+        document,
+        block,
+        client,
+        ledger,
+        options,
+    };
     let Some(remote) = ours.first() else {
-        line.as_ref()?;
+        return retract.absent(line.as_ref());
+    };
+    let outcome = retract.remote(remote, &org, line.as_ref());
+    match outcome {
+        Err(RetractError::Misp(error)) => failed(&error.reason, error.kind),
+        Err(RetractError::Ledger(error)) => failed(&error.to_string(), Kind::Other),
+        Ok(()) => Some(Record::new(uuid, block, "retracted").with_remote(remote)),
+    }
+}
+
+/// What one object's retraction shares between its steps.
+struct Retract<'a> {
+    uuid: &'a str,
+    document: Option<&'a TideDocument>,
+    block: &'a Block,
+    client: &'a dyn Misp,
+    ledger: &'a Mutex<Ledger>,
+    options: &'a Options<'a>,
+}
+
+impl Retract<'_> {
+    /// No event of the object is in the tenant: its ledger line, if any, goes.
+    fn absent(&self, line: Option<&Object>) -> Option<Record> {
+        let (uuid, block, ledger) = (self.uuid, self.block, self.ledger);
+        line?;
         let discarded = ledger.lock().map(|mut ledger| {
             if ledger.discard(uuid, INTEGRATION_MISP, &block.name) {
                 ledger.save()
@@ -1145,16 +1285,29 @@ fn retract_one(
             }
         });
         if !matches!(discarded, Ok(Ok(()))) {
-            return failed(LedgerWriteFailed::REASON, Kind::Other);
+            return Some(Record::failed(
+                uuid,
+                block,
+                LedgerWriteFailed::REASON,
+                Kind::Other,
+                Vec::new(),
+            ));
         }
-        return Some(
-            Record::new(uuid, block, "retracted").with_notes(vec!["remote_absent".into()]),
-        );
-    };
-    let address = remote.address();
-    let outcome = (|| -> Result<(), RetractError> {
-        if options.delete {
-            client.delete_event(&address)?;
+        Some(Record::new(uuid, block, "retracted").with_notes(vec!["remote_absent".into()]))
+    }
+
+    /// The object's event is in the tenant: delete it, or unpublish it and
+    /// record the retraction in the ledger.
+    fn remote(
+        &self,
+        remote: &RemoteEvent,
+        org: &str,
+        line: Option<&Object>,
+    ) -> Result<(), RetractError> {
+        let (uuid, block, ledger) = (self.uuid, self.block, self.ledger);
+        let address = remote.address();
+        if self.options.delete {
+            self.client.delete_event(&address)?;
             let saved = ledger
                 .lock()
                 .map_err(|_| LedgerWriteFailed)
@@ -1168,26 +1321,26 @@ fn retract_one(
             return saved.map_err(RetractError::from);
         }
         if remote.published {
-            client.unpublish_event(&address)?;
+            self.client.unpublish_event(&address)?;
         }
-        let mut record: Object = line.clone().unwrap_or_default();
+        let mut record: Object = line.cloned().unwrap_or_default();
         for (key, value) in [
             ("state", Json::Str("retracted".into())),
             ("object_uuid", Json::Str(uuid.to_owned())),
             ("integration", Json::Str(INTEGRATION_MISP.into())),
             ("target", Json::Str(block.name.clone())),
-            ("organisation_uuid", Json::Str(org.clone())),
+            ("organisation_uuid", Json::Str(org.to_owned())),
             ("remote_event_uuid", Json::Str(remote.event_uuid.clone())),
             (
                 "remote_event_id",
                 remote.event_id.map_or(Json::Null, Json::Int),
             ),
             ("published", Json::Bool(false)),
-            ("shared_at", Json::Str(options.stamp.clone())),
+            ("shared_at", Json::Str(self.options.stamp.clone())),
         ] {
             record.insert(key.to_owned(), value);
         }
-        if let Some(document) = document {
+        if let Some(document) = self.document {
             record.insert(
                 "object_schema".into(),
                 document
@@ -1208,11 +1361,6 @@ fn retract_one(
                 ledger.save().map_err(|_| LedgerWriteFailed)
             })
             .map_err(RetractError::from)
-    })();
-    match outcome {
-        Err(RetractError::Misp(error)) => failed(&error.reason, error.kind),
-        Err(RetractError::Ledger(error)) => failed(&error.to_string(), Kind::Other),
-        Ok(()) => Some(Record::new(uuid, block, "retracted").with_remote(remote)),
     }
 }
 
