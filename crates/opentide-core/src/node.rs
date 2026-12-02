@@ -607,20 +607,55 @@ fn tag_text(tag: &Tag) -> String {
     }
 }
 
+/// Why a tag is refused: what a [`LoadError`] of kind
+/// [`LoadErrorKind::Tag`] or [`LoadErrorKind::OutOfRange`] says, as data until
+/// the loader places it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+enum TagRefusal {
+    /// An integer scalar that does not fit in 64 bits.
+    #[error("the integer does not fit in 64 bits")]
+    OutOfRange,
+    /// A tag outside the core schema.
+    #[error("the tag {tag} is not supported")]
+    Unsupported { tag: String },
+    /// A core tag on a scalar that is not of its type.
+    #[error("'{shown}' is not a valid value for the tag {tag}")]
+    WrongValue { shown: String, tag: String },
+    /// A scalar's core tag on a collection.
+    #[error("the tag {tag} cannot be used on a {collection}")]
+    OnCollection {
+        tag: String,
+        collection: &'static str,
+    },
+}
+
+impl TagRefusal {
+    /// The kind of [`LoadError`] it becomes.
+    const fn kind(&self) -> LoadErrorKind {
+        match self {
+            Self::OutOfRange => LoadErrorKind::OutOfRange,
+            _ => LoadErrorKind::Tag,
+        }
+    }
+
+    fn at(self, mark: Mark) -> LoadError {
+        LoadError::at(self.kind(), self.to_string(), mark)
+    }
+}
+
 /// Whether a collection may carry `tag`: none, `!`, or its own core tag.
-fn collection_tag_fits(tag: Option<&Cow<'_, Tag>>, suffix: &str) -> Result<(), String> {
+fn collection_tag_fits(tag: Option<&Cow<'_, Tag>>, suffix: &str) -> Result<(), TagRefusal> {
     match tag.map(Cow::as_ref) {
         None => Ok(()),
         Some(tag) if is_non_specific(tag) || core_suffix(tag) == Some(suffix) => Ok(()),
-        Some(tag) => Err(format!(
-            "the tag {} cannot be used on a {}",
-            tag_text(tag),
-            if suffix == "seq" {
+        Some(tag) => Err(TagRefusal::OnCollection {
+            tag: tag_text(tag),
+            collection: if suffix == "seq" {
                 "sequence"
             } else {
                 "mapping"
-            }
-        )),
+            },
+        }),
     }
 }
 
@@ -634,7 +669,7 @@ fn scalar_value(
     text: Cow<'_, str>,
     style: ScalarStyle,
     tag: Option<&Tag>,
-) -> Result<Value, String> {
+) -> Result<Value, TagRefusal> {
     let Some(tag) = tag else {
         if style != ScalarStyle::Plain {
             return Ok(
@@ -647,7 +682,7 @@ fn scalar_value(
         let plain_integer = is_core_integer(&text);
         let value = resolve_plain(text);
         if plain_integer && !matches!(value, Value::Int(_)) {
-            return Err(OUT_OF_RANGE.to_owned());
+            return Err(TagRefusal::OutOfRange);
         }
         return Ok(value);
     };
@@ -655,7 +690,7 @@ fn scalar_value(
         return Ok(Value::Str(text.into()));
     }
     let Some(suffix) = core_suffix(tag) else {
-        return Err(format!("the tag {} is not supported", tag_text(tag)));
+        return Err(TagRefusal::Unsupported { tag: tag_text(tag) });
     };
     if suffix == "str" {
         return Ok(Value::Str(text.into()));
@@ -672,11 +707,11 @@ fn scalar_value(
             reason = "`!!float 1` is the float nearest the integer"
         )]
         ("float", Value::Int(integer)) => Ok(Value::Float(integer as f64)),
-        ("int" | "float" | "bool" | "null", _) => Err(format!(
-            "'{shown}' is not a valid value for the tag {}",
-            tag_text(tag)
-        )),
-        _ => Err(format!("the tag {} is not supported", tag_text(tag))),
+        ("int" | "float" | "bool" | "null", _) => Err(TagRefusal::WrongValue {
+            shown,
+            tag: tag_text(tag),
+        }),
+        _ => Err(TagRefusal::Unsupported { tag: tag_text(tag) }),
     }
 }
 
@@ -697,8 +732,6 @@ fn resolve_plain(text: Cow<'_, str>) -> Value {
         value => value,
     }
 }
-
-const OUT_OF_RANGE: &str = "the integer does not fit in 64 bits";
 
 /// Whether `text` is an integer of the core schema (`[-+]?[0-9]+`,
 /// `0o[0-7]+`, `0x[0-9a-fA-F]+`). saphyr reads one beyond 64 bits as an
@@ -923,15 +956,8 @@ impl Builder {
                 }
                 Event::Scalar(text, style, anchor, tag) => {
                     let written: Arc<str> = Arc::from(text.as_ref());
-                    let mut value =
-                        scalar_value(text, style, tag.as_deref()).map_err(|problem| {
-                            let kind = if problem == OUT_OF_RANGE {
-                                LoadErrorKind::OutOfRange
-                            } else {
-                                LoadErrorKind::Tag
-                            };
-                            LoadError::at(kind, problem, start)
-                        })?;
+                    let mut value = scalar_value(text, style, tag.as_deref())
+                        .map_err(|refusal| refusal.at(start))?;
                     if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded)
                         && unterminated_content
                         && end.index() == length
@@ -977,7 +1003,7 @@ impl Builder {
                 }
                 Event::SequenceStart(anchor, tag) => {
                     collection_tag_fits(tag.as_ref(), "seq")
-                        .map_err(|problem| LoadError::at(LoadErrorKind::Tag, problem, start))?;
+                        .map_err(|refusal| refusal.at(start))?;
                     self.open(
                         Frame::Seq {
                             anchor,
@@ -989,7 +1015,7 @@ impl Builder {
                 }
                 Event::MappingStart(anchor, tag) => {
                     collection_tag_fits(tag.as_ref(), "map")
-                        .map_err(|problem| LoadError::at(LoadErrorKind::Tag, problem, start))?;
+                        .map_err(|refusal| refusal.at(start))?;
                     self.open(
                         Frame::Map {
                             anchor,
@@ -1433,6 +1459,47 @@ mod tests {
         assert_eq!(value_of("a: !!int 0x10\n"), Value::Int(16));
     }
 
+    /// #1950: the loader picks a refusal's kind from its variant, not from
+    /// its words, and the words are what they were.
+    #[test]
+    fn a_tag_refusal_names_its_kind_and_keeps_its_words() {
+        let cases = [
+            (
+                "a: !!int abc\n",
+                LoadErrorKind::Tag,
+                "'abc' is not a valid value for the tag !!int",
+            ),
+            (
+                "a: !!set x\n",
+                LoadErrorKind::Tag,
+                "the tag !!set is not supported",
+            ),
+            (
+                "a: !!str\n  - x\n",
+                LoadErrorKind::Tag,
+                "the tag !!str cannot be used on a sequence",
+            ),
+            (
+                "a: !!seq\n  b: 1\n",
+                LoadErrorKind::Tag,
+                "the tag !!seq cannot be used on a mapping",
+            ),
+            (
+                "a: 12345678901234567890\n",
+                LoadErrorKind::OutOfRange,
+                "the integer does not fit in 64 bits",
+            ),
+        ];
+        for (text, kind, words) in cases {
+            let error = load(text).unwrap_err();
+            assert_eq!(
+                (error.kind, error.problem.as_str()),
+                (kind, words),
+                "{text}"
+            );
+        }
+    }
+
     #[test]
     fn an_integer_beyond_64_bits_is_out_of_range() {
         for text in [
@@ -1442,7 +1509,7 @@ mod tests {
         ] {
             let error = load(text).unwrap_err();
             assert_eq!(error.kind, LoadErrorKind::OutOfRange, "{text}");
-            assert_eq!(error.problem, OUT_OF_RANGE);
+            assert_eq!(error.problem, "the integer does not fit in 64 bits");
             assert_eq!(error.mark.map(|m| (m.line(), m.column())), Some((1, 4)));
         }
     }
