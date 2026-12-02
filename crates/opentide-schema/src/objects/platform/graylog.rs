@@ -30,7 +30,7 @@ use crate::from_node::Context;
 use crate::node::{Node, Value};
 use crate::objects::checks::Violation;
 use crate::objects::platform::durations::duration_seconds;
-use crate::objects::platform::{Finding, platform_block};
+use crate::objects::platform::{Finding, field, platform_block};
 use crate::pins::Pins;
 
 pub use condition::{FUNCTIONS, field_name, parse_condition};
@@ -386,13 +386,6 @@ fn py_str(node: &Node) -> String {
     }
 }
 
-/// `raw.get(key)` on a mapping, a null as the key left out.
-fn get<'n>(node: &'n Node, key: &str) -> Option<&'n Node> {
-    node.get(key)
-        .map(AsRef::as_ref)
-        .filter(|value| !matches!(value.value, Value::Null))
-}
-
 fn non_blank(text: &str) -> bool {
     !text.trim().is_empty()
 }
@@ -491,8 +484,8 @@ fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
         ));
         return;
     }
-    let every = get(schedule, "every");
-    let cron = get(schedule, "cron");
+    let every = field(schedule, "every");
+    let cron = field(schedule, "cron");
     if every.is_some() && cron.is_some() {
         found.push(finding(
             "graylog_schedule",
@@ -501,7 +494,7 @@ fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
         ));
     }
     for key in ["every", "window"] {
-        let Some(value) = get(schedule, key) else {
+        let Some(value) = field(schedule, key) else {
             continue;
         };
         // Past `MAX_DURATION_SECONDS` the milliseconds do not fit (#2005).
@@ -528,7 +521,7 @@ fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
                 ),
             ));
         }
-        if get(schedule, "window").is_none() {
+        if field(schedule, "window").is_none() {
             found.push(finding(
                 "graylog_schedule",
                 &[S, "window"],
@@ -536,7 +529,7 @@ fn schedule_findings(schedule: &Node, found: &mut Vec<Finding>) {
             ));
         }
     }
-    if let Some(timezone) = get(schedule, "timezone")
+    if let Some(timezone) = field(schedule, "timezone")
         && !timezone.value.as_str().is_some_and(timezone_ok)
     {
         found.push(finding(
@@ -566,7 +559,7 @@ fn aggregation_findings(aggregation: &Node, found: &mut Vec<Finding>) {
         ));
         return;
     };
-    let group_by = get(aggregation, "group_by");
+    let group_by = field(aggregation, "group_by");
     if list_ok(group_by) {
         let bad: Vec<&str> = list_items(group_by)
             .into_iter()
@@ -600,7 +593,7 @@ fn aggregation_findings(aggregation: &Node, found: &mut Vec<Finding>) {
 
 fn event_findings(raw: &Node, found: &mut Vec<Finding>) {
     let mut names: Vec<&str> = Vec::new();
-    match get(raw, "event_fields").map(|node| &node.value) {
+    match field(raw, "event_fields").map(|node| &node.value) {
         None => {}
         Some(Value::Map(entries)) => {
             for entry in entries {
@@ -631,7 +624,7 @@ fn event_findings(raw: &Node, found: &mut Vec<Finding>) {
             Some("event_fields is a map".into()),
         )),
     }
-    let key = get(raw, "event_key");
+    let key = field(raw, "event_key");
     if key.is_some() && list_ok(key) {
         let missing: Vec<&str> = list_items(key)
             .into_iter()
@@ -655,14 +648,14 @@ pub fn block_findings(raw: &Node) -> Vec<Finding> {
     if !matches!(raw.value, Value::Map(_)) {
         return found;
     }
-    if !get(raw, "query")
+    if !field(raw, "query")
         .and_then(|node| node.value.as_str())
         .is_some_and(non_blank)
     {
         found.push(finding("graylog_query_blank", &["query"], None));
     }
     for key in LIST_FIELDS {
-        if !list_ok(get(raw, key)) {
+        if !list_ok(field(raw, key)) {
             found.push(finding(
                 "graylog_list_shape",
                 &[key],
@@ -672,11 +665,11 @@ pub fn block_findings(raw: &Node) -> Vec<Finding> {
             ));
         }
     }
-    if let Some(schedule) = get(raw, "schedule") {
+    if let Some(schedule) = field(raw, "schedule") {
         schedule_findings(schedule, &mut found);
     }
-    let aggregation = get(raw, "aggregation");
-    if let Some(limit) = get(raw, "event_limit") {
+    let aggregation = field(raw, "aggregation");
+    if let Some(limit) = field(raw, "event_limit") {
         // A boolean is no integer, so not an event limit.
         let integer = match limit.value {
             Value::Int(integer) => Some(integer),
@@ -696,7 +689,7 @@ pub fn block_findings(raw: &Node) -> Vec<Finding> {
         aggregation_findings(aggregation, &mut found);
     }
     event_findings(raw, &mut found);
-    if let Some(priority) = get(raw, "priority")
+    if let Some(priority) = field(raw, "priority")
         && !priority
             .value
             .as_str()
@@ -728,7 +721,7 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
 /// [`block_findings`] on a block with a `status`, within the conversion's
 /// budget; none otherwise.
 pub fn findings(raw: &Node) -> Vec<Finding> {
-    if get(raw, "status").is_none() || !super::within_budget(raw) {
+    if field(raw, "status").is_none() || !super::within_budget(raw) {
         return Vec::new();
     }
     block_findings(raw)
@@ -793,14 +786,14 @@ fn seconds(node: Option<&Node>) -> Option<u128> {
 /// [`overlapping_window`] (validate's advisory) and the engine's block check
 /// in `opentide lint` (`opentide_analysis::tide::block_diagnostics`) both read it.
 pub fn overlapping_runs(block: &Node) -> Option<(u128, u128)> {
-    let schedule = get(block, "schedule")?;
-    if get(block, "aggregation").is_some() || !matches!(schedule.value, Value::Map(_)) {
+    let schedule = field(block, "schedule")?;
+    if field(block, "aggregation").is_some() || !matches!(schedule.value, Value::Map(_)) {
         return None;
     }
-    if get(schedule, "cron").is_some() {
+    if field(schedule, "cron").is_some() {
         return None;
     }
-    let window = seconds(Some(get(schedule, "window")?))?;
+    let window = seconds(Some(field(schedule, "window")?))?;
     let every = match every_node(schedule) {
         Some(node) => seconds(Some(node))?,
         None => 300,
@@ -821,8 +814,8 @@ fn every_node(schedule: &Node) -> Option<&Node> {
 /// its interval alerts once per run on each message the runs share.
 pub fn overlapping_window(block: &Node) -> Option<Advisory> {
     overlapping_runs(block)?;
-    let schedule = get(block, "schedule")?;
-    let window_node = get(schedule, "window")?;
+    let schedule = field(block, "schedule")?;
+    let window_node = field(schedule, "window")?;
     let every_text = every_node(schedule).map_or_else(|| DEFAULT_EVERY.to_owned(), py_str);
     Some(Advisory {
         code: codes::GRAYLOG_OVERLAPPING_WINDOW,
@@ -838,7 +831,7 @@ pub fn overlapping_window(block: &Node) -> Option<Advisory> {
 /// The tenants among `tenants` a block reaches: those its `tenants` names,
 /// else all.
 pub fn targeted<'t, 'a>(block: &Node, tenants: &'t [TenantView<'a>]) -> Vec<&'t TenantView<'a>> {
-    match get(block, "tenants").map(|node| &node.value) {
+    match field(block, "tenants").map(|node| &node.value) {
         Some(Value::Seq(names)) if !names.is_empty() => tenants
             .iter()
             .filter(|tenant| {
@@ -855,8 +848,8 @@ pub fn targeted<'t, 'a>(block: &Node, tenants: &'t [TenantView<'a>]) -> Vec<&'t 
 /// names none either, searches every stream the token's user can read.
 /// Without a tenant there is nothing to judge: the tenant may name streams.
 pub fn all_streams(block: &Node, tenants: &[TenantView<'_>]) -> Option<Advisory> {
-    let streams = get(block, "streams");
-    let categories = get(block, "stream_categories");
+    let streams = field(block, "streams");
+    let categories = field(block, "stream_categories");
     if !list_ok(streams) || !list_ok(categories) {
         return None; // graylog_list_shape is the finding
     }

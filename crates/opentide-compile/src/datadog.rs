@@ -30,7 +30,7 @@ use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
-use crate::typed;
+use crate::typed::{self, set};
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "datadog";
@@ -96,11 +96,6 @@ pub struct DatadogRule {
     pub name: String,
     /// The validation, create and update body.
     pub body: Json,
-}
-
-/// A text the block sets, not empty.
-fn set(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// The text of a model's closed set (`DatadogMethod`, `DatadogSource`, …) as

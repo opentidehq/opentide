@@ -990,3 +990,81 @@ fn round_two_false_accepts_are_errors() {
         assert!(errors(source).is_empty(), "{source}: {:?}", errors(source));
     }
 }
+
+/// What `check` reads to word a syntax error: an error that says what was
+/// expected is recorded as one (`P::expected`), never found by its wording.
+#[test]
+fn an_error_says_it_expected_when_the_grammar_recorded_it_so() {
+    let sources = [
+        "T | where",
+        "T | project",
+        "T | summarize by",
+        "T | take",
+        "T | order by",
+        "T | top 3",
+        "T | extend a =",
+        "T | join kind=inner",
+        "T | parse",
+        "T | mv-expand",
+        "T | where x == )",
+        "T | where (a",
+        "let x = ;",
+        "print x =",
+        "cluster('c').",
+        "cluster('c')",
+        "T | project long",
+        "T | where a b",
+        "datatable(a: foo)[1]",
+        "T | invoke",
+        "T | evaluate",
+        "T | make-graph",
+        "T | sample",
+        "range x from 1",
+        "T | where 1 in",
+        "T | where x between (1",
+        "T | where dynamic(",
+        "T | where x = = 1",
+        "T | getschema extra tokens",
+    ];
+    let (mut expecting, mut other) = (0, 0);
+    for source in sources {
+        for error in parse(source).errors {
+            assert_eq!(
+                error.says_expected,
+                error.message.starts_with("expected"),
+                "{source:?}: {error:?}"
+            );
+            if error.says_expected {
+                expecting += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    assert!(expecting > 10 && other > 0, "{expecting} {other}");
+}
+
+/// A message that begins "expected" goes through `P::expected`, so the flag
+/// cannot be missed by a new site: no grammar file records one as free text.
+#[test]
+fn no_grammar_site_words_an_expected_error_itself() {
+    for (file, text) in [
+        ("mod.rs", include_str!("mod.rs")),
+        ("expr.rs", include_str!("expr.rs")),
+        ("tabular.rs", include_str!("tabular.rs")),
+        ("statement.rs", include_str!("statement.rs")),
+    ] {
+        for (n, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or_default();
+            for recorder in ["error(", "err_until(", "report("] {
+                for quote in ["\"expected", "&format!(\"expected"] {
+                    assert!(
+                        !code.contains(&format!("{recorder}{quote}")),
+                        "{file}:{}: {line}",
+                        n + 1
+                    );
+                }
+            }
+        }
+    }
+}

@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use crate::node::{Node, Value};
+use crate::objects::platform::text;
 
 use super::assemble::rule_name;
 use super::yaral::{code_lines, event_variables};
@@ -51,13 +52,6 @@ fn at(last: &[&str]) -> Vec<String> {
         .chain(last)
         .map(|part| (*part).to_owned())
         .collect()
-}
-
-fn text(node: Option<&Node>) -> Option<&str> {
-    match &node?.value {
-        Value::Str(text) => Some(text),
-        _ => None,
-    }
 }
 
 fn block_of(rule: &Node) -> Option<&Node> {

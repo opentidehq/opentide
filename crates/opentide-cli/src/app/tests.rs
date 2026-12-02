@@ -1262,8 +1262,7 @@ fn framework_mcp_mode_never_writes_stdout_and_error_comes_first() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn framework_small_behaviours() {
+fn framework_colour_follows_term_and_the_forcing_variables() {
     // TERM=DUMB in any case: no SGR, even in human mode on a terminal.
     let dumb = dispatched(
         "deploy",
@@ -1319,6 +1318,10 @@ fn framework_small_behaviours() {
     let usage = dispatched("--json nonesuch", &[("FORCE_COLOR", "1")], false);
     assert_eq!(usage.code, 2);
     assert!(!usage.stdout.contains('\u{1b}'), "{}", usage.stdout);
+}
+
+#[test]
+fn framework_an_explicit_human_output_or_no_color_flag_decides_colour() {
     // OPENTIDE_OUTPUT=human is explicit: it keeps colour at a terminal
     // even with --no-color (documented in global-options.md).
     let human = dispatched("deploy --no-color", &[("OPENTIDE_OUTPUT", "human")], true);
@@ -1339,6 +1342,10 @@ fn framework_small_behaviours() {
     assert!(!flagged(&[("FORCE_COLOR", "1")], false));
     assert!(!flagged(&[("CLICOLOR_FORCE", "1")], false));
     assert!(!flagged(&[("FORCE_COLOR", "1"), ("TERM", "dumb")], true));
+}
+
+#[test]
+fn framework_help_is_coloured_where_colour_is_forced_and_only_there() {
     // --help is coloured where colour is forced, and only there.
     let helped = |line: &str, pairs: &[(&str, &str)]| {
         let ran = dispatched(line, pairs, false);
@@ -1358,6 +1365,10 @@ fn framework_small_behaviours() {
         "--help",
         &[("FORCE_COLOR", "1"), ("OPENTIDE_OUTPUT", "agent")]
     ));
+}
+
+#[test]
+fn framework_a_bare_argv_a_short_help_and_a_valued_flag_are_usage_errors() {
     // A bare argv in machine mode is the usage error, not help.
     let bare = dispatched("--json", &[], false);
     assert_eq!(bare.code, 2);

@@ -11,17 +11,59 @@ use std::io::Write;
 
 impl Run<'_> {
     /// Prints `report` in this run's mode; its exit code.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub(super) fn emit_report(
         &self,
         report: &crate::commands::Report,
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> std::io::Result<i32> {
-        use crate::commands::Block;
-        use crate::render::outcome::{ResultView, render_result};
+        if let Some(code) = self.report_ends_early(report, out, err)? {
+            return Ok(code);
+        }
+        let outcome = &report.outcome;
+        if !report.stderr_first.is_empty() {
+            err.write_all(report.stderr_first.as_bytes())?;
+            err.flush()?;
+        }
+        let events = self.step_events_at_once(report, err)?;
+        if self.mode == Mode::Json {
+            return self.emit_report_json(report, out);
+        }
+        self.write_steps_and_log(report, events, err)?;
+        self.write_ci_summary(report, out)?;
+        let stdout = self.console(self.host.stdout_tty);
+        if let Some(whole) = &report.whole_stdout {
+            if self.mode != Mode::Mcp {
+                out.write_all(whole.as_bytes())?;
+            }
+            out.flush()?;
+            return Ok(outcome.exit_code.code());
+        }
+        if self.mode != Mode::Mcp {
+            self.write_body(report, stdout, out, err)?;
+        }
+        if report.body_only && outcome.exit_code == ExitCode::Success {
+            out.flush()?;
+            err.flush()?;
+            return Ok(outcome.exit_code.code());
+        }
+        self.unparsed_file_frames(outcome, err)?;
+        self.write_result(report, stdout, out, err)?;
+        Ok(outcome.exit_code.code())
+    }
+
+    /// The reports that print nothing more: one a Ctrl-C stopped, one that
+    /// exits bare, and a usage error the command found itself, which is
+    /// refused as a clap error is. Keeps the document `--json` reads back
+    /// for `run_keeping_document` first. The exit code, `None` otherwise.
+    fn report_ends_early(
+        &self,
+        report: &crate::commands::Report,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> std::io::Result<Option<i32>> {
         if self.interrupted() {
-            return Ok(INTERRUPTED_EXIT_CODE);
+            return Ok(Some(INTERRUPTED_EXIT_CODE));
         }
         let outcome = &report.outcome;
         if KEEPING_DOCUMENT.with(std::cell::Cell::get) {
@@ -31,7 +73,7 @@ impl Run<'_> {
         if report.bare_exit {
             out.flush()?;
             err.flush()?;
-            return Ok(outcome.exit_code.code());
+            return Ok(Some(outcome.exit_code.code()));
         }
         if report.usage_notes
             && let Some(failure) = &outcome.failure
@@ -41,48 +83,69 @@ impl Run<'_> {
                 .split_whitespace()
                 .map(str::to_owned)
                 .collect();
-            return self.refuse(&words, failure.clone(), out, err);
+            return self.refuse(&words, failure.clone(), out, err).map(Some);
         }
-        if !report.stderr_first.is_empty() {
-            err.write_all(report.stderr_first.as_bytes())?;
-            err.flush()?;
-        }
-        // Each finished step's `OPENTIDE_PROGRESS=json` event, in every mode:
-        // before its row where the rows print one by one, else all at once.
+        Ok(None)
+    }
+
+    /// Whether the steps' rows print one by one, each as its step ends, and
+    /// not all at once.
+    fn rows_one_by_one(&self, report: &crate::commands::Report) -> bool {
+        !report.steps.is_empty()
+            && !matches!(self.mode, Mode::Json | Mode::Mcp)
+            && !self.globals.quiet
+            && (self.mode != Mode::Human || !self.host.stderr_tty)
+    }
+
+    /// Each finished step's `OPENTIDE_PROGRESS=json` event, in every mode:
+    /// before its row where the rows print one by one, else all at once, which
+    /// this writes. The number of steps the events count, if they are on.
+    fn step_events_at_once(
+        &self,
+        report: &crate::commands::Report,
+        err: &mut dyn Write,
+    ) -> std::io::Result<Option<usize>> {
         let events = report
             .step_events
             .filter(|_| crate::render::progress::Progress::from_env(self.env).enabled());
-        let step_event = |done: usize, step: &crate::render::progress::Step, total: usize| {
-            crate::render::progress::event_line(&crate::render::progress::progress_event(
-                &step.name,
-                done,
-                Some(total),
-            ))
-        };
-        let rows_one_by_one = !report.steps.is_empty()
-            && !matches!(self.mode, Mode::Json | Mode::Mcp)
-            && !self.globals.quiet
-            && (self.mode != Mode::Human || !self.host.stderr_tty);
         if let Some(total) = events
-            && !rows_one_by_one
+            && !self.rows_one_by_one(report)
         {
             for (index, step) in report.steps.iter().enumerate() {
                 err.write_all(step_event(index + 1, step, total).as_bytes())?;
             }
             err.flush()?;
         }
-        if self.mode == Mode::Json {
-            for line in &report.after_steps {
-                line.log();
-            }
-            let mut document = outcome.document(self.duration_ms());
-            if let crate::json::Json::Object(members) = &mut document {
-                crate::envelope::put_warnings(members, &report.warnings);
-            }
-            out.write_all(document_text(&document, self.indent).as_bytes())?;
-            out.flush()?;
-            return Ok(outcome.exit_code.code());
+        Ok(events)
+    }
+
+    /// The `--json` document, with the report's warnings; its exit code.
+    fn emit_report_json(
+        &self,
+        report: &crate::commands::Report,
+        out: &mut dyn Write,
+    ) -> std::io::Result<i32> {
+        let outcome = &report.outcome;
+        for line in &report.after_steps {
+            line.log();
         }
+        let mut document = outcome.document(self.duration_ms());
+        if let crate::json::Json::Object(members) = &mut document {
+            crate::envelope::put_warnings(members, &report.warnings);
+        }
+        out.write_all(document_text(&document, self.indent).as_bytes())?;
+        out.flush()?;
+        Ok(outcome.exit_code.code())
+    }
+
+    /// The steps' checklist or rows on stderr, and the log lines that came
+    /// with them, above the checklist or after the rows.
+    fn write_steps_and_log(
+        &self,
+        report: &crate::commands::Report,
+        events: Option<usize>,
+        err: &mut dyn Write,
+    ) -> std::io::Result<()> {
         let mut logged = false;
         if !report.steps.is_empty() && self.mode != Mode::Mcp && !self.globals.quiet {
             let console = self.console(self.host.stderr_tty);
@@ -121,6 +184,17 @@ impl Run<'_> {
                 line.log();
             }
         }
+        Ok(())
+    }
+
+    /// The run's CI summary, appended where the CI reads it; the lines the
+    /// append reports go to stdout.
+    fn write_ci_summary(
+        &self,
+        report: &crate::commands::Report,
+        out: &mut dyn Write,
+    ) -> std::io::Result<()> {
+        let outcome = &report.outcome;
         if let Some(markdown) = &report.ci_summary
             && outcome.exit_code != ExitCode::Usage
         {
@@ -132,7 +206,18 @@ impl Run<'_> {
                 out.write_all(format!("{line}\n").as_bytes())?;
             }
         }
-        let stdout = self.console(self.host.stdout_tty);
+        Ok(())
+    }
+
+    /// The command's own text: its blocks, laid out for `stdout`.
+    fn write_body(
+        &self,
+        report: &crate::commands::Report,
+        stdout: Console,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> std::io::Result<()> {
+        use crate::commands::Block;
         // Lines wrap at a terminal only: a pipe, a file, a CI log or an
         // agent keeps each line whole, a long path on one line, as 0.28.1
         // did (`docs/cli/json-output.md`, Output modes). 0 is no wrap.
@@ -141,48 +226,47 @@ impl Run<'_> {
         } else {
             0
         };
-        if let Some(whole) = &report.whole_stdout {
-            if self.mode != Mode::Mcp {
-                out.write_all(whole.as_bytes())?;
-            }
-            out.flush()?;
-            return Ok(outcome.exit_code.code());
-        }
-        if self.mode != Mode::Mcp {
-            for block in &report.body {
-                match block {
-                    Block::Lines(lines) => {
-                        for line in lines {
-                            for row in line.wrap(width, &Text::default()) {
-                                out.write_all(stdout.line(&row).as_bytes())?;
-                            }
+        for block in &report.body {
+            match block {
+                Block::Lines(lines) => {
+                    for line in lines {
+                        for row in line.wrap(width, &Text::default()) {
+                            out.write_all(stdout.line(&row).as_bytes())?;
                         }
                     }
-                    Block::Table(table) => {
-                        for line in table.render(stdout.width) {
-                            out.write_all(stdout.line(&line).as_bytes())?;
-                        }
+                }
+                Block::Table(table) => {
+                    for line in table.render(stdout.width) {
+                        out.write_all(stdout.line(&line).as_bytes())?;
                     }
-                    Block::Hanging(lines) => {
-                        for (line, hang) in lines {
-                            out.write_all(stdout.print_line(line, *hang).as_bytes())?;
-                        }
+                }
+                Block::Hanging(lines) => {
+                    for (line, hang) in lines {
+                        out.write_all(stdout.print_line(line, *hang).as_bytes())?;
                     }
-                    Block::Raw(text) => out.write_all(text.as_bytes())?,
-                    Block::Stderr(text) => {
-                        out.flush()?;
-                        err.write_all(text.as_bytes())?;
-                        err.flush()?;
-                    }
+                }
+                Block::Raw(text) => out.write_all(text.as_bytes())?,
+                Block::Stderr(text) => {
+                    out.flush()?;
+                    err.write_all(text.as_bytes())?;
+                    err.flush()?;
                 }
             }
         }
-        if report.body_only && outcome.exit_code == ExitCode::Success {
-            out.flush()?;
-            err.flush()?;
-            return Ok(outcome.exit_code.code());
-        }
-        self.unparsed_file_frames(outcome, err)?;
+        Ok(())
+    }
+
+    /// The result's lines: the outcome, its note and help, the warnings and
+    /// the next steps.
+    fn write_result(
+        &self,
+        report: &crate::commands::Report,
+        stdout: Console,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> std::io::Result<()> {
+        use crate::render::outcome::{ResultView, render_result};
+        let outcome = &report.outcome;
         let view = ResultView {
             message: outcome.message.clone(),
             outcome: report.outcome_line.clone(),
@@ -213,8 +297,7 @@ impl Run<'_> {
         }
         err.write_all(text_err.as_bytes())?;
         out.flush()?;
-        err.flush()?;
-        Ok(outcome.exit_code.code())
+        err.flush()
     }
 
     /// The code frames of this run, drawn for `stderr`.
@@ -263,4 +346,13 @@ impl Run<'_> {
         err.write_all(frames.render(&found, &mut sources, false).as_bytes())?;
         err.flush()
     }
+}
+
+/// The `OPENTIDE_PROGRESS=json` line of the `done`th of `total` steps.
+fn step_event(done: usize, step: &crate::render::progress::Step, total: usize) -> String {
+    crate::render::progress::event_line(&crate::render::progress::progress_event(
+        &step.name,
+        done,
+        Some(total),
+    ))
 }
