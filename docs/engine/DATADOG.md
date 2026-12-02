@@ -28,8 +28,8 @@ Phase 1 of the RFC brought the language; phase 2 brought the `datadog` platform:
 `queries[].query` is checked under the `rule` profile (`platform_field_language`), a hunt with
 `system: datadog` and a `.datadog` file under the `search` profile, in `opentide validate`,
 `opentide validate query` and the language server. A case's `condition` is not this language: the
-platform model parses it (`opentide-schema`'s `platform/datadog/condition.rs`), and it gets no
-tokens, as Graylog's conditions get none.
+platform model parses it (`opentide-schema`'s `platform/datadog/condition.rs`), and it gets
+semantic tokens from the model's lexer (`platform_field_syntax`, below), as does `message`.
 
 ## A new grammar, not a Lucene dialect
 
@@ -135,14 +135,18 @@ Two more catalogues sit beside it (#1919), each a dataset of its own, loaded on 
   its processors' targets and the names its grok rules extract. It completes the value after `source:`
   and, after `@`, the attributes of the sources the query names.
 - `data/catalogs/datadog/template_variables.toml`, from the "Variables" page of the security
-  notifications: the 11 template variables, 5 conditional variables and 4 helpers
-  (`eval`, `local_time`, `urlencode`, `raw`), by name and kind. It is loaded and tested; the `message`
+  notifications and the monitors' notification page (one template language): the 11 template
+  variables, 27 conditional rows (`is_match`, `is_exact_match`, `if` and the monitor states `is_alert`,
+  `is_warning`, `is_recovery`, `is_priority`, `is_renotify`, ... with their `^` negations, and `else`)
+  and 4 helpers (`eval`, `local_time`, `urlencode`, `raw`), by name, kind and the page that documents it. It is loaded and tested; the `message`
   checks that read it are a later work item.
 
 `scripts/engine/sync_datadog_sources.py --integrations <integrations-core> --docs <documentation>`
 writes both (`--check` fails when they are stale); the pinned commits are in the script.
 
-Neither catalogue makes a finding. `datadog_unknown_attribute` stays what it was, a dotted bare key
+The template-variable catalogue makes one finding, `datadog_message_template` (a lint advisory of the `datadog` block, `opentide-schema`): a `message` tag that is a conditional or a helper by its form (a sigiled word, or a word with quoted arguments) and that the catalogue does not list. A variable is never reported, because `{{env}}` and `{{service.name}}` are tag variables whatever they are called. Measured on the 199 default rules of the Terraform provider's cassettes (not vendored: 77 messages with tags, 227 tags, among them `{{#is_exact_match}}`, tag variables and `{{ item }}`), it reports nothing: no false positive, and, there being no typo in them, no true positive either; the unit tests carry the typos. The attribute catalogue makes none.
+
+Neither the attribute catalogue nor the source catalogue makes a finding. `datadog_unknown_attribute` stays what it was, a dotted bare key
 searched as a tag: an `@attribute` that no catalogue lists is not reported. The arm was built and
 removed (#1919): under a `source:` that names a catalogued pipeline it reported 20 findings in 17 of
 Datadog's 2,895 published queries, and every one was a valid attribute (the log's own JSON keys, such
