@@ -179,6 +179,22 @@ impl<'a> Node<'a> {
     pub fn to_ref(self) -> NodeRef {
         NodeRef(Arc::clone(self.0))
     }
+
+    /// A handle on a node of the old storage: the bridge for a crate not yet migrated
+    /// (ADR 0019); removed with that storage.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_legacy(node: &'a Arc<storage::Node>) -> Self {
+        Self(node)
+    }
+
+    /// The node in the old storage: the bridge for a crate not yet migrated (ADR 0019);
+    /// removed with that storage.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn legacy(self) -> &'a Arc<storage::Node> {
+        self.0
+    }
 }
 
 impl fmt::Debug for Node<'_> {
@@ -327,6 +343,33 @@ impl NodeRef {
     #[must_use]
     pub fn node(&self) -> Node<'_> {
         Node::new(&self.0)
+    }
+
+    /// A null node at `mark`, alone in its tree: what a missing document reads as.
+    #[must_use]
+    pub fn null_at(mark: Mark) -> Self {
+        Self(Arc::new(storage::Node {
+            value: storage::Value::Null,
+            start: mark,
+            end: mark,
+            text: None,
+        }))
+    }
+
+    /// An owning handle on a node of the old storage: the bridge for a crate not yet migrated
+    /// (ADR 0019); removed with that storage.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_legacy(node: Arc<storage::Node>) -> Self {
+        Self(node)
+    }
+
+    /// The node in the old storage: the bridge for a crate not yet migrated (ADR 0019);
+    /// removed with that storage.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn legacy(&self) -> &Arc<storage::Node> {
+        &self.0
     }
 }
 
