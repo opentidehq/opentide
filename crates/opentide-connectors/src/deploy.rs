@@ -566,6 +566,113 @@ pub fn exabeam_request(
     ))
 }
 
+/// An Elastic request built, and whether the rule's techniques include one
+/// outside the enterprise matrix (the caller warns of it).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ElasticBuilt {
+    /// What the platform's deployer receives.
+    pub request: DeployRequest,
+    /// A technique of the rule is outside the enterprise ATT&CK matrix.
+    pub non_enterprise: bool,
+}
+
+/// Whether an Elastic rule's block sets `suppression`, which a tenant whose
+/// licence omits it drops (the caller warns of it).
+#[must_use]
+pub fn elastic_suppression(raw: &Json) -> bool {
+    opentide_compile::preview::config_dump(opentide_schema::platforms::PlatformId::Elastic, raw)
+        .get("suppression")
+        .is_some_and(|value| !value.is_null())
+}
+
+/// The request an Elastic rule sends, compiled for its tenant as the dry run
+/// compiles it (a deletion compiles nothing).
+///
+/// # Errors
+///
+/// The rule does not compile ([`BuildError::Compile`]), or the compiled body
+/// cannot be encoded ([`BuildError::Refused`], in words).
+pub fn elastic_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    strategy: StatusStrategy,
+) -> Result<ElasticBuilt, BuildError> {
+    if strategy == StatusStrategy::Deletion {
+        return Ok(ElasticBuilt {
+            request: DeployRequest::delete(rule.uuid.clone()),
+            non_enterprise: false,
+        });
+    }
+    let compiled =
+        compiler::Elastic::compile(compile, rule, Some(table)).map_err(BuildError::Compile)?;
+    let non_enterprise = opentide_compile::elastic::rule_techniques(compile, rule)
+        .iter()
+        .any(|id| {
+            compile
+                .attack
+                .name(id)
+                .is_some_and(opentide_compile::attack::non_enterprise)
+        });
+    // The body the dry run shows for it.
+    let body = compiler::Elastic::body(&compiled);
+    let operation = if strategy == StatusStrategy::Disablement {
+        Operation::Disable
+    } else {
+        Operation::Update
+    };
+    let body = serde_json::to_vec(&body)
+        .map_err(|error| BuildError::Refused(format!("the compiled rule is not JSON: {error}")))?;
+    Ok(ElasticBuilt {
+        request: DeployRequest::new(rule.uuid.clone(), operation, body),
+        non_enterprise,
+    })
+}
+
+/// The request a Google SecOps rule sends: the plan's payload (the text, and
+/// the run state, run frequency and sections beside it), compiled as the dry
+/// run compiles it, under the id deployment state holds.
+///
+/// # Errors
+///
+/// The rule does not compile ([`BuildError::Compile`]), or the payload cannot
+/// be encoded ([`BuildError::Encode`]).
+pub fn google_secops_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, BuildError> {
+    let compiled =
+        compiler::GoogleSecops::compile(compile, rule, ()).map_err(BuildError::Compile)?;
+    let payload = compiler::GoogleSecops::body(&compiled);
+    let (operation, stored) = operation_of(action, strategy);
+    let body =
+        serde_json::to_vec(&payload).map_err(|error| BuildError::Encode(error.to_string()))?;
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        body,
+    ))
+}
+
+/// The request a SentinelOne rule sends, from the compiled *body*: the stored
+/// id addresses an update or a delete.
+#[must_use]
+pub fn sentinel_one_request(
+    rule: &opentide_compile::Rule,
+    action: &Planned,
+    body: &Json,
+) -> DeployRequest {
+    let compiled = || body.to_compact().into_bytes();
+    match action {
+        Planned::Delete(id) => DeployRequest::delete(id.clone()),
+        Planned::Update(id) => DeployRequest::new(id.clone(), Operation::Update, compiled()),
+        Planned::Create => DeployRequest::new(rule.uuid.clone(), Operation::Create, compiled()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
