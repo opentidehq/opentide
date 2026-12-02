@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **A completion, hover or signature help sent as a workspace pull begins is answered first.** A pull that finds a message already waiting stands aside before it reads the disk or checks a file; before, it yielded only after running 20 ms, by which time a pull at 5,000 rules was nearly done, so the completion waited for all of it ([#2502](https://github.com/opentidehq/opentide/issues/2502)).
