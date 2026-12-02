@@ -70,6 +70,7 @@ fn leaf<T>(hint: Option<&'static str>) -> Leaf {
 }
 
 /// Every model the binding wraps, as a class of `opentide._native.models`.
+#[expect(clippy::too_many_lines, reason = "the table of models: one row each")]
 fn models() -> Vec<Described> {
     use Identifier::{Inherent, No, Platform};
     macro_rules! models {

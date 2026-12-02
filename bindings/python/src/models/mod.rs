@@ -31,7 +31,7 @@ mod read;
 
 #[allow(unused_imports, reason = "the SDK's one table of error names, read by the binding's tests")]
 pub use error_types::sdk_error_type;
-pub use errors::{ValidationError, ValidationErrorClass};
+pub use errors::ValidationErrorClass;
 pub use generated::models;
 
 /// The module the classes say they belong to (`__module__`), which pickling

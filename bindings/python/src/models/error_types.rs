@@ -131,7 +131,7 @@ mod tests {
 
     /// The model crate's tests read the retired Pydantic models' recordings
     /// through a copy of this table; the two are one table.
-    #[path = "../../../../crates/opentide-schema/tests/support/mod.rs"]
+    #[path = "../../../../../../crates/opentide-schema/tests/support/mod.rs"]
     mod oracle;
 
     #[test]
