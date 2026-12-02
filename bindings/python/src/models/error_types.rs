@@ -1,30 +1,23 @@
-//! The Python binding layer of the model crate (UC-1.9, #815; ADR 0011).
+//! The pydantic-core error `type` the SDK's `ValidationError.errors()`
+//! reports for each of the engine's error codes ([`ErrorKind::name`],
+//! [`ExpectedType`], [`ValueRule`]). The SDK kept those names so that code
+//! written against Pydantic's `ValidationError` keeps working; the engine, the
+//! command line, the language server and MCP report the engine's codes.
+//! [`sdk_error_type`] is the only table in the product.
 //!
-//! `classes` (feature `python`) is the PyO3 surface: every model as a frozen
-//! Python class with the SDK's methods. This file holds the one thing that
-//! belongs to the SDK's vocabulary and not the engine's: the table from the
-//! engine's error codes ([`ErrorKind::name`], [`ExpectedType`],
-//! [`ValueRule`]) to the `type` that the SDK's `ValidationError.errors()`
-//! reports, which is pydantic-core's name for the same error. The SDK keeps
-//! those names so that code written against Pydantic's `ValidationError`
-//! keeps working; the engine, the CLI, the language server and MCP report the
-//! engine's codes. [`sdk_error_type`] is the only such table; nothing else in
-//! the workspace spells a pydantic-core error type.
-//!
-//! The table is pure Rust, so the tests that hold the conversion to the
-//! recorded results of the earlier models (`tests/oracle/`) read it without
-//! the `python` feature.
+//! The file reads nothing of Python, and the model crate's tests against the
+//! retired Pydantic models' recordings include it by path
+//! (`crates/opentide-schema/src/lib.rs`, its `tests/`): one table.
 
-use crate::error::{ErrorKind, ExpectedType, ValueRule};
-
-#[cfg(feature = "python")]
-mod classes;
-#[cfg(feature = "python")]
-pub use classes::*;
+use opentide_schema::error::{ErrorKind, ExpectedType, ValueRule};
 
 /// The pydantic-core error `type` the SDK reports for `kind`, or `None` for
 /// [`ErrorKind::Syntax`] and [`ErrorKind::Limit`] (the loader reports those
 /// before validation runs). A platform constraint's code is its own `type`.
+#[allow(
+    unreachable_patterns,
+    reason = "the enums are non_exhaustive: the wildcard arms are needed in the binding, and unreachable where the model crate's tests include this file"
+)]
 pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
     Some(match kind {
         ErrorKind::Syntax | ErrorKind::Limit => return None,
@@ -44,6 +37,9 @@ pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
             ExpectedType::UnicodeString => "string_unicode",
             ExpectedType::Variant => "union_type",
             ExpectedType::VocabList => "vocab_list_type",
+            // A code added after this table: its own name, until it has a row
+            // (the test below lists every current code).
+            other => other.code(),
         },
         ErrorKind::InvalidValue(rule) => match rule {
             ValueRule::Invalid => "value_error",
@@ -59,14 +55,17 @@ pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
             ValueRule::TooDeep => "recursion_loop",
             ValueRule::IntegerOutOfRange => "int_parsing_size",
             ValueRule::SentinelTechnique => "sentinel_attack_technique",
+            other => other.code(),
         },
         ErrorKind::Constraint(code) => code,
+        other => return other.name(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_schema::error::{ErrorKind, ExpectedType, ValueRule};
 
     /// The names `ValidationError.errors()` has always reported, byte for
     /// byte, one per engine code.

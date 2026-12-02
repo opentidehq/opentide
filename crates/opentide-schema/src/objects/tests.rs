@@ -31,7 +31,7 @@ fn messages(errors: &[crate::SchemaError]) -> Vec<(String, Option<&'static str>,
         .map(|e| {
             (
                 e.field_path().join("."),
-                crate::python::sdk_error_type(e.kind),
+                crate::support::sdk_error_type(e.kind),
                 e.message.clone(),
             )
         })
@@ -459,7 +459,7 @@ fn rule_1_0_threat_and_objective_reject_reviewed() {
     let errors = read::<RuleV1_0>(&text).unwrap_err();
     assert_eq!(errors[0].field_path(), ["metadata", "reviewed"]);
     assert_eq!(
-        crate::python::sdk_error_type(errors[0].kind),
+        crate::support::sdk_error_type(errors[0].kind),
         Some("extra_forbidden")
     );
     for schema in ["rule::1.0", "threat::1.0", "objective::1.0"] {

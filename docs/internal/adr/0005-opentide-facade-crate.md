@@ -34,3 +34,7 @@ Its rationale, from the plan: one API for Rust, Python and TypeScript. Internal 
 
 - Plan: [§1 Decisions](https://github.com/opentidehq/opentide/blob/docs/unified-core-plan/docs/internal/unified-core.md#1-decisions), [§4 Target architecture](https://github.com/opentidehq/opentide/blob/docs/unified-core-plan/docs/internal/unified-core.md#4-target-architecture) (crates and the facade API), [§5 Correctness strategy](https://github.com/opentidehq/opentide/blob/docs/unified-core-plan/docs/internal/unified-core.md#5-correctness-strategy) (5.4 and 5.5), [§6 Work plan](https://github.com/opentidehq/opentide/blob/docs/unified-core-plan/docs/internal/unified-core.md#6-work-plan) (Phase 5), [§8 Distribution](https://github.com/opentidehq/opentide/blob/docs/unified-core-plan/docs/internal/unified-core.md#8-distribution).
 - PRs [#846](https://github.com/opentidehq/opentide/pull/846) (the name) and [#848](https://github.com/opentidehq/opentide/pull/848) (the layer table and the lints).
+
+## Amendment (ADR 0018, #2498)
+
+`bindings/python` also depends on `opentide-schema`, by path: its classes wrap the models class by class, and the facade re-exports only the part of the model crate its own API names. The layer table says so for that one crate (`also_may_depend_on` in `xtask/layers.toml`), not for the bindings layer, so the other bindings stay on the facade alone. In return no crate but the Python binding and xtask may depend on PyO3 (`forbid_external`).
