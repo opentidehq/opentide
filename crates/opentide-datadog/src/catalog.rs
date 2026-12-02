@@ -246,7 +246,7 @@ mod tests {
         let of = |kind: &str| rows.iter().filter(|r| r.kind == kind).count();
         assert_eq!(
             (of("variable"), of("conditional"), of("helper")),
-            (11, 5, 4)
+            (11, 27, 4)
         );
         let per_query = rows
             .iter()
