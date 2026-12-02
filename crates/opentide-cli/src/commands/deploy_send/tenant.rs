@@ -133,6 +133,14 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         let call_fails_tenant = self.call_fails_tenant;
         self.sender
             .block(async { Ok(deployer.deploy(context, request).await) })
+            // State follows the operation asked for: a plugin sets the one it
+            // answers with, and may set another. A built-in deployer echoes it.
+            .map(|answer| {
+                answer.map(|mut done| {
+                    done.operation = request.operation;
+                    done
+                })
+            })
             .unwrap_or_else(|error| {
                 let mut failed = DeployError::from(error);
                 if call_fails_tenant {
