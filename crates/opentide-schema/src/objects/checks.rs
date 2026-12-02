@@ -43,6 +43,9 @@ pub struct Violation {
     pub message: String,
     /// The error `ctx`, each value as text.
     pub context: Vec<(&'static str, String)>,
+    /// The codes a coded before-validator found ([`SchemaError::codes`]),
+    /// sorted; empty for every other refusal.
+    pub codes: Vec<&'static str>,
 }
 
 impl Violation {
@@ -54,16 +57,25 @@ impl Violation {
             kind: "value_error",
             message: text.clone(),
             context: vec![("error", text)],
+            codes: Vec::new(),
         }
+    }
+
+    /// The same refusal, carrying the `codes` of a coded model validator.
+    #[must_use]
+    pub(crate) fn with_codes(mut self, codes: impl IntoIterator<Item = &'static str>) -> Self {
+        self.codes = codes.into_iter().collect();
+        self
     }
 
     /// Reports it in `cx`, about `node`.
     pub fn report(&self, node: &Node, cx: &mut Context) {
-        cx.error_with(
+        cx.error_coded(
             ErrorKind::InvalidValue(self.kind),
             self.message.clone(),
             node,
             &self.context,
+            &self.codes,
         );
     }
 
@@ -94,6 +106,7 @@ pub fn check_single_vocab_name(value: &str) -> Result<(), Violation> {
                  its own item"
             ),
             context: vec![("value", value.to_owned())],
+            codes: Vec::new(),
         })
     } else {
         Ok(())
@@ -113,6 +126,7 @@ pub fn check_at_least_one(length: usize) -> Result<(), Violation> {
                 ("min_length", "1".to_owned()),
                 ("actual_length", length.to_string()),
             ],
+            codes: Vec::new(),
         })
     }
 }
