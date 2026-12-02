@@ -275,25 +275,25 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             format!("{SIGMA}    surprise: 1\n"),
             "surprise",
-            "Extra inputs are not permitted",
+            "unknown field",
         ),
         (
             format!("{SIGMA}    tags: attack.execution\n"),
             "tags",
-            "Input should be a valid list",
+            "expected a list",
         ),
-        (nameless, "sigma.selections.0.name", "Field required"),
-        (no_condition, "sigma.condition", "Field required"),
         (
-            bad_value,
-            "sigma.selections.0.value.0",
-            "Input should be a valid string",
+            nameless,
+            "sigma.selections.0.name",
+            "missing required field",
         ),
-        (one_arch, "yara.meta.arch", "Input should be a valid list"),
+        (no_condition, "sigma.condition", "missing required field"),
+        (bad_value, "sigma.selections.0.value.0", "expected a string"),
+        (one_arch, "yara.meta.arch", "expected a list"),
         (
             YARA.replace("        context: [file]\n", ""),
             "yara.meta.context",
-            "Field required",
+            "missing required field",
         ),
     ] {
         let error = compiled(&rule("STAGING", "", &block)).unwrap_err();

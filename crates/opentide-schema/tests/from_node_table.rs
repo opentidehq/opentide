@@ -190,7 +190,7 @@ fn error_json(error: &SchemaError) -> Json {
     json!({
         "type": opentide_schema::python::sdk_error_type(error.kind),
         "field_path": error.field_path(),
-        "msg": error.message,
+        "msg": opentide_schema::python::sdk_message(error),
         "input": error.input,
         "ctx": error.context,
         "span": error.span.as_ref().map(|s| json!([s.line, s.column, s.end_column, s.found])),

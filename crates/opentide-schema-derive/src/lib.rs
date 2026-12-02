@@ -10,7 +10,7 @@
 //! | `#[serde(deny_unknown_fields)]` | a closed model: an unused key is `unknown_key` |
 //! | `#[serde(rename = "x")]` | the key, looked up first |
 //! | `#[serde(alias = "y")]` | another key the field takes |
-//! | `#[serde(default)]`, `#[serde(default = "path")]` | a missing key is the default, not "Field required" |
+//! | `#[serde(default)]`, `#[serde(default = "path")]` | a missing key is the default, not "missing required field" |
 //! | `#[serde(rename_all = "...")]` on a unit enum | the variants' values |
 //!
 //! and its own, `#[from_node(...)]`:
@@ -289,7 +289,7 @@ fn expand_struct(
         }
         if is_option(ty) && !field_serde.iter().any(|item| item.key == "default") {
             // serde reads a missing `Option` as `None`; the conversion would
-            // report "Field required". Saying which is meant keeps them one.
+            // report "missing required field". Saying which is meant keeps them one.
             return Err(syn::Error::new(
                 field.span(),
                 "an Option field needs #[serde(default)]: serde reads a missing one as None",

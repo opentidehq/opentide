@@ -14,7 +14,7 @@ names opentide-schema's paths, so only opentide-schema uses it (`xtask/layers.to
 
 ## Invariants
 
-- The generated code reports errors as Pydantic did (`extra_forbidden`, "Field required",
+- The generated code reports errors as Pydantic did (`extra_forbidden`, "missing required field",
   `literal_error`, ...): a change to the expansion is a change to what `opentide validate`
   reports.
 - A wrong attribute is a compile error with a span (`syn::Error`), never a panic.

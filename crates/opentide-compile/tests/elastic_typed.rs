@@ -85,22 +85,18 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             "    status: STAGING\n    type: query\n    surprise: 1\n",
             "surprise",
-            "Extra inputs are not permitted",
+            "unknown field",
         ),
         (
             "    type: query\n    query: a:b\n",
             "status",
-            "Field required",
+            "missing required field",
         ),
-        (
-            "    status: STAGING\n    type: sql\n",
-            "type",
-            "Input should be",
-        ),
+        ("    status: STAGING\n    type: sql\n", "type", "expected"),
         (
             "    status: STAGING\n    type: query\n    index: logs-*\n",
             "index",
-            "Input should be a valid list",
+            "expected a list",
         ),
         (
             "    status: STAGING\n    type: query\n    risk: 47.5\n",
@@ -110,17 +106,17 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             "    status: STAGING\n    type: query\n    scheduling:\n      interval: null\n",
             "scheduling.interval",
-            "Input should be a valid string",
+            "expected a string",
         ),
         (
             "    status: STAGING\n    type: threshold\n    threshold:\n      field: [a]\n",
             "threshold.value",
-            "Field required",
+            "missing required field",
         ),
         (
             "    status: STAGING\n    type: query\n    filters:\n      - field: f\n        value: 5\n",
             "filters.0.value",
-            "Input should be a valid string",
+            "expected a string",
         ),
     ] {
         let error = compile(block, &elastic::Setup::none()).unwrap_err();

@@ -11,11 +11,16 @@
 //! engine's codes. [`sdk_error_type`] is the only table; nothing else in the
 //! workspace spells a pydantic-core error type.
 //!
+//! The messages are mapped the same way: [`sdk_message`] gives the text
+//! pydantic-core writes for the errors whose engine message is one of
+//! [`crate::from_node::messages`], and the engine's own message for the rest.
+//!
 //! The mapping is pure Rust, so the tests that compare the conversion with
 //! the retired Python models' recordings (`tests/oracle/`) read it without
 //! the `python` feature.
 
-use crate::error::{ErrorKind, ExpectedType, ValueRule};
+use crate::error::{ErrorKind, ExpectedType, SchemaError, ValueRule};
+use crate::from_node::messages;
 
 #[cfg(feature = "python")]
 mod classes;
@@ -62,6 +67,71 @@ pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
         },
         ErrorKind::Constraint(code) => code,
     })
+}
+
+/// The `msg` the SDK's `ValidationError.errors()` reports for `error`:
+/// pydantic-core's wording for an error the engine words with one of its
+/// [`messages`] (the variable parts read back from `error.context`), and the
+/// engine's message as it is for every other (a validator's own text, a
+/// platform constraint, a union's `expected ...`).
+pub fn sdk_message(error: &SchemaError) -> String {
+    let message = error.message.as_str();
+    let context = |key: &str| error.context.get(key).map(String::as_str);
+    let fixed = |engine: &str, sdk: &str| (message == engine).then(|| sdk.to_owned());
+    let sdk = match error.kind {
+        ErrorKind::Missing => fixed(messages::FIELD_REQUIRED, "Field required"),
+        ErrorKind::UnknownKey => fixed(messages::EXTRA_FORBIDDEN, "Extra inputs are not permitted"),
+        ErrorKind::InvalidType(expected) => match expected {
+            ExpectedType::String => fixed(messages::STRING_TYPE, "Input should be a valid string"),
+            ExpectedType::Integer => fixed(messages::INT_TYPE, "Input should be a valid integer"),
+            ExpectedType::Number => fixed(messages::FLOAT_TYPE, "Input should be a valid number"),
+            ExpectedType::Bool => fixed(messages::BOOL_TYPE, "Input should be a valid boolean"),
+            ExpectedType::List => fixed(messages::LIST_TYPE, "Input should be a valid list"),
+            ExpectedType::Mapping => {
+                fixed(messages::DICT_TYPE, "Input should be a valid dictionary")
+            }
+            ExpectedType::MappingKey => fixed(messages::INVALID_KEY, "Keys should be strings"),
+            ExpectedType::IntegerText => fixed(
+                messages::INT_TEXT,
+                "Input should be a valid integer, unable to parse string as an integer",
+            ),
+            ExpectedType::Model => context("class_name")
+                .filter(|class| message == messages::model_type(class))
+                .map(|class| format!("Input should be a valid dictionary or instance of {class}")),
+            ExpectedType::Instance => context("class")
+                .filter(|class| message == messages::instance_of(class))
+                .map(|class| format!("Input should be an instance of {class}")),
+            _ => None,
+        },
+        ErrorKind::InvalidValue(rule) => match rule {
+            ValueRule::NotLiteral | ValueRule::NotMember => context("expected")
+                .filter(|expected| message == messages::expected_value(expected))
+                .map(|expected| format!("Input should be {expected}")),
+            ValueRule::TooFewItems => {
+                let found = context("actual_length")
+                    .and_then(|length| length.parse().ok())
+                    .unwrap_or(0);
+                (message == messages::at_least_one_item(found)).then(|| {
+                    format!("List should have at least 1 item after validation, not {found}")
+                })
+            }
+            ValueRule::TextTooShort => fixed(
+                messages::NOT_EMPTY,
+                "String should have at least 1 character",
+            ),
+            ValueRule::NotGreater => fixed(messages::ABOVE_ZERO, "Input should be greater than 0"),
+            ValueRule::BelowMinimum => fixed(
+                messages::ZERO_OR_MORE,
+                "Input should be greater than or equal to 0",
+            ),
+            ValueRule::PatternMismatch => context("pattern")
+                .filter(|pattern| message == messages::pattern(pattern))
+                .map(|pattern| format!("String should match pattern {pattern:?}")),
+            _ => None,
+        },
+        _ => None,
+    };
+    sdk.unwrap_or_else(|| error.message.clone())
 }
 
 #[cfg(test)]

@@ -220,7 +220,7 @@ impl FromNode for TreatAsThreat {
         }
         cx.error_with(
             ErrorKind::InvalidValue(ValueRule::NotLiteral),
-            format!("Input should be {TREAT_AS_THREAT_EXPECTED}"),
+            crate::from_node::messages::expected_value(TREAT_AS_THREAT_EXPECTED),
             node,
             &[("expected", TREAT_AS_THREAT_EXPECTED.to_owned())],
         );

@@ -98,7 +98,7 @@ exit: 1
         "fix": null,
         "help": "write false, \"Malicious\" or \"Suspicious\"",
         "line": 37,
-        "message": "Input should be False, 'Malicious' or 'Suspicious'",
+        "message": "expected False, 'Malicious' or 'Suspicious'",
         "object_type": "rule",
         "object_uuid": "00000000-0000-4000-8003-000000000004",
         "path": "objects/rules/rule-0004-sentinel-one-s1ql.yaml",

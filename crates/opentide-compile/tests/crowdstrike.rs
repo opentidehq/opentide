@@ -160,30 +160,38 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             format!("{}    surprise: 1\n", minimal()),
             "surprise",
-            "Extra inputs are not permitted",
+            "unknown field",
         ),
         (
             format!("{}    contributors: Analyst\n", minimal()),
             "contributors",
-            "Input should be a valid list",
+            "expected a list",
         ),
-        (format!("{DETAILS}{SCHEDULE}"), "query", "Field required"),
+        (
+            format!("{DETAILS}{SCHEDULE}"),
+            "query",
+            "missing required field",
+        ),
         (
             format!("{QUERY}{DETAILS}    schedule:\n      frequency: 1h\n"),
             "schedule.lookback",
-            "Field required",
+            "missing required field",
         ),
         (
             format!("{QUERY}{DETAILS}    schedule:\n      lookback: 2h\n"),
             "schedule.frequency",
-            "Field required",
+            "missing required field",
         ),
         (
             format!("{QUERY}    details:\n      trigger: summary\n{SCHEDULE}"),
             "details.outcome",
-            "Field required",
+            "missing required field",
         ),
-        (format!("{QUERY}{SCHEDULE}"), "details", "Field required"),
+        (
+            format!("{QUERY}{SCHEDULE}"),
+            "details",
+            "missing required field",
+        ),
     ] {
         let error = compiled(&rule("", &block)).unwrap_err();
         let at: Vec<&str> = ["configurations", "crowdstrike"]

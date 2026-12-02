@@ -195,7 +195,7 @@ impl FromNode for Flavor {
         let expected = "'github', 'gitlab', 'azure_devops' or 'generic'";
         cx.error_with(
             ErrorKind::InvalidValue(ValueRule::NotMember),
-            format!("Input should be {expected}"),
+            crate::from_node::messages::expected_value(expected),
             node,
             &[("expected", expected.to_owned())],
         );

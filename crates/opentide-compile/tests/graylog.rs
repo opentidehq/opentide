@@ -500,8 +500,8 @@ fn a_value_the_check_refuses_does_not_hide_a_shape_error() {
         "{error}"
     );
     for part in [
-        "configurations.graylog.alert: Input should be a valid boolean",
-        "configurations.graylog.surprisé: Extra inputs are not permitted",
+        "configurations.graylog.alert: expected a boolean",
+        "configurations.graylog.surprisé: unknown field",
     ] {
         assert!(error.reason.contains(part), "{part} not in {error}");
     }

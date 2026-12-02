@@ -242,29 +242,24 @@ fn refused(text: &str) -> opentide_compile::CompileError {
 #[test]
 fn a_block_the_model_refuses_fails_at_its_field() {
     for (alert, extra, field, reason) in [
-        (
-            "",
-            "    surprise: 1\n",
-            "surprise",
-            "Extra inputs are not permitted",
-        ),
+        ("", "    surprise: 1\n", "surprise", "unknown field"),
         (
             "    alert:\n      grouping: merged\n",
             "",
             "alert.grouping",
-            "Input should be",
+            "expected",
         ),
         (
             "",
             "    incident:\n      exclude_from_correlation: 'yes'\n",
             "incident.exclude_from_correlation",
-            "Input should be a valid boolean",
+            "expected a boolean",
         ),
         (
             "    alert:\n      techniques: T1059\n",
             "",
             "alert.techniques",
-            "Input should be a valid list",
+            "expected a list",
         ),
     ] {
         let text = format!("{}{extra}", minimal("", alert));
@@ -304,7 +299,7 @@ fn a_block_the_model_refuses_fails_at_its_field() {
     assert!(
         error
             .reason
-            .contains("configurations.microsoft_defender.schedule: Field required"),
+            .contains("configurations.microsoft_defender.schedule: missing required field"),
         "{error}"
     );
 }

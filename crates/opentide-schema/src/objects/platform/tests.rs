@@ -16,7 +16,13 @@ fn errors(platform: &str, block: &Json) -> String {
         Ok(_) => String::new(),
         Err(ParseError::Invalid(errors)) => errors
             .iter()
-            .map(|error| format!("{}: {}", error.field_path().join("."), error.message))
+            .map(|error| {
+                format!(
+                    "{}: {}",
+                    error.field_path().join("."),
+                    crate::python::sdk_message(error)
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n"),
         Err(ParseError::UnknownPlatform(message)) => message,
@@ -1128,7 +1134,7 @@ fn garde_runs_the_named_checks_and_the_field_checks() {
         report.contains("SysdigConfig validation failed with code(s): sysdig_priority"),
         "{report}"
     );
-    assert!(report.contains("greater than or equal to 0"), "{report}");
+    assert!(report.contains("must be 0 or more"), "{report}");
 
     let PlatformConfig::Elastic(mut elastic) = valid("elastic", &elastic_base()) else {
         unreachable!()

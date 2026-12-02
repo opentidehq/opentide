@@ -421,22 +421,14 @@ fn search_body_writes_utc() {
 #[test]
 fn a_block_the_model_refuses_fails_at_its_field() {
     for (extra, field, reason) in [
-        (
-            "    test_mode: 'yes'\n",
-            "test_mode",
-            "Input should be a valid boolean",
-        ),
-        (
-            "    surprisé: 😀\n",
-            "surprisé",
-            "Extra inputs are not permitted",
-        ),
-        ("    severity: urgent\n", "severity", "Input should be"),
-        ("    outcome: page\n", "outcome", "Input should be"),
+        ("    test_mode: 'yes'\n", "test_mode", "expected a boolean"),
+        ("    surprisé: 😀\n", "surprisé", "unknown field"),
+        ("    severity: urgent\n", "severity", "expected"),
+        ("    outcome: page\n", "outcome", "expected"),
         (
             "    email:\n      recipients: soc@example.com\n",
             "email.recipients",
-            "Input should be a valid list",
+            "expected a list",
         ),
     ] {
         let text = block_rule(&format!("{ONE_SEQUENCE}{extra}"), "");
@@ -574,9 +566,9 @@ fn a_status_that_is_not_text_is_refused_at_its_field() {
     for (status, named) in [
         (
             "    status: true\n",
-            "configurations.exabeam.status: Input should be a valid string",
+            "configurations.exabeam.status: expected a string",
         ),
-        ("", "configurations.exabeam.status: Field required"),
+        ("", "configurations.exabeam.status: missing required field"),
     ] {
         let text = block_rule(ONE_SEQUENCE, "").replace("    status: STAGING\n", status);
         let error = with_rule(&text, UUID, |cx, rule| {

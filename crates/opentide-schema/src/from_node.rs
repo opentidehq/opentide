@@ -41,30 +41,62 @@ use crate::error::{ErrorKind, ExpectedType, PathSegment, SchemaError, ValueRule}
 use crate::node::{Document, Entry, Mark, Node, Value};
 use crate::pins::Pins;
 
-/// The messages the conversion reports.
+/// The messages the engine reports for the errors it names by kind: its own
+/// words, one per code. A host that words them differently (the Python SDK's
+/// `ValidationError.errors()`) maps from these in `crate::python`.
 pub mod messages {
     /// `missing_field`.
-    pub const FIELD_REQUIRED: &str = "Field required";
+    pub const FIELD_REQUIRED: &str = "missing required field";
     /// `unknown_key`.
-    pub const EXTRA_FORBIDDEN: &str = "Extra inputs are not permitted";
+    pub const EXTRA_FORBIDDEN: &str = "unknown field";
     /// `invalid_mapping_key`: a mapping key that is not a string, on a model.
-    pub const INVALID_KEY: &str = "Keys should be strings";
+    pub const INVALID_KEY: &str = "keys must be strings";
     /// `expected_string`.
-    pub const STRING_TYPE: &str = "Input should be a valid string";
+    pub const STRING_TYPE: &str = "expected a string";
     /// `expected_integer`.
-    pub const INT_TYPE: &str = "Input should be a valid integer";
+    pub const INT_TYPE: &str = "expected an integer";
     /// `expected_number`.
-    pub const FLOAT_TYPE: &str = "Input should be a valid number";
+    pub const FLOAT_TYPE: &str = "expected a number";
     /// `expected_bool`.
-    pub const BOOL_TYPE: &str = "Input should be a valid boolean";
+    pub const BOOL_TYPE: &str = "expected a boolean";
     /// `expected_list`.
-    pub const LIST_TYPE: &str = "Input should be a valid list";
+    pub const LIST_TYPE: &str = "expected a list";
     /// `expected_mapping`.
-    pub const DICT_TYPE: &str = "Input should be a valid dictionary";
+    pub const DICT_TYPE: &str = "expected a mapping";
+    /// `unparsable_integer`.
+    pub const INT_TEXT: &str = "expected an integer, found text that is not one";
+    /// `text_too_short`: a string that must not be empty.
+    pub const NOT_EMPTY: &str = "must not be empty";
+    /// `not_greater`: a number that must be above 0.
+    pub const ABOVE_ZERO: &str = "must be greater than 0";
+    /// `below_minimum`: a number that must be 0 or more.
+    pub const ZERO_OR_MORE: &str = "must be 0 or more";
+    /// `not_a_literal`: the literal `true`.
+    pub const EXPECTED_TRUE: &str = "expected true";
 
     /// `expected_model`, for the class `class_name`.
     pub fn model_type(class_name: &str) -> String {
-        format!("Input should be a valid dictionary or instance of {class_name}")
+        format!("expected a mapping ({class_name})")
+    }
+
+    /// `expected_instance`, for the class `class_name`.
+    pub fn instance_of(class_name: &str) -> String {
+        format!("expected a {class_name}")
+    }
+
+    /// `not_a_literal`, `not_a_member`: `expected` is [`expected`]'s list.
+    pub fn expected_value(expected: &str) -> String {
+        format!("expected {expected}")
+    }
+
+    /// `too_few_items`: a list that needs at least one item.
+    pub fn at_least_one_item(found: usize) -> String {
+        format!("needs at least 1 item, found {found}")
+    }
+
+    /// `pattern_mismatch`.
+    pub fn pattern(pattern: &str) -> String {
+        format!("must match the pattern {pattern:?}")
     }
 
     /// The expected values, quoted: `'a'`, `'a' or 'b'`, `'a', 'b' or 'c'`
@@ -344,7 +376,7 @@ pub fn model_entries<'n>(
 
 /// What a missing key means for a field.
 pub enum Missing<T> {
-    /// `missing`: "Field required".
+    /// `missing`: "missing required field".
     Required,
     /// The field's default.
     Default(fn() -> T),
@@ -471,7 +503,7 @@ pub fn enum_value<T: Copy>(
     };
     cx.error_with(
         kind,
-        format!("Input should be {expected}"),
+        messages::expected_value(&expected),
         node,
         &[("expected", expected.clone())],
     );

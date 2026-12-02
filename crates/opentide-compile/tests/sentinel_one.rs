@@ -184,22 +184,22 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             format!("{SINGLE}    surprise: 1\n"),
             "surprise",
-            "Extra inputs are not permitted",
+            "unknown field",
         ),
         (
             SINGLE.replace("Single Event", "Sequence"),
             "condition.type",
-            "Input should be",
+            "expected",
         ),
         (
             format!("{SINGLE}    response:\n      treat_as_threat: yes\n      network_quarantine: true\n"),
             "response.treat_as_threat",
-            "Input should be False, 'Malicious' or 'Suspicious'",
+            "expected False, 'Malicious' or 'Suspicious'",
         ),
         (
             format!("{SINGLE}    response:\n      treat_as_threat: Malicious\n"),
             "response.network_quarantine",
-            "Field required",
+            "missing required field",
         ),
         (
             "    condition:\n      type: Correlation\n      correlation:\n        entity: host\n        \
@@ -207,9 +207,9 @@ fn a_block_the_model_refuses_fails_at_its_field() {
              matches_required: many\n"
                 .to_owned(),
             "condition.correlation.sub_queries.0.matches_required",
-            "Input should be a valid integer",
+            "expected an integer",
         ),
-        (String::new(), "condition", "Field required"),
+        (String::new(), "condition", "missing required field"),
     ] {
         let error = compiled(&rule("", &block), SITE).unwrap_err();
         let at: Vec<&str> = ["configurations", "sentinel_one"]

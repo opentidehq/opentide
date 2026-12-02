@@ -26,7 +26,7 @@ exit: 1
       "action": "failed",
       "integration": "misp",
       "notes": [
-        "metadata.pap: Extra inputs are not permitted"
+        "metadata.pap: unknown field"
       ],
       "object_uuid": "00000000-0000-4000-8048-000000000002",
       "reason": "validation_error",

@@ -196,22 +196,18 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             "    run_frequency: LIVE\n    alerting: 'yes'\n",
             "alerting",
-            "Input should be a valid boolean",
+            "expected a boolean",
         ),
-        (
-            "    run_frequency: HOURLY\n",
-            "run_frequency",
-            "Input should be",
-        ),
+        ("    run_frequency: HOURLY\n", "run_frequency", "expected"),
         (
             "    run_frequency: LIVE\n    schedule:\n      ensure_enrichment_completeness: é\n",
             "schedule.ensure_enrichment_completeness",
-            "Input should be a valid boolean",
+            "expected a boolean",
         ),
         (
             "    run_frequency: LIVE\n    surprisé: 😀\n",
             "surprisé",
-            "Extra inputs are not permitted",
+            "unknown field",
         ),
     ] {
         let text = fixture.replace("    run_frequency: LIVE\n", written);

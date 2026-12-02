@@ -710,7 +710,7 @@ pub fn block_findings(raw: &Node) -> Vec<Finding> {
 
 /// The codes of [`block_findings`], sorted: what the named check
 /// `graylog_constraints` finds on a block with a `status` (a block without
-/// one is left to the field: a missing status is "Field required").
+/// one is left to the field: a missing status is "missing required field").
 pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
     findings(raw)
         .into_iter()

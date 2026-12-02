@@ -136,29 +136,33 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         (
             "    status: STAGING\n    query: index=main\n    surprise: 1\n",
             "surprise",
-            "Extra inputs are not permitted",
+            "unknown field",
         ),
-        ("    query: index=main\n", "status", "Field required"),
-        ("    status: STAGING\n", "query", "Field required"),
+        (
+            "    query: index=main\n",
+            "status",
+            "missing required field",
+        ),
+        ("    status: STAGING\n", "query", "missing required field"),
         (
             "    status: STAGING\n    query: index=main\n    trigger:\n      threshold: '5'\n",
             "trigger.threshold",
-            "Input should be a valid integer",
+            "expected an integer",
         ),
         (
             "    status: STAGING\n    query: index=main\n    scheduling:\n      schedule:\n        frequency: 15\n",
             "scheduling.schedule.frequency",
-            "Input should be a valid string",
+            "expected a string",
         ),
         (
             "    status: STAGING\n    query: index=main\n    actions:\n      email:\n        send_csv: 'yes'\n",
             "actions.email.send_csv",
-            "Input should be a valid boolean",
+            "expected a boolean",
         ),
         (
             "    status: STAGING\n    query: index=main\n    actions:\n      risk:\n        risk_objects:\n          - {field: user, type: user}\n",
             "actions.risk.risk_objects.0.score",
-            "Field required",
+            "missing required field",
         ),
         (
             "    status: STAGING\n    query: index=main\n    advanced:\n      custom: [a, b]\n",

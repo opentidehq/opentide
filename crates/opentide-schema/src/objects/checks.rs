@@ -120,7 +120,7 @@ pub fn check_at_least_one(length: usize) -> Result<(), Violation> {
     } else {
         Err(Violation {
             kind: ValueRule::TooFewItems,
-            message: format!("List should have at least 1 item after validation, not {length}"),
+            message: messages::at_least_one_item(length),
             context: vec![
                 ("field_type", "List".to_owned()),
                 ("min_length", "1".to_owned()),
@@ -430,7 +430,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 Value::Str(text) => text.parse::<i64>().ok().or_else(|| {
                     cx.error(
                         ErrorKind::InvalidType(ExpectedType::IntegerText),
-                        "Input should be a valid integer, unable to parse string as an integer",
+                        messages::INT_TEXT,
                         &entry.key,
                     );
                     None
@@ -635,10 +635,7 @@ mod tests {
         assert_eq!(check_at_least_one(1), Ok(()));
         let short = check_at_least_one(0).unwrap_err();
         assert_eq!(short.kind, ValueRule::TooFewItems);
-        assert_eq!(
-            short.message,
-            "List should have at least 1 item after validation, not 0"
-        );
+        assert_eq!(short.message, "needs at least 1 item, found 0");
     }
 
     #[test]
