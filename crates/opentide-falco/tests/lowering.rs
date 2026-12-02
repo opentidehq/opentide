@@ -92,9 +92,8 @@ fn the_parser_decides_where_libsinsp_lexes_otherwise() {
         // A number operator's value that is not one number.
         "proc.pid > 1e5",
         r#"proc.pid > "5""#,
-        // An escape libsinsp refuses; a first list item it drops.
+        // An escape libsinsp refuses.
         r#"proc.name = "\q""#,
-        r#"proc.name in ("\q")"#,
         // libsinsp's blanks are not the tree's.
         "proc.name = a\x0cand b",
         "not\x08(a)",
@@ -108,4 +107,15 @@ fn the_parser_decides_where_libsinsp_lexes_otherwise() {
         assert_eq!(debug_lower(text), None, "{text:?}");
     }
     assert!(debug_lower(&format!("{}a{}", "(".repeat(12), ")".repeat(12))).is_some());
+}
+
+/// A list's first item with an escape libsinsp refuses is dropped: libsinsp
+/// catches the failure past the string, and the list is empty (#1612).
+#[test]
+fn a_first_list_item_libsinsp_drops_is_an_empty_list() {
+    for text in [r#"proc.name in ("\q")"#, r"proc.name = anyof ('a\x4')"] {
+        let lowered = debug_lower(text);
+        assert!(lowered.is_some(), "{text:?}");
+        assert_eq!(lowered, parse(text).ok(), "{text:?}");
+    }
 }

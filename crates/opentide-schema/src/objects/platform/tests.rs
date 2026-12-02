@@ -20,7 +20,7 @@ fn errors(platform: &str, block: &Json) -> String {
                 format!(
                     "{}: {}",
                     error.field_path().join("."),
-                    crate::python::sdk_message(error)
+                    crate::support::sdk_message(error)
                 )
             })
             .collect::<Vec<_>>()

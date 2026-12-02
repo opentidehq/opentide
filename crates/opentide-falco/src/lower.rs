@@ -11,11 +11,8 @@
 //! - a backspace, vertical tab or form feed (libsinsp's blanks and its POSIX
 //!   spaces are not the tree's whitespace);
 //! - a word operator with no blank after it;
-//! - a field argument with blanks inside its brackets, or longer than
-//!   libsinsp lexes it;
+//! - a field argument longer than libsinsp lexes it;
 //! - `or(` before an `and`, which libsinsp's `or` loop does not read;
-//! - a number operator's value that is not one number;
-//! - a quoted string libsinsp refuses to unescape;
 //! - a tuning's fragment, and nesting past [`MAX_NESTING`].
 //!
 //! Each step stands for the function of `parser.rs` it names and moves the
@@ -356,12 +353,6 @@ impl Lower<'_> {
     /// `parse_optional_field_arg`: nothing between its brackets but the
     /// argument.
     fn field_argument(&mut self, a: &ast::FieldArgument) -> Option<String> {
-        if a.syntax()
-            .children_with_tokens()
-            .any(|e| e.kind() == K::Whitespace)
-        {
-            return None;
-        }
         self.token(a.l_brack_token())?;
         let arg = match (a.quoted_string_token(), a.argument_value()) {
             (Some(quoted), None) => {
@@ -485,8 +476,8 @@ impl Lower<'_> {
         let start = self.pos;
         match operand {
             ast::Operand::BareString(b) => {
+                // The tree holds one number after a number operator.
                 let text = b.syntax().text().to_string();
-                is_number(text.as_bytes()).then_some(())?;
                 self.node(b)?;
                 Some(Expr::Value(text, self.span(start)))
             }
@@ -551,9 +542,18 @@ impl Lower<'_> {
         let start = self.pos;
         let mut values = Vec::new();
         self.token(list.l_paren_token())?;
-        for e in kids(list.syntax()).skip(1) {
+        for (i, e) in kids(list.syntax()).skip(1).enumerate() {
             self.blank();
             let item = match e {
+                // libsinsp catches the first item's failure, past the string
+                // `lex_quoted_str` read: the list is empty (the tree takes
+                // this only with the `)` touching the string).
+                NodeOrToken::Token(t)
+                    if i == 0 && t.kind() == K::QuotedString && unescaped(&t).is_none() =>
+                {
+                    self.token(Some(t))?;
+                    continue;
+                }
                 NodeOrToken::Token(t) if t.kind() == K::Comma => {
                     self.token(Some(t))?;
                     continue;

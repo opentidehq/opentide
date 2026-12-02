@@ -140,17 +140,6 @@ macro_rules! model {
         #[garde(allow_unvalidated)]
         #[schemars(rename = $model, description = "")]
         #[from_node(model = $model)]
-        #[cfg_attr(
-            feature = "python",
-            pyo3::pyclass(frozen, get_all, eq, name = $model, module = "opentide._native.models")
-        )]
-        #[cfg_attr(
-            feature = "python",
-            expect(
-                clippy::unsafe_derive_deserialize,
-                reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-            )
-        )]
         pub struct $name { $($body)* }
     };
 }
@@ -310,8 +299,6 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "GraylogConfig", description = "")]
     #[from_node(model = "GraylogConfig", before = "raw_block")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "GraylogConfig", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct GraylogConfig ["platform::graylog::1.0"] {
         /// A Graylog search query, in the Graylog dialect
         #[schemars(extend(

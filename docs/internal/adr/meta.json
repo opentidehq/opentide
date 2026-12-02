@@ -19,6 +19,7 @@
     "0015-languages-and-dialects",
     "0016-tide-into-analysis",
     "0017-language-crate-layout",
+    "0018-python-binding-outside-the-model-crate",
     "0019-node-arena"
   ]
 }

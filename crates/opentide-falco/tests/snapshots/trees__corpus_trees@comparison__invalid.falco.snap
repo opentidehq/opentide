@@ -11,4 +11,4 @@ source_file@0..10
     comparison_operator@9..10
       other@9..10 ">"
 errors:
-10..10: expected a value (expected quoted_string)
+10..10: expected a number value or a field with a valid transformer

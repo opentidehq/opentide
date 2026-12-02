@@ -219,6 +219,26 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     }
 }
 
+/// The text of `attrs`' doc comments, a line each, as rustdoc reads them.
+fn docs(attrs: &[Attribute]) -> String {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("doc"))
+        .filter_map(|attr| match &attr.meta {
+            syn::Meta::NameValue(pair) => match &pair.value {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(text),
+                    ..
+                }) => Some(text.value()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .map(|line| line.strip_prefix(' ').unwrap_or(&line).to_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn expand_struct(
     input: &DeriveInput,
@@ -234,6 +254,7 @@ fn expand_struct(
         ));
     };
     let closed = serde.iter().any(|item| item.key == "deny_unknown_fields");
+    let class_docs = docs(&input.attrs);
     let mut class_name = name.to_string();
     let mut before = None;
     let mut after = None;
@@ -258,6 +279,8 @@ fn expand_struct(
     let mut bindings = Vec::new();
     let mut lets = Vec::new();
     let mut described = Vec::new();
+    let mut written = Vec::new();
+    let mut field_docs = Vec::new();
     for (index, field) in declared.named.iter().enumerate() {
         let Some(ident) = &field.ident else {
             return Err(syn::Error::new(field.span(), "a named field"));
@@ -298,6 +321,8 @@ fn expand_struct(
         let attribute = ident.to_string().trim_start_matches("r#").to_owned();
         let serialised = &names[0];
         described.push(quote!((#attribute, #serialised)));
+        written.push(quote!(#ty).to_string());
+        field_docs.push(docs(&field.attrs));
         names.extend(aliases);
         let mut field_before = quote!(::core::option::Option::None);
         let mut convert =
@@ -377,6 +402,12 @@ fn expand_struct(
         impl ::opentide_schema::from_node::Model for #name {
             const CLASS: &'static str = #class_name;
             const FIELDS: &'static [(&'static str, &'static str)] = &[#(#described),*];
+            #[cfg(feature = "reflect")]
+            const FIELD_TYPES: &'static [&'static str] = &[#(#written),*];
+            #[cfg(feature = "reflect")]
+            const DOC: &'static str = #class_docs;
+            #[cfg(feature = "reflect")]
+            const FIELD_DOCS: &'static [&'static str] = &[#(#field_docs),*];
         }
     })
 }

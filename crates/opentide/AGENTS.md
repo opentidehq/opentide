@@ -27,7 +27,6 @@ facade (`xtask/layers.toml`), above the applications: its features reach opentid
 | `src/cli.rs` | `cli` feature: `main`, `main_with_version` (a host whose version is its package's: the Python binding), `exit`, `run_json`, `VERSION` |
 | `src/analysis.rs` | `analysis` feature: `analyze_query`, `highlight`, `legend` and their types, over `opentide-analysis` (the Python binding's `analyze_query` and `highlight`, the browser build) |
 | `src/plugins.rs` | `plugins` feature: the platform plugin host, `set_host`, `configurations` and the connectors' traits a plugin implements (the Python binding's plugin host, UC-4.5) |
-| `src/python.rs` | `python` feature: `register` and `models`, the Tide models as Python classes (opentide-schema's `python`; `stubs` adds its introspection data) |
 | `src/lsp.rs` | `lsp` feature: `run_stdio`, `serve`, `MessageSession` |
 | `src/connectors.rs` | `connectors` feature: `Workspace::tenants`, `TenantConfig`, `ConnectOptions`, `Connection` (`query`, `validate_query`, `deploy`: async, on tokio, over `opentide-connectors`' traits), `Canceller`, `block_on`, `runtime` (doc-hidden: the process's runtime, for the bindings), `Error::Connector`'s codes |
 | `src/bin/opentide.rs` | The `opentide` binary (`required-features = ["cli"]`) |

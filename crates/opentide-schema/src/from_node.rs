@@ -32,7 +32,7 @@
 //! The messages are the engine's own ([`messages`]): the CLI, the language
 //! server and MCP print them. The Python SDK's `ValidationError.errors()`
 //! reports the SDK's own `msg` text, rendered from the error's code and
-//! context in `crate::python`. Constraints (garde, with the
+//! context in the Python binding (`bindings/python/src/models/error_types.rs`). Constraints (garde, with the
 //! [`crate::Pins`] context) run after a successful conversion: [`validate`].
 
 use std::collections::BTreeMap;
@@ -44,7 +44,7 @@ use crate::pins::Pins;
 
 /// The messages the engine reports for the errors it names by kind: its own
 /// words, one per code. A host that words them differently (the Python SDK's
-/// `ValidationError.errors()`) maps from these in `crate::python`.
+/// `ValidationError.errors()`) maps from these in the Python binding (`bindings/python/src/models/error_types.rs`).
 pub mod messages {
     /// `missing_field`.
     pub const FIELD_REQUIRED: &str = "missing required field";
@@ -309,6 +309,20 @@ pub trait Model {
     /// Each field's attribute name and serialised name, in declaration order
     /// (`("schema_id", "schema")`).
     const FIELDS: &'static [(&'static str, &'static str)];
+    /// Each field's Rust type as the struct writes it (`quote!`'s token
+    /// text: `Option < Vec < String > >`), in the order of [`Model::FIELDS`].
+    /// Reflection for the generators of a host's classes (`cargo xtask
+    /// codegen`): only the `reflect` feature, which only xtask turns on,
+    /// compiles it in, so no build of the engine carries these strings.
+    #[cfg(feature = "reflect")]
+    const FIELD_TYPES: &'static [&'static str];
+    /// The struct's doc comment, as rustdoc reads it (`reflect` only).
+    #[cfg(feature = "reflect")]
+    const DOC: &'static str;
+    /// Each field's doc comment, in the order of [`Model::FIELDS`]
+    /// (`reflect` only).
+    #[cfg(feature = "reflect")]
+    const FIELD_DOCS: &'static [&'static str];
 }
 
 /// Converts a document's root into `T`, with every error placed (span and

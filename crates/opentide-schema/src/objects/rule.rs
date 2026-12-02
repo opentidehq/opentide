@@ -32,23 +32,6 @@ use crate::revision::revisions;
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
 #[schemars(rename = "RuleConfigurations")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "RuleConfigurations",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 #[non_exhaustive]
 pub struct RuleConfigurations {
     /// Microsoft Sentinel analytics rule (`platform::sentinel::1.0`).
@@ -216,8 +199,6 @@ revisions! {
     #[garde(context(Pins))]
     #[garde(custom(garde_harfanglab_yara_rule_name))]
     #[schemars(rename = "DetectionRule")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "DetectionRule", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct RuleV1_0 {
         @0,
         /// Object metadata: identifier, schema, version, dates and TLP.
@@ -234,8 +215,6 @@ revisions! {
     #[garde(context(Pins))]
     #[garde(custom(garde_harfanglab_yara_rule_name))]
     #[schemars(rename = "DetectionRule_v1_1")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "DetectionRule_v1_1", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct RuleV1_1 {
         @0,
         /// Object metadata: identifier, schema, version, dates and TLP. This revision adds optional

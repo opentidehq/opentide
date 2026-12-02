@@ -16,6 +16,9 @@
     reason = "helpers of the tests: a fixture that does not parse fails them"
 )]
 
+#[path = "../../../bindings/python/src/models/error_types.rs"]
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -188,9 +191,9 @@ fn convert(model: &str, document: &node::Document) -> Result<Json, Vec<SchemaErr
 
 fn error_json(error: &SchemaError) -> Json {
     json!({
-        "type": opentide_schema::python::sdk_error_type(error.kind),
+        "type": support::sdk_error_type(error.kind),
         "field_path": error.field_path(),
-        "msg": opentide_schema::python::sdk_message(error),
+        "msg": support::sdk_message(error),
         "input": error.input,
         "ctx": error.context,
         "span": error.span.as_ref().map(|s| json!([s.line, s.column, s.end_column, s.found])),

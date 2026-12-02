@@ -93,6 +93,7 @@ pub fn run(args: &CodegenArgs) -> Result<u8> {
     problems.extend(engine_catalog(&root, check)?);
     problems.extend(crate::astgen::sync(&root, check)?);
     problems.extend(crate::yara_modules::sync(&root, check)?);
+    problems.extend(crate::pymodels::sync(&root, check)?);
     if check {
         // The committed language-server catalogs' drift from the generator.
         problems.extend(catalog_drift(&root)?.1);
