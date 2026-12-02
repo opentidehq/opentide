@@ -1981,9 +1981,9 @@ fn is_yara_code(code: &str) -> bool {
 }
 
 /// The codes a coded model validator's finding carries (`_model_codes`):
-/// HarfangLab names them in a `schema_validation` message (`HarfangLabConfig
-/// validation failed with code(s): yara_include`); Bitdefender reports each
-/// as its own finding, under its code (bitdefender-1.0).
+/// HarfangLab's `schema_validation` finding holds them as data
+/// ([`Diagnostic::codes`], from `SchemaError::codes`); Bitdefender reports
+/// each as its own finding, under its code (bitdefender-1.0).
 fn model_codes(issue: &Diagnostic) -> Vec<&str> {
     if is_yara_code(&issue.code) {
         return vec![issue.code.as_str()];
@@ -1991,25 +1991,7 @@ fn model_codes(issue: &Diagnostic) -> Vec<&str> {
     if issue.code != "schema_validation" {
         return Vec::new();
     }
-    let Some((_, codes)) = issue.message.split_once("validation failed with code(s): ") else {
-        return Vec::new();
-    };
-    let codes = codes
-        .split(|c: char| {
-            !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == ',' || c == ' ')
-        })
-        .next()
-        .unwrap_or_default();
-    codes
-        .split(", ")
-        .map(str::trim)
-        .filter(|code| {
-            !code.is_empty()
-                && code
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        })
-        .collect()
+    issue.codes.iter().map(String::as_str).collect()
 }
 
 /// `(file, configurations block, code)`: where a YARA code is about.
@@ -2247,40 +2229,28 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    /// #1950: `model_codes` reads a coded model's codes back out of the
-    /// `schema_validation` message the schema writes with
-    /// `platform::codes_message`, so the two must agree: what the schema
-    /// writes (the codes sorted and joined, with the detail the model adds
-    /// after them) is what is read back, and a message that is not one gives
-    /// none. The codes stay in the message, not in a field of the finding:
-    /// `Diagnostic` is the facade's exhaustive struct and its `context` is
-    /// the JSON output, so a new field or key would change the API or the
-    /// output.
+    /// #1950: `model_codes` reads a coded model's codes from the finding's
+    /// data (`SchemaError::codes`), never from its message: a message that
+    /// names codes gives none without them, and codes give them whatever the
+    /// message says.
     #[test]
-    fn the_codes_a_model_writes_are_the_ones_read_back() {
-        use opentide_schema::objects::platform::codes_message;
-        let cases: [(&[&str], &str); 5] = [
-            (&["yara_include"], ""),
-            (&["harfanglab_sigma_level", "yara_include"], ""),
-            (&["a", "b2", "c_d"], " (rule 'x': the name is a keyword)"),
-            (&["elastic_x"], " (`14d` is not a duration)"),
-            (&["yara_include", "yara_import"], ": details after a colon"),
-        ];
-        for (codes, detail) in cases {
-            let set: BTreeSet<&str> = codes.iter().copied().collect();
-            let message = format!("{}{detail}", codes_message("HarfangLabConfig", &set));
-            let issue = Diagnostic::error("schema_validation", message.as_str());
-            let mut sorted = codes.to_vec();
-            sorted.sort_unstable();
-            assert_eq!(model_codes(&issue), sorted, "{message}");
-        }
-        // Not a model's message, or not a schema_validation finding.
-        let other = Diagnostic::error("schema_validation", "Field required");
-        assert!(model_codes(&other).is_empty());
-        let other = Diagnostic::error(
-            "invalid_ref",
+    fn model_codes_are_read_from_the_finding_not_its_message() {
+        let mut issue = Diagnostic::error("schema_validation", "HarfangLabConfig failed");
+        assert!(model_codes(&issue).is_empty());
+        issue.codes = vec!["harfanglab_sigma_level".into(), "yara_include".into()];
+        assert_eq!(
+            model_codes(&issue),
+            ["harfanglab_sigma_level", "yara_include"]
+        );
+        // Text that looks like a model's message is not read.
+        let text = Diagnostic::error(
+            "schema_validation",
             "HarfangLabConfig validation failed with code(s): yara_include",
         );
+        assert!(model_codes(&text).is_empty());
+        // Only a schema_validation finding carries a model's codes.
+        let mut other = Diagnostic::error("invalid_ref", "m");
+        other.codes = vec!["yara_include".into()];
         assert!(model_codes(&other).is_empty());
         // Bitdefender reports each YARA code as its own finding.
         let own = Diagnostic::error("bitdefender_yara_include", "included");

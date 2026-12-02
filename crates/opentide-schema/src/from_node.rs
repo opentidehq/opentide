@@ -167,6 +167,19 @@ impl Context {
         input: &Node,
         context: &[(&str, String)],
     ) {
+        self.error_coded(kind, message, input, context, &[]);
+    }
+
+    /// Reports an error with its `ctx` and the codes a coded
+    /// before-validator found ([`SchemaError::codes`]).
+    pub fn error_coded(
+        &mut self,
+        kind: ErrorKind,
+        message: impl Into<String>,
+        input: &Node,
+        context: &[(&str, String)],
+        codes: &[&'static str],
+    ) {
         if !self.tick() {
             return;
         }
@@ -176,6 +189,7 @@ impl Context {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), value.clone()))
             .collect();
+        error.codes = codes.to_vec();
         self.errors.push(error);
     }
 

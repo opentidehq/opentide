@@ -450,6 +450,7 @@ pub fn check_technique(value: &str) -> Result<(), Violation> {
             ("version", VERSION.to_owned()),
             ("hint", hint),
         ],
+        codes: Vec::new(),
     })
 }
 

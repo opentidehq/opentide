@@ -228,6 +228,7 @@ impl fmt::Display for PathSegment {
 /// A schema error: what is wrong, where, and the message to print.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{}: {message}", display_path(path))]
+#[non_exhaustive]
 pub struct SchemaError {
     /// What is wrong.
     pub kind: ErrorKind,
@@ -247,6 +248,11 @@ pub struct SchemaError {
     /// The `ctx` of `ValidationError.errors()`, each value as text
     /// (`class_name`, `expected`, `field`, `value`, `error`).
     pub context: BTreeMap<String, String>,
+    /// The codes a coded before-validator found (`HarfangLabConfig
+    /// validation failed with code(s): yara_include`), sorted and
+    /// distinct; empty for every other error. The message names them too,
+    /// but a caller reads them here, never out of the message.
+    pub codes: Vec<&'static str>,
 }
 
 impl SchemaError {
@@ -260,6 +266,7 @@ impl SchemaError {
             yaml_line: None,
             input: None,
             context: BTreeMap::new(),
+            codes: Vec::new(),
         }
     }
 

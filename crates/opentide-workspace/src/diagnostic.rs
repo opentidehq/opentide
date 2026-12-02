@@ -275,6 +275,12 @@ pub struct Diagnostic {
     /// TLP value`); not in the JSON, which keeps the engine's message.
     #[serde(skip)]
     pub headline: Option<String>,
+    /// The codes a coded model validator's finding carries
+    /// ([`opentide_schema::SchemaError::codes`]), sorted; empty for every
+    /// other finding. Not in the JSON, which keeps the message that names
+    /// them.
+    #[serde(skip)]
+    pub codes: Vec<String>,
 }
 
 impl Diagnostic {
@@ -301,6 +307,7 @@ impl Diagnostic {
             label: None,
             notes: Vec::new(),
             headline: None,
+            codes: Vec::new(),
         }
     }
 
