@@ -355,6 +355,46 @@ fn the_tenants_own_variables_are_mapped() {
     assert!(!azure.contains(" PATH:"), "{azure}");
 }
 
+/// A Sentinel tenant that signs in with GitHub's OpenID Connect token names
+/// the two `ACTIONS_ID_TOKEN_REQUEST_*` variables the runner gives a job with
+/// `id-token: write`: `setup ci` warns about the permission, not "rename it",
+/// and still does not map them from the secret store, while the tenant's ids
+/// are mapped.
+#[test]
+fn an_openid_connect_token_request_is_never_mapped_and_warns_about_the_permission() {
+    let (_scratch, ws) = tide_corpus();
+    std::fs::write(
+        ws.join(".opentide/configurations/platforms/sentinel.toml"),
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"soc\"\n[tenants.setup]\n\
+         resource_group = \"rg\"\nworkspace_name = \"w\"\nworkspace_id = \"$SOC_WORKSPACE_ID\"\n\
+         azure_tenant_id = \"$SOC_TENANT_ID\"\nazure_subscription_id = \"$SOC_SUBSCRIPTION_ID\"\n\
+         azure_client_id = \"$SOC_CLIENT_ID\"\nauth = \"oidc\"\n\
+         azure_oidc_request_url = \"$ACTIONS_ID_TOKEN_REQUEST_URL\"\n\
+         azure_oidc_request_token = \"$ACTIONS_ID_TOKEN_REQUEST_TOKEN\"\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = opentide(
+        &ws,
+        &["setup", "ci", "github", "--default-branch", "main", "--yes"],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("$ACTIONS_ID_TOKEN_REQUEST_URL, which GitHub gives only a job with `permissions: id-token: write`"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Rename the variable"), "{stderr}");
+    let github = std::fs::read_to_string(ws.join(".github/workflows/opentide.yml")).unwrap();
+    assert!(
+        github.contains("      SOC_CLIENT_ID: ${{ secrets.SOC_CLIENT_ID }}\n"),
+        "{github}"
+    );
+    assert!(
+        !github.contains("ACTIONS_ID_TOKEN_REQUEST_URL:")
+            && !github.contains("ACTIONS_ID_TOKEN_REQUEST_TOKEN:"),
+        "the runner's own variables are never mapped: {github}"
+    );
+}
+
 /// `--variable-group` links an Azure Library group, in list-form
 /// `variables:`, and the header's regenerate line keeps it; the other
 /// providers ignore it with a warning (OT-9).

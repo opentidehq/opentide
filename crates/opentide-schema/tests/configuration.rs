@@ -780,6 +780,134 @@ fn splunk_enterprise_security_is_a_boolean_and_never_a_placeholder() {
 }
 
 #[test]
+fn entra_tenants_sign_in_with_a_secret_or_an_openid_connect_token_and_never_both() {
+    // `auth` chooses (default `client_secret`); each choice takes its own keys.
+    let sentinel = "/w/.opentide/configurations/platforms/sentinel.toml";
+    let defender = "/w/.opentide/configurations/platforms/microsoft_defender.toml";
+    let sentinel_setup = |extra: &str| {
+        format!(
+            "[[tenants]]\nname = \"a\"\n[tenants.setup]\nresource_group = \"g\"\n\
+             workspace_name = \"w\"\nworkspace_id = \"i\"\nazure_tenant_id = \"t\"\n\
+             azure_subscription_id = \"s\"\nazure_client_id = \"c\"\n{extra}"
+        )
+    };
+    let defender_setup = |extra: &str| {
+        format!(
+            "[[tenants]]\nname = \"a\"\n[tenants.setup]\ntenant_id = \"t\"\n\
+             client_id = \"c\"\n{extra}"
+        )
+    };
+    let issues = |path: &str, text: &str| {
+        checks::buffer_issues(path, text, &checks::BufferContext::default())
+            .iter()
+            .map(|issue| issue.message.clone())
+            .collect::<Vec<_>>()
+    };
+    // Accepted: the secret (with `auth` or without), each token source.
+    for (prefix, path, setup) in [
+        (
+            "azure_",
+            sentinel,
+            &sentinel_setup as &dyn Fn(&str) -> String,
+        ),
+        ("", defender, &defender_setup as &dyn Fn(&str) -> String),
+    ] {
+        for extra in [
+            format!("{prefix}client_secret = \"$S\"\n"),
+            format!("auth = \"client_secret\"\n{prefix}client_secret = \"$S\"\n"),
+            format!("auth = \"oidc\"\n{prefix}federated_token = \"$T\"\n"),
+            format!("auth = \"oidc\"\n{prefix}federated_token_file = \"$F\"\n"),
+            format!(
+                "auth = \"oidc\"\n{prefix}oidc_request_url = \"$U\"\n\
+                 {prefix}oidc_request_token = \"$R\"\n"
+            ),
+            format!(
+                "auth = \"oidc\"\n{prefix}oidc_request_url = \"$U\"\n\
+                 {prefix}oidc_request_token = \"$R\"\n{prefix}oidc_audience = \"api://x\"\n"
+            ),
+        ] {
+            let found = issues(path, &setup(&extra));
+            assert!(found.is_empty(), "{extra}: {found:?}");
+        }
+        // Refused, each naming what to change.
+        for (extra, says) in [
+            (String::new(), "client_secret is missing".to_owned()),
+            (
+                "auth = \"client_secret\"\n".to_owned(),
+                "client_secret is missing".to_owned(),
+            ),
+            (
+                format!("{prefix}client_secret = \"$S\"\n{prefix}federated_token = \"$T\"\n"),
+                format!("{prefix}federated_token is an OpenID Connect setting"),
+            ),
+            (
+                format!("auth = \"oidc\"\n{prefix}client_secret = \"$S\"\n"),
+                format!("{prefix}client_secret is set with auth = \"oidc\""),
+            ),
+            (
+                "auth = \"oidc\"\n".to_owned(),
+                "auth = \"oidc\" needs a token".to_owned(),
+            ),
+            (
+                format!(
+                    "auth = \"oidc\"\n{prefix}federated_token = \"$T\"\n\
+                     {prefix}federated_token_file = \"$F\"\n"
+                ),
+                "sets more than one token".to_owned(),
+            ),
+            (
+                format!("auth = \"oidc\"\n{prefix}oidc_request_url = \"$U\"\n"),
+                format!("{prefix}oidc_request_url is set without {prefix}oidc_request_token"),
+            ),
+            (
+                format!(
+                    "auth = \"oidc\"\n{prefix}federated_token = \"$T\"\n\
+                     {prefix}oidc_audience = \"a\"\n"
+                ),
+                format!("{prefix}oidc_audience is the audience"),
+            ),
+        ] {
+            let found = issues(path, &setup(&extra));
+            assert_eq!(found.len(), 1, "{extra}: {found:?}");
+            assert!(found[0].contains(&says), "{extra}: {says}: {found:?}");
+        }
+    }
+}
+
+#[test]
+fn an_entra_auth_is_one_of_two_words_and_an_oidc_value_is_never_empty() {
+    let defender = "/w/.opentide/configurations/platforms/microsoft_defender.toml";
+    let setup = |extra: &str| {
+        format!(
+            "[[tenants]]\nname = \"a\"\n[tenants.setup]\ntenant_id = \"t\"\nclient_id = \"c\"\n{extra}"
+        )
+    };
+    let issues = |extra: &str| {
+        checks::buffer_issues(defender, &setup(extra), &checks::BufferContext::default())
+    };
+    // An empty OIDC value is refused where it is written.
+    for key in [
+        "federated_token",
+        "federated_token_file",
+        "oidc_request_url",
+        "oidc_audience",
+    ] {
+        let found = issues(&format!("auth = \"oidc\"\n{key} = \"\"\n"));
+        assert!(
+            found
+                .iter()
+                .any(|issue| issue.field_path.last().map(String::as_str) == Some(key)),
+            "{key}: {found:?}"
+        );
+    }
+    // `auth` is one of two words.
+    let found = issues("auth = \"saml\"\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].field_path.last().map(String::as_str), Some("auth"));
+    assert!(found[0].message.contains("client_secret"), "{found:?}");
+}
+
+#[test]
 fn splunk_schedule_offset_is_an_integer_and_never_a_placeholder() {
     // `deploy` refuses a `$NAME` placeholder in `schedule_offset` (it
     // resolves placeholders in credentials and `ssl` only), so `validate`
@@ -950,6 +1078,25 @@ fn credentials_never_print_in_a_debug_output() {
             "resource_group = \"g\"\nworkspace_name = \"w\"\nworkspace_id = \"i\"\n\
              azure_tenant_id = \"t\"\nazure_subscription_id = \"s\"\nazure_client_id = \"c\"\n\
              azure_client_secret = \"{SECRET}\"\n"
+        )),
+        debug_of::<SentinelSetup>(&format!(
+            "resource_group = \"g\"\nworkspace_name = \"w\"\nworkspace_id = \"i\"\n\
+             azure_tenant_id = \"t\"\nazure_subscription_id = \"s\"\nazure_client_id = \"c\"\n\
+             auth = \"oidc\"\nazure_federated_token = \"{SECRET}\"\n"
+        )),
+        debug_of::<SentinelSetup>(&format!(
+            "resource_group = \"g\"\nworkspace_name = \"w\"\nworkspace_id = \"i\"\n\
+             azure_tenant_id = \"t\"\nazure_subscription_id = \"s\"\nazure_client_id = \"c\"\n\
+             auth = \"oidc\"\nazure_oidc_request_url = \"u\"\n\
+             azure_oidc_request_token = \"{SECRET}\"\n"
+        )),
+        debug_of::<MicrosoftDefenderSetup>(&format!(
+            "tenant_id = \"t\"\nclient_id = \"c\"\nauth = \"oidc\"\n\
+             federated_token = \"{SECRET}\"\n"
+        )),
+        debug_of::<MicrosoftDefenderSetup>(&format!(
+            "tenant_id = \"t\"\nclient_id = \"c\"\nauth = \"oidc\"\n\
+             oidc_request_url = \"u\"\noidc_request_token = \"{SECRET}\"\n"
         )),
         debug_of::<SplunkSetup>(&format!(
             "url = \"u\"\nport = 8089\napp = \"search\"\ntoken = \"{SECRET}\"\n"

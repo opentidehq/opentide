@@ -22,7 +22,10 @@ use std::time::Duration;
 
 use opentide_compile::Json;
 use opentide_compile::deploy::PATH_SEGMENT;
+use opentide_compile::json::Object;
 use percent_encoding::utf8_percent_encode;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
 use crate::Secret;
@@ -33,6 +36,7 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
+use crate::reply::{Lenient, Member, Obj, lenient};
 use crate::retry::RetryPolicy;
 use crate::token::{Issued, TokenCache, lifetime};
 
@@ -180,22 +184,128 @@ async fn sign_in_as(
         ));
     }
     // The answer is a bearer credential: never logged nor quoted.
-    let body = answer.json();
-    let token = body
-        .as_ref()
-        .and_then(|body| body.get("access_token").and_then(Json::as_str))
-        .filter(|token| !token.is_empty());
-    match token {
-        Some(token) => Ok(Issued {
-            token: Secret::new(token),
-            lifetime: lifetime(body.as_ref().and_then(|body| body.get("expires_in"))),
-        }),
+    match issued_of(&answer) {
+        Some(issued) => Ok(issued),
         None => Err(refused(
             cx,
             format!("CrowdStrike authentication for {tenant} returned no access token"),
             None,
         )),
     }
+}
+
+/// What the token endpoint answers.
+#[derive(Default, Deserialize)]
+struct TokenReply {
+    #[serde(default)]
+    access_token: Member,
+    #[serde(default)]
+    expires_in: Member,
+}
+
+/// The token a sign-in answer holds, and how long it lives.
+fn issued_of(answer: &Answer) -> Option<Issued> {
+    let reply: TokenReply = answer.read()?;
+    let token = reply
+        .access_token
+        .get()
+        .and_then(Json::as_str)
+        .filter(|token| !token.is_empty())?;
+    Some(Issued {
+        token: Secret::new(token),
+        lifetime: lifetime(reply.expires_in.get()),
+    })
+}
+
+/// What the API answers to a rule's create.
+#[derive(Default, Deserialize)]
+struct CreatedRules {
+    /// The rules created, each an object with its `id`.
+    #[serde(default, deserialize_with = "lenient")]
+    resources: Vec<Lenient<Option<Obj<Resource>>>>,
+}
+
+/// A created rule.
+#[derive(Default, Deserialize)]
+struct Resource {
+    #[serde(default)]
+    id: Member,
+}
+
+/// The id of the rule a 200 answer to a create names: `resources[0].id`, as
+/// text.
+fn created_rule_id(answer: &Answer) -> Option<String> {
+    let created: CreatedRules = answer.read()?;
+    let first = created.resources.first()?.0.as_ref()?;
+    first.0.id.get().map(Json::to_text)
+}
+
+/// A started search job.
+#[derive(Default, Deserialize)]
+struct Job {
+    #[serde(default)]
+    id: Member,
+}
+
+/// The id of a started search job, empty when there is none.
+fn job_id_of(job: &Job) -> String {
+    job.id
+        .get()
+        .filter(|id| id.is_filled())
+        .map(Json::to_text)
+        .unwrap_or_default()
+}
+
+/// A search job as the API reports it while it runs and once it is done.
+#[derive(Default, Deserialize)]
+struct Status {
+    #[serde(default)]
+    cancelled: Member,
+    #[serde(default)]
+    done: Member,
+    /// The events, the objects among them.
+    #[serde(default, deserialize_with = "lenient")]
+    events: Vec<Lenient<Option<Object>>>,
+    #[serde(default, deserialize_with = "lenient")]
+    messages: Vec<Json>,
+}
+
+/// Whether a polled search is cancelled, and whether it is done.
+fn progress_of(status: &Status) -> (bool, bool) {
+    (
+        status.cancelled.get().is_some_and(Json::is_true),
+        status.done.get().is_some_and(Json::is_true),
+    )
+}
+
+/// The events of a finished search, each flattened into a row.
+fn events_of(status: &Status) -> Vec<Row> {
+    status
+        .events
+        .iter()
+        .filter_map(|event| event.0.as_ref())
+        .map(flatten)
+        .collect()
+}
+
+/// The messages of a finished search, each as text (an object's `message`).
+fn messages_of(status: &Status) -> Vec<String> {
+    status
+        .messages
+        .iter()
+        .map(|item| match item {
+            Json::Object(object) => object
+                .get("message")
+                .map_or_else(|| Json::to_text(item), Json::to_text),
+            other => Json::to_text(other),
+        })
+        .collect()
+}
+
+/// The body of a 2xx answer as the object type `T`: its default where it is
+/// JSON of another shape, and `None` for a body that is not JSON.
+fn object_of<T: DeserializeOwned + Default>(answer: &Answer) -> Option<T> {
+    answer.read()
 }
 
 /// One tenant's authenticated client (`CrowdstrikeService`).
@@ -282,22 +392,13 @@ impl<'a> Session<'a> {
                 Some(answer.text()),
             ));
         }
-        answer
-            .json()
-            .and_then(|body| {
-                let id = body.get("resources")?;
-                let Json::Array(resources) = id else {
-                    return None;
-                };
-                resources.first()?.get("id").map(Json::to_text)
-            })
-            .ok_or_else(|| {
-                refused(
-                    self.cx,
-                    "the rule id was not present in the response body".to_owned(),
-                    Some(answer.text()),
-                )
-            })
+        created_rule_id(&answer).ok_or_else(|| {
+            refused(
+                self.cx,
+                "the rule id was not present in the response body".to_owned(),
+                Some(answer.text()),
+            )
+        })
     }
 
     /// Updates the rule *rule_id* with its compiled *body*, the one-rule
@@ -389,12 +490,8 @@ impl<'a> Session<'a> {
                 self.cx.cancel,
             )
             .await?;
-        let job = self.object(&started, "start the search")?;
-        let job_id = job
-            .get("id")
-            .filter(|id| id.is_filled())
-            .map(Json::to_text)
-            .unwrap_or_default();
+        let job: Job = self.object(&started, "start the search")?;
+        let job_id = job_id_of(&job);
         let tenant = &self.cx.tenant.label.tenant;
         if job_id.is_empty() {
             return Err(refused(
@@ -411,26 +508,8 @@ impl<'a> Session<'a> {
                 return Err(error);
             }
         };
-        let rows: Vec<Row> = match status.get("events") {
-            Some(Json::Array(events)) => events
-                .iter()
-                .filter_map(Json::as_object)
-                .map(flatten)
-                .collect(),
-            _ => Vec::new(),
-        };
-        let warnings = match status.get("messages") {
-            Some(Json::Array(messages)) => messages
-                .iter()
-                .map(|item| match item {
-                    Json::Object(object) => object
-                        .get("message")
-                        .map_or_else(|| Json::to_text(item), Json::to_text),
-                    other => Json::to_text(other),
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let rows = events_of(&status);
+        let warnings = messages_of(&status);
         let kept: Vec<Row> = rows.iter().take(request.limit).cloned().collect();
         Ok(QueryOutcome {
             columns: columns_of(&kept),
@@ -446,7 +525,7 @@ impl<'a> Session<'a> {
 
     /// Polls the job at *url* until it is done, its deadline passes, the
     /// tenant cancels it or the run is cancelled.
-    async fn wait(&self, url: &str, request: &QueryRequest) -> Result<Json, ConnectorError> {
+    async fn wait(&self, url: &str, request: &QueryRequest) -> Result<Status, ConnectorError> {
         let deadline = tokio::time::Instant::now() + request.timeout;
         let mut delay = FIRST_POLL_DELAY;
         let tenant = &self.cx.tenant.label.tenant;
@@ -454,15 +533,16 @@ impl<'a> Session<'a> {
             let answer = self
                 .call(crate::transport::Method::GET, url, None, self.cx.cancel)
                 .await?;
-            let status = self.object(&answer, "read the search")?;
-            if status.get("cancelled").is_some_and(Json::is_true) {
+            let status: Status = self.object(&answer, "read the search")?;
+            let (cancelled, done) = progress_of(&status);
+            if cancelled {
                 return Err(refused(
                     self.cx,
                     format!("the search was cancelled on {tenant}"),
                     None,
                 ));
             }
-            if status.get("done").is_some_and(Json::is_true) {
+            if done {
                 return Ok(status);
             }
             if tokio::time::Instant::now() >= deadline {
@@ -499,7 +579,11 @@ impl<'a> Session<'a> {
     /// naming *action* (with the scope a 403 lacks), an answer that is not
     /// JSON a refusal describing it, and JSON that is not an object an
     /// empty one.
-    fn object(&self, answer: &Answer, action: &str) -> Result<Json, ConnectorError> {
+    fn object<T: DeserializeOwned + Default>(
+        &self,
+        answer: &Answer,
+        action: &str,
+    ) -> Result<T, ConnectorError> {
         let tenant = &self.cx.tenant.label.tenant;
         // A 3xx is a refusal too: a redirect the client could not follow.
         if !(200..300).contains(&answer.status) {
@@ -519,15 +603,13 @@ impl<'a> Session<'a> {
                 detail,
             ));
         }
-        match answer.json() {
-            Some(body @ Json::Object(_)) => Ok(body),
-            Some(_) => Ok(Json::Object(opentide_compile::json::Object::new())),
-            None => Err(refused(
+        object_of(answer).ok_or_else(|| {
+            refused(
                 self.cx,
                 format!("Next-Gen SIEM did not answer with JSON to {action} on {tenant}"),
                 answer.not_json_detail(),
-            )),
-        }
+            )
+        })
     }
 }
 
@@ -746,6 +828,152 @@ impl Platform for Crowdstrike {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An answer with `body`.
+    fn answered(body: &str) -> Answer {
+        let mut answer = crate::answer::answer_to_bearer(body);
+        answer.status = 200;
+        answer
+    }
+
+    /// `text` read as the answer type `T`.
+    fn read<T: DeserializeOwned + Default>(text: &str) -> T {
+        answered(text).read().unwrap()
+    }
+
+    /// A sign-in's token and its lifetime: the token must be a non-empty
+    /// string; `expires_in` whole seconds as a number or as text.
+    #[test]
+    fn a_sign_in_answer_holds_a_token_and_its_lifetime() {
+        let issued = |body: &str| {
+            issued_of(&answered(body))
+                .map(|issued| (issued.token.expose().to_owned(), issued.lifetime))
+        };
+        assert_eq!(
+            issued(r#"{"access_token":"t","expires_in":1799}"#),
+            Some(("t".into(), Some(Duration::from_secs(1799))))
+        );
+        assert_eq!(
+            issued(r#"{"access_token":"t","expires_in":" 30 "}"#),
+            Some(("t".into(), Some(Duration::from_secs(30))))
+        );
+        for expires in ["-1", "1.5", "null", "true", "[1]", r#""x""#, "{}"] {
+            assert_eq!(
+                issued(&format!(r#"{{"access_token":"t","expires_in":{expires}}}"#)),
+                Some(("t".into(), None)),
+                "{expires}"
+            );
+        }
+        assert_eq!(issued(r#"{"access_token":"t"}"#), Some(("t".into(), None)));
+        for body in [
+            r#"{"access_token":""}"#,
+            r#"{"access_token":5}"#,
+            r#"{"access_token":null}"#,
+            r#"{"token":"t"}"#,
+            "[1]",
+            "null",
+            "no json",
+        ] {
+            assert_eq!(issued(body), None, "{body}");
+        }
+    }
+
+    /// The first resource's `id` as text, whatever type it has; nothing when
+    /// there is no first resource with an `id`.
+    #[test]
+    fn a_created_rules_id_is_the_first_resources() {
+        let id = |body: &str| created_rule_id(&answered(body));
+        assert_eq!(
+            id(r#"{"resources":[{"id":"abc"},{"id":"x"}]}"#).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(id(r#"{"resources":[{"id":12}]}"#).as_deref(), Some("12"));
+        assert_eq!(
+            id(r#"{"resources":[{"id":null}]}"#).as_deref(),
+            Some("null")
+        );
+        assert_eq!(id(r#"{"resources":[{"id":""}]}"#).as_deref(), Some(""));
+        for body in [
+            r#"{"resources":[]}"#,
+            r#"{"resources":[{}]}"#,
+            r#"{"resources":["x"]}"#,
+            r#"{"resources":[[1]]}"#,
+            r#"{"resources":{"id":"a"}}"#,
+            r#"{"resources":"x"}"#,
+            "{}",
+            "[1]",
+            "no json",
+        ] {
+            assert_eq!(id(body), None, "{body}");
+        }
+    }
+
+    /// A started job's id as text, empty for none.
+    #[test]
+    fn a_jobs_id_is_text_or_empty() {
+        let id = |body: &str| job_id_of(&read(body));
+        assert_eq!(id(r#"{"id":"j"}"#), "j");
+        assert_eq!(id(r#"{"id":7}"#), "7");
+        assert_eq!(id(r#"{"id":true}"#), "true");
+        for body in [
+            r#"{"id":""}"#,
+            r#"{"id":null}"#,
+            r#"{"id":[]}"#,
+            r#"{"id":{}}"#,
+            "{}",
+        ] {
+            assert_eq!(id(body), "", "{body}");
+        }
+    }
+
+    /// A polled search: cancelled and done only when they are `true`; its
+    /// events the objects among them, flattened; its messages as text.
+    #[test]
+    fn a_polled_search_reads_its_progress_events_and_messages() {
+        let status: Status = read(
+            r#"{"cancelled":false,"done":true,"events":[{"a":{"b":1,"c":{}},"d":[1]},"x",null,{"z":2}],"messages":[{"message":"m"},{"other":1},"s",3,null,{"message":null}]}"#,
+        );
+        assert_eq!(progress_of(&status), (false, true));
+        let rows: Vec<String> = events_of(&status)
+            .into_iter()
+            .map(|row| Json::Object(row).to_compact())
+            .collect();
+        assert_eq!(rows, [r#"{"a.b":1,"a.c":{},"d":[1]}"#, r#"{"z":2}"#]);
+        assert_eq!(
+            messages_of(&status),
+            ["m", r#"{"other":1}"#, "s", "3", "null", "null"]
+        );
+        for (body, progress) in [
+            (r#"{"cancelled":true,"done":true}"#, (true, true)),
+            (r#"{"cancelled":"true","done":1}"#, (false, false)),
+            (r#"{"cancelled":null}"#, (false, false)),
+            ("{}", (false, false)),
+        ] {
+            assert_eq!(progress_of(&read(body)), progress, "{body}");
+        }
+        for body in [
+            r#"{"events":"x","messages":"x"}"#,
+            r#"{"events":{"a":1},"messages":{"a":1}}"#,
+            r#"{"events":null,"messages":null}"#,
+            "{}",
+        ] {
+            let status: Status = read(body);
+            assert!(events_of(&status).is_empty(), "{body}");
+            assert!(messages_of(&status).is_empty(), "{body}");
+        }
+    }
+
+    /// A 2xx answer is an object, and an empty one where it is JSON of
+    /// another shape.
+    #[test]
+    fn an_answer_is_an_object_or_an_empty_one() {
+        let id = |body: &str| object_of::<Job>(&answered(body)).map(|job| job_id_of(&job));
+        assert_eq!(id(r#"{"b":1,"id":"a"}"#).as_deref(), Some("a"));
+        for body in ["[1]", "null", "7", r#""x""#, "{}"] {
+            assert_eq!(id(body).as_deref(), Some(""), "{body}");
+        }
+        assert_eq!(id("no json"), None);
+    }
 
     #[test]
     fn a_limit_is_appended_unless_the_query_has_one() {

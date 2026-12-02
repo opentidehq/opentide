@@ -482,6 +482,15 @@ fn runner_owned_warning(file: &str, name: &str) -> String {
     )
 }
 
+/// A file names `$name`, which a GitHub Actions job gets only with
+/// `permissions: id-token: write`: the pipeline does not map it, and `setup ci`
+/// does not write the permission yet.
+fn identity_token_warning(file: &str, name: &str) -> String {
+    format!(
+        "{file} reads ${name}, which GitHub gives only a job with `permissions: id-token: write`: the pipeline does not map it, and `setup ci` does not write that permission yet. Add `id-token: write` to the jobs that reach the tenant."
+    )
+}
+
 const NO_PLATFORMS_WARNING: &str = "No enabled platforms found under .opentide/configurations/platforms/. Run `opentide setup platforms` (e.g. `--sentinel`) before `setup ci` so validate query jobs are included in the generated pipeline.";
 const GITLAB_DEFAULT_BRANCH: &str = "$CI_DEFAULT_BRANCH";
 const FALLBACK_DEFAULT_BRANCH: &str = "main";
@@ -825,11 +834,20 @@ fn pipeline_variables(
             continue;
         };
         let names = ci::tenant_variables(&text);
-        for name in names.iter().filter(|name| ci::runner_owned(name)) {
-            warnings.push(runner_owned_warning(
-                &format!(".opentide/configurations/platforms/{platform}.toml"),
-                name,
-            ));
+        for name in &names {
+            if ci::identity_token_request(name) {
+                // The runner's own, named on purpose by a tenant that signs in
+                // with OpenID Connect: never mapped, but the job needs a permission.
+                warnings.push(identity_token_warning(
+                    &format!(".opentide/configurations/platforms/{platform}.toml"),
+                    name,
+                ));
+            } else if ci::runner_owned(name) {
+                warnings.push(runner_owned_warning(
+                    &format!(".opentide/configurations/platforms/{platform}.toml"),
+                    name,
+                ));
+            }
         }
         credentials.insert(platform.clone(), names);
     }

@@ -3060,7 +3060,7 @@ same_as = "default"
 # OPENTIDE_JSON_INDENT=2: the variable does not change the document (`same_as`
 # compares parsed JSON, so this case does not check the layout; the
 # indentation is `mode::json_indent`'s unit test in `src/mode.rs` and
-# `framework_json_indentation_and_one_trailing_newline` in `src/app.rs`).
+# `framework_json_indentation_and_one_trailing_newline` in `src/app/tests.rs`).
 [[case]]
 command = "commands"
 variant = "indent-2"
