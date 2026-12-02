@@ -3,11 +3,13 @@
 //! checker's ([`crate::parser`]), and so are the captures: exabeam-1.0's
 //! highlight table, in existing HighlightSpec captures.
 
+use crate::ast;
 use crate::check::{TIME_FIELDS, parse_ip};
 use crate::lexer::is_number;
 use crate::parser::parse_memo;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::ByteSpan;
+use opentide_parse::ast::AstNode;
 
 /// The filter functions.
 const FUNCTIONS: [&str; 4] = ["RGX", "RGXi", "WLD", "WLDi"];
@@ -44,10 +46,13 @@ fn bare_value(text: &str, time_field: bool) -> &'static str {
 
 /// Whether the field term `node`'s field is a time field.
 fn time_field(node: &SyntaxNode) -> bool {
-    node.first_child().is_some_and(|name| {
-        let name = name.text().to_string();
-        TIME_FIELDS.iter().any(|t| name.eq_ignore_ascii_case(t))
-    })
+    ast::FieldTerm::cast(node.clone())
+        .and_then(|term| term.field_name()?.word_token())
+        .is_some_and(|name| {
+            TIME_FIELDS
+                .iter()
+                .any(|t| name.text().eq_ignore_ascii_case(t))
+        })
 }
 
 /// The capture of `token`, whose node is `parent`.

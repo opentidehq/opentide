@@ -9,7 +9,7 @@ use opentide_parse::TokenSet;
 /// Tokens come first, so every one fits a [`TokenSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
-pub(crate) enum SyntaxKind {
+pub enum SyntaxKind {
     // Pieces.
     Whitespace,
     /// A quoted string, closed: one piece and one token.
@@ -236,9 +236,69 @@ impl SyntaxKind {
     }
 }
 
+/// The node kinds by the names the typed AST (`exabeam.ungram`, `cargo xtask
+/// codegen`) gives them: the UPPER_SNAKE of each node's.
+impl SyntaxKind {
+    pub const SOURCE_FILE: Self = K::SourceFile;
+    pub const FOREACH_STATEMENT: Self = K::ForeachStatement;
+    pub const STATEMENT: Self = K::Statement;
+    pub const SELECT_CLAUSE: Self = K::SelectClause;
+    pub const COLUMN: Self = K::Column;
+    pub const AGGREGATE: Self = K::Aggregate;
+    pub const FROM_CLAUSE: Self = K::FromClause;
+    pub const WHERE_CLAUSE: Self = K::WhereClause;
+    pub const AS_CLAUSE: Self = K::AsClause;
+    pub const GROUP_BY_CLAUSE: Self = K::GroupByClause;
+    pub const ORDER_BY_CLAUSE: Self = K::OrderByClause;
+    pub const LIMIT_CLAUSE: Self = K::LimitClause;
+    pub const ALIAS: Self = K::Alias;
+    pub const TABLE_NAME: Self = K::TableName;
+    pub const FILTER: Self = K::Filter;
+    pub const OR_EXPRESSION: Self = K::OrExpression;
+    pub const AND_EXPRESSION: Self = K::AndExpression;
+    pub const NOT_EXPRESSION: Self = K::NotExpression;
+    pub const GROUP: Self = K::Group;
+    pub const FIELD_TERM: Self = K::FieldTerm;
+    pub const CONTEXT_TERM: Self = K::ContextTerm;
+    pub const CONTEXT_TABLE: Self = K::ContextTable;
+    pub const CALL: Self = K::Call;
+    pub const FREE_TEXT: Self = K::FreeText;
+    pub const LIST: Self = K::List;
+    pub const RANGE: Self = K::Range;
+    pub const FIELD_NAME: Self = K::FieldName;
+}
+
+/// The kind of each token of `exabeam.ungram` (the typed AST's `T!`).
+#[macro_export]
+#[doc(hidden)]
+macro_rules! T {
+    [keyword] => { $crate::SyntaxKind::Keyword };
+    [word] => { $crate::SyntaxKind::Word };
+    [string] => { $crate::SyntaxKind::String };
+    [skipped] => { $crate::SyntaxKind::Skipped };
+    ['('] => { $crate::SyntaxKind::LParen };
+    [')'] => { $crate::SyntaxKind::RParen };
+    ['['] => { $crate::SyntaxKind::LBracket };
+    [']'] => { $crate::SyntaxKind::RBracket };
+    ['{'] => { $crate::SyntaxKind::LBrace };
+    ['}'] => { $crate::SyntaxKind::RBrace };
+    [,] => { $crate::SyntaxKind::Comma };
+    [|] => { $crate::SyntaxKind::Pipe };
+    [.] => { $crate::SyntaxKind::Dot };
+    [*] => { $crate::SyntaxKind::Star };
+    [:] => { $crate::SyntaxKind::Colon };
+    [=] => { $crate::SyntaxKind::Eq };
+    [==] => { $crate::SyntaxKind::EqEq };
+    [!=] => { $crate::SyntaxKind::NotEqual };
+    [<] => { $crate::SyntaxKind::Lt };
+    [>] => { $crate::SyntaxKind::Gt };
+    [<=] => { $crate::SyntaxKind::LtEq };
+    [>=] => { $crate::SyntaxKind::GtEq };
+}
+
 /// The rowan language of Exabeam queries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Exabeam {}
+pub enum Exabeam {}
 
 impl rowan::Language for Exabeam {
     type Kind = SyntaxKind;
@@ -251,9 +311,9 @@ impl rowan::Language for Exabeam {
 }
 
 /// A node of the tree.
-pub(crate) type SyntaxNode = rowan::SyntaxNode<Exabeam>;
+pub type SyntaxNode = rowan::SyntaxNode<Exabeam>;
 /// A token of the tree.
-pub(crate) type SyntaxToken = rowan::SyntaxToken<Exabeam>;
+pub type SyntaxToken = rowan::SyntaxToken<Exabeam>;
 
 /// The `Debug` names of the node kinds, the error node left out (`debug_node_kinds`).
 pub(crate) fn node_kinds() -> Vec<String> {

@@ -1,6 +1,8 @@
 //! The texts the tree is held to: every `.exabeam` file of `crates/testdata` and every query of
 //! the reference checker's recorded verdicts, each with its neighbours.
 
+// `allow`, not `expect`: each test binary uses only part of the module.
+#![allow(dead_code)]
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers outside #[test] functions: a panic fails the test"

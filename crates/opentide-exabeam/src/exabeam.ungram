@@ -1,0 +1,108 @@
+// The Exabeam Query Language (exabeam-1.0): the shape of the tree the parser
+// on `opentide-parse` builds (`src/parser.rs`), which reads a query as the
+// specification's reference checker does. `cargo xtask codegen` turns it into
+// the typed AST over rowan (`src/generated/ast.rs`), which the analysis reads
+// the tree through.
+//
+// Conventions
+// - A node is a CamelCase name; its `SyntaxKind` is the UPPER_SNAKE of it.
+//   `A = B | C` is a choice of nodes: it is not a node of the tree.
+// - A token is written as its text (`'('`, `'|'`, `'=='`) or, for a class of
+//   them, by name: `'keyword'` (a keyword, in any case: `AND`, `GROUP-BY`),
+//   `'word'` (a name, a bare value, a range bound, a number), `'string'` (a
+//   quoted string, closed), `'skipped'` (the text after an aggregation's first
+//   argument, which the reference checker passes over).
+// - A run of `AND` (or `OR`) is one flat node; terms side by side are an
+//   `AndExpression` without the keyword between them.
+// - Whitespace is trivia, in no rule. The text after the first error, and a
+//   query that starts with `/` (which the checker does not read), are an
+//   `Error` node in place, in no rule.
+
+// A filter, or the advanced form: statements joined by pipes.
+SourceFile = Filter? (Query ('|' Query)*)?
+Query = Statement | ForeachStatement
+
+// A filter (an implicit WHERE) and clauses, in any order: the checks report
+// the order.
+Statement = Part*
+Part =
+  Filter
+| SelectClause
+| FromClause
+| WhereClause
+| AsClause
+| GroupByClause
+| OrderByClause
+| LimitClause
+
+// `FOREACH field [ statement ] LIMIT n`.
+ForeachStatement = 'keyword' FieldName '[' Query ']' LimitClause?
+
+// `SELECT DISTINCT a, COUNT(*) AS n`.
+SelectClause = 'keyword' 'keyword'? Column (',' Column)*
+Column = ('*' | FieldName | Aggregate) ('keyword' Alias)?
+// `COUNT(*)`, `MAX(bytes)`, `RGX_EXTRACT(field, "pattern")`.
+Aggregate = 'word' '(' (FieldName | arguments:('*' | 'string' | ',' | 'skipped'))* ')'
+FromClause = 'keyword' TableName
+WhereClause = 'keyword' Filter
+AsClause = 'keyword' TableName
+GroupByClause = 'keyword' FieldName (',' FieldName)*
+OrderByClause = 'keyword' FieldName 'keyword'? (',' FieldName 'keyword'?)*
+LimitClause = 'keyword' 'word'
+TableName = 'word'
+Alias = 'word'
+FieldName = 'word'
+
+Filter = Expr
+Expr =
+  OrExpression
+| AndExpression
+| NotExpression
+| Group
+| FieldTerm
+| ContextTerm
+| Call
+| FreeText
+
+OrExpression = OrOperand ('keyword' OrOperand)*
+OrOperand =
+  AndExpression
+| NotExpression
+| Group
+| FieldTerm
+| ContextTerm
+| Call
+| FreeText
+
+AndExpression = Term ('keyword'? Term)*
+Term =
+  NotExpression
+| Group
+| FieldTerm
+| ContextTerm
+| Call
+| FreeText
+
+// One `NOT`: `NOT NOT a` is two.
+NotExpression = 'keyword' Term
+Group = '(' Expr ')'
+
+// `field:value`, `field:>5`, `field=(a, b)`, `field:[1 TO 5]`, `field:RGX("x")`.
+FieldTerm =
+  FieldName
+  operator:(':' | '=' | '==' | '!=' | '<' | '>' | '<=' | '>=')
+  comparison:('<' | '>' | '<=' | '>=')?
+  scalar:('string' | 'word')?
+  Value?
+Value = List | Range | Call
+
+// `user IN "Table"."Column"`.
+ContextTerm = FieldName 'keyword' (ContextTable '.'?)*
+ContextTable = 'string'
+
+// A filter function: `RGX("pattern")`.
+Call = 'word' '(' arguments:('string' | 'word' | ',')* ')'
+List = '(' items:('string' | 'word' | ',')* ')'
+// `[low TO high]`, `{low TO high}`, `[10.0.0.0/8]`.
+Range = open:('[' | '{') bounds:('string' | 'word' | 'keyword')* close:(']' | '}')
+FreeText = text:('string' | 'word' | '*')
