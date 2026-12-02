@@ -1,7 +1,5 @@
 //! The tree (highlighting, fields, hover) against libsinsp's parser tests:
-//! inputs libsinsp accepts parse without an error. The one that does not is a
-//! libsinsp lexing quirk the tree keeps from tree-sitter's grammar; it is listed
-//! so a regression is visible.
+//! inputs libsinsp accepts parse without an error.
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -24,14 +22,9 @@ fn the_tree_accepts_what_libsinsp_accepts() {
         }
     }
     assert!(accepted >= 370, "{accepted}");
-    // libsinsp matches `exists` as a prefix and reads `and` right after it;
-    // the tree, as tree-sitter did, lexes `existsand` as one word. The engine's
-    // verdict comes from the libsinsp port, which accepts it; only highlighting
-    // differs.
-    assert_eq!(
-        errors,
-        ["test.op existsand macro"],
-        "tree errors on libsinsp-accepted inputs"
+    assert!(
+        errors.is_empty(),
+        "tree errors on libsinsp-accepted inputs: {errors:?}"
     );
 }
 
@@ -176,6 +169,32 @@ fn a_not_with_nothing_after_it_is_a_macro() {
         ("a and not\n", true),
         ("a and not.", true),
         ("a and notb", false),
+    ] {
+        assert_eq!(
+            opentide_falco::parser::parse(text).is_err(),
+            refused,
+            "libsinsp: {text:?}"
+        );
+        assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
+    }
+}
+
+/// `exists` and the list operators are matched as prefixes of the word that
+/// follows a field, as libsinsp lexes them, and `<` and `>` take a transformer
+/// that touches them (#1612).
+#[test]
+fn an_operator_is_a_prefix_of_the_word_libsinsp_lexes() {
+    for (text, refused) in [
+        ("test.op existsand macro", false),
+        ("a.a inv", false),
+        ("a.a intersectsx", false),
+        ("a.a pmatchx", false),
+        ("some.field inval(test.field)", false),
+        ("some.field <b64(test.field)", false),
+        ("some.field >val(test.field)", false),
+        ("a.a existsx", true),
+        ("a.a inv.w", true),
+        ("a.a x inv", true),
     ] {
         assert_eq!(
             opentide_falco::parser::parse(text).is_err(),
