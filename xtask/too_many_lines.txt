@@ -68,12 +68,6 @@ crates/opentide-connectors/tests/framework.rs framework_proxy_per_tenant_no_prox
 crates/opentide-connectors/tests/harfanglab.rs harfanglab_telemetry_search_sends_the_documented_requests
 crates/opentide-core/src/node.rs run
 crates/opentide-highlight/src/lib.rs generate_tm_language_from
-crates/opentide-lsp/src/handlers.rs initialize
-crates/opentide-lsp/tests/e2e_stdio.rs cql_in_a_crowdstrike_block_and_hunt_over_stdio
-crates/opentide-lsp/tests/e2e_stdio.rs cql_over_stdio
-crates/opentide-lsp/tests/e2e_stdio.rs falco_completion_follows_the_cursor_over_stdio
-crates/opentide-lsp/tests/e2e_stdio.rs initialize_and_analyze_kql
-crates/opentide-lsp/tests/e2e_stdio.rs tide_yaml_pull_diagnostics_and_symbols
 crates/opentide-schema-derive/src/lib.rs expand_struct
 crates/opentide-schema/src/generate/models.rs models
 crates/opentide-schema/src/objects/platform/bitdefender/tests.rs each_constraint_case
