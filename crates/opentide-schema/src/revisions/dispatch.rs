@@ -92,7 +92,7 @@ pub enum Rejection {
     /// No `metadata.schema` (`SchemaMissingError`, `schema_missing`).
     #[error("missing metadata.schema on object")]
     SchemaMissing,
-    /// `metadata` is not a mapping: a `expected_mapping` error at `metadata`, with
+    /// `metadata` is not a mapping: an `expected_mapping` error at `metadata`, with
     /// its span.
     #[error("{}", .0.message)]
     MetadataNotAMapping(Box<SchemaError>),
