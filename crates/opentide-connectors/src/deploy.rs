@@ -1,0 +1,259 @@
+//! What `opentide deploy` sends for a rule (#1954): the request each platform's
+//! deployer receives, built from the rule, its planned action and the tenant,
+//! and what building it raised, as data for the caller to log. The command line
+//! drives the run, logs, and prints; the requests are the connectors'.
+//!
+//! The builders are pure: they compile and encode, and send nothing.
+
+use opentide_compile::Json;
+use opentide_compile::compiler::{Compiler, Graylog, GraylogTarget};
+use opentide_compile::graylog::Version;
+use opentide_compile::rule::CompileError;
+use opentide_compile::state_plan::Planned;
+use opentide_compile::strategy::StatusStrategy;
+
+use crate::connector::{DeployRequest, Operation};
+
+/// The operation a planned action sends, and the remote id it names: an
+/// update of a rule whose strategy disables it is a disable.
+#[must_use]
+pub fn operation_of(action: &Planned, strategy: StatusStrategy) -> (Operation, Option<&str>) {
+    match action {
+        Planned::Create => (Operation::Create, None),
+        Planned::Update(id) if strategy == StatusStrategy::Disablement => {
+            (Operation::Disable, Some(id.as_str()))
+        }
+        Planned::Update(id) => (Operation::Update, Some(id.as_str())),
+        Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
+    }
+}
+
+/// A warning building a request raised: the event it is logged as and what
+/// to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BuildWarning {
+    /// The event's code.
+    pub code: String,
+    /// What happened.
+    pub message: String,
+}
+
+/// A request built, with the warnings it raised, in order.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Built {
+    /// What the platform's deployer receives.
+    pub request: DeployRequest,
+    /// What building it raised without failing.
+    pub warnings: Vec<BuildWarning>,
+}
+
+/// Why a request could not be built: the rule fails, nothing is sent.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum BuildError {
+    /// The rule does not compile for the tenant (an alias the tenant does not
+    /// define, a field the version cannot take): its code, its reason with the
+    /// hint the dry run shows.
+    #[error("{0}")]
+    Compile(CompileError),
+    /// The compiled body cannot be encoded.
+    #[error("the compiled definition is not JSON: {0}")]
+    Encode(String),
+}
+
+/// The request a Graylog rule sends to a tenant on *version*: a delete names
+/// the recorded id alone (no compile); anything else is the definition
+/// compiled for the tenant (*table*, its `setup`, whose `stream_ids` and
+/// `notification_ids` resolve the block's aliases) and its version, with the
+/// version's own warnings (a field it cannot take, a priority it collapses).
+/// *stored* is the id the rule has there, if it has one.
+///
+/// # Errors
+///
+/// [`BuildError`]: the rule does not compile, or the compiled body cannot be
+/// encoded.
+pub fn graylog_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    version: Version,
+    action: &Planned,
+    operation: Operation,
+    stored: Option<&str>,
+) -> Result<Built, BuildError> {
+    if let Planned::Delete(id) = action {
+        return Ok(Built {
+            request: DeployRequest::delete(id.clone()),
+            warnings: Vec::new(),
+        });
+    }
+    let target = GraylogTarget {
+        version,
+        tenant: Some(table),
+    };
+    let compiled = Graylog::compile(compile, rule, target).map_err(BuildError::Compile)?;
+    let warnings = compiled
+        .warnings
+        .iter()
+        .map(|(code, message)| BuildWarning {
+            code: (*code).to_owned(),
+            message: message.clone(),
+        })
+        .collect();
+    let body = serde_json::to_vec(&Graylog::body(&compiled))
+        .map_err(|error| BuildError::Encode(error.to_string()))?;
+    Ok(Built {
+        request: DeployRequest::new(stored.unwrap_or(&rule.uuid), operation, body),
+        warnings,
+    })
+}
+
+/// What a platform plugin's `Deployer` receives as the body (UC-4.5b): the
+/// rule's document with the tenant's modifiers applied, its block for the
+/// platform, and, for an update, a disable or a delete, the id deployment
+/// state holds. `opentide.plugins` hands the plugin `remote_id` as the
+/// request's own field.
+#[must_use]
+pub fn plugin_body(rule: &opentide_compile::Rule, platform: &str, stored: Option<&str>) -> Json {
+    let mut body = opentide_compile::json::Object::new();
+    body.insert("rule".into(), rule.data.clone());
+    body.insert(
+        "configuration".into(),
+        rule.block(platform).cloned().unwrap_or(Json::Null),
+    );
+    if let Some(id) = stored {
+        body.insert("remote_id".into(), Json::Str(id.to_owned()));
+    }
+    Json::Object(body)
+}
+
+/// The request a platform plugin's rule sends: its [`plugin_body`], as the
+/// compact JSON the plugin reads, under the rule's UUID.
+#[must_use]
+pub fn plugin_request(
+    rule: &opentide_compile::Rule,
+    platform: &str,
+    operation: Operation,
+    stored: Option<&str>,
+) -> DeployRequest {
+    DeployRequest::new(
+        rule.uuid.clone(),
+        operation,
+        plugin_body(rule, platform, stored)
+            .to_compact()
+            .into_bytes(),
+    )
+}
+
+/// The request a CrowdStrike rule sends, from the compiled *body* the dry run
+/// shows: a delete names the stored id; an update is the one-rule list that
+/// holds the body and the id; a create is the body under the rule's UUID.
+#[must_use]
+pub fn crowdstrike_request(
+    rule: &opentide_compile::Rule,
+    action: &Planned,
+    body: &Json,
+) -> DeployRequest {
+    match action {
+        Planned::Delete(id) => DeployRequest::delete(id.clone()),
+        Planned::Update(id) => {
+            let mut list = body.clone();
+            if let Json::Object(object) = &mut list {
+                object.insert("id".into(), id.clone().into());
+            }
+            let bytes = serde_json::to_vec(&Json::Array(vec![list])).unwrap_or_default();
+            DeployRequest::new(id.clone(), Operation::Update, bytes)
+        }
+        Planned::Create => DeployRequest::new(
+            rule.uuid.clone(),
+            Operation::Create,
+            serde_json::to_vec(body).unwrap_or_default(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+
+    fn rule() -> opentide_compile::Rule {
+        let text = format!(
+            "name: Rule\nmetadata:\n  uuid: {UUID}\nconfigurations:\n  crowdstrike:\n    query: q\n"
+        );
+        let document = opentide_schema::node::load(&text).unwrap();
+        opentide_compile::Rule::new(document.root().unwrap(), None)
+    }
+
+    #[test]
+    fn an_update_of_a_rule_whose_strategy_disables_it_is_a_disable() {
+        let update = Planned::Update("7".into());
+        assert_eq!(
+            operation_of(&update, StatusStrategy::Release),
+            (Operation::Update, Some("7"))
+        );
+        assert_eq!(
+            operation_of(&update, StatusStrategy::Disablement),
+            (Operation::Disable, Some("7"))
+        );
+        assert_eq!(
+            operation_of(&Planned::Create, StatusStrategy::Release),
+            (Operation::Create, None)
+        );
+        assert_eq!(
+            operation_of(&Planned::Delete("7".into()), StatusStrategy::Deletion),
+            (Operation::Delete, Some("7"))
+        );
+    }
+
+    #[test]
+    fn a_plugin_is_sent_the_rule_its_block_and_the_stored_id() {
+        let rule = rule();
+        let body = plugin_body(&rule, "crowdstrike", Some("abc"));
+        assert_eq!(
+            body.get("configuration")
+                .and_then(|block| block.get("query"))
+                .and_then(Json::as_str),
+            Some("q")
+        );
+        assert_eq!(body.get("remote_id").and_then(Json::as_str), Some("abc"));
+        assert!(body.get("rule").is_some());
+        // No id, no `remote_id`; a platform the rule has no block for is null.
+        let fresh = plugin_body(&rule, "other", None);
+        assert!(fresh.get("remote_id").is_none());
+        assert_eq!(fresh.get("configuration"), Some(&Json::Null));
+        let request = plugin_request(&rule, "crowdstrike", Operation::Create, None);
+        assert_eq!(request.rule_id, UUID);
+        assert_eq!(
+            request.body,
+            plugin_body(&rule, "crowdstrike", None)
+                .to_compact()
+                .into_bytes()
+        );
+    }
+
+    #[test]
+    fn a_crowdstrike_update_is_a_one_rule_list_that_holds_the_id() {
+        let rule = rule();
+        let body = Json::object([("name", "n".into())]);
+        let update = crowdstrike_request(&rule, &Planned::Update("id1".into()), &body);
+        assert_eq!(update.operation, Operation::Update);
+        assert_eq!(update.rule_id, "id1");
+        assert_eq!(update.body, br#"[{"name":"n","id":"id1"}]"#);
+        let create = crowdstrike_request(&rule, &Planned::Create, &body);
+        assert_eq!(
+            (create.operation, create.rule_id.as_str()),
+            (Operation::Create, UUID)
+        );
+        assert_eq!(create.body, br#"{"name":"n"}"#);
+        let delete = crowdstrike_request(&rule, &Planned::Delete("id1".into()), &body);
+        assert_eq!(
+            (delete.operation, delete.rule_id.as_str()),
+            (Operation::Delete, "id1")
+        );
+        assert!(delete.body.is_empty());
+    }
+}
