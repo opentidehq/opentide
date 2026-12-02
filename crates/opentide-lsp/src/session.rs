@@ -130,6 +130,25 @@ pub(crate) struct Root {
     disk_visibility: RefCell<Option<Option<String>>>,
     /// The root's workspace, which `validate` checks (UC-2.6, #821).
     pub(crate) checks: RefCell<RootChecks>,
+    /// The entries of the last complete workspace pull of this root's closed
+    /// files, kept while nothing they read changed ([`ClosedMemo`]).
+    closed_memo: RefCell<Option<ClosedMemo>>,
+}
+
+/// What a workspace pull reported for the closed files of a root, and what
+/// it was made from: kept so that a pull that finds all of it the same, or
+/// changed only in the open documents (a keystroke), visits no file (#2502).
+struct ClosedMemo {
+    /// The [`Session::state_key`]'s environment epoch.
+    epoch: u64,
+    /// [`DiskObjects::generation`]: the files on disk and their text.
+    disk: u64,
+    /// The open documents' [`path_key`]s, which the entries leave out.
+    open: BTreeSet<String>,
+    /// The findings' revision and base stamp ([`RootChecks::revision`]).
+    revision: (u64, u64),
+    /// One entry per closed object file.
+    entries: Vec<ReportEntry>,
 }
 
 impl Root {
@@ -145,6 +164,7 @@ impl Root {
             good_visibility: RefCell::default(),
             disk_visibility: RefCell::default(),
             checks: RefCell::default(),
+            closed_memo: RefCell::default(),
         }
     }
 
@@ -566,6 +586,17 @@ impl DiskFile {
     /// Its index entry, once indexed.
     fn entry(&self) -> Option<&IndexedObject> {
         self.indexed.get().and_then(Option::as_ref)
+    }
+
+    /// The workspace pull's entry kept for this file, when it was made at
+    /// `epoch` from findings stamped `stamp`.
+    fn kept_entry(&self, epoch: u64, stamp: u64) -> Option<ReportEntry> {
+        self.reported
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|(at, from, _)| *at == epoch && *from == stamp)
+            .map(|(_, _, entry)| Arc::clone(entry))
     }
 
     /// Its entry's [`object_digest`], made once; `digested` counts it.
@@ -1025,6 +1056,10 @@ pub(crate) struct Session {
     /// How many workspace pulls were answered from [`workspace_report`](Self::workspace_report),
     /// for the tests (`opentide/__stats`).
     pub workspace_report_hits: Cell<u64>,
+    /// How many closed files workspace pulls visited to make their entries,
+    /// for the tests (`opentide/__stats`): a pull that finds nothing changed
+    /// visits none (#2502).
+    pub files_visited: Cell<u64>,
     /// Whether the client sent more while a request runs, where the source
     /// can tell ([`crate::protocol::InputProbe`]).
     input_probe: Option<crate::protocol::InputProbe>,
@@ -1917,6 +1952,23 @@ impl Session {
         waiting
     }
 
+    /// Whether a workspace pull that has done nothing yet should stand aside
+    /// for the messages the client already sent: asked once as the attempt
+    /// begins, with none of [`should_yield`](Self::should_yield)'s waiting,
+    /// since nothing is lost by stopping (#2502). A completion sent as the
+    /// pull began was answered after all of it (about 25 ms at 5,000 rules).
+    pub(crate) fn should_yield_at_start(&self) -> bool {
+        if self.yielded.get() {
+            return true;
+        }
+        let (Some(probe), true) = (self.input_probe.as_ref(), self.may_yield.get()) else {
+            return false;
+        };
+        let waiting = probe();
+        self.yielded.set(waiting);
+        waiting
+    }
+
     /// A new batch: without a file watcher the disk is read again, and an
     /// analysis is not reused across batches (a configuration file may have
     /// changed under it).
@@ -2244,8 +2296,20 @@ impl Session {
         };
         let disk = r.disk.borrow();
         let _span = crate::timing::Span::new("workspace/diagnostic: files");
-        let mut entries = Vec::new();
-        for file in disk.index_pending(&parses).values() {
+        // The entries of the last complete pull, when nothing they read
+        // changed since: no file is visited (#2502).
+        let memo = (keeps && only.is_none())
+            .then(|| self.closed_memo_entries(r, &disk, epoch, open))
+            .flatten();
+        let reused = memo.is_some();
+        let mut entries = memo.unwrap_or_default();
+        let files = if reused {
+            None
+        } else {
+            Some(disk.index_pending(&parses))
+        };
+        for file in files.into_iter().flat_map(BTreeMap::values) {
+            self.files_visited.set(self.files_visited.get() + 1);
             // A workspace pull may stop before any file, and go on later
             // from what is kept (the findings of every object, each file's
             // analysis); a document's own pull (`only`) never stops.
@@ -2269,16 +2333,7 @@ impl Session {
                 .checks
                 .try_borrow()
                 .map_or(0, |checks| checks.stamp_of(key));
-            let kept = keeps
-                .then(|| {
-                    file.reported
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .as_ref()
-                        .filter(|(at, from, _)| *at == epoch && *from == stamp)
-                        .map(|(_, _, entry)| Arc::clone(entry))
-                })
-                .flatten();
+            let kept = keeps.then(|| file.kept_entry(epoch, stamp)).flatten();
             if let Some(entry) = kept {
                 entries.push(entry);
                 continue;
@@ -2313,6 +2368,9 @@ impl Session {
             }
             entries.push(entry);
         }
+        if keeps && only.is_none() && !reused && !self.has_yielded() {
+            Self::remember_closed(r, &disk, epoch, open, &entries);
+        }
         drop(disk);
         if only.is_some() {
             return entries;
@@ -2329,6 +2387,52 @@ impl Session {
             }
         }
         entries
+    }
+
+    /// Keep `entries`, a complete pull's closed files, with what they were
+    /// made from ([`closed_memo_entries`](Self::closed_memo_entries)).
+    fn remember_closed(
+        r: &Root,
+        disk: &DiskObjects,
+        epoch: u64,
+        open: &BTreeSet<String>,
+        entries: &[ReportEntry],
+    ) {
+        *r.closed_memo.borrow_mut() = Some(ClosedMemo {
+            epoch,
+            disk: disk.generation,
+            open: open.clone(),
+            revision: r
+                .checks
+                .try_borrow()
+                .map_or((0, 0), |checks| checks.revision()),
+            entries: entries.to_vec(),
+        });
+    }
+
+    /// The entries of `r`'s last complete pull of the closed files, when what
+    /// they were made from is as it was: the same environment (`epoch`), files
+    /// on disk and open documents, and no findings changed since but those of
+    /// open documents (a keystroke changes nobody else's, or their stamps
+    /// would say so).
+    fn closed_memo_entries(
+        &self,
+        r: &Root,
+        disk: &DiskObjects,
+        epoch: u64,
+        open: &BTreeSet<String>,
+    ) -> Option<Vec<ReportEntry>> {
+        let memo = r.closed_memo.borrow();
+        let memo = memo.as_ref()?;
+        if memo.epoch != epoch || memo.disk != disk.generation || memo.open != *open {
+            return None;
+        }
+        let checks = r.checks.try_borrow().ok()?;
+        let changed = checks.changed_since(memo.revision)?;
+        changed
+            .iter()
+            .all(|file| open.contains(&path_key(&file.to_string_lossy())))
+            .then(|| memo.entries.clone())
     }
 
     /// The `deployment_state_*` findings of each shard of the root `r` that
