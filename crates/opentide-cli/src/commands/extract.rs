@@ -100,18 +100,16 @@ fn tenant(
 ) -> Result<(Tenant, HttpClient), String> {
     let mut settings = http_settings(platform, timeout);
     settings.timeout = timeout;
-    let tenant = Tenant::from_setup(
+    opentide_connectors::connect(
         platform,
         &configured.name,
         &configured.setup,
         environment,
         Resolve::Counting,
         &settings,
+        proxy,
     )
-    .map_err(|error| error.to_string())?;
-    let http = HttpClient::new(&tenant.label, &tenant.http, environment, proxy)
-        .map_err(|error| error.to_string())?;
-    Ok((tenant, http))
+    .map_err(|error| error.to_string())
 }
 
 /// Runs `work` on the process's runtime (`sync_call`).

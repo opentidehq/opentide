@@ -207,6 +207,24 @@ impl<'de> Deserializer<'de> for &'de Json {
         }
     }
 
+    /// A string, and nothing else: a derived field or variant identifier
+    /// visitor also takes an integer as an index, which a number in the
+    /// document must not be.
+    fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        match self {
+            Json::Str(text) => visitor.visit_borrowed_str(text),
+            other => Err(Error::invalid_type(other.unexpected(), &visitor)),
+        }
+    }
+
+    fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        self.deserialize_str(visitor)
+    }
+
+    fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        self.deserialize_str(visitor)
+    }
+
     fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         self.deserialize_str(visitor)
     }
@@ -228,7 +246,7 @@ impl<'de> Deserializer<'de> for &'de Json {
     }
 
     forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f64 char str string
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f64
     }
 }
 

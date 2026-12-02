@@ -50,6 +50,88 @@ pub enum Surface {
     Configuration,
 }
 
+/// The error `type` of a value of the wrong type, in pydantic-core's
+/// vocabulary: the closed set [`ErrorKind::InvalidType`] reports.
+/// [`PydanticType::as_str`] is the `type` `ValidationError.errors()` shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PydanticType {
+    /// `bool_type`.
+    BoolType,
+    /// `dict_type`.
+    DictType,
+    /// `enum`.
+    Enum,
+    /// `float_type`.
+    FloatType,
+    /// `int_parsing`.
+    IntParsing,
+    /// `int_type`.
+    IntType,
+    /// `invalid_key`.
+    InvalidKey,
+    /// `is_instance_of`.
+    IsInstanceOf,
+    /// `list_type`.
+    ListType,
+    /// `model_type`.
+    ModelType,
+    /// `string_type`.
+    StringType,
+    /// `string_unicode`.
+    StringUnicode,
+    /// `union_type`.
+    UnionType,
+    /// `vocab_list_type`.
+    VocabListType,
+}
+
+impl PydanticType {
+    /// Every type, in name order.
+    pub const ALL: &'static [Self] = &[
+        Self::BoolType,
+        Self::DictType,
+        Self::Enum,
+        Self::FloatType,
+        Self::IntParsing,
+        Self::IntType,
+        Self::InvalidKey,
+        Self::IsInstanceOf,
+        Self::ListType,
+        Self::ModelType,
+        Self::StringType,
+        Self::StringUnicode,
+        Self::UnionType,
+        Self::VocabListType,
+    ];
+
+    /// The error `type` as pydantic-core names it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BoolType => "bool_type",
+            Self::DictType => "dict_type",
+            Self::Enum => "enum",
+            Self::FloatType => "float_type",
+            Self::IntParsing => "int_parsing",
+            Self::IntType => "int_type",
+            Self::InvalidKey => "invalid_key",
+            Self::IsInstanceOf => "is_instance_of",
+            Self::ListType => "list_type",
+            Self::ModelType => "model_type",
+            Self::StringType => "string_type",
+            Self::StringUnicode => "string_unicode",
+            Self::UnionType => "union_type",
+            Self::VocabListType => "vocab_list_type",
+        }
+    }
+}
+
+impl fmt::Display for PydanticType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// The kind of a schema error, one per error `type` the model raises.
 ///
 /// The structural conversion (UC-1.2, #808, [`crate::from_node`]) reports
@@ -69,7 +151,7 @@ pub enum ErrorKind {
     UnknownKey,
     /// A value of the wrong type, with its exact `type`: `string_type`,
     /// `int_type`, `list_type`, `model_type`, …
-    InvalidType(&'static str),
+    InvalidType(PydanticType),
     /// A value of the right type that a constraint or a custom validator
     /// rejects, with its exact `type`: `value_error`, `literal_error`,
     /// `greater_than_equal`, …
@@ -103,10 +185,11 @@ impl ErrorKind {
     /// (`vocab_list_type`, `vocab_packed_names`): a suggestion would
     /// recommend dropping the other names.
     pub fn is_vocabulary_layout(self) -> bool {
-        matches!(
-            self,
-            Self::InvalidType(kind) | Self::InvalidValue(kind) if VOCABULARY_LAYOUT.contains(&kind)
-        )
+        match self {
+            Self::InvalidType(kind) => kind == PydanticType::VocabListType,
+            Self::InvalidValue(kind) => VOCABULARY_LAYOUT.contains(&kind),
+            _ => false,
+        }
     }
 
     /// The error `type` for this kind, as `ValidationError.errors()` reports
@@ -117,9 +200,8 @@ impl ErrorKind {
             Self::Syntax | Self::Limit => None,
             Self::Missing => Some("missing"),
             Self::UnknownKey => Some("extra_forbidden"),
-            Self::InvalidType(pydantic)
-            | Self::InvalidValue(pydantic)
-            | Self::Constraint(pydantic) => Some(pydantic),
+            Self::InvalidType(pydantic) => Some(pydantic.as_str()),
+            Self::InvalidValue(pydantic) | Self::Constraint(pydantic) => Some(pydantic),
         }
     }
 }
@@ -146,6 +228,7 @@ impl fmt::Display for PathSegment {
 /// A schema error: what is wrong, where, and the message to print.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{}: {message}", display_path(path))]
+#[non_exhaustive]
 pub struct SchemaError {
     /// What is wrong.
     pub kind: ErrorKind,
@@ -165,6 +248,11 @@ pub struct SchemaError {
     /// The `ctx` of `ValidationError.errors()`, each value as text
     /// (`class_name`, `expected`, `field`, `value`, `error`).
     pub context: BTreeMap<String, String>,
+    /// The codes a coded before-validator found (`HarfangLabConfig
+    /// validation failed with code(s): yara_include`), sorted and
+    /// distinct; empty for every other error. The message names them too,
+    /// but a caller reads them here, never out of the message.
+    pub codes: Vec<&'static str>,
 }
 
 impl SchemaError {
@@ -178,6 +266,7 @@ impl SchemaError {
             yaml_line: None,
             input: None,
             context: BTreeMap::new(),
+            codes: Vec::new(),
         }
     }
 
@@ -236,7 +325,7 @@ mod tests {
         for kind in [
             ErrorKind::InvalidValue("value_error"),
             ErrorKind::InvalidValue("too_short"),
-            ErrorKind::InvalidType("enum"),
+            ErrorKind::InvalidType(PydanticType::Enum),
             ErrorKind::Constraint("enum"),
             ErrorKind::Missing,
             ErrorKind::UnknownKey,
@@ -246,13 +335,13 @@ mod tests {
         for kind in [
             ErrorKind::InvalidValue("vocab_list_type"),
             ErrorKind::InvalidValue("vocab_packed_names"),
-            ErrorKind::InvalidType("vocab_list_type"),
+            ErrorKind::InvalidType(PydanticType::VocabListType),
         ] {
             assert!(kind.is_vocabulary_layout(), "{kind:?}");
         }
         for kind in [
             ErrorKind::InvalidValue("value_error"),
-            ErrorKind::InvalidType("list_type"),
+            ErrorKind::InvalidType(PydanticType::ListType),
             ErrorKind::Constraint("vocab_list_type"),
             ErrorKind::Missing,
         ] {
@@ -266,7 +355,7 @@ mod tests {
         for kind in [
             ErrorKind::Missing,
             ErrorKind::UnknownKey,
-            ErrorKind::InvalidType("string_type"),
+            ErrorKind::InvalidType(PydanticType::StringType),
             ErrorKind::InvalidValue("value_error"),
         ] {
             assert_eq!(at(kind).code(Surface::Object), "schema_validation");
@@ -290,7 +379,10 @@ mod tests {
             (ErrorKind::Syntax, "config_parse"),
             (ErrorKind::Missing, "missing_field"),
             (ErrorKind::UnknownKey, "unknown_key"),
-            (ErrorKind::InvalidType("int_type"), "schema_validation"),
+            (
+                ErrorKind::InvalidType(PydanticType::IntType),
+                "schema_validation",
+            ),
             (
                 ErrorKind::InvalidValue("literal_error"),
                 "schema_validation",
@@ -298,6 +390,39 @@ mod tests {
         ];
         for (kind, code) in codes {
             assert_eq!(at(kind).code(Surface::Configuration), code, "{kind:?}");
+        }
+    }
+
+    /// #1950: `InvalidType` takes a closed enum; its names are the `type`s
+    /// `ValidationError.errors()` has always reported, byte for byte.
+    #[test]
+    fn a_pydantic_type_maps_back_to_its_exact_name() {
+        let names: Vec<&str> = PydanticType::ALL.iter().map(|t| t.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "bool_type",
+                "dict_type",
+                "enum",
+                "float_type",
+                "int_parsing",
+                "int_type",
+                "invalid_key",
+                "is_instance_of",
+                "list_type",
+                "model_type",
+                "string_type",
+                "string_unicode",
+                "union_type",
+                "vocab_list_type",
+            ]
+        );
+        for &kind in PydanticType::ALL {
+            assert_eq!(kind.to_string(), kind.as_str());
+            assert_eq!(
+                ErrorKind::InvalidType(kind).pydantic_type(),
+                Some(kind.as_str())
+            );
         }
     }
 
@@ -311,7 +436,7 @@ mod tests {
             Some("extra_forbidden")
         );
         assert_eq!(
-            ErrorKind::InvalidType("list_type").pydantic_type(),
+            ErrorKind::InvalidType(PydanticType::ListType).pydantic_type(),
             Some("list_type")
         );
         assert_eq!(
