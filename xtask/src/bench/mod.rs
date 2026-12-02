@@ -203,9 +203,16 @@ pub enum Input {
     Clean,
     /// The heavy workspace with every platform disabled.
     Warnings,
+    /// The heavy workspace at [`LARGE_SCALE`] (5,000 rules), generated for
+    /// the command whatever `--scale` says: the commands whose cost grows
+    /// with the workspace beyond what 500 rules show.
+    Large,
     /// An empty directory: the command reads no workspace.
     Empty,
 }
+
+/// The scale of [`Input::Large`]: ten times the heavy workspace, 5,000 rules.
+const LARGE_SCALE: u32 = 10;
 
 /// How a command is driven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -468,6 +475,14 @@ pub const SCENARIOS: &[Scenario] = &[
         expect: lsp,
     },
     Scenario {
+        id: "lsp_editor_typing_latency_5000",
+        args: &["lsp", "start"],
+        input: Input::Large,
+        kind: Kind::LspEditorTyping,
+        exit_codes: &[0],
+        expect: lsp,
+    },
+    Scenario {
         id: "lsp_tokens_during_first_pull",
         args: &["lsp", "start"],
         input: Input::Clean,
@@ -657,6 +672,7 @@ pub const ORACLE_UNMEASURED: &[&str] = &[
     "startup",
     "lsp_editor_latency",
     "lsp_editor_typing_latency",
+    "lsp_editor_typing_latency_5000",
     "lsp_tokens_during_first_pull",
 ];
 
@@ -901,7 +917,10 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
                 .is_none_or(|only| only.iter().any(|id| id == s.id))
         })
         .collect();
-    let needs_workspace = selected.iter().any(|s| s.input != Input::Empty);
+    let needs_workspace = selected
+        .iter()
+        .any(|s| matches!(s.input, Input::Clean | Input::Warnings));
+    let needs_large = selected.iter().any(|s| s.input == Input::Large);
 
     let (opentide, oracle) = match (options.engine, &options.opentide) {
         (Engine::Python, Some(path)) => (Some(path.clone()), Some(path.display().to_string())),
@@ -983,16 +1002,47 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
     } else {
         None
     };
+    // The large workspace of `Input::Large`: the heavy workspace as it is when
+    // the run is of that scale already, else generated beside it (not for a
+    // workspace of one's own, which has no scale).
+    let large = match (needs_large, &options.workspace) {
+        (false, _) | (_, Some(_)) => None,
+        (true, None) if options.scale == LARGE_SCALE && workspaces.is_some() => workspaces.clone(),
+        (true, None) => {
+            let generated = work.join("generated-large");
+            generate(LARGE_SCALE, Some(&generated))?;
+            let ws = workspace::prepare(&generated, &work.join("large"), false)?;
+            eprintln!(
+                "bench: large workspace {} ({} rules)",
+                generated.display(),
+                ws.rules
+            );
+            Some(ws)
+        }
+    };
 
     let mut results = Vec::new();
     for scenario in selected {
+        let workspaces = if scenario.input == Input::Large {
+            large.as_ref()
+        } else {
+            workspaces.as_ref()
+        };
+        if scenario.input == Input::Large && workspaces.is_none() {
+            let command = format!("opentide --json {}", scenario.args.join(" "));
+            let why =
+                "the 5,000-rule workspace is generated, and this run names a workspace of its own";
+            eprintln!("bench: {}: {why}", scenario.id);
+            results.push(CommandResult::not_implemented(scenario.id, &command, why));
+            continue;
+        }
         let programs = Programs {
             opentide: opentide.as_deref(),
             lsp: lsp.as_deref(),
             load: load_bin.as_deref(),
             launcher: launcher.as_deref(),
         };
-        let result = match program(scenario, options.engine, &programs, workspaces.as_ref()) {
+        let result = match program(scenario, options.engine, &programs, workspaces) {
             Program::Missing(why) => {
                 let command = format!("opentide --json {}", scenario.args.join(" "));
                 eprintln!("bench: {}: {why}", scenario.id);
@@ -1003,7 +1053,7 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
                 &program,
                 &args,
                 Launch::Direct,
-                workspaces.as_ref(),
+                workspaces,
                 work,
                 options,
                 inject,
@@ -1014,7 +1064,7 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
                 &program,
                 &args,
                 Launch::Launcher,
-                workspaces.as_ref(),
+                workspaces,
                 work,
                 options,
                 inject,
@@ -1164,6 +1214,7 @@ fn measure_scenario(
     let source = match scenario.input {
         Input::Clean => Some(workspaces.context("no workspace")?.clean.as_path()),
         Input::Warnings => Some(workspaces.context("no workspace")?.warnings.as_path()),
+        Input::Large => Some(workspaces.context("no workspace")?.clean.as_path()),
         Input::Empty => None,
     };
     let run_root = work.join("run");
@@ -1565,6 +1616,33 @@ mod tests {
         assert_eq!(ids.len(), SCENARIOS.len());
         let budgeted: Vec<&str> = budgets.commands.keys().map(String::as_str).collect();
         assert_eq!(ids, budgeted);
+    }
+
+    #[test]
+    fn the_large_scenario_is_the_typing_one_on_five_thousand_rules() {
+        let typing = |id: &str| SCENARIOS.iter().find(|s| s.id == id).unwrap();
+        let (small, large) = (
+            typing("lsp_editor_typing_latency"),
+            typing("lsp_editor_typing_latency_5000"),
+        );
+        assert_eq!(
+            (small.kind, small.input),
+            (Kind::LspEditorTyping, Input::Clean)
+        );
+        assert_eq!(
+            (large.kind, large.input),
+            (Kind::LspEditorTyping, Input::Large)
+        );
+        assert_eq!(
+            (small.args, small.exit_codes),
+            (large.args, large.exit_codes)
+        );
+        // The oracle never runs a language server.
+        assert!(ORACLE_UNMEASURED.contains(&large.id));
+        // Ten times the heavy workspace's 500 rules.
+        assert_eq!(LARGE_SCALE, 10);
+        let counts = crate::corpus::generate::Counts::scaled(f64::from(LARGE_SCALE)).unwrap();
+        assert_eq!(counts.rules, 5_000);
     }
 
     #[test]
