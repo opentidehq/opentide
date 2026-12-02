@@ -389,6 +389,8 @@ impl Workspace {
         });
         if uuid_rows_changed {
             self.duplicate_ids = Arc::default();
+            // The suffix of a stem that collides is the `metadata.uuid`'s.
+            self.lint_records.forget_stems();
         }
         let replaced = Arc::get_mut(&mut self.index)
             .map(|index| index.replace(replacements))
@@ -691,7 +693,11 @@ impl Workspace {
         // The files an edit of an objective, or one made while the index is
         // held, reads again keep their identity with another `metadata.uuid`
         // under a top-level `uuid`: compared, not reset on every edit.
-        if identity_changed || configuration || uuid_rows != uuid_row_facts(&self.parsed, &paths) {
+        if uuid_rows != uuid_row_facts(&self.parsed, &paths) {
+            self.lint_records.forget_stems();
+            self.duplicate_ids = Arc::default();
+        }
+        if identity_changed || configuration {
             self.duplicate_ids = Arc::default();
         }
         self.keep_name_groups(names_kept && !identity_changed && !configuration);
@@ -1172,6 +1178,166 @@ mod tests {
             "a keystroke compares no cached path"
         );
         assert_eq!(done.changed, [PathBuf::from(r0)]);
+    }
+
+    /// What a run narrowed to one file reports of it, and the editor's lint of
+    /// it: by code, file and message.
+    fn narrowed(ws: &Workspace, path: &str) -> (Vec<String>, Vec<String>) {
+        let found = ws.validate(&crate::validate::Options {
+            selection: Some(&crate::validate::Selection {
+                files: vec![path.to_owned()],
+                ..crate::validate::Selection::default()
+            }),
+            ..crate::validate::Options::default()
+        });
+        let issues = found
+            .report
+            .issues
+            .iter()
+            .map(|issue| format!("{} {:?} {}", issue.code, issue.file_path, issue.message))
+            .collect();
+        let linted = ws
+            .editor_lint(Some(&[PathBuf::from(path)]))
+            .iter()
+            .map(|finding| {
+                format!(
+                    "{:?} {}",
+                    finding.diagnostic.code, finding.diagnostic.message
+                )
+            })
+            .collect();
+        (issues, linted)
+    }
+
+    /// #2458: a rule with a top-level `uuid` is the object that names, and
+    /// Exabeam's name table keys it by its `metadata.uuid`. An edit that
+    /// changes only the top-level `uuid` (so a duplicate ends) leaves the
+    /// findings of a run narrowed to the file as a freshly opened workspace's:
+    /// the finding is filed on the file the rule is, not on another that has
+    /// the UUID the object had.
+    #[test]
+    fn exabeam_names_follow_a_top_level_uuid_edit_of_a_displaced_duplicate() {
+        let uuid = |i: usize| format!("00000000-0000-4000-8003-{i:012}");
+        let rule = |name: &str, top: Option<usize>, metadata: usize| {
+            let top = top
+                .map(|n| format!("uuid: {}\n", uuid(n)))
+                .unwrap_or_default();
+            format!(
+                "name: {name}\n{top}metadata:\n  uuid: {}\n  schema: rule::1.1\nconfigurations:\n  exabeam:\n    enabled: true\n",
+                uuid(metadata)
+            )
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let (a, b, c) = (
+            "/ws/objects/rules/a.yaml",
+            "/ws/objects/rules/b.yaml",
+            "/ws/objects/rules/c.yaml",
+        );
+        // a and b are one object (3); b writes another metadata.uuid, c shares it.
+        fs.write(a, rule("Rule", None, 3));
+        fs.write(b, rule("Rule", Some(3), 0));
+        fs.write(c, rule("Rule", None, 0));
+        let open = || {
+            Workspace::open(
+                Arc::clone(&fs) as Arc<dyn FileSystem>,
+                Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from("/ws")),
+                        cwd: PathBuf::from("/ws"),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap()
+        };
+        let mut ws = open();
+        let _ = narrowed(&ws, a);
+        fs.write(a, rule("Rule", Some(2), 3));
+        ws.invalidate(&[Change::changed(a)]).unwrap();
+        // (c shares b's `metadata.uuid`: the finding for either is filed on b.)
+        for ws in [&ws, &open()] {
+            for path in [a, b] {
+                let found = ws.validate(&crate::validate::Options {
+                    selection: Some(&crate::validate::Selection {
+                        files: vec![path.to_owned()],
+                        ..crate::validate::Selection::default()
+                    }),
+                    ..crate::validate::Options::default()
+                });
+                for issue in &found.report.issues {
+                    if issue.code == "exabeam_name_duplicate" {
+                        assert_eq!(
+                            issue.file_path.as_deref(),
+                            Some(std::path::Path::new(path)),
+                            "a run for {path} files its finding there"
+                        );
+                    }
+                }
+            }
+        }
+        for path in [a, b, c] {
+            assert_eq!(narrowed(&ws, path), narrowed(&open(), path), "{path}");
+        }
+    }
+
+    /// #2458: an edit that removes a `metadata.uuid` under a top-level `uuid`
+    /// keeps the object, and changes the suffix a colliding file name gets
+    /// (`-{uuid[:8]}`, `-object` without one): the expected names a narrowed
+    /// run kept are made again.
+    #[test]
+    fn expected_file_names_follow_an_edit_of_metadata_uuid_under_a_top_level_uuid() {
+        let rule = |metadata: Option<usize>| {
+            let metadata = metadata
+                .map(|n| format!("  uuid: 00000000-0000-4000-8003-{n:012}\n"))
+                .unwrap_or_default();
+            format!(
+                "name: Same\nuuid: 00000000-0000-4000-8003-000000000002\nmetadata:\n{metadata}  schema: rule::1.1\n"
+            )
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let (a, b) = ("/ws/objects/rules/a.yaml", "/ws/objects/rules/b.yaml");
+        fs.write(
+            a,
+            "name: Same\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  schema: rule::1.1\n",
+        );
+        fs.write(b, rule(Some(2)));
+        let open = || {
+            Workspace::open(
+                Arc::clone(&fs) as Arc<dyn FileSystem>,
+                Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from("/ws")),
+                        cwd: PathBuf::from("/ws"),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap()
+        };
+        let names = |ws: &Workspace| -> Vec<String> {
+            ws.editor_lint(Some(&[PathBuf::from(b)]))
+                .iter()
+                .map(|finding| {
+                    format!(
+                        "{:?} {}",
+                        finding.diagnostic.code, finding.diagnostic.message
+                    )
+                })
+                .collect()
+        };
+        let mut ws = open();
+        let _ = names(&ws);
+        for (what, metadata) in [
+            ("metadata.uuid removed", None),
+            ("metadata.uuid back, another", Some(3)),
+        ] {
+            fs.write(b, rule(metadata));
+            let done = ws.invalidate(&[Change::changed(b)]).unwrap();
+            assert!(!done.full, "{what}");
+            assert_eq!(names(&ws), names(&open()), "{what}");
+        }
     }
 
     /// #2122: whether a UUID is written twice is kept between runs, and every
