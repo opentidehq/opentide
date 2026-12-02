@@ -223,9 +223,12 @@ impl Token<'_> {
 }
 
 /// The condition's tokens: comparisons, parentheses and commas, and words
-/// of field-name characters, around whitespace.
-fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
+/// of field-name characters, around whitespace. A character no token starts
+/// with is skipped, and the first one is the error: [`tokenize`] fails on it,
+/// [`lex`] colours what is around it.
+fn scan(text: &str) -> (Vec<Token<'_>>, Option<ConditionError>) {
     let mut tokens = Vec::new();
+    let mut first_error = None;
     let mut at = 0;
     while let Some(rest) = text.get(at..) {
         let Some(ch) = rest.chars().next() else {
@@ -242,12 +245,16 @@ fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
         } else if field_char(ch) {
             rest.find(|ch: char| !field_char(ch)).unwrap_or(rest.len())
         } else {
-            let shown: String = rest.trim().chars().take(12).collect();
-            return Err(ConditionError {
-                message: format!("unexpected {}", quote(&shown)),
-                start: at,
-                end: at + ch.len_utf8(),
-            });
+            if first_error.is_none() {
+                let shown: String = rest.trim().chars().take(12).collect();
+                first_error = Some(ConditionError {
+                    message: format!("unexpected {}", quote(&shown)),
+                    start: at,
+                    end: at + ch.len_utf8(),
+                });
+            }
+            at += ch.len_utf8();
+            continue;
         };
         // Every length above ends a run of ASCII characters.
         let Some((token, _)) = rest.split_at_checked(len) else {
@@ -259,7 +266,96 @@ fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
         });
         at += len;
     }
-    Ok(tokens)
+    (tokens, first_error)
+}
+
+fn tokenize(text: &str) -> Result<Vec<Token<'_>>, ConditionError> {
+    match scan(text) {
+        (_, Some(error)) => Err(error),
+        (tokens, None) => Ok(tokens),
+    }
+}
+
+/// What a token of a condition is, for the editor's colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenClass {
+    /// `AND`, `OR`, `NOT`.
+    Keyword,
+    /// An aggregation function's name, one of [`FUNCTIONS`].
+    Function,
+    /// A word before `(` that is no function: the parser rejects it.
+    UnknownFunction,
+    /// A call's field.
+    Field,
+    /// A number: a comparison's value, a percentile.
+    Number,
+    /// A comparison.
+    Operator,
+    /// `(` or `)`.
+    Bracket,
+    /// The comma between a call's arguments.
+    Delimiter,
+}
+
+/// A token's byte range in the condition, and what it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LexToken {
+    /// The first byte.
+    pub start: usize,
+    /// The byte after the last one.
+    pub end: usize,
+    /// What it is.
+    pub class: TokenClass,
+}
+
+/// The classified tokens of `text`, for a condition that may not parse: a
+/// character no token starts with is skipped, and a word is read as the
+/// grammar reads it at that place (a function before `(`, a field or a
+/// number inside a call's parentheses, a number after a comparison).
+pub fn lex(text: &str) -> Vec<LexToken> {
+    let (tokens, _) = scan(text);
+    let mut out = Vec::with_capacity(tokens.len());
+    // The parentheses opened so far: whether each is a call's.
+    let mut parens: Vec<bool> = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let calls = tokens.get(i + 1).is_some_and(|next| next.text == "(");
+        let in_call = parens.last().copied().unwrap_or(false);
+        let class = match token.text {
+            "AND" | "OR" | "NOT" => TokenClass::Keyword,
+            "(" => {
+                let opens_call = out.last().is_some_and(|last: &LexToken| {
+                    matches!(
+                        last.class,
+                        TokenClass::Function | TokenClass::UnknownFunction
+                    )
+                });
+                parens.push(opens_call);
+                TokenClass::Bracket
+            }
+            ")" => {
+                parens.pop();
+                TokenClass::Bracket
+            }
+            "," => TokenClass::Delimiter,
+            op if OPERATORS.contains(&op) => TokenClass::Operator,
+            word if calls => {
+                if FUNCTIONS.iter().any(|(name, _, _)| *name == word) {
+                    TokenClass::Function
+                } else {
+                    TokenClass::UnknownFunction
+                }
+            }
+            word if Number::parse(word).is_some() => TokenClass::Number,
+            _ if in_call => TokenClass::Field,
+            _ => continue,
+        };
+        out.push(LexToken {
+            start: token.start,
+            end: token.end(),
+            class,
+        });
+    }
+    out
 }
 
 struct Parser<'a> {
@@ -503,6 +599,77 @@ pub fn compile_condition(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `(text, class)` of each token `lex` finds.
+    fn lexed(text: &str) -> Vec<(&str, TokenClass)> {
+        lex(text)
+            .into_iter()
+            .map(|t| (text.get(t.start..t.end).unwrap_or(""), t.class))
+            .collect()
+    }
+
+    #[test]
+    fn lex_classifies_a_condition_as_the_grammar_reads_it() {
+        use TokenClass::*;
+        assert_eq!(
+            lexed("count() > 5 AND NOT (percentile(took_ms, 95.5) >= 2)"),
+            [
+                ("count", Function),
+                ("(", Bracket),
+                (")", Bracket),
+                (">", Operator),
+                ("5", Number),
+                ("AND", Keyword),
+                ("NOT", Keyword),
+                ("(", Bracket),
+                ("percentile", Function),
+                ("(", Bracket),
+                ("took_ms", Field),
+                (",", Delimiter),
+                ("95.5", Number),
+                (")", Bracket),
+                (">=", Operator),
+                ("2", Number),
+                (")", Bracket),
+            ]
+        );
+    }
+
+    /// The tolerant tokenizer keeps the first error as the strict one gave it: its message and
+    /// its span (the stray character), whatever follows it.
+    #[test]
+    fn a_stray_character_is_still_the_error_with_its_span() {
+        let text = "median(x) # 3 @ 4";
+        let error = parse_condition(text).unwrap_err();
+        assert_eq!(error.message, "unexpected \"# 3 @ 4\"");
+        assert_eq!((error.start, error.end), (10, 11));
+        assert_eq!(text.get(error.start..error.end), Some("#"));
+    }
+
+    #[test]
+    fn lex_colours_a_condition_that_does_not_parse() {
+        use TokenClass::*;
+        // An unknown function, a stray character: what is around them is still read.
+        assert_eq!(
+            lexed("median(x) # 3 OR avg(y) == 1"),
+            [
+                ("median", UnknownFunction),
+                ("(", Bracket),
+                ("x", Field),
+                (")", Bracket),
+                ("3", Number),
+                ("OR", Keyword),
+                ("avg", Function),
+                ("(", Bracket),
+                ("y", Field),
+                (")", Bracket),
+                ("==", Operator),
+                ("1", Number),
+            ]
+        );
+        assert!(lex("").is_empty());
+        assert!(parse_condition("median(x) # 3").is_err());
+    }
 
     fn error(text: &str) -> String {
         parse_condition(text).unwrap_err().message

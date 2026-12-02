@@ -220,9 +220,15 @@ struct Pass<'a> {
 /// How deep the pass walks, so that it never overflows a 1 MB stack (the
 /// browser's): a level of an expression costs 1, a level of a pipeline (a
 /// tabular expression, a subquery, a function body) costs [`PIPELINE`],
-/// which has about twelve times its stack (a debug build: about 1.2 KB a
-/// level of expression, 15 KB a level of nested `join`). Past it the pass
-/// reads nothing deeper: a pipeline's schema is open. The parser's nesting
+/// which has about twelve times its stack. Measured in a debug build (#2236's
+/// typed casts made the frames 4% to 15% larger), the smallest stack that
+/// survives parse and this pass on the deepest query the budget lets
+/// through: 583 KB for nested `join` (about 15 KB a level), 449 KB for
+/// `mv-apply`, 433 KB for expressions (about 0.9 KB a level), 221 KB for
+/// `union`, 165 KB for a pipeline, 740 KB for a chain of 1,000 members:
+/// the one to watch against the 1 MB. Measure again before changing the
+/// pass's frames or this budget. Past it the pass reads nothing deeper: a
+/// pipeline's schema is open. The parser's nesting
 /// limit bounds the expressions and pipelines a query nests, but not a chain
 /// of members (`a.b.c`) or indexes, which the pass reads as nested nodes.
 const BUDGET: u32 = 480;

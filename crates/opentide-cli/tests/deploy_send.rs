@@ -3662,7 +3662,8 @@ fn graylog_does_not_create_again_a_lost_definition_and_stops_on_a_refused_token(
 /// A tenant whose version read fails stops there, with each rule `not
 /// attempted`, and the log names the failure by the code and the reason the
 /// read has always had (#1954): a refused token (401), a user without the permission
-/// (403), a version below 6.3 and any other refusal (500).
+/// (403), a version below 6.3, any other refusal (500) and a tenant
+/// that does not answer.
 #[test]
 fn a_graylog_version_read_that_fails_stops_the_tenant_with_its_own_code() {
     use wiremock::matchers::{method, path};
@@ -3732,6 +3733,34 @@ fn a_graylog_version_read_that_fails_stops_the_tenant_with_its_own_code() {
             "{code_logged}: {err}"
         );
     }
+    // A tenant that does not answer: a port nothing listens on.
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let setup = format!("url = \"http://127.0.0.1:{port}\"\ntoken = \"$GRAYLOG_TOKEN\"\n");
+    let ws = workspace(
+        "graylog",
+        "lab",
+        &setup,
+        &[(
+            "a.yaml",
+            rule(
+                "First rule",
+                "00000000-0000-4000-8099-000000000142",
+                "A.",
+                &graylog_block("STAGING", "EventID:1"),
+            ),
+        )],
+    );
+    let (code, err) = graylog_deploy(ws.path());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("code: graylog_tenant_unreachable"), "{err}");
+    assert!(!err.contains("✗ failed"), "{err}");
+    assert!(
+        err.contains("· skipped   First rule") && err.contains("not attempted: tenant lab failed"),
+        "{err}"
+    );
 }
 
 /// An Elastic rule block of `status`, on `logs-*`, with `extra` lines.
