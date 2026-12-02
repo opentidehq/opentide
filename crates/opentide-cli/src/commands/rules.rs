@@ -57,7 +57,7 @@ pub fn run(
     let root = cwd.join(&shown);
     let findings = match unreviewed(&OsFs, &root, duration, now) {
         Ok(findings) => findings,
-        Err(message) => return Report::error(COMMAND, message),
+        Err(error) => return Report::error(COMMAND, error.to_string()),
     };
     let count = findings.rules.len();
     let span = window_text(older_than);

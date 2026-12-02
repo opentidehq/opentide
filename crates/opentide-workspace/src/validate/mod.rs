@@ -1401,9 +1401,17 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
         .filter(|(family, _)| opentide_schema::vocab::OBJECT_TYPES.contains(&family.as_str()))
         .flat_map(|(_, objects)| objects.values())
         .filter(|object| {
-            scope.includes_object_with(&object.uuid, &object.family, &object.path, || {
-                listed.resolve(&object.path)
-            })
+            let resolve = || listed.resolve(&object.path);
+            if listed.keeps_name(&object.path) {
+                scope.includes_listed_object_with(
+                    &object.uuid,
+                    &object.family,
+                    &object.path,
+                    resolve,
+                )
+            } else {
+                scope.includes_object_with(&object.uuid, &object.family, &object.path, resolve)
+            }
         })
         .map(|object| Subject {
             uuid: &object.uuid,
@@ -1899,9 +1907,17 @@ impl<'a> ListedPaths<'a> {
         }
     }
 
+    /// Whether `path` (a listed object file) resolves to a path with its own
+    /// file name: it is not a link to another file.
+    fn keeps_name(&self, path: &Path) -> bool {
+        self.links.is_empty() || !self.links.contains_key(path)
+    }
+
     /// `path` (a listed object file) resolved.
     fn resolve(&self, path: &Path) -> PathBuf {
-        if let Some(target) = self.links.get(path) {
+        if !self.links.is_empty()
+            && let Some(target) = self.links.get(path)
+        {
             return target.clone();
         }
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
@@ -1911,7 +1927,7 @@ impl<'a> ListedPaths<'a> {
             return self.fs.resolve(path);
         }
         if let Some((last, resolved)) = self.last.borrow().as_ref()
-            && last == folder
+            && (last.as_os_str() == folder.as_os_str() || last == folder)
         {
             return resolved.join(name);
         }
