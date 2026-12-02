@@ -12,7 +12,8 @@ Copyright (c) 2017-present, Datadog. Licensed under the BSD 3-Clause License
 
 template_variables.toml: the template variables, conditional variables and helpers of the
 "Variables" page of the security notifications (hugo/content/en/security/notifications/
-variables.md) of the same commit, by name and kind. Datadog's descriptions are not copied.
+variables.md) and of the monitors' notification variables page (hugo/content/en/monitors/
+notify/variables.md) of the same commit, by name, kind and page. Datadog's descriptions are not copied.
 
 sources.toml: for each of the 204 integration pipelines (*/assets/logs/<id>.yaml; the
 *_tests.yaml files beside them are not read) of DataDog/integrations-core at commit

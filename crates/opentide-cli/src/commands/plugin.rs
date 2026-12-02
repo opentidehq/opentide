@@ -152,16 +152,15 @@ fn connect(
     environment: &Environment,
     proxy: Option<&str>,
 ) -> Result<(Tenant, HttpClient), ConnectorError> {
-    let tenant = Tenant::from_setup(
+    opentide_connectors::connect(
         platform,
         &configured.name,
         &configured.setup,
         environment,
         Resolve::Required,
         &HttpSettings::default(),
-    )?;
-    let http = HttpClient::new(&tenant.label, &tenant.http, environment, proxy)?;
-    Ok((tenant, http))
+        proxy,
+    )
 }
 
 /// Runs *work* (an operation on *tenant*, cancelled through *cancel*),

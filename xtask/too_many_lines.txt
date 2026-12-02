@@ -33,7 +33,6 @@ crates/opentide-cli/src/commands/setup/skills.rs install
 crates/opentide-connectors/src/share/engine.rs retract_one
 crates/opentide-cli/src/commands/share/mod.rs shared
 crates/opentide-cli/src/commands/validate_live.rs elastic
-crates/opentide-cli/src/commands/validate_live.rs elastic_rule
 crates/opentide-cli/src/commands/validate_live.rs google_secops
 crates/opentide-cli/src/commands/validate_live.rs log_advisory
 crates/opentide-cli/src/commands/watch.rs run

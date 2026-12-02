@@ -50,7 +50,7 @@ impl<T: Default> Reading<T> {
 
 /// `T` read from a JSON object, and from nothing else: a struct's own
 /// `Deserialize` also takes a list, member by member.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Obj<T>(pub(crate) T);
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for Obj<T> {
@@ -75,7 +75,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Obj<T> {
 
 /// A `T`, or `T::default()` where the value is not one: the element of a
 /// list whose odd members the client ignores.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Lenient<T>(pub(crate) T);
 
 impl<'de, T: DeserializeOwned + Default> Deserialize<'de> for Lenient<T> {
@@ -155,23 +155,34 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Member<T> {
 /// (a lone surrogate, a number out of range, nesting past serde_json's
 /// depth) is not JSON here either, never an empty answer (#1142), and the
 /// last of a repeated key wins, where a derived struct would fail on a
-/// duplicate. The typed read is then of that value, re-encoded.
+/// duplicate. The typed read is then of that value, straight from the
+/// parsed [`Json`] (`&Json` is a serde `Deserializer`), as a read of the
+/// value's own text would give it: a member the type refuses is the whole
+/// answer's default.
+///
+/// A number is what [`Json`] holds: a whole number above `u64::MAX` is a
+/// float, so an `i128` or `u128` field given one is refused, as is an
+/// `i64` or `u64` field (the answer is then `T::default()`).
 pub(crate) fn read<T>(body: &[u8]) -> Option<T>
 where
     T: DeserializeOwned + Default,
 {
     let json: Json = serde_json::from_slice(body).ok()?;
+    Some(read_json(&json))
+}
+
+/// `json` read as the object type `T`; `T::default()` for a value of another
+/// shape or a member `T` refuses.
+pub(crate) fn read_json<T>(json: &Json) -> T
+where
+    T: DeserializeOwned + Default,
+{
     if !matches!(json, Json::Object(_)) {
-        return Some(T::default());
+        return T::default();
     }
-    // An object `Json` serialises is JSON the typed read accepts; should the
-    // type refuse the members, the answer is the default, as before.
-    let text = serde_json::to_vec(&json).ok()?;
-    Some(
-        serde_json::from_slice::<Obj<T>>(&text)
-            .map(|Obj(value)| value)
-            .unwrap_or_default(),
-    )
+    Obj::<T>::deserialize(json)
+        .map(|Obj(value)| value)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -298,5 +309,540 @@ mod tests {
             page.raw.get().map(Json::to_compact).as_deref(),
             Some(r#"{"b":1,"a":[{"z":1,"y":2}]}"#)
         );
+    }
+
+    /// What `read` did before it read the parsed `Json` itself: the value
+    /// written out and read back as text.
+    fn read_by_text<T>(body: &[u8]) -> Option<T>
+    where
+        T: DeserializeOwned + Default,
+    {
+        let json: Json = serde_json::from_slice(body).ok()?;
+        if !matches!(json, Json::Object(_)) {
+            return Some(T::default());
+        }
+        let text = serde_json::to_vec(&json).ok()?;
+        Some(
+            serde_json::from_slice::<Obj<T>>(&text)
+                .map(|Obj(value)| value)
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Every shape of member a platform's types read, so that a difference
+    /// between the two reads shows in one of them.
+    #[derive(Debug, Default, PartialEq, Deserialize)]
+    struct Kitchen {
+        #[serde(default)]
+        flag: Option<bool>,
+        #[serde(default)]
+        small: Option<i8>,
+        #[serde(default)]
+        count: Option<u32>,
+        #[serde(default)]
+        signed: Option<i64>,
+        #[serde(default)]
+        unsigned: Option<u64>,
+        #[serde(default)]
+        wide: Option<u128>,
+        #[serde(default)]
+        wide_signed: Option<i128>,
+        #[serde(default)]
+        ratio: Option<f64>,
+        #[serde(default)]
+        single: Option<f32>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        letter: Option<char>,
+        #[serde(default)]
+        list: Option<Vec<i64>>,
+        #[serde(default)]
+        pair: Option<(i64, String)>,
+        #[serde(default)]
+        by_number: Option<std::collections::BTreeMap<u32, i64>>,
+        #[serde(default)]
+        by_signed: Option<std::collections::BTreeMap<i64, Option<String>>>,
+        #[serde(default)]
+        by_flag: Option<std::collections::BTreeMap<bool, i64>>,
+        #[serde(default)]
+        by_text: Option<std::collections::BTreeMap<String, Json>>,
+        #[serde(default)]
+        kind: Option<Kind>,
+        #[serde(default)]
+        either: Option<Either>,
+        #[serde(default)]
+        unit: Option<()>,
+        #[serde(default)]
+        newtype: Option<Wrapped>,
+        #[serde(default)]
+        record: Option<Record>,
+        #[serde(default)]
+        strict: Option<Strict>,
+        #[serde(default)]
+        internal: Option<Internal>,
+        #[serde(default)]
+        adjacent: Option<Adjacent>,
+        #[serde(default)]
+        bytes: Option<serde::de::IgnoredAny>,
+        #[serde(default)]
+        raw: Member,
+        #[serde(default, deserialize_with = "lenient")]
+        soft: Vec<i64>,
+        #[serde(default, deserialize_with = "object")]
+        inner: Inner,
+        #[serde(default, deserialize_with = "object_or_none")]
+        maybe: Option<Inner>,
+        #[serde(flatten)]
+        rest: std::collections::BTreeMap<String, Json>,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Kind {
+        Plain,
+        Counted(i64),
+        Pair(i64, i64),
+        Named { id: i64, label: Option<String> },
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(tag = "t")]
+    enum Internal {
+        A { x: i64 },
+        B { y: Option<String> },
+        C,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(tag = "t", content = "c")]
+    enum Adjacent {
+        A(i64),
+        B { y: Option<String> },
+        C,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Number(i64),
+        Words(String),
+        Listed(Vec<Either>),
+        Mapped(std::collections::BTreeMap<String, Either>),
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Wrapped(String);
+
+    /// Read from an object, or from an array of its fields in order.
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Record {
+        #[serde(default)]
+        id: i64,
+        #[serde(default)]
+        name: String,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Strict {
+        #[serde(default)]
+        id: i64,
+    }
+
+    fn same(body: &str) {
+        let direct: Option<Kitchen> = read(body.as_bytes());
+        let by_text: Option<Kitchen> = read_by_text(body.as_bytes());
+        assert_eq!(direct, by_text, "{body}");
+        let direct: Option<Page> = read(body.as_bytes());
+        let by_text: Option<Page> = read_by_text(body.as_bytes());
+        assert_eq!(direct, by_text, "{body}");
+    }
+
+    /// A body `Json` accepts still reads: nesting up to serde_json's depth,
+    /// in a member the type reads and in one it ignores, and a number past
+    /// `u64`.
+    #[test]
+    fn a_body_json_accepts_still_reads() {
+        let deep = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        for depth in 1..=126 {
+            let body = format!(r#"{{"raw":{},"other":{}}}"#, deep(depth), deep(depth));
+            assert!(serde_json::from_str::<Json>(&body).is_ok(), "{depth}");
+            let page: Page = read(body.as_bytes()).unwrap_or_default();
+            assert!(matches!(page.raw, Member::Present(_)), "{depth}");
+            same(&body);
+        }
+        // The boundary is Json's: a list 126 deep in the answer's member is read, 127 is not.
+        let edge = format!(r#"{{"raw":{}}}"#, deep(126));
+        assert!(page(&edge).is_some_and(|page| matches!(page.raw, Member::Present(_))));
+        let past = format!(r#"{{"raw":{}}}"#, deep(127));
+        assert_eq!(page(&past), None);
+
+        let big = r#"{"raw":123456789012345678901234567890,"ratio":123456789012345678901234567890,"value":[1]}"#;
+        let read = page(big).unwrap();
+        assert_eq!(read.value, vec![1]);
+        assert_eq!(
+            read.raw.get(),
+            Some(&Json::Float(1.234_567_890_123_456_8e29))
+        );
+        same(big);
+    }
+
+    /// An integer above `u64::MAX` is a float to `Json`, so a 128-bit
+    /// field is not given it: the answer is the default, as it always was.
+    #[test]
+    fn a_128_bit_field_given_an_integer_above_u64_is_refused() {
+        let kitchen: Kitchen =
+            read(br#"{"wide":340282366920938463463374607431768211455}"#).unwrap();
+        assert_eq!(kitchen, Kitchen::default());
+        let kitchen: Kitchen = read(br#"{"wide_signed":-18446744073709551616}"#).unwrap();
+        assert_eq!(kitchen, Kitchen::default());
+        // Up to `u64::MAX` and down to `i64::MIN` they read.
+        let kitchen: Kitchen =
+            read(br#"{"wide":18446744073709551615,"wide_signed":-9223372036854775808}"#).unwrap();
+        assert_eq!(kitchen.wide, Some(u128::from(u64::MAX)));
+        assert_eq!(kitchen.wide_signed, Some(i128::from(i64::MIN)));
+        same(r#"{"wide":340282366920938463463374607431768211455}"#);
+        same(r#"{"wide":18446744073709551615,"wide_signed":-9223372036854775808}"#);
+    }
+
+    /// The two reads agree on every body: the cases above, and the
+    /// numbers, strings, shapes and keys a platform's answer holds.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "a table of bodies")]
+    fn the_direct_read_is_the_read_of_the_text() {
+        let bodies = [
+            r#"{}"#,
+            r#"{"flag":true,"small":-128,"count":4294967295,"signed":-9223372036854775808,"unsigned":18446744073709551615}"#,
+            r#"{"small":128}"#,
+            r#"{"small":-129,"flag":false}"#,
+            r#"{"count":4294967296}"#,
+            r#"{"signed":9223372036854775808}"#,
+            r#"{"unsigned":-1}"#,
+            r#"{"signed":1.0}"#,
+            r#"{"signed":1e2}"#,
+            r#"{"signed":-0}"#,
+            r#"{"ratio":1.50,"single":1.50}"#,
+            r#"{"ratio":-0.0,"single":-0.0}"#,
+            r#"{"ratio":1e300,"single":1e300}"#,
+            r#"{"ratio":5e-324,"single":1e-50}"#,
+            r#"{"ratio":123456789.12345679}"#,
+            r#"{"ratio":7,"single":7}"#,
+            r#"{"ratio":-7}"#,
+            r#"{"ratio":"7"}"#,
+            r#"{"ratio":18446744073709551615}"#,
+            r#"{"ratio":123456789012345678901234567890}"#,
+            r#"{"ratio":1E+2,"raw":1E-2}"#,
+            r#"{"text":"éé\n\"\\\/\b\f\r\t\u0001","letter":"x"}"#,
+            r#"{"text":"😀  "}"#,
+            r#"{"letter":"xy"}"#,
+            r#"{"letter":""}"#,
+            r#"{"text":5}"#,
+            r#"{"text":null,"flag":null,"list":null,"record":null}"#,
+            r#"{"list":[1,2,3],"pair":[5,"x"]}"#,
+            r#"{"list":[1,"x"]}"#,
+            r#"{"pair":[5]}"#,
+            r#"{"pair":[5,"x",6]}"#,
+            r#"{"list":{"a":1}}"#,
+            r#"{"by_number":{"1":2,"30":4},"by_signed":{"-1":"a","2":null}}"#,
+            r#"{"by_number":{"a":2}}"#,
+            r#"{"by_number":{"+1":2}}"#,
+            r#"{"by_number":{" 1":2}}"#,
+            r#"{"by_number":{"1 ":2}}"#,
+            r#"{"by_number":{"01":2}}"#,
+            r#"{"by_number":{"-1":2}}"#,
+            r#"{"by_number":{"1.5":2}}"#,
+            r#"{"by_number":{"1e2":2}}"#,
+            r#"{"by_number":{"":2}}"#,
+            r#"{"by_signed":{"-0":"a"}}"#,
+            r#"{"by_flag":{"true":1,"false":2}}"#,
+            r#"{"by_flag":{"True":1}}"#,
+            r#"{"by_text":{"z":1,"a":[1,{"b":null}],"m":"é"}}"#,
+            r#"{"by_text":{"z":1,"a":2,"z":3}}"#,
+            r#"{"kind":"plain"}"#,
+            r#"{"kind":"other"}"#,
+            r#"{"kind":{"plain":null}}"#,
+            r#"{"kind":{"plain":1}}"#,
+            r#"{"kind":{"counted":5}}"#,
+            r#"{"kind":{"counted":"5"}}"#,
+            r#"{"kind":"counted"}"#,
+            r#"{"kind":{"pair":[1,2]}}"#,
+            r#"{"kind":{"pair":[1,2,3]}}"#,
+            r#"{"kind":{"pair":{"a":1}}}"#,
+            r#"{"kind":{"named":{"id":1,"label":"x"}}}"#,
+            r#"{"kind":{"named":[1,"x"]}}"#,
+            r#"{"kind":{"named":{"id":1},"plain":null}}"#,
+            r#"{"kind":{}}"#,
+            r#"{"kind":5}"#,
+            r#"{"either":5}"#,
+            r#"{"either":"x"}"#,
+            r#"{"either":[1,"a",[2],{"k":3}]}"#,
+            r#"{"either":{"k":{"j":[1,2.5]}}}"#,
+            r#"{"either":true}"#,
+            r#"{"either":null}"#,
+            r#"{"unit":null}"#,
+            r#"{"unit":0}"#,
+            r#"{"newtype":"x"}"#,
+            r#"{"newtype":1}"#,
+            r#"{"record":{"id":1,"name":"n","more":[1]}}"#,
+            r#"{"record":[1,"n"]}"#,
+            r#"{"record":[1]}"#,
+            r#"{"record":[1,"n",2]}"#,
+            r#"{"record":"x"}"#,
+            r#"{"strict":{"id":1}}"#,
+            r#"{"strict":{"id":1,"extra":2}}"#,
+            r#"{"strict":[1]}"#,
+            r#"{"internal":{"t":"A","x":1}}"#,
+            r#"{"internal":{"t":"B","y":"s"}}"#,
+            r#"{"internal":{"t":"C"}}"#,
+            r#"{"internal":{"t":1}}"#,
+            r#"{"internal":{"t":0,"x":1}}"#,
+            r#"{"internal":{"t":[0,0]}}"#,
+            r#"{"internal":{"t":[1,"n"]}}"#,
+            r#"{"internal":{"t":null}}"#,
+            r#"{"internal":{"t":true,"y":"s"}}"#,
+            r#"{"internal":{"t":1.5}}"#,
+            r#"{"internal":{"x":1}}"#,
+            r#"{"adjacent":{"t":"A","c":5}}"#,
+            r#"{"adjacent":{"t":"B","c":{"y":"s"}}}"#,
+            r#"{"adjacent":{"c":5,"t":"A"}}"#,
+            r#"{"adjacent":{"t":"C"}}"#,
+            r#"{"adjacent":{"t":1,"c":{"y":"s"}}}"#,
+            r#"{"adjacent":{"t":0,"c":5}}"#,
+            r#"{"adjacent":{"t":[1,"n"],"c":{}}}"#,
+            r#"{"adjacent":{"t":"A"}}"#,
+            r#"{"adjacent":{"c":5}}"#,
+            r#"{"adjacent":["A",5]}"#,
+            r#"{"kind":{"0":5}}"#,
+            r#"{"kind":{"1":[1,2]}}"#,
+            r#"{"strict":{"1":1}}"#,
+            r#"{"bytes":{"a":[1,2,{"b":null}]}}"#,
+            r#"{"raw":null}"#,
+            r#"{"raw":[1.50,-0.0,1e300,18446744073709551615,{"z":1,"a":2}]}"#,
+            r#"{"soft":[1,2],"inner":{"name":"n"},"maybe":{"name":"m"}}"#,
+            r#"{"soft":"x","inner":[1],"maybe":5}"#,
+            r#"{"soft":[1,"x"],"inner":{"name":5},"maybe":null}"#,
+            r#"{"extra":1,"other":[1,2],"zz":{"b":1,"a":2},"flag":true}"#,
+            r#"{"a":1,"flag":true,"a":2,"flag":false}"#,
+            r#"{"é":1,"é":2,"😀":3}"#,
+            r#"[1]"#,
+            r#"null"#,
+            r#"7"#,
+            r#""x""#,
+            r#"{"flag":true} trailing"#,
+            r#"<html>"#,
+            r#""#,
+        ];
+        for body in bodies {
+            same(body);
+        }
+    }
+
+    /// A seeded stream of bodies built from the pieces above, which the two
+    /// reads must also agree on.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "a generator and its pieces")]
+    fn the_direct_read_is_the_read_of_the_text_on_generated_bodies() {
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self, below: usize) -> usize {
+                self.0 = self
+                    .0
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                usize::try_from(self.0 >> 33).unwrap_or(0) % below
+            }
+        }
+        const KEYS: &[&str] = &[
+            "internal",
+            "adjacent",
+            "t",
+            "c",
+            "y",
+            "flag",
+            "small",
+            "count",
+            "signed",
+            "unsigned",
+            "wide",
+            "wide_signed",
+            "ratio",
+            "single",
+            "text",
+            "letter",
+            "list",
+            "pair",
+            "by_number",
+            "by_signed",
+            "by_flag",
+            "by_text",
+            "kind",
+            "either",
+            "unit",
+            "newtype",
+            "record",
+            "strict",
+            "bytes",
+            "raw",
+            "soft",
+            "inner",
+            "maybe",
+            "name",
+            "id",
+            "label",
+            "plain",
+            "counted",
+            "named",
+            "x",
+        ];
+        const NUMBERS: &[&str] = &[
+            "0",
+            "-0",
+            "1",
+            "-1",
+            "127",
+            "128",
+            "-129",
+            "4294967295",
+            "4294967296",
+            "9223372036854775807",
+            "9223372036854775808",
+            "-9223372036854775808",
+            "-9223372036854775809",
+            "18446744073709551615",
+            "18446744073709551616",
+            "340282366920938463463374607431768211456",
+            "1.0",
+            "1.50",
+            "-0.0",
+            "0.1",
+            "1e300",
+            "1E-300",
+            "2.5e3",
+            "123456789.12345679",
+            "5e-324",
+            "1e308",
+        ];
+        const STRINGS: &[&str] = &[
+            r#""""#,
+            r#""x""#,
+            r#""é""#,
+            r#""é\n\"""#,
+            r#""😀""#,
+            r#""1""#,
+            r#""-1""#,
+            r#""true""#,
+            r#""plain""#,
+            r#""counted""#,
+            r#""named""#,
+            r#""a b""#,
+        ];
+        fn value(rng: &mut Rng, depth: usize) -> String {
+            let top = if depth >= 4 { 5 } else { 8 };
+            match rng.next(top) {
+                0 => "null".into(),
+                1 => ["true", "false"][rng.next(2)].into(),
+                2 | 3 => NUMBERS[rng.next(NUMBERS.len())].into(),
+                4 | 5 => STRINGS[rng.next(STRINGS.len())].into(),
+                6 => {
+                    let items: Vec<String> =
+                        (0..rng.next(4)).map(|_| value(rng, depth + 1)).collect();
+                    format!("[{}]", items.join(","))
+                }
+                _ => object(rng, depth + 1),
+            }
+        }
+        fn object(rng: &mut Rng, depth: usize) -> String {
+            let members: Vec<String> = (0..rng.next(6))
+                .map(|_| {
+                    let key = if rng.next(5) == 0 {
+                        NUMBERS[rng.next(NUMBERS.len())].to_owned()
+                    } else {
+                        KEYS[rng.next(KEYS.len())].to_owned()
+                    };
+                    format!("\"{key}\":{}", value(rng, depth))
+                })
+                .collect();
+            format!("{{{}}}", members.join(","))
+        }
+        let mut rng = Rng(0x00C0_FFEE);
+        let mut read_some = 0;
+        for _ in 0..20_000 {
+            let body = object(&mut rng, 0);
+            same(&body);
+            if read::<Kitchen>(body.as_bytes()).is_some_and(|k| k != Kitchen::default()) {
+                read_some += 1;
+            }
+        }
+        // The stream reaches typed members: it is not all refusals.
+        assert!(read_some > 1_000, "{read_some}");
+    }
+
+    /// Before and after, on a multi-megabyte answer: `cargo test -p
+    /// opentide-connectors --release reply::tests::throughput -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore = "a measurement, run in release"]
+    #[expect(clippy::cast_precision_loss, reason = "a measurement")]
+    fn throughput() {
+        #[derive(Default, Deserialize)]
+        struct Row {
+            #[serde(default)]
+            id: i64,
+            #[serde(default)]
+            name: String,
+            #[serde(default)]
+            score: f64,
+            #[serde(default)]
+            tags: Vec<String>,
+        }
+        #[derive(Default, Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            rows: Vec<Row>,
+            #[serde(default)]
+            next: Option<String>,
+        }
+        let mut body = String::from(r#"{"next":"abc","rows":["#);
+        for i in 0..40_000 {
+            if i > 0 {
+                body.push(',');
+            }
+            body.push_str(&format!(
+                r#"{{"id":{i},"name":"rule number {i} é","score":{i}.25,"tags":["a","b","c"],"ignored":{{"k":[1,2,3,{{"x":"yy"}}],"s":"some longer text to skip"}}}}"#
+            ));
+        }
+        body.push_str("]}");
+        let bytes = body.as_bytes();
+        let time = |name: &str, read: fn(&[u8]) -> Option<Answer>| {
+            let mut best = std::time::Duration::MAX;
+            for _ in 0..7 {
+                let start = std::time::Instant::now();
+                let answer = read(bytes).unwrap();
+                best = best.min(start.elapsed());
+                assert_eq!(answer.rows.len(), 40_000);
+                let last = &answer.rows[39_999];
+                assert_eq!(last.id, 39_999);
+                assert!(last.name.starts_with("rule number"));
+                assert!((last.score - 39_999.25).abs() < 1e-9);
+                assert_eq!(last.tags.len(), 3);
+                assert_eq!(answer.next.as_deref(), Some("abc"));
+            }
+            println!("{name}: {:.1} MB in {best:?}", bytes.len() as f64 / 1e6);
+        };
+        let parse_only = |bytes: &[u8]| {
+            serde_json::from_slice::<Json>(bytes)
+                .ok()
+                .map(|_| Answer::default())
+        };
+        let mut best = std::time::Duration::MAX;
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            let _ = parse_only(bytes);
+            best = best.min(start.elapsed());
+        }
+        println!("parse to Json only: {best:?}");
+        time("through text", read_by_text::<Answer>);
+        time("straight from Json", read::<Answer>);
     }
 }
