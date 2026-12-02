@@ -89,7 +89,8 @@ fn run(workspace: &Workspace, request: &Request) -> Outcome {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let changed = |_: &Path,
                    _: &str|
      -> Result<(Scope, Option<String>), opentide_compile::dry_run::ScopeError> {

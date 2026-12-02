@@ -68,7 +68,13 @@ pub(super) fn strategies(
     let owned = opentide_compile::Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .map_err(|error| {
+        Box::new(
+            failed(&error.to_string())
+                .with_code(opentide_schema::configuration::codes::SCHEMA_VALIDATION),
+        )
+    })?;
     let runs: RunStrategies =
         match strategy::parse_strategies(&args.strategies, &owned.statuses, "--strategy") {
             Ok(runs) => runs,

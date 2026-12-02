@@ -43,7 +43,12 @@ impl CompileCheck for Compilers {
         rules: &[CompileRule<'_>],
         enabled: &BTreeSet<String>,
     ) -> Vec<Vec<CompileFailure>> {
-        let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved);
+        // A configuration that does not load is the `configuration` check's
+        // finding (`validate --check configuration`), which names the file and
+        // the key; no rule is compiled against it.
+        let Ok(owned) = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved) else {
+            return rules.iter().map(|_| Vec::new()).collect();
+        };
         let cx = owned.context(ws.index());
         rules
             .iter()

@@ -5,6 +5,7 @@
 use opentide_schema::platforms::PlatformKey;
 
 use crate::Context;
+use crate::config::Tenant;
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
@@ -138,23 +139,17 @@ pub fn action(
 }
 
 /// A tenant's `setup` value at `key`.
-pub fn setup<'t>(tenant: &'t Json, key: &str) -> Option<&'t Json> {
-    tenant
-        .get("setup")
-        .and_then(|setup| setup.get(key))
-        .filter(|value| !value.is_null())
+pub fn setup<'t>(tenant: &'t Tenant, key: &str) -> Option<&'t Json> {
+    tenant.setup_value(key)
 }
 
-/// A tenant's `name`; empty when it is unset or not a string.
-pub fn tenant_name(tenant: &Json) -> &str {
-    tenant
-        .get("name")
-        .and_then(Json::as_str)
-        .unwrap_or_default()
+/// A tenant's `name`.
+pub fn tenant_name(tenant: &Tenant) -> &str {
+    &tenant.name
 }
 
 /// A setup string, `""` when unset.
-pub fn setup_text(tenant: &Json, key: &str) -> String {
+pub fn setup_text(tenant: &Tenant, key: &str) -> String {
     setup(tenant, key).map(Json::to_text).unwrap_or_default()
 }
 
@@ -190,7 +185,7 @@ pub enum SwitchError {
 /// never resolves for these settings (only `ssl` is resolved, by the
 /// connectors). The error names the key; callers wrap it in their platform's
 /// [`CompileError`].
-pub fn setup_switch(tenant: &Json, key: &str, default: bool) -> Result<bool, SwitchError> {
+pub fn setup_switch(tenant: &Tenant, key: &str, default: bool) -> Result<bool, SwitchError> {
     match setup(tenant, key) {
         None => Ok(default),
         Some(Json::Bool(on)) => Ok(*on),
@@ -205,23 +200,15 @@ pub fn setup_switch(tenant: &Json, key: &str, default: bool) -> Result<bool, Swi
     }
 }
 
-/// The platform's configuration (`platforms.<platform>` of the resolved
-/// configuration).
-pub fn platform_config<'c>(cx: &'c Context<'_>, platform: &str) -> Option<&'c Json> {
-    cx.config
-        .get("platforms")
-        .and_then(|platforms| platforms.get(platform))
-}
-
 /// The tenants configured for `platform`, in their order.
-pub fn tenants<'c>(cx: &'c Context<'_>, platform: &PlatformKey) -> Vec<&'c Json> {
-    crate::plan::tenants(cx.config, platform)
+pub fn tenants<'c>(cx: &'c Context<'_>, platform: &PlatformKey) -> &'c [Tenant] {
+    cx.config.tenants(platform.as_str())
 }
 
 /// The tenant of `platform` named `name`.
-pub fn tenant<'c>(cx: &'c Context<'_>, platform: &PlatformKey, name: &str) -> Option<&'c Json> {
+pub fn tenant<'c>(cx: &'c Context<'_>, platform: &PlatformKey, name: &str) -> Option<&'c Tenant> {
     tenants(cx, platform)
-        .into_iter()
+        .iter()
         .find(|tenant| tenant_name(tenant) == name)
 }
 
@@ -323,18 +310,16 @@ mod tests {
         let tenant = |value: Json| {
             let mut setup = Object::new();
             setup.insert("on".into(), value);
-            let mut tenant = Object::new();
-            tenant.insert("setup".into(), Json::Object(setup));
-            Json::Object(tenant)
+            Tenant {
+                setup: Json::Object(setup),
+                ..Tenant::default()
+            }
         };
         assert_eq!(
             setup_switch(&tenant(Json::Bool(false)), "on", true),
             Ok(false)
         );
-        assert_eq!(
-            setup_switch(&Json::Object(Object::new()), "on", true),
-            Ok(true)
-        );
+        assert_eq!(setup_switch(&Tenant::default(), "on", true), Ok(true));
         let placeholder = setup_switch(&tenant("$ON_é😀".into()), "on", true).unwrap_err();
         assert_eq!(
             placeholder,

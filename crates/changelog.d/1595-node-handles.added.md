@@ -1,0 +1,2 @@
+#### `opentide-core`
+- **`opentide_core::tree` reads and builds the YAML node tree through handles.** `tree::Node` is a `Copy` borrowed handle (`value()`, `items()`, `entries()`, `get`, `start`, `end`, `text`), `NodeRef` an owning one, and `Builder` makes a tree by hand; `Document::root_node` and `root_ref` return them. The arena of ADR 0019 will replace the storage behind them ([#1595](https://github.com/opentidehq/opentide/issues/1595)).

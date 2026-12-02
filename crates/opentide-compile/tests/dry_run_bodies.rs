@@ -63,7 +63,8 @@ fn entry(workspace: &Workspace, platform: &str, tenants: &[&str], ids: &[(&str, 
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index

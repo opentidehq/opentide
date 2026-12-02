@@ -111,13 +111,22 @@ fn settings_at(block: &str, clock: Option<splunk::Clock>) -> Object {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
-    let tenant = deploy::tenants(&cx, &PlatformKey::new(splunk::PLATFORM))[0];
-    let writes = Splunk::compile(&cx, &rule, SplunkTarget { tenant, clock }).unwrap();
+    let tenant = deploy::tenants(&cx, &PlatformKey::new(splunk::PLATFORM))[0].clone();
+    let writes = Splunk::compile(
+        &cx,
+        &rule,
+        SplunkTarget {
+            tenant: &tenant,
+            clock,
+        },
+    )
+    .unwrap();
     assert_eq!(writes.len(), 3, "create, settings, then the late settings");
     let Json::Object(body) = Splunk::body(&writes) else {
         panic!("the settings a deploy sends are an object")
@@ -133,17 +142,18 @@ fn the_settings_sent_are_the_updates_the_dry_run_shows() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
-    let tenant = deploy::tenants(&cx, &PlatformKey::new(splunk::PLATFORM))[0];
+    let tenant = deploy::tenants(&cx, &PlatformKey::new(splunk::PLATFORM))[0].clone();
     let writes = Splunk::compile(
         &cx,
         &rule,
         SplunkTarget {
-            tenant,
+            tenant: &tenant,
             clock: None,
         },
     )

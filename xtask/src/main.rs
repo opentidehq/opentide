@@ -12,6 +12,7 @@ use std::process::{Command, ExitCode};
 use xtask::coverage;
 use xtask::languages;
 use xtask::layers::{self, LayerTable, Metadata};
+use xtask::node_uses;
 use xtask::toml_values;
 
 /// The repository's Rust tooling.
@@ -38,6 +39,9 @@ enum Cmd {
     /// workspace's library code only in the modules xtask/src/toml_values.rs
     /// lists (#1967)
     CheckTomlValues,
+    /// Check that the uses of the old YAML node tree only fall, per crate,
+    /// against xtask/node_uses.txt (#1595, ADR 0019)
+    CheckNodeUses,
     /// Check that every query language (LanguageId::QUERY_LANGUAGES) has the
     /// artefacts of the add-language checklist, but the gaps
     /// xtask/src/languages.rs grandfathers (#2237)
@@ -137,6 +141,7 @@ fn main() -> ExitCode {
     match command {
         Cmd::CheckLayers(args) => verdict("check-layers", check_layers(&args)),
         Cmd::CheckTomlValues => verdict("check-toml-values", check_toml_values()),
+        Cmd::CheckNodeUses => verdict("check-node-uses", check_node_uses()),
         Cmd::CheckLanguages => verdict("check-languages", check_languages()),
         Cmd::Coverage { command } => verdict("coverage", coverage_command(&command)),
         Cmd::Conformance(args) => status("conformance", xtask::conformance::cli::run(&args)),
@@ -244,6 +249,26 @@ fn check_toml_values() -> Result<bool> {
         );
     }
     Ok(report.passed())
+}
+
+/// Runs the node-tree migration check: the old tree's uses per crate against the record.
+fn check_node_uses() -> Result<bool> {
+    let root = repository_root()?;
+    let now = node_uses::count(&root)?;
+    let record = std::fs::read_to_string(root.join(node_uses::RECORD))
+        .with_context(|| format!("read {}", node_uses::RECORD))?;
+    let problems = node_uses::differences(&node_uses::parse(&record)?, &now);
+    for problem in &problems {
+        eprintln!("error: {problem}");
+    }
+    if problems.is_empty() {
+        println!(
+            "check-node-uses: {} uses of the old node tree in {} crates, as recorded",
+            now.values().sum::<usize>(),
+            now.len()
+        );
+    }
+    Ok(problems.is_empty())
 }
 
 /// Runs the language check and prints its report: whether every query
