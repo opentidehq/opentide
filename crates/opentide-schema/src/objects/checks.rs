@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, PydanticType};
 use crate::from_node::{Context, FromNode, messages};
 use crate::node::{Node, Value};
 use crate::pins::Pins;
@@ -43,6 +43,9 @@ pub struct Violation {
     pub message: String,
     /// The error `ctx`, each value as text.
     pub context: Vec<(&'static str, String)>,
+    /// The codes a coded before-validator found ([`crate::SchemaError::codes`]),
+    /// sorted; empty for every other refusal.
+    pub codes: Vec<&'static str>,
 }
 
 impl Violation {
@@ -54,16 +57,25 @@ impl Violation {
             kind: "value_error",
             message: text.clone(),
             context: vec![("error", text)],
+            codes: Vec::new(),
         }
+    }
+
+    /// The same refusal, carrying the `codes` of a coded model validator.
+    #[must_use]
+    pub(crate) fn with_codes(mut self, codes: impl IntoIterator<Item = &'static str>) -> Self {
+        self.codes = codes.into_iter().collect();
+        self
     }
 
     /// Reports it in `cx`, about `node`.
     pub fn report(&self, node: &Node, cx: &mut Context) {
-        cx.error_with(
+        cx.error_coded(
             ErrorKind::InvalidValue(self.kind),
             self.message.clone(),
             node,
             &self.context,
+            &self.codes,
         );
     }
 
@@ -94,6 +106,7 @@ pub fn check_single_vocab_name(value: &str) -> Result<(), Violation> {
                  its own item"
             ),
             context: vec![("value", value.to_owned())],
+            codes: Vec::new(),
         })
     } else {
         Ok(())
@@ -113,6 +126,7 @@ pub fn check_at_least_one(length: usize) -> Result<(), Violation> {
                 ("min_length", "1".to_owned()),
                 ("actual_length", length.to_string()),
             ],
+            codes: Vec::new(),
         })
     }
 }
@@ -344,7 +358,7 @@ pub fn reviewed(node: &Node, cx: &mut Context) -> Option<Option<String>> {
 pub fn vocab_names(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
     let Value::Seq(items) = &node.value else {
         cx.error(
-            ErrorKind::InvalidType("list_type"),
+            ErrorKind::InvalidType(PydanticType::ListType),
             messages::LIST_TYPE,
             node,
         );
@@ -396,7 +410,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
         Value::Map(entries) => entries,
         _ => {
             cx.error(
-                ErrorKind::InvalidType("dict_type"),
+                ErrorKind::InvalidType(PydanticType::DictType),
                 messages::DICT_TYPE,
                 node,
             );
@@ -415,7 +429,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 Value::Int(number) => Some(*number),
                 Value::Str(text) => text.parse::<i64>().ok().or_else(|| {
                     cx.error(
-                        ErrorKind::InvalidType("int_parsing"),
+                        ErrorKind::InvalidType(PydanticType::IntParsing),
                         "Input should be a valid integer, unable to parse string as an integer",
                         &entry.key,
                     );
@@ -423,7 +437,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 }),
                 _ => {
                     cx.error(
-                        ErrorKind::InvalidType("int_type"),
+                        ErrorKind::InvalidType(PydanticType::IntType),
                         messages::INT_TYPE,
                         &entry.key,
                     );

@@ -1562,17 +1562,16 @@ fn connect(
         });
     }
     let settings = http_settings(platform, seconds(timeout));
-    let tenant = Tenant::from_setup(
+    let (tenant, http) = opentide_connectors::connect(
         platform,
         &configured.name,
         &configured.setup,
         environment,
         Resolve::Counting,
         &settings,
+        cx.proxy,
     )
     .map_err(|error| Unusable::plain(error.to_string()))?;
-    let http = HttpClient::new(&tenant.label, &tenant.http, environment, cx.proxy)
-        .map_err(|error| Unusable::plain(error.to_string()))?;
     Ok(Connection { tenant, http })
 }
 
