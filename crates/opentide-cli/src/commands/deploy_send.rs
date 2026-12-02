@@ -1346,6 +1346,10 @@ impl<'c> Sender<'_, 'c> {
 
     /// One rule's request, compiled for the tenant, and the rule reported
     /// when it has none.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one rule's request: the platform's kind, its tenant's batch and connection, the rule and its action"
+    )]
     fn state_prepare(
         &mut self,
         kind: StatePlatform,
