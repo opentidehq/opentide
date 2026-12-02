@@ -2344,6 +2344,9 @@ impl<'a> Parser<'a> {
     }
 
     fn foreach(&mut self) -> Parsed<Statement> {
+        // A FOREACH in a FOREACH's body nests as a group does: the same
+        // limit keeps the stack (#1612).
+        self.deeper()?;
         self.take_keyword(&["FOREACH"], true);
         let Some((name, s, e)) = self.column_at() else {
             return fail("FOREACH names a field", self.pos);
@@ -2359,6 +2362,7 @@ impl<'a> Parser<'a> {
         if self.take_keyword(&["LIMIT"], true).is_some() {
             self.limit()?;
         }
+        self.depth -= 1;
         Ok(inner)
     }
 
