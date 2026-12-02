@@ -5,8 +5,8 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, Operation,
+    TenantState,
 };
-use opentide_connectors::graylog::Graylog;
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
@@ -40,11 +40,13 @@ impl Sender<'_, '_> {
         let Some(connection) = self.connect_or_fail(PLATFORM, batch, log)? else {
             return Ok(());
         };
-        // The version is read once, before any write. A refused token, an
-        // unsupported version or an unreachable tenant stops the tenant.
+        // The tenant begun through the registry's deployer: its version is
+        // read once, before any write. A refused token, an unsupported version
+        // or an unreachable tenant stops the tenant.
+        let deployer = self.deployer(PLATFORM)?;
         let context = self.context(&connection);
-        let version = match self.block(async { Ok(Graylog::read_version(context).await) }) {
-            Ok(Ok(version)) => version,
+        let state = match self.block(async { Ok(deployer.begin(context).await) }) {
+            Ok(Ok(state)) => state,
             Ok(Err(error)) => {
                 // A refused read has its own code and reason; any other
                 // failure is named by the connector error it came from.
@@ -98,6 +100,11 @@ impl Sender<'_, '_> {
                 return Ok(());
             }
         };
+        let Some(&version) = state.get::<opentide_compile::graylog::Version>() else {
+            return Err(Raised::new(
+                "the Graylog deployer began the tenant without reading its version",
+            ));
+        };
         if opentide_compile::graylog::is_vulnerable(version) {
             self.warned = true;
             tracing::warn!(
@@ -114,7 +121,7 @@ impl Sender<'_, '_> {
         connection.mark_opened();
         for (rule, action) in planned {
             connection.rule_begins();
-            if self.graylog_rule(&connection, batch, rule, &action, version, log)? {
+            if self.graylog_rule(deployer, &connection, batch, rule, &action, &state, log)? {
                 break;
             }
         }
@@ -235,18 +242,26 @@ impl Sender<'_, '_> {
     /// One Graylog rule: compiled for the tenant's version, sent, and its
     /// result logged. `true` when the tenant failed and the rest of its rules
     /// are left out.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one rule's send, as the other platforms take it"
+    )]
     fn graylog_rule(
         &mut self,
+        deployer: &dyn Deployer,
         connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        version: opentide_compile::graylog::Version,
+        state: &TenantState,
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
         const PLATFORM: &str = PlatformId::Graylog.as_str();
-        // The version is read: the deployer reads it no more.
-        let graylog = Graylog::on_version(version);
+        // The version is read: the request carries it, and the deployer reads
+        // it no more.
+        let Some(&version) = state.get::<opentide_compile::graylog::Version>() else {
+            return Err(Raised::new("the Graylog tenant's version is not known"));
+        };
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
         // A strategy screening missed fails the rule, as on the other
@@ -273,16 +288,17 @@ impl Sender<'_, '_> {
                     return Ok(false);
                 }
             };
+        request = request.with_state(state.clone());
         let recreate_refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
         if let Some(refusal) = &recreate_refusal {
             request = request
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
         }
         let context = self.context(connection);
-        let deployed = self
-            .block(async { Ok(graylog.deploy(context, &request).await) })
+        let sent = self
+            .block(async { Ok(deployer.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
-        match deployed {
+        match sent {
             Ok(done) => {
                 self.graylog_done(&rule.uuid, &tenant, &done);
                 match done.remote_id.as_deref() {

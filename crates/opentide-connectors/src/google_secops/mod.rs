@@ -188,8 +188,8 @@ pub async fn check_rule(
     assembled: &AssembledRule,
     run_frequency: Option<&str>,
 ) -> Result<RuleCheck, ConnectorError> {
-    let answer = match client.verify(&assembled.text).await {
-        Ok(answer) => answer,
+    let outcome = match client.verify(&assembled.text).await {
+        Ok(outcome) => outcome,
         Err(Failure::Tenant(error)) => return Err(error.into()),
         Err(Failure::Api(error)) => {
             let status = if error.status.is_empty() {
@@ -206,7 +206,6 @@ pub async fn check_rule(
             });
         }
     };
-    let outcome = diagnostics::read_verify_answer(&answer);
     let mut errors: Vec<String> = outcome
         .errors
         .iter()
@@ -296,7 +295,7 @@ impl QueryRunner for GoogleSecops {
             let authorizer = self.authorizer(cx.tenant)?;
             let client = Client::new(cx, &authorizer, &instance.endpoint, &instance.resource);
             match client.udm_search(&search::params(request)).await {
-                Ok(answer) => Ok(search::search_result(&answer, request.limit)),
+                Ok(answer) => Ok(answer.into_outcome(request.limit)),
                 Err(Failure::Tenant(error)) => Err(error.into()),
                 Err(Failure::Api(error)) => {
                     let status = if error.status.is_empty() {
