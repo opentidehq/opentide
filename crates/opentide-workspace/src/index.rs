@@ -515,6 +515,13 @@ pub(crate) struct Replacement {
     document: Arc<Document>,
 }
 
+impl Replacement {
+    /// The object it replaces the document of: its family and UUID.
+    pub(crate) fn object(&self) -> (&str, &str) {
+        (&self.family, &self.uuid)
+    }
+}
+
 /// The references `object`, of `family`, writes, pushed to `found`, and its
 /// chaining links, added to `chaining`.
 fn object_references(

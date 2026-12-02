@@ -209,9 +209,17 @@ impl<'i> P<'i> {
     pub(crate) fn expect(&mut self, kind: K) -> bool {
         let found = self.eat(kind);
         if !found {
-            self.report(&format!("expected {}", kind.describe()));
+            self.expected(&kind.describe());
         }
         found
+    }
+
+    /// Records "expected *what*" ([`P::report`]'s way): an error whose
+    /// message says what was expected, which `diagnose` then leaves as it is.
+    pub(crate) fn expected(&mut self, what: &str) {
+        if !self.flooding() {
+            self.0.expected(what);
+        }
     }
 
     pub(crate) fn error(&mut self, message: &str) {
@@ -284,7 +292,7 @@ impl<'i> P<'i> {
             self.bump_as(K::IDENT);
             true
         } else {
-            self.report("expected a name");
+            self.expected("a name");
             false
         }
     }

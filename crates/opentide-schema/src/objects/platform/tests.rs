@@ -1433,3 +1433,28 @@ fn splunk_advanced_is_in_the_schema_and_hidden_from_the_template() {
     assert!(template.contains("query:"), "{template}");
     assert!(!template.contains("advanced"), "{template}");
 }
+
+/// The node readers the platform checks share: a null is the key not written,
+/// a text is a string and nothing else, and a list's items are a sequence's.
+#[test]
+fn the_shared_node_readers_read_what_the_checks_expect() {
+    let node = json_node(&json!({
+        "name": "n",
+        "empty": "",
+        "none": null,
+        "count": 3,
+        "list": ["a", 1, "é"],
+    }));
+    assert_eq!(text(field(&node, "name")), Some("n"));
+    assert_eq!(text(field(&node, "empty")), Some(""));
+    assert_eq!(text(field(&node, "count")), None);
+    assert_eq!(text(None), None);
+    assert!(field(&node, "none").is_none());
+    assert!(field(&node, "missing").is_none());
+    assert!(get(Some(&node), "none").is_some());
+    assert_eq!(keys(&node), ["count", "empty", "list", "name"]);
+    assert_eq!(items(field(&node, "list")).len(), 3);
+    assert!(items(field(&node, "name")).is_empty());
+    assert!(items(None).is_empty());
+    assert!(keys(field(&node, "name").unwrap()).is_empty());
+}
