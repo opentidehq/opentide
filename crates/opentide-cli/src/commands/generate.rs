@@ -706,10 +706,9 @@ fn docs_phase(
     let vocabularies = Vocabularies::bundled();
     // What deploy would do with each rule: the statuses, the enabled
     // platforms, their tenants (never their credentials) and the state's ids.
-    let config = opentide_compile::Json::from_node(&resolved.tree);
     let enabled = opentide_compile::plan::enabled_with(typed, &crate::plugins::plugin_ids());
     let deployment = DeploymentFacts::read(
-        &config,
+        typed,
         &enabled,
         &OsFs,
         root,
