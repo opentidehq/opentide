@@ -377,7 +377,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         .iter()
         .map(|number| recorded_body(&cassette, &rule(number)))
         .collect();
-    let creates: Vec<Json> = ["d1", "d2", "d3", "d4", "d6", "d7"]
+    let post_bodies: Vec<Json> = ["d1", "d2", "d3", "d4", "d6", "d7"]
         .iter()
         .enumerate()
         .map(|(at, number)| posted(&cassette, number).unwrap_or_else(|| bodies[at].clone()))
@@ -403,7 +403,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         let created = connector
             .deploy(
                 cx,
-                &request(&rule("d1"), Operation::Update, &bodies[0], &creates[0]),
+                &request(&rule("d1"), Operation::Update, &bodies[0], &post_bodies[0]),
             )
             .await
             .unwrap();
@@ -417,7 +417,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         // PATCH 200: updated, in one call.
         assert_eq!(
             connector
-                .upsert_with(cx, &rule_id("d2"), &bodies[1], &creates[1])
+                .upsert_with(cx, &rule_id("d2"), &bodies[1], &post_bodies[1])
                 .await
                 .unwrap(),
             Sent::Updated
@@ -425,7 +425,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         // PATCH 404, POST 409 (created meanwhile), PATCH 200: updated.
         assert_eq!(
             connector
-                .upsert_with(cx, &rule_id("d3"), &bodies[2], &creates[2])
+                .upsert_with(cx, &rule_id("d3"), &bodies[2], &post_bodies[2])
                 .await
                 .unwrap(),
             Sent::Updated
@@ -434,7 +434,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         let absent = connector
             .deploy(
                 cx,
-                &request(&rule("d4"), Operation::Disable, &bodies[3], &creates[3]),
+                &request(&rule("d4"), Operation::Disable, &bodies[3], &post_bodies[3]),
             )
             .await
             .unwrap();
@@ -449,7 +449,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         assert_eq!(gone.failure.status, Some(404));
         // A refusal fails the rule, with Graph's message.
         let refused = connector
-            .upsert_with(cx, &rule_id("d6"), &bodies[4], &creates[4])
+            .upsert_with(cx, &rule_id("d6"), &bodies[4], &post_bodies[4])
             .await
             .unwrap_err();
         assert_eq!(refused.failure.status, Some(400));
@@ -466,7 +466,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         let held = connector
             .deploy(
                 cx,
-                &request(&rule("d7"), Operation::Update, &bodies[5], &creates[5]),
+                &request(&rule("d7"), Operation::Update, &bodies[5], &post_bodies[5]),
             )
             .await
             .unwrap_err();
