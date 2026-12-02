@@ -116,8 +116,10 @@ struct Migration {
     failed_files: IndexMap<String, String>,
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migration, String> {
+/// Each field with the index of its vocabulary, which must declare stages.
+fn scope_indexes<'a>(
+    fields: &[&'a ScopedField],
+) -> Result<Vec<(&'a ScopedField, ScopeIndex)>, String> {
     let mut indexes: Vec<(&ScopedField, ScopeIndex)> = Vec::new();
     for field in fields {
         let vocabulary = bundled::get(field.vocab)
@@ -131,6 +133,117 @@ fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migratio
         }
         indexes.push((field, index));
     }
+    Ok(indexes)
+}
+
+/// A file's bytes parsed as a document, keeping repeated keys; the error is
+/// the reason it is unreadable.
+fn read_document(path: &Path) -> (Option<char>, Result<node::Document, String>) {
+    let bytes = std::fs::read(path);
+    let bom = bytes
+        .as_ref()
+        .is_ok_and(|bytes| bytes.starts_with("\u{feff}".as_bytes()))
+        .then_some('\u{feff}');
+    let document = bytes.map_err(|error| error.to_string()).and_then(|bytes| {
+        node::load_bytes_keeping_repeated_keys(&bytes).map_err(|error| match error.mark {
+            Some(mark) => format!(
+                "{} (line {}, column {})",
+                error.problem,
+                mark.line(),
+                mark.column()
+            ),
+            None => error.problem,
+        })
+    });
+    (bom, document)
+}
+
+/// Resolves every value the document holds in each field, into the report.
+fn tally(
+    migration: &mut Migration,
+    indexes: &[(&ScopedField, ScopeIndex)],
+    document: &node::Document,
+) {
+    for (field, index) in indexes {
+        let mut seen: IndexMap<String, usize> = IndexMap::new();
+        for scalar in scalars(document, field.path) {
+            *seen.entry(scalar.value).or_insert(0) += 1;
+        }
+        let Some((_, report)) = migration.fields.get_mut(field.name) else {
+            continue;
+        };
+        for (value, count) in seen {
+            let outcome = index.resolve(&value);
+            *report.by_status.entry(outcome.status.as_str()).or_insert(0) += count;
+            if outcome.changed()
+                && let Some(resolved) = &outcome.resolved
+            {
+                report.rewrites.insert(value, resolved.clone());
+            } else if !outcome.is_resolved() {
+                report.blocked.insert(value, outcome);
+            }
+        }
+    }
+}
+
+/// A file read in the first pass: its path, relative path, byte order mark
+/// and document.
+type Loaded = (PathBuf, String, Option<char>, node::Document);
+
+/// The fields with values to rewrite, and the rewrites.
+fn rewrites_of<'a>(
+    indexes: &[(&'a ScopedField, ScopeIndex)],
+    migration: &Migration,
+) -> Vec<(&'a ScopedField, BTreeMap<String, String>)> {
+    indexes
+        .iter()
+        .filter_map(|(field, _)| {
+            let (_, report) = migration.fields.get(field.name)?;
+            (!report.rewrites.is_empty()).then(|| {
+                (
+                    *field,
+                    report
+                        .rewrites
+                        .iter()
+                        .map(|(from, to)| (from.clone(), to.clone()))
+                        .collect(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Pass 2: rewrite and read back; a file whose values do not land on the
+/// plan is left as it is and reported.
+fn rewrite_pass(
+    migration: &mut Migration,
+    documents: &[Loaded],
+    plan: &Plan<'_>,
+    apply: bool,
+) -> Result<(), String> {
+    for (path, relative, bom, document) in documents {
+        let (updated, changes) = rewrite(document, plan);
+        if changes == 0 {
+            continue;
+        }
+        if let Some(problem) = verify(document, &updated, plan) {
+            migration.failed_files.insert(relative.clone(), problem);
+            continue;
+        }
+        migration.changed_files.push(relative.clone());
+        if apply {
+            let mut text = String::new();
+            text.extend(*bom);
+            text.push_str(&updated);
+            opentide_workspace::fs::write_durable(path, &text)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migration, String> {
+    let indexes = scope_indexes(fields)?;
     let mut migration = Migration {
         applied: apply,
         ..Migration::default()
@@ -147,25 +260,10 @@ fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migratio
 
     // Pass 1: resolve every value, so an ambiguity anywhere is reported
     // before a file is written.
-    let mut documents: Vec<(PathBuf, String, Option<char>, node::Document)> = Vec::new();
+    let mut documents: Vec<Loaded> = Vec::new();
     for path in paths {
         let relative = relative(&path, root);
-        let bytes = std::fs::read(&path);
-        let bom = bytes
-            .as_ref()
-            .is_ok_and(|bytes| bytes.starts_with("\u{feff}".as_bytes()))
-            .then_some('\u{feff}');
-        let document = bytes.map_err(|error| error.to_string()).and_then(|bytes| {
-            node::load_bytes_keeping_repeated_keys(&bytes).map_err(|error| match error.mark {
-                Some(mark) => format!(
-                    "{} (line {}, column {})",
-                    error.problem,
-                    mark.line(),
-                    mark.column()
-                ),
-                None => error.problem,
-            })
-        });
+        let (bom, document) = read_document(&path);
         let document = match document {
             Ok(document) => document,
             Err(reason) => {
@@ -176,45 +274,11 @@ fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migratio
             }
         };
         migration.scanned += 1;
-        for (field, index) in &indexes {
-            let mut seen: IndexMap<String, usize> = IndexMap::new();
-            for scalar in scalars(&document, field.path) {
-                *seen.entry(scalar.value).or_insert(0) += 1;
-            }
-            let Some((_, report)) = migration.fields.get_mut(field.name) else {
-                continue;
-            };
-            for (value, count) in seen {
-                let outcome = index.resolve(&value);
-                *report.by_status.entry(outcome.status.as_str()).or_insert(0) += count;
-                if outcome.changed()
-                    && let Some(resolved) = &outcome.resolved
-                {
-                    report.rewrites.insert(value, resolved.clone());
-                } else if !outcome.is_resolved() {
-                    report.blocked.insert(value, outcome);
-                }
-            }
-        }
+        tally(&mut migration, &indexes, &document);
         documents.push((path, relative, bom, document));
     }
 
-    let rewrites: Vec<(&ScopedField, BTreeMap<String, String>)> = indexes
-        .iter()
-        .filter_map(|(field, _)| {
-            let (_, report) = migration.fields.get(field.name)?;
-            (!report.rewrites.is_empty()).then(|| {
-                (
-                    *field,
-                    report
-                        .rewrites
-                        .iter()
-                        .map(|(from, to)| (from.clone(), to.clone()))
-                        .collect(),
-                )
-            })
-        })
-        .collect();
+    let rewrites = rewrites_of(&indexes, &migration);
     if rewrites.is_empty() {
         return Ok(migration);
     }
@@ -223,26 +287,7 @@ fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migratio
         .map(|(field, mapping)| (field.path, mapping))
         .collect();
 
-    // Pass 2: rewrite and read back; a file whose values do not land on the
-    // plan is left as it is and reported.
-    for (path, relative, bom, document) in &documents {
-        let (updated, changes) = rewrite(document, &plan);
-        if changes == 0 {
-            continue;
-        }
-        if let Some(problem) = verify(document, &updated, &plan) {
-            migration.failed_files.insert(relative.clone(), problem);
-            continue;
-        }
-        migration.changed_files.push(relative.clone());
-        if apply {
-            let mut text = String::new();
-            text.extend(bom);
-            text.push_str(&updated);
-            opentide_workspace::fs::write_durable(path, &text)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-        }
-    }
+    rewrite_pass(&mut migration, &documents, &plan, apply)?;
     if !migration.changed_files.is_empty() {
         let blocked: usize = migration
             .fields
@@ -285,11 +330,9 @@ fn int(count: usize) -> Json {
     Json::Int(i64::try_from(count).unwrap_or(i64::MAX))
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn report(migration: &Migration, args: &Args) -> Report {
-    let mut changed = migration.changed_files.clone();
-    changed.sort();
-    let fields = Json::Object(
+/// The `fields` member of the document: each field's counts and values.
+fn fields_json(migration: &Migration) -> Json {
+    Json::Object(
         migration
             .fields
             .iter()
@@ -336,7 +379,13 @@ fn report(migration: &Migration, args: &Args) -> Report {
                 )
             })
             .collect(),
-    );
+    )
+}
+
+fn report(migration: &Migration, args: &Args) -> Report {
+    let mut changed = migration.changed_files.clone();
+    changed.sort();
+    let fields = fields_json(migration);
     let data = vec![
         ("applied".to_owned(), Json::Bool(migration.applied)),
         ("scanned".to_owned(), int(migration.scanned)),

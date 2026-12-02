@@ -17,6 +17,7 @@ mod isolate;
 
 use std::io::Read;
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -52,14 +53,8 @@ fn stalling_tenant(arrived: mpsc::Sender<String>) -> String {
     address
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn ctrl_c_during_a_tenant_query_stops_the_run_with_interrupted_and_130() {
-    let (arrived, requests) = mpsc::channel();
-    let address = stalling_tenant(arrived);
-
-    let scratch = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(scratch.path()).unwrap();
+/// The `ws` workspace and `home` of the stalled Elastic tenant at `address`.
+fn stalled_elastic_workspace(root: &std::path::Path, address: &str) -> (PathBuf, PathBuf) {
     let ws = root.join("ws");
     let home = root.join("home");
     let platforms = ws.join(".opentide/configurations/platforms");
@@ -74,6 +69,33 @@ fn ctrl_c_during_a_tenant_query_stops_the_run_with_interrupted_and_130() {
         ),
     )
     .unwrap();
+    (ws, home)
+}
+
+/// Waits for `child` to exit after Ctrl-C was sent at `sent`; kills it and
+/// panics past the deadline.
+fn wait_for_exit(child: &mut std::process::Child, sent: Instant) -> std::process::ExitStatus {
+    let deadline = sent + PATIENCE;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("opentide query did not exit {PATIENCE:?} after Ctrl-C");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn ctrl_c_during_a_tenant_query_stops_the_run_with_interrupted_and_130() {
+    let (arrived, requests) = mpsc::channel();
+    let address = stalling_tenant(arrived);
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(scratch.path()).unwrap();
+    let (ws, home) = stalled_elastic_workspace(&root, &address);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_opentide-cli"))
         .args([
@@ -114,17 +136,7 @@ fn ctrl_c_during_a_tenant_query_stops_the_run_with_interrupted_and_130() {
     let sent = Instant::now();
     rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
 
-    let deadline = sent + PATIENCE;
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("opentide query did not exit {PATIENCE:?} after Ctrl-C");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let status = wait_for_exit(&mut child, sent);
     let stopped_in = sent.elapsed();
     let mut stdout = String::new();
     let mut stderr = String::new();

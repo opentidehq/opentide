@@ -1665,9 +1665,13 @@ impl Doctor<'_> {
             })
     }
 
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     fn vscode(&self) -> Vec<Check> {
-        let mut checks = Vec::new();
+        vec![self.vscode_settings(), self.vscode_snippets()]
+    }
+
+    /// The `vscode_settings` check: `yaml.schemas` mappings and the
+    /// extension's recommendation.
+    fn vscode_settings(&self) -> Check {
         let settings = self.workspace.join(".vscode").join("settings.json");
         let extensions = self.workspace.join(".vscode").join("extensions.json");
         let data = if settings.is_file() {
@@ -1697,7 +1701,7 @@ impl Doctor<'_> {
                 .and_then(JsonValue::as_array)
                 .is_some_and(|items| items.iter().any(|item| item == EXTENSION_ID))
         };
-        let check = if data.is_none() {
+        if data.is_none() {
             Check::new(
                 "vscode_settings",
                 "warn",
@@ -1750,26 +1754,22 @@ impl Doctor<'_> {
                 format!(".vscode/extensions.json does not recommend {EXTENSION_ID}"),
             )
             .fix(INSTALL_EXTENSION_FIX)
-        };
-        checks.push(check);
+        }
+    }
+
+    /// The `vscode_snippets` check.
+    fn vscode_snippets(&self) -> Check {
         let snippets = self.snippet_file();
         if self.workspace.join(&snippets).is_file() {
-            checks.push(Check::new(
-                "vscode_snippets",
-                "pass",
-                format!("Snippets in {snippets}"),
-            ));
+            Check::new("vscode_snippets", "pass", format!("Snippets in {snippets}"))
         } else {
-            checks.push(
-                Check::new(
-                    "vscode_snippets",
-                    "skip",
-                    format!("No snippets at {snippets}"),
-                )
-                .fix("opentide generate snippets"),
-            );
+            Check::new(
+                "vscode_snippets",
+                "skip",
+                format!("No snippets at {snippets}"),
+            )
+            .fix("opentide generate snippets")
         }
-        checks
     }
 
     fn recommends_extension(&self) -> bool {

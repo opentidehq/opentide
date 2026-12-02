@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use super::interrupt::watched;
 use opentide_connectors::connector::{QueryOutcome, QueryRequest, TenantContext, TimeWindow};
 use opentide_connectors::credentials::{self, Mode as Resolve};
-use opentide_connectors::{ConnectorError, Environment, HttpSettings};
+use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
 use opentide_schema::platforms::PlatformKey;
 use tokio_util::sync::CancellationToken;
 
@@ -604,8 +604,98 @@ pub(crate) fn http_settings(platform: &str, timeout: Duration) -> HttpSettings {
     opentide_connectors::http_settings(platform, timeout)
 }
 
+/// The query run through `runner` on one tenant, a crash of the run as a
+/// connector error.
+fn run_runner(
+    runner: &dyn opentide_connectors::connector::QueryRunner,
+    tenant: &Tenant,
+    http: &HttpClient,
+    request: &QueryRequest,
+    platform: &str,
+    configured: &Configured,
+    cx: &Context<'_>,
+) -> Result<QueryOutcome, ConnectorError> {
+    let interrupted = cx.interrupted;
+    let ran: std::thread::Result<
+        Result<Result<QueryOutcome, ConnectorError>, opentide_connectors::runtime::RuntimeError>,
+    > = opentide_connectors::runtime::sync_call(|| {
+        opentide_connectors::runtime::block_on(async {
+            let cancel = CancellationToken::new();
+            let context = TenantContext {
+                tenant,
+                http,
+                cancel: &cancel,
+            };
+            let work = runner.run(context, request);
+            // Ctrl-C stops the search, which the runner stops on the
+            // tenant where the API allows it.
+            watched(work, &cancel, interrupted).await
+        })
+    });
+    match ran {
+        Ok(Ok(result)) => result,
+        Ok(Err(message)) => Err(ConnectorError::Crashed {
+            platform: platform.to_owned(),
+            tenant: configured.name.clone(),
+            message: message.to_string(),
+        }),
+        Err(_) => Err(ConnectorError::Crashed {
+            platform: platform.to_owned(),
+            tenant: configured.name.clone(),
+            message: "the query stopped unexpectedly".into(),
+        }),
+    }
+}
+
+/// What the run's result says in the tenant's outcome.
+fn record_result(
+    outcome: &mut TenantResult,
+    result: Result<QueryOutcome, ConnectorError>,
+    platform: &str,
+    configured: &Configured,
+    request: &QueryRequest,
+) {
+    match result {
+        Ok(result) => outcome.result = Some(result),
+        Err(
+            ConnectorError::Refused {
+                message, detail, ..
+            }
+            | ConnectorError::QueryTimedOut {
+                message, detail, ..
+            },
+        ) => {
+            outcome.error = Some(message);
+            outcome.detail = detail;
+        }
+        Err(ConnectorError::Authentication { message, .. }) => {
+            outcome.error = Some(format!(
+                "cannot authenticate to {platform} tenant {:?}: {message}",
+                configured.name
+            ));
+        }
+        Err(ConnectorError::Gateway { message, .. }) => {
+            outcome.error = Some(format!(
+                "{platform} tenant {:?} did not answer the query within {}s: {message}",
+                configured.name,
+                request.timeout.as_secs_f64(),
+            ));
+            outcome.detail = Some("narrow the window or raise --timeout".into());
+        }
+        Err(ConnectorError::Timeout { address, .. }) => {
+            outcome.error = Some(format!(
+                "{platform} tenant {:?} did not answer the query within {}s (no answer from \
+                 {address})",
+                configured.name,
+                request.timeout.as_secs_f64(),
+            ));
+            outcome.detail = Some("narrow the window or raise --timeout".into());
+        }
+        Err(error) => outcome.error = Some(error.to_string()),
+    }
+}
+
 /// One tenant's run of the query (`run_on_tenant`).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn run_on_tenant(
     platform: &str,
     configured: &Configured,
@@ -669,90 +759,15 @@ fn run_on_tenant(
         outcome.error = Some(format!("{platform} has no query runner"));
         return finish(outcome);
     };
-    let interrupted = cx.interrupted;
-    let ran: std::thread::Result<
-        Result<Result<QueryOutcome, ConnectorError>, opentide_connectors::runtime::RuntimeError>,
-    > = opentide_connectors::runtime::sync_call(|| {
-        opentide_connectors::runtime::block_on(async {
-            let cancel = CancellationToken::new();
-            let context = TenantContext {
-                tenant: &tenant,
-                http: &http,
-                cancel: &cancel,
-            };
-            let work = runner.run(context, request);
-            // Ctrl-C stops the search, which the runner stops on the
-            // tenant where the API allows it.
-            watched(work, &cancel, interrupted).await
-        })
-    });
-    let result = match ran {
-        Ok(Ok(result)) => result,
-        Ok(Err(message)) => Err(ConnectorError::Crashed {
-            platform: platform.to_owned(),
-            tenant: configured.name.clone(),
-            message: message.to_string(),
-        }),
-        Err(_) => Err(ConnectorError::Crashed {
-            platform: platform.to_owned(),
-            tenant: configured.name.clone(),
-            message: "the query stopped unexpectedly".into(),
-        }),
-    };
-    match result {
-        Ok(result) => outcome.result = Some(result),
-        Err(
-            ConnectorError::Refused {
-                message, detail, ..
-            }
-            | ConnectorError::QueryTimedOut {
-                message, detail, ..
-            },
-        ) => {
-            outcome.error = Some(message);
-            outcome.detail = detail;
-        }
-        Err(ConnectorError::Authentication { message, .. }) => {
-            outcome.error = Some(format!(
-                "cannot authenticate to {platform} tenant {:?}: {message}",
-                configured.name
-            ));
-        }
-        Err(ConnectorError::Gateway { message, .. }) => {
-            outcome.error = Some(format!(
-                "{platform} tenant {:?} did not answer the query within {}s: {message}",
-                configured.name,
-                request.timeout.as_secs_f64(),
-            ));
-            outcome.detail = Some("narrow the window or raise --timeout".into());
-        }
-        Err(ConnectorError::Timeout { address, .. }) => {
-            outcome.error = Some(format!(
-                "{platform} tenant {:?} did not answer the query within {}s (no answer from \
-                 {address})",
-                configured.name,
-                request.timeout.as_secs_f64(),
-            ));
-            outcome.detail = Some("narrow the window or raise --timeout".into());
-        }
-        Err(error) => outcome.error = Some(error.to_string()),
-    }
+    let result = run_runner(runner, &tenant, &http, request, platform, configured, cx);
+    record_result(&mut outcome, result, platform, configured, request);
     finish(outcome)
 }
 
-/// Runs `opentide query`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-pub fn run(args: &Args, cx: &Context<'_>) -> Report {
-    let platform = args.platform.as_str();
-    let text = match query_text(args, cx) {
-        Ok(text) => text,
-        Err(report) => return *report,
-    };
-    let sources: Vec<&str> = [
-        (
-            "QUERY",
-            text.as_deref().is_some_and(|text| !text.is_empty()),
-        ),
+/// The kinds of query the options give: `QUERY`, `--rule`, `--file`.
+fn given_sources(args: &Args, text: Option<&str>) -> Vec<&'static str> {
+    [
+        ("QUERY", text.is_some_and(|text| !text.is_empty())),
         (
             "--rule",
             args.rule.as_deref().is_some_and(|rule| !rule.is_empty()),
@@ -765,78 +780,37 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     .iter()
     .filter(|(_, given)| *given)
     .map(|(name, _)| *name)
-    .collect();
-    if sources.len() != 1 {
-        let message = if sources.is_empty() {
-            "give exactly one query: QUERY (or - for stdin), --query-file, --rule or --file"
-                .to_owned()
-        } else {
-            format!(
-                "{} cannot be combined: give one query",
-                sources.join(" and ")
-            )
-        };
-        return usage(
-            platform,
-            &message,
-            sources.last().copied().unwrap_or("QUERY"),
-            &[],
-        );
-    }
-    // A platform plugin (UC-4.5) runs through the same runner trait; a rule's
-    // query on one cannot be read (the rule's block is the plugin's).
-    let plugin = crate::plugins::is_plugin(platform);
-    if plugin && (sources[0] == "--rule" || sources[0] == "--file") {
-        return plugin_rule(platform, sources[0]);
-    }
+    .collect()
+}
+
+/// The refusal for a configuration file that does not parse, if there is
+/// one.
+fn config_refusal(cx: &Context<'_>, platform: &str) -> Option<Report> {
     // A configuration file that does not parse is `config_parse`, its place
     // and its diagnostic (#1659), not "no tenants configured" or "no rule":
     // both read the configuration and used to take its error for absence.
-    {
-        let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-        match super::open_for(COMMAND, options) {
-            Ok(workspace) => crate::app::release(workspace),
-            Err(mut refused) => {
-                // Every `query` document names its platform, as `usage_with` does.
-                if !refused.outcome.data.contains_key("platform") {
-                    refused.outcome.data.shift_insert(
-                        0,
-                        "platform".to_owned(),
-                        Json::str(platform),
-                    );
-                }
-                return *refused;
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    match super::open_for(COMMAND, options) {
+        Ok(workspace) => {
+            crate::app::release(workspace);
+            None
+        }
+        Err(mut refused) => {
+            // Every `query` document names its platform, as `usage_with` does.
+            if !refused.outcome.data.contains_key("platform") {
+                refused
+                    .outcome
+                    .data
+                    .shift_insert(0, "platform".to_owned(), Json::str(platform));
             }
+            Some(*refused)
         }
     }
-    let rule = if sources[0] == "QUERY" {
-        None
-    } else {
-        let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
-        match super::query_rule::load(
-            given(&args.rule).as_deref(),
-            given(&args.file).as_deref(),
-            cx.repo,
-            cx.env,
-            cx.cwd,
-        ) {
-            Ok(rule) => Some(rule),
-            Err(refusal) => {
-                return usage_with(
-                    platform,
-                    &refusal.message,
-                    refusal.argument,
-                    refusal.suggestion,
-                    &[],
-                );
-            }
-        }
-    };
-    if !platforms().contains(&platform) && !plugin {
-        // Sysdig (`run_query`'s first check): no query runner, the platforms
-        // with one as the choices.
-        return no_runner(platform);
-    }
+}
+
+/// The refusal for a `--limit`, `--timeout` or `--language` the platform
+/// cannot take, if there is one.
+fn check_options(args: &Args, platform: &str, plugin: bool, languages: &[&str]) -> Option<Report> {
     if !(1..=MAX_LIMIT).contains(&args.limit) {
         let mut report = usage(
             platform,
@@ -847,18 +821,22 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         if let Some(failure) = report.outcome.failure.as_mut() {
             failure.suggestion = None;
         }
-        return report;
+        return Some(report);
     }
     if !args.timeout.is_finite() || args.timeout <= 0.0 {
-        return usage(platform, "--timeout must be positive", "--timeout", &[]);
+        return Some(usage(
+            platform,
+            "--timeout must be positive",
+            "--timeout",
+            &[],
+        ));
     }
-    let languages = languages(platform);
     if let Some(language) = &args.language
         && !plugin
         && !languages.contains(&language.as_str())
     {
         let choices: Vec<String> = languages.iter().map(|l| (*l).to_owned()).collect();
-        return usage_with(
+        return Some(usage_with(
             platform,
             &format!(
                 "{platform} queries are {}, not {language:?}",
@@ -867,68 +845,26 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             "--language",
             suggest(language, &choices),
             &choices,
-        );
+        ));
     }
-    let window = match resolve_window(
-        args.since.as_deref(),
-        args.start.as_deref(),
-        args.end.as_deref(),
-        cx.now,
-    ) {
-        Ok(window) => window,
-        Err((message, flag)) => return usage(platform, &message, flag, &[]),
-    };
-    let query = text.unwrap_or_default();
-    let stripped = query.trim();
-    let queries =
-        match &rule {
-            Some(rule) => match rule_queries(rule, platform, args) {
-                Ok(queries) => queries,
-                Err(message) => return usage(platform, &message, "--rule", &[]),
-            },
-            None => {
-                if stripped.is_empty() {
-                    return usage(platform, "the query is empty", "QUERY", &[]);
-                }
-                vec![RuleQuery {
-                    text: stripped.to_owned(),
-                    language: Some(args.language.clone().unwrap_or_else(|| {
-                        languages.first().copied().unwrap_or_default().to_owned()
-                    })),
-                    index: args.index.clone(),
-                    ..RuleQuery::default()
-                }]
-            }
-        };
-    // No workspace is no tenants to choose from (E2E-7): say so as `new` and
-    // `doctor` do, not as a `--tenant` that names nothing.
-    if let Some(mut refused) = super::no_workspace(COMMAND, cx.repo, cx.env, cx.cwd) {
-        // Every `query` document names its platform, as `usage_with` does.
-        refused.outcome.data = Object::from([("platform".to_owned(), Json::str(platform))]);
-        return refused;
-    }
-    let (available, config_path) = match configured(cx, platform) {
-        Ok(found) => found,
-        Err(error) => {
-            let mut refused = super::config_invalid(COMMAND, &error);
-            refused.outcome.data = Object::from([("platform".to_owned(), Json::str(platform))]);
-            return refused;
-        }
-    };
-    log_unset(&available, cx.env, "a query");
-    let selected = match select(platform, &args.tenants, &available, &config_path) {
-        Ok(selected) => selected,
-        Err((message, value, choices)) => {
-            let suggestion = value.as_deref().and_then(|value| suggest(value, &choices));
-            return usage_with(platform, &message, "--tenant", suggestion, &choices);
-        }
-    };
-    let default_language = languages.first().copied().unwrap_or_default();
+    None
+}
+
+/// Every query on every selected tenant, until Ctrl-C.
+fn run_tenants(
+    args: &Args,
+    cx: &Context<'_>,
+    selected: &[&Configured],
+    queries: &[RuleQuery],
+    window: TimeWindow,
+) -> Vec<TenantResult> {
+    let platform = args.platform.as_str();
+    let default_language = languages(platform).first().copied().unwrap_or_default();
     let environment = Environment::from_pairs(cx.env.iter());
     let progress = Progress::from_env_to_log(cx.env, cx.log);
     let mut outcomes: Vec<TenantResult> = Vec::new();
-    'tenants: for tenant in &selected {
-        for item in &queries {
+    'tenants: for tenant in selected {
+        for item in queries {
             if (cx.interrupted)() {
                 break 'tenants;
             }
@@ -965,6 +901,155 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             outcomes.push(outcome);
         }
     }
+    outcomes
+}
+
+/// The refusal for no query or more than one, if there is one.
+fn check_sources(platform: &str, sources: &[&str]) -> Option<Report> {
+    if sources.len() == 1 {
+        return None;
+    }
+    let message = if sources.is_empty() {
+        "give exactly one query: QUERY (or - for stdin), --query-file, --rule or --file".to_owned()
+    } else {
+        format!(
+            "{} cannot be combined: give one query",
+            sources.join(" and ")
+        )
+    };
+    Some(usage(
+        platform,
+        &message,
+        sources.last().copied().unwrap_or("QUERY"),
+        &[],
+    ))
+}
+
+/// The queries a run sends: the rule's, or the one given.
+fn queries_of(
+    args: &Args,
+    platform: &str,
+    rule: Option<&opentide_compile::rule::Rule>,
+    stripped: &str,
+    languages: &[&str],
+) -> Result<Vec<RuleQuery>, Box<Report>> {
+    match rule {
+        Some(rule) => rule_queries(rule, platform, args)
+            .map_err(|message| Box::new(usage(platform, &message, "--rule", &[]))),
+        None => {
+            if stripped.is_empty() {
+                return Err(Box::new(usage(
+                    platform,
+                    "the query is empty",
+                    "QUERY",
+                    &[],
+                )));
+            }
+            Ok(vec![RuleQuery {
+                text: stripped.to_owned(),
+                language: Some(
+                    args.language.clone().unwrap_or_else(|| {
+                        languages.first().copied().unwrap_or_default().to_owned()
+                    }),
+                ),
+                index: args.index.clone(),
+                ..RuleQuery::default()
+            }])
+        }
+    }
+}
+
+/// Runs `opentide query`.
+pub fn run(args: &Args, cx: &Context<'_>) -> Report {
+    let platform = args.platform.as_str();
+    let text = match query_text(args, cx) {
+        Ok(text) => text,
+        Err(report) => return *report,
+    };
+    let sources = given_sources(args, text.as_deref());
+    if let Some(refused) = check_sources(platform, &sources) {
+        return refused;
+    }
+    // A platform plugin (UC-4.5) runs through the same runner trait; a rule's
+    // query on one cannot be read (the rule's block is the plugin's).
+    let plugin = crate::plugins::is_plugin(platform);
+    if plugin && (sources[0] == "--rule" || sources[0] == "--file") {
+        return plugin_rule(platform, sources[0]);
+    }
+    if let Some(refused) = config_refusal(cx, platform) {
+        return refused;
+    }
+    let rule = if sources[0] == "QUERY" {
+        None
+    } else {
+        let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+        match super::query_rule::load(
+            given(&args.rule).as_deref(),
+            given(&args.file).as_deref(),
+            cx.repo,
+            cx.env,
+            cx.cwd,
+        ) {
+            Ok(rule) => Some(rule),
+            Err(refusal) => {
+                return usage_with(
+                    platform,
+                    &refusal.message,
+                    refusal.argument,
+                    refusal.suggestion,
+                    &[],
+                );
+            }
+        }
+    };
+    if !platforms().contains(&platform) && !plugin {
+        // Sysdig (`run_query`'s first check): no query runner, the platforms
+        // with one as the choices.
+        return no_runner(platform);
+    }
+    let languages = languages(platform);
+    if let Some(refused) = check_options(args, platform, plugin, languages) {
+        return refused;
+    }
+    let window = match resolve_window(
+        args.since.as_deref(),
+        args.start.as_deref(),
+        args.end.as_deref(),
+        cx.now,
+    ) {
+        Ok(window) => window,
+        Err((message, flag)) => return usage(platform, &message, flag, &[]),
+    };
+    let query = text.unwrap_or_default();
+    let stripped = query.trim();
+    let queries = match queries_of(args, platform, rule.as_ref(), stripped, languages) {
+        Ok(queries) => queries,
+        Err(refused) => return *refused,
+    };
+    // No workspace is no tenants to choose from (E2E-7): say so as `new` and
+    // `doctor` do, not as a `--tenant` that names nothing.
+    if let Some(mut refused) = super::no_workspace(COMMAND, cx.repo, cx.env, cx.cwd) {
+        // Every `query` document names its platform, as `usage_with` does.
+        refused.outcome.data = Object::from([("platform".to_owned(), Json::str(platform))]);
+        return refused;
+    }
+    let (available, config_path) = match configured(cx, platform) {
+        Ok(found) => found,
+        Err(error) => {
+            let mut refused = super::config_invalid(COMMAND, &error);
+            refused.outcome.data = Object::from([("platform".to_owned(), Json::str(platform))]);
+            return refused;
+        }
+    };
+    log_unset(&available, cx.env, "a query");
+    let selected = match select(platform, &args.tenants, &available, &config_path) {
+        Ok(selected) => selected,
+        Err((message, value, choices)) => {
+            let suggestion = value.as_deref().and_then(|value| suggest(value, &choices));
+            return usage_with(platform, &message, "--tenant", suggestion, &choices);
+        }
+    };
+    let outcomes = run_tenants(args, cx, &selected, &queries, window);
     let names: Vec<String> = selected.iter().map(|tenant| tenant.name.clone()).collect();
     let source = match &rule {
         Some(rule) => Source::Rule {
@@ -1025,28 +1110,21 @@ fn rule_queries(
         .collect())
 }
 
-/// The run's report.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn payload(
+/// The envelope's data of a run.
+fn payload_data(
     platform: &str,
     window: &TimeWindow,
     limit: i64,
     tenants: &[String],
     outcomes: &[TenantResult],
     source: &Source<'_>,
-) -> Report {
+) -> Object {
     let rows: usize = outcomes
         .iter()
         .filter_map(|outcome| outcome.result.as_ref())
         .map(|result| result.rows.len())
         .sum();
-    let failed: Vec<&TenantResult> = outcomes.iter().filter(|outcome| !outcome.ok()).collect();
-    let count = tenants.len();
-    let place = format!(
-        "{count} {platform} tenant{}",
-        if count == 1 { "" } else { "s" }
-    );
-    let mut data = Object::from([
+    Object::from([
         ("platform".into(), Json::str(platform)),
         (
             "source".into(),
@@ -1090,7 +1168,30 @@ fn payload(
                 ]),
             ),
         },
-    ]);
+    ])
+}
+
+/// The run's report.
+fn payload(
+    platform: &str,
+    window: &TimeWindow,
+    limit: i64,
+    tenants: &[String],
+    outcomes: &[TenantResult],
+    source: &Source<'_>,
+) -> Report {
+    let rows: usize = outcomes
+        .iter()
+        .filter_map(|outcome| outcome.result.as_ref())
+        .map(|result| result.rows.len())
+        .sum();
+    let failed: Vec<&TenantResult> = outcomes.iter().filter(|outcome| !outcome.ok()).collect();
+    let count = tenants.len();
+    let place = format!(
+        "{count} {platform} tenant{}",
+        if count == 1 { "" } else { "s" }
+    );
+    let mut data = payload_data(platform, window, limit, tenants, outcomes, source);
     let summary = Object::from([
         ("tenants".to_owned(), Json::from(count)),
         ("rows".to_owned(), Json::from(rows)),
