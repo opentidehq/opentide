@@ -24,7 +24,9 @@ fn fixtures() -> PathBuf {
 /// Runs *check* with the fixture Bitdefender rule (every platform tested here
 /// uses it: a builder that needs a rule of its own needs its own fixture), its tenant's table and a
 /// compile context over the workspace that holds it.
-fn with_rule(check: impl FnOnce(&opentide_compile::Context<'_>, &Rule, &Json)) {
+fn with_rule(
+    check: impl FnOnce(&opentide_compile::Context<'_>, &Rule, &opentide_compile::config::Tenant),
+) {
     let text =
         std::fs::read_to_string(fixtures().join("rule-bitdefender-detection-1.0.yaml")).unwrap();
     let uuid = text
@@ -50,7 +52,8 @@ fn with_rule(check: impl FnOnce(&opentide_compile::Context<'_>, &Rule, &Json)) {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let rule = Rule::new(index.get("rule", &uuid).unwrap().root().unwrap(), None);
@@ -58,6 +61,7 @@ fn with_rule(check: impl FnOnce(&opentide_compile::Context<'_>, &Rule, &Json)) {
         toml::from_str(&std::fs::read_to_string(fixtures().join("tenant.toml")).unwrap()).unwrap();
     let table: Json =
         serde_json::from_value(serde_json::to_value(&tenant["tenants"][0]).unwrap()).unwrap();
+    let table = opentide_compile::config::Tenant::from_json(&table).unwrap();
     check(&cx, &rule, &table);
 }
 
