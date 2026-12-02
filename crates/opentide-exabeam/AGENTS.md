@@ -19,7 +19,8 @@ token with and the context-free pieces of the text it does not read, `parser.rs`
 opentide-parse (the reference checker's reading, into the tree), `exabeam.ungram` the tree's shape
 and `generated/ast.rs` its typed AST (`cargo xtask codegen`), `highlight.rs` a token's capture,
 `check.rs` the one walk: the diagnostics, and each token handed to the highlight; `verdict.rs` the
-verdict parser it replaced, kept as the oracle of `tests/one_walk.rs` until it is deleted;
+verdict parser it replaced, kept as the reference `tests/one_walk.rs` compares the walk with until it
+is deleted;
 `assist.rs` hover and completion,
 `catalog.rs` and `catalog_model.rs` the Common Information Model. Beside the canonical tests:
 `tests/reference.rs`, `tests/conformance.rs`, `tests/captures.rs` and `tests/content_hub.rs`.
