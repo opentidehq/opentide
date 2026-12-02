@@ -13,6 +13,7 @@
 
 use std::any::Any;
 use std::future::Future;
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,9 +56,10 @@ pub enum Operation {
 /// who hands it back on each [`DeployRequest`] ([`DeployRequest::with_state`])
 /// and reads it by type ([`TenantState::get`]) where it needs the fact itself
 /// (the platform's own module says which type it holds). Most platforms hold
-/// none.
+/// none. The state is plain data (unwind-safe), so a request that carries it
+/// stays so.
 #[derive(Clone, Default)]
-pub struct TenantState(Option<Arc<dyn Any + Send + Sync>>);
+pub struct TenantState(Option<Arc<dyn Any + Send + Sync + UnwindSafe + RefUnwindSafe>>);
 
 impl TenantState {
     /// No state: the tenant needs nothing read before its first rule.
@@ -66,7 +68,7 @@ impl TenantState {
     }
 
     /// The state *value*.
-    pub fn of<T: Any + Send + Sync>(value: T) -> Self {
+    pub fn of<T: Any + Send + Sync + UnwindSafe + RefUnwindSafe>(value: T) -> Self {
         Self(Some(Arc::new(value)))
     }
 
@@ -1259,6 +1261,15 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// A request that crosses a `catch_unwind` (the facade's callers) must
+    /// keep doing so with a tenant's state on it (#1954).
+    #[test]
+    fn a_request_with_a_tenant_state_stays_unwind_safe() {
+        fn assert_safe<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+        assert_safe::<super::TenantState>();
+        assert_safe::<DeployRequest>();
+    }
+
     use super::{
         CodedError, ConnectorError, DeployError, DeployEvent, DeployFailure, DeployOutcome,
         DeployRequest, DeployScope, DeployWarning, Operation, kql_code, kql_with_limit,
