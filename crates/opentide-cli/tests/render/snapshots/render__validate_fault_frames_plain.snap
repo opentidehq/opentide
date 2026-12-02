@@ -213,7 +213,7 @@ error[schema_validation]: missing required field 'description'
   │
   ╰─ help: the template in .opentide/templates/ shows the field and its values
 
-error[schema_validation]: metadata.reviewed: Extra inputs are not permitted
+error[schema_validation]: metadata.reviewed: unknown field
    ╭─▶ objects/rules/encoded-pivot-rule-0009.yaml:14:3
    │
 13 │     name: Example Detection Team
@@ -822,7 +822,7 @@ error[unknown_key]: deployment.toml.colour5: unknown key
 
 error[unknown_key]: platforms/sentinel.toml.platform.colour: unknown key
 
-error[schema_validation]: platform.name: platforms/splunk.toml.platform.name: Input should be a valid string
+error[schema_validation]: platform.name: platforms/splunk.toml.platform.name: expected a string
   ╰─ help: the template in .opentide/templates/ shows the field and its values
 
 error[missing_field]: platforms/microsoft_defender.toml.tenants.0.name: required key is missing

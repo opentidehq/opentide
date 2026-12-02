@@ -266,7 +266,7 @@ This is a **breaking change** for objects that previously passed validation:
 
 | Object | Before 0.4.0 | From 0.4.0 |
 |--------|--------------|------------|
-| Splunk or Carbon Black rule with no `query` (and, for Splunk, no `search`) | Validated; the deployer skipped it silently | `opentide validate` reports `query: Field required` |
+| Splunk or Carbon Black rule with no `query` (and, for Splunk, no `search`) | Validated; the deployer skipped it silently | `opentide validate` reports `query: missing required field` |
 | Any platform with `query: ""` or whitespace only | Validated; the deployer skipped it silently | `opentide validate` reports `query must not be empty` |
 | Splunk schedule with no `scheduling.type` | Saved with `cron_schedule` but never scheduled | Scheduled |
 

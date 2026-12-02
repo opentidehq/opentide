@@ -1,0 +1,1 @@
+- **The editor's findings of a rule with a top-level `uuid` match a fresh run's** ([#2458](https://github.com/opentidehq/opentide/issues/2458)). An Exabeam name finding is filed on the rule it is about, not on another file that has the UUID the rule's object had, and a colliding file name's suggested suffix follows an edit of `metadata.uuid`.

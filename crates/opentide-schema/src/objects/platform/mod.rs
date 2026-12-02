@@ -169,9 +169,6 @@ macro_rules! literal_enum {
             )*
         }
 
-        #[cfg(feature = "python")]
-        $crate::python::py_value! { $name => ::pyo3::type_hint_identifier!("builtins", "str") }
-
         impl ::schemars::JsonSchema for $name {
             fn schema_name() -> ::std::borrow::Cow<'static, str> {
                 stringify!($name).into()
@@ -549,7 +546,7 @@ pub fn codes_message(model: &str, codes: &BTreeSet<&str>) -> String {
 
 /// Runs the named check of `model` on a block's raw node as a `mode="before"`
 /// model validator: a block without `status` is left to the field (a missing
-/// status is "Field required", as on the other platforms); codes found are one
+/// status is "missing required field", as on the other platforms); codes found are one
 /// `invalid_value` on the block, and the block's fields are not converted.
 pub(crate) fn before(model: &'static str, node: &Node, cx: &mut Context) -> bool {
     let Some(check) = NAMED_CHECKS.iter().find(|check| check.model == model) else {

@@ -996,7 +996,7 @@ mod tests {
     fn a_message_names_a_key_only_as_a_whole_word() {
         assert!(names_word("block 'a' is missing url.", "url"));
         assert!(!names_word("block 'a' is missing url_base.", "url"));
-        assert!(!names_word("Field required", "url"));
+        assert!(!names_word("missing required field", "url"));
     }
 
     #[test]

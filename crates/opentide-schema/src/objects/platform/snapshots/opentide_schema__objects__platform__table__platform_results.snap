@@ -976,7 +976,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "language"
         ],
         "input": "KQL",
-        "msg": "Input should be \"kuery\" or \"lucene\"",
+        "msg": "Input should be 'kuery' or 'lucene'",
         "span": [
           19,
           15,
@@ -1059,7 +1059,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "type"
         ],
         "input": "str",
-        "msg": "Input should be \"keyword\", \"constant_keyword\", \"wildcard\", \"text\", \"match_only_text\", \"long\", \"integer\", \"short\", \"byte\", \"unsigned_long\", \"double\", \"float\", \"half_float\", \"scaled_float\", \"date\", \"date_nanos\", \"boolean\", \"ip\", \"version\", \"binary\", \"geo_point\", \"geo_shape\", \"object\", \"flattened\" or \"nested\"",
+        "msg": "Input should be 'keyword', 'constant_keyword', 'wildcard', 'text', 'match_only_text', 'long', 'integer', 'short', 'byte', 'unsigned_long', 'double', 'float', 'half_float', 'scaled_float', 'date', 'date_nanos', 'boolean', 'ip', 'version', 'binary', 'geo_point', 'geo_shape', 'object', 'flattened' or 'nested'",
         "span": [
           17,
           39,
@@ -1789,7 +1789,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "type"
         ],
         "input": "bogus",
-        "msg": "Input should be \"query\", \"eql\", \"esql\", \"threshold\", \"new_terms\", \"threat_match\" or \"machine_learning\"",
+        "msg": "Input should be 'query', 'eql', 'esql', 'threshold', 'new_terms', 'threat_match' or 'machine_learning'",
         "span": [
           12,
           11,
@@ -2271,7 +2271,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "operator"
         ],
         "input": "is",
-        "msg": "Input should be \"equals\"",
+        "msg": "Input should be 'equals'",
         "span": [
           15,
           89,
@@ -2294,7 +2294,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "severity"
         ],
         "input": "urgent",
-        "msg": "Input should be \"low\", \"medium\", \"high\" or \"critical\"",
+        "msg": "Input should be 'low', 'medium', 'high' or 'critical'",
         "span": [
           15,
           71,
@@ -3396,7 +3396,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "expected": "False, 'Malicious' or 'Suspicious'"
+          "expected": "false, \"Malicious\" or \"Suspicious\""
         },
         "field_path": [
           "configurations",
@@ -3421,7 +3421,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "errors": [
       {
         "ctx": {
-          "expected": "False, 'Malicious' or 'Suspicious'"
+          "expected": "false, \"Malicious\" or \"Suspicious\""
         },
         "field_path": [
           "configurations",
@@ -3474,7 +3474,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "type"
         ],
         "input": "single event",
-        "msg": "Input should be \"Single Event\" or \"Correlation\"",
+        "msg": "Input should be 'Single Event' or 'Correlation'",
         "span": [
           13,
           23,

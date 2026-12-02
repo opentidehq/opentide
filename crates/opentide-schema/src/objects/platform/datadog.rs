@@ -226,17 +226,6 @@ macro_rules! model {
         #[garde(allow_unvalidated)]
         #[schemars(rename = $model, description = "")]
         #[from_node(model = $model)]
-        #[cfg_attr(
-            feature = "python",
-            pyo3::pyclass(frozen, get_all, eq, name = $model, module = "opentide._native.models")
-        )]
-        #[cfg_attr(
-            feature = "python",
-            expect(
-                clippy::unsafe_derive_deserialize,
-                reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-            )
-        )]
         pub struct $name { $($body)* }
     };
 }
@@ -470,8 +459,6 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "DatadogConfig", description = "")]
     #[from_node(model = "DatadogConfig", before = "raw_block")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "DatadogConfig", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct DatadogConfig ["platform::datadog::1.0"] {
         /// One or more searches, each with the name conditions call it by.
         #[schemars(extend("tide.template.required" = true))]

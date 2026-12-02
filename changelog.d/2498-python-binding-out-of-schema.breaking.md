@@ -1,0 +1,4 @@
+- **The `opentide` facade has no `python` or `stubs` feature, and no `opentide::python`** ([#2498](https://github.com/opentidehq/opentide/issues/2498)). The Python classes of the Tide models are wrappers in the Python package's binding now, not `#[pyclass]` attributes on the model structs, so no engine crate depends on PyO3. The Python SDK is unchanged: the same classes, names, attributes, `model_validate`, `model_dump`, `model_copy`, `errors()`, `repr`, equality, hashing and pickling.
+  - Drop `features = ["python"]` and `["stubs"]` from a dependency on `opentide`: the extension module compiles the classes itself
+  - `opentide_schema::python` is gone; the engine's error codes are `ErrorKind::name()`, and the pydantic-core names `ValidationError.errors()` reports are the binding's table
+  - `opentide_schema::from_node::Model` has a new required constant, `FIELD_TYPES`, the Rust type of each field as written; `#[derive(FromNode)]` writes it

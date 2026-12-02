@@ -88,6 +88,13 @@ fn source_uuid(root: &Node) -> Option<&Node> {
         .filter(|uuid| crate::index::holds_name(uuid))
 }
 
+/// The key Exabeam's table holds a rule file under: its `metadata.uuid`, which
+/// is not the UUID the index keys the object by when the file also has a
+/// top-level `uuid`.
+pub(crate) fn exabeam_key(document: &opentide_schema::node::Document) -> Option<String> {
+    source_uuid(document.root()?).map(|uuid| uuid.value.to_string())
+}
+
 /// What [`NameGroups`] reads of one file's document: its Exabeam UUID, its
 /// Graylog title, its enabled Exabeam name and its Google SecOps rule name,
 /// each as the check resolves it. Which files are rule objects and sources,

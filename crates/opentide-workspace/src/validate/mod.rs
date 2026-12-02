@@ -869,25 +869,31 @@ fn exabeam_names(
     index: &Index,
     groups: &NameGroups,
     work: &[Subject<'_>],
-    displaced: &[&str],
+    displaced: &[&std::sync::Arc<opentide_schema::node::Document>],
 ) -> Vec<Diagnostic> {
     // The rules this run validates: the subjects already in scope, and the
-    // UUIDs of the files in scope that a later file displaced (`displaced`:
+    // files in scope that a later file with their UUID displaced (`displaced`:
     // the finding is the UUID's, filed on its first file, which may be the
-    // one in scope, #2317), each read from the first file of its UUID, as a
-    // scan of the files finds it, and each finding filed there (#1945).
+    // one in scope, #2317), each read from the first file of its key, as a
+    // scan of the files finds it, and each finding filed there (#1945). The
+    // table's key is a file's `metadata.uuid`, which is not the UUID the index
+    // keys the object by when the file has a top-level `uuid`: a subject is
+    // looked up by its own document's key, or a run narrowed to another file
+    // would file (and a kept answer keep) a finding on a file it is not (#2458).
     let mut seen = HashSet::new();
-    let in_scope = work
+    let keys: Vec<String> = work
         .iter()
         .filter(|subject| subject.family == "rule")
-        .map(|subject| subject.uuid)
+        .map(|subject| subject.document)
         .chain(displaced.iter().copied())
-        .filter(|uuid| seen.insert(*uuid))
-        .filter_map(|uuid| {
-            cross_rule_steps(1);
-            let source = groups.exabeam_source(index, uuid)?;
-            Some((uuid, source.document.root()?.as_ref()))
-        });
+        .filter_map(|document| names::exabeam_key(document))
+        .filter(|key| seen.insert(key.clone()))
+        .collect();
+    let in_scope = keys.iter().filter_map(|key| {
+        cross_rule_steps(1);
+        let source = groups.exabeam_source(index, key)?;
+        Some((key.as_str(), source.document.root()?.as_ref()))
+    });
     let mut out = Vec::new();
     for finding in groups.exabeam.findings(in_scope) {
         cross_rule_steps(1);
@@ -1654,7 +1660,7 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
         // run that checks a rule, and kept (`Workspace::name_groups`).
         // The rules in scope that a later file with their UUID displaced
         // count as checked (#2317).
-        let displaced: Vec<&str> = index
+        let displaced: Vec<&std::sync::Arc<opentide_schema::node::Document>> = index
             .duplicates
             .iter()
             .filter(|duplicate| {
@@ -1666,7 +1672,7 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
                         || listed.resolve(&duplicate.path),
                     )
             })
-            .map(|duplicate| duplicate.uuid.as_str())
+            .map(|duplicate| &duplicate.document)
             .collect();
         if checks.schema
             && (!displaced.is_empty() || work.iter().any(|subject| subject.family == "rule"))

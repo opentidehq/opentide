@@ -135,7 +135,7 @@ fn block_of(rule: &Rule) -> Result<&Json, CompileError> {
 /// The rule's block as the model `opentide validate` checks it with
 /// (`DatadogConfig`, #1951; `typed::read_block`): a block the model refuses
 /// fails with the field path the rule wrote and the model's reason
-/// (`configurations.datadog.cases: Field required`). A block whose only
+/// (`configurations.datadog.cases: missing required field`). A block whose only
 /// faults are values a field's or the block's own check refuses
 /// (`read_block`'s note: a window, a tag, a condition) is compiled as before:
 /// `validate` reports them, and the compile refuses what it cannot send.

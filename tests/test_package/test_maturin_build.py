@@ -123,9 +123,11 @@ def test_the_engine_crate_is_a_member_of_the_root_workspace() -> None:
     assert "bindings/python" in root["workspace"]["members"]
     assert "workspace" not in manifest
     assert not (ROOT / "bindings" / "python" / "Cargo.lock").exists()
-    # The engine comes through the facade alone (UC-5.1, #836), by path in this workspace.
+    # The engine comes through the facade (UC-5.1, #836), by path in this workspace; the model
+    # crate is the one other crate, whose types the classes of `models` wrap (ADR 0018).
     assert manifest["dependencies"]["opentide"]["path"] == "../../crates/opentide"
     internal = sorted(name for name in manifest["dependencies"] if name.startswith("opentide-"))
-    assert internal == []
+    assert internal == ["opentide-schema"]
+    assert manifest["dependencies"]["opentide-schema"] == {"workspace": True}
     # Development builds (`maturin develop --profile develop`) build it.
     assert root["profile"]["develop"]["inherits"] == "release"
