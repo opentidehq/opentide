@@ -2,15 +2,16 @@
 //! methods that deploy the rules of `--platform exabeam`.
 
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployScope, Deployer, TenantContext,
+    DeployError, DeployFailure, DeployOutcome, Deployer, TenantContext,
 };
+use opentide_connectors::deploy::outcome::{Plan, RuleOutcome, keeps, settle};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
     coded_text, operation_of, raised,
 };
-use crate::commands::deploy_state::{ExternalId, StateError};
+use crate::commands::deploy_state::StateError;
 
 impl Sender<'_, '_> {
     /// Exabeam New-Scale SIEM: each rule planned from
@@ -101,7 +102,7 @@ impl Sender<'_, '_> {
             self.exabeam_done(&rule.uuid, &rule.name, tenant, done);
         }
         let failure = &error.failure;
-        match recreate_refusal.filter(|refusal| refusal.code == failure.code) {
+        match recreate_refusal {
             Some(refusal) => {
                 self.report_failure(refusal, &rule.uuid, platform, tenant);
                 result.fail(&refusal.message);
@@ -173,36 +174,35 @@ impl Sender<'_, '_> {
         // name the Exabeam rule (the event carries it); a delete's none.
         let object_name = (!matches!(action, Planned::Delete(_))).then_some(rule.name.as_str());
         let context = self.context(connection);
-        match self
+        let deployed = self
             .block(async { Ok(exabeam.deploy(context, &request).await) })
-            .map_err(|error| raised(&error))?
-        {
-            Ok(done) => {
+            .map_err(|error| raised(&error))?;
+        let refusal = recreate_refusal
+            .as_ref()
+            .map(|refusal| DeployFailure::new(refusal.code, refusal.message.clone()));
+        let plan = Plan {
+            stored,
+            keeps: keeps(PlatformId::Exabeam),
+            refusal: refusal.as_ref(),
+        };
+        match settle(deployed, &plan) {
+            RuleOutcome::Done { done, state, .. } => {
                 self.exabeam_done(&rule.uuid, &rule.name, &tenant, &done);
-                match done.remote_id.as_deref() {
-                    None => self.record_deleted(&mut result, platform, &tenant),
-                    Some(id) if Some(id) != stored => self.record_created(
-                        &mut result,
-                        platform,
-                        &tenant,
-                        &ExternalId::Text(id.to_owned()),
-                    ),
-                    Some(_) => {}
-                }
+                self.apply_state(&mut result, platform, &tenant, state);
                 log.finished(result);
             }
-            Err(error) if error.scope == DeployScope::Rule => {
-                self.exabeam_rule_failed(
-                    &mut result,
-                    rule,
-                    &tenant,
-                    &error,
-                    recreate_refusal.as_ref(),
-                    object_name,
-                );
+            RuleOutcome::RuleFailed { error, state } => {
+                self.apply_state(&mut result, platform, &tenant, state);
+                self.exabeam_rule_failed(&mut result, rule, &tenant, &error, None, object_name);
                 log.finished(result);
             }
-            Err(error) => {
+            RuleOutcome::Refused { error, state } => {
+                self.apply_state(&mut result, platform, &tenant, state);
+                let refusal = recreate_refusal.as_ref();
+                self.exabeam_rule_failed(&mut result, rule, &tenant, &error, refusal, object_name);
+                log.finished(result);
+            }
+            RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
                 self.exabeam_tenant_failed(connection, &tenant, &error, result, log)?;
                 return Ok(true);
             }
