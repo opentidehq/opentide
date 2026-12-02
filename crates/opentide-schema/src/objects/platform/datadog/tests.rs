@@ -113,7 +113,7 @@ fn each_invalid_fixture_fails_with_its_code() {
         let found: BTreeSet<String> = cx
             .into_errors()
             .iter()
-            .map(|error| error.kind.pydantic_type().unwrap_or_default().to_owned())
+            .map(|error| error.kind.name().unwrap_or_default().to_owned())
             .collect();
         assert_eq!(found, BTreeSet::from([code.to_owned()]), "{name}");
     }
@@ -133,7 +133,7 @@ fn each_finding_is_its_own_error_at_its_path() {
         .iter()
         .map(|error| {
             (
-                error.kind.pydantic_type().unwrap_or_default().to_owned(),
+                error.kind.name().unwrap_or_default().to_owned(),
                 error.field_path(),
             )
         })

@@ -1,7 +1,7 @@
 //! The constraints of `configurations.microsoft_defender`
 //! (microsoft-defender-1.0, Constraints): each code at the path the
 //! specification fixes for it, relative to the block. A key the block does
-//! not define is the model's (`extra_forbidden`), not a finding here, except
+//! not define is the model's (`unknown_key`), not a finding here, except
 //! inside `entities`, `actions`, `scope` and `incident`, whose keys the
 //! specification checks under its own codes.
 

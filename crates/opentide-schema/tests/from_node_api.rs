@@ -12,7 +12,7 @@ use opentide_schema::FromNode;
 use opentide_schema::from_node::{self, Context, Invalid};
 use opentide_schema::node::{self, Entry, Mark, Node, Value};
 use opentide_schema::sample::SampleV1_1;
-use opentide_schema::{ErrorKind, Pins, PydanticType, SchemaError};
+use opentide_schema::{ErrorKind, ExpectedType, Pins, SchemaError, ValueRule};
 use std::sync::Arc;
 
 const VALID: &str = "name: n\nuuid: u\nschema: sample::1.1\ndescription: d\nseverity: Low\n";
@@ -45,10 +45,7 @@ fn an_empty_document_is_null_to_the_model() {
     assert!(document.root().is_none());
     let errors = from_node::from_document::<SampleV1_1>(&document).unwrap_err();
     assert_eq!(errors.len(), 1);
-    assert_eq!(
-        errors[0].kind,
-        ErrorKind::InvalidType(PydanticType::ModelType)
-    );
+    assert_eq!(errors[0].kind, ErrorKind::InvalidType(ExpectedType::Model));
     assert_eq!(
         errors[0].message,
         "Input should be a valid dictionary or instance of SampleV1_1"
@@ -226,7 +223,7 @@ fn an_open_model_takes_unknown_keys() {
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert_eq!(
         errors[0].kind,
-        ErrorKind::InvalidType(PydanticType::InvalidKey)
+        ErrorKind::InvalidType(ExpectedType::MappingKey)
     );
     let document = node::load("name: n\nextra: 1\n").unwrap();
     let open: Open = from_node::from_document(&document).unwrap();
@@ -242,7 +239,10 @@ fn a_closed_model_tolerates_only_the_keys_it_names() {
     let errors = from_node::from_document::<Tolerant>(&document).unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert_eq!(errors[0].kind, ErrorKind::UnknownKey);
-    assert_eq!(errors[0].kind.pydantic_type(), Some("extra_forbidden"));
+    assert_eq!(
+        opentide_schema::python::sdk_error_type(errors[0].kind),
+        Some("extra_forbidden")
+    );
     assert_eq!(errors[0].field_path(), ["other"]);
 }
 
@@ -264,5 +264,5 @@ fn an_after_validator_waits_for_the_fields() {
     let (value, errors) = convert::<HarfangLabYara>("yara:\n  strings: s\n", "yara");
     assert!(value.is_none());
     assert_eq!(errors.len(), 1, "{errors:#?}");
-    assert_eq!(errors[0].kind, ErrorKind::InvalidValue("value_error"));
+    assert_eq!(errors[0].kind, ErrorKind::InvalidValue(ValueRule::Invalid));
 }

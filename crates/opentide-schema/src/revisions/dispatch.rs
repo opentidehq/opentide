@@ -17,7 +17,7 @@
 use serde::Serialize;
 
 use super::{Kind, Revision, SchemaId, lookup, newest};
-use crate::error::{ErrorKind, PydanticType, codes};
+use crate::error::{ErrorKind, ExpectedType, ValueRule, codes};
 use crate::from_node::{self, messages};
 use crate::node::{Document, Node, Value};
 use crate::objects::{ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVectorV1_0};
@@ -92,7 +92,7 @@ pub enum Rejection {
     /// No `metadata.schema` (`SchemaMissingError`, `schema_missing`).
     #[error("missing metadata.schema on object")]
     SchemaMissing,
-    /// `metadata` is not a mapping: a `dict_type` error at `metadata`, with
+    /// `metadata` is not a mapping: a `expected_mapping` error at `metadata`, with
     /// its span.
     #[error("{}", .0.message)]
     MetadataNotAMapping(Box<SchemaError>),
@@ -191,10 +191,10 @@ pub fn select(document: &Document, family: &str) -> Result<Selection, Rejection>
     }
 }
 
-/// The `dict_type` error at `metadata`, placed as the conversion places one.
+/// The `expected_mapping` error at `metadata`, placed as the conversion places one.
 fn metadata_type(document: &Document, metadata: &Node) -> SchemaError {
     let mut error = SchemaError::new(
-        ErrorKind::InvalidType(PydanticType::DictType),
+        ErrorKind::InvalidType(ExpectedType::Mapping),
         vec![PathSegment::Key("metadata".to_owned())],
         messages::DICT_TYPE,
     );
@@ -218,7 +218,7 @@ pub fn read(document: &Document, family: &str) -> Result<Read, Rejection> {
     {
         errors.retain(|error| error.kind != ErrorKind::UnknownKey);
         for error in errors.iter_mut() {
-            if error.kind == ErrorKind::InvalidValue("value_error")
+            if error.kind == ErrorKind::InvalidValue(ValueRule::Invalid)
                 && error.field_path() == ["metadata", "schema"]
             {
                 let text = format!(

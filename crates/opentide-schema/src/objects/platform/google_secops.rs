@@ -10,7 +10,7 @@
 //! - [`assemble`]: the rule deploy sends.
 //!
 //! Unlike the older platforms' before-validators, which report one
-//! `value_error` naming every code, this block's reports one error per
+//! `invalid_value` naming every code, this block's reports one error per
 //! finding, typed by its code and placed at the path the spec fixes for it,
 //! so `validate` and the editor name the same finding.
 
@@ -69,7 +69,7 @@ pub const CONSTRAINT_CODES: [&str; 12] = [
     "yaral_match_shape",
     "yaral_match_window",
     "yaral_option",
-    "extra_forbidden",
+    "unknown_key",
 ];
 
 literal_enum! {
@@ -293,7 +293,7 @@ fn raw_block(node: &Node, cx: &mut Context) -> bool {
     }
     for finding in &findings {
         report_at(cx, &finding.path, |cx| {
-            let kind = if finding.code == "extra_forbidden" {
+            let kind = if finding.code == "unknown_key" {
                 ErrorKind::UnknownKey
             } else {
                 ErrorKind::Constraint(finding.code)
@@ -581,7 +581,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     found.extend(meta_findings(block.get("meta").map(AsRef::as_ref)));
     if block.get("query").is_some() {
         found.push(Finding::new(
-            "extra_forbidden",
+            "unknown_key",
             &["query"],
             "query is not a google_secops key: write the rule as its sections (events, match, \
              outcome, condition, options)",
