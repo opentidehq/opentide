@@ -10,9 +10,7 @@
 //!
 //! - a backspace, vertical tab or form feed (libsinsp's blanks and its POSIX
 //!   spaces are not the tree's whitespace);
-//! - a word operator or a modifier with no blank after it, a modifier with
-//!   no blank before it, a modifier libsinsp does not know, or one before a
-//!   name that starts with `and`, `or` or `not`;
+//! - a word operator with no blank after it;
 //! - a field argument with blanks inside its brackets, or longer than
 //!   libsinsp lexes it;
 //! - `or(` before an `and`, which libsinsp's `or` loop does not read;
@@ -26,7 +24,7 @@
 
 use crate::ast;
 use crate::cst::{Parsed, is_number};
-use crate::parser::{Expr, MODIFIERS, Span, unescape_str};
+use crate::parser::{Expr, Span, unescape_str};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
@@ -298,30 +296,15 @@ impl Lower<'_> {
                     return None;
                 }
                 let op_span = self.span(op_start);
-                let had_blank = word || self.blank();
+                self.blank();
                 let saved = self.pos;
                 if let Some(modifier) = c.operator_modifier() {
+                    // The tree reads a modifier only where libsinsp does
+                    // (`cst::modifier_follows`).
                     let text = modifier.syntax().text().to_string();
-                    if !had_blank || !MODIFIERS.contains(&text.as_str()) {
-                        return None;
-                    }
                     self.node(&modifier)?;
-                    if !self.blank() {
-                        return None;
-                    }
+                    self.blank();
                     let list = right?;
-                    // `bool_keyword_follows`.
-                    if let ast::Operand::ListReference(name) = &list {
-                        let name = name.syntax().text().to_string();
-                        let keyword = ["and", "or", "not"].iter().any(|kw| {
-                            name.strip_prefix(kw).is_some_and(|rest| {
-                                !rest.starts_with(|c: char| c.is_ascii_alphanumeric())
-                            })
-                        });
-                        if keyword {
-                            return None;
-                        }
-                    }
                     let op_span = Span {
                         start: op_start,
                         end: saved + text.len(),

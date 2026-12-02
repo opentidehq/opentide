@@ -627,6 +627,18 @@ jobs:
       - name: Instruction counts within their budgets
         run: cargo xtask throughput --check
 
+      # Every count beside its budget, from each push to the base branch: the
+      # nightly's `throughput-drift` reads the last three, to see a count that
+      # creeps inside the gate's 3% (scripts/ci/throughput_drift.py, #2507).
+      - name: Upload the counts
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/development' && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: throughput-counts
+          path: target/throughput/counts.json
+          if-no-files-found: ignore
+          retention-days: 30
+
       # The callgrind profiles, to trace a count that moved to a function
       # (`callgrind_annotate --inclusive=yes`).
       - name: Upload the callgrind profiles
@@ -743,6 +755,12 @@ jobs:
       - name: TOML value types
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask check-toml-values
+
+      # The old YAML node tree's uses only fall, per crate (xtask/node_uses.txt,
+      # #1595, ADR 0019). It reads the sources only.
+      - name: Node tree migration
+        if: steps.bins.outputs.xtask == 'true'
+        run: target/debug/xtask check-node-uses
 
       # Every query language has the artefacts of the add-language checklist,
       # but the gaps xtask/src/languages.rs grandfathers (#2237). It reads the

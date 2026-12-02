@@ -25,6 +25,7 @@ use serde::Serialize;
 
 use crate::Context;
 use crate::attack;
+use crate::config::Tenant;
 use crate::deploy;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
@@ -242,7 +243,7 @@ pub fn case_status(rule: &Rule, case: &DatadogCase) -> String {
 /// written; an alias through the tenant's `notifications`, or with no tenant
 /// (a dry run) the placeholder `<tenant:notifications.ALIAS>`. An alias the
 /// tenant does not define is `datadog_notification_alias`.
-fn notification(entry: &str, tenant: Option<&Json>, uuid: &str) -> Result<String, CompileError> {
+fn notification(entry: &str, tenant: Option<&Tenant>, uuid: &str) -> Result<String, CompileError> {
     if entry.starts_with('@') {
         return Ok(entry.to_owned());
     }
@@ -273,7 +274,7 @@ fn case(
     rule: &Rule,
     case: &DatadogCase,
     strategy: StatusStrategy,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
     let mut out = Object::new();
     out.insert("name".into(), case.name.clone().unwrap_or_default().into());
@@ -610,7 +611,7 @@ fn tags(
     rule: &Rule,
     block: &DatadogConfig,
     strategy: StatusStrategy,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<Vec<String>, CompileError> {
     let mut all: Vec<String> = block.tags.clone().unwrap_or_default();
     // The block's tags are the model's to check, but a `[[modifiers]]` entry
@@ -657,7 +658,7 @@ pub fn compile_body(
     cx: &Context<'_>,
     rule: &Rule,
     strategy: StatusStrategy,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
     let block = typed_block(rule)?;
     let method = method(&block);
@@ -718,7 +719,7 @@ pub fn compile_rule(
     cx: &Context<'_>,
     rule: &Rule,
     strategy: StatusStrategy,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<DatadogRule, CompileError> {
     let body = compile_body(cx, rule, strategy, tenant)?;
     let name = body
@@ -738,7 +739,7 @@ pub fn compile_rule(
 pub fn compile_deployment(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<DatadogRule, CompileError> {
     let strategy = strategy(cx, rule)?;
     compile_rule(cx, rule, strategy, tenant)

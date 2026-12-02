@@ -32,6 +32,7 @@ pub mod bitdefender;
 pub mod carbon_black;
 pub mod ci;
 pub mod compiler;
+pub mod config;
 pub mod crowdstrike;
 pub mod datadog;
 pub mod deploy;
@@ -77,9 +78,9 @@ pub struct Context<'a> {
     pub attack: &'a attack::Attack,
     /// The configured statuses.
     pub statuses: &'a strategy::Statuses,
-    /// The resolved configuration: the platforms' tenants and modifiers,
-    /// `deployment.toml` (`default_responders`).
-    pub config: &'a Json,
+    /// The resolved configuration: the platforms' tenants and modifiers, and
+    /// what `deployment.toml` sets, read once ([`config::Config`]).
+    pub config: &'a config::Config,
 }
 
 /// Everything a [`Context`] borrows, owned.
@@ -88,21 +89,27 @@ pub struct Owned {
     pub attack: attack::Attack,
     /// The configured statuses.
     pub statuses: strategy::Statuses,
-    /// The resolved configuration.
-    pub config: Json,
+    /// The resolved configuration, typed.
+    pub config: config::Config,
 }
 
 impl Owned {
-    /// The vocabulary of `vocabularies` and the statuses of `resolved`.
+    /// The vocabulary of `vocabularies`, the statuses of `resolved` and its
+    /// configuration, read once.
+    ///
+    /// # Errors
+    ///
+    /// [`config::ConfigError`] when a configuration file holds a key of the
+    /// wrong type, naming the file and the key.
     pub fn new(
         vocabularies: &Vocabularies,
         resolved: &opentide_schema::configuration::resolve::Resolved,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, config::ConfigError> {
+        Ok(Self {
             attack: attack::Attack::new(vocabularies),
             statuses: strategy::Statuses::from_resolved(resolved),
-            config: Json::from_node(&resolved.tree),
-        }
+            config: config::Config::from_resolved(resolved)?,
+        })
     }
 
     /// The context over `index`.

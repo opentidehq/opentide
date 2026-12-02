@@ -272,7 +272,11 @@ fn corpus_file(path: &Path) -> String {
 /// its `url` (`/threathunter/...`). The candidate's is the whole URL a
 /// deploy sends to, which must start with the tenant's: `None` when one
 /// does not.
-fn recorded_urls(writes: &Json, platform: &str, tenant: &Json) -> Option<Json> {
+fn recorded_urls(
+    writes: &Json,
+    platform: &str,
+    tenant: &opentide_compile::config::Tenant,
+) -> Option<Json> {
     let Json::Array(writes) = writes else {
         return Some(writes.clone());
     };
@@ -593,7 +597,8 @@ fn the_compile_corpus_compiles_as_recorded() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let ws = corpus.to_string_lossy().into_owned();
@@ -881,7 +886,8 @@ fn a_dry_run_without_a_tenant_shows_the_writes_with_tenant_placeholders() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let deployers = preview::deployers()
@@ -1015,7 +1021,8 @@ fn the_documented_placeholders_are_those_a_dry_run_writes() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let deployers = preview::deployers()

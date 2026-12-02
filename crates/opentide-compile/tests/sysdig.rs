@@ -59,7 +59,8 @@ fn body_with(top: &str, block: &str) -> Result<String, (String, String)> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();
@@ -345,7 +346,8 @@ fn a_rule_without_a_block_fails() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();
@@ -394,7 +396,8 @@ fn the_preview_lists_the_blocks_own_policies() {
         let owned = Owned::new(
             &Vocabularies::bundled(),
             &workspace.configuration().resolved,
-        );
+        )
+        .unwrap();
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let object = index.get("rule", UUID).unwrap();
@@ -440,7 +443,8 @@ fn an_empty_policies_list_replaces_the_tenants_policies_with_none() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();
@@ -477,7 +481,8 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         let owned = Owned::new(
             &Vocabularies::bundled(),
             &workspace.configuration().resolved,
-        );
+        )
+        .unwrap();
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let object = index.get("rule", UUID).unwrap();
@@ -562,7 +567,8 @@ fn entries(block: &str, modifiers: &str, tenants: &[&str]) -> (Json, Json) {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();

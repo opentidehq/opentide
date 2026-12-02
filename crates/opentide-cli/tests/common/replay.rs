@@ -273,7 +273,8 @@ pub fn fixture(name: &str, ws: &Path) {
             "    status: &status STAGING\n",
         ),
         // #1713: `deploy-tenants` with a shard whose rule file is gone.
-        "deploy-orphan" => {
+        // #2494: `deploy-tenants` with a configuration key of the wrong type.
+        "deploy-bad-config" | "deploy-bad-disabled" | "deploy-orphan" => {
             fixture("deploy-tenants", ws);
             apply_edits(name, ws);
         }

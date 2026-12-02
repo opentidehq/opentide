@@ -10,22 +10,22 @@
 use std::path::{Path, PathBuf};
 
 use super::shard::{ExternalId, Shard, StateError};
-use crate::fs::{OsFs, remove_durable, write_durable};
+use crate::fs::{OsFs, WriteFs};
 
 impl Shard {
-    /// Writes the shard durably, or removes the file when no platform is
-    /// left (`save`).
+    /// Writes the shard durably through *fs*, or removes the file when no
+    /// platform is left (`save`).
     ///
     /// # Errors
     ///
     /// The file cannot be written or removed.
-    pub fn save(&mut self) -> std::io::Result<()> {
+    pub fn save(&mut self, fs: &dyn WriteFs) -> std::io::Result<()> {
         if self.platforms.is_empty() {
-            remove_durable(&self.path)?;
+            fs.remove_durable(&self.path)?;
             self.exists = false;
             return Ok(());
         }
-        write_durable(&self.path, self.render()?)?;
+        fs.write_durable(&self.path, self.render()?.as_bytes())?;
         self.exists = true;
         Ok(())
     }
@@ -49,7 +49,7 @@ enum WriteError {
 }
 
 fn save(shard: &mut Shard) -> Result<(), WriteError> {
-    shard.save().map_err(|error| WriteError::Io {
+    shard.save(&OsFs).map_err(|error| WriteError::Io {
         error,
         path: shard.path.clone(),
     })
@@ -352,5 +352,24 @@ mod tests {
         });
         let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
         assert_eq!(shard.platforms["sysdig"].len(), 4);
+    }
+
+    /// A shard is written, and removed when no platform is left, through the
+    /// filesystem it is given (#1954): a host that is not the disk keeps its
+    /// state where it keeps its files.
+    #[test]
+    fn a_shard_is_saved_and_removed_through_the_filesystem_it_is_given() {
+        let fs = crate::MemoryFs::new();
+        let root = Path::new("/ws");
+        let mut shard = Shard::load(&fs, root, UUID).unwrap();
+        shard.set("sysdig", "lab", &ExternalId::Int(7)).unwrap();
+        shard.save(&fs).unwrap();
+        let again = Shard::load(&fs, root, UUID).unwrap();
+        assert_eq!(again.get("sysdig", "lab"), Some("7"));
+        let mut again = again;
+        again.remove("sysdig", "lab");
+        again.save(&fs).unwrap();
+        assert!(Shard::load(&fs, root, UUID).unwrap().platforms.is_empty());
+        assert!(crate::FileSystem::read(&fs, &again.path).is_err());
     }
 }

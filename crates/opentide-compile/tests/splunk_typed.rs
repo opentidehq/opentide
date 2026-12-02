@@ -94,17 +94,25 @@ fn compile(block: &str, tenant: usize) -> Result<String, CompileError> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
-    let tenant = deploy::tenants(&cx, &PlatformKey::new(splunk::PLATFORM))[tenant];
+    let tenant = deploy::tenants(&cx, &PlatformKey::new(splunk::PLATFORM))[tenant].clone();
     let clock = Some(splunk::Clock {
         random: (7, 7),
         now: (4, 3),
     });
-    let writes = Splunk::compile(&cx, &rule, SplunkTarget { tenant, clock })?;
+    let writes = Splunk::compile(
+        &cx,
+        &rule,
+        SplunkTarget {
+            tenant: &tenant,
+            clock,
+        },
+    )?;
     Ok(writes
         .iter()
         .map(|write| format!("{} {} {}", write.method, write.url, write.body.to_compact()))

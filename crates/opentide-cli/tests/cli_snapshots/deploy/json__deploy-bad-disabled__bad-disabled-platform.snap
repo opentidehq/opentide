@@ -1,0 +1,136 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-bad-disabled/bad-disabled-platform
+---
+args: opentide --json deploy --strategy PREVIEW --all --dry-run --platform crowdstrike
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "create",
+      "name": "CrowdStrike create rule",
+      "platform": "crowdstrike",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000021"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "crowdstrike"
+  ],
+  "detail": "not in the plan: 1 rule in PRODUCTION; set a platform block's status to DEVELOPMENT, IMPROVING, STAGING or ACCEPTANCE for PREVIEW to deploy it",
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 1 to create, 0 to update, 0 to disable, 0 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "crowdstrike": [
+      {
+        "api_request": [
+          {
+            "body": {
+              "comment": "Updated by opentide Crowdstrike Deployer - Author(s) : ",
+              "customer_id": "00000000000000000000000000000c1d",
+              "description": "A rule the crowdstrike stand-in tenant receives in a deploy that sends.",
+              "name": "CrowdStrike create rule",
+              "operation": {
+                "schedule": {
+                  "definition": "@every 1h"
+                }
+              },
+              "search": {
+                "filter": "#event_simpleName=ProcessRollup2",
+                "lookback": "2h",
+                "outcome": "detection",
+                "trigger_mode": "verbose"
+              },
+              "severity": 70,
+              "status": "active"
+            },
+            "method": "POST",
+            "url": "https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "comment": "Updated by opentide Crowdstrike Deployer - Author(s) : ",
+                "customer_id": "00000000000000000000000000000c1d",
+                "description": "A rule the crowdstrike stand-in tenant receives in a deploy that sends.",
+                "name": "CrowdStrike create rule",
+                "operation": {
+                  "schedule": {
+                    "definition": "@every 1h"
+                  }
+                },
+                "search": {
+                  "filter": "#event_simpleName=ProcessRollup2",
+                  "lookback": "2h",
+                  "outcome": "detection",
+                  "trigger_mode": "verbose"
+                },
+                "severity": 70,
+                "status": "active"
+              },
+              "method": "POST",
+              "url": "https://api.eu-1.crowdstrike.com/correlation-rules/entities/rules/v1"
+            }
+          ]
+        },
+        "name": "CrowdStrike create rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-000000000021"
+      }
+    ]
+  },
+  "plan": {
+    "crowdstrike": [
+      "00000000-0000-4000-8047-000000000021"
+    ]
+  },
+  "schema_version": 1,
+  "skipped": [
+    {
+      "platform": "crowdstrike",
+      "rule": "CrowdStrike update rule",
+      "status": "PRODUCTION",
+      "strategy": "RELEASE",
+      "uuid": "00000000-0000-4000-8047-000000000022"
+    }
+  ],
+  "status": "completed",
+  "strategies": [
+    "PREVIEW"
+  ],
+  "summary": {
+    "create": 1,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "skipped": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 0
+  },
+  "tenants": {
+    "crowdstrike": {
+      "lab": [
+        "00000000-0000-4000-8047-000000000021"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $CROWDSTRIKE_CLIENT_SECRET, which is unset"
+  ]
+}
+
+━━━ stderr
+{"system":"SPLUNK","rule":"Splunk create rule","advice":"enable it with 'opentide setup platforms --splunk'","event":"system_disabled_for_deploy","level":"warning","timestamp":"0000-00-00 00:00:00"}
+{"system":"SPLUNK","rule":"Splunk retire rule","advice":"enable it with 'opentide setup platforms --splunk'","event":"system_disabled_for_deploy","level":"warning","timestamp":"0000-00-00 00:00:00"}

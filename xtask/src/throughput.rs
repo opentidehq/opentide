@@ -55,6 +55,15 @@ pub const ALLOCATION_SLACK: u64 = 2;
 /// Where the callgrind profiles of the last run are kept.
 pub const PROFILES: &str = "target/throughput";
 
+/// The file in [`PROFILES`] that `--check` leaves behind: every count beside
+/// the budget it was held to (`counts_json`). CI keeps it from each push to
+/// the base branch, and `scripts/ci/throughput_drift.py` reads the last few
+/// (ADR 0014, "Drift").
+pub const COUNTS_FILE: &str = "counts.json";
+
+/// How the counts file is laid out; the drift script refuses another.
+pub const COUNTS_SCHEMA: u64 = 1;
+
 /// How many times each pass is counted (the default of `--runs`).
 pub const RUNS: usize = 3;
 
@@ -281,6 +290,7 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
         }
     }
     print!("{report}");
+    write_counts(counts, &budgets, environment);
     if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
         // The step summary is a convenience: the table is on stdout too.
         let _ = std::fs::OpenOptions::new()
@@ -298,6 +308,42 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
         );
     }
     Ok(ok)
+}
+
+/// Every count beside its budget, as the drift check reads it. Each file
+/// carries the budget its run was held to, so a record between two runs starts
+/// the drift over instead of reading as a fall.
+fn counts_json(counts: &[Count], budgets: &Budgets, environment: &str, sha: &str) -> String {
+    let rows: Vec<serde_json::Value> = counts
+        .iter()
+        .filter_map(|c| {
+            let budget = budgets.get(&c.language)?.get(&c.key)?;
+            Some(serde_json::json!({
+                "language": c.language,
+                "key": c.key,
+                "count": c.instructions,
+                "budget": budget,
+            }))
+        })
+        .collect();
+    let document = serde_json::json!({
+        "schema": COUNTS_SCHEMA,
+        "environment": environment,
+        "sha": sha,
+        "rows": rows,
+    });
+    // A `serde_json::Value` always serialises.
+    serde_json::to_string_pretty(&document).unwrap_or_default() + "\n"
+}
+
+/// Leaves the counts in [`PROFILES`]. A convenience, like the step summary: a
+/// check does not fail because the file could not be written.
+fn write_counts(counts: &[Count], budgets: &Budgets, environment: &str) {
+    let sha = std::env::var("GITHUB_SHA").unwrap_or_default();
+    let path = Path::new(PROFILES).join(COUNTS_FILE);
+    if let Err(error) = std::fs::write(&path, counts_json(counts, budgets, environment, &sha)) {
+        eprintln!("throughput: not writing {}: {error}", path.display());
+    }
 }
 
 /// Where the counts are taken: the valgrind and glibc versions and the
@@ -847,6 +893,40 @@ fn=(1)
         assert_eq!(judge("parse_corpus", 1_031, 1_000), Verdict::Over);
         assert_eq!(change("parse_corpus_allocations", 220_053, 219_819), "+234");
         assert_eq!(change("parse_corpus", 1_050, 1_000), "+5.0%");
+    }
+
+    #[test]
+    fn the_counts_file_holds_each_count_beside_its_budget() {
+        let count = |language: &str, key: &str, instructions: u64| Count {
+            language: language.into(),
+            key: key.into(),
+            instructions,
+            bytes: 1,
+        };
+        let counts = [
+            count("esql", "parse_corpus", 1_026),
+            count("esql", "parse_corpus_allocations", 40),
+            count("kql", "parse_corpus", 5),
+        ];
+        let mut budgets = Budgets::new();
+        budgets.entry("esql".into()).or_default().extend([
+            ("parse_corpus".into(), 1_000),
+            ("parse_corpus_allocations".into(), 41),
+        ]);
+        let text = counts_json(&counts, &budgets, "valgrind-3.22.0", "abc123");
+        assert!(text.ends_with("}\n"));
+        let document: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(document["schema"], COUNTS_SCHEMA);
+        assert_eq!(document["environment"], "valgrind-3.22.0");
+        assert_eq!(document["sha"], "abc123");
+        // kql has no budget: nothing to drift from, so no row.
+        assert_eq!(
+            document["rows"],
+            serde_json::json!([
+                {"language": "esql", "key": "parse_corpus", "count": 1_026, "budget": 1_000},
+                {"language": "esql", "key": "parse_corpus_allocations", "count": 40, "budget": 41},
+            ])
+        );
     }
 
     #[test]

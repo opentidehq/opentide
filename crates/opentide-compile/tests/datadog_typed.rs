@@ -48,16 +48,19 @@ fn workspace(rule: &str) -> Workspace {
     .unwrap()
 }
 
-fn tenant() -> Json {
-    serde_json::from_value::<Json>(serde_json::json!({
-        "name": "datadog-eu",
-        "setup": {
-            "site": "datadoghq.eu",
-            "tags": ["managed-by:opentide", "team:soc"],
-            "notifications": {"soc": "@slack-soc-alerts"},
-        },
-    }))
-    .unwrap()
+fn tenant() -> opentide_compile::config::Tenant {
+    let table: Json = {
+        serde_json::from_value::<Json>(serde_json::json!({
+            "name": "datadog-eu",
+            "setup": {
+                "site": "datadoghq.eu",
+                "tags": ["managed-by:opentide", "team:soc"],
+                "notifications": {"soc": "@slack-soc-alerts"},
+            },
+        }))
+        .unwrap()
+    };
+    opentide_compile::config::Tenant::from_json(&table).unwrap()
 }
 
 /// The bodies of the rule around `block`: on a tenant under the block's
@@ -68,7 +71,8 @@ fn compile(block: &str) -> Result<String, CompileError> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();

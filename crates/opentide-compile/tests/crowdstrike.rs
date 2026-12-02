@@ -40,7 +40,8 @@ fn compiled(text: &str) -> Result<Json, CompileError> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let uuid = text
@@ -49,7 +50,9 @@ fn compiled(text: &str) -> Result<Json, CompileError> {
         .unwrap();
     let object = index.get("rule", uuid).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
-    let tenant: Json = serde_json::from_str(TENANT).unwrap();
+    let tenant =
+        opentide_compile::config::Tenant::from_json(&serde_json::from_str(TENANT).unwrap())
+            .unwrap();
     crowdstrike::body(&cx, &rule, &tenant)
 }
 

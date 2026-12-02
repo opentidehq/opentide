@@ -23,6 +23,7 @@ use opentide_schema::objects::platform::graylog::{
     too_long_detail,
 };
 
+use crate::config::Tenant;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
@@ -824,8 +825,8 @@ pub fn update_request(compiled: &CompiledDefinition, definition_id: &str, enable
 }
 
 /// The setup of a tenant (`tenant.setup`), when it has one.
-pub fn tenant_setup(tenant: &Json) -> Option<&Json> {
-    tenant.get("setup").filter(|setup| !setup.is_null())
+pub fn tenant_setup(tenant: &Tenant) -> Option<&Json> {
+    Some(&tenant.setup).filter(|setup| !setup.is_null())
 }
 
 #[cfg(test)]

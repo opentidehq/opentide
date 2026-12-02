@@ -26,8 +26,8 @@ pub enum Error {
     /// resolve: every command stops on it.
     #[error("{message}")]
     Configuration {
-        /// The stable code: the configuration check's, or
-        /// `configuration_invalid`.
+        /// The stable code: the configuration check's (`config_parse`,
+        /// `schema_validation`), or `configuration_invalid`.
         code: &'static str,
         /// What is wrong, naming the file.
         message: String,

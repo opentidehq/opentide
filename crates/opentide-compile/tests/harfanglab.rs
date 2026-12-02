@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use opentide_compile::{CompileCode, CompileError, Json, Owned, Rule, harfanglab};
+use opentide_compile::{CompileCode, CompileError, Owned, Rule, harfanglab};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
@@ -41,7 +41,8 @@ fn compiled(text: &str) -> Result<Vec<String>, CompileError> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let uuid = text
@@ -50,7 +51,9 @@ fn compiled(text: &str) -> Result<Vec<String>, CompileError> {
         .unwrap();
     let object = index.get("rule", uuid).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
-    let tenant: Json = serde_json::from_str(TENANT).unwrap();
+    let tenant =
+        opentide_compile::config::Tenant::from_json(&serde_json::from_str(TENANT).unwrap())
+            .unwrap();
     harfanglab::compile(&cx, &rule, &tenant).map(|writes| {
         writes
             .iter()

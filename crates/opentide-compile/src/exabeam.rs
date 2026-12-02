@@ -16,6 +16,7 @@ use opentide_schema::objects::platform::exabeam::{
     ExabeamValueItem, delay_minutes, duration, unit_name,
 };
 
+use crate::config::Tenant;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
@@ -440,10 +441,9 @@ fn body(
 }
 
 /// The tenant's `setup.test_mode` (a tenant table as the planner holds it).
-pub fn tenant_test_mode(tenant: Option<&Json>) -> bool {
+pub fn tenant_test_mode(tenant: Option<&Tenant>) -> bool {
     tenant
-        .and_then(|tenant| tenant.get("setup"))
-        .and_then(|setup| setup.get("test_mode"))
+        .and_then(|tenant| tenant.setup.get("test_mode"))
         .is_some_and(Json::is_true)
 }
 
@@ -454,7 +454,7 @@ pub fn compile_rule(
     cx: &Context<'_>,
     rule: &Rule,
     strategy: StatusStrategy,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<ExabeamRule, CompileError> {
     exabeam_rule(cx, rule, &config_of(rule)?, strategy, tenant)
 }
@@ -465,7 +465,7 @@ fn exabeam_rule(
     rule: &Rule,
     block: &ExabeamConfig,
     strategy: StatusStrategy,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<ExabeamRule, CompileError> {
     let body = body(cx, rule, block, strategy, tenant_test_mode(tenant))?;
     let name = body
@@ -485,7 +485,7 @@ fn exabeam_rule(
 pub fn compile_deployment(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<ExabeamRule, CompileError> {
     let block = config_of(rule)?;
     let strategy = status_strategy(cx, &block)?;

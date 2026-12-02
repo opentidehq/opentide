@@ -59,13 +59,16 @@ fn workspace_with(rule: &str, platform: Option<&str>) -> Workspace {
 }
 
 /// The tenant of `tests/fixtures/google_secops/tenant.toml`.
-fn tenant() -> Json {
-    serde_json::from_str(
-        r#"{"name": "secops-eu", "setup": {"ssl": true, "project": "acme-secops",
+fn tenant() -> opentide_compile::config::Tenant {
+    let table: Json = {
+        serde_json::from_str(
+            r#"{"name": "secops-eu", "setup": {"ssl": true, "project": "acme-secops",
             "location": "eu", "instance": "3f0ac524-5ae1-4bfd-b86d-53afc953e7e6",
             "credentials": "$GOOGLE_SECOPS_CREDENTIALS", "deletion": "archive"}}"#,
-    )
-    .unwrap()
+        )
+        .unwrap()
+    };
+    opentide_compile::config::Tenant::from_json(&table).unwrap()
 }
 
 /// The rule id the fixtures' paths carry.
@@ -97,7 +100,8 @@ fn compile_text(text: &str) -> Compiled {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", &uuid).unwrap();
@@ -216,7 +220,8 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         let owned = Owned::new(
             &Vocabularies::bundled(),
             &workspace.configuration().resolved,
-        );
+        )
+        .unwrap();
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let object = index.get("rule", uuid).unwrap();
@@ -364,7 +369,7 @@ fn the_dry_run_compiles_for_each_tenant_with_its_modifiers() {
     let text =
         std::fs::read_to_string(fixtures().join("rule-google-secops-process-1.0.yaml")).unwrap();
     let ws = workspace_with(&text, Some(MODIFIED_TENANTS));
-    let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved);
+    let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved).unwrap();
     let index = ws.index().clone();
     let cx = owned.context(&index);
     let object = index

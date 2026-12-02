@@ -14,7 +14,7 @@ use opentide_connectors::connector::{
     CodedError, Operation, QueryRequest, QueryRunner, TenantContext, TimeWindow,
 };
 use opentide_connectors::connector::{
-    DeployError, DeployRequest, DeployScope, Deployer, LiveValidator,
+    DeployError, DeployRequest, DeployScope, Deployer, LiveValidator, TenantState,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::graylog::{
@@ -106,7 +106,8 @@ fn compiled(version: Version) -> CompiledDefinition {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let uuid = "00000000-0000-4000-8003-000000000060";
@@ -1077,7 +1078,7 @@ fn basic(text: &str) -> String {
     out
 }
 
-/// `request` through [`Graylog::on_version`] 7.2.0, to a stand-in that
+/// `request` on a tenant whose version, 7.2.0, was read already, to a stand-in that
 /// `mount` sets up: the outcome and the requests sent.
 fn deploy_on_7_2(
     mount: impl FnOnce(&MockServer, &tokio::runtime::Runtime),
@@ -1095,7 +1096,11 @@ fn deploy_on_7_2(
         http: &http,
         cancel: &cancel,
     };
-    let outcome = runtime.block_on(Graylog::on_version(Version(7, 2, 0)).deploy(cx, request));
+    // The request carries the version a `begin` read, as the sender's do.
+    let request = request
+        .clone()
+        .with_state(TenantState::of(Version(7, 2, 0)));
+    let outcome = runtime.block_on(Graylog::new().deploy(cx, &request));
     (
         outcome,
         runtime.block_on(server.received_requests()).unwrap(),
@@ -1144,7 +1149,6 @@ fn the_platform_on_a_known_version_reads_none_and_names_the_definition_created()
 /// version again (#1954), where the same request without it reads it first.
 #[test]
 fn a_begun_tenant_hands_its_version_to_the_deploys_that_follow() {
-    use opentide_connectors::connector::TenantState;
     let (runtime, server) = server();
     runtime.block_on(async {
         Mock::given(method("GET"))
@@ -1399,9 +1403,10 @@ fn an_unconfirmed_create_names_the_rules_own_tag() {
         DEFINITION_ID,
         Operation::Update,
         serde_json::to_vec(&compile::create_body(&compiled)).unwrap(),
-    );
+    )
+    .with_state(TenantState::of(Version(7, 2, 0)));
     let error = runtime
-        .block_on(Graylog::on_version(Version(7, 2, 0)).deploy(cx, &request))
+        .block_on(Graylog::new().deploy(cx, &request))
         .unwrap_err();
     assert_eq!(error.failure.code, "graylog_create_unconfirmed");
     assert!(
