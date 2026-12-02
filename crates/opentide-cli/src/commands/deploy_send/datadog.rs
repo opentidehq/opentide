@@ -2,14 +2,15 @@
 //! rules of `--platform datadog`.
 
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployScope, Deployer, TenantContext,
+    DeployError, DeployFailure, DeployOutcome, Deployer, TenantContext,
 };
+use opentide_connectors::deploy::outcome::{RuleOutcome, settle};
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
     UNCHANGED, coded_text, operation_of, raised,
 };
-use crate::commands::deploy_state::{ExternalId, StateError};
+use crate::commands::deploy_state::StateError;
 
 impl Sender<'_, '_> {
     /// Datadog Cloud SIEM (RFC rfc-datadog-cloud-siem §8.3): each rule
@@ -129,30 +130,21 @@ impl Sender<'_, '_> {
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
         }
         let context = self.context(connection);
-        match self
+        let deployed = self
             .block(async { Ok(datadog.deploy(context, &request).await) })
-            .map_err(|error| raised(&error))?
-        {
-            Ok(done) => {
+            .map_err(|error| raised(&error))?;
+        match settle(deployed, stored) {
+            RuleOutcome::Deployed { done, state } => {
                 self.datadog_done(&rule.uuid, &tenant, &done);
                 // The tenant already held the rule as compiled: nothing was
                 // written (#1711).
                 if done.unchanged() {
                     result.action = Some(UNCHANGED.to_owned());
                 }
-                match done.remote_id.as_deref() {
-                    None => self.record_deleted(&mut result, platform, &tenant),
-                    Some(id) if Some(id) != stored => self.record_created(
-                        &mut result,
-                        platform,
-                        &tenant,
-                        &ExternalId::Text(id.to_owned()),
-                    ),
-                    Some(_) => {}
-                }
+                self.apply_state(&mut result, platform, &tenant, state);
                 log.finished(result);
             }
-            Err(error) if error.scope == DeployScope::Rule => {
+            RuleOutcome::RuleFailed(error) => {
                 self.datadog_rule_failed(
                     &mut result,
                     rule,
@@ -162,7 +154,7 @@ impl Sender<'_, '_> {
                 );
                 log.finished(result);
             }
-            Err(error) => {
+            RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
                 return self.datadog_tenant_failed(connection, &tenant, &error, result, log);
             }
         }
