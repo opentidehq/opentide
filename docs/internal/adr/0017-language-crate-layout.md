@@ -169,9 +169,10 @@ exceptions owned by ADR 0012, and it is the only part of the table that stays.
 After [#1612](https://github.com/opentidehq/opentide/issues/1612) (#2250 to #2252) Falco has one
 tree: the grammar on opentide-parse is `src/cst.rs`, read through `falco.ungram`'s typed AST. Its
 `src/parser.rs` was a different thing: the public, step-for-step port of libsinsp's filter parser
-(`opentide_falco::parser::{parse, Expr, Span}`), which the analysis ran only where the tree could
-not stand for it. #1612 then made the tree give libsinsp's verdict, message and cursor and deleted
-the port (its AST is `src/expr.rs`, a domain module). The survey above, written before #1612
+(then `opentide_falco::parser::{parse, Expr, Span}`; the module no longer exists), which the
+analysis ran only where the tree could not stand for it. #1612 then made the tree give libsinsp's
+verdict, message and cursor and deleted the port; its AST is `opentide_falco::expr::{Expr, Span}`
+(`src/expr.rs`, a domain module). The survey above, written before #1612
 landed, took `parser.rs` for the grammar. Renaming a public module to make the layout literal is a decision of
 its own, so the `parser` role stays Falco's `cst.rs` and the port was a domain module. The check
 reads this from `RELOCATED` in `xtask/src/languages.rs` (`("falco", "parser", "src/cst.rs")`):
