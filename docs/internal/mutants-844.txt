@@ -2,7 +2,11 @@
 # opentide-schema and opentide-workspace, each with its own tests only, in GitHub Actions run
 # 44336903971 (2026-11-18). One mutant a line: the crate, then cargo-mutants' description.
 # docs/internal/test-strength.md ("Mutation testing") has the scores and the triage.
-# A line ending in "# killed in #1615" is held by a test since.
+# A line ending in "# killed in #1615" or "# killed in #1614" is held by a test since; "# equivalent: ..."
+# says why no test can tell the mutant from the code. The #1614 re-run (cargo-mutants 27.1.0 on
+# development at fcd706c, 2026-12-02) covered opentide-workspace validate/scope.rs, states.rs and names.rs
+# whole, and the #844-surviving functions of validate/mod.rs, objects.rs and annotate.rs in part; the lines
+# of every other file are not re-run, and their line numbers are those of 2026-11-18.
 schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: delete ! in tlp_names
 schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: replace match guard !name.is_empty() with false in tlp_names
 schema	crates/opentide-schema/src/configuration/bundled.rs:189:58: replace match guard !name.is_empty() with true in tlp_names
@@ -780,8 +784,8 @@ workspace	crates/opentide-workspace/src/validate/mod.rs:1608:35: replace == with
 workspace	crates/opentide-workspace/src/validate/mod.rs:372:9: replace <impl std::fmt::Debug for Options<'_>>::fmt -> std::fmt::Result with Ok(Default::default())
 workspace	crates/opentide-workspace/src/validate/mod.rs:464:9: replace Validation::exit_code -> i32 with 1	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:469:9: replace Validation::checks_json -> serde_json::Value with Default::default()	# killed in #1615
-workspace	crates/opentide-workspace/src/validate/mod.rs:485:14: replace < with <= in workers
-workspace	crates/opentide-workspace/src/validate/mod.rs:485:14: replace < with == in workers
+workspace	crates/opentide-workspace/src/validate/mod.rs:485:14: replace < with <= in workers # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:485:14: replace < with == in workers # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:567:5: replace title_duplicates -> Vec<Diagnostic> with vec![]	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:578:42: replace == with != in title_duplicates	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:580:63: replace == with != in title_duplicates	# killed in #1615
@@ -791,10 +795,10 @@ workspace	crates/opentide-workspace/src/validate/mod.rs:631:42: replace == with 
 workspace	crates/opentide-workspace/src/validate/mod.rs:636:73: replace == with != in exabeam_names	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:679:58: replace && with || in name_duplicates	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:679:74: replace == with != in name_duplicates	# killed in #1615
-workspace	crates/opentide-workspace/src/validate/mod.rs:711:41: replace || with && in id_uniqueness
-workspace	crates/opentide-workspace/src/validate/mod.rs:835:43: replace || with && in plugin_blocks
-workspace	crates/opentide-workspace/src/validate/mod.rs:841:21: replace && with || in plugin_blocks
-workspace	crates/opentide-workspace/src/validate/mod.rs:842:21: replace && with || in plugin_blocks
+workspace	crates/opentide-workspace/src/validate/mod.rs:711:41: replace || with && in id_uniqueness # equivalent: a row and the row it repeats have the same UUID, so `t == row.uuid` and `t == original.uuid` are one test
+workspace	crates/opentide-workspace/src/validate/mod.rs:835:43: replace || with && in plugin_blocks # killed in #1614
+workspace	crates/opentide-workspace/src/validate/mod.rs:841:21: replace && with || in plugin_blocks # equivalent: no other issue code is reported at a plugin platform's block, so the code test cannot be the one that tells
+workspace	crates/opentide-workspace/src/validate/mod.rs:842:21: replace && with || in plugin_blocks # killed in #1614
 workspace	crates/opentide-workspace/src/validate/mod.rs:877:5: replace compile_findings -> Vec<Diagnostic> with vec![]	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:879:42: replace == with != in compile_findings	# killed in #1615
 workspace	crates/opentide-workspace/src/validate/mod.rs:90:9: replace Check::name -> &'static str with ""	# killed in #1615
@@ -861,15 +865,15 @@ workspace	crates/opentide-workspace/src/validate/objects.rs:904:24: delete ! in 
 workspace	crates/opentide-workspace/src/validate/objects.rs:904:63: replace == with != in config_values
 workspace	crates/opentide-workspace/src/validate/objects.rs:930:5: replace platform_status_issues -> Vec<Located> with vec![]
 workspace	crates/opentide-workspace/src/validate/objects.rs:961:57: replace && with || in platform_not_enabled
-workspace	crates/opentide-workspace/src/validate/scope.rs:113:9: replace Scope::object_types -> Vec<String> with vec![]
-workspace	crates/opentide-workspace/src/validate/scope.rs:196:23: replace || with && in variants
-workspace	crates/opentide-workspace/src/validate/scope.rs:52:9: replace Scope::full -> Self with Default::default()
-workspace	crates/opentide-workspace/src/validate/scope.rs:93:21: replace && with || in Scope::has_filter
-workspace	crates/opentide-workspace/src/validate/scope.rs:93:9: replace Scope::has_filter -> bool with true
-workspace	crates/opentide-workspace/src/validate/scope.rs:98:9: replace Scope::has_file_targets -> bool with true
-workspace	crates/opentide-workspace/src/validate/states.rs:153:31: replace || with && in check_shard
-workspace	crates/opentide-workspace/src/validate/states.rs:200:24: replace > with < in scan
-workspace	crates/opentide-workspace/src/validate/states.rs:228:31: replace match guard !entry.symlink with true in walk
+workspace	crates/opentide-workspace/src/validate/scope.rs:113:9: replace Scope::object_types -> Vec<String> with vec![] # killed in #1614
+workspace	crates/opentide-workspace/src/validate/scope.rs:196:23: replace || with && in variants # killed in #1614
+workspace	crates/opentide-workspace/src/validate/scope.rs:52:9: replace Scope::full -> Self with Default::default() # equivalent: `full` is `Self::default()`
+workspace	crates/opentide-workspace/src/validate/scope.rs:93:21: replace && with || in Scope::has_filter # killed in #1614
+workspace	crates/opentide-workspace/src/validate/scope.rs:93:9: replace Scope::has_filter -> bool with true # killed in #1614
+workspace	crates/opentide-workspace/src/validate/scope.rs:98:9: replace Scope::has_file_targets -> bool with true # killed in #1614
+workspace	crates/opentide-workspace/src/validate/states.rs:153:31: replace || with && in check_shard # killed in #1614
+workspace	crates/opentide-workspace/src/validate/states.rs:200:24: replace > with < in scan # held already: caught by the #1614 re-run, no test added
+workspace	crates/opentide-workspace/src/validate/states.rs:228:31: replace match guard !entry.symlink with true in walk # killed in #1614
 workspace	crates/opentide-workspace/src/views/chains.rs:113:9: delete match arm ("support", "enabling") in inverse
 workspace	crates/opentide-workspace/src/views/chains.rs:188:38: replace && with || in chain_edges
 workspace	crates/opentide-workspace/src/views/chains.rs:204:38: replace > with >= in chain_edges
@@ -904,3 +908,5 @@ workspace	crates/opentide-workspace/src/workspace.rs:387:67: replace + with * in
 workspace	crates/opentide-workspace/src/workspace.rs:388:65: replace + with * in Workspace::invalidate
 workspace	crates/opentide-workspace/src/workspace.rs:388:65: replace + with - in Workspace::invalidate
 workspace	crates/opentide-workspace/src/workspace.rs:407:42: replace += with *= in Workspace::invalidate
+workspace	crates/opentide-workspace/src/validate/scope.rs:177:34: replace <= with > in Scope::names_path # equivalent: both branches answer the set's membership (found by the #1614 re-run; the split only avoids a slow comparison, #2122)
+workspace	crates/opentide-workspace/src/validate/scope.rs:158:13: replace && with || in Scope::matches_file_keeping # killed in #1614

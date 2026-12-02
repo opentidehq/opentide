@@ -145,6 +145,39 @@ killed here nor held elsewhere are followed by file in
 [#1614](https://github.com/opentidehq/opentide/issues/1614), `validate/` and the platform models
 first.
 
+### Re-run for #1614 (2026-12-02)
+
+The code moved a lot after #844, so [#1614](https://github.com/opentidehq/opentide/issues/1614)
+started again from `development` (`fcd706c`, cargo-mutants 27.1.0, `--in-place --cap-lints false
+--timeout 90`, `opentide-workspace`'s own tests, 4 cores, about 30 s a mutant). A whole crate does not fit
+that budget, so it ran what the issue puts first, `opentide-workspace`'s `validate/`:
+
+| Run | Mutants tested | Caught | Missed | Unviable | Score |
+|---|---:|---:|---:|---:|---:|
+| `validate/scope.rs`, `states.rs`, `names.rs`, whole (160) | 160 | 143 | 10 | 7 | 93.5% |
+| The functions of `validate/mod.rs`, `objects.rs` and `annotate.rs` that survived in #844 (stopped after 109 of 401: the first third of the filter's order) | 109 | 102 | 6 | 1 | 94.4% |
+| **Both** | **269** | **245** | **16** | **8** | **93.9%** |
+
+Of the 16 survivors, **12 are killed** by tests that fail with the mutant (each checked by hand or by
+the mutant's own re-run), and **4 are equivalent**, each with its reason in
+[`mutants-844.txt`](mutants-844.txt):
+
+- `Scope::has_filter`, `has_file_targets` and `object_types`, a bare `--file` name selecting only files
+  of that name, the `.`/empty target, a folder named like a shard, a linked folder under the state
+  folder, and `plugin_blocks`'s ownership and replacement tests: unit and integration tests in
+  `validate/scope.rs`, `validate/states.rs` and `tests/validate.rs`;
+- `workers` (a core count the runner's machine decides) is now `workers_on(cores, items)`, which a test
+  gives each case;
+- equivalent: `Scope::full` (it is `default()`), `Scope::names_path`'s `<=` (both branches are the set's
+  membership), `id_uniqueness`'s second `||` (the row and the row it repeats share a UUID) and
+  `plugin_blocks`'s code test (no other issue code is reported at a plugin platform's block).
+
+The old list reproduced: every #844 survivor of these functions that the re-run reached survived again,
+with one exception (`scan`'s `>` to `<`, since held by another test), so the list's per-file counts in
+[#1614](https://github.com/opentidehq/opentide/issues/1614) still stand for the files **not** re-run:
+`validate/mod.rs`, `objects.rs` and `annotate.rs` beyond the part above, and the platform models,
+the rest of `opentide-workspace`, and `opentide-schema`.
+
 ### Running it again
 
 By hand, for a crate or for what a change touches (settings in `.cargo/mutants.toml`):
