@@ -66,23 +66,6 @@ pub enum ListItem {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "SysdigException", description = "")]
 #[from_node(model = "SysdigException")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "SysdigException",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct SysdigException {
     /// Exception name. Names SHOULD be unique in the block: Falco warns on a repeated name
     /// (`LOAD_EXCEPTION_NAME_NOT_UNIQUE`) and the engine reports it as a warning.
@@ -111,23 +94,6 @@ pub struct SysdigException {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "SysdigMacro", description = "")]
 #[from_node(model = "SysdigMacro")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "SysdigMacro",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct SysdigMacro {
     /// Macro name, matching `^[A-Za-z_][A-Za-z0-9_]*$`.
     pub name: String,
@@ -143,23 +109,6 @@ pub struct SysdigMacro {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "SysdigList", description = "")]
 #[from_node(model = "SysdigList")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "SysdigList",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct SysdigList {
     /// List name, matching `^[A-Za-z_][A-Za-z0-9_]*$`.
     pub name: String,
@@ -175,7 +124,7 @@ pub fn minimum_engine_version(node: &Node, cx: &mut Context) -> Option<Option<i6
         Value::Int(_) => {
             cx.error_with(
                 ErrorKind::InvalidValue(ValueRule::BelowMinimum),
-                "Input should be greater than or equal to 0",
+                crate::from_node::messages::ZERO_OR_MORE,
                 node,
                 &[("ge", "0".to_owned())],
             );
@@ -195,9 +144,9 @@ pub fn minimum_engine_version(node: &Node, cx: &mut Context) -> Option<Option<i6
 /// garde: `minimum_engine_version` is at least 0.
 pub fn garde_minimum_engine_version(value: &Option<i64>, _pins: &Pins) -> garde::Result {
     match value {
-        Some(value) if *value < 0 => Err(garde::Error::new(
-            "Input should be greater than or equal to 0",
-        )),
+        Some(value) if *value < 0 => {
+            Err(garde::Error::new(crate::from_node::messages::ZERO_OR_MORE))
+        }
         _ => Ok(()),
     }
 }
@@ -228,8 +177,6 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "SysdigConfig", description = "")]
     #[from_node(model = "SysdigConfig", before = "raw_block")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "SysdigConfig", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct SysdigConfig ["platform::sysdig::1.0"] {
         /// Falco condition. Required for a new rule. With `append_to_rule`, the text appended to the
         /// tuned rule's condition, usually starting with `and not`. Multiline; deploy joins lines with

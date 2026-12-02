@@ -12,6 +12,7 @@ use opentide::analysis::{self, LanguageId, LineStarts, QueryPosition, QueryReque
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+mod models;
 mod plugins;
 mod sdk;
 
@@ -219,7 +220,7 @@ mod _native {
 
     /// The Tide models (UC-1.9, #815): `opentide._native.models`.
     #[pymodule_export]
-    use opentide::python::models;
+    use super::models::models;
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -231,7 +232,7 @@ mod _native {
         module.add("CODES", codes::ALL.to_vec())?;
         module.add("LANGUAGES", languages())?;
         // Importable by name, as pickling needs for the classes it rebuilds.
-        opentide::python::register(&module.getattr("models")?.cast_into()?)?;
+        super::models::register(&module.getattr("models")?.cast_into()?)?;
         let sdk = module.getattr("sdk")?;
         sdk.setattr("__name__", "opentide._native.sdk")?;
         module

@@ -167,7 +167,7 @@ fn v18_techniques(
 /// The rule's Sentinel block, read by the model `opentide validate` checks it
 /// with (`SentinelConfig`, #1951; [`typed::read_block`]): a block the model
 /// refuses fails with the field path the rule wrote and the model's reason
-/// (`configurations.sentinel.alert: Field required`).
+/// (`configurations.sentinel.alert: missing required field`).
 ///
 /// A block whose only faults are values a field's or the block's own check
 /// refuses (a duration it cannot read, a technique newer than ATT&CK v18, a
@@ -556,7 +556,7 @@ mod tests {
         let error = refusal(&VALID.replace("    alert:\n      suppression: false\n", ""));
         assert_eq!(
             error.reason,
-            "Sentinel cannot compile this rule: configurations.sentinel.alert: Field required"
+            "Sentinel cannot compile this rule: configurations.sentinel.alert: missing required field"
         );
         assert_eq!(error.field, ["configurations", "sentinel", "alert"]);
     }
@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(
             error.reason,
             "Sentinel cannot compile this rule: configurations.sentinel.grouping.alert.sevérity: \
-             Extra inputs are not permitted"
+             unknown field"
         );
         assert_eq!(
             error.field,
@@ -623,8 +623,8 @@ mod tests {
         let error = refusal(&block);
         assert_eq!(
             error.reason,
-            "Sentinel cannot compile this rule: configurations.sentinel.alert: Field required; \
-             configurations.sentinel.bogus: Extra inputs are not permitted"
+            "Sentinel cannot compile this rule: configurations.sentinel.alert: missing required field; \
+             configurations.sentinel.bogus: unknown field"
         );
         assert_eq!(error.field, ["configurations", "sentinel", "alert"]);
     }

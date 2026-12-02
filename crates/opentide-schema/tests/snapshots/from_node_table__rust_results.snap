@@ -733,7 +733,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "kind"
         ],
         "input": "ALPHA",
-        "msg": "Input should be \"alpha\", \"beta\" or \"gamma\"",
+        "msg": "Input should be 'alpha', 'beta' or 'gamma'",
         "span": [
           2,
           7,
@@ -755,7 +755,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "kind"
         ],
         "input": "delta",
-        "msg": "Input should be \"alpha\", \"beta\" or \"gamma\"",
+        "msg": "Input should be 'alpha', 'beta' or 'gamma'",
         "span": [
           2,
           7,
@@ -777,7 +777,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "kind"
         ],
         "input": null,
-        "msg": "Input should be \"alpha\", \"beta\" or \"gamma\"",
+        "msg": "Input should be 'alpha', 'beta' or 'gamma'",
         "span": [
           2,
           7,
@@ -1655,7 +1655,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "choice"
         ],
         "input": "three",
-        "msg": "Input should be \"one\" or \"two\"",
+        "msg": "Input should be 'one' or 'two'",
         "span": [
           2,
           9,
@@ -1677,7 +1677,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "choice"
         ],
         "input": null,
-        "msg": "Input should be \"one\" or \"two\"",
+        "msg": "Input should be 'one' or 'two'",
         "span": [
           2,
           9,

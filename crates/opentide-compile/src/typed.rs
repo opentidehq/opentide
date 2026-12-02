@@ -25,7 +25,7 @@ pub(crate) fn set(value: Option<&String>) -> Option<&str> {
 /// `block`, the rule's `configurations.<platform>`, read by the model `T`.
 ///
 /// A refusal names the field path the rule wrote and the model's reason
-/// (`configurations.sentinel.alert: Field required`) for every fault of the
+/// (`configurations.sentinel.alert: missing required field`) for every fault of the
 /// block's shape, at the first one's field, as `compile_failed` for
 /// `display`.
 ///

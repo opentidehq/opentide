@@ -72,7 +72,7 @@ exit: 1
         "fix": null,
         "help": "the template in .opentide/templates/ shows the field and its values",
         "line": 8,
-        "message": "platforms/splunk.toml.tenants.0.manual: Input should be a valid boolean",
+        "message": "platforms/splunk.toml.tenants.0.manual: expected a boolean",
         "object_type": "configuration",
         "object_uuid": "",
         "path": ".opentide/configurations/platforms/splunk.toml",

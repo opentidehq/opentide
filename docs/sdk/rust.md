@@ -46,7 +46,6 @@ The language server on its own: `cargo install opentide-lsp --locked`, or the bi
 | `lsp` | no | `opentide::lsp`: the language server, on stdio or one message at a time |
 | `connectors` | no | `opentide::connectors`: the tenants a workspace configures (`Workspace::tenants`), and on each a query run, a live query check and a rule deploy; async, on tokio; implies `compile` |
 | `plugins` | no | `opentide::plugins`: the platform plugin host a binding embeds to add platforms (the connectors' traits, `plugins::set_host`); implies `connectors` |
-| `python` | no | `opentide::python`: the Tide models as Python classes, for the Python package's binding; brings PyO3 |
 | `stubs` | no | PyO3's introspection data behind `python`, for `cargo xtask stubs` |
 
 `queries` is a default feature, because the default `ValidateOptions` run the queries check. Without it (`default-features = false` and no feature that implies it, such as `cli`), a queries check is never skipped: `validate` reports one `engine_unavailable` error and `lint` fails with that code. The error's message names the fix: add `features = ["queries"]` to the dependency, or turn the check off (`QueriesMode::Off`) to validate without it.

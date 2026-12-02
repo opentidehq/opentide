@@ -213,7 +213,7 @@ mod tests {
         );
         let found = finding(ConfigurationFinding {
             path: vec!["query".into()],
-            message: "Field required".into(),
+            message: "missing required field".into(),
             warning: true,
         });
         assert_eq!(found.field_path, ["query"]);

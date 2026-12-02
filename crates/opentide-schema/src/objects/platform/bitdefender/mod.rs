@@ -63,23 +63,6 @@ impl CriterionValue {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "BitdefenderCriterion", description = "")]
 #[from_node(model = "BitdefenderCriterion")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "BitdefenderCriterion",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct BitdefenderCriterion {
     /// API field name (`Process.CommandLine`) from the criteria catalogue for the `target`.
     pub field: String,
@@ -120,7 +103,7 @@ fn criteria_list(node: &Node, cx: &mut Context) -> Option<Vec<BitdefenderCriteri
     if list.is_empty() {
         cx.error_with(
             ErrorKind::InvalidValue(ValueRule::TooFewItems),
-            "List should have at least 1 item after validation, not 0",
+            crate::from_node::messages::at_least_one_item(0),
             node,
             &[
                 ("field_type", "List".to_owned()),
@@ -137,7 +120,7 @@ fn criteria_list(node: &Node, cx: &mut Context) -> Option<Vec<BitdefenderCriteri
 fn garde_criteria(value: &[BitdefenderCriterion], _pins: &Pins) -> garde::Result {
     if value.is_empty() {
         Err(garde::Error::new(
-            "List should have at least 1 item after validation, not 0",
+            crate::from_node::messages::at_least_one_item(0),
         ))
     } else {
         Ok(())
@@ -151,23 +134,6 @@ fn garde_criteria(value: &[BitdefenderCriterion], _pins: &Pins) -> garde::Result
 #[garde(allow_unvalidated)]
 #[schemars(rename = "BitdefenderDetection", description = "")]
 #[from_node(model = "BitdefenderDetection")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "BitdefenderDetection",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct BitdefenderDetection {
     /// A GravityZone detection target, as the API spells it: `process`, `file`, `connection`,
     /// `registry`, `user connection`, `email`, `application`, `key vault`, `role`, `policy`,
@@ -197,23 +163,6 @@ fn on_access() -> bool {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "BitdefenderYara", description = "")]
 #[from_node(model = "BitdefenderYara")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "BitdefenderYara",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct BitdefenderYara {
     /// The YARA signature: imports, then one or more YARA rules, written out in the block. Sent as
     /// `settings.yaraQuery`, verbatim.
@@ -232,23 +181,6 @@ pub struct BitdefenderYara {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "BitdefenderTargets", description = "")]
 #[from_node(model = "BitdefenderTargets")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "BitdefenderTargets",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct BitdefenderTargets {
     /// Aliases from the tenant's `endpoint_tags` table. Each resolves to `{tagId, companyId}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -267,23 +199,6 @@ pub struct BitdefenderTargets {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "BitdefenderProcessScope", description = "")]
 #[from_node(model = "BitdefenderProcessScope")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "BitdefenderProcessScope",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct BitdefenderProcessScope {
     /// Also act on the parent process.
     #[serde(default)]
@@ -336,7 +251,7 @@ impl JsonSchema for ProcessAction {
 fn not_true(node: &Node, cx: &mut Context) {
     cx.error_with(
         ErrorKind::InvalidValue(ValueRule::NotLiteral),
-        "Input should be true",
+        crate::from_node::messages::EXPECTED_TRUE,
         node,
         &[("expected", "true".to_owned())],
     );
@@ -357,7 +272,7 @@ pub fn literal_true(node: &Node, cx: &mut Context) -> Option<Option<bool>> {
 /// garde: a `Literal[True]` built in memory is `true`.
 pub fn garde_true(value: &Option<bool>, _pins: &Pins) -> garde::Result {
     match value {
-        Some(false) => Err(garde::Error::new("Input should be true")),
+        Some(false) => Err(garde::Error::new(crate::from_node::messages::EXPECTED_TRUE)),
         _ => Ok(()),
     }
 }
@@ -388,7 +303,9 @@ pub fn process_action(node: &Node, cx: &mut Context) -> Option<Option<ProcessAct
 /// garde: a process action built in memory is `true` or a scope.
 pub fn garde_process_action(value: &Option<ProcessAction>, _pins: &Pins) -> garde::Result {
     match value {
-        Some(ProcessAction::On(false)) => Err(garde::Error::new("Input should be true")),
+        Some(ProcessAction::On(false)) => {
+            Err(garde::Error::new(crate::from_node::messages::EXPECTED_TRUE))
+        }
         _ => Ok(()),
     }
 }
@@ -434,23 +351,6 @@ impl Severity {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "BitdefenderActions", description = "")]
 #[from_node(model = "BitdefenderActions")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "BitdefenderActions",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct BitdefenderActions {
     /// Isolate the endpoint (type 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -582,8 +482,6 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "BitdefenderConfig", description = "")]
     #[from_node(model = "BitdefenderConfig", before = "raw_block")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "BitdefenderConfig", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct BitdefenderConfig ["platform::bitdefender::1.0"] {
         /// `Low`, `Medium`, or `High`. Derived from `response.alert_severity` when omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
