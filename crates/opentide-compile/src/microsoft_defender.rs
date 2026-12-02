@@ -193,20 +193,24 @@ fn mapped(kind: &Kind, items: &[Json]) -> Json {
     )
 }
 
-/// The block's kinds under `key` (`entities` or `actions`) as Graph objects,
-/// for an update: every kind of `table`, the unset ones as `[]`, so
+/// The block's kinds under `key` (`entities` or `actions`) as Graph objects:
+/// for an update, every kind of `table`, the unset ones as `[]`, so
 /// a kind removed from the block is cleared on the tenant (#1891).
-fn kinds_with_empty(block: &Json, key: &str, table: &[Kind]) -> Json {
+///
+/// With `update` false (a create) only the kinds the block sets, and `None`
+/// when it sets none.
+fn kinds_of(block: &Json, key: &str, table: &[Kind], update: bool) -> Option<Json> {
     let section = block.get(key);
     let mut out = Object::new();
     for kind in table {
         let items = match section.and_then(|section| section.get(kind.key)) {
             Some(Json::Array(items)) if !items.is_empty() => mapped(kind, items),
-            _ => Json::Array(Vec::new()),
+            _ if update => Json::Array(Vec::new()),
+            _ => continue,
         };
         out.insert(kind.graph.into(), items);
     }
-    Json::Object(out)
+    (update || !out.is_empty()).then_some(Json::Object(out))
 }
 
 /// The lookback Defender applies to a rule that runs every `frequency` and
@@ -292,6 +296,7 @@ fn alert_template(
     rule: &Rule,
     block: &MicrosoftDefenderConfig,
     written: &Json,
+    update: bool,
 ) -> Result<(Object, Warnings), CompileError> {
     let alert: Option<&DefenderAlert> = block.alert.as_ref();
     let mut template = Object::new();
@@ -332,19 +337,20 @@ fn alert_template(
     if let Some(tactics) = tactics {
         template.insert("tactics".into(), tactics);
     }
-    template.insert(
-        "entityMappings".into(),
-        kinds_with_empty(written, "entities", &ENTITY_KINDS),
-    );
-    // Unset is `{}`: an update that left it out would keep the details a
-    // removed key set.
+    if let Some(mappings) = kinds_of(written, "entities", &ENTITY_KINDS, update) {
+        template.insert("entityMappings".into(), mappings);
+    }
+    // Unset is `{}` on an update: one that left it out would keep the
+    // details a removed key set.
     let details: Object = alert
         .and_then(|alert| alert.custom_details.as_ref())
         .into_iter()
         .flatten()
         .map(|(name, column)| (name.clone(), Json::from(column.as_str())))
         .collect();
-    template.insert("customDetails".into(), Json::Object(details));
+    if update || !details.is_empty() {
+        template.insert("customDetails".into(), Json::Object(details));
+    }
     // Unset is `alert_per_event`, the kind Graph documents as the default:
     // an update that left it out would keep the kind a removed key set.
     let grouping = alert
@@ -362,6 +368,22 @@ pub fn body_with_warnings(
     cx: &Context<'_>,
     rule: &Rule,
     tenant: &str,
+) -> Result<(Json, Warnings), CompileError> {
+    body_of(cx, rule, tenant, true)
+}
+
+/// The body of the create `rule` falls back to when Graph has no rule with
+/// its id (no `id`): [`body_with_warnings`] without the explicit defaults and
+/// empty values, which a create has nothing to reset with (#1891).
+pub fn create_shape(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Json, CompileError> {
+    body_of(cx, rule, tenant, false).map(|(body, _)| body)
+}
+
+fn body_of(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+    update: bool,
 ) -> Result<(Json, Warnings), CompileError> {
     let (block, written) = block_of(rule)?;
     let mut body = Object::new();
@@ -393,35 +415,34 @@ pub fn body_with_warnings(
     // docs name one: an update that left it out would keep a removed key's.
     if let Some(lookback) = set(block.schedule.lookback.as_ref()) {
         timing.insert("lookback".into(), duration(lookback, "lookback")?.into());
-    } else if let Some(lookback) = Duration::parse(&block.schedule.frequency)
-        .and_then(Duration::hours)
-        .and_then(default_lookback)
+    } else if update
+        && let Some(lookback) = Duration::parse(&block.schedule.frequency)
+            .and_then(Duration::hours)
+            .and_then(default_lookback)
     {
         timing.insert("lookback".into(), lookback.into());
     }
     body.insert("schedule".into(), Json::Object(timing));
 
-    let (template, warnings) = alert_template(cx, rule, &block, written)?;
+    let (template, warnings) = alert_template(cx, rule, &block, written, update)?;
     let mut detection = Object::new();
     detection.insert("alertTemplate".into(), Json::Object(template));
-    detection.insert(
-        "automatedActions".into(),
-        kinds_with_empty(written, "actions", &ACTIONS),
-    );
-    // Unset is an empty `deviceGroups`, which Graph reads as every device.
-    let mut organizational = Object::new();
-    organizational.insert(
-        "deviceGroups".into(),
-        Json::Array(
-            block
-                .scope
-                .iter()
-                .flat_map(|scope| &scope.device_groups)
-                .map(|group| Json::from(group.as_str()))
-                .collect(),
-        ),
-    );
-    detection.insert("organizationalScope".into(), Json::Object(organizational));
+    if let Some(actions) = kinds_of(written, "actions", &ACTIONS, update) {
+        detection.insert("automatedActions".into(), actions);
+    }
+    // Unset is an empty `deviceGroups` on an update, which Graph reads as
+    // every device.
+    let groups: Vec<Json> = block
+        .scope
+        .iter()
+        .flat_map(|scope| &scope.device_groups)
+        .map(|group| Json::from(group.as_str()))
+        .collect();
+    if update || !groups.is_empty() {
+        let mut organizational = Object::new();
+        organizational.insert("deviceGroups".into(), Json::Array(groups));
+        detection.insert("organizationalScope".into(), Json::Object(organizational));
+    }
     // Unset is `false`, Graph's default on create. On update Graph leaves an
     // omitted setting as it is, so a removed `incident` must say `false`.
     let exclude = block
@@ -479,11 +500,8 @@ pub fn uuid_of_rule_id(id: &str) -> Option<String> {
     opentide_core::ids::canonical(rest).filter(|canonical| rule_id_of(canonical) == id)
 }
 
-/// The create body: `id` first, then the update `body` without the explicit
-/// empty and default values an update sends for what the block leaves unset
-/// (#1891): a create has nothing to reset, so it omits them as it always did.
-/// A `schedule.lookback` equal to the one Defender applies to the frequency
-/// goes too, whether the block wrote it or not; Defender derives that value.
+/// The create body: `id` first, then `body`, which is [`create_shape`]'s: a
+/// create has nothing to reset, so it leaves unset keys out (#1891).
 pub fn create_body(id: &str, body: &Json) -> Json {
     let mut out = Object::new();
     out.insert("id".into(), id.into());
@@ -492,63 +510,7 @@ pub fn create_body(id: &str, body: &Json) -> Json {
             out.insert(key.clone(), value.clone());
         }
     }
-    drop_resets(&mut out);
     Json::Object(out)
-}
-
-/// Takes the update's reset values out of a body's top level `out`.
-fn drop_resets(out: &mut Object) {
-    if let Some(Json::Object(schedule)) = out.get_mut("schedule") {
-        let frequency = schedule.get("frequency").and_then(Json::as_str);
-        let lookback = schedule.get("lookback").and_then(Json::as_str);
-        // The body's frequency is Graph's ISO 8601 form: `PT<n>H` or `P<n>D`.
-        let default = frequency
-            .and_then(|frequency| match frequency.strip_prefix("PT") {
-                Some(hours) => hours.strip_suffix('H')?.parse::<u64>().ok(),
-                None => frequency
-                    .strip_prefix('P')?
-                    .strip_suffix('D')?
-                    .parse::<u64>()
-                    .ok()?
-                    .checked_mul(24),
-            })
-            .and_then(default_lookback);
-        if default.is_some() && default == lookback {
-            schedule.shift_remove("lookback");
-        }
-    }
-    let Some(Json::Object(detection)) = out.get_mut("detectionAction") else {
-        return;
-    };
-    if let Some(Json::Object(template)) = detection.get_mut("alertTemplate") {
-        drop_empty_kinds(template, "entityMappings");
-        if template
-            .get("customDetails")
-            .is_some_and(|details| matches!(details, Json::Object(map) if map.is_empty()))
-        {
-            template.shift_remove("customDetails");
-        }
-    }
-    drop_empty_kinds(detection, "automatedActions");
-    let no_groups = detection
-        .get("organizationalScope")
-        .and_then(|scope| scope.get("deviceGroups"))
-        .is_some_and(|groups| matches!(groups, Json::Array(items) if items.is_empty()));
-    if no_groups {
-        detection.shift_remove("organizationalScope");
-    }
-}
-
-/// Takes the empty kinds out of `parent[key]`, and `key` itself when none is
-/// left.
-fn drop_empty_kinds(parent: &mut Object, key: &str) {
-    let Some(Json::Object(kinds)) = parent.get_mut(key) else {
-        return;
-    };
-    kinds.retain(|_, items| !matches!(items, Json::Array(items) if items.is_empty()));
-    if kinds.is_empty() {
-        parent.shift_remove(key);
-    }
 }
 
 /// `{base}/{id}`, for a Defender rule id ([`rule_id_of`]).

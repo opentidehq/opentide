@@ -672,6 +672,19 @@ impl MicrosoftDefender {
         id: &str,
         body: &Json,
     ) -> Result<Sent, crate::connector::DeployError> {
+        self.upsert_with(cx, id, body, body).await
+    }
+
+    /// [`MicrosoftDefender::upsert`] whose create (after a `404`) sends
+    /// `create_shape` where the update sends `body` (#1891: the update's
+    /// explicit defaults are not the create's).
+    pub async fn upsert_with(
+        &self,
+        cx: TenantContext<'_>,
+        id: &str,
+        body: &Json,
+        create_shape: &Json,
+    ) -> Result<Sent, crate::connector::DeployError> {
         use crate::transport::Method;
         let url = opentide_compile::microsoft_defender::rule_url(id);
         let answer = self.send(cx, Method::PATCH, &url, Some(body)).await?;
@@ -681,7 +694,7 @@ impl MicrosoftDefender {
         if answer.status != 404 {
             return Err(Self::refused(cx, "update", id, &answer));
         }
-        let create = opentide_compile::microsoft_defender::create_body(id, body);
+        let create = opentide_compile::microsoft_defender::create_body(id, create_shape);
         let answer = self
             .send(cx, Method::POST, DETECTION_RULES_ENDPOINT, Some(&create))
             .await?;
@@ -806,7 +819,21 @@ impl Deployer for MicrosoftDefender {
                 })
             };
             let sent = match request.operation {
-                Operation::Create | Operation::Update => self.upsert(cx, &id, &body()?).await?,
+                Operation::Create | Operation::Update => {
+                    let update = body()?;
+                    // A request built without a create body creates from the update's.
+                    let create = match &request.create_body {
+                        Some(bytes) => serde_json::from_slice(bytes).map_err(|error| {
+                            crate::connector::DeployError::from(ConnectorError::Setup {
+                                platform: PLATFORM.into(),
+                                tenant: tenant.clone(),
+                                message: format!("the compiled create is not JSON: {error}"),
+                            })
+                        })?,
+                        None => update.clone(),
+                    };
+                    self.upsert_with(cx, &id, &update, &create).await?
+                }
                 Operation::Disable => self.disable(cx, &id, &body()?).await?,
                 Operation::Delete => self.delete(cx, &id).await?,
             };

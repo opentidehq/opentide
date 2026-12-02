@@ -87,13 +87,33 @@ fn compiled(
     (body, warnings, rule_id(&rule))
 }
 
+/// The create body of the rule `text` (no `id`) for `tenant`.
+fn created(text: &str, tenant: &str) -> Json {
+    let all = vec![("rules/r.yaml", text)];
+    let workspace = workspace(&all);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let object = index.get("rule", &uuid_of(text)).unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    microsoft_defender::create_shape(&cx, &rule, tenant).unwrap()
+}
+
 #[test]
 fn the_create_update_and_disable_requests_are_the_goldens() {
     let text = fixture("microsoft-defender.yaml");
     let (body, warnings, id) = compiled(&text, &[], "contoso");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(
-        request("POST", ENDPOINT, create_body(&id, &body)),
+        request(
+            "POST",
+            ENDPOINT,
+            create_body(&id, &created(&text, "contoso"))
+        ),
         fixture("rule-microsoft-defender.create.api.json")
     );
     assert_eq!(
@@ -117,7 +137,11 @@ fn the_complete_blocks_create_request_is_the_golden() {
     let (body, warnings, id) = compiled(&text, &[], "contoso");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(
-        request("POST", ENDPOINT, create_body(&id, &body)),
+        request(
+            "POST",
+            ENDPOINT,
+            create_body(&id, &created(&text, "contoso"))
+        ),
         fixture("rule-microsoft-defender-complete.create.api.json")
     );
 }
@@ -175,7 +199,7 @@ fn an_update_sends_every_unset_key_as_its_default_and_a_create_omits_it() {
     );
     // The create omits all of them, as before.
     assert_eq!(
-        create_body(&id, &body).to_compact(),
+        create_body(&id, &created(&upper, "contoso")).to_compact(),
         r#"{"id":"opentide-00000000-0000-4000-8003-0000000000e9","displayName":"Minimal","description":"A rule.","status":"enabled","queryCondition":{"queryText":"DeviceProcessEvents | take 1"},"schedule":{"frequency":"PT0S"},"detectionAction":{"alertTemplate":{"title":"Minimal","description":"A rule.","severity":"medium","eventGroupingKind":"alertPerEvent"},"incidentConfiguration":{"isExcludedFromIncidentCorrelation":false}}}"#
     );
 }
@@ -193,8 +217,7 @@ fn empty_kinds(table: &[Kind]) -> String {
 fn both(text: &str) -> (Json, Json) {
     let (body, warnings, id) = compiled(text, &[], "contoso");
     assert!(warnings.is_empty(), "{warnings:?}");
-    let create = create_body(&id, &body);
-    (body, create)
+    (body, create_body(&id, &created(text, "contoso")))
 }
 
 /// The compact JSON at `path` of `body`, `None` when a key is missing.
@@ -469,9 +492,10 @@ fn durations_are_iso_8601() {
     ] {
         let text = minimal("", "").replace("frequency: NRT", &format!("frequency: {written}"));
         let (body, _, _) = compiled(&text, &[], "contoso");
+        let schedule = body.get("schedule").unwrap();
         assert_eq!(
-            body.get("schedule").unwrap().to_compact(),
-            format!(r#"{{"frequency":"{sent}"}}"#)
+            schedule.get("frequency").unwrap().to_compact(),
+            format!(r#""{sent}""#)
         );
     }
 }
