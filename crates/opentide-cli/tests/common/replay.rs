@@ -183,7 +183,6 @@ pub fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// The fixture as the retired `cargo xtask golden record` laid it out.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn fixture(name: &str, ws: &Path) {
     if let Some(dir) = generated(name) {
         copy_tree(&dir, ws);
@@ -253,6 +252,14 @@ pub fn fixture(name: &str, ws: &Path) {
                 std::fs::write(&path, text.replace(on, off)).unwrap();
             }
         }
+        other => fixture_edited(other, ws),
+    }
+}
+
+/// The fixtures that are pushed checkouts or another fixture with the edits
+/// `cases.toml` declares.
+fn fixture_edited(name: &str, ws: &Path) {
+    match name {
         // A push of one edit on `deploy-tenants` (UC-4.6c): two commits.
         "deploy-push" => pushed(
             ws,
