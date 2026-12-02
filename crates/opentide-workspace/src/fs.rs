@@ -163,6 +163,23 @@ pub trait WriteFs: FileSystem {
     /// Whether `a` and `b` name the same file (on a case-insensitive
     /// filesystem, `Rule.yaml` and `rule.yaml` do).
     fn same_file(&self, a: &Path, b: &Path) -> bool;
+
+    /// Writes `bytes` to the file `path`, whole or not at all, flushed to disk
+    /// with its folder so it survives a crash ([`write_durable`]); a missing
+    /// folder is created. What a deployment state shard is written with.
+    ///
+    /// # Errors
+    ///
+    /// The folder or the file cannot be written.
+    fn write_durable(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// Removes the file `path`, flushing its folder ([`remove_durable`]); a
+    /// path that is not there is already removed.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be removed.
+    fn remove_durable(&self, path: &Path) -> io::Result<()>;
 }
 
 /// The suffix of the temporary name a case-only rename passes through.
@@ -309,6 +326,14 @@ impl WriteFs for OsFs {
             sync_dir(parent);
         }
         Ok(())
+    }
+
+    fn write_durable(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        write_durable(path, bytes)
+    }
+
+    fn remove_durable(&self, path: &Path) -> io::Result<()> {
+        remove_durable(path)
     }
 
     fn rename_file(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -697,6 +722,16 @@ impl WriteFs for MemoryFs {
             Some(_) => Err(WriteError::Changed),
             None => Err(WriteError::Io(not_found(&path))),
         }
+    }
+
+    fn write_durable(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.write(path, bytes);
+        Ok(())
+    }
+
+    fn remove_durable(&self, path: &Path) -> io::Result<()> {
+        self.remove(path);
+        Ok(())
     }
 
     fn rename_file(&self, from: &Path, to: &Path) -> io::Result<()> {
