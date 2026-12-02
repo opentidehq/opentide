@@ -87,7 +87,7 @@ pub fn apply(
             }
         }
         if applied.shard_written {
-            shard.save().map_err(|error| ApplyError::Shard {
+            shard.save(fs).map_err(|error| ApplyError::Shard {
                 path: shard.path.clone(),
                 error,
             })?;
