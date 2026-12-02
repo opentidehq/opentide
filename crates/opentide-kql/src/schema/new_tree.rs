@@ -736,10 +736,6 @@ impl<'a> Pass<'a> {
 
     // --- operators --------------------------------------------------------
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per operator, as the tree-sitter pass has them"
-    )]
     fn operator(&mut self, op: &ast::TabularOperator, input: Schema, scope: &Scope) -> Schema {
         use ast::TabularOperator as O;
         let op_span = span(op.syntax());
@@ -766,19 +762,7 @@ impl<'a> Pass<'a> {
             O::TakeOperator(_) | O::LimitOperator(_) | O::RenderOperator(_) | O::AsOperator(_) => {
                 input
             }
-            O::CountOperator(_) => {
-                let mut out = Schema::closed(
-                    vec![Column {
-                        made_by: Some(made_by),
-                        ..Column::new("Count", Some("long".into()))
-                    }],
-                    input.source.clone(),
-                );
-                out.known = reshaped(input.known);
-                out.narrowed = true;
-                out.reshaped_by = Some(kind);
-                out
-            }
+            O::CountOperator(_) => Self::count(input, made_by),
             O::SortOperator(sort) => {
                 for key in slots::<ast::SortItem>(sort.syntax()) {
                     self.expression(key.syntax(), ctx, scope, op_span, None);
@@ -793,133 +777,14 @@ impl<'a> Pass<'a> {
                 input
             }
             O::ProjectOperator(project) => self.project(project, input, scope, made_by),
-            O::ProjectAwayOperator(away) => {
-                let mut out = input.clone();
-                out.reshaped_by = Some(kind);
-                let (names, patterns) = self.column_refs(away.column_refs());
-                let mut gone = Vec::with_capacity(names.len());
-                for ident in names {
-                    gone.push(self.text(ident.syntax()).to_string());
-                    self.reference(&ident, ctx, scope, op_span);
-                }
-                out.remove_all(gone, kind);
-                let dropped: Vec<String> = out
-                    .columns
-                    .iter()
-                    .filter(|c| patterns.iter().any(|p| glob_matches(p, &c.name)))
-                    .map(|c| c.name.clone())
-                    .collect();
-                out.remove_all(dropped, kind);
-                out
-            }
+            O::ProjectAwayOperator(away) => self.project_away(away, input, scope, made_by),
             O::ProjectKeepOperator(_) | O::ProjectReorderOperator(_) => {
-                let keep = matches!(op, O::ProjectKeepOperator(_));
-                let (names, patterns) = match op {
-                    O::ProjectKeepOperator(k) => self.column_refs(k.column_refs()),
-                    O::ProjectReorderOperator(r) => {
-                        self.column_refs(r.reorder_items().filter_map(|i| i.column_ref()))
-                    }
-                    _ => (Vec::new(), Vec::new()),
-                };
-                let mut kept: Vec<&str> = Vec::with_capacity(names.len());
-                for ident in names {
-                    self.reference(&ident, ctx, scope, op_span);
-                    kept.push(self.text(ident.syntax()));
-                }
-                // Past a few names, a set: the list scanned per column made
-                // `project-keep` of k names over n columns O(k·n).
-                let kept_set: HashSet<&str> = if kept.len() > Defined::SCAN_ONLY {
-                    kept.iter().copied().collect()
-                } else {
-                    HashSet::default()
-                };
-                let is_kept = |name: &str| {
-                    if kept.len() > Defined::SCAN_ONLY {
-                        kept_set.contains(name)
-                    } else {
-                        kept.contains(&name)
-                    }
-                };
-                let mut out = input.clone();
-                if keep {
-                    let dropped: Vec<String> = out
-                        .columns
-                        .iter()
-                        .filter(|c| {
-                            !is_kept(&c.name) && !patterns.iter().any(|p| glob_matches(p, &c.name))
-                        })
-                        .map(|c| c.name.clone())
-                        .collect();
-                    out.remove_all(dropped, kind);
-                    out.narrowed = true;
-                    out.reshaped_by = Some(kind);
-                    if patterns.is_empty() {
-                        // A kept name the input does not list is still a
-                        // column of the output (a table outgrows its
-                        // reference): the columns are exactly the names.
-                        // Only documented columns can lack one; an open
-                        // input stays open.
-                        if input.known == Known::Typos {
-                            for name in &kept {
-                                if out.column(name).is_none() {
-                                    out.set(Column::new((*name).to_owned(), None));
-                                }
-                            }
-                        }
-                        out.known = reshaped(input.known);
-                        out.custom_columns = false;
-                    }
-                }
-                out
+                self.project_keep_reorder(op, input, scope, made_by)
             }
-            O::ProjectRenameOperator(rename) => {
-                let mut out = input.clone();
-                out.reshaped_by = Some(kind);
-                let mut renames = Vec::new();
-                for item in rename.rename_items() {
-                    let (Some(ast::ColumnRef::NameRef(new)), Some(ast::ColumnRef::NameRef(old))) =
-                        (item.new(), item.old())
-                    else {
-                        continue;
-                    };
-                    let old_name = self.text(old.syntax()).to_string();
-                    let new_name = self.text(new.syntax()).to_string();
-                    self.reference(&old, ctx, scope, op_span);
-                    let type_name = input.column(&old_name).and_then(|c| c.type_name.clone());
-                    let column = Column {
-                        made_by: Some(made_by),
-                        renamed_from: Some(old_name),
-                        ..Column::new(new_name, type_name)
-                    };
-                    self.define(span(new.syntax()), &column);
-                    renames.push(column);
-                }
-                out.rename_all(renames, kind);
-                out
-            }
+            O::ProjectRenameOperator(rename) => self.project_rename(rename, input, scope, made_by),
             // `serialize rn = row_number()` adds columns as `extend` does.
             O::ExtendOperator(_) | O::SerializeOperator(_) => {
-                let mut out = input.clone();
-                let mut defined = Defined::default();
-                for item in slots::<ast::ColumnItem>(op.syntax()) {
-                    let item = item.syntax();
-                    match self.column_item(item, &input, scope, op_span, Some(&defined)) {
-                        Item::Named(names, type_name) => {
-                            for (name, node) in names.into_iter().zip(assigned_names(item)) {
-                                let column = Column {
-                                    made_by: Some(made_by),
-                                    ..Column::new(name.clone(), type_name.clone())
-                                };
-                                self.define(span(node.syntax()), &column);
-                                defined.insert(name);
-                                out.set(column);
-                            }
-                        }
-                        Item::Unnamed(Some(_)) => {}
-                        Item::Unnamed(None) => out.make_open(),
-                    }
-                }
-                out
+                self.extend_serialize(op, input, scope, made_by)
             }
             O::SummarizeOperator(summarize) => self.summarize(summarize, input, scope, made_by),
             O::DistinctOperator(distinct) => self.distinct(distinct, input, scope, made_by),
@@ -936,79 +801,15 @@ impl<'a> Pass<'a> {
                 scope,
                 made_by,
             ),
-            O::MvApplyOperator(apply) => {
-                let mut out = self.mv_expand(
-                    MvParts {
-                        options: apply.mv_options(),
-                        items: apply.mv_expand_items(),
-                        limit: apply.limit(),
-                    },
-                    input,
-                    scope,
-                    made_by,
-                );
-                if let Some(sub) = apply.subquery() {
-                    let mut inner = out.clone();
-                    inner.make_open();
-                    let result = self.subquery(&sub, inner, scope);
-                    for column in Arc::unwrap_or_clone(result.columns) {
-                        if !out.has(&column.name) {
-                            Arc::make_mut(&mut out.columns).push(column);
-                        }
-                    }
-                }
-                out.make_open();
-                out
-            }
+            O::MvApplyOperator(apply) => self.mv_apply(apply, input, scope, made_by),
             O::ParseOperator(parse) => {
                 self.parse(parse.column(), parse.parse_parts(), input, scope, made_by)
             }
             O::ParseWhereOperator(parse) => {
                 self.parse(parse.column(), parse.parse_parts(), input, scope, made_by)
             }
-            O::MakeSeriesOperator(series) => {
-                // Not the `range(...)` of `on T in range(...)`, as before.
-                let range = series
-                    .in_token()
-                    .map(|t| t.text_range().end())
-                    .and_then(|at| {
-                        series
-                            .column_items()
-                            .map(|item| item.syntax().clone())
-                            .find(|c| c.text_range().start() >= at)
-                    });
-                for child in series
-                    .syntax()
-                    .children()
-                    .filter(|c| !ast::MvOption::can_cast(c.kind()))
-                {
-                    if Some(&child) != range.as_ref() {
-                        self.expression(&child, ctx, scope, op_span, None);
-                    }
-                }
-                let mut out = input;
-                out.make_open();
-                out.narrowed = true;
-                out.reshaped_by = Some(kind);
-                out
-            }
-            O::EvaluateOperator(evaluate) => {
-                let plugin = evaluate
-                    .plugin()
-                    .and_then(|p| p.name())
-                    .map(|n| n.text().to_ascii_lowercase())
-                    .unwrap_or_default();
-                let mut out = input;
-                if !matches!(
-                    plugin.as_str(),
-                    "bag_unpack" | "ipv4_lookup" | "ipv6_lookup" | "geoip_lookup"
-                ) {
-                    Arc::make_mut(&mut out.columns).clear();
-                    out.narrowed = true;
-                }
-                out.make_open();
-                out
-            }
+            O::MakeSeriesOperator(series) => self.make_series(series, input, scope, made_by),
+            O::EvaluateOperator(evaluate) => Self::evaluate(evaluate, input),
             O::KeywordOperator(keyword) => {
                 let sample = keyword
                     .name()
@@ -1027,6 +828,332 @@ impl<'a> Pass<'a> {
                 out
             }
         }
+    }
+
+    /// `project-away`: the names and the patterns dropped.
+    fn project_away(
+        &mut self,
+        away: &ast::ProjectAwayOperator,
+        input: Schema,
+        scope: &Scope,
+        made_by: MadeBy,
+    ) -> Schema {
+        let ctx = Ctx::One(&input);
+        let op_span = made_by.span;
+        let kind = made_by.operator;
+        let mut out = input.clone();
+        out.reshaped_by = Some(kind);
+        let (names, patterns) = self.column_refs(away.column_refs());
+        let mut gone = Vec::with_capacity(names.len());
+        for ident in names {
+            gone.push(self.text(ident.syntax()).to_string());
+            self.reference(&ident, ctx, scope, op_span);
+        }
+        out.remove_all(gone, kind);
+        let dropped: Vec<String> = out
+            .columns
+            .iter()
+            .filter(|c| patterns.iter().any(|p| glob_matches(p, &c.name)))
+            .map(|c| c.name.clone())
+            .collect();
+        out.remove_all(dropped, kind);
+        out
+    }
+
+    /// `project-keep` and `project-reorder`: keeps the listed columns.
+    fn project_keep_reorder(
+        &mut self,
+        op: &ast::TabularOperator,
+        input: Schema,
+        scope: &Scope,
+        made_by: MadeBy,
+    ) -> Schema {
+        use ast::TabularOperator as O;
+        let ctx = Ctx::One(&input);
+        let op_span = made_by.span;
+        let kind = made_by.operator;
+        let keep = matches!(op, O::ProjectKeepOperator(_));
+        let (names, patterns) = match op {
+            O::ProjectKeepOperator(k) => self.column_refs(k.column_refs()),
+            O::ProjectReorderOperator(r) => {
+                self.column_refs(r.reorder_items().filter_map(|i| i.column_ref()))
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+        let mut kept: Vec<&str> = Vec::with_capacity(names.len());
+        for ident in names {
+            self.reference(&ident, ctx, scope, op_span);
+            kept.push(self.text(ident.syntax()));
+        }
+        // Past a few names, a set: the list scanned per column made
+        // `project-keep` of k names over n columns O(k·n).
+        let kept_set: HashSet<&str> = if kept.len() > Defined::SCAN_ONLY {
+            kept.iter().copied().collect()
+        } else {
+            HashSet::default()
+        };
+        let is_kept = |name: &str| {
+            if kept.len() > Defined::SCAN_ONLY {
+                kept_set.contains(name)
+            } else {
+                kept.contains(&name)
+            }
+        };
+        let mut out = input.clone();
+        if keep {
+            let dropped: Vec<String> = out
+                .columns
+                .iter()
+                .filter(|c| !is_kept(&c.name) && !patterns.iter().any(|p| glob_matches(p, &c.name)))
+                .map(|c| c.name.clone())
+                .collect();
+            out.remove_all(dropped, kind);
+            out.narrowed = true;
+            out.reshaped_by = Some(kind);
+            if patterns.is_empty() {
+                // A kept name the input does not list is still a
+                // column of the output (a table outgrows its
+                // reference): the columns are exactly the names.
+                // Only documented columns can lack one; an open
+                // input stays open.
+                if input.known == Known::Typos {
+                    for name in &kept {
+                        if out.column(name).is_none() {
+                            out.set(Column::new((*name).to_owned(), None));
+                        }
+                    }
+                }
+                out.known = reshaped(input.known);
+                out.custom_columns = false;
+            }
+        }
+        out
+    }
+
+    /// `project-rename`: the renamed columns.
+    fn project_rename(
+        &mut self,
+        rename: &ast::ProjectRenameOperator,
+        input: Schema,
+        scope: &Scope,
+        made_by: MadeBy,
+    ) -> Schema {
+        let ctx = Ctx::One(&input);
+        let op_span = made_by.span;
+        let kind = made_by.operator;
+        let mut out = input.clone();
+        out.reshaped_by = Some(kind);
+        let mut renames = Vec::new();
+        for item in rename.rename_items() {
+            let (Some(ast::ColumnRef::NameRef(new)), Some(ast::ColumnRef::NameRef(old))) =
+                (item.new(), item.old())
+            else {
+                continue;
+            };
+            let old_name = self.text(old.syntax()).to_string();
+            let new_name = self.text(new.syntax()).to_string();
+            self.reference(&old, ctx, scope, op_span);
+            let type_name = input.column(&old_name).and_then(|c| c.type_name.clone());
+            let column = Column {
+                made_by: Some(made_by),
+                renamed_from: Some(old_name),
+                ..Column::new(new_name, type_name)
+            };
+            self.define(span(new.syntax()), &column);
+            renames.push(column);
+        }
+        out.rename_all(renames, kind);
+        out
+    }
+
+    /// `extend` and `serialize`: the columns the items add.
+    fn extend_serialize(
+        &mut self,
+        op: &ast::TabularOperator,
+        input: Schema,
+        scope: &Scope,
+        made_by: MadeBy,
+    ) -> Schema {
+        let op_span = made_by.span;
+        let mut out = input.clone();
+        let mut defined = Defined::default();
+        for item in slots::<ast::ColumnItem>(op.syntax()) {
+            let item = item.syntax();
+            match self.column_item(item, &input, scope, op_span, Some(&defined)) {
+                Item::Named(names, type_name) => {
+                    for (name, node) in names.into_iter().zip(assigned_names(item)) {
+                        let column = Column {
+                            made_by: Some(made_by),
+                            ..Column::new(name.clone(), type_name.clone())
+                        };
+                        self.define(span(node.syntax()), &column);
+                        defined.insert(name);
+                        out.set(column);
+                    }
+                }
+                Item::Unnamed(Some(_)) => {}
+                Item::Unnamed(None) => out.make_open(),
+            }
+        }
+        out
+    }
+
+    /// `mv-apply`: the expanded items, then the subquery's columns.
+    fn mv_apply(
+        &mut self,
+        apply: &ast::MvApplyOperator,
+        input: Schema,
+        scope: &Scope,
+        made_by: MadeBy,
+    ) -> Schema {
+        let mut out = self.mv_expand(
+            MvParts {
+                options: apply.mv_options(),
+                items: apply.mv_expand_items(),
+                limit: apply.limit(),
+            },
+            input,
+            scope,
+            made_by,
+        );
+        if let Some(sub) = apply.subquery() {
+            let mut inner = out.clone();
+            inner.make_open();
+            let result = self.subquery(&sub, inner, scope);
+            for column in Arc::unwrap_or_clone(result.columns) {
+                if !out.has(&column.name) {
+                    Arc::make_mut(&mut out.columns).push(column);
+                }
+            }
+        }
+        out.make_open();
+        out
+    }
+
+    /// `make-series`: its expressions read, the output open.
+    fn make_series(
+        &mut self,
+        series: &ast::MakeSeriesOperator,
+        input: Schema,
+        scope: &Scope,
+        made_by: MadeBy,
+    ) -> Schema {
+        let ctx = Ctx::One(&input);
+        let op_span = made_by.span;
+        let kind = made_by.operator;
+        // Not the `range(...)` of `on T in range(...)`, as before.
+        let range = series
+            .in_token()
+            .map(|t| t.text_range().end())
+            .and_then(|at| {
+                series
+                    .column_items()
+                    .map(|item| item.syntax().clone())
+                    .find(|c| c.text_range().start() >= at)
+            });
+        for child in series
+            .syntax()
+            .children()
+            .filter(|c| !ast::MvOption::can_cast(c.kind()))
+        {
+            if Some(&child) != range.as_ref() {
+                self.expression(&child, ctx, scope, op_span, None);
+            }
+        }
+        let mut out = input;
+        out.make_open();
+        out.narrowed = true;
+        out.reshaped_by = Some(kind);
+        out
+    }
+
+    /// `evaluate`: a plugin that reshapes the columns.
+    fn evaluate(evaluate: &ast::EvaluateOperator, input: Schema) -> Schema {
+        let plugin = evaluate
+            .plugin()
+            .and_then(|p| p.name())
+            .map(|n| n.text().to_ascii_lowercase())
+            .unwrap_or_default();
+        let mut out = input;
+        if !matches!(
+            plugin.as_str(),
+            "bag_unpack" | "ipv4_lookup" | "ipv6_lookup" | "geoip_lookup"
+        ) {
+            Arc::make_mut(&mut out.columns).clear();
+            out.narrowed = true;
+        }
+        out.make_open();
+        out
+    }
+
+    /// `count`: one `Count` column.
+    fn count(input: Schema, made_by: MadeBy) -> Schema {
+        let kind = made_by.operator;
+        let mut out = Schema::closed(
+            vec![Column {
+                made_by: Some(made_by),
+                ..Column::new("Count", Some("long".into()))
+            }],
+            input.source.clone(),
+        );
+        out.known = reshaped(input.known);
+        out.narrowed = true;
+        out.reshaped_by = Some(kind);
+        out
+    }
+
+    /// The columns of a `summarize`'s `by` keys, in order; a key that names no
+    /// column opens `out`.
+    fn summarize_by_columns(
+        &mut self,
+        by_items: &[ast::ColumnItem],
+        ctx_input: &Schema,
+        scope: &Scope,
+        made_by: MadeBy,
+        out: &mut Schema,
+    ) -> Vec<Column> {
+        let op_span = made_by.span;
+        let mut by_columns = Vec::new();
+        for item in by_items {
+            match self.column_item(item.syntax(), ctx_input, scope, op_span, None) {
+                Item::Named(names, type_name) => {
+                    for name in names {
+                        by_columns.push(Column {
+                            made_by: Some(made_by),
+                            ..Column::new(name, type_name.clone())
+                        });
+                    }
+                }
+                Item::Unnamed(Some(column)) => by_columns.push(column),
+                Item::Unnamed(None) => {
+                    let kept = simple_call(item.syntax())
+                        .and_then(ast::FunctionCall::cast)
+                        .and_then(|c| {
+                            let name = c.name()?;
+                            if !matches!(
+                                name.text(),
+                                "bin" | "floor" | "bin_at" | "startofday" | "startofhour"
+                            ) {
+                                return None;
+                            }
+                            let first = c.arguments().next()?;
+                            simple_ident(first.syntax()).map(|n| self.text(&n).to_string())
+                        });
+                    match kept {
+                        Some(name) => {
+                            let type_name =
+                                ctx_input.column(&name).and_then(|c| c.type_name.clone());
+                            by_columns.push(Column {
+                                made_by: Some(made_by),
+                                ..Column::new(name, type_name)
+                            });
+                        }
+                        None => out.make_open(),
+                    }
+                }
+            }
+        }
+        by_columns
     }
 
     /// The names and the patterns an operator's column list holds
@@ -1172,10 +1299,6 @@ impl<'a> Pass<'a> {
         out
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the aggregate naming rules, as the tree-sitter pass has them"
-    )]
     fn summarize(
         &mut self,
         op: &ast::SummarizeOperator,
@@ -1198,46 +1321,7 @@ impl<'a> Pass<'a> {
         let (by_items, aggregates): (Vec<ast::ColumnItem>, Vec<ast::ColumnItem>) = op
             .column_items()
             .partition(|n| by_at.is_some_and(|at| n.syntax().text_range().start() >= at));
-        let mut by_columns = Vec::new();
-        for item in &by_items {
-            match self.column_item(item.syntax(), &ctx_input, scope, op_span, None) {
-                Item::Named(names, type_name) => {
-                    for name in names {
-                        by_columns.push(Column {
-                            made_by: Some(made_by),
-                            ..Column::new(name, type_name.clone())
-                        });
-                    }
-                }
-                Item::Unnamed(Some(column)) => by_columns.push(column),
-                Item::Unnamed(None) => {
-                    let kept = simple_call(item.syntax())
-                        .and_then(ast::FunctionCall::cast)
-                        .and_then(|c| {
-                            let name = c.name()?;
-                            if !matches!(
-                                name.text(),
-                                "bin" | "floor" | "bin_at" | "startofday" | "startofhour"
-                            ) {
-                                return None;
-                            }
-                            let first = c.arguments().next()?;
-                            simple_ident(first.syntax()).map(|n| self.text(&n).to_string())
-                        });
-                    match kept {
-                        Some(name) => {
-                            let type_name =
-                                ctx_input.column(&name).and_then(|c| c.type_name.clone());
-                            by_columns.push(Column {
-                                made_by: Some(made_by),
-                                ..Column::new(name, type_name)
-                            });
-                        }
-                        None => out.make_open(),
-                    }
-                }
-            }
-        }
+        let by_columns = self.summarize_by_columns(&by_items, &ctx_input, scope, made_by, &mut out);
         // Every column the operator makes, in order, named in one batch at
         // the end: a batch per item rebuilt the set of names taken each time,
         // quadratic in the items (#1424). The items read the input, not `out`.

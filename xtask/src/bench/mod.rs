@@ -897,7 +897,16 @@ fn run(options: &Options) -> Result<()> {
     outcome
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
+/// The programs a run built, installed or was given, owned.
+struct Built {
+    opentide: Option<PathBuf>,
+    lsp: Option<PathBuf>,
+    load: Option<PathBuf>,
+    launcher: Option<PathBuf>,
+    /// What the report records as the oracle.
+    oracle: Option<String>,
+}
+
 fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()> {
     let inject = measure::injected_sleep()?;
     if let Some(sleep) = inject {
@@ -922,13 +931,77 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
         .any(|s| matches!(s.input, Input::Clean | Input::Warnings));
     let needs_large = selected.iter().any(|s| s.input == Input::Large);
 
+    let built = build_programs(options, root, base, &selected)?;
+    let (workspaces, digest) = prepare_workspaces(options, &selected, work, needs_workspace)?;
+    let large = prepare_large(options, work, needs_large, workspaces.as_ref())?;
+
+    let mut results = Vec::new();
+    for scenario in selected {
+        let workspaces = if scenario.input == Input::Large {
+            large.as_ref()
+        } else {
+            workspaces.as_ref()
+        };
+        if scenario.input == Input::Large && workspaces.is_none() {
+            let command = format!("opentide --json {}", scenario.args.join(" "));
+            let why =
+                "the 5,000-rule workspace is generated, and this run names a workspace of its own";
+            eprintln!("bench: {}: {why}", scenario.id);
+            results.push(CommandResult::not_implemented(scenario.id, &command, why));
+            continue;
+        }
+        results.push(measure_selected(
+            scenario, &built, workspaces, work, options, inject,
+        )?);
+    }
+
+    let report = Report {
+        schema_version: SCHEMA_VERSION,
+        engine: options.engine.name().to_owned(),
+        scale: options.scale,
+        seed: options.workspace.is_none().then_some(workspace::SEED),
+        workspace_digest: match (&options.workspace, digest) {
+            (Some(_), _) => None,
+            (None, Some(digest)) => Some(digest),
+            (None, None) => Some(generate(options.scale, None)?.digest),
+        },
+        runs: options.runs,
+        warmup: options.warmup,
+        oracle: built.oracle,
+        host: host(),
+        git_sha: git_sha(root),
+        created_unix: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+        results,
+    };
+    let json = serde_json::to_string_pretty(&report)? + "\n";
+    if let Some(out) = &options.out {
+        std::fs::write(out, &json).with_context(|| format!("write {}", out.display()))?;
+    }
+    if options.json {
+        print!("{json}");
+    } else {
+        print!("{}", table(&report));
+    }
+    Ok(())
+}
+
+/// Builds, installs or takes from the options the programs the selected
+/// scenarios run.
+fn build_programs(
+    options: &Options,
+    root: &Path,
+    base: &Path,
+    selected: &[&Scenario],
+) -> Result<Built> {
     let (opentide, oracle) = match (options.engine, &options.opentide) {
         (Engine::Python, Some(path)) => (Some(path.clone()), Some(path.display().to_string())),
         (Engine::Python, None) => {
             let (path, version) = oracle::ensure_oracle(root, &base.join("oracle"))?;
             (Some(path), Some(version))
         }
-        (Engine::Rust, _) => match rust_cli_plan(&selected, options).map_err(anyhow::Error::msg)? {
+        (Engine::Rust, _) => match rust_cli_plan(selected, options).map_err(anyhow::Error::msg)? {
             RustCli::Given(path) => {
                 let shown = path.display().to_string();
                 (Some(path), Some(shown))
@@ -937,7 +1010,7 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
             RustCli::Neither => (None, None),
         },
     };
-    let load_bin = match options.engine {
+    let load = match options.engine {
         Engine::Rust if selected.iter().any(|s| s.kind == Kind::Load) => {
             Some(oracle::build_load(root)?)
         }
@@ -966,48 +1039,70 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
         }
         _ => None,
     };
+    Ok(Built {
+        opentide,
+        lsp,
+        load,
+        launcher,
+        oracle,
+    })
+}
 
-    // The generator's digest names the workspace in the report, also when no
-    // selected command reads it (then nothing is written).
+/// The workspace of `Input::Clean` and `Input::Warnings` (and the generator's
+/// digest, which names the workspace in the report, also when no selected
+/// command reads it: then nothing is written).
+fn prepare_workspaces(
+    options: &Options,
+    selected: &[&Scenario],
+    work: &Path,
+    needs_workspace: bool,
+) -> Result<(Option<workspace::Workspaces>, Option<String>)> {
     let mut digest = None;
-    let workspaces = if needs_workspace {
-        let (source, expected_warnings) = match &options.workspace {
-            Some(dir) => (dir.clone(), None),
-            None => {
-                let generated = generate(options.scale, Some(&work.join("generated")))?;
-                digest = Some(generated.digest);
-                (work.join("generated"), Some(generated.blocks))
-            }
-        };
-        let with_warnings = selected.iter().any(|s| s.input == Input::Warnings);
-        let mut ws = workspace::prepare(&source, work, with_warnings)?;
-        // Every platform block of a rule is one `platform_not_enabled`
-        // warning once its platform is disabled: exactly as many as the
-        // generator wrote; a workspace of one's own must warn once per rule.
-        ws.expected_warnings = expected_warnings;
-        eprintln!(
-            "bench: workspace {} ({} rules{})",
-            source.display(),
-            ws.rules,
-            if with_warnings {
-                format!(
-                    "; {} platforms disabled for validate_warnings",
-                    ws.disabled_platforms
-                )
-            } else {
-                String::new()
-            }
-        );
-        Some(ws)
-    } else {
-        None
+    if !needs_workspace {
+        return Ok((None, digest));
+    }
+    let (source, expected_warnings) = match &options.workspace {
+        Some(dir) => (dir.clone(), None),
+        None => {
+            let generated = generate(options.scale, Some(&work.join("generated")))?;
+            digest = Some(generated.digest);
+            (work.join("generated"), Some(generated.blocks))
+        }
     };
-    // The large workspace of `Input::Large`: the heavy workspace as it is when
-    // the run is of that scale already, else generated beside it (not for a
-    // workspace of one's own, which has no scale).
-    let large = match (needs_large, &options.workspace) {
+    let with_warnings = selected.iter().any(|s| s.input == Input::Warnings);
+    let mut ws = workspace::prepare(&source, work, with_warnings)?;
+    // Every platform block of a rule is one `platform_not_enabled`
+    // warning once its platform is disabled: exactly as many as the
+    // generator wrote; a workspace of one's own must warn once per rule.
+    ws.expected_warnings = expected_warnings;
+    eprintln!(
+        "bench: workspace {} ({} rules{})",
+        source.display(),
+        ws.rules,
+        if with_warnings {
+            format!(
+                "; {} platforms disabled for validate_warnings",
+                ws.disabled_platforms
+            )
+        } else {
+            String::new()
+        }
+    );
+    Ok((Some(ws), digest))
+}
+
+/// The large workspace of `Input::Large`: the heavy workspace as it is when
+/// the run is of that scale already, else generated beside it (not for a
+/// workspace of one's own, which has no scale).
+fn prepare_large(
+    options: &Options,
+    work: &Path,
+    needs_large: bool,
+    workspaces: Option<&workspace::Workspaces>,
+) -> Result<Option<workspace::Workspaces>> {
+    Ok(match (needs_large, &options.workspace) {
         (false, _) | (_, Some(_)) => None,
-        (true, None) if options.scale == LARGE_SCALE && workspaces.is_some() => workspaces.clone(),
+        (true, None) if options.scale == LARGE_SCALE && workspaces.is_some() => workspaces.cloned(),
         (true, None) => {
             let generated = work.join("generated-large");
             generate(LARGE_SCALE, Some(&generated))?;
@@ -1019,91 +1114,37 @@ fn run_in(options: &Options, root: &Path, base: &Path, work: &Path) -> Result<()
             );
             Some(ws)
         }
-    };
+    })
+}
 
-    let mut results = Vec::new();
-    for scenario in selected {
-        let workspaces = if scenario.input == Input::Large {
-            large.as_ref()
-        } else {
-            workspaces.as_ref()
-        };
-        if scenario.input == Input::Large && workspaces.is_none() {
+/// Measures one scenario with the programs `built` holds.
+fn measure_selected(
+    scenario: &Scenario,
+    built: &Built,
+    workspaces: Option<&workspace::Workspaces>,
+    work: &Path,
+    options: &Options,
+    inject: Option<Duration>,
+) -> Result<CommandResult> {
+    let programs = Programs {
+        opentide: built.opentide.as_deref(),
+        lsp: built.lsp.as_deref(),
+        load: built.load.as_deref(),
+        launcher: built.launcher.as_deref(),
+    };
+    let (program, args, launch) = match program(scenario, options.engine, &programs, workspaces) {
+        Program::Missing(why) => {
             let command = format!("opentide --json {}", scenario.args.join(" "));
-            let why =
-                "the 5,000-rule workspace is generated, and this run names a workspace of its own";
             eprintln!("bench: {}: {why}", scenario.id);
-            results.push(CommandResult::not_implemented(scenario.id, &command, why));
-            continue;
+            return Ok(CommandResult::not_implemented(scenario.id, &command, &why));
         }
-        let programs = Programs {
-            opentide: opentide.as_deref(),
-            lsp: lsp.as_deref(),
-            load: load_bin.as_deref(),
-            launcher: launcher.as_deref(),
-        };
-        let result = match program(scenario, options.engine, &programs, workspaces) {
-            Program::Missing(why) => {
-                let command = format!("opentide --json {}", scenario.args.join(" "));
-                eprintln!("bench: {}: {why}", scenario.id);
-                CommandResult::not_implemented(scenario.id, &command, &why)
-            }
-            Program::Run(program, args) => measure_scenario(
-                scenario,
-                &program,
-                &args,
-                Launch::Direct,
-                workspaces,
-                work,
-                options,
-                inject,
-            )
-            .with_context(|| format!("{} ({})", scenario.id, display(&program, &args)))?,
-            Program::Launcher(program, args) => measure_scenario(
-                scenario,
-                &program,
-                &args,
-                Launch::Launcher,
-                workspaces,
-                work,
-                options,
-                inject,
-            )
-            .with_context(|| format!("{} ({})", scenario.id, display(&program, &args)))?,
-        };
-        results.push(result);
-    }
-
-    let report = Report {
-        schema_version: SCHEMA_VERSION,
-        engine: options.engine.name().to_owned(),
-        scale: options.scale,
-        seed: options.workspace.is_none().then_some(workspace::SEED),
-        workspace_digest: match (&options.workspace, digest) {
-            (Some(_), _) => None,
-            (None, Some(digest)) => Some(digest),
-            (None, None) => Some(generate(options.scale, None)?.digest),
-        },
-        runs: options.runs,
-        warmup: options.warmup,
-        oracle,
-        host: host(),
-        git_sha: git_sha(root),
-        created_unix: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs()),
-        results,
+        Program::Run(program, args) => (program, args, Launch::Direct),
+        Program::Launcher(program, args) => (program, args, Launch::Launcher),
     };
-    let json = serde_json::to_string_pretty(&report)? + "\n";
-    if let Some(out) = &options.out {
-        std::fs::write(out, &json).with_context(|| format!("write {}", out.display()))?;
-    }
-    if options.json {
-        print!("{json}");
-    } else {
-        print!("{}", table(&report));
-    }
-    Ok(())
+    measure_scenario(
+        scenario, &program, &args, launch, workspaces, work, options, inject,
+    )
+    .with_context(|| format!("{} ({})", scenario.id, display(&program, &args)))
 }
 
 /// Generates the heavy workspace into `dir` with UC-0.6's generator (`cargo

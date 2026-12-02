@@ -134,10 +134,6 @@ pub(crate) fn build_or_fallback(
 
 /// The replay; `None` when the events are not one balanced root. Nodes past
 /// `max_tree_depth` are not opened ([`MAX_TREE_DEPTH`]).
-#[expect(
-    clippy::too_many_lines,
-    reason = "one loop over the events: each arm keeps the open nodes, their kinds and the depth in step"
-)]
 fn replay(
     input: &Input<'_>,
     mut events: Vec<Event>,
@@ -162,25 +158,7 @@ fn replay(
                 kind,
                 forward_parent,
             } => {
-                parents.clear();
-                parents.push(kind);
-                let (mut at, mut fp) = (i, forward_parent);
-                while let Some(distance) = fp {
-                    at += distance as usize;
-                    fp = match events
-                        .get_mut(at)
-                        .map(|e| std::mem::replace(e, Event::Tombstone))
-                    {
-                        Some(Event::Start {
-                            kind,
-                            forward_parent,
-                        }) => {
-                            parents.push(kind);
-                            forward_parent
-                        }
-                        _ => None,
-                    };
-                }
+                collect_parents(&mut events, i, kind, forward_parent, &mut parents);
                 for &kind in parents.iter().rev() {
                     if open.is_empty() {
                         roots += 1;
@@ -197,18 +175,11 @@ fn replay(
                         deepest = deepest.max(depth);
                     } else if !flattened {
                         flattened = true;
-                        errors.push(SyntaxError {
-                            kind: ErrorKind::TreeTooDeep {
-                                limit: u32::try_from(max_tree_depth).unwrap_or(u32::MAX),
-                            },
-                            message: format!(
-                                "the syntax tree nests deeper than {max_tree_depth} nodes"
-                            ),
-                            expected: TokenSet::EMPTY,
-                            says_expected: false,
-                            gap: gap(input, next, last_end),
-                            within: kinds.clone(),
-                        });
+                        errors.push(too_deep(
+                            max_tree_depth,
+                            gap(input, next, last_end),
+                            kinds.clone(),
+                        ));
                     }
                     open.push(opened);
                     kinds.push(kind);
@@ -258,6 +229,50 @@ fn replay(
         builder.finish().map(|green| (green, deepest))
     } else {
         None
+    }
+}
+
+/// The kinds of a started node and the nodes forwarded to as its parents
+/// (`forward_parent` distances from event `i`), innermost first, in `parents`.
+fn collect_parents(
+    events: &mut [Event],
+    i: usize,
+    kind: SyntaxKind,
+    forward_parent: Option<u32>,
+    parents: &mut Vec<SyntaxKind>,
+) {
+    parents.clear();
+    parents.push(kind);
+    let (mut at, mut fp) = (i, forward_parent);
+    while let Some(distance) = fp {
+        at += distance as usize;
+        fp = match events
+            .get_mut(at)
+            .map(|e| std::mem::replace(e, Event::Tombstone))
+        {
+            Some(Event::Start {
+                kind,
+                forward_parent,
+            }) => {
+                parents.push(kind);
+                forward_parent
+            }
+            _ => None,
+        };
+    }
+}
+
+/// The error for a tree nested past `max_tree_depth` nodes.
+fn too_deep(max_tree_depth: usize, gap: TextRange, within: Vec<SyntaxKind>) -> SyntaxError {
+    SyntaxError {
+        kind: ErrorKind::TreeTooDeep {
+            limit: u32::try_from(max_tree_depth).unwrap_or(u32::MAX),
+        },
+        message: format!("the syntax tree nests deeper than {max_tree_depth} nodes"),
+        expected: TokenSet::EMPTY,
+        says_expected: false,
+        gap,
+        within,
     }
 }
 

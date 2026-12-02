@@ -73,25 +73,36 @@ fn leaf<T>(hint: Option<&'static str>) -> Leaf {
     }
 }
 
+/// Rows of [`models`]: each type with the flags that set its identifier and
+/// whether it is a rule.
+macro_rules! models {
+    ($($ty:path $([$($flag:ident),+])?),+ $(,)?) => {
+        vec![$(
+            {
+                #[allow(unused_mut, unused_assignments, reason = "a row's flags overwrite the defaults")]
+                let (mut identifier, mut rule) = (Identifier::No, false);
+                $($(models!(@flag identifier rule $flag);)+)?
+                row::<$ty>(identifier, rule)
+            }
+        ),+]
+    };
+    (@flag $identifier:ident $rule:ident Inherent) => { $identifier = Identifier::Inherent; };
+    (@flag $identifier:ident $rule:ident Platform) => { $identifier = Identifier::Platform; };
+    (@flag $identifier:ident $rule:ident Rule) => { $rule = true; };
+}
+
 /// Every model the binding wraps, as a class of `opentide._native.models`.
-#[expect(clippy::too_many_lines, reason = "the table of models: one row each")]
 fn models() -> Vec<Described> {
-    use Identifier::{Inherent, No, Platform};
-    macro_rules! models {
-        ($($ty:path $([$($flag:ident),+])?),+ $(,)?) => {
-            vec![$(
-                {
-                    #[allow(unused_mut, unused_assignments, reason = "a row's flags overwrite the defaults")]
-                    let (mut identifier, mut rule) = (No, false);
-                    $($(models!(@flag identifier rule $flag);)+)?
-                    row::<$ty>(identifier, rule)
-                }
-            ),+]
-        };
-        (@flag $identifier:ident $rule:ident Inherent) => { $identifier = Inherent; };
-        (@flag $identifier:ident $rule:ident Platform) => { $identifier = Platform; };
-        (@flag $identifier:ident $rule:ident Rule) => { $rule = true; };
-    }
+    let mut all = Vec::new();
+    all.extend(models_objects_and_first_platforms());
+    all.extend(models_microsoft_defender());
+    all.extend(models_elastic_to_sentinel_one());
+    all.extend(models_remaining_platforms());
+    all
+}
+
+/// The objects' models and the Bitdefender, Carbon Black and CrowdStrike platform models.
+fn models_objects_and_first_platforms() -> Vec<Described> {
     models![
     opentide_schema::objects::metadata::Organisation,
     opentide_schema::objects::metadata::ObjectMetadata,
@@ -124,128 +135,146 @@ fn models() -> Vec<Described> {
     opentide_schema::objects::platform::crowdstrike::CrowdstrikeDetails,
     opentide_schema::objects::platform::crowdstrike::CrowdstrikeSchedule,
     opentide_schema::objects::platform::crowdstrike::CrowdstrikeConfig [Platform],
-    opentide_schema::objects::platform::microsoft_defender::DefenderHostMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderAccountMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderMailboxMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderFileMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderProcessMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderIpMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderUrlMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderDnsMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderRegistryValueMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderMailMessageMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderMailClusterMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderCloudApplicationMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderOAuthApplicationMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderSecurityGroupMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderAzureResourceMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderAmazonResourceMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderGoogleCloudResourceMapping,
-    opentide_schema::objects::platform::microsoft_defender::DefenderDeviceTarget,
-    opentide_schema::objects::platform::microsoft_defender::DefenderIsolationTarget,
-    opentide_schema::objects::platform::microsoft_defender::DefenderFileTarget,
-    opentide_schema::objects::platform::microsoft_defender::DefenderQuarantineTarget,
-    opentide_schema::objects::platform::microsoft_defender::DefenderAccountSidTarget,
-    opentide_schema::objects::platform::microsoft_defender::DefenderAccountObjectTarget,
-    opentide_schema::objects::platform::microsoft_defender::DefenderEmailTarget,
-    opentide_schema::objects::platform::microsoft_defender::DefenderSchedule,
-    opentide_schema::objects::platform::microsoft_defender::DefenderAlert,
-    opentide_schema::objects::platform::microsoft_defender::DefenderEntities,
-    opentide_schema::objects::platform::microsoft_defender::DefenderActions,
-    opentide_schema::objects::platform::microsoft_defender::DefenderScope,
-    opentide_schema::objects::platform::microsoft_defender::DefenderIncident,
-    opentide_schema::objects::platform::microsoft_defender::DefenderExclusion,
-    opentide_schema::objects::platform::microsoft_defender::MicrosoftDefenderConfig [Platform],
-    opentide_schema::objects::platform::elastic::ElasticConfig [Platform],
-    opentide_schema::objects::platform::elastic::ElasticSuppression,
-    opentide_schema::objects::platform::elastic::ElasticCardinality,
-    opentide_schema::objects::platform::elastic::ElasticThreshold,
-    opentide_schema::objects::platform::elastic::ElasticRequiredField,
-    opentide_schema::objects::platform::elastic::ElasticIntegration,
-    opentide_schema::objects::platform::elastic::ElasticSeverityMapping,
-    opentide_schema::objects::platform::elastic::ElasticRiskScoreMapping,
-    opentide_schema::objects::platform::elastic::ElasticThreatEntry,
-    opentide_schema::objects::platform::elastic::ElasticThreatGroup,
-    opentide_schema::objects::platform::elastic::ElasticScheduling,
-    opentide_schema::objects::platform::elastic::ElasticSeverity,
-    opentide_schema::objects::platform::elastic::ElasticRisk,
-    opentide_schema::objects::platform::elastic::ElasticOverrides,
-    opentide_schema::objects::platform::elastic::ElasticGuide,
-    opentide_schema::objects::platform::elastic::ElasticExceptionList,
-    opentide_schema::objects::platform::elastic::ElasticExceptions,
-    opentide_schema::objects::platform::elastic::ElasticTimeline,
-    opentide_schema::objects::platform::elastic::ElasticActions,
-    opentide_schema::objects::platform::elastic::ElasticFilter,
-    opentide_schema::objects::platform::elastic::ElasticEql,
-    opentide_schema::objects::platform::elastic::ElasticNewTerms,
-    opentide_schema::objects::platform::elastic::ElasticThreatMatch,
-    opentide_schema::objects::platform::elastic::ElasticMachineLearning,
-    opentide_schema::objects::platform::harfanglab::HarfangLabSigmaLogSource,
-    opentide_schema::objects::platform::harfanglab::HarfangLabSigmaSelection,
-    opentide_schema::objects::platform::harfanglab::HarfangLabSigma,
-    opentide_schema::objects::platform::harfanglab::HarfangLabYaraMeta,
-    opentide_schema::objects::platform::harfanglab::HarfangLabYara,
-    opentide_schema::objects::platform::harfanglab::HarfangLabConfig [Platform],
-    opentide_schema::objects::platform::sentinel::SentinelTemplate,
-    opentide_schema::objects::platform::sentinel::SentinelTrigger,
-    opentide_schema::objects::platform::sentinel::SentinelScheduling,
-    opentide_schema::objects::platform::sentinel::SentinelCustomDetails,
-    opentide_schema::objects::platform::sentinel::SentinelDynamicProperties,
-    opentide_schema::objects::platform::sentinel::SentinelAlert,
-    opentide_schema::objects::platform::sentinel::SentinelAlertGrouping,
-    opentide_schema::objects::platform::sentinel::SentinelGrouping,
-    opentide_schema::objects::platform::sentinel::SentinelMappingEntry,
-    opentide_schema::objects::platform::sentinel::SentinelEntityMapping,
-    opentide_schema::objects::platform::sentinel::SentinelExclusion,
-    opentide_schema::objects::platform::sentinel::SentinelConfig [Platform],
-    opentide_schema::objects::platform::sentinel_one::SentinelOneDetails,
-    opentide_schema::objects::platform::sentinel_one::SentinelOneSingleEvent,
-    opentide_schema::objects::platform::sentinel_one::SentinelOneSubQuery,
-    opentide_schema::objects::platform::sentinel_one::SentinelOneCorrelation,
-    opentide_schema::objects::platform::sentinel_one::SentinelOneCondition,
-    opentide_schema::objects::platform::sentinel_one::SentinelOneResponse,
-    opentide_schema::objects::platform::sentinel_one::SentinelOneConfig [Platform],
-    opentide_schema::objects::platform::splunk::SplunkRiskObject,
-    opentide_schema::objects::platform::splunk::SplunkThreatObject,
-    opentide_schema::objects::platform::splunk::SplunkConfig [Platform],
-    opentide_schema::objects::platform::splunk::SplunkSchedule,
-    opentide_schema::objects::platform::splunk::SplunkTimerange,
-    opentide_schema::objects::platform::splunk::SplunkScheduling,
-    opentide_schema::objects::platform::splunk::SplunkThrottling,
-    opentide_schema::objects::platform::splunk::SplunkTrigger,
-    opentide_schema::objects::platform::splunk::SplunkNotableEvent,
-    opentide_schema::objects::platform::splunk::SplunkNotableDrilldown,
-    opentide_schema::objects::platform::splunk::SplunkNotable,
-    opentide_schema::objects::platform::splunk::SplunkRisk,
-    opentide_schema::objects::platform::splunk::SplunkEmailInclude,
-    opentide_schema::objects::platform::splunk::SplunkEmail,
-    opentide_schema::objects::platform::splunk::SplunkActions,
-    opentide_schema::objects::platform::sysdig::SysdigException,
-    opentide_schema::objects::platform::sysdig::SysdigMacro,
-    opentide_schema::objects::platform::sysdig::SysdigList,
-    opentide_schema::objects::platform::sysdig::SysdigConfig [Platform],
-    opentide_schema::objects::platform::graylog::GraylogSchedule,
-    opentide_schema::objects::platform::graylog::GraylogAggregation,
-    opentide_schema::objects::platform::graylog::GraylogEventTemplate,
-    opentide_schema::objects::platform::graylog::GraylogLookupTable,
-    opentide_schema::objects::platform::graylog::GraylogEventLookup,
-    opentide_schema::objects::platform::graylog::GraylogConfig [Platform],
-    opentide_schema::objects::platform::exabeam::ExabeamThreshold,
-    opentide_schema::objects::platform::exabeam::ExabeamSequence,
-    opentide_schema::objects::platform::exabeam::ExabeamCorrelation,
-    opentide_schema::objects::platform::exabeam::ExabeamSuppression,
-    opentide_schema::objects::platform::exabeam::ExabeamEmail,
-    opentide_schema::objects::platform::exabeam::ExabeamRecurrence,
-    opentide_schema::objects::platform::exabeam::ExabeamConfig [Platform],
-    opentide_schema::objects::platform::google_secops::GoogleSecopsMatch,
-    opentide_schema::objects::platform::google_secops::GoogleSecopsOptions,
-    opentide_schema::objects::platform::google_secops::GoogleSecopsSchedule,
-    opentide_schema::objects::platform::google_secops::GoogleSecopsConfig [Platform],
-    opentide_schema::objects::platform::datadog::DatadogQuery,
-    opentide_schema::objects::platform::datadog::DatadogDetection,
-    opentide_schema::objects::platform::datadog::DatadogCase,
-    opentide_schema::objects::platform::datadog::DatadogSignal,
-    opentide_schema::objects::platform::datadog::DatadogConfig [Platform],
+    ]
+}
+
+/// The Microsoft Defender platform models.
+fn models_microsoft_defender() -> Vec<Described> {
+    models![
+        opentide_schema::objects::platform::microsoft_defender::DefenderHostMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderAccountMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderMailboxMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderFileMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderProcessMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderIpMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderUrlMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderDnsMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderRegistryValueMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderMailMessageMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderMailClusterMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderCloudApplicationMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderOAuthApplicationMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderSecurityGroupMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderAzureResourceMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderAmazonResourceMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderGoogleCloudResourceMapping,
+        opentide_schema::objects::platform::microsoft_defender::DefenderDeviceTarget,
+        opentide_schema::objects::platform::microsoft_defender::DefenderIsolationTarget,
+        opentide_schema::objects::platform::microsoft_defender::DefenderFileTarget,
+        opentide_schema::objects::platform::microsoft_defender::DefenderQuarantineTarget,
+        opentide_schema::objects::platform::microsoft_defender::DefenderAccountSidTarget,
+        opentide_schema::objects::platform::microsoft_defender::DefenderAccountObjectTarget,
+        opentide_schema::objects::platform::microsoft_defender::DefenderEmailTarget,
+        opentide_schema::objects::platform::microsoft_defender::DefenderSchedule,
+        opentide_schema::objects::platform::microsoft_defender::DefenderAlert,
+        opentide_schema::objects::platform::microsoft_defender::DefenderEntities,
+        opentide_schema::objects::platform::microsoft_defender::DefenderActions,
+        opentide_schema::objects::platform::microsoft_defender::DefenderScope,
+        opentide_schema::objects::platform::microsoft_defender::DefenderIncident,
+        opentide_schema::objects::platform::microsoft_defender::DefenderExclusion,
+        opentide_schema::objects::platform::microsoft_defender::MicrosoftDefenderConfig[Platform],
+    ]
+}
+
+/// The Elastic, HarfangLab, Sentinel and SentinelOne platform models.
+fn models_elastic_to_sentinel_one() -> Vec<Described> {
+    models![
+        opentide_schema::objects::platform::elastic::ElasticConfig[Platform],
+        opentide_schema::objects::platform::elastic::ElasticSuppression,
+        opentide_schema::objects::platform::elastic::ElasticCardinality,
+        opentide_schema::objects::platform::elastic::ElasticThreshold,
+        opentide_schema::objects::platform::elastic::ElasticRequiredField,
+        opentide_schema::objects::platform::elastic::ElasticIntegration,
+        opentide_schema::objects::platform::elastic::ElasticSeverityMapping,
+        opentide_schema::objects::platform::elastic::ElasticRiskScoreMapping,
+        opentide_schema::objects::platform::elastic::ElasticThreatEntry,
+        opentide_schema::objects::platform::elastic::ElasticThreatGroup,
+        opentide_schema::objects::platform::elastic::ElasticScheduling,
+        opentide_schema::objects::platform::elastic::ElasticSeverity,
+        opentide_schema::objects::platform::elastic::ElasticRisk,
+        opentide_schema::objects::platform::elastic::ElasticOverrides,
+        opentide_schema::objects::platform::elastic::ElasticGuide,
+        opentide_schema::objects::platform::elastic::ElasticExceptionList,
+        opentide_schema::objects::platform::elastic::ElasticExceptions,
+        opentide_schema::objects::platform::elastic::ElasticTimeline,
+        opentide_schema::objects::platform::elastic::ElasticActions,
+        opentide_schema::objects::platform::elastic::ElasticFilter,
+        opentide_schema::objects::platform::elastic::ElasticEql,
+        opentide_schema::objects::platform::elastic::ElasticNewTerms,
+        opentide_schema::objects::platform::elastic::ElasticThreatMatch,
+        opentide_schema::objects::platform::elastic::ElasticMachineLearning,
+        opentide_schema::objects::platform::harfanglab::HarfangLabSigmaLogSource,
+        opentide_schema::objects::platform::harfanglab::HarfangLabSigmaSelection,
+        opentide_schema::objects::platform::harfanglab::HarfangLabSigma,
+        opentide_schema::objects::platform::harfanglab::HarfangLabYaraMeta,
+        opentide_schema::objects::platform::harfanglab::HarfangLabYara,
+        opentide_schema::objects::platform::harfanglab::HarfangLabConfig[Platform],
+        opentide_schema::objects::platform::sentinel::SentinelTemplate,
+        opentide_schema::objects::platform::sentinel::SentinelTrigger,
+        opentide_schema::objects::platform::sentinel::SentinelScheduling,
+        opentide_schema::objects::platform::sentinel::SentinelCustomDetails,
+        opentide_schema::objects::platform::sentinel::SentinelDynamicProperties,
+        opentide_schema::objects::platform::sentinel::SentinelAlert,
+        opentide_schema::objects::platform::sentinel::SentinelAlertGrouping,
+        opentide_schema::objects::platform::sentinel::SentinelGrouping,
+        opentide_schema::objects::platform::sentinel::SentinelMappingEntry,
+        opentide_schema::objects::platform::sentinel::SentinelEntityMapping,
+        opentide_schema::objects::platform::sentinel::SentinelExclusion,
+        opentide_schema::objects::platform::sentinel::SentinelConfig[Platform],
+        opentide_schema::objects::platform::sentinel_one::SentinelOneDetails,
+        opentide_schema::objects::platform::sentinel_one::SentinelOneSingleEvent,
+        opentide_schema::objects::platform::sentinel_one::SentinelOneSubQuery,
+        opentide_schema::objects::platform::sentinel_one::SentinelOneCorrelation,
+        opentide_schema::objects::platform::sentinel_one::SentinelOneCondition,
+        opentide_schema::objects::platform::sentinel_one::SentinelOneResponse,
+        opentide_schema::objects::platform::sentinel_one::SentinelOneConfig[Platform],
+    ]
+}
+
+/// The remaining platform models.
+fn models_remaining_platforms() -> Vec<Described> {
+    models![
+        opentide_schema::objects::platform::splunk::SplunkRiskObject,
+        opentide_schema::objects::platform::splunk::SplunkThreatObject,
+        opentide_schema::objects::platform::splunk::SplunkConfig[Platform],
+        opentide_schema::objects::platform::splunk::SplunkSchedule,
+        opentide_schema::objects::platform::splunk::SplunkTimerange,
+        opentide_schema::objects::platform::splunk::SplunkScheduling,
+        opentide_schema::objects::platform::splunk::SplunkThrottling,
+        opentide_schema::objects::platform::splunk::SplunkTrigger,
+        opentide_schema::objects::platform::splunk::SplunkNotableEvent,
+        opentide_schema::objects::platform::splunk::SplunkNotableDrilldown,
+        opentide_schema::objects::platform::splunk::SplunkNotable,
+        opentide_schema::objects::platform::splunk::SplunkRisk,
+        opentide_schema::objects::platform::splunk::SplunkEmailInclude,
+        opentide_schema::objects::platform::splunk::SplunkEmail,
+        opentide_schema::objects::platform::splunk::SplunkActions,
+        opentide_schema::objects::platform::sysdig::SysdigException,
+        opentide_schema::objects::platform::sysdig::SysdigMacro,
+        opentide_schema::objects::platform::sysdig::SysdigList,
+        opentide_schema::objects::platform::sysdig::SysdigConfig[Platform],
+        opentide_schema::objects::platform::graylog::GraylogSchedule,
+        opentide_schema::objects::platform::graylog::GraylogAggregation,
+        opentide_schema::objects::platform::graylog::GraylogEventTemplate,
+        opentide_schema::objects::platform::graylog::GraylogLookupTable,
+        opentide_schema::objects::platform::graylog::GraylogEventLookup,
+        opentide_schema::objects::platform::graylog::GraylogConfig[Platform],
+        opentide_schema::objects::platform::exabeam::ExabeamThreshold,
+        opentide_schema::objects::platform::exabeam::ExabeamSequence,
+        opentide_schema::objects::platform::exabeam::ExabeamCorrelation,
+        opentide_schema::objects::platform::exabeam::ExabeamSuppression,
+        opentide_schema::objects::platform::exabeam::ExabeamEmail,
+        opentide_schema::objects::platform::exabeam::ExabeamRecurrence,
+        opentide_schema::objects::platform::exabeam::ExabeamConfig[Platform],
+        opentide_schema::objects::platform::google_secops::GoogleSecopsMatch,
+        opentide_schema::objects::platform::google_secops::GoogleSecopsOptions,
+        opentide_schema::objects::platform::google_secops::GoogleSecopsSchedule,
+        opentide_schema::objects::platform::google_secops::GoogleSecopsConfig[Platform],
+        opentide_schema::objects::platform::datadog::DatadogQuery,
+        opentide_schema::objects::platform::datadog::DatadogDetection,
+        opentide_schema::objects::platform::datadog::DatadogCase,
+        opentide_schema::objects::platform::datadog::DatadogSignal,
+        opentide_schema::objects::platform::datadog::DatadogConfig[Platform],
     ]
 }
 

@@ -166,14 +166,8 @@ fn lines_from(text: &str, from: usize) -> Vec<Line<'_>> {
 
 /// Every mapping key in a block-style YAML document, in source order.
 pub(crate) fn mapping_keys(source: &str) -> Vec<YamlKey> {
-    struct Frame {
-        column: usize,
-        name: String,
-        /// Items of the list this key holds that have started.
-        items: Option<usize>,
-    }
     let lines = lines_from(source, 0);
-    let mut stack: Vec<Frame> = Vec::new();
+    let mut stack: Vec<KeyFrame> = Vec::new();
     let mut out = Vec::new();
     // Lines indented more than this belong to the value before them.
     let mut owned_by: Option<usize> = None;
@@ -198,24 +192,7 @@ pub(crate) fn mapping_keys(source: &str) -> Vec<YamlKey> {
         }
         // `- key: value` puts the key after the dash; each dash starts an item
         // of the list held by the nearest key left of it.
-        let mut column = indent;
-        let mut content = body;
-        let mut dash = None;
-        while let Some(rest) = content.strip_prefix('-') {
-            if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
-                break;
-            }
-            while stack.last().is_some_and(|frame| frame.column > column) {
-                stack.pop();
-            }
-            if let Some(frame) = stack.last_mut() {
-                frame.items = Some(frame.items.map_or(0, |n| n + 1));
-            }
-            dash = Some(column);
-            let trimmed = rest.trim_start_matches([' ', '\t']);
-            column += content.len() - trimmed.len();
-            content = trimmed;
-        }
+        let (column, content, dash) = strip_dashes(&mut stack, indent, body);
         if content.is_empty() || content.starts_with('#') {
             continue;
         }
@@ -229,14 +206,7 @@ pub(crate) fn mapping_keys(source: &str) -> Vec<YamlKey> {
         while stack.last().is_some_and(|frame| frame.column >= column) {
             stack.pop();
         }
-        let mut path = Vec::with_capacity(stack.len() * 2 + 1);
-        for frame in &stack {
-            path.push(frame.name.clone());
-            if let Some(item) = frame.items {
-                path.push(item.to_string());
-            }
-        }
-        path.push(name.clone());
+        let path = key_path(&stack, &name);
         let key_start = line.start + column;
         let value = skip_properties(after.trim_start_matches([' ', '\t']));
         let value_at = line.start + line.text.len() - value.len();
@@ -261,7 +231,7 @@ pub(crate) fn mapping_keys(source: &str) -> Vec<YamlKey> {
             }
         };
         if scalar.is_none() && owned_by.is_none() {
-            stack.push(Frame {
+            stack.push(KeyFrame {
                 column,
                 name: name.clone(),
                 items: None,
@@ -275,6 +245,56 @@ pub(crate) fn mapping_keys(source: &str) -> Vec<YamlKey> {
         });
     }
     out
+}
+
+/// A key whose value is a collection, open while the lines below nest in it.
+struct KeyFrame {
+    column: usize,
+    name: String,
+    /// Items of the list this key holds that have started.
+    items: Option<usize>,
+}
+
+/// The column and text after the `-` markers that start `body`, and the
+/// column of the last one. Each dash starts an item of the list held by the
+/// nearest key left of it.
+fn strip_dashes<'a>(
+    stack: &mut Vec<KeyFrame>,
+    indent: usize,
+    body: &'a str,
+) -> (usize, &'a str, Option<usize>) {
+    let mut column = indent;
+    let mut content = body;
+    let mut dash = None;
+    while let Some(rest) = content.strip_prefix('-') {
+        if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+            break;
+        }
+        while stack.last().is_some_and(|frame| frame.column > column) {
+            stack.pop();
+        }
+        if let Some(frame) = stack.last_mut() {
+            frame.items = Some(frame.items.map_or(0, |n| n + 1));
+        }
+        dash = Some(column);
+        let trimmed = rest.trim_start_matches([' ', '\t']);
+        column += content.len() - trimmed.len();
+        content = trimmed;
+    }
+    (column, content, dash)
+}
+
+/// The path of the key `name` under the open keys in `stack`.
+fn key_path(stack: &[KeyFrame], name: &str) -> Vec<String> {
+    let mut path = Vec::with_capacity(stack.len() * 2 + 1);
+    for frame in stack {
+        path.push(frame.name.clone());
+        if let Some(item) = frame.items {
+            path.push(item.to_string());
+        }
+    }
+    path.push(name.to_string());
+    path
 }
 
 fn is_document_marker(body: &str) -> bool {
@@ -324,12 +344,10 @@ pub(crate) fn scalar_text(source: &str, key: &YamlKey) -> Option<String> {
     Some(scalar.text)
 }
 
-/// The block scalar `tail` starts with (at its `|` or `>`), `tail` being the
-/// source from byte `at`.
-fn block_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
-    let (header, body) = tail.split_once('\n').unwrap_or((tail, ""));
-    let header_end = at + header.len();
-    let source_len = at + tail.len();
+/// The style and the explicit indentation indicator of a block scalar's
+/// `header` (`|` or `>`, then indicators, then at most a comment): whether it
+/// folds, and the indicator's digit.
+fn block_header(header: &str) -> Option<(bool, Option<u32>)> {
     let header = header.trim_end_matches('\r');
     // The indentation indicator and the chomping indicator, in either order.
     // Chomping only decides the value's trailing line breaks, which are left
@@ -353,45 +371,68 @@ fn block_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
     if !(comment.is_empty() || (comment.starts_with('#') && comment.len() < rest.len())) {
         return None;
     }
-    let body_start = (header_end + 1).min(source_len);
+    Some((folded, explicit))
+}
+
+/// The lines of a block scalar's `body`, which starts at byte `body_start`:
+/// each with its text past the content indentation, `None` for an empty line.
+fn block_rows<'a>(
+    body: &'a str,
+    body_start: usize,
+    indent: usize,
+    explicit: Option<u32>,
+) -> Vec<(Line<'a>, Option<&'a str>)> {
     let mut content_indent = explicit.map(|d| indent + d as usize);
-    // Lines of the scalar: `None` for an empty line.
-    let mut rows: Vec<(Line<'_>, Option<&str>)> = Vec::new();
-    let mut end = body_start;
-    if header_end < source_len {
-        for line in lines_from(body, body_start) {
-            let line_indent = line.indent();
-            let only_spaces = line.text.bytes().all(|b| b == b' ');
-            match content_indent {
-                None if only_spaces => {
-                    rows.push((line, None));
-                    continue;
-                }
-                None => {
-                    if line_indent <= indent {
-                        break;
-                    }
-                    content_indent = Some(line_indent);
-                }
-                Some(_) => {}
-            }
-            let m = content_indent.unwrap_or(0);
-            if only_spaces && line.text.len() <= m {
+    let mut rows: Vec<(Line<'a>, Option<&'a str>)> = Vec::new();
+    for line in lines_from(body, body_start) {
+        let line_indent = line.indent();
+        let only_spaces = line.text.bytes().all(|b| b == b' ');
+        match content_indent {
+            None if only_spaces => {
                 rows.push((line, None));
                 continue;
             }
-            if line_indent < m {
-                break;
+            None => {
+                if line_indent <= indent {
+                    break;
+                }
+                content_indent = Some(line_indent);
             }
-            #[expect(
-                clippy::string_slice,
-                reason = "`m` is at most `line_indent`, the count of the line's leading \
-                          spaces: a char boundary"
-            )]
-            let text = &line.text[m..];
-            rows.push((line, Some(text)));
+            Some(_) => {}
         }
+        let m = content_indent.unwrap_or(0);
+        if only_spaces && line.text.len() <= m {
+            rows.push((line, None));
+            continue;
+        }
+        if line_indent < m {
+            break;
+        }
+        #[expect(
+            clippy::string_slice,
+            reason = "`m` is at most `line_indent`, the count of the line's leading \
+                      spaces: a char boundary"
+        )]
+        let text = &line.text[m..];
+        rows.push((line, Some(text)));
     }
+    rows
+}
+
+/// The block scalar `tail` starts with (at its `|` or `>`), `tail` being the
+/// source from byte `at`.
+fn block_scalar(tail: &str, at: usize, indent: usize) -> Option<Scalar> {
+    let (header, body) = tail.split_once('\n').unwrap_or((tail, ""));
+    let header_end = at + header.len();
+    let source_len = at + tail.len();
+    let (folded, explicit) = block_header(header)?;
+    let body_start = (header_end + 1).min(source_len);
+    let mut end = body_start;
+    let mut rows = if header_end < source_len {
+        block_rows(body, body_start, indent, explicit)
+    } else {
+        Vec::new()
+    };
     while rows.last().is_some_and(|(_, text)| text.is_none()) {
         rows.pop();
     }

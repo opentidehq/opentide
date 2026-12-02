@@ -155,10 +155,41 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             .map(|c| complete_item(c.name.clone(), "command", c.docs.clone(), c.docs.clone()))
             .collect();
     }
-    if let Some(cmd) = last_command(before) {
-        if let Some(opt) = assigned_option(before, catalog, &cmd) {
-            return opt
-                .values
+    if let Some(cmd) = last_command(before)
+        && let Some(items) = command_completions(source, before, catalog, &cmd)
+    {
+        return items;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    catalog
+        .functions
+        .iter()
+        .filter(|f| seen.insert(f.name.to_ascii_lowercase()))
+        .map(function_item)
+        .collect()
+}
+
+fn function_item(f: &FunctionRow) -> CompletionItem {
+    complete_item(
+        f.name.clone(),
+        "function",
+        f.signature.clone().or(f.docs.clone()),
+        f.docs.clone(),
+    )
+}
+
+/// The completions after a command's name: its option values, or its
+/// options, functions, fields and macros. `None` falls through to the
+/// catalog's functions.
+fn command_completions(
+    source: &str,
+    before: &str,
+    catalog: &Catalog,
+    cmd: &str,
+) -> Option<Vec<CompletionItem>> {
+    if let Some(opt) = assigned_option(before, catalog, cmd) {
+        return Some(
+            opt.values
                 .iter()
                 .map(|v| {
                     complete_item(
@@ -168,134 +199,121 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
                         opt.docs.clone(),
                     )
                 })
-                .collect();
+                .collect(),
+        );
+    }
+    let opts = catalog.options_for(argument_command(cmd));
+    let wants_fields = field_command(cmd);
+    let wants_agg = aggregate_command(cmd);
+    let wants_eval = eval_command(cmd);
+    if opts.is_empty() && !wants_fields && !wants_agg && !wants_eval {
+        return None;
+    }
+    let mut items = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for opt in &opts {
+        if seen.insert(opt.name.to_ascii_lowercase()) {
+            items.push(complete_item(
+                opt.name.clone(),
+                "keyword",
+                opt.docs.clone(),
+                opt.citation.clone(),
+            ));
         }
-        let opts = catalog.options_for(argument_command(&cmd));
-        let wants_fields = field_command(&cmd);
-        let wants_agg = aggregate_command(&cmd);
-        let wants_eval = eval_command(&cmd);
-        if !opts.is_empty() || wants_fields || wants_agg || wants_eval {
-            let mut items = Vec::new();
-            let mut seen = std::collections::BTreeSet::new();
-            for opt in &opts {
-                if seen.insert(opt.name.to_ascii_lowercase()) {
-                    items.push(complete_item(
-                        opt.name.clone(),
-                        "keyword",
-                        opt.docs.clone(),
-                        opt.citation.clone(),
-                    ));
-                }
-            }
-            if wants_agg {
-                for f in catalog
-                    .functions
-                    .iter()
-                    .filter(|f| f.kind.as_deref() == Some("aggregate"))
-                {
-                    if seen.insert(f.name.to_ascii_lowercase()) {
-                        items.push(complete_item(
-                            f.name.clone(),
-                            "function",
-                            f.signature.clone().or(f.docs.clone()),
-                            f.docs.clone(),
-                        ));
-                    }
-                }
-            } else if wants_eval {
-                for f in catalog
-                    .functions
-                    .iter()
-                    .filter(|f| f.kind.as_deref() != Some("aggregate"))
-                {
-                    if seen.insert(f.name.to_ascii_lowercase()) {
-                        items.push(complete_item(
-                            f.name.clone(),
-                            "function",
-                            f.signature.clone().or(f.docs.clone()),
-                            f.docs.clone(),
-                        ));
-                    }
-                }
-            }
-            if wants_fields {
-                for (dataset, column) in declared::declared_fields(source, catalog) {
-                    if seen.insert(column.name.to_ascii_lowercase()) {
-                        let detail = format!(
-                            "{dataset} ({})",
-                            column.type_name.as_deref().unwrap_or("field")
-                        );
-                        items.push(complete_item(
-                            column.name,
-                            "column",
-                            Some(detail),
-                            column.description,
-                        ));
-                    }
-                }
-                if let Some(dm) = catalog.active_datamodel(source) {
-                    for (prefixed, f) in cim::visible_fields(dm) {
-                        if seen.insert(prefixed.to_ascii_lowercase()) {
-                            items.push(complete_item(
-                                prefixed,
-                                "column",
-                                Some(format!("{} field", dm.name)),
-                                catalog.field(f).and_then(|row| row.docs.clone()),
-                            ));
-                        }
-                        if seen.insert(f.to_ascii_lowercase()) {
-                            items.push(complete_item(
-                                f,
-                                "column",
-                                Some(format!("{} field", dm.name)),
-                                catalog.field(f).and_then(|row| row.docs.clone()),
-                            ));
-                        }
-                    }
-                }
-                for field in &catalog.fields {
-                    if seen.insert(field.name.to_ascii_lowercase()) {
-                        items.push(complete_item(
-                            field.name.clone(),
-                            "column",
-                            Some(field.kind.clone().unwrap_or_else(|| "field".into())),
-                            field.docs.clone(),
-                        ));
-                    }
-                }
-            }
-            if cmd == "tstats" {
-                for m in &catalog.macros {
-                    let label = format!("`{}`", m.name.trim_matches('`'));
-                    if seen.insert(label.to_ascii_lowercase()) {
-                        items.push(complete_item(
-                            label,
-                            "macro",
-                            m.docs.clone(),
-                            m.docs.clone(),
-                        ));
-                    }
-                }
-            }
-            if !items.is_empty() {
-                return items;
+    }
+    if wants_agg {
+        push_functions(&mut items, &mut seen, catalog, true);
+    } else if wants_eval {
+        push_functions(&mut items, &mut seen, catalog, false);
+    }
+    if wants_fields {
+        push_fields(&mut items, &mut seen, source, catalog);
+    }
+    if cmd == "tstats" {
+        for m in &catalog.macros {
+            let label = format!("`{}`", m.name.trim_matches('`'));
+            if seen.insert(label.to_ascii_lowercase()) {
+                items.push(complete_item(
+                    label,
+                    "macro",
+                    m.docs.clone(),
+                    m.docs.clone(),
+                ));
             }
         }
     }
-    let mut seen = std::collections::BTreeSet::new();
-    catalog
+    if items.is_empty() { None } else { Some(items) }
+}
+
+/// Adds the aggregate (or, with `aggregate` false, the non-aggregate) functions.
+fn push_functions(
+    items: &mut Vec<CompletionItem>,
+    seen: &mut std::collections::BTreeSet<String>,
+    catalog: &Catalog,
+    aggregate: bool,
+) {
+    for f in catalog
         .functions
         .iter()
-        .filter(|f| seen.insert(f.name.to_ascii_lowercase()))
-        .map(|f| {
-            complete_item(
-                f.name.clone(),
-                "function",
-                f.signature.clone().or(f.docs.clone()),
-                f.docs.clone(),
-            )
-        })
-        .collect()
+        .filter(|f| (f.kind.as_deref() == Some("aggregate")) == aggregate)
+    {
+        if seen.insert(f.name.to_ascii_lowercase()) {
+            items.push(function_item(f));
+        }
+    }
+}
+
+/// Adds the declared fields, the active data model's fields and the catalog's fields.
+fn push_fields(
+    items: &mut Vec<CompletionItem>,
+    seen: &mut std::collections::BTreeSet<String>,
+    source: &str,
+    catalog: &Catalog,
+) {
+    for (dataset, column) in declared::declared_fields(source, catalog) {
+        if seen.insert(column.name.to_ascii_lowercase()) {
+            let detail = format!(
+                "{dataset} ({})",
+                column.type_name.as_deref().unwrap_or("field")
+            );
+            items.push(complete_item(
+                column.name,
+                "column",
+                Some(detail),
+                column.description,
+            ));
+        }
+    }
+    if let Some(dm) = catalog.active_datamodel(source) {
+        for (prefixed, f) in cim::visible_fields(dm) {
+            if seen.insert(prefixed.to_ascii_lowercase()) {
+                items.push(complete_item(
+                    prefixed,
+                    "column",
+                    Some(format!("{} field", dm.name)),
+                    catalog.field(f).and_then(|row| row.docs.clone()),
+                ));
+            }
+            if seen.insert(f.to_ascii_lowercase()) {
+                items.push(complete_item(
+                    f,
+                    "column",
+                    Some(format!("{} field", dm.name)),
+                    catalog.field(f).and_then(|row| row.docs.clone()),
+                ));
+            }
+        }
+    }
+    for field in &catalog.fields {
+        if seen.insert(field.name.to_ascii_lowercase()) {
+            items.push(complete_item(
+                field.name.clone(),
+                "column",
+                Some(field.kind.clone().unwrap_or_else(|| "field".into())),
+                field.docs.clone(),
+            ));
+        }
+    }
 }
 
 pub(crate) fn spl_word_at(source: &str, offset: usize) -> Option<String> {

@@ -164,26 +164,46 @@ pub fn yaml_cursor(source: &str, offset: usize) -> YamlCursor {
                     from_item: in_list,
                 });
             }
-        } else if in_list {
-            if on_line && found.is_none() {
-                last =
-                    cursor_from_stack(&stack, None, false, Some(content.to_string()), true, scope);
-                found = Some(last.clone());
-            }
-        } else if content.chars().all(is_key_char) && on_line && found.is_none() {
-            last = cursor_from_stack(
-                &stack,
-                Some(content.to_string()),
-                true,
-                None,
-                in_list,
-                scope,
-            );
+        } else if on_line
+            && found.is_none()
+            && let Some(cursor) = bare_line_cursor(&stack, content, in_list, scope)
+        {
+            last = cursor;
             found = Some(last.clone());
         }
     }
-
     finish(found.unwrap_or(last), &siblings_by_parent)
+}
+
+/// The cursor on a line that is not a `key: value` pair: a bare sequence
+/// item, or a key being typed.
+fn bare_line_cursor(
+    stack: &[Frame],
+    content: &str,
+    in_list: bool,
+    scope: u32,
+) -> Option<YamlCursor> {
+    if in_list {
+        Some(cursor_from_stack(
+            stack,
+            None,
+            false,
+            Some(content.to_string()),
+            true,
+            scope,
+        ))
+    } else if content.chars().all(is_key_char) {
+        Some(cursor_from_stack(
+            stack,
+            Some(content.to_string()),
+            true,
+            None,
+            in_list,
+            scope,
+        ))
+    } else {
+        None
+    }
 }
 
 struct Frame {

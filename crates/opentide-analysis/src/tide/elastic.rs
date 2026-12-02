@@ -397,20 +397,28 @@ pub(crate) fn block_advisories(
     let Some(block) = rule.get("configurations").and_then(|c| c.get("elastic")) else {
         return Vec::new();
     };
-    let base = ["configurations", "elastic"];
-    let at = |rest: &[&str]| -> (Range, Vec<String>) {
-        let path: Vec<&str> = base.iter().chain(rest).copied().collect();
-        (
-            path_range(source, &path),
-            path.iter().map(|s| s.to_string()).collect(),
-        )
-    };
-    let warn = |code: &str, message: String, rest: &[&str]| {
-        let (range, path) = at(rest);
-        Diagnostic::warning(code, message, range).with_field_path(path)
-    };
     let mut out = Vec::new();
+    lookback_advisories(source, block, &mut out);
+    group_by_advisories(source, block, &mut out);
+    risk_advisories(source, rule, block, &mut out);
+    technique_advisories(source, rule, workspace, &mut out);
+    out
+}
 
+/// A warning on `rest`, a path inside `configurations.elastic`.
+fn block_warning(source: &str, code: &str, message: String, rest: &[&str]) -> Diagnostic {
+    let base = ["configurations", "elastic"];
+    let path: Vec<&str> = base.iter().chain(rest).copied().collect();
+    let range = path_range(source, &path);
+    let path = path.iter().map(|s| s.to_string()).collect();
+    Diagnostic::warning(code, message, range).with_field_path(path)
+}
+
+/// The `scheduling.lookback` advisories: zero, over an hour, over a
+/// threshold rule's interval.
+fn lookback_advisories(source: &str, block: &Node, out: &mut Vec<Diagnostic>) {
+    let warn =
+        |code: &str, message: String, rest: &[&str]| block_warning(source, code, message, rest);
     let scheduling = block.get("scheduling");
     let read = |key: &str| scheduling.and_then(|s| s.get(key)).and_then(|v| v.as_str());
     let lookback_text = read("lookback");
@@ -443,7 +451,12 @@ pub(crate) fn block_advisories(
             ));
         }
     }
+}
 
+/// `suppression.group_by` fields an `esql` query does not output.
+fn group_by_advisories(source: &str, block: &Node, out: &mut Vec<Diagnostic>) {
+    let warn =
+        |code: &str, message: String, rest: &[&str]| block_warning(source, code, message, rest);
     // For `esql`, deploy checks `suppression.group_by` against the query's
     // pre-flight columns ([elastic-1.0] Elasticsearch checks). Compared only
     // when the columns are statically certain.
@@ -472,7 +485,12 @@ pub(crate) fn block_advisories(
             }
         }
     }
+}
 
+/// An explicit risk score outside its severity's band.
+fn risk_advisories(source: &str, rule: &Node, block: &Node, out: &mut Vec<Diagnostic>) {
+    let warn =
+        |code: &str, message: String, rest: &[&str]| block_warning(source, code, message, rest);
     let risk = block.get("risk");
     let score = risk
         .and_then(|r| r.as_i64())
@@ -510,7 +528,15 @@ pub(crate) fn block_advisories(
                 ));
         }
     }
+}
 
+/// Techniques, own or inherited, that Elastic deploy skips as not Enterprise.
+fn technique_advisories(
+    source: &str,
+    rule: &Node,
+    workspace: &[IndexedObject],
+    out: &mut Vec<Diagnostic>,
+) {
     if let Some(att) = bundled_vocabs().get("att&ck") {
         let own: Vec<String> = rule
             .get("techniques")
@@ -556,7 +582,6 @@ pub(crate) fn block_advisories(
             }
         }
     }
-    out
 }
 
 #[cfg(test)]
