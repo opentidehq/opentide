@@ -6,5 +6,6 @@ opentide-compile 96
 opentide-connectors 3
 opentide-core 4
 opentide-lsp 4
-opentide-schema 556
+python 23
+opentide-schema 533
 opentide-workspace 163
