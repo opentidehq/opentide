@@ -1310,6 +1310,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      pull-requests: read
     env:
       RUSTFLAGS: "-Dwarnings"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -1323,10 +1324,6 @@ jobs:
       # from the paths in a key, so that identical sources share entries.
       BASELINE_ROOT: ${{ github.workspace }}-baseline
       SCCACHE_BASEDIRS: ${{ github.workspace }}:${{ github.workspace }}-baseline
-      # A pull request labelled `semver-breaking` declares a deliberate break of
-      # the public API: the check runs as a major release (a break is reported,
-      # not a failure). Push and merge_group read no label: nothing changes.
-      SEMVER_BREAKING: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'semver-breaking') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1341,6 +1338,27 @@ jobs:
         with:
           tools: sccache@0.19.0,cargo-semver-checks@0.51.0
           cache: facade-semver-${{ runner.os }}
+
+      # `semver-breaking` on the pull request declares a deliberate break of the
+      # public API: both checks then run as a major release. A pull request
+      # reads its own labels; a push reads those of the pull request that made
+      # the commit (a squash merge has one), so the merge stays green; the
+      # merge queue reads none. A failed lookup reads as no label.
+      - name: Is a break of the API declared (semver-breaking)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          labels='[]'
+          if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
+            labels="${LABELS}"
+          elif [[ "${GITHUB_EVENT_NAME}" == push ]]; then
+            labels="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+              --jq '[.[].labels[].name]' || echo '[]')"
+          fi
+          if jq -e 'index("semver-breaking")' <<<"${labels}" >/dev/null; then
+            echo "SEMVER_BREAKING=true" >> "${GITHUB_ENV}"
+          fi
 
       - name: Baseline commit
         id: base
@@ -1389,7 +1407,7 @@ jobs:
           rustdoc_json "${PWD}" "${RUNNER_TEMP}/current-target" "${current}"
           if [[ -n "${pid}" ]]; then wait "${pid}"; fi
           args=()
-          if [[ "${SEMVER_BREAKING}" == true ]]; then
+          if [[ "${SEMVER_BREAKING:-}" == true ]]; then
             echo "::notice::This pull request carries the semver-breaking label: checked as a major release, so a break of the public API does not fail this job"
             args+=(--release-type major)
           fi
@@ -1425,6 +1443,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      pull-requests: read
     env:
       RUSTFLAGS: "-Dwarnings"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -1438,10 +1457,6 @@ jobs:
       # from the paths in a key, so that identical sources share entries.
       BASELINE_ROOT: ${{ github.workspace }}-baseline
       SCCACHE_BASEDIRS: ${{ github.workspace }}:${{ github.workspace }}-baseline
-      # A pull request labelled `semver-breaking` declares a deliberate break of
-      # the public API: the check runs as a major release (a break is reported,
-      # not a failure). Push and merge_group read no label: nothing changes.
-      SEMVER_BREAKING: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'semver-breaking') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1456,6 +1471,27 @@ jobs:
         with:
           tools: sccache@0.19.0,cargo-semver-checks@0.51.0
           cache: facade-reexports-${{ runner.os }}
+
+      # `semver-breaking` on the pull request declares a deliberate break of the
+      # public API: both checks then run as a major release. A pull request
+      # reads its own labels; a push reads those of the pull request that made
+      # the commit (a squash merge has one), so the merge stays green; the
+      # merge queue reads none. A failed lookup reads as no label.
+      - name: Is a break of the API declared (semver-breaking)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          labels='[]'
+          if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
+            labels="${LABELS}"
+          elif [[ "${GITHUB_EVENT_NAME}" == push ]]; then
+            labels="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+              --jq '[.[].labels[].name]' || echo '[]')"
+          fi
+          if jq -e 'index("semver-breaking")' <<<"${labels}" >/dev/null; then
+            echo "SEMVER_BREAKING=true" >> "${GITHUB_ENV}"
+          fi
 
       - name: Baseline commit
         id: base
@@ -1483,7 +1519,7 @@ jobs:
             if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
               args+=(--save-dir "${RUNNER_TEMP}/facade-rustdoc-current")
             fi
-            if [[ "${SEMVER_BREAKING}" == true ]]; then
+            if [[ "${SEMVER_BREAKING:-}" == true ]]; then
               echo "::notice::This pull request carries the semver-breaking label: checked as a major release, so a break of the re-exported API does not fail this job"
               args+=(--release-type major)
             fi

@@ -319,20 +319,26 @@ def test_the_pr_gate_runs_on_the_merge_queue_without_a_run_never_cancelled_or_sk
             assert "merge_group" not in triggers(load(path)), path.name
 
 
-def test_the_semver_label_declares_a_break_for_a_pull_request_only() -> None:
-    """A pull request labelled `semver-breaking` runs both semver jobs as a major release;
-    a push and the merge queue read no label, and without it nothing is passed."""
+def test_the_semver_label_declares_a_break_for_a_pull_request_and_its_merge() -> None:
+    """A pull request labelled `semver-breaking` runs both semver jobs as a major release, and
+    so does the push of its squash merge (the label of the pull request that made the commit);
+    without the label nothing is passed."""
     for job_id in ("facade-semver", "facade-reexports"):
         job = ci_jobs()[job_id]
-        flag = str(job["env"]["SEMVER_BREAKING"])
-        assert "github.event_name == 'pull_request'" in flag, job_id
-        assert "contains(github.event.pull_request.labels.*.name, 'semver-breaking')" in flag
-        script = "\n".join(str(step.get("run", "")) for step in job["steps"])
-        assert 'if [[ "${SEMVER_BREAKING}" == true ]]; then' in script, job_id
-        assert "args+=(--release-type major)" in script, job_id
-        assert "::notice::" in script.split("SEMVER_BREAKING")[1], job_id
+        assert "SEMVER_BREAKING" not in job.get("env", {}), job_id
+        assert job["permissions"]["pull-requests"] == "read", job_id
+        step = next(s for s in job["steps"] if "semver-breaking" in str(s.get("run", "")))
+        script = str(step["run"])
+        assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+        assert "github.event.pull_request.labels" in step["env"]["LABELS"]
+        assert "commits/${GITHUB_SHA}/pulls" in script, job_id
+        assert 'index("semver-breaking")' in script and "$GITHUB_ENV" in script.replace("{", "")
+        # The step precedes the checks that read it.
+        text = "\n".join(str(s.get("run", "")) for s in job["steps"])
+        assert text.index("SEMVER_BREAKING=true") < text.index('"${SEMVER_BREAKING:-}"'), job_id
+        assert "args+=(--release-type major)" in text and "::notice::" in text, job_id
         # Unlabelled, the release type is never named: the commands run as before.
-        assert "--release-type minor" not in script, job_id
+        assert "--release-type minor" not in text, job_id
     # `labeled` re-runs the pull request, so adding the label re-evaluates the gate.
     assert "labeled" in triggers(load(CI))["pull_request"]["types"]
 
