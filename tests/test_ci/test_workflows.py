@@ -319,6 +319,24 @@ def test_the_pr_gate_runs_on_the_merge_queue_without_a_run_never_cancelled_or_sk
             assert "merge_group" not in triggers(load(path)), path.name
 
 
+def test_the_semver_label_declares_a_break_for_a_pull_request_only() -> None:
+    """A pull request labelled `semver-breaking` runs both semver jobs as a major release;
+    a push and the merge queue read no label, and without it nothing is passed."""
+    for job_id in ("facade-semver", "facade-reexports"):
+        job = ci_jobs()[job_id]
+        flag = str(job["env"]["SEMVER_BREAKING"])
+        assert "github.event_name == 'pull_request'" in flag, job_id
+        assert "contains(github.event.pull_request.labels.*.name, 'semver-breaking')" in flag
+        script = "\n".join(str(step.get("run", "")) for step in job["steps"])
+        assert 'if [[ "${SEMVER_BREAKING}" == true ]]; then' in script, job_id
+        assert "args+=(--release-type major)" in script, job_id
+        assert "::notice::" in script.split("SEMVER_BREAKING")[1], job_id
+        # Unlabelled, the release type is never named: the commands run as before.
+        assert "--release-type minor" not in script, job_id
+    # `labeled` re-runs the pull request, so adding the label re-evaluates the gate.
+    assert "labeled" in triggers(load(CI))["pull_request"]["types"]
+
+
 def called_workflows(name: str) -> set[str]:
     """Every workflow `name` calls, and those they call in turn."""
     called: set[str] = set()

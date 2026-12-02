@@ -411,11 +411,13 @@ def public_structs(doc: dict[str, Any]) -> dict[tuple[str, ...], tuple[set[str],
     return found
 
 
-def fake_semver_checks(current: Path, baseline: Path) -> bool:
+def fake_semver_checks(current: Path, baseline: Path, release_type: str = "minor") -> bool:
     """cargo semver-checks, reduced to two lints.
 
-    A public field removed, and `#[non_exhaustive]` added.
+    A public field removed, and `#[non_exhaustive]` added. A `major` release accepts both.
     """
+    if release_type == "major":
+        return True
     old = public_structs(json.loads(baseline.read_text(encoding="utf-8")))
     new = public_structs(json.loads(current.read_text(encoding="utf-8")))
     for path, (fields, non_exhaustive) in old.items():
@@ -427,7 +429,12 @@ def fake_semver_checks(current: Path, baseline: Path) -> bool:
     return True
 
 
-def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, current_core: dict[str, Any]) -> int:
+def run_main(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    current_core: dict[str, Any],
+    extra: tuple[str, ...] = (),
+) -> int:
     """`main()`'s exit code on two trees.
 
     opentide_core goes from `node_core(["kind", "text"])` to `current_core`.
@@ -462,6 +469,7 @@ def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, current_core: dict
             str(change),
             "--work-dir",
             str(tmp_path / "work"),
+            *extra,
         ],
     )
     return facade_semver.main()
@@ -544,3 +552,30 @@ def test_the_changes_documents_are_saved_for_the_next_baseline(
     facade_semver.rustdoc_json(change, tmp_path / "target", "opentide-core")
     assert json.loads((saved / "opentide-core.json").read_text("utf-8")) == {"built": True}
     assert len(builds) == 1
+
+
+@pytest.mark.parametrize(("release_type", "expected"), [(None, "minor"), ("major", "major")])
+def test_semver_checks_passes_the_release_type(
+    monkeypatch: pytest.MonkeyPatch, release_type: str | None, expected: str
+) -> None:
+    """`minor` by default, `major` for a declared break (ci.yml's `semver-breaking` label)."""
+    commands: list[list[str]] = []
+
+    def run(command: list[str], **_: Any) -> Any:
+        commands.append(command)
+        return type("Result", (), {"returncode": 0})()
+
+    monkeypatch.setattr(facade_semver.subprocess, "run", run)
+    args = (Path("current.json"), Path("baseline.json"))
+    assert facade_semver.semver_checks(*args, *([release_type] if release_type else []))
+    command = commands[0]
+    assert command[command.index("--release-type") + 1] == expected
+
+
+def test_a_declared_break_passes_with_release_type_major(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The `semver-breaking` label: the same break that fails by default is accepted."""
+    broken = node_core(["kind"])
+    assert run_main(monkeypatch, tmp_path / "default", broken) == 1
+    assert run_main(monkeypatch, tmp_path / "major", broken, ("--release-type", "major")) == 0

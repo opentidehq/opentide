@@ -1323,6 +1323,10 @@ jobs:
       # from the paths in a key, so that identical sources share entries.
       BASELINE_ROOT: ${{ github.workspace }}-baseline
       SCCACHE_BASEDIRS: ${{ github.workspace }}:${{ github.workspace }}-baseline
+      # A pull request labelled `semver-breaking` declares a deliberate break of
+      # the public API: the check runs as a major release (a break is reported,
+      # not a failure). Push and merge_group read no label: nothing changes.
+      SEMVER_BREAKING: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'semver-breaking') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1384,7 +1388,12 @@ jobs:
           fi
           rustdoc_json "${PWD}" "${RUNNER_TEMP}/current-target" "${current}"
           if [[ -n "${pid}" ]]; then wait "${pid}"; fi
-          cargo semver-checks --current-rustdoc "${current}" --baseline-rustdoc "${baseline_json}"
+          args=()
+          if [[ "${SEMVER_BREAKING}" == true ]]; then
+            echo "::notice::This pull request carries the semver-breaking label: checked as a major release, so a break of the public API does not fail this job"
+            args+=(--release-type major)
+          fi
+          cargo semver-checks --current-rustdoc "${current}" --baseline-rustdoc "${baseline_json}" "${args[@]}"
 
       - name: Keep this commit's rustdoc JSON for the pull requests that start from it
         if: github.event_name == 'push' && success()
@@ -1429,6 +1438,10 @@ jobs:
       # from the paths in a key, so that identical sources share entries.
       BASELINE_ROOT: ${{ github.workspace }}-baseline
       SCCACHE_BASEDIRS: ${{ github.workspace }}:${{ github.workspace }}-baseline
+      # A pull request labelled `semver-breaking` declares a deliberate break of
+      # the public API: the check runs as a major release (a break is reported,
+      # not a failure). Push and merge_group read no label: nothing changes.
+      SEMVER_BREAKING: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'semver-breaking') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1469,6 +1482,10 @@ jobs:
             args=(--baseline-cache "${RUNNER_TEMP}/facade-rustdoc-baseline")
             if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
               args+=(--save-dir "${RUNNER_TEMP}/facade-rustdoc-current")
+            fi
+            if [[ "${SEMVER_BREAKING}" == true ]]; then
+              echo "::notice::This pull request carries the semver-breaking label: checked as a major release, so a break of the re-exported API does not fail this job"
+              args+=(--release-type major)
             fi
             # `facade-semver` reads the facade's rustdoc JSON alone, where an
             # item it re-exports from another crate is never present
