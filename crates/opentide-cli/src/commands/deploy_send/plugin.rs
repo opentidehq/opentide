@@ -56,8 +56,8 @@ impl Sender<'_, '_> {
             let tenant = batch.tenant.name.as_str();
             let result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
             connection.rule_begins();
-            let sent = self.plugin_send(deployer, platform, &connection, rule, &action);
-            let (deployed, stored) = match sent {
+            let attempt = self.plugin_send(deployer, platform, &connection, rule, &action);
+            let (ended, stored) = match attempt {
                 Ok(sent) => sent,
                 Err(raised) => {
                     let outcome = Err(raised);
@@ -90,7 +90,7 @@ impl Sender<'_, '_> {
                 refusal: None,
                 names_rule: false,
             };
-            if self.finish_rule(&at, result, settle(deployed, &plan), log)? {
+            if self.finish_rule(&at, result, settle(ended, &plan), log)? {
                 break;
             }
         }
@@ -100,10 +100,6 @@ impl Sender<'_, '_> {
     /// One rule on a plugin's tenant: the request the plugin receives (its
     /// `body` the rule, its block for the platform, and the stored id), sent;
     /// how the deploy ended, and the id the state held.
-    #[expect(
-        clippy::type_complexity,
-        reason = "the result of a deploy and the id it replaced"
-    )]
     fn plugin_send<'p>(
         &mut self,
         deployer: &dyn Deployer,
@@ -126,10 +122,10 @@ impl Sender<'_, '_> {
         // sent and what the tenant took cannot be counted, so from its first
         // call the tenant may have taken a rule.
         connection.sends_elsewhere();
-        let deployed = self
+        let ended = self
             .block(async { Ok(deployer.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
-        Ok((deployed, stored))
+        Ok((ended, stored))
     }
 }
 

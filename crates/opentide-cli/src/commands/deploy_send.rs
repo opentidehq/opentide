@@ -26,8 +26,8 @@ use indexmap::IndexMap;
 use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, DeployOutcome, Deployer, TenantContext};
-use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
 use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
 use opentide_connectors::deploy::outcome::{RemoteId, StateChange};
 use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
@@ -1366,16 +1366,9 @@ impl<'c> Sender<'_, 'c> {
             let tenant = batch.tenant.name.as_str();
             let result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
             connection.rule_begins();
-            let sent = self.state_send(
-                kind,
-                &batch.table,
-                context,
-                deployer,
-                rule,
-                &action,
-            );
-            let deployed = match sent {
-                Ok(deployed) => deployed,
+            let attempt = self.state_send(kind, &batch.table, context, deployer, rule, &action);
+            let ended = match attempt {
+                Ok(ended) => ended,
                 Err(raised) => {
                     let outcome = Err(raised);
                     if self.raised_before_any_rule(&connection, platform, tenant, log, &outcome) {
@@ -1407,7 +1400,7 @@ impl<'c> Sender<'_, 'c> {
                 refusal: None,
                 names_rule: false,
             };
-            if self.finish_rule(&at, result, settle(deployed, &plan), log)? {
+            if self.finish_rule(&at, result, settle(ended, &plan), log)? {
                 break;
             }
         }
@@ -1432,22 +1425,24 @@ impl<'c> Sender<'_, 'c> {
         // The body the dry run shows in its create or update write.
         let table = resolved_table(table, context.tenant).map_err(|e| unset_variable(&e))?;
         let request = match kind {
-            StatePlatform::SentinelOne => SentinelOne::compile(self.compile, rule, &table)
-                .map(|compiled| {
+            StatePlatform::SentinelOne => {
+                SentinelOne::compile(self.compile, rule, &table).map(|compiled| {
                     opentide_connectors::deploy::sentinel_one_request(
                         rule,
                         action,
                         &SentinelOne::body(&compiled),
                     )
-                }),
-            StatePlatform::Crowdstrike => Crowdstrike::compile(self.compile, rule, &table)
-                .map(|compiled| {
+                })
+            }
+            StatePlatform::Crowdstrike => {
+                Crowdstrike::compile(self.compile, rule, &table).map(|compiled| {
                     opentide_connectors::deploy::crowdstrike_request(
                         rule,
                         action,
                         &Crowdstrike::body(&compiled),
                     )
-                }),
+                })
+            }
         }
         .map_err(compile_error)?;
         Ok(self

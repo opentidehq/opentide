@@ -23,6 +23,10 @@ use crate::commands::deploy_state::StateError;
 /// How a platform's outcomes read: the differences its snapshots and logs
 /// keep.
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of how one platform's outcome reads"
+)]
 pub(super) struct Rendering {
     /// A warning the deploy only said (`raised` is `false`) does not make the
     /// run `warned`.
@@ -392,12 +396,7 @@ impl Sender<'_, '_> {
     }
 
     /// What a deploy did, failed or not: its warnings, then its events.
-    pub(super) fn log_done(
-        &mut self,
-        at: &At<'_>,
-        result: &mut RuleResult,
-        done: &DeployOutcome,
-    ) {
+    pub(super) fn log_done(&mut self, at: &At<'_>, result: &mut RuleResult, done: &DeployOutcome) {
         let rendering = rendering_of(at.platform);
         let (uuid, tenant) = (at.rule.uuid.as_str(), at.tenant);
         for warning in &done.warnings {
@@ -611,8 +610,10 @@ impl Sender<'_, '_> {
         let code = (rendering.tenant_code)(&error);
         let (logged, row) = match rendering.tenant_text {
             _ if rendering.raiser.is_some() => {
-                let raised = (rendering.raiser.unwrap_or(|error, _| raised(&error.into_connector())))(
-                    error, at,
+                let raised = (rendering
+                    .raiser
+                    .unwrap_or(|error, _| raised(&error.into_connector())))(
+                    error, at
                 );
                 (raised.error(), raised.describe())
             }

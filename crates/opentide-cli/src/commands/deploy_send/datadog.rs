@@ -1,9 +1,7 @@
 //! Datadog Cloud SIEM's sender: the [`Sender`] methods that deploy the
 //! rules of `--platform datadog`.
 
-use opentide_connectors::connector::{
-    DeployError, DeployFailure, Deployer, TenantContext,
-};
+use opentide_connectors::connector::{DeployError, DeployFailure, Deployer, TenantContext};
 use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
 use opentide_schema::platforms::PlatformId;
 

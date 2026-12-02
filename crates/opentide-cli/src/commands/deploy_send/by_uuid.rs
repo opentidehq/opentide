@@ -85,7 +85,7 @@ impl Sender<'_, '_> {
             let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
             connection.rule_begins();
             let prepared = self.by_uuid_send(platform, &connection, batch, rule);
-            let (deployed, id, deletion) = match prepared {
+            let (ended, id, deletion) = match prepared {
                 Ok(Some(sent)) => sent,
                 // A rule that compiles to nothing to send.
                 Ok(None) => {
@@ -106,7 +106,7 @@ impl Sender<'_, '_> {
             };
             // Nothing is kept in deployment state; a deletion Defender
             // answers `404` to is not "already gone": a rule opentide 1.0.0
-            // deployed under the bare uuid may still run there (#1886).
+            // ended under the bare uuid may still run there (#1886).
             let plan = Plan {
                 stored: None,
                 keeps: keeps(id),
@@ -122,7 +122,7 @@ impl Sender<'_, '_> {
                 refusal: None,
                 names_rule: false,
             };
-            if self.finish_rule(&at, result, settle(deployed, &plan), log)? {
+            if self.finish_rule(&at, result, settle(ended, &plan), log)? {
                 break;
             }
         }
@@ -196,7 +196,7 @@ impl Sender<'_, '_> {
     }
 
     /// The request a Carbon Black Cloud rule sends: its report, retired when
-    /// it is not deployed; `None` when the rule compiles to no report.
+    /// it is not ended; `None` when the rule compiles to no report.
     fn carbon_black_request(
         &self,
         connection: &Connection,
@@ -253,7 +253,7 @@ impl Sender<'_, '_> {
         connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
-    ) -> Result<Option<(Result<DeployOutcome, DeployError>, PlatformId, bool)>, Raised> {
+    ) -> Result<Option<Sent>, Raised> {
         let strategy = self.strategy_of(rule, platform)?;
         let deletion = strategy == StatusStrategy::Deletion;
         let id = by_uuid_platform(platform)?;
@@ -275,10 +275,10 @@ impl Sender<'_, '_> {
         };
         let deployer = self.deployer(platform)?;
         let context = self.context(connection);
-        let deployed = self
+        let ended = self
             .block(async { Ok(deployer.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
-        Ok(Some((deployed, id, deletion)))
+        Ok(Some((ended, id, deletion)))
     }
 }
 
@@ -347,6 +347,10 @@ impl Deployer for NoOpen {
         })
     }
 }
+
+/// A by-uuid rule sent: how the deploy ended, the platform and whether the
+/// rule is deleted.
+type Sent = (Result<DeployOutcome, DeployError>, PlatformId, bool);
 
 #[cfg(test)]
 mod tests {

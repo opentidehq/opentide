@@ -153,15 +153,15 @@ impl Applied {
 /// update (a replace, or a rule created again); `None` when it raised none.
 pub fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
     use crate::{microsoft_defender, sentinel};
-    done.events.iter().find_map(|event| {
-        match event.name.as_str() {
+    done.events
+        .iter()
+        .find_map(|event| match event.name.as_str() {
             "elastic_rule_created" => Some(Applied::Created),
             "elastic_rule_updated" | "elastic_rule_recreated" => Some(Applied::Updated),
             sentinel::RULE_CREATED | microsoft_defender::RULE_CREATED => Some(Applied::Created),
             sentinel::RULE_UPDATED | microsoft_defender::RULE_UPDATED => Some(Applied::Updated),
             _ => None,
-        }
-    })
+        })
 }
 
 /// What a sender knows of a rule before it deploys it, and settles with.
@@ -522,12 +522,12 @@ mod tests {
     fn a_rule_to_retire_that_the_tenant_lost_is_forgotten_though_the_deploy_failed() {
         // Google SecOps: the recorded rule is gone, then the archive failed.
         let mut error = DeployError::rule(DeployFailure::new("c", "m"));
-        error.partial = Some(Box::new(
-            done(None, Operation::Delete).with_warnings(vec![crate::connector::DeployWarning::new(
+        error.partial = Some(Box::new(done(None, Operation::Delete).with_warnings(vec![
+            crate::connector::DeployWarning::new(
                 crate::google_secops::deploy::RULE_MISSING,
                 "gone",
-            )]),
-        ));
+            ),
+        ])));
         let outcome = settle(Err(error), &plan(Some("a"), kept(IdKind::Text)));
         assert!(matches!(
             outcome,
@@ -614,7 +614,10 @@ mod tests {
             done(None, Operation::Update)
                 .with_events(vec![crate::connector::DeployEvent::new(name)])
         };
-        assert_eq!(Applied::of(&event("elastic_rule_created")), Applied::Created);
+        assert_eq!(
+            Applied::of(&event("elastic_rule_created")),
+            Applied::Created
+        );
         assert_eq!(
             Applied::of(&event("elastic_rule_recreated")),
             Applied::Updated
