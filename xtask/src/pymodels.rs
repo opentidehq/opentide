@@ -474,7 +474,7 @@ pub fn generate() -> Result<String> {
             writeln!(fields, "        {}: {ty},", ident(attribute))?;
         }
         writeln!(out, "    schema_alias = {alias};")?;
-        writeln!(out, "    rule = {};", model.rule)?;
+        writeln!(out, "    rule = {};", if model.rule { "rule" } else { "" })?;
         writeln!(out, "    fields {{\n{fields}    }}")?;
         writeln!(out, "}}\n")?;
     }

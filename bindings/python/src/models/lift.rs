@@ -121,16 +121,16 @@ impl<'py, T: Serialize + PyHint> IntoPyObject<'py> for Plain<T> {
 /// `PyHint` and `Lift` for the types of the model crate that are not classes.
 macro_rules! plain {
     ($($ty:ty => $hint:expr),+ $(,)?) => {$(
-        impl PyHint for $ty {
+        impl $crate::models::lift::PyHint for $ty {
             #[cfg(feature = "stubs")]
             const HINT: pyo3::inspect::PyStaticExpr = $hint;
         }
 
-        impl Lift for $ty {
-            type Out = Plain<$ty>;
+        impl $crate::models::lift::Lift for $ty {
+            type Out = $crate::models::lift::Plain<$ty>;
 
-            fn lift(&self) -> Plain<$ty> {
-                Plain(self.clone())
+            fn lift(&self) -> $crate::models::lift::Plain<$ty> {
+                $crate::models::lift::Plain(self.clone())
             }
         }
     )+};

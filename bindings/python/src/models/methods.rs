@@ -17,7 +17,7 @@ use super::MODULE;
 
 /// A wrapper class: the model it holds, behind an `Arc` (a frozen class is
 /// cloned by reference count).
-pub trait Wrapper: PyClass<Frozen = pyo3::pyclass::boolean_struct::True> + Sync + Clone {
+pub trait Wrapper: pyo3::PyClass<Frozen = pyo3::pyclass::boolean_struct::True> + Sync + Clone {
     /// The model crate's type.
     type Core: FromNode + Model + Serialize + schemars::JsonSchema + Clone;
 
@@ -189,7 +189,7 @@ pub fn json_schema_options(by_alias: bool, mode: &str) -> PyResult<()> {
 ///     RuleV1_1 = schema::objects::rule::RuleV1_1, "DetectionRule_v1_1";
 ///     identifier = schema::objects::rule::RuleV1_1::SCHEMA_IDENTIFIER;
 ///     schema_alias = ;
-///     rule = true;
+///     rule = rule;
 ///     fields { name: String, metadata: schema::objects::metadata::RuleMetadata, }
 /// }
 /// ```
@@ -204,7 +204,7 @@ macro_rules! py_model {
         $wrapper:ident = $core:ty, $class:literal;
         identifier = $($identifier:expr)?;
         schema_alias = $($alias_field:ident : $alias_ty:ty)?;
-        rule = $rule:tt;
+        rule = $($rule:ident)?;
         fields { $($field:ident : $field_ty:ty,)* }
     ) => {
         #[doc = concat!("`", $class, "`: a frozen wrapper of [`", stringify!($core), "`].")]
@@ -232,12 +232,81 @@ macro_rules! py_model {
             }
         }
 
-        $crate::models::methods::py_model!(@identifier $wrapper $($identifier)?);
-        $crate::models::methods::py_model!(@alias $wrapper $($alias_field : $alias_ty)?);
-        $crate::models::methods::py_model!(@rule $wrapper $rule);
-
         #[::pyo3::pymethods]
         impl $wrapper {
+            $(
+                #[classattr]
+                #[pyo3(name = "__schema_identifier__")]
+                fn py_schema_identifier_attribute() -> &'static str {
+                    $identifier
+                }
+
+                /// The canonical schema identifier (`rule::1.0`).
+                #[classmethod]
+                fn schema_identifier(_class: &::pyo3::Bound<'_, ::pyo3::types::PyType>) -> &'static str {
+                    $identifier
+                }
+            )?
+
+            $(
+                /// The serialised name of the schema identifier field,
+                /// read-only (`metadata.schema`, `block.schema`).
+                #[getter(schema)]
+                fn py_schema_alias(&self) -> <$alias_ty as $crate::models::lift::Lift>::Out {
+                    <$alias_ty as $crate::models::lift::Lift>::lift(&self.0.$alias_field)
+                }
+            )?
+
+            $(
+                #[doc = stringify!($rule)]
+
+            /// Each set block's `status`, keyed by platform, in the
+            /// container's order: what deploy and promotion use.
+            #[getter(platform_statuses)]
+            fn py_platform_statuses(&self) -> ::indexmap::IndexMap<&'static str, String> {
+                self.0
+                    .configurations
+                    .as_ref()
+                    .map(|configurations| {
+                        configurations
+                            .platform_statuses()
+                            .into_iter()
+                            .map(|(platform, status)| (platform, status.to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+
+            /// The severity a page shows: `response.alert_severity`,
+            /// else the authored `severity`.
+            #[getter(displayed_severity)]
+            fn py_displayed_severity(&self) -> Option<&str> {
+                self.0.displayed_severity()
+            }
+
+            /// `response.alert_severity`, or its default without a
+            /// response.
+            #[getter(alert_severity)]
+            fn py_alert_severity(&self) -> &str {
+                self.0.alert_severity()
+            }
+
+            /// `configurations`, or a `ValueError` naming the rule when
+            /// it has none.
+            fn platform_configs(&self) -> ::pyo3::PyResult<RuleConfigurations> {
+                self.0
+                    .configurations
+                    .as_ref()
+                    .map(<_ as $crate::models::lift::Lift>::lift)
+                    .ok_or_else(|| {
+                        ::pyo3::exceptions::PyValueError::new_err(format!(
+                            "Rule {} ({}) has no configurations block",
+                            self.0.metadata.uuid, self.0.name
+                        ))
+                    })
+            }
+            )?
+
             $(
                 #[getter]
                 fn $field(&self) -> <$field_ty as $crate::models::lift::Lift>::Out {
@@ -341,89 +410,6 @@ macro_rules! py_model {
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyDict>> {
                 $crate::models::methods::json_schema_options(by_alias, mode)?;
                 $crate::models::methods::json_schema::<Self>(class.py())
-            }
-        }
-    };
-
-    (@identifier $wrapper:ident) => {};
-    (@identifier $wrapper:ident $identifier:expr) => {
-        #[::pyo3::pymethods]
-        impl $wrapper {
-            #[classattr]
-            #[pyo3(name = "__schema_identifier__")]
-            fn py_schema_identifier_attribute() -> &'static str {
-                $identifier
-            }
-
-            /// The canonical schema identifier (`rule::1.0`).
-            #[classmethod]
-            fn schema_identifier(_class: &::pyo3::Bound<'_, ::pyo3::types::PyType>) -> &'static str {
-                $identifier
-            }
-        }
-    };
-
-    (@alias $wrapper:ident) => {};
-    (@alias $wrapper:ident $field:ident : $field_ty:ty) => {
-        #[::pyo3::pymethods]
-        impl $wrapper {
-            /// The serialised name of the schema identifier field,
-            /// read-only (`metadata.schema`, `block.schema`).
-            #[getter(schema)]
-            fn py_schema_alias(&self) -> <$field_ty as $crate::models::lift::Lift>::Out {
-                <$field_ty as $crate::models::lift::Lift>::lift(&self.0.$field)
-            }
-        }
-    };
-
-    (@rule $wrapper:ident false) => {};
-    (@rule $wrapper:ident true) => {
-        #[::pyo3::pymethods]
-        impl $wrapper {
-            /// Each set block's `status`, keyed by platform, in the
-            /// container's order: what deploy and promotion use.
-            #[getter(platform_statuses)]
-            fn py_platform_statuses(&self) -> ::indexmap::IndexMap<&'static str, String> {
-                self.0
-                    .configurations
-                    .as_ref()
-                    .map(|configurations| {
-                        configurations
-                            .platform_statuses()
-                            .into_iter()
-                            .map(|(platform, status)| (platform, status.to_owned()))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            }
-
-            /// The severity a page shows: `response.alert_severity`,
-            /// else the authored `severity`.
-            #[getter(displayed_severity)]
-            fn py_displayed_severity(&self) -> Option<&str> {
-                self.0.displayed_severity()
-            }
-
-            /// `response.alert_severity`, or its default without a
-            /// response.
-            #[getter(alert_severity)]
-            fn py_alert_severity(&self) -> &str {
-                self.0.alert_severity()
-            }
-
-            /// `configurations`, or a `ValueError` naming the rule when
-            /// it has none.
-            fn platform_configs(&self) -> ::pyo3::PyResult<RuleConfigurations> {
-                self.0
-                    .configurations
-                    .as_ref()
-                    .map(<_ as $crate::models::lift::Lift>::lift)
-                    .ok_or_else(|| {
-                        ::pyo3::exceptions::PyValueError::new_err(format!(
-                            "Rule {} ({}) has no configurations block",
-                            self.0.metadata.uuid, self.0.name
-                        ))
-                    })
             }
         }
     };
