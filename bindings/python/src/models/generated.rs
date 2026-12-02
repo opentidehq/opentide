@@ -291,7 +291,7 @@ py_model! {
     RuleV1_0 = schema::objects::rule::RuleV1_0, "DetectionRule", "Code-first detection rule with registry-backed delegation helpers.";
     identifier = schema::objects::rule::RuleV1_0::SCHEMA_IDENTIFIER;
     schema_alias = ;
-    rule = rule;
+    rule = RuleConfigurations;
     fields {
         name: String = "Rule display name.",
         metadata: schema::objects::metadata::ObjectMetadata = "Object metadata: identifier, schema, version, dates and TLP.",
@@ -312,7 +312,7 @@ py_model! {
     RuleV1_1 = schema::objects::rule::RuleV1_1, "DetectionRule_v1_1", "Detection rule schema ``rule::1.1`` with optional ``metadata.reviewed``.";
     identifier = schema::objects::rule::RuleV1_1::SCHEMA_IDENTIFIER;
     schema_alias = ;
-    rule = rule;
+    rule = RuleConfigurations;
     fields {
         name: String = "Rule display name.",
         metadata: schema::objects::metadata::RuleMetadata = "Object metadata: identifier, schema, version, dates and TLP. This revision adds optional\n`reviewed`.",
@@ -2197,7 +2197,7 @@ py_model! {
 }
 
 /// `opentide._native.models`: every class, under its Pydantic name, and
-/// [`ValidationError`](super::ValidationError). `_native` exports it as a submodule.
+/// [`ValidationError`]. The binding exports it as a submodule.
 #[rustfmt::skip]
 #[pymodule(submodule)]
 pub mod models {

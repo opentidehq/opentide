@@ -11,7 +11,6 @@ use serde::Serialize;
 
 use opentide_schema::from_node::{Context, FromNode, Model};
 
-use super::MODULE;
 use super::errors::raise;
 use super::lift::Dump;
 use super::read::{Reader, json_to_py};

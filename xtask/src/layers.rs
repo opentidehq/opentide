@@ -411,8 +411,9 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
 
     for (name, package) in &members {
         for dependency in &package.dependencies {
-            if let Some(patterns) = forbidden.get(name)
-                && patterns
+            if !table.external_ok.iter().any(|ok| ok == name)
+                && table
+                    .forbid_external
                     .iter()
                     .any(|pattern| matches_name(pattern, &dependency.name))
                 && let Some(from_place) = places.get(name)
