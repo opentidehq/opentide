@@ -11,9 +11,12 @@
 use opentide_compile::Json;
 use opentide_compile::json::Object;
 
+use serde::Deserialize;
+
 use crate::connector::{
     QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten,
 };
+use crate::reply::{Lenient, Member, Obj, lenient, object_or_none};
 
 /// `udmSearch` returns at most this many events; Google coerces a larger
 /// limit to it.
@@ -65,95 +68,173 @@ fn cell_value(cell: &Json) -> Json {
     cell.clone()
 }
 
-fn stats_rows(stats: &Json) -> (Vec<QueryColumn>, Vec<Row>) {
-    let results: Vec<&Json> = match stats.get("results") {
-        Some(Json::Array(items)) => items
-            .iter()
-            .filter(|item| item.as_object().is_some())
-            .collect(),
-        _ => Vec::new(),
-    };
-    let columns: Vec<QueryColumn> = results
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            QueryColumn::named(
-                item.get("column")
-                    .filter(|value| value.is_filled())
-                    .map_or_else(|| format!("column_{index}"), Json::to_text),
-            )
-        })
-        .collect();
-    let cells: Vec<&[Json]> = results
-        .iter()
-        .map(|item| match item.get("values") {
-            Some(Json::Array(values)) => values.as_slice(),
-            _ => &[],
-        })
-        .collect();
-    let count = cells.iter().map(|values| values.len()).max().unwrap_or(0);
-    let rows = (0..count)
-        .map(|index| {
-            let mut row = Object::new();
-            for (column, values) in columns.iter().zip(&cells) {
-                row.insert(
-                    column.name.clone(),
-                    values.get(index).map_or(Json::Null, cell_value),
-                );
-            }
-            row
-        })
-        .collect();
-    (columns, rows)
+/// What `udmSearch` answers.
+#[derive(Default, Deserialize)]
+pub struct UdmSearch {
+    #[serde(default, deserialize_with = "object_or_none")]
+    stats: Option<Stats>,
+    #[serde(default)]
+    events: Events,
+    /// Only `true` marks the result truncated.
+    #[serde(default, rename = "moreDataAvailable", deserialize_with = "lenient")]
+    more_data_available: bool,
 }
 
-/// A `udmSearch` answer as rows: its events, or its statistics.
-pub fn search_result(answer: &Json, limit: usize) -> QueryOutcome {
-    let stats = answer
-        .get("stats")
-        .filter(|stats| stats.as_object().is_some());
-    let has_stats = stats
-        .and_then(|stats| stats.get("results"))
-        .is_some_and(Json::is_filled);
-    let (columns, rows, truncated) = if let (true, Some(stats)) = (has_stats, stats) {
-        let (columns, rows) = stats_rows(stats);
-        let truncated =
-            stats.get("tooManyResults").is_some_and(Json::is_true) || rows.len() > limit;
-        (columns, rows, truncated)
-    } else {
-        let mut raw = answer.get("events");
-        if let Some(inner @ Json::Object(_)) = raw {
-            raw = inner.get("events");
+/// An answer's `stats`.
+#[derive(Default, Deserialize)]
+struct Stats {
+    #[serde(default)]
+    results: StatResults,
+    #[serde(default, rename = "tooManyResults", deserialize_with = "lenient")]
+    too_many_results: bool,
+}
+
+/// The `results` of the statistics: a list, or what else Google wrote.
+#[derive(Default, Deserialize)]
+#[serde(untagged)]
+enum StatResults {
+    /// A list; each item an object, or not a column.
+    Items(Vec<Lenient<Option<Obj<StatColumn>>>>),
+    /// Anything else, which is a result if it holds something.
+    Other(Json),
+    /// No such member.
+    #[default]
+    Absent,
+}
+
+impl StatResults {
+    /// Whether the member holds something, as `Json::is_filled` says.
+    fn is_filled(&self) -> bool {
+        match self {
+            Self::Items(items) => !items.is_empty(),
+            Self::Other(other) => other.is_filled(),
+            Self::Absent => false,
         }
-        let rows: Vec<Row> = match raw {
-            Some(Json::Array(items)) => items
-                .iter()
-                .filter_map(|item| {
-                    let event = match item.get("udm") {
-                        Some(udm @ Json::Object(_)) => udm,
-                        _ => item,
-                    };
-                    event.as_object().map(flatten)
-                })
-                .collect(),
-            _ => Vec::new(),
+    }
+}
+
+/// One column of the statistics.
+#[derive(Default, Deserialize)]
+struct StatColumn {
+    #[serde(default)]
+    column: Member,
+    #[serde(default, deserialize_with = "lenient")]
+    values: Vec<Json>,
+}
+
+/// An answer's `events`: the list, or an object holding it.
+#[derive(Default, Deserialize)]
+#[serde(untagged)]
+enum Events {
+    /// The events.
+    List(Vec<Json>),
+    /// An object whose own `events` are the list.
+    Nested(Obj<NestedEvents>),
+    /// Anything else: no events.
+    Other(serde::de::IgnoredAny),
+    /// No such member.
+    #[default]
+    Absent,
+}
+
+/// The object an answer's `events` may be.
+#[derive(Default, Deserialize)]
+struct NestedEvents {
+    #[serde(default, deserialize_with = "lenient")]
+    events: Vec<Json>,
+}
+
+impl Stats {
+    fn rows(self) -> (Vec<QueryColumn>, Vec<Row>) {
+        let StatResults::Items(items) = self.results else {
+            return (Vec::new(), Vec::new());
         };
-        let columns = columns_of(&rows[..rows.len().min(limit)]);
-        let truncated =
-            answer.get("moreDataAvailable").is_some_and(Json::is_true) || rows.len() > limit;
-        (columns, rows, truncated)
-    };
-    QueryOutcome {
-        columns,
-        rows: rows.into_iter().take(limit).collect(),
-        truncated,
-        warnings: if truncated {
-            vec![TRUNCATED.to_owned()]
-        } else {
-            Vec::new()
-        },
-        language: Some("yaral".to_owned()),
-        ..QueryOutcome::default()
+        let results: Vec<StatColumn> = items
+            .into_iter()
+            .filter_map(|item| item.0)
+            .map(|Obj(column)| column)
+            .collect();
+        let columns: Vec<QueryColumn> = results
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                QueryColumn::named(
+                    item.column
+                        .get()
+                        .filter(|value| value.is_filled())
+                        .map_or_else(|| format!("column_{index}"), Json::to_text),
+                )
+            })
+            .collect();
+        let count = results
+            .iter()
+            .map(|item| item.values.len())
+            .max()
+            .unwrap_or(0);
+        let rows = (0..count)
+            .map(|index| {
+                let mut row = Object::new();
+                for (column, item) in columns.iter().zip(&results) {
+                    row.insert(
+                        column.name.clone(),
+                        item.values.get(index).map_or(Json::Null, cell_value),
+                    );
+                }
+                row
+            })
+            .collect();
+        (columns, rows)
+    }
+}
+
+impl UdmSearch {
+    /// The answer as rows: its events, or its statistics.
+    pub fn into_outcome(self, limit: usize) -> QueryOutcome {
+        let (columns, rows, truncated) = match self.stats {
+            Some(stats) if stats.results.is_filled() => {
+                let too_many = stats.too_many_results;
+                let (columns, rows) = stats.rows();
+                let truncated = too_many || rows.len() > limit;
+                (columns, rows, truncated)
+            }
+            _ => {
+                let events = match self.events {
+                    Events::List(items) => items,
+                    Events::Nested(Obj(nested)) => nested.events,
+                    Events::Other(_) | Events::Absent => Vec::new(),
+                };
+                let rows: Vec<Row> = events
+                    .iter()
+                    .filter_map(|item| {
+                        let event = match item.get("udm") {
+                            Some(udm @ Json::Object(_)) => udm,
+                            _ => item,
+                        };
+                        event.as_object().map(flatten)
+                    })
+                    .collect();
+                let columns = columns_of(&rows[..rows.len().min(limit)]);
+                let truncated = self.more_data_available || rows.len() > limit;
+                (columns, rows, truncated)
+            }
+        };
+        QueryOutcome {
+            columns,
+            rows: rows.into_iter().take(limit).collect(),
+            truncated,
+            warnings: if truncated {
+                vec![TRUNCATED.to_owned()]
+            } else {
+                Vec::new()
+            },
+            language: Some("yaral".to_owned()),
+            ..QueryOutcome::default()
+        }
+    }
+
+    /// The answer a `Json` holds; empty for JSON of another shape.
+    pub(crate) fn from_json(answer: &Json) -> Self {
+        crate::reply::read_json(answer)
     }
 }
 
@@ -173,7 +254,7 @@ mod tests {
                 {"name": "e2", "udm": {"metadata": {"eventType": "PROCESS_LAUNCH"}}}]},
                "moreDataAvailable": false}"#,
         );
-        let outcome = search_result(&answer, 1);
+        let outcome = UdmSearch::from_json(&answer).into_outcome(1);
         assert_eq!(outcome.rows.len(), 1);
         assert!(outcome.truncated);
         assert_eq!(outcome.warnings, [TRUNCATED]);
@@ -183,7 +264,7 @@ mod tests {
             .map(|column| column.name.as_str())
             .collect();
         assert_eq!(names, ["metadata.eventType", "principal.ip"]);
-        let all = search_result(&answer, 5);
+        let all = UdmSearch::from_json(&answer).into_outcome(5);
         assert!(!all.truncated);
         assert_eq!(all.language.as_deref(), Some("yaral"));
     }
@@ -196,7 +277,7 @@ mod tests {
                 {"column": "attempts", "values": [{"value": {"int64Val": "12"}}]},
                 {"values": [{"list": {"values": [{"value": {"stringVal": "a"}}, {"stringVal": "b"}]}}]}]}}"#,
         );
-        let outcome = search_result(&answer, 10);
+        let outcome = UdmSearch::from_json(&answer).into_outcome(10);
         let names: Vec<&str> = outcome
             .columns
             .iter()
@@ -216,8 +297,13 @@ mod tests {
         let many = json(
             r#"{"stats": {"results": [{"column": "c", "values": []}], "tooManyResults": true}}"#,
         );
-        assert!(search_result(&many, 10).truncated);
-        assert!(search_result(&json("{}"), 10).rows.is_empty());
+        assert!(UdmSearch::from_json(&many).into_outcome(10).truncated);
+        assert!(
+            UdmSearch::from_json(&json("{}"))
+                .into_outcome(10)
+                .rows
+                .is_empty()
+        );
     }
 
     #[test]
@@ -243,5 +329,100 @@ mod tests {
         );
         request.limit = 50_000;
         assert_eq!(params(&request)[4].1, "10000");
+    }
+
+    /// An answer as rows: the columns' names, each row's compact JSON, and
+    /// whether it is cut.
+    fn found(text: &str, limit: usize) -> (Vec<String>, Vec<String>, bool) {
+        let outcome = UdmSearch::from_json(&json(text)).into_outcome(limit);
+        (
+            outcome
+                .columns
+                .into_iter()
+                .map(|column| column.name)
+                .collect(),
+            outcome
+                .rows
+                .into_iter()
+                .map(|row| Json::Object(row).to_compact())
+                .collect(),
+            outcome.truncated,
+        )
+    }
+
+    #[test]
+    fn a_search_answer_reads_odd_shapes_as_it_always_did() {
+        for body in [
+            "[]",
+            "null",
+            "7",
+            r#""x""#,
+            "{}",
+            r#"{"events":5,"stats":5}"#,
+        ] {
+            assert_eq!(found(body, 10), (vec![], vec![], false), "{body}");
+        }
+        // Events: a list, or an object holding one; udm or the item itself;
+        // what is no object is skipped.
+        let (columns, rows, cut) = found(
+            r#"{"events":[{"udm":{"a":1}},{"b":{"c":2}},{"udm":5},{"udm":[1]},7,null,"x",[],{"udm":{"a":3}}],
+                "moreDataAvailable":true}"#,
+            10,
+        );
+        assert_eq!(columns, ["a", "b.c", "udm"]);
+        assert_eq!(rows.len(), 5);
+        assert!(cut);
+        assert_eq!(
+            found(r#"{"events":{"events":[{"a":1},{"a":2}]}}"#, 1),
+            (vec!["a".into()], vec![r#"{"a":1}"#.into()], true)
+        );
+        assert_eq!(
+            found(r#"{"events":{"events":{"a":1}}}"#, 5),
+            (vec![], vec![], false)
+        );
+        assert_eq!(
+            found(r#"{"events":{"other":[{"a":1}]}}"#, 5),
+            (vec![], vec![], false)
+        );
+        // `moreDataAvailable` is true only as a boolean.
+        assert!(!found(r#"{"events":[{"a":1}],"moreDataAvailable":"true"}"#, 5).2);
+        // Statistics win when their results hold something.
+        let stats =
+            |results: &str| format!(r#"{{"events":[{{"a":1}}],"stats":{{"results":{results}}}}}"#);
+        assert_eq!(found(&stats("[]"), 5).1, [r#"{"a":1}"#]);
+        assert_eq!(found(&stats("null"), 5).1, [r#"{"a":1}"#]);
+        assert_eq!(found(&stats("5"), 5), (vec![], vec![], false));
+        assert_eq!(found(&stats(r#""x""#), 5), (vec![], vec![], false));
+        assert_eq!(found(&stats("[1,null]"), 5), (vec![], vec![], false));
+        let (columns, rows, cut) = found(
+            r#"{"stats":{"results":[{"column":"a","values":[1,{"value":{"x":2}},{"list":{"values":[3]}},{"p":1,"q":2}]},
+                {"column":7,"values":"no"},{"column":"","values":[null]},"skip",{"values":[]}],"tooManyResults":true}}"#,
+            10,
+        );
+        assert_eq!(columns, ["a", "7", "column_2", "column_3"]);
+        assert_eq!(
+            rows,
+            [
+                r#"{"a":1,"7":null,"column_2":null,"column_3":null}"#,
+                r#"{"a":2,"7":null,"column_2":null,"column_3":null}"#,
+                r#"{"a":[3],"7":null,"column_2":null,"column_3":null}"#,
+                r#"{"a":{"p":1,"q":2},"7":null,"column_2":null,"column_3":null}"#,
+            ]
+        );
+        assert!(cut);
+        assert!(
+            !found(
+                r#"{"stats":{"results":[{"column":"a","values":[1]}],"tooManyResults":"true"}}"#,
+                5
+            )
+            .2
+        );
+        assert!(
+            found(
+                r#"{"stats":{"results":[{"column":"a","values":[1,2]}]}}"#,
+                1
+            )
+            .2
+        );
     }
 }

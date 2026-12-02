@@ -22,7 +22,6 @@ use opentide_cli::env::Env;
 use opentide_cli::json::{Json, Object};
 use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
-use opentide_connectors::Registry;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -134,6 +133,11 @@ fn deploy(ws: &Path, env: &Env) -> (Sent, String) {
         ..deploy_send::Args::default()
     };
     let never = || false;
+    // The registry holds the run's environment: its Application Default
+    // Credentials are Google SecOps's.
+    let registry = opentide_connectors::builtin_with(
+        &opentide_connectors::Environment::from_pairs(env.iter()),
+    );
     let sent = deploy_send::run(
         &args,
         &deploy_send::Context {
@@ -143,7 +147,7 @@ fn deploy(ws: &Path, env: &Env) -> (Sent, String) {
             proxy: None,
             interrupted: &never,
             now: jiff::Timestamp::from_second(1_800_000_000).unwrap(),
-            registry: &Registry::new(),
+            registry: &registry,
             lines: Lines {
                 sink: Arc::new(Mutex::new(buffer.clone())),
                 console: Console {
