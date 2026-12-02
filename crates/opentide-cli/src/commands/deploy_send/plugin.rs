@@ -4,9 +4,8 @@
 
 use opentide_compile::Json as CJson;
 use opentide_compile::strategy::StatusStrategy;
+use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
-use opentide_connectors::credentials::Mode as Resolve;
-use opentide_connectors::{ConnectorError, HttpClient, Tenant};
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, raised, scoped,
@@ -68,32 +67,6 @@ impl Sender<'_, '_> {
             }
         }
         Ok(())
-    }
-
-    /// A plugin tenant's connection: every `$NAME` of its setup must be set,
-    /// since no built-in check names the keys a plugin reads.
-    pub(super) fn connect_plugin(
-        &self,
-        platform: &str,
-        batch: &Batch,
-    ) -> Result<Connection, Raised> {
-        let tenant = Tenant::from_setup(
-            platform,
-            &batch.tenant.name,
-            &batch.tenant.setup,
-            &self.environment,
-            Resolve::Required,
-            &opentide_connectors::HttpSettings::default(),
-        )
-        .map_err(|error| Raised::new(error.to_string()))?;
-        let http = HttpClient::new(
-            &tenant.label,
-            &tenant.http,
-            &self.environment,
-            self.cx.proxy,
-        )
-        .map_err(|error| Raised::new(error.to_string()))?;
-        Ok(Connection::new(tenant, http))
     }
 
     /// One rule on a plugin's tenant: the request the plugin receives (its

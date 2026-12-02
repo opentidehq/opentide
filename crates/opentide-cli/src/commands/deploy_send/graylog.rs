@@ -6,6 +6,7 @@ use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, Operation,
 };
+use opentide_connectors::graylog::Graylog;
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
@@ -31,7 +32,6 @@ impl Sender<'_, '_> {
     /// One tenant's rules of [`graylog`](Self::graylog).
     fn graylog_tenant(&mut self, batch: &Batch, log: &mut DeployLog<'_>) -> Result<(), Raised> {
         const PLATFORM: &str = PlatformId::Graylog.as_str();
-        use opentide_connectors::graylog::Client;
         let tenant = batch.tenant.name.clone();
         let planned = self.screen(PLATFORM, batch, log);
         if planned.is_empty() {
@@ -42,16 +42,26 @@ impl Sender<'_, '_> {
         };
         // The version is read once, before any write. A refused token, an
         // unsupported version or an unreachable tenant stops the tenant.
-        let client = Client::new(self.context(&connection));
-        let version = match self.block(async { Ok(client.version().await?) }) {
+        let context = self.context(&connection);
+        let version = match self.block(async { Ok(Graylog::read_version(context).await) }) {
             Ok(Ok(version)) => version,
             Ok(Err(error)) => {
-                let code = if error.forbidden() {
-                    "graylog_forbidden"
-                } else {
-                    tenant_codes::GRAYLOG.request_failed
+                // A refused read has its own code and reason; any other
+                // failure is named by the connector error it came from.
+                let (code, reason) = match error.connector.as_deref() {
+                    None => (error.failure.code, error.failure.message.clone()),
+                    Some(connector) => {
+                        let code = match connector {
+                            ConnectorError::Refused { .. } => "graylog_version_unsupported",
+                            ConnectorError::Authentication { .. } => {
+                                "graylog_tenant_unauthenticated"
+                            }
+                            _ => tenant_codes::GRAYLOG.unreachable,
+                        };
+                        (code, connector.text())
+                    }
                 };
-                self.unusable(PLATFORM, Some(&tenant), &error.reason());
+                self.unusable(PLATFORM, Some(&tenant), &reason);
                 log.unreached_on(
                     PLATFORM,
                     &tenant,
@@ -61,19 +71,17 @@ impl Sender<'_, '_> {
                 tracing::error!(
                     tenant = tenant.as_str(),
                     code,
-                    error = error.reason().as_str(),
+                    error = reason.as_str(),
                     critical = true,
                     "graylog_tenant_deployment_failed"
                 );
                 return Ok(());
             }
             Err(error) => {
-                let code = match &error {
-                    ConnectorError::Refused { .. } => "graylog_version_unsupported",
-                    ConnectorError::Authentication { .. } => "graylog_tenant_unauthenticated",
-                    _ => tenant_codes::GRAYLOG.unreachable,
-                };
-                self.unusable(PLATFORM, Some(&tenant), &error.text());
+                // The run stopped under the read (an interrupt, a runtime
+                // that is gone): the tenant is unreachable.
+                let text = error.text();
+                self.unusable(PLATFORM, Some(&tenant), &text);
                 log.unreached_on(
                     PLATFORM,
                     &tenant,
@@ -82,8 +90,8 @@ impl Sender<'_, '_> {
                 );
                 tracing::error!(
                     tenant = tenant.as_str(),
-                    code,
-                    error = error.text().as_str(),
+                    code = tenant_codes::GRAYLOG.unreachable,
+                    error = text.as_str(),
                     critical = true,
                     "graylog_tenant_deployment_failed"
                 );
@@ -238,7 +246,7 @@ impl Sender<'_, '_> {
     ) -> Result<bool, Raised> {
         const PLATFORM: &str = PlatformId::Graylog.as_str();
         // The version is read: the deployer reads it no more.
-        let graylog = opentide_connectors::graylog::Graylog::on_version(version);
+        let graylog = Graylog::on_version(version);
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
         // A strategy screening missed fails the rule, as on the other
