@@ -56,7 +56,7 @@ crate depends on it.
   site. `sha256_hex` and its `sha2` dependency are behind the
   opt-in `digest` feature, which only opentide-cli and xtask turn on: the engines, the facade and
   the hosts never build `sha2` (`cargo tree -p opentide-wasm -i sha2` prints nothing).
-- Read a YAML tree through `tree` (`Node<'a>`, `NodeRef`, `Builder`), build one by hand only with `tree::Builder`, and never match on `node::Node`/`node::Value`'s fields in a new place: ADR 0019 replaces that storage with an arena (#1595).
+- A YAML document is one arena per file (ADR 0019): `node::load` writes it, `tree` reads it (`Node<'a>`, a `Copy` handle, and `NodeRef`, an owning one that pins the whole document). Build a tree by hand only with `tree::Builder` (`graft` copies a subtree, aliases shared); a tree is never changed in place. A retained `NodeRef` keeps its document's nodes, text and source alive: keep one only where the node must outlive the call.
 - YAML is read with `node` only: never `serde_yaml`, `serde_yml` or a second parser (#850).
   What it reads differently from the retired Python models is `crates/opentide-schema/YAML.md`.
 - Codes, severities, field paths and position rules are invariant 3 of the plan: a change is a recorded decision, not a refactor.

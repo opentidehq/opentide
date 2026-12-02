@@ -12,7 +12,7 @@
 //! ([`YamlNode::scalar_text`]).
 
 use opentide_core::node::{self, Mark};
-use opentide_core::tree::{Builder, Items, Node, NodeRef, Scalar, Value};
+use opentide_core::tree::{Items, Node, NodeRef, Value};
 
 /// The root of `source`, read as an object file is (a leading byte order
 /// mark is dropped); a stream with no document (empty, or only comments) is
@@ -24,18 +24,9 @@ pub(crate) fn parse(source: &str) -> Option<NodeRef> {
 
 /// The root of a parsed `document`: `null` for an empty one.
 pub(crate) fn root_of(document: &node::Document) -> NodeRef {
-    document.root_ref().unwrap_or_else(null_root)
-}
-
-/// A `null` node at the start of the text, alone in its tree.
-#[expect(
-    clippy::expect_used,
-    reason = "a builder given one scalar and no collection cannot fail"
-)]
-fn null_root() -> NodeRef {
-    let mut builder = Builder::new();
-    builder.at(Mark::default()).scalar(Scalar::Null);
-    builder.finish().expect("one scalar is a tree")
+    document
+        .root_ref()
+        .unwrap_or_else(|| NodeRef::null_at(Mark::default()))
 }
 
 /// What the engine reads of a node. An extension trait, not an abstraction

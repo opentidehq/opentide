@@ -77,6 +77,7 @@ fn kind_name(kind: LoadErrorKind) -> &'static str {
         LoadErrorKind::TooDeep => "too_deep",
         LoadErrorKind::AliasExpansion => "alias_expansion",
         LoadErrorKind::OutOfRange => "out_of_range",
+        LoadErrorKind::TooLarge => "too_large",
     }
 }
 

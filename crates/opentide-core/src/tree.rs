@@ -1,26 +1,493 @@
-//! Reading and building the YAML node tree through handles (ADR 0019, #1595).
+//! The YAML node tree: one arena per document, read and built through handles (ADR 0019,
+//! #1595).
 //!
-//! [`Node`] is a `Copy` borrowed handle on one node of a [`crate::node::Document`]'s tree;
-//! [`NodeRef`] is an owning one, for code that keeps a subtree past the call that found it (the
-//! workspace index, the Tide objects, `Any`); [`Builder`] is the one way to make a tree by hand
-//! (the TOML reader, the models' `Any`, migrations, tests).
+//! A tree holds three buffers and no pointers to its own nodes: one 40-byte record per node,
+//! the children of every collection (a sequence's items, then a mapping's key and value
+//! alternating, so a collection is one contiguous slice), and one string buffer for every string
+//! scalar and written text. A document is therefore a handful of allocations however many nodes
+//! it holds, and freeing it is close to free (#1071).
 //!
-//! Callers read a tree only through these types, never through its storage, so the storage can
-//! change (from one `Arc` per node to one arena per document) without another edit to them.
+//! [`Node`] is a `Copy` borrowed handle on one node; [`NodeRef`] is an owning one, for code that
+//! keeps a subtree past the call that found it (the workspace index, the Tide objects, `Any`): it
+//! pins the whole document. [`Builder`] is the one way to make a tree by hand (the TOML reader,
+//! the models' `Any`, migrations, tests); the YAML loader writes the same arena
+//! ([`crate::node::load`]).
+//!
+//! An alias reuses its anchor's node, so a tree is a DAG and a tree of aliases costs one node per
+//! anchor. Trees are immutable: a changed tree is a new tree, made with [`Builder::graft`] for
+//! what it keeps.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use crate::node::{self as storage, Mark};
+use crate::node::Mark;
+
+/// A node's index in its tree's records.
+type NodeId = u32;
+
+// The kinds a record holds, in its low four bits.
+const NULL: u32 = 0;
+const BOOL: u32 = 1;
+const INT: u32 = 2;
+const FLOAT: u32 = 3;
+const STR: u32 = 4;
+const DATETIME: u32 = 5;
+const SEQ: u32 = 6;
+const MAP: u32 = 7;
+const KIND_MASK: u32 = 0b1111;
+/// Set on a node an alias refers to, so a copy keeps it shared.
+const SHARED: u32 = 1 << 4;
+const WRITTEN_SHIFT: u32 = 5;
+/// The longest written text a record holds: 27 bits.
+const MAX_WRITTEN: u32 = (1 << (32 - WRITTEN_SHIFT)) - 1;
+/// No written text.
+const NO_WRITTEN: u32 = u32::MAX;
+
+/// One node: what it holds and where it is. 40 bytes, where an `Arc<Node>` took 88 and an
+/// allocation of its own.
+#[derive(Clone, Copy, Debug)]
+struct Rec {
+    /// The `i64`, the `f64`'s bits, a boolean, a string's `(offset, len)` in the text, or a
+    /// collection's `(first, len)` in the children (a mapping's `len` counts entries).
+    payload: u64,
+    start: Mark,
+    end: Mark,
+    /// The kind, the shared flag and the written text's length.
+    meta: u32,
+    /// Where the written text starts in the text buffer, or [`NO_WRITTEN`].
+    written: u32,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Rec>() == 40);
+
+/// The two `u32`s of a payload, as indexes.
+fn pair(payload: u64) -> (usize, usize) {
+    let half = |bits: u64| u32::try_from(bits & u64::from(u32::MAX)).unwrap_or(0) as usize;
+    (half(payload >> 32), half(payload))
+}
+
+fn pack(first: u32, len: u32) -> u64 {
+    (u64::from(first) << 32) | u64::from(len)
+}
+
+/// A tree past what its `u32` indexes hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Overflow;
+
+/// `n` as an index, below `u32::MAX` (kept free as "none").
+fn small(n: usize) -> Result<u32, Overflow> {
+    u32::try_from(n)
+        .ok()
+        .filter(|&n| n != u32::MAX)
+        .ok_or(Overflow)
+}
+
+/// One document's nodes, and the text they were read from.
+#[derive(Default)]
+pub(crate) struct Tree {
+    recs: Vec<Rec>,
+    kids: Vec<NodeId>,
+    text: String,
+    pub(crate) root: Option<NodeId>,
+    /// The text the document was read from, without its BOM; empty for a tree built by hand.
+    pub(crate) source: String,
+    /// Byte ranges of the source's lines, computed once: every error's span reads one.
+    pub(crate) lines: Vec<(usize, usize)>,
+    /// Each line as characters, made the first time a span reads it, so many errors on one
+    /// long line (a flow mapping) read it once.
+    pub(crate) line_chars: Vec<OnceLock<Box<[char]>>>,
+}
+
+impl Tree {
+    fn rec(&self, id: NodeId) -> &Rec {
+        &self.recs[id as usize]
+    }
+
+    fn kind(&self, id: NodeId) -> u32 {
+        self.rec(id).meta & KIND_MASK
+    }
+
+    fn string(&self, (offset, len): (usize, usize)) -> &str {
+        self.text.get(offset..offset + len).unwrap_or_default()
+    }
+
+    fn children(&self, id: NodeId) -> &[NodeId] {
+        let rec = self.rec(id);
+        let (first, len) = pair(rec.payload);
+        let len = if rec.meta & KIND_MASK == MAP {
+            len * 2
+        } else {
+            len
+        };
+        self.kids.get(first..first + len).unwrap_or_default()
+    }
+
+    /// Sets the source and its line tables.
+    pub(crate) fn set_source(&mut self, source: String) {
+        self.lines = crate::node::split_lines(&source);
+        self.line_chars = std::iter::repeat_with(OnceLock::new)
+            .take(self.lines.len())
+            .collect();
+        self.source = source;
+    }
+
+    /// The nodes alone, without a source, rooted at `root`.
+    pub(crate) fn nodes_at(&self, root: NodeId) -> Self {
+        Self {
+            recs: self.recs.clone(),
+            kids: self.kids.clone(),
+            text: self.text.clone(),
+            root: Some(root),
+            ..Self::default()
+        }
+    }
+
+    /// The bytes the node buffers hold.
+    #[cfg(test)]
+    fn capacity_bytes(&self) -> usize {
+        self.recs.capacity() * std::mem::size_of::<Rec>()
+            + self.kids.capacity() * std::mem::size_of::<NodeId>()
+            + self.text.capacity()
+    }
+}
+
+impl fmt::Debug for Tree {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tree")
+            .field("nodes", &self.recs.len())
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A scalar for [`Builder::scalar`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scalar<'a> {
+    /// `null`.
+    Null,
+    /// `true` or `false`.
+    Bool(bool),
+    /// An integer.
+    Int(i64),
+    /// A floating-point number.
+    Float(f64),
+    /// A string.
+    Str(&'a str),
+    /// A TOML date-time, as written.
+    Datetime(&'a str),
+}
+
+/// Writes a tree's records: the YAML loader and [`Builder`] both write through it. Children are
+/// collected on a scratch stack and moved, contiguous, into the children buffer when their
+/// collection closes.
+#[derive(Default)]
+pub(crate) struct Writer {
+    tree: Tree,
+    stack: Vec<NodeId>,
+}
+
+impl Writer {
+    /// A writer with room for the nodes of a document of `source_len` bytes: the bench workspace
+    /// holds about one node per 15 bytes, so the buffers do not grow by doubling.
+    pub(crate) fn for_source(source_len: usize) -> Self {
+        let mut writer = Self::default();
+        writer.tree.recs.reserve(source_len / 12);
+        writer.tree.kids.reserve(source_len / 12);
+        writer.tree.text.reserve(source_len / 2);
+        writer
+    }
+
+    /// `text`, appended to the text buffer: its offset and length.
+    pub(crate) fn push_text(&mut self, text: &str) -> Result<(u32, u32), Overflow> {
+        let offset = small(self.tree.text.len())?;
+        let len = small(text.len())?;
+        small(self.tree.text.len() + text.len())?;
+        self.tree.text.push_str(text);
+        Ok((offset, len))
+    }
+
+    /// The text at `range` of the text buffer.
+    pub(crate) fn text(&self, (offset, len): (u32, u32)) -> &str {
+        self.tree.string((offset as usize, len as usize))
+    }
+
+    /// A scalar's kind and payload, its string written into the text buffer.
+    fn encode(&mut self, scalar: Scalar<'_>) -> Result<(u32, u64), Overflow> {
+        Ok(match scalar {
+            Scalar::Null => (NULL, 0),
+            Scalar::Bool(flag) => (BOOL, u64::from(flag)),
+            Scalar::Int(integer) => (INT, u64::from_ne_bytes(integer.to_ne_bytes())),
+            Scalar::Float(float) => (FLOAT, float.to_bits()),
+            Scalar::Str(text) => {
+                let (offset, len) = self.push_text(text)?;
+                (STR, pack(offset, len))
+            }
+            Scalar::Datetime(text) => {
+                let (offset, len) = self.push_text(text)?;
+                (DATETIME, pack(offset, len))
+            }
+        })
+    }
+
+    fn record(
+        &mut self,
+        kind: u32,
+        payload: u64,
+        start: Mark,
+        end: Mark,
+        written: Option<(u32, u32)>,
+    ) -> Result<NodeId, Overflow> {
+        let id = small(self.tree.recs.len())?;
+        let (written, written_len) = match written {
+            Some((offset, len)) if len <= MAX_WRITTEN => (offset, len),
+            Some(_) => return Err(Overflow),
+            None => (NO_WRITTEN, 0),
+        };
+        self.tree.recs.push(Rec {
+            payload,
+            start,
+            end,
+            meta: kind | (written_len << WRITTEN_SHIFT),
+            written,
+        });
+        Ok(id)
+    }
+
+    /// A scalar node, with its written text (a range [`Self::push_text`] returned).
+    pub(crate) fn scalar(
+        &mut self,
+        scalar: Scalar<'_>,
+        start: Mark,
+        end: Mark,
+        written: Option<(u32, u32)>,
+    ) -> Result<NodeId, Overflow> {
+        let (kind, payload) = self.encode(scalar)?;
+        self.record(kind, payload, start, end, written)
+    }
+
+    /// A string node whose text is `range` of the text buffer, already written.
+    pub(crate) fn string_at(
+        &mut self,
+        (offset, len): (u32, u32),
+        start: Mark,
+        end: Mark,
+    ) -> Result<NodeId, Overflow> {
+        self.record(STR, pack(offset, len), start, end, None)
+    }
+
+    /// Where the children of a collection opened now start on the scratch stack.
+    pub(crate) fn begin(&self) -> usize {
+        self.stack.len()
+    }
+
+    /// How many children the collection opened at `base` holds so far.
+    pub(crate) fn pending(&self, base: usize) -> usize {
+        self.stack.len().saturating_sub(base)
+    }
+
+    /// `id` as the next child of the collection open.
+    pub(crate) fn push_child(&mut self, id: NodeId) {
+        self.stack.push(id);
+    }
+
+    /// Whether `id` is a sequence or a mapping.
+    pub(crate) fn is_collection(&self, id: NodeId) -> bool {
+        matches!(self.tree.kind(id), SEQ | MAP)
+    }
+
+    /// The value of the scalar `id`, while the tree is written: what a key is compared by.
+    pub(crate) fn key(&self, id: NodeId) -> Option<KeyRef<'_>> {
+        let rec = self.tree.rec(id);
+        Some(match rec.meta & KIND_MASK {
+            NULL => KeyRef::Null,
+            BOOL => KeyRef::Bool(rec.payload != 0),
+            INT => KeyRef::Int(i64::from_ne_bytes(rec.payload.to_ne_bytes())),
+            FLOAT => KeyRef::Float(rec.payload),
+            STR => KeyRef::Str(self.tree.string(pair(rec.payload))),
+            _ => return None,
+        })
+    }
+
+    /// Where the node `id` starts.
+    pub(crate) fn start(&self, id: NodeId) -> Mark {
+        self.tree.rec(id).start
+    }
+
+    /// Closes the collection opened at `base`: a mapping when `map`.
+    pub(crate) fn close(
+        &mut self,
+        map: bool,
+        base: usize,
+        start: Mark,
+        end: Mark,
+    ) -> Result<NodeId, Overflow> {
+        let first = small(self.tree.kids.len())?;
+        let count = self.pending(base);
+        small(self.tree.kids.len() + count)?;
+        self.tree.kids.extend(self.stack.drain(base..));
+        let (kind, len) = if map {
+            (MAP, small(count / 2)?)
+        } else {
+            (SEQ, small(count)?)
+        };
+        self.record(kind, pack(first, len), start, end, None)
+    }
+
+    /// Marks `id` shared: an alias refers to it.
+    pub(crate) fn share(&mut self, id: NodeId) {
+        if let Some(rec) = self.tree.recs.get_mut(id as usize) {
+            rec.meta |= SHARED;
+        }
+    }
+
+    /// The tree, its buffers cut to what they hold.
+    pub(crate) fn finish(mut self, root: Option<NodeId>) -> Tree {
+        self.tree.root = root;
+        self.tree.recs.shrink_to_fit();
+        self.tree.kids.shrink_to_fit();
+        self.tree.text.shrink_to_fit();
+        self.tree
+    }
+
+    /// Copies `node`, of another tree, as a new node of this one, without recursion. A shared
+    /// node (an anchor) is copied once per `memo`, so a DAG stays a DAG and the copy is as small
+    /// as the original; a node no alias shares is copied without a lookup.
+    fn copy(
+        &mut self,
+        node: Node<'_>,
+        memo: &mut HashMap<(usize, NodeId), NodeId>,
+    ) -> Result<NodeId, Overflow> {
+        /// A collection being copied: its node, its next child, and its base on the stack.
+        struct Open {
+            id: NodeId,
+            next: usize,
+            base: usize,
+        }
+        let tree: &Tree = node.tree;
+        let key = |id: NodeId| (std::ptr::from_ref(tree) as usize, id);
+        let mut open: Vec<Open> = Vec::new();
+        let mut current = node.id;
+        loop {
+            let rec = *tree.rec(current);
+            let shared = rec.meta & SHARED != 0;
+            let mut finished = match memo.get(&key(current)) {
+                Some(&copied) if shared => Some(copied),
+                _ if matches!(rec.meta & KIND_MASK, SEQ | MAP) => {
+                    open.push(Open {
+                        id: current,
+                        next: 0,
+                        base: self.begin(),
+                    });
+                    None
+                }
+                _ => {
+                    let copied = self.copy_scalar(tree, &rec)?;
+                    if shared {
+                        memo.insert(key(current), copied);
+                    }
+                    Some(copied)
+                }
+            };
+            // Attach what is finished; close what has no child left; stop at the next child.
+            loop {
+                if let Some(id) = finished {
+                    if open.is_empty() {
+                        return Ok(id);
+                    }
+                    self.push_child(id);
+                }
+                let Some(top) = open.last_mut() else {
+                    return Err(Overflow);
+                };
+                if let Some(&child) = tree.children(top.id).get(top.next) {
+                    top.next += 1;
+                    current = child;
+                    break;
+                }
+                let (id, base) = (top.id, top.base);
+                open.pop();
+                let rec = *tree.rec(id);
+                let copied = self.close(rec.meta & KIND_MASK == MAP, base, rec.start, rec.end)?;
+                if rec.meta & SHARED != 0 {
+                    self.share(copied);
+                    memo.insert(key(id), copied);
+                }
+                finished = Some(copied);
+            }
+        }
+    }
+
+    fn copy_scalar(&mut self, tree: &Tree, rec: &Rec) -> Result<NodeId, Overflow> {
+        let kind = rec.meta & KIND_MASK;
+        let payload = match kind {
+            STR | DATETIME => {
+                let (offset, len) = self.push_text(tree.string(pair(rec.payload)))?;
+                pack(offset, len)
+            }
+            _ => rec.payload,
+        };
+        let written =
+            match rec.written {
+                NO_WRITTEN => None,
+                offset => Some(self.push_text(
+                    tree.string((offset as usize, (rec.meta >> WRITTEN_SHIFT) as usize)),
+                )?),
+            };
+        let id = self.record(kind, payload, rec.start, rec.end, written)?;
+        if rec.meta & SHARED != 0 {
+            self.share(id);
+        }
+        Ok(id)
+    }
+}
+
+/// A scalar key's identity while a tree is written: two keys are the same key when they are the
+/// same type and value (floats by their bits, so `.nan` equals itself).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum KeyRef<'a> {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(u64),
+    Str(&'a str),
+}
+
+/// A key as YAML 1.2 writes it, as [`Value`]'s `Display` does.
+impl fmt::Display for KeyRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Null => Value::Null.fmt(f),
+            Self::Bool(flag) => Value::Bool(flag).fmt(f),
+            Self::Int(integer) => Value::Int(integer).fmt(f),
+            Self::Float(bits) => Value::Float(f64::from_bits(bits)).fmt(f),
+            Self::Str(text) => f.write_str(text),
+        }
+    }
+}
+
+/// The tree with no node, which empty [`Items`] and [`Entries`] point at.
+fn empty_tree() -> &'static Arc<Tree> {
+    static EMPTY: std::sync::LazyLock<Arc<Tree>> =
+        std::sync::LazyLock::new(|| Arc::new(Tree::default()));
+    &EMPTY
+}
 
 /// A borrowed handle on one node: `Copy`, tied to the tree it reads.
 #[derive(Clone, Copy)]
-pub struct Node<'a>(&'a Arc<storage::Node>);
+pub struct Node<'a> {
+    tree: &'a Arc<Tree>,
+    id: NodeId,
+}
 
 /// A node and the tree that holds it, owned: `Clone` is one reference-count increment, and the
-/// handle is `Send + Sync`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NodeRef(Arc<storage::Node>);
+/// handle is `Send + Sync`. It keeps its whole document alive (nodes, text and source).
+#[derive(Clone)]
+pub struct NodeRef {
+    tree: Arc<Tree>,
+    id: NodeId,
+}
 
 /// A key and its value in a mapping.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,7 +511,9 @@ pub enum Value<'a> {
     Float(f64),
     /// A string: quoted, or plain text no other type takes (dates included).
     Str(&'a str),
-    /// A TOML date-time, as written; only a configuration file holds one.
+    /// A TOML offset date-time, local date-time, local date or local time, as written
+    /// (`1979-05-27T07:32:00Z`). YAML 1.2's core schema has no such type, so only a configuration
+    /// file holds one; a field that takes a string does not take it.
     Datetime(&'a str),
     /// A sequence.
     Seq(Items<'a>),
@@ -52,51 +521,117 @@ pub enum Value<'a> {
     Map(Entries<'a>),
 }
 
+impl Value<'_> {
+    /// The type's name in messages: `null`, `boolean`, `integer`, `float`, `string`, `datetime`,
+    /// `sequence`, `mapping`.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::Bool(_) => "boolean",
+            Self::Int(_) => "integer",
+            Self::Float(_) => "float",
+            Self::Str(_) => "string",
+            Self::Datetime(_) => "datetime",
+            Self::Seq(_) => "sequence",
+            Self::Map(_) => "mapping",
+        }
+    }
+}
+
+/// A scalar as YAML 1.2 writes it (`null`, `true`, `12`, `1.5`, `.inf`, the text); a collection
+/// as `[...]` or `{...}`. A field path holds a key that is not a string this way.
+impl fmt::Display for Value<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Null => f.write_str("null"),
+            Self::Bool(flag) => write!(f, "{flag}"),
+            Self::Int(integer) => write!(f, "{integer}"),
+            Self::Float(float) if float.is_nan() => f.write_str(".nan"),
+            Self::Float(float) if float.is_infinite() => {
+                f.write_str(if *float > 0.0 { ".inf" } else { "-.inf" })
+            }
+            Self::Float(float) => write!(f, "{float:?}"),
+            Self::Str(text) | Self::Datetime(text) => f.write_str(text),
+            Self::Seq(_) => f.write_str("[...]"),
+            Self::Map(_) => f.write_str("{...}"),
+        }
+    }
+}
+
 /// The items of a sequence, in order.
 #[derive(Clone, Copy)]
-pub struct Items<'a>(&'a [Arc<storage::Node>]);
+pub struct Items<'a> {
+    tree: &'a Arc<Tree>,
+    ids: &'a [NodeId],
+}
 
 /// The entries of a mapping, in the document's order.
 #[derive(Clone, Copy)]
-pub struct Entries<'a>(&'a [storage::Entry]);
+pub struct Entries<'a> {
+    tree: &'a Arc<Tree>,
+    /// Each key and its value.
+    ids: &'a [[NodeId; 2]],
+}
 
 impl<'a> Node<'a> {
-    pub(crate) fn new(node: &'a Arc<storage::Node>) -> Self {
-        Self(node)
+    pub(crate) fn new(tree: &'a Arc<Tree>, id: NodeId) -> Self {
+        Self { tree, id }
+    }
+
+    /// The node's index in its tree: what a per-document cache keys a node by.
+    pub(crate) fn id(self) -> NodeId {
+        self.id
+    }
+
+    fn rec(self) -> &'a Rec {
+        let tree: &'a Tree = self.tree;
+        tree.rec(self.id)
     }
 
     /// What the node holds.
     #[must_use]
     pub fn value(self) -> Value<'a> {
-        match &self.0.value {
-            storage::Value::Null => Value::Null,
-            storage::Value::Bool(flag) => Value::Bool(*flag),
-            storage::Value::Int(integer) => Value::Int(*integer),
-            storage::Value::Float(float) => Value::Float(*float),
-            storage::Value::Str(text) => Value::Str(text),
-            storage::Value::Datetime(text) => Value::Datetime(text),
-            storage::Value::Seq(items) => Value::Seq(Items(items)),
-            storage::Value::Map(entries) => Value::Map(Entries(entries)),
+        let tree: &'a Tree = self.tree;
+        let rec = tree.rec(self.id);
+        match rec.meta & KIND_MASK {
+            BOOL => Value::Bool(rec.payload != 0),
+            INT => Value::Int(i64::from_ne_bytes(rec.payload.to_ne_bytes())),
+            FLOAT => Value::Float(f64::from_bits(rec.payload)),
+            STR => Value::Str(tree.string(pair(rec.payload))),
+            DATETIME => Value::Datetime(tree.string(pair(rec.payload))),
+            SEQ => Value::Seq(Items {
+                tree: self.tree,
+                ids: tree.children(self.id),
+            }),
+            MAP => Value::Map(Entries {
+                tree: self.tree,
+                ids: tree.children(self.id).as_chunks::<2>().0,
+            }),
+            _ => Value::Null,
         }
     }
 
     /// Where the node starts (its anchor or tag, when it has one).
     #[must_use]
     pub fn start(self) -> Mark {
-        self.0.start
+        self.rec().start
     }
 
     /// Where it ends: just after a scalar; at the token after a block collection.
     #[must_use]
     pub fn end(self) -> Mark {
-        self.0.end
+        self.rec().end
     }
 
     /// A plain scalar that YAML resolves to null, a boolean or a number, as written (`1.50`,
-    /// `True`, `~`); `None` for a string, a collection and a node no YAML text wrote.
+    /// `True`, `~`, `0x1f`): what a consumer that reads scalars as text, such as Falco,
+    /// receives. `None` for a string, a collection and a node no YAML text wrote.
     #[must_use]
     pub fn text(self) -> Option<&'a str> {
-        self.0.text.as_deref()
+        let tree: &'a Tree = self.tree;
+        let rec = tree.rec(self.id);
+        (rec.written != NO_WRITTEN)
+            .then(|| tree.string((rec.written as usize, (rec.meta >> WRITTEN_SHIFT) as usize)))
     }
 
     /// The text, for a string.
@@ -130,7 +665,7 @@ impl<'a> Node<'a> {
     /// `sequence`, `mapping`.
     #[must_use]
     pub fn type_name(self) -> &'static str {
-        self.0.value.type_name()
+        self.value().type_name()
     }
 
     /// The value of `key` in this mapping (a string key equal to `key`).
@@ -139,7 +674,8 @@ impl<'a> Node<'a> {
         self.entry(key).map(|entry| entry.value)
     }
 
-    /// The entry of `key` in this mapping (a string key equal to `key`).
+    /// The entry of `key` in this mapping (a string key equal to `key`); the first one, in a
+    /// document loaded keeping repeated keys.
     #[must_use]
     pub fn entry(self, key: &str) -> Option<Entry<'a>> {
         self.entries()?
@@ -149,9 +685,12 @@ impl<'a> Node<'a> {
 
     /// Equal in type and value, without the positions or the written text: what two models
     /// holding the same data compare by. The tree is at most [`crate::node::MAX_DEPTH`] deep, so
-    /// the recursion is bounded.
+    /// the recursion is bounded; one node of one tree is equal to itself without a walk.
     #[must_use]
     pub fn same_value(self, other: Node<'_>) -> bool {
+        if self.is_same(other) {
+            return true;
+        }
         match (self.value(), other.value()) {
             (Value::Seq(left), Value::Seq(right)) => {
                 left.len() == right.len()
@@ -171,49 +710,75 @@ impl<'a> Node<'a> {
     /// Whether both handles are one node of one tree: an alias and its anchor are.
     #[must_use]
     pub fn is_same(self, other: Node<'_>) -> bool {
-        Arc::ptr_eq(self.0, other.0)
+        Arc::ptr_eq(self.tree, other.tree) && self.id == other.id
     }
 
-    /// An owning handle on this node.
+    /// An owning handle on this node: it keeps the whole document alive.
     #[must_use]
     pub fn to_ref(self) -> NodeRef {
-        NodeRef(Arc::clone(self.0))
-    }
-
-    /// A handle on a node of the old storage: the bridge for a crate not yet migrated
-    /// (ADR 0019); removed with that storage.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn from_legacy(node: &'a Arc<storage::Node>) -> Self {
-        Self(node)
-    }
-
-    /// The node in the old storage: the bridge for a crate not yet migrated (ADR 0019);
-    /// removed with that storage.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn legacy(self) -> &'a Arc<storage::Node> {
-        self.0
+        NodeRef {
+            tree: Arc::clone(self.tree),
+            id: self.id,
+        }
     }
 }
 
 impl fmt::Debug for Node<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        f.debug_struct("Node")
+            .field("value", &DebugValue(*self))
+            .field("start", &self.start())
+            .field("end", &self.end())
+            .field("text", &self.text())
+            .finish()
     }
 }
 
-/// Equal when the same type and value, positions and written text included.
+/// A node's value as the `Arc<Node>` tree's derived `Debug` wrote it: `Str("x")`, `Seq([..])`,
+/// `Map([Entry { key: .., value: .. }])`.
+struct DebugValue<'a>(Node<'a>);
+
+impl fmt::Debug for DebugValue<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.value() {
+            Value::Null => f.write_str("Null"),
+            Value::Bool(flag) => f.debug_tuple("Bool").field(&flag).finish(),
+            Value::Int(integer) => f.debug_tuple("Int").field(&integer).finish(),
+            Value::Float(float) => f.debug_tuple("Float").field(&float).finish(),
+            Value::Str(text) => f.debug_tuple("Str").field(&text).finish(),
+            Value::Datetime(text) => f.debug_tuple("Datetime").field(&text).finish(),
+            Value::Seq(items) => f.debug_tuple("Seq").field(&items).finish(),
+            Value::Map(entries) => f.debug_tuple("Map").field(&entries).finish(),
+        }
+    }
+}
+
+/// Equal when the same type and value, positions and written text included. One node of one tree
+/// is equal to itself without a walk, so comparing a tree of aliases costs its written nodes.
 impl PartialEq for Node<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+        if self.is_same(*other) {
+            return true;
+        }
+        let (left, right) = (self.rec(), other.rec());
+        left.start == right.start
+            && left.end == right.end
+            && self.text() == other.text()
+            && self.value() == other.value()
     }
 }
 
 /// A scalar as YAML 1.2 writes it; a collection as `[...]` or `{...}`.
 impl fmt::Display for Node<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.value.fmt(f)
+        self.value().fmt(f)
+    }
+}
+
+fn entry_at<'a>(tree: &'a Arc<Tree>, &[key, value]: &'a [NodeId; 2]) -> Entry<'a> {
+    Entry {
+        key: Node { tree, id: key },
+        value: Node { tree, id: value },
     }
 }
 
@@ -221,19 +786,22 @@ impl<'a> Items<'a> {
     /// How many items.
     #[must_use]
     pub fn len(self) -> usize {
-        self.0.len()
+        self.ids.len()
     }
 
-    /// Whether there are none.
+    /// Whether there is none.
     #[must_use]
     pub fn is_empty(self) -> bool {
-        self.0.is_empty()
+        self.ids.is_empty()
     }
 
     /// The item at `index`.
     #[must_use]
     pub fn get(self, index: usize) -> Option<Node<'a>> {
-        self.0.get(index).map(Node::new)
+        self.ids.get(index).map(|&id| Node {
+            tree: self.tree,
+            id,
+        })
     }
 
     /// The first item.
@@ -245,31 +813,67 @@ impl<'a> Items<'a> {
     /// The last item.
     #[must_use]
     pub fn last(self) -> Option<Node<'a>> {
-        self.0.last().map(Node::new)
+        self.len().checked_sub(1).and_then(|last| self.get(last))
     }
 
     /// The items, in order.
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Node<'a>> + ExactSizeIterator {
-        self.0.iter().map(Node::new)
+        self.into_iter()
     }
 }
 
+/// The iterator of [`Items`].
+#[derive(Clone)]
+pub struct ItemsIter<'a> {
+    tree: &'a Arc<Tree>,
+    ids: std::slice::Iter<'a, NodeId>,
+}
+
+impl<'a> Iterator for ItemsIter<'a> {
+    type Item = Node<'a>;
+
+    fn next(&mut self) -> Option<Node<'a>> {
+        self.ids.next().map(|&id| Node {
+            tree: self.tree,
+            id,
+        })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.ids.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for ItemsIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.ids.next_back().map(|&id| Node {
+            tree: self.tree,
+            id,
+        })
+    }
+}
+
+impl ExactSizeIterator for ItemsIter<'_> {}
+
 impl<'a> IntoIterator for Items<'a> {
     type Item = Node<'a>;
-    type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, Arc<storage::Node>>,
-        fn(&'a Arc<storage::Node>) -> Node<'a>,
-    >;
+    type IntoIter = ItemsIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter().map(Node::new as fn(_) -> _)
+        ItemsIter {
+            tree: self.tree,
+            ids: self.ids.iter(),
+        }
     }
 }
 
 /// No items: what a caller reads for a node that is not a sequence.
 impl Default for Items<'_> {
     fn default() -> Self {
-        Self(&[])
+        Self {
+            tree: empty_tree(),
+            ids: &[],
+        }
     }
 }
 
@@ -281,7 +885,7 @@ impl fmt::Debug for Items<'_> {
 
 impl PartialEq for Items<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+        self.len() == other.len() && self.iter().zip(other.iter()).all(|(l, r)| l == r)
     }
 }
 
@@ -289,19 +893,19 @@ impl<'a> Entries<'a> {
     /// How many entries.
     #[must_use]
     pub fn len(self) -> usize {
-        self.0.len()
+        self.ids.len()
     }
 
-    /// Whether there are none.
+    /// Whether there is none.
     #[must_use]
     pub fn is_empty(self) -> bool {
-        self.0.is_empty()
+        self.ids.is_empty()
     }
 
     /// The entry at `index`.
     #[must_use]
     pub fn get(self, index: usize) -> Option<Entry<'a>> {
-        self.0.get(index).map(Self::entry)
+        self.ids.get(index).map(|pair| entry_at(self.tree, pair))
     }
 
     /// The first entry.
@@ -313,37 +917,61 @@ impl<'a> Entries<'a> {
     /// The last entry.
     #[must_use]
     pub fn last(self) -> Option<Entry<'a>> {
-        self.0.last().map(Self::entry)
-    }
-
-    fn entry(entry: &storage::Entry) -> Entry<'_> {
-        Entry {
-            key: Node::new(&entry.key),
-            value: Node::new(&entry.value),
-        }
+        self.len().checked_sub(1).and_then(|last| self.get(last))
     }
 
     /// The entries, in the document's order.
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Entry<'a>> + ExactSizeIterator {
-        self.0.iter().map(Self::entry)
+        self.into_iter()
     }
 }
 
-/// The entries, in the document's order, as [`Entries::iter`] yields them.
+/// The iterator of [`Entries`].
+#[derive(Clone)]
+pub struct EntriesIter<'a> {
+    tree: &'a Arc<Tree>,
+    ids: std::slice::Iter<'a, [NodeId; 2]>,
+}
+
+impl<'a> Iterator for EntriesIter<'a> {
+    type Item = Entry<'a>;
+
+    fn next(&mut self) -> Option<Entry<'a>> {
+        self.ids.next().map(|pair| entry_at(self.tree, pair))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.ids.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for EntriesIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.ids.next_back().map(|pair| entry_at(self.tree, pair))
+    }
+}
+
+impl ExactSizeIterator for EntriesIter<'_> {}
+
 impl<'a> IntoIterator for Entries<'a> {
     type Item = Entry<'a>;
-    type IntoIter =
-        std::iter::Map<std::slice::Iter<'a, storage::Entry>, fn(&'a storage::Entry) -> Entry<'a>>;
+    type IntoIter = EntriesIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter().map(Self::entry as fn(_) -> _)
+        EntriesIter {
+            tree: self.tree,
+            ids: self.ids.iter(),
+        }
     }
 }
 
 /// No entries: what a caller reads for a node that is not a mapping.
 impl Default for Entries<'_> {
     fn default() -> Self {
-        Self(&[])
+        Self {
+            tree: empty_tree(),
+            ids: &[],
+        }
     }
 }
 
@@ -355,64 +983,51 @@ impl fmt::Debug for Entries<'_> {
 
 impl PartialEq for Entries<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+        self.len() == other.len() && self.iter().zip(other.iter()).all(|(l, r)| l == r)
     }
 }
 
 impl NodeRef {
-    pub(crate) fn from_storage(node: Arc<storage::Node>) -> Self {
-        Self(node)
-    }
-
     /// The node, borrowed.
     #[must_use]
     pub fn node(&self) -> Node<'_> {
-        Node::new(&self.0)
+        Node {
+            tree: &self.tree,
+            id: self.id,
+        }
     }
 
     /// A null node at `mark`, alone in its tree: what a missing document reads as.
     #[must_use]
     pub fn null_at(mark: Mark) -> Self {
-        Self(Arc::new(storage::Node {
-            value: storage::Value::Null,
-            start: mark,
-            end: mark,
-            text: None,
-        }))
+        let mut writer = Writer::default();
+        let root = writer.scalar(Scalar::Null, mark, mark, None).ok();
+        Self {
+            tree: Arc::new(writer.finish(root)),
+            id: 0,
+        }
     }
 
-    /// An owning handle on a node of the old storage: the bridge for a crate not yet migrated
-    /// (ADR 0019); removed with that storage.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn from_legacy(node: Arc<storage::Node>) -> Self {
-        Self(node)
+    pub(crate) fn tree(&self) -> &Tree {
+        &self.tree
     }
 
-    /// The node in the old storage: the bridge for a crate not yet migrated (ADR 0019);
-    /// removed with that storage.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn legacy(&self) -> &Arc<storage::Node> {
-        &self.0
+    pub(crate) fn id(&self) -> NodeId {
+        self.id
     }
 }
 
-/// A scalar for [`Builder::scalar`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Scalar<'a> {
-    /// `null`.
-    Null,
-    /// `true` or `false`.
-    Bool(bool),
-    /// An integer.
-    Int(i64),
-    /// A floating-point number.
-    Float(f64),
-    /// A string.
-    Str(&'a str),
-    /// A TOML date-time, as written.
-    Datetime(&'a str),
+impl fmt::Debug for NodeRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("NodeRef").field(&self.node()).finish()
+    }
+}
+
+/// Equal when the nodes are ([`Node`]'s equality).
+impl PartialEq for NodeRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.node() == other.node()
+    }
 }
 
 /// Why a [`Builder`] could not make a tree.
@@ -430,6 +1045,8 @@ pub enum BuildError {
     SecondRoot,
     /// [`Builder::finish`] with no node.
     Empty,
+    /// More nodes, children or text than a tree's `u32` indexes hold.
+    TooLarge,
 }
 
 impl fmt::Display for BuildError {
@@ -441,22 +1058,25 @@ impl fmt::Display for BuildError {
             Self::Unfinished => "a sequence or a mapping is still open",
             Self::SecondRoot => "a tree has one root",
             Self::Empty => "the tree has no node",
+            Self::TooLarge => "the tree is too large",
         })
     }
 }
 
 impl std::error::Error for BuildError {}
 
-enum Open {
-    Seq {
-        start: Mark,
-        items: Vec<Arc<storage::Node>>,
-    },
-    Map {
-        start: Mark,
-        entries: Vec<storage::Entry>,
-        key: Option<Arc<storage::Node>>,
-    },
+impl From<Overflow> for BuildError {
+    fn from(_: Overflow) -> Self {
+        Self::TooLarge
+    }
+}
+
+/// A sequence or a mapping being built: where it starts and where its children start on the
+/// writer's stack.
+struct Open {
+    map: bool,
+    start: Mark,
+    base: usize,
 }
 
 /// Builds a tree by hand, in document order: scalars, and sequences and mappings opened with
@@ -474,10 +1094,13 @@ enum Open {
 /// ```
 #[derive(Default)]
 pub struct Builder {
+    writer: Writer,
     open: Vec<Open>,
-    root: Option<Arc<storage::Node>>,
+    root: Option<NodeId>,
     error: Option<BuildError>,
     mark: Mark,
+    /// The shared nodes grafted so far, by their tree and id, so a DAG stays a DAG.
+    copies: HashMap<(usize, NodeId), NodeId>,
 }
 
 impl Builder {
@@ -508,78 +1131,55 @@ impl Builder {
         end: Mark,
         text: Option<&str>,
     ) -> &mut Self {
-        let value = match scalar {
-            Scalar::Null => storage::Value::Null,
-            Scalar::Bool(flag) => storage::Value::Bool(flag),
-            Scalar::Int(integer) => storage::Value::Int(integer),
-            Scalar::Float(float) => storage::Value::Float(float),
-            Scalar::Str(text) => storage::Value::Str(text.into()),
-            Scalar::Datetime(text) => storage::Value::Datetime(text.into()),
-        };
-        let node = Arc::new(storage::Node {
-            value,
-            start,
-            end,
-            text: text.map(Arc::from),
-        });
-        self.attach(node)
+        let made = text
+            .map(|text| self.writer.push_text(text))
+            .transpose()
+            .and_then(|written| self.writer.scalar(scalar, start, end, written));
+        self.made(made)
     }
 
-    /// The subtree `node`, of any tree, as the next node. It is shared, not copied.
+    /// The subtree `node`, of any tree, copied as the next node, positions and written text
+    /// included. A node an alias shares is copied once however often it is grafted, so a tree
+    /// of aliases stays as small as it was written.
     pub fn graft(&mut self, node: Node<'_>) -> &mut Self {
-        self.attach(Arc::clone(node.0))
+        let made = self.writer.copy(node, &mut self.copies);
+        self.made(made)
     }
 
     /// Opens a sequence.
     pub fn seq(&mut self) -> &mut Self {
-        self.open.push(Open::Seq {
-            start: self.mark,
-            items: Vec::new(),
-        });
-        self
+        self.open(false)
     }
 
     /// Opens a mapping.
     pub fn map(&mut self) -> &mut Self {
-        self.open.push(Open::Map {
+        self.open(true)
+    }
+
+    fn open(&mut self, map: bool) -> &mut Self {
+        self.open.push(Open {
+            map,
             start: self.mark,
-            entries: Vec::new(),
-            key: None,
+            base: self.writer.begin(),
         });
         self
     }
 
     /// Closes the sequence or mapping opened last; it ends at the current position.
     pub fn end(&mut self) -> &mut Self {
-        let end = self.mark;
-        let node = match self.open.pop() {
-            Some(Open::Seq { start, items }) => storage::Node {
-                value: storage::Value::Seq(items),
-                start,
-                end,
-                text: None,
-            },
-            Some(Open::Map {
-                start,
-                entries,
-                key,
-            }) => {
-                if key.is_some() {
-                    self.fail(BuildError::KeyWithoutValue);
-                }
-                storage::Node {
-                    value: storage::Value::Map(entries),
-                    start,
-                    end,
-                    text: None,
-                }
-            }
-            None => {
-                self.fail(BuildError::NothingOpen);
-                return self;
-            }
+        let Some(open) = self.open.pop() else {
+            self.fail(BuildError::NothingOpen);
+            return self;
         };
-        self.attach(Arc::new(node))
+        if open.map && self.writer.pending(open.base) % 2 == 1 {
+            self.fail(BuildError::KeyWithoutValue);
+            // The key goes, so the mapping keeps whole entries.
+            self.writer.stack.pop();
+        }
+        let made = self
+            .writer
+            .close(open.map, open.base, open.start, self.mark);
+        self.made(made)
     }
 
     /// The tree built.
@@ -594,27 +1194,39 @@ impl Builder {
         if !self.open.is_empty() {
             return Err(BuildError::Unfinished);
         }
-        self.root
-            .map(NodeRef::from_storage)
-            .ok_or(BuildError::Empty)
+        let root = self.root.ok_or(BuildError::Empty)?;
+        Ok(NodeRef {
+            tree: Arc::new(self.writer.finish(Some(root))),
+            id: root,
+        })
     }
 
     fn fail(&mut self, error: BuildError) {
         self.error.get_or_insert(error);
     }
 
-    fn attach(&mut self, node: Arc<storage::Node>) -> &mut Self {
-        match self.open.last_mut() {
+    fn made(&mut self, made: Result<NodeId, Overflow>) -> &mut Self {
+        match made {
+            Ok(id) => self.attach(id),
+            Err(overflow) => {
+                self.fail(overflow.into());
+                self
+            }
+        }
+    }
+
+    fn attach(&mut self, id: NodeId) -> &mut Self {
+        match self.open.last() {
             None if self.root.is_some() => self.fail(BuildError::SecondRoot),
-            None => self.root = Some(node),
-            Some(Open::Seq { items, .. }) => items.push(node),
-            Some(Open::Map { entries, key, .. }) => match key.take() {
-                Some(key) => entries.push(storage::Entry { key, value: node }),
-                None if matches!(node.value, storage::Value::Seq(_) | storage::Value::Map(_)) => {
+            None => self.root = Some(id),
+            Some(open) => {
+                let is_key = open.map && self.writer.pending(open.base).is_multiple_of(2);
+                if is_key && self.writer.is_collection(id) {
                     self.fail(BuildError::KeyNotScalar);
+                } else {
+                    self.writer.push_child(id);
                 }
-                None => *key = Some(node),
-            },
+            }
         }
         self
     }
@@ -628,7 +1240,7 @@ mod tests {
     const TEXT: &str = "\
 a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: *anchor\n";
 
-    /// Reads the tree through handles into the same shape the storage prints.
+    /// Reads the tree through handles into a shape with every position.
     fn shape(node: Node<'_>) -> String {
         match node.value() {
             Value::Seq(items) => {
@@ -655,14 +1267,18 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
     }
 
     #[test]
-    fn handles_read_what_the_storage_holds() {
+    fn handles_read_what_the_tree_holds() {
         let document = load(TEXT).unwrap();
         let root = document.root_node().unwrap();
         assert_eq!(root.items(), None);
         assert_eq!(root.entries().unwrap().len(), 8);
         assert_eq!(root.get("a").unwrap().value(), Value::Int(1));
+        assert_eq!(root.get("a").unwrap().text(), Some("1"));
         assert_eq!(root.get("b").unwrap().text(), Some("1.50"));
+        assert_eq!(root.get("b").unwrap().value(), Value::Float(1.5));
         assert_eq!(root.get("c").unwrap().value(), Value::Null);
+        assert_eq!(root.get("c").unwrap().text(), Some("~"));
+        assert_eq!(root.get("d").unwrap().value(), Value::Bool(true));
         assert_eq!(root.get("e").unwrap().as_str(), Some("text"));
         assert_eq!(root.get("e").unwrap().text(), None);
         let f = root.get("f").unwrap().items().unwrap();
@@ -674,6 +1290,21 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         assert_eq!(root.get("d").unwrap().type_name(), "boolean");
         assert_eq!(root.get("f").unwrap().to_string(), "[...]");
         assert_eq!(shape(root), shape(document.root_ref().unwrap().node()));
+    }
+
+    #[test]
+    fn debug_writes_what_the_arc_tree_wrote() {
+        let document = load("a: [1, x]\n").unwrap();
+        let root = document.root_node().unwrap();
+        let text = format!("{root:?}");
+        assert!(
+            text.starts_with(
+                "Node { value: Map([Entry { key: Node { value: Str(\"a\"), start: Mark { index: 0, line: 1, column: 1 }"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("value: Seq([Node { value: Int(1)"), "{text}");
+        assert!(text.contains("text: Some(\"1\") }"), "{text}");
     }
 
     #[test]
@@ -762,15 +1393,45 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
     }
 
     #[test]
-    fn a_grafted_subtree_is_shared() {
-        let document = load("a: [1, 2]\n").unwrap();
+    fn a_grafted_subtree_is_copied_with_its_positions() {
+        let document = load("a: [1, {b: x}]\n").unwrap();
         let a = document.root_node().unwrap().get("a").unwrap();
         let mut b = Builder::new();
         b.seq().graft(a).graft(a).end();
         let built = b.finish().unwrap();
         let items = built.node().items().unwrap();
-        assert!(items.get(0).unwrap().is_same(a));
-        assert!(items.get(1).unwrap().is_same(a));
+        assert_eq!(items.get(0).unwrap(), a);
+        assert_eq!(items.get(1).unwrap(), a);
+        assert_eq!(shape(items.get(1).unwrap()), shape(a));
+        // No alias shares it, so each graft is its own copy.
+        assert!(!items.get(0).unwrap().is_same(items.get(1).unwrap()));
+    }
+
+    #[test]
+    fn a_graft_keeps_aliases_shared() {
+        let text = "\
+l0: &l0 [a, a, a, a, a, a, a, a, a, a]
+l1: &l1 [*l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0]
+l2: &l2 [*l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1]
+l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
+";
+        let document = load(text).unwrap();
+        let root = document.root_node().unwrap();
+        let mut b = Builder::new();
+        b.graft(root).graft(root);
+        assert_eq!(b.finish().unwrap_err(), BuildError::SecondRoot);
+        let mut b = Builder::new();
+        b.graft(root);
+        let built = b.finish().unwrap();
+        assert_eq!(built.node(), root);
+        // The nodes written (about 50), not the 11,110 the aliases expand to.
+        assert!(built.tree.recs.len() < 100, "{}", built.tree.recs.len());
+        let l3 = built.node().get("l3").unwrap().items().unwrap();
+        assert!(l3.get(0).unwrap().is_same(l3.get(9).unwrap()));
+        let l0 = built.node().get("l0").unwrap();
+        let deep = l3.get(3).unwrap().items().unwrap().get(0).unwrap();
+        let deep = deep.items().unwrap().get(0).unwrap();
+        assert!(deep.is_same(l0));
     }
 
     #[test]
@@ -790,6 +1451,7 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
                 .collect::<Vec<_>>(),
             ["b", "a"]
         );
+        assert_eq!(entries.into_iter().count(), 2);
         let items = root.get("a").unwrap().items().unwrap();
         assert_eq!(items.first().unwrap().value(), Value::Int(1));
         assert_eq!(items.last().unwrap().value(), Value::Int(3));
@@ -808,6 +1470,10 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         assert!(Items::default().is_empty() && Entries::default().is_empty());
         assert_eq!(Items::default().first(), None);
         assert_eq!(Entries::default().iter().count(), 0);
+        let empty = load("[]\n").unwrap();
+        let none = empty.root_node().unwrap().items().unwrap();
+        assert!(none.is_empty());
+        assert_eq!((none.first(), none.last()), (None, None));
     }
 
     #[test]
@@ -823,6 +1489,39 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         assert_ne!(one, two);
         assert!(one.same_value(two));
         assert!(!one.same_value(other));
+    }
+
+    #[test]
+    fn an_owning_handle_outlives_its_document() {
+        let document = load("a: {b: [x]}\n").unwrap();
+        let kept = document
+            .root_node()
+            .unwrap()
+            .get("a")
+            .unwrap()
+            .get("b")
+            .unwrap()
+            .to_ref();
+        drop(document);
+        assert_eq!(kept.node().items().unwrap().len(), 1);
+        assert_eq!(
+            NodeRef::null_at(Mark::new(0, 1, 1)).node().value(),
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn a_tree_is_three_buffers() {
+        let text = (0..2_000)
+            .map(|n| format!("key{n}: [value {n}, {n}, {{k: v}}]\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        let document = load(&text).unwrap();
+        let tree = document.root_ref().unwrap();
+        let bytes = tree.tree().capacity_bytes();
+        // 2,000 entries of 7 nodes: 14,001 records of 40 bytes and their children, and less
+        // text than the source.
+        assert!(bytes < 14_001 * (40 + 4) + text.len(), "{bytes}");
     }
 
     #[test]

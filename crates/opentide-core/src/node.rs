@@ -23,8 +23,9 @@
 //! - nesting deeper than [`MAX_DEPTH`];
 //! - aliases that expand past [`MAX_EXPANDED_NODES`] (a "billion laughs").
 //!
-//! An alias shares its anchor's node ([`Arc`]), so a tree of aliases costs one
-//! node per anchor however many times it is used. A reader that copies the
+//! The tree is an arena per document ([`crate::tree`], ADR 0019): one record per node,
+//! the children of every collection and one text buffer. An alias shares its anchor's
+//! node, so a tree of aliases costs one node per anchor however many times it is used. A reader that copies the
 //! tree out (JSON, a model, a host-language value) copies every alias in full, so
 //! the loader bounds that copy (#1927).
 //!
@@ -40,15 +41,17 @@ mod locate;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use saphyr::{Scalar, ScalarStyle, Tag};
 use saphyr_parser::{Event, Parser, ScanError};
 
-/// The string a [`Value::Str`] and a [`Value::Datetime`] hold: a `String`
-/// that keeps up to 24 bytes inline ([`compact_str`]).
+use crate::tree::{KeyRef, NodeRef, Scalar as TreeScalar, Tree, Writer};
+
+/// A `String` that keeps up to 24 bytes inline ([`compact_str`]): what a mapping key is
+/// compared by while a document is read.
 pub use compact_str::CompactString;
+pub(crate) use locate::split_lines;
 pub use locate::{Locator, Span};
 
 /// How deeply collections may nest. A Tide object nests a dozen levels; the
@@ -119,163 +122,6 @@ mod mark {
     }
 }
 
-// A node's size is what a workspace's trees cost per node (#1071): a field
-// added to `Node` or a larger `Value` variant shows here first.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<Node>() == 72);
-
-/// One node of the tree, where it starts and ends.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Node {
-    /// What the node holds: a scalar, a sequence or a mapping (an alias shares its anchor's node).
-    pub value: Value,
-    /// Where the node starts (its anchor or tag, when it has one).
-    pub start: Mark,
-    /// Where it ends: just after a scalar; at the token after a block
-    /// collection.
-    pub end: Mark,
-    /// A plain scalar that YAML resolves to null, a boolean or a number, as
-    /// written (`1.50`, `True`, `~`, `0x1f`): what a consumer that reads
-    /// scalars as text, such as Falco, receives. `None` for a string, a
-    /// collection, and a node no YAML text wrote.
-    pub text: Option<Arc<str>>,
-}
-
-/// A key and its value in a mapping.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Entry {
-    /// The key node, a scalar.
-    pub key: Arc<Node>,
-    /// The value node.
-    pub value: Arc<Node>,
-}
-
-/// A value of the YAML 1.2 core schema.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Value {
-    /// `null`, `~` or nothing.
-    Null,
-    /// `true` or `false`.
-    Bool(bool),
-    /// An integer that fits in 64 bits.
-    Int(i64),
-    /// A floating-point number, `.inf` and `.nan` included.
-    Float(f64),
-    /// A string: quoted, or plain text no other type takes (dates included).
-    /// Kept inline up to 24 bytes, where most of a document's strings fit:
-    /// one allocation fewer per scalar, of a workspace's hundred thousand
-    /// (#1071).
-    Str(CompactString),
-    /// A TOML offset date-time, local date-time, local date or local time, as
-    /// written (`1979-05-27T07:32:00Z`). YAML 1.2's core schema has no such
-    /// type, so only a configuration file (opentide-schema's `configuration`) holds
-    /// one; a field that takes a string does not take it.
-    Datetime(CompactString),
-    /// A sequence.
-    Seq(Vec<Arc<Node>>),
-    /// A mapping, in the document's order, keys unique.
-    Map(Vec<Entry>),
-}
-
-impl Value {
-    /// The type's name in messages: `null`, `boolean`, `integer`, `float`,
-    /// `string`, `datetime`, `sequence`, `mapping`.
-    pub fn type_name(&self) -> &'static str {
-        match self {
-            Self::Null => "null",
-            Self::Bool(_) => "boolean",
-            Self::Int(_) => "integer",
-            Self::Float(_) => "float",
-            Self::Str(_) => "string",
-            Self::Datetime(_) => "datetime",
-            Self::Seq(_) => "sequence",
-            Self::Map(_) => "mapping",
-        }
-    }
-
-    /// The text, for a string.
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Self::Str(text) => Some(text),
-            _ => None,
-        }
-    }
-}
-
-/// A scalar as YAML 1.2 writes it (`null`, `true`, `12`, `1.5`, `.inf`, the
-/// text); a collection as `[...]` or `{...}`. A field path holds a key that
-/// is not a string this way.
-impl fmt::Display for Value {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Null => f.write_str("null"),
-            Self::Bool(flag) => write!(f, "{flag}"),
-            Self::Int(integer) => write!(f, "{integer}"),
-            Self::Float(float) if float.is_nan() => f.write_str(".nan"),
-            Self::Float(float) if float.is_infinite() => {
-                f.write_str(if *float > 0.0 { ".inf" } else { "-.inf" })
-            }
-            Self::Float(float) => write!(f, "{float:?}"),
-            Self::Str(text) | Self::Datetime(text) => f.write_str(text),
-            Self::Seq(_) => f.write_str("[...]"),
-            Self::Map(_) => f.write_str("{...}"),
-        }
-    }
-}
-
-impl Node {
-    /// The value of `key` in this mapping (a string key equal to `key`).
-    pub fn get(&self, key: &str) -> Option<&Arc<Node>> {
-        self.entry(key).map(|entry| &entry.value)
-    }
-
-    /// The entry of `key` in this mapping (a string key equal to `key`).
-    pub fn entry(&self, key: &str) -> Option<&Entry> {
-        match &self.value {
-            Value::Map(entries) => entries
-                .iter()
-                .find(|entry| entry.key.value.as_str() == Some(key)),
-            _ => None,
-        }
-    }
-
-    /// A `null` node at `mark`, for a document with no node.
-    pub fn null_at(mark: Mark) -> Self {
-        Self {
-            value: Value::Null,
-            start: mark,
-            end: mark,
-            text: None,
-        }
-    }
-}
-
-// Children are moved out and dropped one by one, so dropping never recurses.
-impl Drop for Node {
-    fn drop(&mut self) {
-        let mut stack: Vec<Arc<Node>> = Vec::new();
-        take_children(&mut self.value, &mut stack);
-        while let Some(child) = stack.pop() {
-            if let Some(mut node) = Arc::into_inner(child) {
-                take_children(&mut node.value, &mut stack);
-            }
-        }
-    }
-}
-
-fn take_children(value: &mut Value, stack: &mut Vec<Arc<Node>>) {
-    match value {
-        Value::Seq(items) => stack.append(items),
-        Value::Map(entries) => {
-            for entry in entries.drain(..) {
-                stack.push(entry.key);
-                stack.push(entry.value);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Why a document could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LoadErrorKind {
@@ -302,6 +148,9 @@ pub enum LoadErrorKind {
     AliasExpansion,
     /// An integer that does not fit in 64 bits.
     OutOfRange,
+    /// More nodes, children or text than a tree's `u32` indexes hold (4 Gi each), or a plain
+    /// scalar written longer than 128 MiB.
+    TooLarge,
 }
 
 /// What the scanner (saphyr-parser 0.3.3) says of a tab in the indentation
@@ -353,74 +202,44 @@ impl LoadError {
     }
 }
 
-/// A document read from text: the text, for positions, and its root node
-/// (`None` for a stream with no document: empty, or only comments).
+/// A document read from text: the text, for positions, and its root node (`None` for a stream
+/// with no document: empty, or only comments). The document is its tree ([`crate::tree`]): one
+/// arena that holds the nodes, the source and its line tables, so a cloned document or a
+/// [`NodeRef`] costs one reference count.
 #[derive(Debug, Clone)]
 pub struct Document {
-    source: String,
-    /// Byte ranges of the lines, computed once: every error's span reads one.
-    lines: Vec<(usize, usize)>,
-    /// Each line as characters, made the first time a span reads it, so many
-    /// errors on one long line (a flow mapping) read it once.
-    line_chars: Vec<OnceLock<Box<[char]>>>,
-    root: Option<Arc<Node>>,
+    tree: Arc<Tree>,
 }
 
 impl Document {
-    /// A document whose `root` another reader built from `text` (TOML's,
-    /// with the positions [`Node`] holds), so spans and lines work the same
-    /// as for YAML.
-    pub fn with_root(text: &str, root: Node) -> Self {
-        let source = text.strip_prefix('\u{feff}').unwrap_or(text).to_owned();
-        let lines = locate::split_lines(&source);
-        let line_chars = std::iter::repeat_with(OnceLock::new)
-            .take(lines.len())
-            .collect();
-        Self {
-            source,
-            lines,
-            line_chars,
-            root: Some(Arc::new(root)),
-        }
-    }
-
     /// A document whose root another reader built from `text` with [`crate::tree::Builder`]
     /// (TOML's, with the positions it holds), so spans and lines work the same as for YAML.
     #[must_use]
-    pub fn from_tree(text: &str, root: &crate::tree::NodeRef) -> Self {
-        let source = text.strip_prefix('\u{feff}').unwrap_or(text).to_owned();
-        let lines = locate::split_lines(&source);
-        let line_chars = std::iter::repeat_with(OnceLock::new)
-            .take(lines.len())
-            .collect();
+    pub fn from_tree(text: &str, root: &NodeRef) -> Self {
+        let mut tree = root.tree().nodes_at(root.id());
+        tree.set_source(text.strip_prefix('\u{feff}').unwrap_or(text).to_owned());
         Self {
-            source,
-            lines,
-            line_chars,
-            root: Some(Arc::clone(root.legacy())),
+            tree: Arc::new(tree),
         }
     }
 
     /// The root node.
-    pub fn root(&self) -> Option<&Arc<Node>> {
-        self.root.as_ref()
-    }
-
-    /// The root node, as a handle (ADR 0019).
     #[must_use]
     pub fn root_node(&self) -> Option<crate::tree::Node<'_>> {
-        self.root.as_ref().map(crate::tree::Node::new)
+        self.tree
+            .root
+            .map(|root| crate::tree::Node::new(&self.tree, root))
     }
 
-    /// The root node, as an owning handle that outlives the document.
+    /// The root node, as an owning handle that keeps the document alive.
     #[must_use]
-    pub fn root_ref(&self) -> Option<crate::tree::NodeRef> {
-        self.root.clone().map(crate::tree::NodeRef::from_storage)
+    pub fn root_ref(&self) -> Option<NodeRef> {
+        self.root_node().map(crate::tree::Node::to_ref)
     }
 
     /// The text the document was read from, without its BOM.
     pub fn source(&self) -> &str {
-        &self.source
+        &self.tree.source
     }
 }
 
@@ -521,75 +340,62 @@ fn utf8(bytes: &[u8]) -> Result<&str, LoadError> {
     })
 }
 
-fn build(text: &str, builder: Builder) -> Result<Document, LoadError> {
+fn build(text: &str, mut builder: Builder) -> Result<Document, LoadError> {
     let source = text.strip_prefix('\u{feff}').unwrap_or(text).to_owned();
-    let root = builder.run(&source)?;
-    let lines = locate::split_lines(&source);
-    let line_chars = std::iter::repeat_with(OnceLock::new)
-        .take(lines.len())
-        .collect();
+    builder.writer = Writer::for_source(source.len());
+    let mut tree = builder.run(&source)?;
+    tree.set_source(source);
     Ok(Document {
-        source,
-        lines,
-        line_chars,
-        root,
+        tree: Arc::new(tree),
     })
 }
 
-/// A collection being built.
+/// A collection being built: its anchor, where it starts, where its children start on the
+/// writer's stack, and, for a mapping, the keys so far, each with the line it is first written
+/// on, so a repeated key is found in constant time.
 #[derive(Debug)]
-enum Frame {
-    Seq {
-        anchor: usize,
-        start: Mark,
-        items: Vec<Arc<Node>>,
-    },
-    Map {
-        anchor: usize,
-        start: Mark,
-        entries: Vec<Entry>,
-        key: Option<Arc<Node>>,
-        /// The keys so far, each with the line it is first written on, so a
-        /// repeated key is found in constant time.
-        seen: HashMap<KeyId, usize>,
-    },
+struct Frame {
+    anchor: usize,
+    start: Mark,
+    base: usize,
+    map: Option<HashMap<KeyId, usize>>,
 }
 
-/// A mapping key's identity: two keys are the same key when they are the
-/// same type and value, as the YAML specification defines node equality
-/// (floats by their bits, so `.nan` equals itself).
+/// A mapping key's identity: two keys are the same key when they are the same type and value,
+/// as the YAML specification defines node equality (floats by their bits, so `.nan` equals
+/// itself).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum KeyId {
     Null,
     Bool(bool),
     Int(i64),
     Float(u64),
-    /// Kept inline as the key's own text is: no allocation for a short key.
+    /// Kept inline: no allocation for a short key.
     Str(CompactString),
 }
 
 impl KeyId {
-    /// The key's identity; `None` for a collection, which is never a key.
-    fn of(value: &Value) -> Option<Self> {
-        Some(match value {
-            Value::Null => Self::Null,
-            Value::Bool(flag) => Self::Bool(*flag),
-            Value::Int(integer) => Self::Int(*integer),
-            Value::Float(float) => Self::Float(float.to_bits()),
-            Value::Str(text) => Self::Str(text.clone()),
-            Value::Seq(_) | Value::Map(_) | Value::Datetime(_) => return None,
-        })
+    fn of(key: KeyRef<'_>) -> Self {
+        match key {
+            KeyRef::Null => Self::Null,
+            KeyRef::Bool(flag) => Self::Bool(flag),
+            KeyRef::Int(integer) => Self::Int(integer),
+            KeyRef::Float(bits) => Self::Float(bits),
+            KeyRef::Str(text) => Self::Str(text.into()),
+        }
     }
 }
 
-/// Assembles saphyr-parser's events into nodes, in one iterative pass.
-#[derive(Debug, Default)]
+/// Assembles saphyr-parser's events into a tree's arena, in one iterative pass.
+#[derive(Default)]
 struct Builder {
+    writer: Writer,
     frames: Vec<Frame>,
-    /// Finished anchored nodes, by the parser's anchor id.
-    anchors: HashMap<usize, Arc<Node>>,
+    /// Finished anchored nodes, by the parser's anchor id. An anchor is registered only when
+    /// its node is finished, so a tree has no cycle.
+    anchors: HashMap<usize, u32>,
     documents: usize,
-    root: Option<Arc<Node>>,
+    root: Option<u32>,
     /// The expanded size (nodes, every alias counted in full) of each open
     /// frame's children so far, one per frame.
     sizes: Vec<u64>,
@@ -604,6 +410,16 @@ struct Builder {
     /// Keep every entry of a mapping that repeats a key, instead of failing
     /// with [`LoadErrorKind::DuplicateKey`].
     keep_repeated_keys: bool,
+}
+
+/// A tree past what its indexes hold, at `mark`.
+fn too_large(mark: Mark) -> LoadError {
+    LoadError::at(
+        LoadErrorKind::TooLarge,
+        "the document is too large to read: it holds more than 4 Gi nodes or bytes of text, \
+         or a scalar longer than 128 MiB",
+        mark,
+    )
 }
 
 /// The core-schema type a tag names (`!!int`, or verbatim
@@ -688,54 +504,64 @@ fn collection_tag_fits(tag: Option<&Cow<'_, Tag>>, suffix: &str) -> Result<(), T
     }
 }
 
+/// A scalar's value under the core schema, its string borrowed from the event where it can be.
+#[derive(Debug, Clone, PartialEq)]
+enum Parsed<'t> {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(Cow<'t, str>),
+}
+
 /// A scalar's value under the core schema, or why its tag refuses it.
 ///
 /// Untagged, saphyr's [`Scalar`] resolves it (a quoted scalar is a string).
 /// With a core tag, the text is resolved as a plain scalar would be and must
 /// give the tag's type (`!!int "42"` is 42, `!!int abc` is refused); an
 /// integer is a valid `!!float`.
-fn scalar_value(
-    text: Cow<'_, str>,
+fn scalar_value<'t>(
+    text: Cow<'t, str>,
     style: ScalarStyle,
     tag: Option<&Tag>,
-) -> Result<Value, TagRefusal> {
+) -> Result<Parsed<'t>, TagRefusal> {
     let Some(tag) = tag else {
         if style != ScalarStyle::Plain {
             return Ok(
                 match Scalar::parse_from_cow_and_metadata(text, style, None) {
                     Some(scalar) => from_scalar(scalar),
-                    None => Value::Null,
+                    None => Parsed::Null,
                 },
             );
         }
         let plain_integer = is_core_integer(&text);
         let value = resolve_plain(text);
-        if plain_integer && !matches!(value, Value::Int(_)) {
+        if plain_integer && !matches!(value, Parsed::Int(_)) {
             return Err(TagRefusal::OutOfRange);
         }
         return Ok(value);
     };
     if is_non_specific(tag) {
-        return Ok(Value::Str(text.into()));
+        return Ok(Parsed::Str(text));
     }
     let Some(suffix) = core_suffix(tag) else {
         return Err(TagRefusal::Unsupported { tag: tag_text(tag) });
     };
     if suffix == "str" {
-        return Ok(Value::Str(text.into()));
+        return Ok(Parsed::Str(text));
     }
     let shown = text.clone().into_owned();
     let resolved = resolve_plain(text);
     match (suffix, resolved) {
-        ("int", value @ Value::Int(_))
-        | ("float", value @ Value::Float(_))
-        | ("bool", value @ Value::Bool(_))
-        | ("null", value @ Value::Null) => Ok(value),
+        ("int", value @ Parsed::Int(_))
+        | ("float", value @ Parsed::Float(_))
+        | ("bool", value @ Parsed::Bool(_))
+        | ("null", value @ Parsed::Null) => Ok(value),
         #[expect(
             clippy::cast_precision_loss,
             reason = "`!!float 1` is the float nearest the integer"
         )]
-        ("float", Value::Int(integer)) => Ok(Value::Float(integer as f64)),
+        ("float", Parsed::Int(integer)) => Ok(Parsed::Float(integer as f64)),
         ("int" | "float" | "bool" | "null", _) => Err(TagRefusal::WrongValue {
             shown,
             tag: tag_text(tag),
@@ -749,16 +575,18 @@ fn scalar_value(
 /// parses `0x`/`0o` digits with Rust's `from_str_radix`, which takes a sign
 /// after the prefix (`0x-A`, `0o+7`); the core schema does not, so that text
 /// is a string. An empty scalar is `null`.
-fn resolve_plain(text: Cow<'_, str>) -> Value {
+fn resolve_plain(text: Cow<'_, str>) -> Parsed<'_> {
     if text.is_empty() {
-        return Value::Null;
+        return Parsed::Null;
     }
     if is_core_integer(&text) {
         return from_scalar(Scalar::parse_from_cow(text));
     }
     match from_scalar(Scalar::parse_from_cow(Cow::Borrowed(text.as_ref()))) {
-        Value::Int(_) => Value::Str(text.into()),
-        value => value,
+        Parsed::Int(_) | Parsed::Str(_) => Parsed::Str(text),
+        Parsed::Null => Parsed::Null,
+        Parsed::Bool(flag) => Parsed::Bool(flag),
+        Parsed::Float(float) => Parsed::Float(float),
     }
 }
 
@@ -779,13 +607,13 @@ fn is_core_integer(text: &str) -> bool {
     all(digits, u8::is_ascii_digit)
 }
 
-fn from_scalar(scalar: Scalar<'_>) -> Value {
+fn from_scalar(scalar: Scalar<'_>) -> Parsed<'_> {
     match scalar {
-        Scalar::Null => Value::Null,
-        Scalar::Boolean(flag) => Value::Bool(flag),
-        Scalar::Integer(integer) => Value::Int(integer),
-        Scalar::FloatingPoint(float) => Value::Float(float.into_inner()),
-        Scalar::String(text) => Value::Str(text.into()),
+        Scalar::Null => Parsed::Null,
+        Scalar::Boolean(flag) => Parsed::Bool(flag),
+        Scalar::Integer(integer) => Parsed::Int(integer),
+        Scalar::FloatingPoint(float) => Parsed::Float(float.into_inner()),
+        Scalar::String(text) => Parsed::Str(text),
     }
 }
 
@@ -925,9 +753,7 @@ impl Builder {
             found.mark = Some(tab);
         }
         let open = self.frames.iter().rev().find_map(|frame| {
-            let start = match frame {
-                Frame::Seq { start, .. } | Frame::Map { start, .. } => *start,
-            };
+            let start = frame.start;
             let opener = source.chars().nth(start.index())?;
             (matches!(opener, '[' | '{') && never_closes(source, start.index()))
                 .then_some((opener, start))
@@ -946,7 +772,7 @@ impl Builder {
         clippy::too_many_lines,
         reason = "the node builder's single pass over the parsed document, kept whole; split when next touched"
     )]
-    fn run(mut self, source: &str) -> Result<Option<Arc<Node>>, LoadError> {
+    fn run(mut self, source: &str) -> Result<Tree, LoadError> {
         if let Some((character, mark)) = non_printable(source) {
             return Err(LoadError::at(
                 LoadErrorKind::Syntax,
@@ -984,36 +810,50 @@ impl Builder {
                     }
                 }
                 Event::Scalar(text, style, anchor, tag) => {
-                    let written: Arc<str> = Arc::from(text.as_ref());
-                    let mut value = scalar_value(text, style, tag.as_deref())
+                    // A plain scalar's text is written once: it is the string's own text, or
+                    // the written text of a null, a boolean or a number.
+                    let written = if style == ScalarStyle::Plain {
+                        Some(self.writer.push_text(&text).map_err(|_| too_large(start))?)
+                    } else {
+                        None
+                    };
+                    let value = scalar_value(text, style, tag.as_deref())
                         .map_err(|refusal| refusal.at(start))?;
-                    if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded)
-                        && unterminated_content
-                        && end.index() == length
-                        && let Value::Str(text) = &mut value
-                        && text.ends_with('\n')
-                    {
-                        text.pop();
-                    }
-                    let text = (style == ScalarStyle::Plain
-                        && matches!(
-                            value,
-                            Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_)
-                        ))
-                    .then_some(written);
-                    self.finish(
-                        Node {
-                            value,
-                            start,
-                            end,
-                            text,
-                        },
-                        anchor,
-                        1,
-                    )?;
+                    let made = match &value {
+                        Parsed::Str(text) => {
+                            let mut text: &str = text;
+                            if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded)
+                                && unterminated_content
+                                && end.index() == length
+                            {
+                                text = text.strip_suffix('\n').unwrap_or(text);
+                            }
+                            match written {
+                                Some(range) if self.writer.text(range) == text => {
+                                    self.writer.string_at(range, start, end)
+                                }
+                                _ => self.writer.scalar(TreeScalar::Str(text), start, end, None),
+                            }
+                        }
+                        Parsed::Null => self.writer.scalar(TreeScalar::Null, start, end, written),
+                        Parsed::Bool(flag) => {
+                            self.writer
+                                .scalar(TreeScalar::Bool(*flag), start, end, written)
+                        }
+                        Parsed::Int(integer) => {
+                            self.writer
+                                .scalar(TreeScalar::Int(*integer), start, end, written)
+                        }
+                        Parsed::Float(float) => {
+                            self.writer
+                                .scalar(TreeScalar::Float(*float), start, end, written)
+                        }
+                    };
+                    let id = made.map_err(|_| too_large(start))?;
+                    self.finish(id, start, anchor, 1)?;
                 }
                 Event::Alias(id) => {
-                    let Some(node) = self.anchors.get(&id).cloned() else {
+                    let Some(&node) = self.anchors.get(&id) else {
                         return Err(LoadError::at(
                             LoadErrorKind::RecursiveAlias,
                             "an alias cannot refer to the node that contains it",
@@ -1028,68 +868,30 @@ impl Builder {
                         self.heaviest_alias = Some((size, start));
                     }
                     self.written += 1;
+                    self.writer.share(node);
                     self.attach(node, start, size)?;
                 }
                 Event::SequenceStart(anchor, tag) => {
                     collection_tag_fits(tag.as_ref(), "seq")
                         .map_err(|refusal| refusal.at(start))?;
-                    self.open(
-                        Frame::Seq {
-                            anchor,
-                            start,
-                            items: Vec::new(),
-                        },
-                        start,
-                    )?;
+                    self.open(anchor, start, false)?;
                 }
                 Event::MappingStart(anchor, tag) => {
                     collection_tag_fits(tag.as_ref(), "map")
                         .map_err(|refusal| refusal.at(start))?;
-                    self.open(
-                        Frame::Map {
-                            anchor,
-                            start,
-                            entries: Vec::new(),
-                            key: None,
-                            seen: HashMap::new(),
-                        },
-                        start,
-                    )?;
+                    self.open(anchor, start, true)?;
                 }
                 Event::SequenceEnd | Event::MappingEnd => {
-                    let (node, anchor) = match self.frames.pop() {
-                        Some(Frame::Seq {
-                            anchor,
-                            start,
-                            items,
-                        }) => (
-                            Node {
-                                value: Value::Seq(items),
-                                start,
-                                end,
-                                text: None,
-                            },
-                            anchor,
-                        ),
-                        Some(Frame::Map {
-                            anchor,
-                            start,
-                            entries,
-                            ..
-                        }) => (
-                            Node {
-                                value: Value::Map(entries),
-                                start,
-                                end,
-                                text: None,
-                            },
-                            anchor,
-                        ),
-                        // The parser pairs every end with its start.
-                        None => continue,
+                    // The parser pairs every end with its start.
+                    let Some(frame) = self.frames.pop() else {
+                        continue;
                     };
+                    let id = self
+                        .writer
+                        .close(frame.map.is_some(), frame.base, frame.start, end)
+                        .map_err(|_| too_large(frame.start))?;
                     let children = self.sizes.pop().unwrap_or_default();
-                    self.finish(node, anchor, children.saturating_add(1))?;
+                    self.finish(id, frame.start, frame.anchor, children.saturating_add(1))?;
                 }
             }
         }
@@ -1104,10 +906,10 @@ impl Builder {
                 self.heaviest_alias.map(|(_, mark)| mark),
             ));
         }
-        Ok(self.root)
+        Ok(self.writer.finish(self.root))
     }
 
-    fn open(&mut self, frame: Frame, start: Mark) -> Result<(), LoadError> {
+    fn open(&mut self, anchor: usize, start: Mark, map: bool) -> Result<(), LoadError> {
         if self.frames.len() >= MAX_DEPTH {
             return Err(LoadError::at(
                 LoadErrorKind::TooDeep,
@@ -1115,79 +917,69 @@ impl Builder {
                 start,
             ));
         }
-        self.frames.push(frame);
+        self.frames.push(Frame {
+            anchor,
+            start,
+            base: self.writer.begin(),
+            map: map.then(HashMap::new),
+        });
         self.sizes.push(0);
         Ok(())
     }
 
-    /// Finishes `node`, whose expanded size is `size` (itself and its
-    /// children, every alias in full).
-    fn finish(&mut self, node: Node, anchor: usize, size: u64) -> Result<(), LoadError> {
-        let start = node.start;
-        let node = Arc::new(node);
+    /// Finishes the node `id`, which starts at `start` and whose expanded size is `size`
+    /// (itself and its children, every alias in full).
+    fn finish(&mut self, id: u32, start: Mark, anchor: usize, size: u64) -> Result<(), LoadError> {
         self.written += 1;
         // Anchor ids start at 1; 0 is no anchor. A later anchor of the same
         // name gets a new id from the parser.
         if anchor > 0 {
-            self.anchors.insert(anchor, Arc::clone(&node));
+            self.anchors.insert(anchor, id);
             self.anchor_sizes.insert(anchor, size);
         }
-        self.attach(node, start, size)
+        self.attach(id, start, size)
     }
 
-    fn attach(&mut self, node: Arc<Node>, start: Mark, size: u64) -> Result<(), LoadError> {
+    /// Attaches the node `id` to the collection open, or as the root; `start` is where the
+    /// text that names it starts (an alias's own position).
+    fn attach(&mut self, id: u32, start: Mark, size: u64) -> Result<(), LoadError> {
         match self.sizes.last_mut() {
             Some(total) => *total = total.saturating_add(size),
             None => self.root_size = size,
         }
-        match self.frames.last_mut() {
-            None => self.root = Some(node),
-            Some(Frame::Seq { items, .. }) => items.push(node),
-            Some(Frame::Map {
-                entries, key, seen, ..
-            }) => match key.take() {
-                None if self.keep_repeated_keys => {
-                    if KeyId::of(&node.value).is_none() {
+        let Some(frame) = self.frames.last_mut() else {
+            self.root = Some(id);
+            return Ok(());
+        };
+        if let Some(seen) = &mut frame.map
+            && self.writer.pending(frame.base).is_multiple_of(2)
+        {
+            let Some(key) = self.writer.key(id) else {
+                return Err(LoadError::at(
+                    LoadErrorKind::ComplexKey,
+                    "a mapping key must be a scalar, not a sequence or a mapping",
+                    start,
+                ));
+            };
+            if !self.keep_repeated_keys {
+                match seen.entry(KeyId::of(key)) {
+                    std::collections::hash_map::Entry::Occupied(first) => {
                         return Err(LoadError::at(
-                            LoadErrorKind::ComplexKey,
-                            "a mapping key must be a scalar, not a sequence or a mapping",
+                            LoadErrorKind::DuplicateKey,
+                            format!(
+                                "the key '{key}' is repeated (first written on line {})",
+                                first.get()
+                            ),
                             start,
                         ));
                     }
-                    *key = Some(node);
-                }
-                None => {
-                    let Some(id) = KeyId::of(&node.value) else {
-                        return Err(LoadError::at(
-                            LoadErrorKind::ComplexKey,
-                            "a mapping key must be a scalar, not a sequence or a mapping",
-                            start,
-                        ));
-                    };
-                    match seen.entry(id) {
-                        std::collections::hash_map::Entry::Occupied(first) => {
-                            return Err(LoadError::at(
-                                LoadErrorKind::DuplicateKey,
-                                format!(
-                                    "the key '{}' is repeated (first written on line {})",
-                                    node.value,
-                                    first.get()
-                                ),
-                                start,
-                            ));
-                        }
-                        std::collections::hash_map::Entry::Vacant(slot) => {
-                            slot.insert(node.start.line());
-                        }
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(self.writer.start(id).line());
                     }
-                    *key = Some(node);
                 }
-                Some(key_node) => entries.push(Entry {
-                    key: key_node,
-                    value: node,
-                }),
-            },
+            }
         }
+        self.writer.push_child(id);
         Ok(())
     }
 }
@@ -1235,6 +1027,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::tree::Value;
 
     /// A position past what three `u32`s hold reads as the last one; any
     /// other reads back as made.
@@ -1262,8 +1055,8 @@ mod tests {
     #[test]
     fn aliases_share_one_node() {
         let document = load("a: &x [1, 2]\nb: *x\n").unwrap();
-        let root = document.root().unwrap();
-        assert!(Arc::ptr_eq(root.get("a").unwrap(), root.get("b").unwrap()));
+        let root = document.root_node().unwrap();
+        assert!(root.get("a").unwrap().is_same(root.get("b").unwrap()));
     }
 
     /// Nested aliases, each level repeating the one before ten times.
@@ -1314,14 +1107,25 @@ mod tests {
 
     #[test]
     fn keys_are_equal_by_type_and_value() {
-        let same_key = |a: &Value, b: &Value| KeyId::of(a).is_some_and(|a| Some(a) == KeyId::of(b));
-        assert!(same_key(&Value::Bool(true), &Value::Bool(true)));
-        assert!(!same_key(&Value::Bool(true), &Value::Int(1)));
-        assert!(!same_key(&Value::Float(1.0), &Value::Int(1)));
-        assert!(same_key(&Value::Float(f64::NAN), &Value::Float(f64::NAN)));
-        assert!(!same_key(&Value::Float(0.0), &Value::Float(-0.0)));
-        assert!(!same_key(&Value::Str("1".into()), &Value::Int(1)));
-        assert!(!same_key(&Value::Seq(Vec::new()), &Value::Seq(Vec::new())));
+        let same_key = |a: KeyRef<'_>, b: KeyRef<'_>| KeyId::of(a) == KeyId::of(b);
+        let float = |f: f64| KeyRef::Float(f.to_bits());
+        assert!(same_key(KeyRef::Bool(true), KeyRef::Bool(true)));
+        assert!(!same_key(KeyRef::Bool(true), KeyRef::Int(1)));
+        assert!(!same_key(float(1.0), KeyRef::Int(1)));
+        assert!(same_key(float(f64::NAN), float(f64::NAN)));
+        assert!(!same_key(float(0.0), float(-0.0)));
+        assert!(!same_key(KeyRef::Str("1"), KeyRef::Int(1)));
+        for text in ["[a]: 1\n", "{a: 1}: 2\n", "? [x]\n: 1\n"] {
+            assert_eq!(
+                load(text).unwrap_err().kind,
+                LoadErrorKind::ComplexKey,
+                "{text}"
+            );
+        }
+        // An alias key is compared as its anchor is, and placed where the alias is.
+        let error = load("a: &k b\nb: 1\n*k : 2\n").unwrap_err();
+        assert_eq!(error.kind, LoadErrorKind::DuplicateKey);
+        assert_eq!(error.mark.map(|m| (m.line(), m.column())), Some((3, 1)));
         let error = load("true: 1\nTrue: 2\n").unwrap_err();
         assert_eq!(error.kind, LoadErrorKind::DuplicateKey);
         assert_eq!(error.mark.map(|m| (m.line(), m.column())), Some((2, 1)));
@@ -1386,19 +1190,19 @@ mod tests {
         let text = "a: 1\nb: 2\na: 3\n";
         assert_eq!(load(text).unwrap_err().kind, LoadErrorKind::DuplicateKey);
         let document = load_bytes_keeping_repeated_keys(text.as_bytes()).unwrap();
-        let root = document.root().unwrap();
-        let Value::Map(entries) = &root.value else {
+        let root = document.root_node().unwrap();
+        let Value::Map(entries) = root.value() else {
             panic!("a mapping")
         };
         let written: Vec<(String, String)> = entries
             .iter()
-            .map(|entry| (entry.key.value.to_string(), entry.value.value.to_string()))
+            .map(|entry| (entry.key.to_string(), entry.value.to_string()))
             .collect();
         assert_eq!(
             written,
             [("a", "1"), ("b", "2"), ("a", "3")].map(|(k, v)| (k.to_owned(), v.to_owned()))
         );
-        assert_eq!(root.get("a").unwrap().value, Value::Int(1));
+        assert_eq!(root.get("a").unwrap().value(), Value::Int(1));
         // A collection is still never a key, and other faults still fail.
         assert_eq!(
             load_keeping_repeated_keys("? [x]\n: 1\n").unwrap_err().kind,
@@ -1423,7 +1227,7 @@ mod tests {
         let started = std::time::Instant::now();
         let document = load(&text).unwrap();
         let elapsed = started.elapsed();
-        let Value::Map(entries) = &document.root().unwrap().value else {
+        let Value::Map(entries) = document.root_node().unwrap().value() else {
             panic!()
         };
         assert_eq!(entries.len(), 200_000);
@@ -1440,26 +1244,29 @@ mod tests {
     #[test]
     fn positions_are_one_based_code_points() {
         let document = load("é: 1\nb: [x, 'y']\n").unwrap();
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         let b = root.get("b").unwrap();
-        let Value::Seq(items) = &b.value else {
+        let Value::Seq(items) = b.value() else {
             panic!("{b:?}")
         };
-        assert_eq!((items[1].start.line(), items[1].start.column()), (2, 8));
-        assert_eq!((items[1].end.line(), items[1].end.column()), (2, 11));
+        let y = items.get(1).unwrap();
+        assert_eq!((y.start().line(), y.start().column()), (2, 8));
+        assert_eq!((y.end().line(), y.end().column()), (2, 11));
         let one = root.get("é").unwrap();
-        assert_eq!((one.start.line(), one.start.column()), (1, 4));
+        assert_eq!((one.start().line(), one.start().column()), (1, 4));
     }
 
-    fn value_of(text: &str) -> Value {
-        load(text)
-            .unwrap()
-            .root()
-            .unwrap()
-            .get("a")
-            .unwrap()
-            .value
-            .clone()
+    /// The value of `a`, as `Debug` writes it (the document goes with the call).
+    fn value_of(text: &str) -> String {
+        let document = load(text).unwrap();
+        format!(
+            "{:?}",
+            document.root_node().unwrap().get("a").unwrap().value()
+        )
+    }
+
+    fn written(value: Value<'_>) -> String {
+        format!("{value:?}")
     }
 
     #[test]
@@ -1474,18 +1281,18 @@ mod tests {
         ] {
             assert_eq!(
                 value_of(&format!("a: {text}\n")),
-                Value::Str(text.into()),
+                written(Value::Str(text)),
                 "{text}"
             );
         }
-        assert_eq!(value_of("a: 0x1F\n"), Value::Int(31));
-        assert_eq!(value_of("a: 0o17\n"), Value::Int(15));
-        assert_eq!(value_of("a: +12\n"), Value::Int(12));
+        assert_eq!(value_of("a: 0x1F\n"), written(Value::Int(31)));
+        assert_eq!(value_of("a: 0o17\n"), written(Value::Int(15)));
+        assert_eq!(value_of("a: +12\n"), written(Value::Int(12)));
         for text in ["a: !!int 0x-A\n", "a: !!int 0o+7\n", "a: !!float 0x-A\n"] {
             let error = load(text).unwrap_err();
             assert_eq!(error.kind, LoadErrorKind::Tag, "{text}");
         }
-        assert_eq!(value_of("a: !!int 0x10\n"), Value::Int(16));
+        assert_eq!(value_of("a: !!int 0x10\n"), written(Value::Int(16)));
     }
 
     /// #1950: the loader picks a refusal's kind from its variant, not from
@@ -1597,13 +1404,13 @@ mod tests {
             ("a: |\n  x\n  y", "x\ny"),
             ("a: >\n  x\n  y", "x y"),
         ] {
-            assert_eq!(value_of(text), Value::Str(expected.into()), "{text:?}");
+            assert_eq!(value_of(text), written(Value::Str(expected)), "{text:?}");
         }
         let document = load("- |\n  x\n ").unwrap();
-        let Value::Seq(items) = &document.root().unwrap().value else {
+        let Value::Seq(items) = document.root_node().unwrap().value() else {
             panic!()
         };
-        assert_eq!(items[0].value, Value::Str("x\n".into()));
+        assert_eq!(items.get(0).unwrap().value(), Value::Str("x\n"));
     }
 
     #[test]
