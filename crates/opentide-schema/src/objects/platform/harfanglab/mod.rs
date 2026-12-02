@@ -27,10 +27,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
 use crate::from_node::Context;
-use crate::node::Node;
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
 use crate::pins::Pins;
+use crate::tree::Node;
 
 /// Sigma logsource (`HarfangLabSigmaLogSource`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
@@ -125,11 +125,9 @@ fn condition_problems(value: &HarfangLabSigma) -> Vec<String> {
 /// After the fields: a `condition` names only selections the block defines
 /// (`harfanglab_sigma_condition`), each problem an error typed by its code at
 /// `condition`. It runs only once the fields validated.
-fn condition_selections(value: &HarfangLabSigma, node: &Node, cx: &mut Context) -> bool {
+fn condition_selections(value: &HarfangLabSigma, node: Node<'_>, cx: &mut Context) -> bool {
     let problems = condition_problems(value);
-    let input = node
-        .get("condition")
-        .map_or(node, std::convert::AsRef::as_ref);
+    let input = node.get("condition").unwrap_or(node);
     for problem in &problems {
         cx.at_key("condition", |cx| {
             cx.error(
@@ -236,7 +234,7 @@ fn missing_keys(value: &HarfangLabYara) -> Vec<&'static str> {
 
 /// After the fields: a `yara` object without `signature` sets `meta`,
 /// `strings` and `condition`. It runs only once the fields validated.
-fn decomposed_form(value: &HarfangLabYara, node: &Node, cx: &mut Context) -> bool {
+fn decomposed_form(value: &HarfangLabYara, node: Node<'_>, cx: &mut Context) -> bool {
     let missing = missing_keys(value);
     if missing.is_empty() {
         return true;
@@ -298,7 +296,7 @@ platform_block! {
     }
 }
 
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
     crate::objects::platform::before("HarfangLabConfig", node, cx)
 }
 

@@ -10,7 +10,7 @@
 //! one copy: deploy (`opentide-compile`), the live check's error mapping
 //! (`opentide-connectors`) and the editor's section injection read it.
 
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 
 use super::yaral::{self, SECTION_KEYS, render_match, render_options, section_lines};
 
@@ -104,13 +104,13 @@ pub struct RuleFacts {
     pub techniques: Vec<String>,
 }
 
-fn block_str<'n>(block: &'n Node, key: &str) -> Option<&'n str> {
-    block.get(key).and_then(|node| node.value.as_str())
+fn block_str<'n>(block: Node<'n>, key: &str) -> Option<&'n str> {
+    block.get(key).and_then(|node| node.as_str())
 }
 
 /// The meta `severity`: the block's, else `response.alert_severity` mapped,
 /// else `Medium`.
-pub fn severity(facts: &RuleFacts, block: &Node) -> String {
+pub fn severity(facts: &RuleFacts, block: Node<'_>) -> String {
     if let Some(level) = block_str(block, "severity").filter(|level| !level.is_empty()) {
         return level.to_owned();
     }
@@ -123,12 +123,12 @@ pub fn severity(facts: &RuleFacts, block: &Node) -> String {
 }
 
 /// The `meta` section, in order (google-secops-1.0, Meta).
-pub fn meta_entries(facts: &RuleFacts, block: &Node) -> Vec<(String, String)> {
+pub fn meta_entries(facts: &RuleFacts, block: Node<'_>) -> Vec<(String, String)> {
     let mut authors: Vec<String> = Vec::new();
-    let contributors: Vec<String> = match block.get("contributors").map(|node| &node.value) {
+    let contributors: Vec<String> = match block.get("contributors").map(Node::value) {
         Some(Value::Seq(items)) => items
             .iter()
-            .filter_map(|item| item.value.as_str().map(str::to_owned))
+            .filter_map(|item| item.as_str().map(str::to_owned))
             .collect(),
         _ => Vec::new(),
     };
@@ -163,9 +163,9 @@ pub fn meta_entries(facts: &RuleFacts, block: &Node) -> Vec<(String, String)> {
     if let Some(version) = &facts.version {
         entries.push(("opentide_version".to_owned(), version.clone()));
     }
-    if let Some(Value::Map(meta)) = block.get("meta").map(|node| &node.value) {
+    if let Some(Value::Map(meta)) = block.get("meta").map(Node::value) {
         for entry in meta {
-            entries.push((yaral::key_text(&entry.key), yaral::key_text(&entry.value)));
+            entries.push((yaral::key_text(entry.key), yaral::key_text(entry.value)));
         }
     }
     entries
@@ -283,20 +283,17 @@ pub struct AssembleError {
 }
 
 /// A section's content lines and the leading lines it dropped.
-fn content_lines(block: &Node, key: &str) -> (Vec<String>, usize) {
+fn content_lines(block: Node<'_>, key: &str) -> (Vec<String>, usize) {
     let Some(node) = block
         .get(key)
-        .filter(|node| !matches!(node.value, Value::Null))
+        .filter(|node| !matches!(node.value(), Value::Null))
     else {
         return (Vec::new(), 0);
     };
     match key {
         "match" => (render_match(node).into_iter().collect(), 0),
         "options" => (render_options(node), 0),
-        _ => node
-            .value
-            .as_str()
-            .map_or_else(|| (Vec::new(), 0), section_lines),
+        _ => node.as_str().map_or_else(|| (Vec::new(), 0), section_lines),
     }
 }
 
@@ -306,7 +303,7 @@ fn content_lines(block: &Node, key: &str) -> (Vec<String>, usize) {
 /// # Errors
 ///
 /// [`AssembleError`] when `events` or `condition` is missing or blank.
-pub fn assemble(facts: &RuleFacts, block: &Node) -> Result<AssembledRule, AssembleError> {
+pub fn assemble(facts: &RuleFacts, block: Node<'_>) -> Result<AssembledRule, AssembleError> {
     let missing: Vec<&'static str> = ["events", "condition"]
         .into_iter()
         .filter(|key| block_str(block, key).is_none_or(|text| text.trim().is_empty()))
@@ -324,7 +321,7 @@ pub fn assemble(facts: &RuleFacts, block: &Node) -> Result<AssembledRule, Assemb
 /// are missing: what the YARA-L engine checks in an editor and `validate`,
 /// where a block without `condition` is still checked (the block's own
 /// checks report `yaral_section_missing`).
-pub fn assemble_present(facts: &RuleFacts, block: &Node) -> AssembledRule {
+pub fn assemble_present(facts: &RuleFacts, block: Node<'_>) -> AssembledRule {
     let name = rule_name(&facts.title, block_str(block, "name"), &facts.uuid);
     let mut lines = vec![format!("rule {name} {{"), "  meta:".to_owned()];
     lines.extend(

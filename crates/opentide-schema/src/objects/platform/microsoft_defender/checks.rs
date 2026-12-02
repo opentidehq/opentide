@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use crate::configuration::repr;
 use crate::error::PathSegment;
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 
 use super::{
     ACTIONS, DEVICE_GROUPS, Duration, ENTITY_KINDS, Evidence, GROUPINGS, ISOLATION_TYPE,
@@ -92,7 +92,7 @@ fn at(path: &[PathSegment], next: PathSegment) -> Vec<PathSegment> {
 }
 
 /// The codes of [`block_findings`], each once.
-pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
     block_findings(block)
         .into_iter()
         .map(|finding| finding.code)
@@ -101,39 +101,39 @@ pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
 
 /// A value's text in a message: `'x'` for a string, its YAML for anything
 /// else.
-fn shown(node: &Node) -> String {
+fn shown(node: Node<'_>) -> String {
     repr::node(node)
 }
 
 /// The text of a non-blank string.
-fn non_blank(node: &Node) -> Option<&str> {
-    node.value.as_str().filter(|text| !text.trim().is_empty())
+fn non_blank(node: Node<'_>) -> Option<&str> {
+    node.as_str().filter(|text| !text.trim().is_empty())
 }
 
-fn entries(node: &Node) -> Option<&[crate::node::Entry]> {
-    match &node.value {
+fn entries(node: Node<'_>) -> Option<crate::tree::Entries<'_>> {
+    match node.value() {
         Value::Map(entries) => Some(entries),
         _ => None,
     }
 }
 
 /// The key of an entry as text (a non-string key is shown as YAML).
-fn key_text(entry: &crate::node::Entry) -> String {
-    match &entry.key.value {
+fn key_text(entry: crate::tree::Entry<'_>) -> String {
+    match entry.key.value() {
         Value::Str(text) => text.to_string(),
-        _ => shown(&entry.key),
+        _ => shown(entry.key),
     }
 }
 
 /// Every broken constraint of the block `block`, in the order of its keys.
-pub fn block_findings(block: &Node) -> Vec<Finding> {
+pub fn block_findings(block: Node<'_>) -> Vec<Finding> {
     let mut found = Vec::new();
     let Some(fields) = entries(block) else {
         return found;
     };
     for entry in fields {
-        let value = entry.value.as_ref();
-        match entry.key.value.as_str() {
+        let value = entry.value;
+        match entry.key.as_str() {
             Some("schema") => schema(value, &mut found),
             Some("schedule") => schedule(value, &mut found),
             Some("alert") => alert(value, &mut found),
@@ -147,8 +147,8 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     found
 }
 
-fn schema(value: &Node, found: &mut Vec<Finding>) {
-    if matches!(value.value, Value::Null) || value.value.as_str() == Some(SCHEMA) {
+fn schema(value: Node<'_>, found: &mut Vec<Finding>) {
+    if matches!(value.value(), Value::Null) || value.as_str() == Some(SCHEMA) {
         return;
     }
     found.push(Finding {
@@ -161,7 +161,7 @@ fn schema(value: &Node, found: &mut Vec<Finding>) {
     });
 }
 
-fn schedule(value: &Node, found: &mut Vec<Finding>) {
+fn schedule(value: Node<'_>, found: &mut Vec<Finding>) {
     // A schedule that is not a mapping, or has no frequency, is the
     // model's to report (a mapping with a required `frequency`).
     let Some(fields) = entries(value) else {
@@ -170,11 +170,11 @@ fn schedule(value: &Node, found: &mut Vec<Finding>) {
     let field = |name: &str| {
         fields
             .iter()
-            .find(|entry| entry.key.value.as_str() == Some(name))
-            .map(|entry| entry.value.as_ref())
+            .find(|entry| entry.key.as_str() == Some(name))
+            .map(|entry| entry.value)
     };
-    let frequency = field("frequency").filter(|node| !matches!(node.value, Value::Null));
-    let parsed_frequency = frequency.and_then(|node| node.value.as_str().and_then(Duration::parse));
+    let frequency = field("frequency").filter(|node| !matches!(node.value(), Value::Null));
+    let parsed_frequency = frequency.and_then(|node| node.as_str().and_then(Duration::parse));
     if let (Some(node), None) = (frequency, parsed_frequency) {
         found.push(Finding {
             code: FREQUENCY,
@@ -186,11 +186,12 @@ fn schedule(value: &Node, found: &mut Vec<Finding>) {
             ),
         });
     }
-    let Some(lookback) = field("lookback").filter(|node| !matches!(node.value, Value::Null)) else {
+    let Some(lookback) = field("lookback").filter(|node| !matches!(node.value(), Value::Null))
+    else {
         return;
     };
     let path = vec![key("schedule"), key("lookback")];
-    let parsed = lookback.value.as_str().and_then(Duration::parse);
+    let parsed = lookback.as_str().and_then(Duration::parse);
     let message = match parsed {
         None | Some(Duration::NearRealTime) => Some(format!(
             "schedule.lookback {} is not <n>H or <n>D (n a positive whole number without a \
@@ -221,26 +222,24 @@ fn schedule(value: &Node, found: &mut Vec<Finding>) {
     }
 }
 
-fn alert(value: &Node, found: &mut Vec<Finding>) {
+fn alert(value: Node<'_>, found: &mut Vec<Finding>) {
     let Some(fields) = entries(value) else {
         return;
     };
     for entry in fields {
-        let node = entry.value.as_ref();
-        if matches!(node.value, Value::Null) {
+        let node = entry.value;
+        if matches!(node.value(), Value::Null) {
             continue;
         }
-        match entry.key.value.as_str() {
+        match entry.key.as_str() {
             // An empty severity is unset, as `null` is: deploy uses the
             // rule's `response.alert_severity`, else Medium.
             Some("severity")
                 if !node
-                    .value
                     .as_str()
                     .is_some_and(|s| s.is_empty() || SEVERITIES.contains(&s)) =>
             {
                 let meant = node
-                    .value
                     .as_str()
                     .and_then(|text| {
                         SEVERITIES
@@ -261,7 +260,6 @@ fn alert(value: &Node, found: &mut Vec<Finding>) {
             }
             Some("grouping")
                 if !node
-                    .value
                     .as_str()
                     .is_some_and(|text| GROUPINGS.iter().any(|(name, _)| *name == text)) =>
             {
@@ -280,7 +278,7 @@ fn alert(value: &Node, found: &mut Vec<Finding>) {
     }
 }
 
-fn custom_details(value: &Node, found: &mut Vec<Finding>) {
+fn custom_details(value: Node<'_>, found: &mut Vec<Finding>) {
     let base = [key("alert"), key("custom_details")];
     let Some(details) = entries(value) else {
         found.push(Finding {
@@ -297,7 +295,6 @@ fn custom_details(value: &Node, found: &mut Vec<Finding>) {
         let name = key_text(detail);
         let blank_name = detail
             .key
-            .value
             .as_str()
             .is_none_or(|text| text.trim().is_empty());
         if blank_name {
@@ -309,7 +306,7 @@ fn custom_details(value: &Node, found: &mut Vec<Finding>) {
             continue;
         }
         let path = at(&base, key(&name));
-        match &detail.value.value {
+        match detail.value.value() {
             Value::Str(text) if text.trim().is_empty() => found.push(Finding {
                 code: COLUMN,
                 path,
@@ -321,7 +318,7 @@ fn custom_details(value: &Node, found: &mut Vec<Finding>) {
                 path,
                 message: format!(
                     "custom detail {name:?} is a result column's name (a string), not {}",
-                    shown(&detail.value)
+                    shown(detail.value)
                 ),
             }),
         }
@@ -329,7 +326,7 @@ fn custom_details(value: &Node, found: &mut Vec<Finding>) {
 }
 
 /// A column name at `path`: a non-blank string.
-fn column(value: &Node, path: Vec<PathSegment>, label: &str, found: &mut Vec<Finding>) {
+fn column(value: Node<'_>, path: Vec<PathSegment>, label: &str, found: &mut Vec<Finding>) {
     if non_blank(value).is_none() {
         found.push(Finding {
             code: COLUMN,
@@ -358,8 +355,8 @@ fn field_names(kind: &Kind) -> String {
         .join(", ")
 }
 
-fn entities(value: &Node, found: &mut Vec<Finding>) {
-    if matches!(value.value, Value::Null) {
+fn entities(value: Node<'_>, found: &mut Vec<Finding>) {
+    if matches!(value.value(), Value::Null) {
         return;
     }
     let base = [key("entities")];
@@ -388,7 +385,7 @@ fn entities(value: &Node, found: &mut Vec<Finding>) {
             });
             continue;
         };
-        let mappings = match &entry.value.value {
+        let mappings = match entry.value.value() {
             Value::Null => continue,
             Value::Seq(items) => items,
             _ => {
@@ -397,7 +394,7 @@ fn entities(value: &Node, found: &mut Vec<Finding>) {
                     path,
                     message: format!(
                         "entities.{name} is a list of mappings, not {}",
-                        shown(&entry.value)
+                        shown(entry.value)
                     ),
                 });
                 continue;
@@ -437,7 +434,7 @@ fn entities(value: &Node, found: &mut Vec<Finding>) {
                     continue;
                 }
                 column(
-                    &field.value,
+                    field.value,
                     at(&path, key(&field_name)),
                     &format!("{label}.{field_name}"),
                     found,
@@ -458,7 +455,7 @@ fn entities(value: &Node, found: &mut Vec<Finding>) {
 /// `microsoft_defender_column`'s, not a missing one.
 fn identifiers(
     kind: &Kind,
-    fields: &[crate::node::Entry],
+    fields: crate::tree::Entries<'_>,
     label: &str,
     path: &[PathSegment],
     found: &mut Vec<Finding>,
@@ -472,11 +469,7 @@ fn identifiers(
     ) {
         return;
     }
-    let set = |name: &str| {
-        fields
-            .iter()
-            .any(|field| field.key.value.as_str() == Some(name))
-    };
+    let set = |name: &str| fields.iter().any(|field| field.key.as_str() == Some(name));
     for (required, identifier) in rules.required {
         if set(required) {
             continue;
@@ -495,8 +488,8 @@ fn identifiers(
     }
 }
 
-fn actions(value: &Node, found: &mut Vec<Finding>) {
-    if matches!(value.value, Value::Null) {
+fn actions(value: Node<'_>, found: &mut Vec<Finding>) {
+    if matches!(value.value(), Value::Null) {
         return;
     }
     let base = [key("actions")];
@@ -525,7 +518,7 @@ fn actions(value: &Node, found: &mut Vec<Finding>) {
             });
             continue;
         };
-        let targets = match &entry.value.value {
+        let targets = match entry.value.value() {
             Value::Seq(items) if !items.is_empty() => items,
             _ => {
                 found.push(Finding {
@@ -533,7 +526,7 @@ fn actions(value: &Node, found: &mut Vec<Finding>) {
                     path,
                     message: format!(
                         "actions.{name} is a non-empty list of targets, not {}",
-                        shown(&entry.value)
+                        shown(entry.value)
                     ),
                 });
                 continue;
@@ -569,7 +562,7 @@ fn action_field(
     action: &Kind,
     label: &str,
     path: &[PathSegment],
-    field: &crate::node::Entry,
+    field: crate::tree::Entry<'_>,
     found: &mut Vec<Finding>,
 ) {
     let name = action.key;
@@ -590,7 +583,6 @@ fn action_field(
         ISOLATION_TYPE => {
             if !field
                 .value
-                .value
                 .as_str()
                 .is_some_and(|text| ISOLATION_TYPES.contains(&text))
             {
@@ -599,25 +591,25 @@ fn action_field(
                     path: field_path,
                     message: format!(
                         "{label}.isolation_type {} is not full or selective",
-                        shown(&field.value)
+                        shown(field.value)
                     ),
                 });
             }
         }
         DEVICE_GROUPS => {
-            if !names(&field.value) {
+            if !names(field.value) {
                 found.push(Finding {
                     code: ACTION_TARGET,
                     path: field_path,
                     message: format!(
                         "{label}.device_groups is a non-empty list of device group names, not {}",
-                        shown(&field.value)
+                        shown(field.value)
                     ),
                 });
             }
         }
         _ => column(
-            &field.value,
+            field.value,
             field_path,
             &format!("{label}.{field_name}"),
             found,
@@ -626,8 +618,8 @@ fn action_field(
 }
 
 /// Whether `value` is a non-empty list of non-blank strings.
-fn names(value: &Node) -> bool {
-    match &value.value {
+fn names(value: Node<'_>) -> bool {
+    match value.value() {
         Value::Seq(items) => {
             !items.is_empty() && items.iter().all(|item| non_blank(item).is_some())
         }
@@ -635,14 +627,15 @@ fn names(value: &Node) -> bool {
     }
 }
 
-fn scope(value: &Node, found: &mut Vec<Finding>) {
-    if matches!(value.value, Value::Null) {
+fn scope(value: Node<'_>, found: &mut Vec<Finding>) {
+    if matches!(value.value(), Value::Null) {
         return;
     }
     let shaped = entries(value).is_some_and(|fields| {
         fields.len() == 1
-            && fields[0].key.value.as_str() == Some(DEVICE_GROUPS)
-            && names(&fields[0].value)
+            && fields.first().is_some_and(|field| {
+                field.key.as_str() == Some(DEVICE_GROUPS) && names(field.value)
+            })
     });
     if !shaped {
         found.push(Finding {
@@ -657,14 +650,16 @@ fn scope(value: &Node, found: &mut Vec<Finding>) {
     }
 }
 
-fn incident(value: &Node, found: &mut Vec<Finding>) {
-    if matches!(value.value, Value::Null) {
+fn incident(value: Node<'_>, found: &mut Vec<Finding>) {
+    if matches!(value.value(), Value::Null) {
         return;
     }
     let shaped = entries(value).is_some_and(|fields| {
         fields.len() == 1
-            && fields[0].key.value.as_str() == Some("exclude_from_correlation")
-            && matches!(fields[0].value.value, Value::Bool(_))
+            && fields.first().is_some_and(|field| {
+                field.key.as_str() == Some("exclude_from_correlation")
+                    && matches!(field.value.value(), Value::Bool(_))
+            })
     });
     if !shaped {
         found.push(Finding {

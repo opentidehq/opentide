@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::node::{Node, Value};
 use crate::objects::platform::text;
+use crate::tree::{Node, Value};
 
 use super::assemble::rule_name;
 use super::yaral::{code_lines, event_variables};
@@ -54,10 +54,10 @@ fn at(last: &[&str]) -> Vec<String> {
         .collect()
 }
 
-fn block_of(rule: &Node) -> Option<&Node> {
+fn block_of(rule: Node<'_>) -> Option<Node<'_>> {
     let configurations = rule.get("configurations")?;
     let block = configurations.get("google_secops")?;
-    matches!(block.value, Value::Map(_)).then_some(block.as_ref())
+    matches!(block.value(), Value::Map(_)).then_some(block)
 }
 
 #[expect(
@@ -76,13 +76,13 @@ fn patterns() -> &'static (Regex, Regex, Regex) {
 }
 
 /// Every advisory a rule's `google_secops` block, as authored, earns.
-pub fn advisories(rule: &Node) -> Vec<Advisory> {
+pub fn advisories(rule: Node<'_>) -> Vec<Advisory> {
     let Some(block) = block_of(rule) else {
         return Vec::new();
     };
     let (risk_score, rule_id_field, rule_id_literal) = patterns();
     let mut found = Vec::new();
-    let outcome = block.get("outcome").map(AsRef::as_ref);
+    let outcome = block.get("outcome");
     let scored = text(outcome)
         .is_some_and(|outcome| risk_score.is_match(&code_lines(outcome, true).join("\n")));
     if !scored {
@@ -101,7 +101,7 @@ pub fn advisories(rule: &Node) -> Vec<Advisory> {
         });
     }
     for key in ["events", "condition"] {
-        let Some(section) = text(block.get(key).map(AsRef::as_ref)) else {
+        let Some(section) = text(block.get(key)) else {
             continue;
         };
         if code_lines(section, false)
@@ -119,10 +119,8 @@ pub fn advisories(rule: &Node) -> Vec<Advisory> {
             });
         }
     }
-    let events = text(block.get("events").map(AsRef::as_ref)).unwrap_or_default();
-    if text(block.get("run_frequency").map(AsRef::as_ref)) == Some("LIVE")
-        && event_variables(events).len() >= 2
-    {
+    let events = text(block.get("events")).unwrap_or_default();
+    if text(block.get("run_frequency")) == Some("LIVE") && event_variables(events).len() >= 2 {
         found.push(Advisory {
             code: LIVE_FREQUENCY_UNAVAILABLE,
             field_path: at(&["run_frequency"]),
@@ -177,15 +175,15 @@ impl SectionAlias {
 /// tell an alias from text written in place, but its marks can: an alias
 /// resolves to the node its anchor names, which starts before the key that
 /// refers to it ends.
-pub fn aliased_sections(rule: &Node) -> Vec<SectionAlias> {
-    let Some(Value::Map(entries)) = block_of(rule).map(|block| &block.value) else {
+pub fn aliased_sections(rule: Node<'_>) -> Vec<SectionAlias> {
+    let Some(Value::Map(entries)) = block_of(rule).map(Node::value) else {
         return Vec::new();
     };
     entries
         .iter()
-        .filter(|entry| entry.value.start.index() < entry.key.end.index())
+        .filter(|entry| entry.value.start().index() < entry.key.end().index())
         .filter_map(|entry| {
-            let Value::Str(key) = &entry.key.value else {
+            let Value::Str(key) = entry.key.value() else {
                 return None;
             };
             super::yaral::SECTION_KEYS
@@ -193,7 +191,7 @@ pub fn aliased_sections(rule: &Node) -> Vec<SectionAlias> {
                 .find(|section| **section == key)
                 .map(|key| SectionAlias {
                     key,
-                    yaml_line: entry.value.start.line().saturating_sub(1),
+                    yaml_line: entry.value.start().line().saturating_sub(1),
                 })
         })
         .collect()
@@ -201,26 +199,26 @@ pub fn aliased_sections(rule: &Node) -> Vec<SectionAlias> {
 
 /// The YARA-L rule name of an enabled `google_secops` block, as deploy
 /// writes it; `None` for a rule without one.
-pub fn enabled_rule_name(rule: &Node) -> Option<String> {
+pub fn enabled_rule_name(rule: Node<'_>) -> Option<String> {
     let block = block_of(rule)?;
     if !matches!(
-        block.get("enabled").map(|node| &node.value),
+        block.get("enabled").map(Node::value),
         Some(Value::Bool(true))
     ) {
         return None;
     }
-    let title = text(rule.get("name").map(AsRef::as_ref))?;
-    let block_name = match block.get("name").map(AsRef::as_ref) {
+    let title = text(rule.get("name"))?;
+    let block_name = match block.get("name") {
         None => None,
-        Some(node) if matches!(node.value, Value::Null) => None,
+        Some(node) if matches!(node.value(), Value::Null) => None,
         Some(node) => Some(text(Some(node))?),
     };
     let uuid = rule
         .get("metadata")
         .and_then(|metadata| metadata.get("uuid"))
-        .map(|uuid| match &uuid.value {
-            Value::Str(uuid) => uuid.clone(),
-            _ => String::new().into(),
+        .map(|uuid| match uuid.value() {
+            Value::Str(uuid) => uuid.to_owned(),
+            _ => String::new(),
         })
         .unwrap_or_default();
     Some(rule_name(title, block_name, &uuid)).filter(|name| !name.is_empty())
@@ -262,7 +260,7 @@ impl NameDuplicate {
 /// `google_secops_name_duplicate` for each rule of `in_scope` that shares
 /// its rule name, compared case-insensitively, with another of `rules`.
 pub fn name_duplicates<'a>(
-    rules: impl IntoIterator<Item = (&'a str, &'a Node)>,
+    rules: impl IntoIterator<Item = (&'a str, Node<'a>)>,
     in_scope: impl IntoIterator<Item = &'a str>,
 ) -> Vec<NameDuplicate> {
     NameTable::new(rules).duplicates(in_scope)
@@ -280,7 +278,7 @@ pub struct NameTable {
 
 impl NameTable {
     /// Groups `rules` (UUID and document) by their enabled block's rule name.
-    pub fn new<'a>(rules: impl IntoIterator<Item = (&'a str, &'a Node)>) -> Self {
+    pub fn new<'a>(rules: impl IntoIterator<Item = (&'a str, Node<'a>)>) -> Self {
         let mut table = Self::default();
         for (uuid, rule) in rules {
             if let Some(name) = enabled_rule_name(rule) {
@@ -330,13 +328,11 @@ impl NameTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::NodeRef;
 
-    fn rule(yaml: &str) -> Node {
+    fn rule(yaml: &str) -> NodeRef {
         let document = crate::node::load(yaml).unwrap_or_else(|error| panic!("{error:?}"));
-        document
-            .root()
-            .map(|root| (**root).clone())
-            .unwrap_or_else(|| panic!("empty"))
+        document.root_ref().unwrap_or_else(|| panic!("empty"))
     }
 
     fn codes(found: &[Advisory]) -> Vec<&'static str> {
@@ -345,54 +341,69 @@ mod tests {
 
     #[test]
     fn a_rule_without_a_risk_score_is_advised_at_its_outcome_or_block() {
-        let none = advisories(&rule(
-            "configurations:\n  google_secops:\n    events: $e.metadata.event_type = \"X\"\n",
-        ));
+        let none = advisories(
+            (rule(
+                "configurations:\n  google_secops:\n    events: $e.metadata.event_type = \"X\"\n",
+            ))
+            .node(),
+        );
         assert_eq!(codes(&none), [RISK_SCORE_MISSING]);
         assert_eq!(none[0].field_path, ["configurations", "google_secops"]);
-        let commented = advisories(&rule(
+        let commented = advisories((rule(
             "configurations:\n  google_secops:\n    outcome: |\n      // $risk_score = 40\n      \
              $host = $e.principal.hostname\n",
-        ));
+        )).node());
         assert_eq!(
             commented[0].field_path,
             ["configurations", "google_secops", "outcome"]
         );
         assert!(
-            advisories(&rule(
-                "configurations:\n  google_secops:\n    outcome: |\n      $risk_score = 40\n"
-            ))
+            advisories(
+                (rule(
+                    "configurations:\n  google_secops:\n    outcome: |\n      $risk_score = 40\n"
+                ))
+                .node()
+            )
             .is_empty()
         );
     }
 
     #[test]
     fn a_literal_rule_id_and_live_on_many_events_are_advised() {
-        let found = advisories(&rule(
-            "configurations:\n  google_secops:\n    run_frequency: LIVE\n    outcome: \
+        let found = advisories(
+            (rule(
+                "configurations:\n  google_secops:\n    run_frequency: LIVE\n    outcome: \
              \"$risk_score = 1\"\n    events: |\n      $a.metadata.event_type = \"X\"\n      \
              $b.metadata.event_type = \"Y\"\n    condition: |\n      $d and \
              $d.detection.detection.rule_id = \"ru_0123abcd-0000\"\n",
-        ));
+            ))
+            .node(),
+        );
         assert_eq!(codes(&found), [RULE_ID_LITERAL, LIVE_FREQUENCY_UNAVAILABLE]);
         assert_eq!(found[0].field_path[2], "condition");
         assert!(found[0].message.starts_with("condition compares"));
         // A commented-out comparison is not one.
-        let commented = advisories(&rule(
-            "configurations:\n  google_secops:\n    outcome: \"$risk_score = 1\"\n    events: \
+        let commented = advisories(
+            (rule(
+                "configurations:\n  google_secops:\n    outcome: \"$risk_score = 1\"\n    events: \
              \"// $d.detection.detection.rule_id = \\\"ru_0123abcd-0\\\"\"\n",
-        ));
+            ))
+            .node(),
+        );
         assert!(commented.is_empty(), "{commented:?}");
-        assert!(advisories(&rule("configurations: {}\n")).is_empty());
+        assert!(advisories((rule("configurations: {}\n")).node()).is_empty());
     }
 
     #[test]
     fn a_section_written_as_an_alias_is_reported() {
-        let found = aliased_sections(&rule(
-            "x: &text \"$e\"\nconfigurations:\n  google_secops:\n    events: &own |\n      \
+        let found = aliased_sections(
+            (rule(
+                "x: &text \"$e\"\nconfigurations:\n  google_secops:\n    events: &own |\n      \
              $e.metadata.event_type = \"X\"\n    condition: *text\n    outcome: *own\n    \
              name: *text\n",
-        ));
+            ))
+            .node(),
+        );
         assert_eq!(
             found,
             [
@@ -418,9 +429,9 @@ mod tests {
             "Write the condition text under configurations.google_secops.condition"
         );
         assert!(
-            aliased_sections(&rule(
-                "configurations:\n  google_secops:\n    events: &own |\n      $e\n"
-            ))
+            aliased_sections(
+                (rule("configurations:\n  google_secops:\n    events: &own |\n      $e\n")).node()
+            )
             .is_empty()
         );
     }
@@ -439,7 +450,7 @@ mod tests {
             "name: Encoded PowerShell\nmetadata:\n  uuid: c\nconfigurations:\n  \
              google_secops:\n    enabled: false\n",
         );
-        let rules = [("a", &a), ("b", &b), ("c", &disabled)];
+        let rules = [("a", a.node()), ("b", b.node()), ("c", disabled.node())];
         let found = name_duplicates(rules, ["a", "c"]);
         assert_eq!(
             found,
@@ -452,6 +463,6 @@ mod tests {
         assert!(found[0].message().starts_with(
             "Google SecOps rule name \"encoded_powershell\" is also the rule name of rule(s) b"
         ));
-        assert!(name_duplicates([("a", &a)], ["a"]).is_empty());
+        assert!(name_duplicates([("a", a.node())], ["a"]).is_empty());
     }
 }

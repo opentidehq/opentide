@@ -31,7 +31,7 @@ fn bundled_sources() -> Sources {
     })
     .unwrap();
     Sources {
-        config: Arc::new(resolved.tree),
+        config: resolved.tree,
         vocabularies: Arc::new(Vocabularies::bundled()),
     }
 }

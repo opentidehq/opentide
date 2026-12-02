@@ -91,7 +91,7 @@ pub fn text(relative: &str) -> Option<&'static str> {
 
 /// The bundled document for a router key (`platforms/*.toml` has none), or
 /// an empty table (`bundled_layer`).
-pub fn layer(file_key: &str) -> crate::node::Node {
+pub fn layer(file_key: &str) -> crate::tree::NodeRef {
     if file_key.contains('*') {
         return super::merge::empty();
     }
@@ -106,14 +106,14 @@ pub fn tlp_names() -> Vec<String> {
     let names: Vec<String> = super::toml::parse(tlp_vocabulary())
         .ok()
         .and_then(|document| {
-            let crate::node::Value::Seq(keys) = &document.get("keys")?.value else {
+            let crate::tree::Value::Seq(keys) = document.node().get("keys")?.value() else {
                 return None;
             };
             Some(
                 keys.iter()
-                    .filter_map(|key| match &key.get("name")?.value {
-                        crate::node::Value::Str(name) if !name.is_empty() => Some(name.to_string()),
-                        crate::node::Value::Int(number) => Some(number.to_string()),
+                    .filter_map(|key| match key.get("name")?.value() {
+                        crate::tree::Value::Str(name) if !name.is_empty() => Some(name.to_owned()),
+                        crate::tree::Value::Int(number) => Some(number.to_string()),
                         _ => None,
                     })
                     .collect(),

@@ -6,7 +6,7 @@
 //! and `opentide lint` with its `queries` check.
 
 use crate::configuration::repr::quote;
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 
 use super::checks::{CRITERION_FIELD, RELATIONS, unknown_field_paths};
 use super::criteria::criteria;
@@ -96,35 +96,35 @@ pub fn short_hive(key: &str) -> Option<String> {
     criteria().registry_hives.get(&upper).cloned()
 }
 
-fn strings(value: Option<&Node>, relation: &str) -> Vec<String> {
+fn strings(value: Option<Node<'_>>, relation: &str) -> Vec<String> {
     let Some(value) = value else {
         return Vec::new();
     };
-    let items: Vec<&Node> = match &value.value {
-        Value::Seq(items) if relation == "any" => items.iter().map(AsRef::as_ref).collect(),
+    let items: Vec<Node<'_>> = match value.value() {
+        Value::Seq(items) if relation == "any" => items.iter().collect(),
         _ => vec![value],
     };
     items
         .into_iter()
-        .filter_map(|item| item.value.as_str().map(str::to_owned))
+        .filter_map(|item| item.as_str().map(str::to_owned))
         .collect()
 }
 
-fn criteria_advisories(detection: &Node) -> Vec<Advisory> {
+fn criteria_advisories(detection: Node<'_>) -> Vec<Advisory> {
     let mut found = Vec::new();
-    let Some(Value::Seq(criteria)) = get(detection, "criteria").map(|node| &node.value) else {
+    let Some(Value::Seq(criteria)) = get(detection, "criteria").map(Node::value) else {
         return found;
     };
     for (index, criterion) in criteria.iter().enumerate() {
-        let Value::Map(entries) = &criterion.value else {
+        let Value::Map(entries) = criterion.value() else {
             continue;
         };
-        let field = get(criterion, "field").and_then(|field| field.value.as_str());
+        let field = get(criterion, "field").and_then(|field| field.as_str());
         let index = index.to_string();
         for relation in RELATIONS {
             if !entries
                 .iter()
-                .any(|entry| entry.key.value.as_str() == Some(relation))
+                .any(|entry| entry.key.as_str() == Some(relation))
             {
                 continue;
             }
@@ -164,21 +164,21 @@ fn criteria_advisories(detection: &Node) -> Vec<Advisory> {
 
 /// Every advisory the rule's `bitdefender` block, as authored, earns,
 /// on the rule's document.
-pub fn advisories(rule: &Node) -> Vec<Advisory> {
+pub fn advisories(rule: Node<'_>) -> Vec<Advisory> {
     let Some(block) = get(rule, "configurations").and_then(|configurations| {
-        get(configurations, "bitdefender").filter(|block| matches!(block.value, Value::Map(_)))
+        get(configurations, "bitdefender").filter(|block| matches!(block.value(), Value::Map(_)))
     }) else {
         return Vec::new();
     };
     let mut found = Vec::new();
     if let Some(detection) =
-        get(block, "detection").filter(|node| matches!(node.value, Value::Map(_)))
+        get(block, "detection").filter(|node| matches!(node.value(), Value::Map(_)))
     {
         found.extend(criteria_advisories(detection));
         // On a target whose field list the spec does not state, an unknown
         // field is a warning until the catalogue covers it (bitdefender-1.0).
         let target = get(detection, "target")
-            .and_then(|target| target.value.as_str())
+            .and_then(|target| target.as_str())
             .unwrap_or_default();
         found.extend(
             unknown_field_paths(detection)
@@ -200,7 +200,7 @@ pub fn advisories(rule: &Node) -> Vec<Advisory> {
     if let Some(written) = severity {
         let level = written.trim().to_lowercase();
         if let Some(collapsed) = collapsed(&level)
-            && get(block, "severity").is_none_or(|value| matches!(value.value, Value::Null))
+            && get(block, "severity").is_none_or(|value| matches!(value.value(), Value::Null))
         {
             found.push(Advisory {
                 code: SEVERITY_COLLAPSED,
@@ -238,7 +238,7 @@ mod tests {
     }
 
     fn found(rule: &Json) -> Vec<Advisory> {
-        advisories(&json_node(rule))
+        advisories(json_node(rule).node())
     }
 
     fn codes(rule: &Json) -> Vec<&'static str> {

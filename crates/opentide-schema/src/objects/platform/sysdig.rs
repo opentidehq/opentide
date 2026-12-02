@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use crate::FromNode;
 use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::platform::{get, is_map, platform_block, present};
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 use super::falco_text::join_lines;
 
@@ -117,8 +117,8 @@ pub struct SysdigList {
 }
 
 /// `minimum_engine_version`: `Annotated[int, Field(ge=0, strict=True)] | None`.
-pub fn minimum_engine_version(node: &Node, cx: &mut Context) -> Option<Option<i64>> {
-    match node.value {
+pub fn minimum_engine_version(node: Node<'_>, cx: &mut Context) -> Option<Option<i64>> {
+    match node.value() {
         Value::Null => Some(None),
         Value::Int(value) if value >= 0 => Some(Some(value)),
         Value::Int(_) => {
@@ -155,7 +155,7 @@ fn garde_block(block: &SysdigConfig, _pins: &Pins) -> garde::Result {
     crate::objects::platform::garde_named("SysdigConfig", block)
 }
 
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
     crate::objects::platform::before("SysdigConfig", node, cx)
 }
 
@@ -240,27 +240,24 @@ platform_block! {
 // ---------------------------------------------------------------------------
 
 /// A string with something besides whitespace.
-fn non_blank(node: Option<&Node>) -> bool {
-    node.and_then(|node| node.value.as_str())
+fn non_blank(node: Option<Node<'_>>) -> bool {
+    node.and_then(|node| node.as_str())
         .is_some_and(|text| !is_blank(text))
 }
 
 /// Neither a list nor a mapping.
-fn scalar(node: &Node) -> bool {
-    !matches!(node.value, Value::Seq(_) | Value::Map(_))
+fn scalar(node: Node<'_>) -> bool {
+    !matches!(node.value(), Value::Seq(_) | Value::Map(_))
 }
 
 /// A list or exception item as Falco reads it: a string as it is, any other
 /// scalar as written in the file (`1.50`, `True`), which is the text Falco's
 /// YAML loader gives a list item or an exception value. A collection, which
 /// names no list, by its YAML 1.2 form.
-pub fn item_text(node: &Node) -> String {
-    match &node.value {
-        Value::Str(text) | Value::Datetime(text) => text.to_string(),
-        other => node
-            .text
-            .as_deref()
-            .map_or_else(|| other.to_string(), str::to_owned),
+pub fn item_text(node: Node<'_>) -> String {
+    match node.value() {
+        Value::Str(text) | Value::Datetime(text) => text.to_owned(),
+        _ => node.text().map_or_else(|| node.to_string(), str::to_owned),
     }
 }
 
@@ -285,7 +282,7 @@ pub const ITEM_TEXT_CASES: &[(&str, &str)] = &[
 /// An exception's `values`: a null value anywhere in them is refused, since
 /// Falco reads every value as text and has none for null.
 pub fn exception_values(
-    node: &Node,
+    node: Node<'_>,
     cx: &mut Context,
 ) -> Option<Option<Vec<crate::objects::any::Any>>> {
     let mut nulls = Vec::new();
@@ -302,7 +299,7 @@ pub fn exception_values(
 }
 
 /// Reports a null value at `path` (indices under `values`).
-fn report_at(cx: &mut Context, path: &[usize], null: &Node) {
+fn report_at(cx: &mut Context, path: &[usize], null: Node<'_>) {
     match path.split_first() {
         Some((index, rest)) => cx.at_index(*index, |cx| report_at(cx, rest, null)),
         None => cx.error(
@@ -320,20 +317,20 @@ pub const NULL_VALUE: &str = "an exception value cannot be null: Falco reads eac
 
 /// The null nodes among `values`' rows and their value lists, each with
 /// its indices.
-fn null_values<'a>(node: &'a Node, out: &mut Vec<(Vec<usize>, &'a Node)>) {
-    let Value::Seq(rows) = &node.value else {
+fn null_values<'a>(node: Node<'a>, out: &mut Vec<(Vec<usize>, Node<'a>)>) {
+    let Value::Seq(rows) = node.value() else {
         return;
     };
     for (r, row) in rows.iter().enumerate() {
-        match &row.value {
+        match row.value() {
             Value::Null => out.push((vec![r], row)),
             Value::Seq(items) => {
                 for (i, item) in items.iter().enumerate() {
-                    match &item.value {
+                    match item.value() {
                         Value::Null => out.push((vec![r, i], item)),
                         Value::Seq(members) => {
                             for (m, member) in members.iter().enumerate() {
-                                if matches!(member.value, Value::Null) {
+                                if matches!(member.value(), Value::Null) {
                                     out.push((vec![r, i, m], member));
                                 }
                             }
@@ -351,25 +348,25 @@ fn null_values<'a>(node: &'a Node, out: &mut Vec<(Vec<usize>, &'a Node)>) {
 /// `validate_exception_info` and `build_rule_exception_infos`. An exception
 /// it refuses is the block's `sysdig_exception_shape`; the engine's Falco
 /// checks of the same exception leave it to this check (UC-2.6, #821).
-pub fn exception_shape_ok(entry: &Node) -> bool {
+pub fn exception_shape_ok(entry: Node<'_>) -> bool {
     if !is_map(Some(entry)) || !non_blank(get(Some(entry), "name")) {
         return false;
     }
     let fields = get(Some(entry), "fields");
-    let comps = get(Some(entry), "comps").filter(|node| present(Some(node)));
-    let values = get(Some(entry), "values").filter(|node| present(Some(node)));
-    let rows: &[std::sync::Arc<Node>] = match values.map(|node| &node.value) {
-        None => &[],
+    let comps = get(Some(entry), "comps").filter(|node| present(Some(*node)));
+    let values = get(Some(entry), "values").filter(|node| present(Some(*node)));
+    let rows: crate::tree::Items<'_> = match values.map(Node::value) {
+        None => crate::tree::Items::default(),
         Some(Value::Seq(rows)) => rows,
         Some(_) => return false,
     };
-    if let Some(field) = fields.and_then(|node| node.value.as_str()) {
+    if let Some(field) = fields.and_then(|node| node.as_str()) {
         if field.trim().is_empty() {
             return false;
         }
         if let Some(comps) = comps {
             // "Fields and comps must both be strings".
-            let Some(comp) = comps.value.as_str() else {
+            let Some(comp) = comps.as_str() else {
                 return false;
             };
             let comp = normalize_comp(comp);
@@ -379,7 +376,7 @@ pub fn exception_shape_ok(entry: &Node) -> bool {
         }
         return rows.iter().all(|value| scalar(value));
     }
-    let Some(Value::Seq(fields)) = fields.map(|node| &node.value) else {
+    let Some(Value::Seq(fields)) = fields.map(Node::value) else {
         return false;
     };
     if fields.is_empty() || !fields.iter().all(|field| non_blank(Some(field))) {
@@ -387,13 +384,12 @@ pub fn exception_shape_ok(entry: &Node) -> bool {
     }
     if let Some(comps) = comps {
         // "Fields and comps lists must have equal length".
-        let Value::Seq(comps) = &comps.value else {
+        let Value::Seq(comps) = comps.value() else {
             return false;
         };
         if comps.len() != fields.len()
             || !comps.iter().all(|comp| {
-                comp.value
-                    .as_str()
+                comp.as_str()
                     .is_some_and(|comp| is_exception_operator(normalize_comp(comp)))
             })
         {
@@ -402,14 +398,14 @@ pub fn exception_shape_ok(entry: &Node) -> bool {
     }
     for row in rows {
         // "Fields and values lists must have equal length".
-        let Value::Seq(items) = &row.value else {
+        let Value::Seq(items) = row.value() else {
             return false;
         };
         if items.len() != fields.len() {
             return false;
         }
         for item in items {
-            match &item.value {
+            match item.value() {
                 Value::Map(_) => return false,
                 Value::Seq(values) if !values.iter().all(|value| scalar(value)) => return false,
                 _ => {}
@@ -428,21 +424,21 @@ struct Definitions {
 
 /// The block's macros and lists by name;
 /// `sysdig_definition_name` and `sysdig_definition_duplicate` into `codes`.
-fn definitions(raw: &Node, codes: &mut BTreeSet<&'static str>) -> Definitions {
+fn definitions(raw: Node<'_>, codes: &mut BTreeSet<&'static str>) -> Definitions {
     let mut out = Definitions {
         macros: Vec::new(),
         lists: Vec::new(),
     };
     let mut seen: Vec<String> = Vec::new();
     for key in ["macros", "lists"] {
-        let Some(Value::Seq(entries)) = get(Some(raw), key).map(|node| &node.value) else {
+        let Some(Value::Seq(entries)) = get(Some(raw), key).map(Node::value) else {
             continue;
         };
         for entry in entries {
             if !is_map(Some(entry)) {
                 continue; // the field type reports it
             }
-            let Some(name) = get(Some(entry), "name").and_then(|node| node.value.as_str()) else {
+            let Some(name) = get(Some(entry), "name").and_then(|node| node.as_str()) else {
                 continue;
             };
             if !definition_name_ok(name) {
@@ -454,13 +450,11 @@ fn definitions(raw: &Node, codes: &mut BTreeSet<&'static str>) -> Definitions {
             seen.push(name.to_owned());
             if key == "macros" {
                 if let Some(condition) =
-                    get(Some(entry), "condition").and_then(|node| node.value.as_str())
+                    get(Some(entry), "condition").and_then(|node| node.as_str())
                 {
                     upsert(&mut out.macros, name, condition.to_owned());
                 }
-            } else if let Some(Value::Seq(items)) =
-                get(Some(entry), "items").map(|node| &node.value)
-            {
+            } else if let Some(Value::Seq(items)) = get(Some(entry), "items").map(Node::value) {
                 upsert(
                     &mut out.lists,
                     name,
@@ -522,18 +516,18 @@ impl Expander {
 
     /// Each member as its text, or `None` for a list or mapping,
     /// through `opentide_core::falco::value_passes`.
-    fn passes(&self, values: &[&Node]) -> Vec<Option<String>> {
+    fn passes(&self, values: &[Node<'_>]) -> Vec<Option<String>> {
         value_passes(
             &self.lists,
             values
                 .iter()
-                .map(|value| scalar(value).then(|| item_text(value)))
+                .map(|value| scalar(*value).then(|| item_text(*value)))
                 .collect(),
         )
     }
 
     /// False when a member names a block list inside it.
-    fn members_ok(&self, values: &[&Node]) -> bool {
+    fn members_ok(&self, values: &[Node<'_>]) -> bool {
         self.passes(values)
             .iter()
             .all(|value| value.as_deref().is_none_or(|text| !self.list_in(text)))
@@ -542,15 +536,15 @@ impl Expander {
     /// `exception`: false when a block list name appears in a value where
     /// Falco's expansion would not produce a value list
     /// (`sysdig_list_in_value`).
-    fn exception_ok(&self, entry: &Node) -> bool {
+    fn exception_ok(&self, entry: Node<'_>) -> bool {
         let fields = get(Some(entry), "fields");
-        let comps = get(Some(entry), "comps").filter(|node| present(Some(node)));
-        let values = get(Some(entry), "values").filter(|node| present(Some(node)));
-        if fields.is_some_and(|node| node.value.as_str().is_some()) {
+        let comps = get(Some(entry), "comps").filter(|node| present(Some(*node)));
+        let values = get(Some(entry), "values").filter(|node| present(Some(*node)));
+        if fields.is_some_and(|node| node.as_str().is_some()) {
             return values.is_none() || self.members_ok(&as_list(values));
         }
         let width = as_list(fields).len();
-        let comp_list: Vec<String> = match comps.map(|node| &node.value) {
+        let comp_list: Vec<String> = match comps.map(Node::value) {
             Some(Value::Seq(items)) => items
                 .iter()
                 .map(|comp| normalize_comp(&item_text(comp)).to_owned())
@@ -558,12 +552,12 @@ impl Expander {
             _ => vec!["=".to_owned(); width],
         };
         for row in as_list(values) {
-            let Value::Seq(items) = &row.value else {
+            let Value::Seq(items) = row.value() else {
                 continue;
             };
             for (comp, item) in comp_list.iter().zip(items) {
-                if let Value::Seq(members) = &item.value {
-                    let members: Vec<&Node> = members.iter().map(AsRef::as_ref).collect();
+                if let Value::Seq(members) = item.value() {
+                    let members: Vec<Node<'_>> = members.iter().collect();
                     if !self.members_ok(&members) {
                         return false;
                     }
@@ -578,7 +572,7 @@ impl Expander {
                         return false;
                     }
                     // Falco wraps it in parentheses: one value list, then the passes.
-                    if !self.members_ok(&[item.as_ref()]) {
+                    if !self.members_ok(&[item]) {
                         return false;
                     }
                 }
@@ -589,22 +583,22 @@ impl Expander {
 }
 
 /// The items of a list node, or none.
-fn as_list(node: Option<&Node>) -> Vec<&Node> {
-    match node.map(|node| &node.value) {
-        Some(Value::Seq(items)) => items.iter().map(AsRef::as_ref).collect(),
+fn as_list(node: Option<Node<'_>>) -> Vec<Node<'_>> {
+    match node.map(Node::value) {
+        Some(Value::Seq(items)) => items.iter().collect(),
         _ => Vec::new(),
     }
 }
 
 /// Every constraint code of `sysdig_rule_shape` on a raw block, sorted; empty when the block passes, is not a mapping, or has
 /// no `status`.
-pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
     let mut codes = BTreeSet::new();
     if !is_map(Some(raw)) || !present(get(Some(raw), "status")) || !super::within_budget(raw) {
         return codes;
     }
     let field = |key: &str| get(Some(raw), key);
-    let tuning = field("append_to_rule").filter(|node| present(Some(node)));
+    let tuning = field("append_to_rule").filter(|node| present(Some(*node)));
     let condition = field("condition");
     match tuning {
         None => {
@@ -615,7 +609,8 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
         Some(tuning) => {
             let has_condition = non_blank(condition);
             let exceptions = field("exceptions");
-            let has_exceptions = matches!(exceptions.map(|node| &node.value), Some(Value::Seq(items)) if !items.is_empty());
+            let has_exceptions =
+                matches!(exceptions.map(Node::value), Some(Value::Seq(items)) if !items.is_empty());
             if !non_blank(Some(tuning))
                 || (present(condition) && !has_condition)
                 || !(has_condition || has_exceptions)
@@ -623,26 +618,26 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
                 codes.insert("sysdig_rule_shape");
             }
             if TUNING_FORBIDDEN.iter().any(|key| {
-                !matches!(field(key).map(|node| &node.value), None | Some(Value::Null))
-                    && field(key).and_then(|node| node.value.as_str()) != Some("")
+                !matches!(field(key).map(Node::value), None | Some(Value::Null))
+                    && field(key).and_then(|node| node.as_str()) != Some("")
             }) {
                 codes.insert("sysdig_tuning_keys");
             }
         }
     }
-    if let Some(priority) = field("priority").filter(|node| present(Some(node)))
-        && !priority.value.as_str().is_some_and(priority_ok)
+    if let Some(priority) = field("priority").filter(|node| present(Some(*node)))
+        && !priority.as_str().is_some_and(priority_ok)
     {
         codes.insert("sysdig_priority");
     }
-    if let Some(source) = field("source").filter(|node| present(Some(node)))
-        && !source.value.as_str().is_some_and(source_ok)
+    if let Some(source) = field("source").filter(|node| present(Some(*node)))
+        && !source.as_str().is_some_and(source_ok)
     {
         codes.insert("sysdig_source");
     }
-    let exceptions = field("exceptions").filter(|node| present(Some(node)));
+    let exceptions = field("exceptions").filter(|node| present(Some(*node)));
     if let Some(exceptions) = exceptions {
-        let ok = match &exceptions.value {
+        let ok = match exceptions.value() {
             Value::Seq(entries) => entries.iter().all(|entry| exception_shape_ok(entry)),
             _ => false,
         };
@@ -656,7 +651,7 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
         if !expander.macro_order_ok(&definitions) {
             codes.insert("sysdig_definition_order");
         } else if !codes.contains("sysdig_exception_shape")
-            && let Some(Value::Seq(entries)) = exceptions.map(|node| &node.value)
+            && let Some(Value::Seq(entries)) = exceptions.map(Node::value)
             && !entries.iter().all(|entry| expander.exception_ok(entry))
         {
             codes.insert("sysdig_list_in_value");

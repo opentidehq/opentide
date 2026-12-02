@@ -17,13 +17,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::any::Any;
 use crate::objects::platform::durations::{ELASTIC_MAX_SECONDS, duration_seconds};
 use crate::objects::platform::{
     filled, get, is_map, items, literal_enum, non_empty_str, platform_block, present,
 };
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 literal_enum! {
     /// `missing_fields_strategy`.
@@ -522,7 +522,7 @@ fn garde_block(block: &ElasticConfig, _pins: &Pins) -> garde::Result {
     crate::objects::platform::garde_named("ElasticConfig", block)
 }
 
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
     crate::objects::platform::before("ElasticConfig", node, cx)
 }
 
@@ -683,24 +683,24 @@ pub const REMOVED_FLAT: [&str; 40] = [
 ];
 
 /// A non-empty list of non-empty strings.
-fn pattern_list(node: &Node) -> bool {
-    match &node.value {
+fn pattern_list(node: Node<'_>) -> bool {
+    match node.value() {
         Value::Seq(items) => {
             !items.is_empty()
                 && items
                     .iter()
-                    .all(|item| item.value.as_str().is_some_and(|text| !text.is_empty()))
+                    .all(|item| item.as_str().is_some_and(|text| !text.is_empty()))
         }
         _ => false,
     }
 }
 
 /// The keys of a mapping, as strings.
-fn keys(node: &Node) -> Vec<&str> {
-    match &node.value {
+fn keys(node: Node<'_>) -> Vec<&str> {
+    match node.value() {
         Value::Map(entries) => entries
             .iter()
-            .filter_map(|entry| entry.key.value.as_str())
+            .filter_map(|entry| entry.key.as_str())
             .collect(),
         _ => Vec::new(),
     }
@@ -708,16 +708,13 @@ fn keys(node: &Node) -> Vec<&str> {
 
 /// RFC 0007 `response_action`, the two author shapes only,
 /// never Kibana's raw form.
-fn valid_response(action: &Node) -> bool {
-    let Value::Map(entries) = &action.value else {
+fn valid_response(action: Node<'_>) -> bool {
+    let Value::Map(entries) = action.value() else {
         return false;
     };
-    let all_strings = entries
-        .iter()
-        .all(|entry| entry.key.value.as_str().is_some());
+    let all_strings = entries.iter().all(|entry| entry.key.as_str().is_some());
     if let Some(endpoint) = action.get("endpoint") {
         return endpoint
-            .value
             .as_str()
             .is_some_and(|command| ENDPOINT_COMMANDS.contains(&command))
             && all_strings
@@ -734,9 +731,9 @@ fn valid_response(action: &Node) -> bool {
 /// Whether an integer field's value is within `range`. Any other value fails
 /// the constraint, except a boolean: a boolean is no integer, and the field's
 /// type refuses it on the value itself (`expected_integer`).
-fn int_within(node: Option<&Node>, range: &RangeInclusive<i64>) -> bool {
-    match node.map(|node| &node.value) {
-        Some(Value::Int(value)) => range.contains(value),
+fn int_within(node: Option<Node<'_>>, range: &RangeInclusive<i64>) -> bool {
+    match node.map(Node::value) {
+        Some(Value::Int(value)) => range.contains(&value),
         Some(Value::Bool(_)) => true,
         _ => false,
     }
@@ -749,13 +746,13 @@ fn int_within(node: Option<&Node>, range: &RangeInclusive<i64>) -> bool {
     clippy::too_many_lines,
     reason = "one check per constraint, read top to bottom"
 )]
-pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
     let mut codes = BTreeSet::new();
     if !is_map(Some(raw)) || !present(get(Some(raw), "status")) || !super::within_budget(raw) {
         return codes;
     }
     let field = |key: &str| get(Some(raw), key);
-    let rule_type = field("type").and_then(|node| node.value.as_str());
+    let rule_type = field("type").and_then(|node| node.as_str());
     let is_type = |wanted: &str| rule_type == Some(wanted);
 
     if !rule_type.is_some_and(|value| RULE_TYPES.contains(&value))
@@ -817,13 +814,13 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
     if filled(field("index")) && filled(field("data_view_id")) {
         codes.insert("index_xor_data_view");
     }
-    if let Some(index) = field("index").filter(|node| present(Some(node)))
+    if let Some(index) = field("index").filter(|node| present(Some(*node)))
         && !pattern_list(index)
     {
         codes.insert("index_list");
     }
     if is_map(threat)
-        && let Some(index) = get(threat, "index").filter(|node| present(Some(node)))
+        && let Some(index) = get(threat, "index").filter(|node| present(Some(*node)))
         && !pattern_list(index)
     {
         codes.insert("index_list");
@@ -834,15 +831,15 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
         None
     };
     for entries in [field("filters"), threat_filters] {
-        let Some(entries) = entries.filter(|node| present(Some(node))) else {
+        let Some(entries) = entries.filter(|node| present(Some(*node))) else {
             continue;
         };
-        let Value::Seq(items) = &entries.value else {
+        let Value::Seq(items) = entries.value() else {
             codes.insert("filter_shape");
             continue;
         };
         for entry in items {
-            let entry = Some(entry.as_ref());
+            let entry = Some(entry);
             if !is_map(entry) {
                 codes.insert("filter_shape");
                 continue;
@@ -865,14 +862,14 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
     for item in items(get(field("exceptions"), "lists")) {
         let ok = is_map(Some(item))
             && get(Some(item), "type")
-                .and_then(|kind| kind.value.as_str())
+                .and_then(|kind| kind.as_str())
                 .is_some_and(|kind| EXCEPTION_TYPES.contains(&kind));
         if !ok {
             codes.insert("exception_type");
         }
     }
     let actions = field("actions");
-    match actions.map(|node| &node.value) {
+    match actions.map(Node::value) {
         Some(Value::Seq(_)) => {
             codes.insert("type_block");
         }
@@ -885,7 +882,7 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
         }
         _ => {}
     }
-    let mut suppression = field("suppression").filter(|node| present(Some(node)));
+    let mut suppression = field("suppression").filter(|node| present(Some(*node)));
     if suppression.is_some() && !is_map(suppression) {
         codes.insert("suppression_shape");
         suppression = None;
@@ -899,14 +896,15 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
                 codes.insert("suppression_shape");
             }
         } else {
-            let ok = match group_by.map(|node| &node.value) {
+            let ok = match group_by.map(Node::value) {
                 Some(Value::Seq(items)) => {
                     (1..=3).contains(&items.len())
                         && items.iter().all(|item| non_empty_str(Some(item)).is_some())
                         && items.iter().enumerate().all(|(index, item)| {
-                            items[..index]
+                            items
                                 .iter()
-                                .all(|other| !crate::objects::any::same(other, item))
+                                .take(index)
+                                .all(|other| !other.same_value(item))
                         })
                 }
                 _ => false,
@@ -918,14 +916,14 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
     }
     if is_map(new_terms)
         && let Some(fields) = get(new_terms, "fields")
-        && !matches!(&fields.value, Value::Seq(items) if (1..=3).contains(&items.len()))
+        && !matches!(&fields.value(), Value::Seq(items) if (1..=3).contains(&items.len()))
     {
         codes.insert("new_terms_fields");
     }
     let threshold = field("threshold");
     if is_map(threshold) {
-        let threshold_field = get(threshold, "field").filter(|node| filled(Some(node)));
-        let field_ok = match threshold_field.map(|node| &node.value) {
+        let threshold_field = get(threshold, "field").filter(|node| filled(Some(*node)));
+        let field_ok = match threshold_field.map(Node::value) {
             None => true,
             Some(Value::Seq(items)) => items.len() <= 5,
             Some(_) => false,
@@ -943,7 +941,7 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
     };
     if present(level) {
         let known = level
-            .and_then(|node| node.value.as_str())
+            .and_then(|node| node.as_str())
             .is_some_and(|text| ALERT_SEVERITIES.contains(&text.trim().to_lowercase().as_str()));
         if !known {
             // RFC 0007 §2: alert_severity vocabulary. An unknown value used
@@ -972,12 +970,13 @@ pub fn block_codes(raw: &Node) -> BTreeSet<&'static str> {
 /// `suppression.duration` and `new_terms.history_window_start`. The
 /// `duration` code's places, which its message names (B3: it named the
 /// block alone).
-pub fn bad_durations(raw: &Node) -> Vec<(&'static str, &Node)> {
+pub fn bad_durations(raw: Node<'_>) -> Vec<(&'static str, Node<'_>)> {
     let field = |key: &str| get(Some(raw), key);
     // A non-object `scheduling` is a shape fault, not a duration one: left to
     // the field type, which names `scheduling` and the expected shape.
-    let scheduling = field("scheduling").filter(|node| is_map(Some(node)));
-    let suppression = field("suppression").filter(|node| present(Some(node)) && is_map(Some(node)));
+    let scheduling = field("scheduling").filter(|node| is_map(Some(*node)));
+    let suppression =
+        field("suppression").filter(|node| present(Some(*node)) && is_map(Some(*node)));
     let new_terms = field("new_terms");
     let history = if is_map(new_terms) {
         get(new_terms, "history_window_start")
@@ -986,8 +985,8 @@ pub fn bad_durations(raw: &Node) -> Vec<(&'static str, &Node)> {
     };
     // Past `ELASTIC_MAX_SECONDS` the seconds saturate: refused, as deploy
     // refuses them (#1982).
-    let duration_ok = |node: &Node, allow_zero: bool| {
-        node.value.as_str().is_some_and(|text| {
+    let duration_ok = |node: Node<'_>, allow_zero: bool| {
+        node.as_str().is_some_and(|text| {
             duration_seconds(text, allow_zero).is_ok_and(|seconds| seconds <= ELASTIC_MAX_SECONDS)
         })
     };
@@ -1000,7 +999,7 @@ pub fn bad_durations(raw: &Node) -> Vec<(&'static str, &Node)> {
     ]
     .into_iter()
     .filter_map(|(path, node, allow_zero)| {
-        node.filter(|node| present(Some(node)) && !duration_ok(node, allow_zero))
+        node.filter(|node| present(Some(*node)) && !duration_ok(*node, allow_zero))
             .map(|node| (path, node))
     })
     .collect()
@@ -1009,20 +1008,20 @@ pub fn bad_durations(raw: &Node) -> Vec<(&'static str, &Node)> {
 /// What the `duration` code's message adds: each bad duration, its value
 /// and the form it takes. `named` puts each field's path before its value;
 /// a finding placed at the one bad value already names its field.
-pub fn duration_detail(raw: &Node, named: bool) -> String {
+pub fn duration_detail(raw: Node<'_>, named: bool) -> String {
     bad_durations(raw)
         .iter()
         .map(|(path, node)| {
-            let value = match &node.value {
-                Value::Str(text) => format!("{:?}", text.as_str()),
-                other => other.to_string(),
+            let value = match node.value() {
+                Value::Str(text) => format!("{text:?}"),
+                _ => node.to_string(),
             };
             let field = if named {
                 format!("{path} ")
             } else {
                 String::new()
             };
-            if node.value.as_str().is_some_and(|text| {
+            if node.as_str().is_some_and(|text| {
                 duration_seconds(text, true).is_ok_and(|seconds| seconds > ELASTIC_MAX_SECONDS)
             }) {
                 return format!(
@@ -1049,8 +1048,8 @@ pub fn duration_detail(raw: &Node, named: bool) -> String {
 /// `threat_match` rules, and the block's `type` is none of them (the code fires
 /// for `eql`, `esql` and `machine_learning` only). E2E-3: it was the bare
 /// code.
-pub fn language_detail(raw: &Node) -> String {
-    let (rule_type, why) = match get(Some(raw), "type").and_then(|node| node.value.as_str()) {
+pub fn language_detail(raw: Node<'_>) -> String {
+    let (rule_type, why) = match get(Some(raw), "type").and_then(|node| node.as_str()) {
         Some("eql") => ("eql", "whose query is EQL"),
         Some("esql") => ("esql", "whose query is ES|QL"),
         _ => ("machine_learning", "which has no query"),
@@ -1064,14 +1063,14 @@ pub fn language_detail(raw: &Node) -> String {
 /// What the `esql_source` code's message adds: the source fields the rule
 /// sets, and where a rule of its type reads its events from (E2E-3: it was
 /// the bare code).
-pub fn esql_source_detail(raw: &Node) -> String {
+pub fn esql_source_detail(raw: Node<'_>) -> String {
     let set: Vec<String> = ["index", "data_view_id", "filters"]
         .into_iter()
         .filter(|key| filled(get(Some(raw), key)))
         .map(|key| format!("`{key}`"))
         .collect();
     let (rule_type, source) =
-        if get(Some(raw), "type").is_some_and(|node| node.value.as_str() == Some("esql")) {
+        if get(Some(raw), "type").is_some_and(|node| node.as_str() == Some("esql")) {
             ("esql", "the query's `FROM` command names the sources")
         } else {
             (

@@ -55,9 +55,9 @@ use std::collections::BTreeSet;
 use crate::SchemaError;
 use crate::configuration::repr;
 use crate::from_node::{Context, FromNode};
-use crate::node::{Node, Value};
 use crate::objects::checks::Violation;
 use crate::platforms::PlatformId;
+use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
 
 pub use bitdefender::BitdefenderConfig;
 pub use carbon_black::CarbonBlackConfig;
@@ -140,7 +140,7 @@ macro_rules! platform_block {
 
         /// `schema`: the block's registered identifier, or left out.
         fn platform_schema_field(
-            node: &$crate::node::Node,
+            node: $crate::tree::Node<'_>,
             cx: &mut $crate::from_node::Context,
         ) -> Option<Option<String>> {
             $crate::objects::platform::platform_schema(node, cx, $identifier)
@@ -321,44 +321,43 @@ pub fn legacy_keys(model: &str) -> LegacyKeys {
 /// (`None` drops the key). The keys are tolerated by the model, so the
 /// conversion reports nothing about them; with no key declared
 /// ([`LEGACY_KEYS`]) the block is returned as it is.
-pub fn fill_legacy_keys(model: &str, block: &Node) -> Node {
+pub fn fill_legacy_keys(model: &str, block: Node<'_>) -> NodeRef {
     let keys = legacy_keys(model);
-    let Value::Map(entries) = &block.value else {
-        return block.clone();
+    let Value::Map(entries) = block.value() else {
+        return block.to_ref();
     };
     if keys.is_empty() {
-        return block.clone();
+        return block.to_ref();
     }
-    let mut out: Vec<crate::node::Entry> = Vec::with_capacity(entries.len());
+    let mut builder = Builder::new();
+    builder.at(block.start()).map();
     for entry in entries {
-        let key = entry.key.value.as_str();
+        let key = entry.key.as_str();
         match keys.iter().find(|(legacy, _)| Some(*legacy) == key) {
-            None => out.push(entry.clone()),
+            None => {
+                builder.graft(entry.key).graft(entry.value);
+            }
             Some((_, None)) => {}
             Some((_, Some(target))) => {
                 let taken = entries
                     .iter()
-                    .any(|other| other.key.value.as_str() == Some(target));
+                    .any(|other| other.key.as_str() == Some(target));
                 if !taken {
-                    out.push(crate::node::Entry {
-                        key: std::sync::Arc::new(Node {
-                            value: Value::Str((*target).into()),
-                            start: entry.key.start,
-                            end: entry.key.end,
-                            text: None,
-                        }),
-                        value: entry.value.clone(),
-                    });
+                    builder
+                        .scalar_between(
+                            Scalar::Str(target),
+                            entry.key.start(),
+                            entry.key.end(),
+                            None,
+                        )
+                        .graft(entry.value);
                 }
             }
         }
     }
-    Node {
-        value: Value::Map(out),
-        start: block.start,
-        end: block.end,
-        text: None,
-    }
+    builder.at(block.end()).end();
+    // Keys and values alternate in one mapping, so the builder makes a tree.
+    builder.finish().unwrap_or_else(|_| block.to_ref())
 }
 
 /// `is_legacy_external_id_key`: a vendor id key a block carried before
@@ -400,11 +399,11 @@ pub struct NamedCheck {
     /// The model it runs on.
     pub model: &'static str,
     /// The codes it finds on a block (sorted), empty when it passes.
-    pub run: fn(&Node) -> BTreeSet<&'static str>,
+    pub run: fn(Node<'_>) -> BTreeSet<&'static str>,
     /// For a check that places each code (graylog-1.0 and the platforms after
     /// it): its findings, each reported as its own error typed by its code at
     /// its path. `None` reports the codes as one `invalid_value` on the block.
-    pub findings: Option<fn(&Node) -> Vec<Finding>>,
+    pub findings: Option<fn(Node<'_>) -> Vec<Finding>>,
 }
 
 /// The named checks, by name: `elastic_rule_shape` (rule types, removed flat
@@ -490,7 +489,10 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
 /// SecOps' ([`google_secops::advisories::advisories`]), then Datadog's
 /// ([`datadog::advisories`]), then HarfangLab's Sigma modifiers
 /// ([`harfanglab::sigma::advisories`]), as lint orders them.
-pub fn block_advisories(rule: &Node, graylog_tenants: &[graylog::TenantView<'_>]) -> Vec<Advisory> {
+pub fn block_advisories(
+    rule: Node<'_>,
+    graylog_tenants: &[graylog::TenantView<'_>],
+) -> Vec<Advisory> {
     let convert = |code, field_path, message| Advisory {
         code,
         field_path,
@@ -519,7 +521,7 @@ pub fn block_advisories(rule: &Node, graylog_tenants: &[graylog::TenantView<'_>]
 /// ([`harfanglab::yara::aliased_signature`]), or the yara-1.0 one every other
 /// platform with a `YaraSignature` takes ([`bitdefender::checks::signature_aliases`]).
 #[must_use]
-pub fn aliased_yara_signature<'n>(rule: &'n Node, platform: &str) -> Option<&'n Node> {
+pub fn aliased_yara_signature<'n>(rule: Node<'n>, platform: &str) -> Option<Node<'n>> {
     if platform == "harfanglab" {
         return harfanglab::yara::aliased_signature(rule);
     }
@@ -548,7 +550,7 @@ pub fn codes_message(model: &str, codes: &BTreeSet<&str>) -> String {
 /// model validator: a block without `status` is left to the field (a missing
 /// status is "missing required field", as on the other platforms); codes found are one
 /// `invalid_value` on the block, and the block's fields are not converted.
-pub(crate) fn before(model: &'static str, node: &Node, cx: &mut Context) -> bool {
+pub(crate) fn before(model: &'static str, node: Node<'_>, cx: &mut Context) -> bool {
     let Some(check) = NAMED_CHECKS.iter().find(|check| check.model == model) else {
         return true;
     };
@@ -607,7 +609,7 @@ pub(crate) fn before(model: &'static str, node: &Node, cx: &mut Context) -> bool
 }
 
 /// `violation` on `node`, at `keys` below the current path.
-fn report_at(keys: &[&str], violation: &Violation, node: &Node, cx: &mut Context) {
+fn report_at(keys: &[&str], violation: &Violation, node: Node<'_>, cx: &mut Context) {
     match keys.split_first() {
         None => violation.report(node, cx),
         Some((key, rest)) => cx.at_key(key, |cx| report_at(rest, violation, node, cx)),
@@ -616,8 +618,8 @@ fn report_at(keys: &[&str], violation: &Violation, node: &Node, cx: &mut Context
 
 /// One finding as an error typed by its code, at its path under the block.
 /// Its node (its input and span) is the block, wherever the path points.
-fn report_finding(finding: &Finding, block: &Node, cx: &mut Context) {
-    fn at(path: &[String], finding: &Finding, block: &Node, cx: &mut Context) {
+fn report_finding(finding: &Finding, block: Node<'_>, cx: &mut Context) {
+    fn at(path: &[String], finding: &Finding, block: Node<'_>, cx: &mut Context) {
         match path.split_first() {
             None => cx.error(
                 crate::error::ErrorKind::Constraint(finding.code),
@@ -638,9 +640,10 @@ pub(crate) fn garde_named<T: serde::Serialize>(model: &'static str, block: &T) -
     };
     let value = serde_json::to_value(block)
         .map_err(|error| garde::Error::new(format!("{model} does not serialise: {error}")))?;
-    let node = json_node(&value);
+    let tree = json_node(&value);
+    let node = tree.node();
     if let Some(findings) = check.findings {
-        let findings = findings(&node);
+        let findings = findings(node);
         return match findings.first() {
             None => Ok(()),
             Some(first) => Err(garde::Error::new(format!(
@@ -651,7 +654,7 @@ pub(crate) fn garde_named<T: serde::Serialize>(model: &'static str, block: &T) -
             ))),
         };
     }
-    let codes = (check.run)(&node);
+    let codes = (check.run)(node);
     if codes.is_empty() {
         Ok(())
     } else {
@@ -660,36 +663,48 @@ pub(crate) fn garde_named<T: serde::Serialize>(model: &'static str, block: &T) -
 }
 
 /// A JSON value as a node without positions.
-pub(crate) fn json_node(value: &serde_json::Value) -> Node {
+pub(crate) fn json_node(value: &serde_json::Value) -> NodeRef {
+    let mut builder = Builder::new();
+    build_json(&mut builder, value);
+    // One value, collections closed and keys strings: the builder makes a tree.
+    builder
+        .finish()
+        .unwrap_or_else(|_| NodeRef::null_at(crate::node::Mark::default()))
+}
+
+fn build_json(builder: &mut Builder, value: &serde_json::Value) {
     use serde_json::Value as Json;
-    let value = match value {
-        Json::Null => Value::Null,
-        Json::Bool(flag) => Value::Bool(*flag),
-        Json::Number(number) => match number.as_i64() {
-            Some(integer) => Value::Int(integer),
-            None => Value::Float(number.as_f64().unwrap_or(f64::NAN)),
-        },
-        Json::String(text) => Value::Str(text.as_str().into()),
-        Json::Array(items) => Value::Seq(
-            items
-                .iter()
-                .map(|item| std::sync::Arc::new(json_node(item)))
-                .collect(),
-        ),
-        Json::Object(map) => Value::Map(
-            map.iter()
-                .map(|(key, item)| crate::node::Entry {
-                    key: std::sync::Arc::new(json_node(&Json::String(key.clone()))),
-                    value: std::sync::Arc::new(json_node(item)),
-                })
-                .collect(),
-        ),
-    };
-    Node {
-        value,
-        start: crate::node::Mark::default(),
-        end: crate::node::Mark::default(),
-        text: None,
+    match value {
+        Json::Null => {
+            builder.scalar(Scalar::Null);
+        }
+        Json::Bool(flag) => {
+            builder.scalar(Scalar::Bool(*flag));
+        }
+        Json::Number(number) => {
+            builder.scalar(match number.as_i64() {
+                Some(integer) => Scalar::Int(integer),
+                None => Scalar::Float(number.as_f64().unwrap_or(f64::NAN)),
+            });
+        }
+        Json::String(text) => {
+            builder.scalar(Scalar::Str(text));
+        }
+        Json::Array(items) => {
+            builder.seq();
+            for item in items {
+                build_json(builder, item);
+            }
+            builder.end();
+        }
+        Json::Object(map) => {
+            builder.map();
+            for (key, item) in map {
+                builder.scalar(Scalar::Str(key));
+                build_json(builder, item);
+            }
+            builder.end();
+        }
     }
 }
 
@@ -705,7 +720,7 @@ pub fn check_query_text(value: &str) -> Result<(), Violation> {
 }
 
 /// `QueryText` in the conversion: a string, not blank.
-pub fn query_text(node: &Node, cx: &mut Context) -> Option<String> {
+pub fn query_text(node: Node<'_>, cx: &mut Context) -> Option<String> {
     let value = String::from_node(node, cx)?;
     match check_query_text(&value) {
         Ok(()) => Some(value),
@@ -717,8 +732,8 @@ pub fn query_text(node: &Node, cx: &mut Context) -> Option<String> {
 }
 
 /// `QueryText | None`.
-pub fn optional_query_text(node: &Node, cx: &mut Context) -> Option<Option<String>> {
-    if matches!(node.value, Value::Null) {
+pub fn optional_query_text(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
+    if matches!(node.value(), Value::Null) {
         return Some(None);
     }
     query_text(node, cx).map(Some)
@@ -772,8 +787,8 @@ pub fn check_severity(value: &str) -> Result<(), Violation> {
 
 /// A block's optional `severity` in the conversion: `null`, or a string
 /// [`check_severity`] accepts.
-pub fn optional_severity(node: &Node, cx: &mut Context) -> Option<Option<String>> {
-    if matches!(node.value, Value::Null) {
+pub fn optional_severity(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
+    if matches!(node.value(), Value::Null) {
         return Some(None);
     }
     let value = String::from_node(node, cx)?;
@@ -809,8 +824,8 @@ pub fn check_platform_schema(value: &str, expected: &str) -> Result<(), Violatio
 }
 
 /// `schema` in the conversion: `null`, or a string naming `expected`.
-pub fn platform_schema(node: &Node, cx: &mut Context, expected: &str) -> Option<Option<String>> {
-    if matches!(node.value, Value::Null) {
+pub fn platform_schema(node: Node<'_>, cx: &mut Context, expected: &str) -> Option<Option<String>> {
+    if matches!(node.value(), Value::Null) {
         return Some(None);
     }
     let value = String::from_node(node, cx)?;
@@ -885,9 +900,9 @@ pub enum ParseError {
 
 /// `parse_platform_config`: a block of `platform`, read by its model, with the
 /// errors placed relative to the block.
-pub fn parse_platform_config(platform: &str, node: &Node) -> Result<PlatformConfig, ParseError> {
+pub fn parse_platform_config(platform: &str, node: Node<'_>) -> Result<PlatformConfig, ParseError> {
     fn read<T: FromNode>(
-        node: &Node,
+        node: Node<'_>,
         wrap: fn(T) -> PlatformConfig,
     ) -> Result<PlatformConfig, ParseError> {
         let mut cx = Context::new();
@@ -927,20 +942,20 @@ pub fn parse_platform_config(platform: &str, node: &Node) -> Result<PlatformConf
 /// block: a larger one (a tree of aliases) is left to the conversion, whose
 /// budget stops it with its `Limit` error, so no check walks a tree that
 /// costs more than reading it may.
-pub(crate) fn within_budget(node: &Node) -> bool {
+pub(crate) fn within_budget(node: Node<'_>) -> bool {
     let mut remaining = crate::from_node::BUDGET;
-    let mut stack: Vec<&Node> = vec![node];
+    let mut stack: Vec<Node<'_>> = vec![node];
     while let Some(node) = stack.pop() {
         if remaining == 0 {
             return false;
         }
         remaining -= 1;
-        match &node.value {
-            Value::Seq(items) => stack.extend(items.iter().map(AsRef::as_ref)),
+        match node.value() {
+            Value::Seq(items) => stack.extend(items.iter()),
             Value::Map(entries) => {
                 for entry in entries {
-                    stack.push(&entry.key);
-                    stack.push(&entry.value);
+                    stack.push(entry.key);
+                    stack.push(entry.value);
                 }
             }
             _ => {}
@@ -952,8 +967,8 @@ pub(crate) fn within_budget(node: &Node) -> bool {
 /// Whether a key holds a value: it is set (not null) and is not an empty
 /// string, sequence or mapping. A boolean or a number is a value, `false`
 /// and `0` included.
-pub(crate) fn filled(node: Option<&Node>) -> bool {
-    match node.map(|node| &node.value) {
+pub(crate) fn filled(node: Option<Node<'_>>) -> bool {
+    match node.map(Node::value) {
         None | Some(Value::Null) => false,
         Some(Value::Str(text) | Value::Datetime(text)) => !text.is_empty(),
         Some(Value::Seq(items)) => !items.is_empty(),
@@ -963,58 +978,54 @@ pub(crate) fn filled(node: Option<&Node>) -> bool {
 }
 
 /// The node's text when it is a non-empty string.
-pub(crate) fn non_empty_str(node: Option<&Node>) -> Option<&str> {
-    node.and_then(|node| node.value.as_str())
+pub(crate) fn non_empty_str(node: Option<Node<'_>>) -> Option<&str> {
+    node.and_then(|node| node.as_str())
         .filter(|text| !text.is_empty())
 }
 
 /// `raw.get(key) is not None`.
-pub(crate) fn present(node: Option<&Node>) -> bool {
-    !matches!(node.map(|node| &node.value), None | Some(Value::Null))
+pub(crate) fn present(node: Option<Node<'_>>) -> bool {
+    !matches!(node.map(Node::value), None | Some(Value::Null))
 }
 
 /// A mapping's value at `key`, when the node is a mapping.
-pub(crate) fn get<'n>(node: Option<&'n Node>, key: &str) -> Option<&'n Node> {
-    node.and_then(|node| node.get(key)).map(AsRef::as_ref)
+pub(crate) fn get<'n>(node: Option<Node<'n>>, key: &str) -> Option<Node<'n>> {
+    node.and_then(|node| node.get(key))
 }
 
 /// A mapping's value at `name`, a null left out: a key whose value is null is
 /// the key not written.
-pub(crate) fn field<'n>(node: &'n Node, name: &str) -> Option<&'n Node> {
+pub(crate) fn field<'n>(node: Node<'n>, name: &str) -> Option<Node<'n>> {
     node.get(name)
-        .map(AsRef::as_ref)
-        .filter(|value| !matches!(value.value, Value::Null))
+        .filter(|value| !matches!(value.value(), Value::Null))
 }
 
 /// The mapping's keys whose values are set.
-pub(crate) fn keys(node: &Node) -> Vec<&str> {
-    match &node.value {
+pub(crate) fn keys(node: Node<'_>) -> Vec<&str> {
+    match node.value() {
         Value::Map(entries) => entries
             .iter()
-            .filter(|entry| !matches!(entry.value.value, Value::Null))
-            .filter_map(|entry| entry.key.value.as_str())
+            .filter(|entry| !matches!(entry.value.value(), Value::Null))
+            .filter_map(|entry| entry.key.as_str())
             .collect(),
         _ => Vec::new(),
     }
 }
 
 /// The node's text when it is a string, empty or not.
-pub(crate) fn text(node: Option<&Node>) -> Option<&str> {
-    match node.map(|node| &node.value) {
+pub(crate) fn text(node: Option<Node<'_>>) -> Option<&str> {
+    match node.map(Node::value) {
         Some(Value::Str(text)) => Some(text),
         _ => None,
     }
 }
 
 /// The items of a sequence; none for any other node.
-pub(crate) fn items(node: Option<&Node>) -> &[std::sync::Arc<Node>] {
-    match node.map(|node| &node.value) {
-        Some(Value::Seq(items)) => items,
-        _ => &[],
-    }
+pub(crate) fn items(node: Option<Node<'_>>) -> crate::tree::Items<'_> {
+    node.and_then(Node::items).unwrap_or_default()
 }
 
 /// Whether the node is a mapping.
-pub(crate) fn is_map(node: Option<&Node>) -> bool {
-    matches!(node.map(|node| &node.value), Some(Value::Map(_)))
+pub(crate) fn is_map(node: Option<Node<'_>>) -> bool {
+    matches!(node.map(Node::value), Some(Value::Map(_)))
 }

@@ -266,6 +266,13 @@ impl<'a> IntoIterator for Items<'a> {
     }
 }
 
+/// No items: what a caller reads for a node that is not a sequence.
+impl Default for Items<'_> {
+    fn default() -> Self {
+        Self(&[])
+    }
+}
+
 impl fmt::Debug for Items<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
@@ -319,6 +326,24 @@ impl<'a> Entries<'a> {
     /// The entries, in the document's order.
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Entry<'a>> + ExactSizeIterator {
         self.0.iter().map(Self::entry)
+    }
+}
+
+/// The entries, in the document's order, as [`Entries::iter`] yields them.
+impl<'a> IntoIterator for Entries<'a> {
+    type Item = Entry<'a>;
+    type IntoIter =
+        std::iter::Map<std::slice::Iter<'a, storage::Entry>, fn(&'a storage::Entry) -> Entry<'a>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map(Self::entry as fn(_) -> _)
+    }
+}
+
+/// No entries: what a caller reads for a node that is not a mapping.
+impl Default for Entries<'_> {
+    fn default() -> Self {
+        Self(&[])
     }
 }
 
@@ -775,6 +800,14 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
             .collect();
         assert_eq!(pairs[0], (Value::Int(1), Value::Int(3)));
         assert_eq!(items.into_iter().count(), 3);
+        let mut keys = Vec::new();
+        for entry in entries {
+            keys.push(entry.key.as_str().unwrap());
+        }
+        assert_eq!(keys, ["a", "b"]);
+        assert!(Items::default().is_empty() && Entries::default().is_empty());
+        assert_eq!(Items::default().first(), None);
+        assert_eq!(Entries::default().iter().count(), 0);
     }
 
     #[test]

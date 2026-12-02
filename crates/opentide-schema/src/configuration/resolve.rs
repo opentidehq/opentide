@@ -1,6 +1,6 @@
 //! The layering of the configuration files: the bundled defaults, then the workspace's
 //! `.opentide/configurations/`, then the parent instance's; each layer merged
-//! onto the ones before ([`super::merge::deep_merge`]).
+//! onto the ones before ([`super::merge::merge_layers`]).
 //!
 //! A folder's files are read this way: each `.toml` file at
 //! the top (but `sharing.toml`, which merges block by block,
@@ -16,12 +16,11 @@
 //! ([`Resolved::parsed`] counts them), and every consumer reads the
 //! [`Resolved`] tree.
 
-use std::sync::Arc;
-
-use super::merge::{deep_merge, empty};
+use super::merge::{empty, merge_layers};
 use super::{bundled, checks, toml};
-use crate::node::{Entry, Mark, Node, Value};
+use crate::node::Mark;
 use crate::platforms::PlatformId;
+use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
 
 /// A configuration folder, as the host read it: every file directly in it or
 /// in a folder directly under it, by its path relative to the folder
@@ -133,30 +132,30 @@ impl ResolveError {
 #[derive(Debug, Clone)]
 pub struct Resolved {
     /// The merged tree.
-    pub tree: Node,
+    pub tree: NodeRef,
     /// How many TOML documents resolution parsed: one per file read.
     pub parsed: usize,
 }
 
 impl Resolved {
     /// The table of `key` (`deployment`, `platforms`), if any.
-    pub fn get(&self, key: &str) -> Option<&Node> {
-        self.tree.get(key).map(AsRef::as_ref)
+    pub fn get(&self, key: &str) -> Option<Node<'_>> {
+        self.tree.node().get(key)
     }
 
     /// The tree as JSON ([`super::merge::to_json`]).
     pub fn to_json(&self) -> serde_json::Value {
-        super::merge::to_json(&self.tree)
+        super::merge::to_json(self.tree.node())
     }
 
     /// `validate --check configuration`'s findings ([`checks::workspace_issues`]).
     pub fn issues(&self) -> Vec<super::Finding> {
-        checks::workspace_issues(&self.tree)
+        checks::workspace_issues(self.tree.node())
     }
 
     /// The `platforms` table: every platform's merged configuration, by
     /// identifier (the 0.x `systems` merged in).
-    pub fn platforms(&self) -> Option<&Node> {
+    pub fn platforms(&self) -> Option<Node<'_>> {
         self.get("platforms")
     }
 
@@ -185,7 +184,7 @@ impl Resolved {
 /// `"true"`, or an `enabled` anywhere else (directly under
 /// `platforms.<id>`), does not count. This is the one rule every command
 /// uses (#1935).
-pub fn platform_enabled(platforms: Option<&Node>, id: &str) -> bool {
+pub fn platform_enabled(platforms: Option<Node<'_>>, id: &str) -> bool {
     platforms
         .and_then(|platforms| platforms.get(id))
         .is_some_and(|table| table_enables(table))
@@ -193,7 +192,7 @@ pub fn platform_enabled(platforms: Option<&Node>, id: &str) -> bool {
 
 /// The built-in platforms the resolved `platforms` table enables
 /// ([`platform_enabled`]), in [`crate::platforms::PLATFORMS`]' order.
-pub fn enabled_platforms(platforms: Option<&Node>) -> Vec<PlatformId> {
+pub fn enabled_platforms(platforms: Option<Node<'_>>) -> Vec<PlatformId> {
     PlatformId::ALL
         .into_iter()
         .filter(|id| platform_enabled(platforms, id.as_str()))
@@ -202,52 +201,39 @@ pub fn enabled_platforms(platforms: Option<&Node>) -> Vec<PlatformId> {
 
 /// Every platform the resolved `platforms` table enables
 /// ([`platform_enabled`]), built in or a plugin's, in the table's order.
-pub fn enabled_platform_ids(platforms: Option<&Node>) -> Vec<String> {
-    let Some(Value::Map(entries)) = platforms.map(|node| &node.value) else {
+pub fn enabled_platform_ids(platforms: Option<Node<'_>>) -> Vec<String> {
+    let Some(Value::Map(entries)) = platforms.map(Node::value) else {
         return Vec::new();
     };
     entries
         .iter()
-        .filter(|entry| table_enables(&entry.value))
-        .map(|entry| entry.key.value.to_string())
+        .filter(|entry| table_enables(entry.value))
+        .map(|entry| entry.key.to_string())
         .collect()
 }
 
 /// Whether one platform's table has `[platform] enabled = true`.
-fn table_enables(table: &Node) -> bool {
+fn table_enables(table: Node<'_>) -> bool {
     matches!(
         table
             .get("platform")
             .and_then(|block| block.get("enabled"))
-            .map(|enabled| &enabled.value),
+            .map(Node::value),
         Some(Value::Bool(true))
     )
 }
 
-fn key_node(key: &str) -> Arc<Node> {
-    Arc::new(Node {
-        value: Value::Str(key.into()),
-        start: Mark::default(),
-        end: Mark::default(),
-        text: None,
-    })
-}
-
-fn table(entries: Vec<(String, Node)>) -> Node {
-    Node {
-        value: Value::Map(
-            entries
-                .into_iter()
-                .map(|(key, value)| Entry {
-                    key: key_node(&key),
-                    value: Arc::new(value),
-                })
-                .collect(),
-        ),
-        start: Mark::default(),
-        end: Mark::default(),
-        text: None,
+/// A table of `entries`, each value shared, every key and the table at
+/// [`Mark::default`].
+fn table(entries: &[(String, NodeRef)]) -> NodeRef {
+    let mut builder = Builder::new();
+    builder.at(Mark::default()).map();
+    for (key, value) in entries {
+        builder.scalar(Scalar::Str(key)).graft(value.node());
     }
+    builder.end();
+    // Keys and values alternate in one mapping, so the builder makes a tree.
+    builder.finish().unwrap_or_else(|_| empty())
 }
 
 /// The name less its last suffix; a dotfile keeps its name.
@@ -263,7 +249,7 @@ fn parse(
     relative: &str,
     text: &str,
     parsed: &mut usize,
-) -> Result<Node, ResolveError> {
+) -> Result<NodeRef, ResolveError> {
     *parsed += 1;
     toml::parse(text).map_err(|error| ResolveError::Parse {
         path: format!("{}/{relative}", folder.path),
@@ -274,7 +260,7 @@ fn parse(
 }
 
 /// A folder's documents.
-fn fetch(folder: &Folder, parsed: &mut usize) -> Result<Node, ResolveError> {
+fn fetch(folder: &Folder, parsed: &mut usize) -> Result<NodeRef, ResolveError> {
     let mut names: Vec<&str> = folder
         .files
         .iter()
@@ -284,10 +270,11 @@ fn fetch(folder: &Folder, parsed: &mut usize) -> Result<Node, ResolveError> {
         .collect();
     names.sort_unstable();
     names.dedup();
-    let mut entries: Vec<(String, Node)> = Vec::new();
+    let mut entries: Vec<(String, NodeRef)> = Vec::new();
     // A key read twice (`platforms.toml` after the folder `platforms`) takes
     // the later entry in name order.
-    let mut put = |key: &str, node: Node| match entries.iter_mut().find(|(seen, _)| seen == key) {
+    let mut put = |key: &str, node: NodeRef| match entries.iter_mut().find(|(seen, _)| seen == key)
+    {
         Some((_, existing)) => *existing = node,
         None => entries.push((key.to_owned(), node)),
     };
@@ -318,9 +305,9 @@ fn fetch(folder: &Folder, parsed: &mut usize) -> Result<Node, ResolveError> {
             let document = parse(folder, &format!("{prefix}{file}"), text, parsed)?;
             tables.push((stem(file).to_owned(), document));
         }
-        put(name, table(tables));
+        put(name, table(&tables));
     }
-    Ok(table(entries))
+    Ok(table(&entries))
 }
 
 fn reject_retired(folder: &Folder) -> Result<(), ResolveError> {
@@ -335,19 +322,19 @@ fn reject_retired(folder: &Folder) -> Result<(), ResolveError> {
     Ok(())
 }
 
-/// Merges a layer: `systems` is the same table as `platforms`.
-fn merge_layer(unified: &mut Node, layer: &Node) {
-    let Value::Map(entries) = &layer.value else {
+/// A layer as the tables [`merge_layers`] merges, one per key in the layer's
+/// order: `systems` is the same table as `platforms`.
+fn layer_tables(layer: Node<'_>, into: &mut Vec<NodeRef>) {
+    let Value::Map(entries) = layer.value() else {
         return;
     };
     for entry in entries {
-        let key = match entry.key.value.as_str() {
+        let key = match entry.key.as_str() {
             Some("systems") => "platforms",
             Some(key) => key,
             None => continue,
         };
-        let single = table(vec![(key.to_owned(), (*entry.value).clone())]);
-        deep_merge(unified, &single);
+        into.push(table(&[(key.to_owned(), entry.value.to_ref())]));
     }
 }
 
@@ -360,34 +347,34 @@ fn merge_layer(unified: &mut Node, layer: &Node) {
 /// retired proxy setting.
 pub fn resolve(instance: &Instance<'_>) -> Result<Resolved, ResolveError> {
     let mut parsed = 0;
-    let mut unified = fetch(&Folder::bundled(), &mut parsed)?;
-    if unified.get("platforms").is_none() {
-        merge_layer(
-            &mut unified,
-            &table(vec![("platforms".to_owned(), empty())]),
-        );
+    let bundled = fetch(&Folder::bundled(), &mut parsed)?;
+    let mut layers = Vec::new();
+    if bundled.node().get("platforms").is_none() {
+        layers.push(table(&[("platforms".to_owned(), empty())]));
     }
     if let Some(workspace) = instance.workspace {
         reject_retired(workspace)?;
         let layer = fetch(workspace, &mut parsed)?;
-        merge_layer(&mut unified, &layer);
+        layer_tables(layer.node(), &mut layers);
     }
     if let Some(parent) = instance.parent.filter(|_| !instance.skip_parent) {
         reject_retired(parent)?;
         let layer = fetch(parent, &mut parsed)?;
-        merge_layer(&mut unified, &layer);
+        layer_tables(layer.node(), &mut layers);
     }
-    reject_retired_proxy(&unified)?;
+    let unified =
+        merge_layers(std::iter::once(bundled.node()).chain(layers.iter().map(NodeRef::node)));
+    reject_retired_proxy(unified.node())?;
     Ok(Resolved {
         tree: unified,
         parsed,
     })
 }
 
-fn reject_retired_proxy(unified: &Node) -> Result<(), ResolveError> {
+fn reject_retired_proxy(unified: Node<'_>) -> Result<(), ResolveError> {
     let message = "Pass the proxy URL with `opentide --proxy http://[user:pass@]host:port`.";
     if let Some(deployment) = unified.get("deployment")
-        && matches!(deployment.value, Value::Map(_))
+        && matches!(deployment.value(), Value::Map(_))
         && deployment.get("proxy").is_some()
     {
         return Err(ResolveError::Proxy(format!(
@@ -395,7 +382,7 @@ fn reject_retired_proxy(unified: &Node) -> Result<(), ResolveError> {
         )));
     }
     if let Some(cve) = unified.get("documentation").and_then(|doc| doc.get("cve"))
-        && matches!(cve.value, Value::Map(_))
+        && matches!(cve.value(), Value::Map(_))
         && cve.get("proxy").is_some()
     {
         return Err(ResolveError::Proxy(format!(
@@ -539,13 +526,10 @@ mod tests {
         assert_eq!(json["platforms"]["splunk"]["x"], 1);
         assert_eq!(json["platforms"]["splunk"]["platform"]["enabled"], false);
         let layer = fetch(&workspace, &mut 0).unwrap();
-        let Value::Map(entries) = &layer.value else {
+        let Value::Map(entries) = layer.node().value() else {
             panic!("a table");
         };
-        let keys: Vec<_> = entries
-            .iter()
-            .map(|entry| entry.key.value.as_str())
-            .collect();
+        let keys: Vec<_> = entries.iter().map(|entry| entry.key.as_str()).collect();
         assert_eq!(keys, [Some("platforms")]);
     }
 

@@ -25,28 +25,29 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use opentide_schema::node::{self, LoadErrorKind, Node, Value};
+use opentide_schema::node::{self, LoadErrorKind};
+use opentide_schema::tree::{Node, Value};
 use serde_json::{Value as Json, json};
 
 const TABLE: &str = include_str!("oracle/yaml_table.json");
 const CASES: &str = include_str!("oracle/yaml_cases.toml");
 
 /// The tagged tree `yaml_table.py` writes, from a Rust node.
-fn tagged(node: &Node) -> Json {
-    match &node.value {
+fn tagged(node: Node<'_>) -> Json {
+    match node.value() {
         Value::Null => json!({ "null": null }),
         Value::Bool(flag) => json!({ "bool": flag }),
         Value::Int(integer) => json!({ "int": integer.to_string() }),
-        Value::Float(float) => json!({ "float": float_text(*float) }),
-        Value::Str(text) => json!({ "str": text.as_str() }),
-        Value::Datetime(text) => json!({ "datetime": text.as_str() }),
+        Value::Float(float) => json!({ "float": float_text(float) }),
+        Value::Str(text) => json!({ "str": text }),
+        Value::Datetime(text) => json!({ "datetime": text }),
         Value::Seq(items) => {
             json!({ "seq": items.iter().map(|item| tagged(item)).collect::<Vec<_>>() })
         }
         Value::Map(entries) => json!({
             "map": entries
                 .iter()
-                .map(|entry| json!([tagged(&entry.key), tagged(&entry.value)]))
+                .map(|entry| json!([tagged(entry.key), tagged(entry.value)]))
                 .collect::<Vec<_>>()
         }),
     }
@@ -82,7 +83,7 @@ fn kind_name(kind: LoadErrorKind) -> &'static str {
 /// What the Rust loader reads, in the Pydantic models table's shape.
 fn rust_result(bytes: &[u8]) -> Json {
     match node::load_bytes(bytes) {
-        Ok(document) => match document.root() {
+        Ok(document) => match document.root_node() {
             Some(root) => json!({ "value": tagged(root) }),
             None => json!({ "value": { "null": null } }),
         },

@@ -23,8 +23,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use opentide_schema::from_node::{self, Context};
-use opentide_schema::node::{self, Node};
+use opentide_schema::node;
 use opentide_schema::sample::SampleV1_1;
+use opentide_schema::tree::Node;
 use opentide_schema::{ErrorKind, FromNode, SchemaError, ValueRule};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -122,7 +123,7 @@ struct Probe {
     vocab: Option<Vec<String>>,
 }
 
-fn no_legacy(node: &Node, cx: &mut Context) -> bool {
+fn no_legacy(node: Node<'_>, cx: &mut Context) -> bool {
     if node.get("legacy").is_some() {
         cx.error_with(
             ErrorKind::InvalidValue(ValueRule::Invalid),

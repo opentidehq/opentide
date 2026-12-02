@@ -11,7 +11,7 @@ fn sources(config: &str, objects: &[Vocabulary]) -> Sources {
         vocabularies.insert(vocabulary.clone());
     }
     Sources {
-        config: Arc::new(parse(config).unwrap()),
+        config: parse(config).unwrap(),
         vocabularies: Arc::new(vocabularies),
     }
 }
@@ -364,7 +364,7 @@ fn signals_name_the_configured_log_sources_bare_and_qualified() {
     let text = serde_json::to_string(&schema).unwrap();
     let start = text.find("\"SecurityEvent\"").unwrap();
     assert!(start > 0);
-    let offer = logsources(&parse(CONFIG).unwrap()).unwrap();
+    let offer = logsources(parse(CONFIG).unwrap().node()).unwrap();
     assert_eq!(
         offer.values,
         [
@@ -587,7 +587,7 @@ fn the_build_makes_the_offers_the_catalog_asks_for() {
     })
     .unwrap();
     let sources = Sources {
-        config: Arc::new(resolved.tree),
+        config: resolved.tree,
         vocabularies: Arc::new(Vocabularies::bundled()),
     };
     // Both phases that resolve vocabularies: the language server's field catalog

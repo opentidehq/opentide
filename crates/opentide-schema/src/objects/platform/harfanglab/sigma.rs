@@ -16,8 +16,8 @@
 //! read as a name or a pattern is left alone, so nothing HarfangLab accepts
 //! is reported.
 
-use crate::node::{Node, Value};
 use crate::objects::platform::Advisory;
+use crate::tree::{Node, Value};
 use crate::vocab::quote;
 
 /// The codes this module reports.
@@ -386,26 +386,26 @@ const SIGMA_PATH: [&str; 3] = ["configurations", "harfanglab", "sigma"];
 /// `selections` that is not a list and an entry that is not a string are the
 /// schema check's findings, not read here.
 #[must_use]
-pub fn advisories(rule: &Node) -> Vec<Advisory> {
+pub fn advisories(rule: Node<'_>) -> Vec<Advisory> {
     let Some(selections) = SIGMA_PATH
         .iter()
-        .try_fold(rule, |node, key| node.get(key).map(AsRef::as_ref))
-        .filter(|sigma| matches!(sigma.value, Value::Map(_)))
+        .try_fold(rule, |node, key| node.get(key))
+        .filter(|sigma| matches!(sigma.value(), Value::Map(_)))
         .and_then(|sigma| sigma.get("selections"))
     else {
         return Vec::new();
     };
-    let Value::Seq(selections) = &selections.value else {
+    let Value::Seq(selections) = selections.value() else {
         return Vec::new();
     };
     let mut found = Vec::new();
     for (index, selection) in selections.iter().enumerate() {
-        let Some(Value::Seq(modifiers)) = selection.get("modifiers").map(|node| &node.value) else {
+        let Some(Value::Seq(modifiers)) = selection.get("modifiers").map(Node::value) else {
             continue;
         };
-        let field = selection.get("field").and_then(|node| node.value.as_str());
+        let field = selection.get("field").and_then(|node| node.as_str());
         for (position, modifier) in modifiers.iter().enumerate() {
-            let Some(text) = modifier.value.as_str() else {
+            let Some(text) = modifier.as_str() else {
                 continue;
             };
             for (unknown, near) in unknown_modifiers([text]) {
@@ -666,7 +666,7 @@ mod tests {
              field: CommandLine\n          value: y\n          modifiers: [contains, contians]\n",
         )
         .unwrap();
-        let found = advisories(document.root().unwrap());
+        let found = advisories(document.root_node().unwrap());
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].code, codes::MODIFIER);
         assert_eq!(
@@ -698,7 +698,10 @@ mod tests {
             "configurations:\n  harfanglab:\n    sigma:\n      selections:\n        - text\n        - modifiers: text\n        - modifiers: [1, null, {a: b}]\n",
         ] {
             let document = crate::node::load(yaml).unwrap();
-            assert!(advisories(document.root().unwrap()).is_empty(), "{yaml}");
+            assert!(
+                advisories(document.root_node().unwrap()).is_empty(),
+                "{yaml}"
+            );
         }
     }
 }

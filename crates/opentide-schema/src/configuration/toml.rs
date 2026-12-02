@@ -1,16 +1,21 @@
-//! A configuration file read into the node tree ([`crate::node`]).
+//! A configuration file read into the node tree ([`crate::tree`]).
 //!
 //! The text is parsed by the `toml_edit` crate (TOML 1.0), whose items keep
 //! their byte spans; this module
 //! only turns its tables into [`Value::Map`], its arrays into [`Value::Seq`]
 //! and its scalars into the matching [`Value`] (a date or time into
-//! [`Value::Datetime`]), each node at its position.
-
-use std::sync::Arc;
+//! [`Value::Datetime`]), each node at its position, through a
+//! [`crate::tree::Builder`] in document order.
+//!
+//! [`Value`]: crate::tree::Value
+//! [`Value::Map`]: crate::tree::Value::Map
+//! [`Value::Seq`]: crate::tree::Value::Seq
+//! [`Value::Datetime`]: crate::tree::Value::Datetime
 
 use toml_edit::{ImDocument, Item, Table};
 
-use crate::node::{Entry, MAX_DEPTH, Mark, Node, Value};
+use crate::node::{MAX_DEPTH, Mark};
+use crate::tree::{Builder, NodeRef, Scalar};
 
 /// Why a text is not a configuration document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,13 +88,13 @@ impl<'t> Positions<'t> {
     }
 }
 
-/// Parses `text` into a [`Value::Map`] node.
+/// Parses `text` into a [`crate::tree::Value::Map`] node.
 ///
 /// # Errors
 ///
 /// A [`ParseError`] when `toml_edit` refuses the text, or when it nests
 /// deeper than [`MAX_DEPTH`].
-pub fn parse(text: &str) -> Result<Node, ParseError> {
+pub fn parse(text: &str) -> Result<NodeRef, ParseError> {
     let document = ImDocument::parse(text).map_err(|error| {
         let positions = Positions::new(text);
         let mark = error.span().map(|span| positions.mark(span.start));
@@ -109,12 +114,15 @@ pub fn parse(text: &str) -> Result<Node, ParseError> {
     let positions = Positions::new(text);
     let start = positions.mark(0);
     let end = positions.mark(text.len());
-    let entries = table_entries(document.as_table(), &positions, start, 0)?;
-    Ok(Node {
-        value: Value::Map(entries),
-        start,
-        end,
-        text: None,
+    let mut builder = Builder::new();
+    builder.at(start).map();
+    table_entries(&mut builder, document.as_table(), &positions, start, 0)?;
+    builder.at(end).end();
+    builder.finish().map_err(|error| ParseError {
+        message: error.to_string(),
+        line: None,
+        column: None,
+        too_deep: false,
     })
 }
 
@@ -137,143 +145,128 @@ fn span_marks(
     })
 }
 
+/// The entries of `table`, into the mapping the builder has open.
 fn table_entries(
+    builder: &mut Builder,
     table: &Table,
     positions: &Positions<'_>,
     at: Mark,
     depth: usize,
-) -> Result<Vec<Entry>, ParseError> {
-    let mut entries = Vec::with_capacity(table.len());
+) -> Result<(), ParseError> {
     for (key, item) in table {
         let key_span = table.key(key).and_then(toml_edit::Key::span);
         let (key_start, key_end) = span_marks(key_span, positions, at);
-        let value = item_node(item, positions, key_start, depth + 1)?;
-        entries.push(Entry {
-            key: Arc::new(Node {
-                value: Value::Str(key.into()),
-                start: key_start,
-                end: key_end,
-                text: None,
-            }),
-            value: Arc::new(value),
-        });
+        builder.scalar_between(Scalar::Str(key), key_start, key_end, None);
+        item_node(builder, item, positions, key_start, depth + 1)?;
     }
-    Ok(entries)
+    Ok(())
 }
 
 fn item_node(
+    builder: &mut Builder,
     item: &Item,
     positions: &Positions<'_>,
     at: Mark,
     depth: usize,
-) -> Result<Node, ParseError> {
+) -> Result<(), ParseError> {
     if depth > MAX_DEPTH {
         return Err(too_deep());
     }
     let (start, end) = span_marks(item.span(), positions, at);
-    let value = match item {
-        Item::None => Value::Null,
-        Item::Value(value) => return value_node(value, positions, at, depth),
-        Item::Table(table) => Value::Map(table_entries(table, positions, start, depth)?),
+    match item {
+        Item::None => {
+            builder.scalar_between(Scalar::Null, start, end, None);
+        }
+        Item::Value(value) => return value_node(builder, value, positions, at, depth),
+        Item::Table(table) => {
+            builder.at(start).map();
+            table_entries(builder, table, positions, start, depth)?;
+            builder.at(end).end();
+        }
         Item::ArrayOfTables(tables) => {
-            let mut items = Vec::with_capacity(tables.len());
+            builder.at(start).seq();
             for table in tables {
                 let (table_start, table_end) = span_marks(table.span(), positions, start);
-                items.push(Arc::new(Node {
-                    value: Value::Map(table_entries(table, positions, table_start, depth + 1)?),
-                    start: table_start,
-                    end: table_end,
-                    text: None,
-                }));
+                builder.at(table_start).map();
+                table_entries(builder, table, positions, table_start, depth + 1)?;
+                builder.at(table_end).end();
             }
-            Value::Seq(items)
+            builder.at(end).end();
         }
-    };
-    Ok(Node {
-        value,
-        start,
-        end,
-        text: None,
-    })
+    }
+    Ok(())
 }
 
 fn value_node(
+    builder: &mut Builder,
     value: &toml_edit::Value,
     positions: &Positions<'_>,
     at: Mark,
     depth: usize,
-) -> Result<Node, ParseError> {
+) -> Result<(), ParseError> {
     if depth > MAX_DEPTH {
         return Err(too_deep());
     }
     let (start, end) = span_marks(value.span(), positions, at);
-    let converted = match value {
-        toml_edit::Value::String(text) => Value::Str(text.value().as_str().into()),
-        toml_edit::Value::Integer(integer) => Value::Int(*integer.value()),
-        toml_edit::Value::Float(float) => Value::Float(*float.value()),
-        toml_edit::Value::Boolean(flag) => Value::Bool(*flag.value()),
+    let scalar = match value {
+        toml_edit::Value::String(text) => Scalar::Str(text.value()),
+        toml_edit::Value::Integer(integer) => Scalar::Int(*integer.value()),
+        toml_edit::Value::Float(float) => Scalar::Float(*float.value()),
+        toml_edit::Value::Boolean(flag) => Scalar::Bool(*flag.value()),
         toml_edit::Value::Datetime(datetime) => {
-            Value::Datetime(datetime.value().to_string().into())
+            let written = datetime.to_string();
+            builder.scalar_between(Scalar::Datetime(&written), start, end, None);
+            return Ok(());
         }
         toml_edit::Value::Array(array) => {
-            let mut items = Vec::with_capacity(array.len());
+            builder.at(start).seq();
             for item in array {
-                items.push(Arc::new(value_node(item, positions, start, depth + 1)?));
+                value_node(builder, item, positions, start, depth + 1)?;
             }
-            Value::Seq(items)
+            builder.at(end).end();
+            return Ok(());
         }
         toml_edit::Value::InlineTable(table) => {
-            let mut entries = Vec::with_capacity(table.len());
+            builder.at(start).map();
             for (key, item) in table {
                 let key_span = table.key(key).and_then(toml_edit::Key::span);
                 let (key_start, key_end) = span_marks(key_span, positions, start);
-                entries.push(Entry {
-                    key: Arc::new(Node {
-                        value: Value::Str(key.into()),
-                        start: key_start,
-                        end: key_end,
-                        text: None,
-                    }),
-                    value: Arc::new(value_node(item, positions, key_start, depth + 1)?),
-                });
+                builder.scalar_between(Scalar::Str(key), key_start, key_end, None);
+                value_node(builder, item, positions, key_start, depth + 1)?;
             }
-            Value::Map(entries)
+            builder.at(end).end();
+            return Ok(());
         }
     };
-    Ok(Node {
-        value: converted,
-        start,
-        end,
-        text: None,
-    })
+    builder.scalar_between(scalar, start, end, None);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::Value;
 
     #[test]
     fn tables_arrays_and_scalars_keep_their_type_and_position() {
-        let node =
+        let tree =
             parse("a = 1\n[b]\nc = \"x\"\nd = 1979-05-27\n[[e]]\nf = [true, 1.5]\n").unwrap();
+        let node = tree.node();
         let b = node.get("b").unwrap();
         let c = b.get("c").unwrap();
-        assert_eq!(c.value, Value::Str("x".into()));
-        assert_eq!((c.start.line(), c.start.column()), (3, 5));
-        assert_eq!(
-            b.get("d").unwrap().value,
-            Value::Datetime("1979-05-27".into())
-        );
-        let Value::Seq(e) = &node.get("e").unwrap().value else {
+        assert_eq!(c.value(), Value::Str("x"));
+        assert_eq!((c.start().line(), c.start().column()), (3, 5));
+        assert_eq!(b.get("d").unwrap().value(), Value::Datetime("1979-05-27"));
+        let Value::Seq(e) = node.get("e").unwrap().value() else {
             panic!("e");
         };
-        let f = e[0].get("f").unwrap();
-        let Value::Seq(items) = &f.value else {
+        let f = e.get(0).unwrap().get("f").unwrap();
+        let Value::Seq(items) = f.value() else {
             panic!("f");
         };
-        assert_eq!(items[0].value, Value::Bool(true));
-        assert_eq!(items[1].value, Value::Float(1.5));
-        assert_eq!(node.get("a").unwrap().value, Value::Int(1));
+        assert_eq!(items.get(0).unwrap().value(), Value::Bool(true));
+        assert_eq!(items.get(1).unwrap().value(), Value::Float(1.5));
+        assert_eq!(node.get("a").unwrap().value(), Value::Int(1));
     }
 
     #[test]
@@ -333,17 +326,17 @@ mod tests {
         let expected = text.rsplit_once('=').unwrap().0.chars().count();
         assert_eq!(last.index(), expected);
         let node = parse(&text).unwrap();
-        let value = node.get("k1999").unwrap();
-        assert_eq!((value.start.line(), value.start.column()), (2_000, 9));
-        assert_eq!(value.start.index(), expected + 2);
+        let value = node.node().get("k1999").unwrap();
+        assert_eq!((value.start().line(), value.start().column()), (2_000, 9));
+        assert_eq!(value.start().index(), expected + 2);
     }
 
     #[test]
     fn a_position_after_a_multibyte_character_counts_code_points() {
         let node = parse("a = \"é\"\nb = 1\n").unwrap();
-        let b = node.get("b").unwrap();
+        let b = node.node().get("b").unwrap();
         assert_eq!(
-            (b.start.line(), b.start.column(), b.start.index()),
+            (b.start().line(), b.start().column(), b.start().index()),
             (2, 5, 12)
         );
     }
@@ -360,6 +353,6 @@ mod tests {
         let inside = positions.mark(text.find('😀').unwrap() + 1);
         assert_eq!((inside.line(), inside.column()), (2, 2));
         let node = parse(text).unwrap();
-        assert_eq!(node.get("😀").unwrap().start.column(), 7);
+        assert_eq!(node.node().get("😀").unwrap().start().column(), 7);
     }
 }

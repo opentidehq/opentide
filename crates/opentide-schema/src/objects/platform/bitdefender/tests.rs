@@ -3,8 +3,6 @@
 //! forms, the language server's `bitdefender_spec.rs` cases included. The YARA signature's codes
 //! are the YARA lane's, with their cases.
 
-use std::sync::Arc;
-
 use serde_json::{Value as Json, json};
 
 use super::*;
@@ -40,7 +38,7 @@ fn detection(target: &str, criteria: &Json) -> Json {
 
 fn read(block: &Json) -> (Option<BitdefenderConfig>, Vec<crate::SchemaError>) {
     let mut cx = Context::new();
-    let value = BitdefenderConfig::from_node(&json_node(block), &mut cx);
+    let value = BitdefenderConfig::from_node(json_node(block).node(), &mut cx);
     (value, cx.into_errors())
 }
 
@@ -124,16 +122,16 @@ const INVALID: [(&str, &str, &str); 4] = [
 ];
 
 /// The block of a fixture: `configurations.bitdefender`, or the document.
-fn fixture_block(text: &str) -> Arc<crate::node::Node> {
+fn fixture_block(text: &str) -> crate::tree::NodeRef {
     let document = crate::node::load(text).unwrap();
-    let root = document.root().unwrap().clone();
+    let root = document.root_node().unwrap();
     root.get("configurations")
-        .map_or_else(|| root.clone(), |c| c.get("bitdefender").unwrap().clone())
+        .map_or_else(|| root.to_ref(), |c| c.get("bitdefender").unwrap().to_ref())
 }
 
 fn fixture_codes(text: &str) -> BTreeSet<String> {
     let mut cx = Context::new();
-    let _ = BitdefenderConfig::from_node(&fixture_block(text), &mut cx);
+    let _ = BitdefenderConfig::from_node(fixture_block(text).node(), &mut cx);
     cx.into_errors()
         .into_iter()
         .map(|error| error.kind.name().unwrap_or_default().to_owned())
@@ -144,7 +142,7 @@ fn fixture_codes(text: &str) -> BTreeSet<String> {
 fn the_specification_fixtures_validate() {
     for (name, text) in VALID {
         let mut cx = Context::new();
-        let value = BitdefenderConfig::from_node(&fixture_block(text), &mut cx);
+        let value = BitdefenderConfig::from_node(fixture_block(text).node(), &mut cx);
         assert!(cx.into_errors().is_empty(), "{name}");
         assert!(value.is_some(), "{name}");
     }
@@ -615,7 +613,9 @@ fn validate_reports_the_code_at_its_path_under_the_rule() {
     let block = fixture_block(INVALID[1].1);
     let mut cx = Context::new();
     cx.at_key("configurations", |cx| {
-        cx.at_key("bitdefender", |cx| BitdefenderConfig::from_node(&block, cx))
+        cx.at_key("bitdefender", |cx| {
+            BitdefenderConfig::from_node(block.node(), cx)
+        })
     });
     let errors = cx.into_errors();
     assert_eq!(errors.len(), 1);
@@ -707,7 +707,7 @@ fn an_unknown_field_is_an_error_on_a_closed_target_and_a_warning_elsewhere() {
     let open = json!({"target": "email", "criteria": [{"field": "Email.Nonexistent", "is": "x"}], "alert": "a"});
     valid(&block(&json!({"detection": open})));
     let rule = json!({"configurations": {"bitdefender": block(&json!({"detection": open}))}});
-    let warned: Vec<(&str, Vec<String>)> = advisories::advisories(&json_node(&rule))
+    let warned: Vec<(&str, Vec<String>)> = advisories::advisories(json_node(&rule).node())
         .into_iter()
         .map(|advisory| (advisory.code, advisory.field_path))
         .collect();
@@ -909,37 +909,39 @@ fn a_signature_with_no_text_is_an_empty_signature() {
 
 #[test]
 fn a_signature_that_is_a_yaml_alias_is_found_with_its_anchor() {
-    let rule = |text: &str| crate::node::load(text).unwrap().root().unwrap().clone();
+    let rule = |text: &str| crate::node::load(text).unwrap().root_ref().unwrap();
     let aliased = rule(
         "description: &sig |\n  rule A { condition: true }\nconfigurations:\n  bitdefender:\n    \
          yara:\n      signature: *sig\n",
     );
-    let lines = |rule: &crate::node::Node| -> Vec<(String, usize)> {
+    let lines = |rule: crate::tree::Node<'_>| -> Vec<(String, usize)> {
         checks::signature_aliases(rule)
             .into_iter()
-            .map(|(platform, node)| (platform.to_owned(), node.start.line()))
+            .map(|(platform, node)| (platform.to_owned(), node.start().line()))
             .collect()
     };
     // The anchor's node, on the `description` line.
-    assert_eq!(lines(&aliased), [("bitdefender".to_owned(), 1)]);
+    assert_eq!(lines(aliased.node()), [("bitdefender".to_owned(), 1)]);
     // The anchor on the signature itself, aliased after it, is the block's own text.
     let anchored = rule(
         "configurations:\n  bitdefender:\n    yara:\n      signature: &sig |\n        rule A { \
          condition: true }\nnote: *sig\n",
     );
-    assert!(checks::signature_aliases(&anchored).is_empty());
+    assert!(checks::signature_aliases(anchored.node()).is_empty());
     // A whole `yara` block aliased from elsewhere: its signature is an alias too.
     let block = rule(
         "x: &y\n  signature: 'rule A { condition: true }'\nconfigurations:\n  bitdefender:\n    \
          yara: *y\n",
     );
-    assert_eq!(lines(&block), [("bitdefender".to_owned(), 2)]);
+    assert_eq!(lines(block.node()), [("bitdefender".to_owned(), 2)]);
     // HarfangLab's own check does not see this one; the shared lookup does.
-    assert!(crate::objects::platform::aliased_yara_signature(&block, "bitdefender").is_some());
+    assert!(
+        crate::objects::platform::aliased_yara_signature(block.node(), "bitdefender").is_some()
+    );
     // HarfangLab's block has its own check.
     let harfanglab = rule(
         "description: &sig 'rule A { condition: true }'\nconfigurations:\n  harfanglab:\n    \
          yara:\n      signature: *sig\n",
     );
-    assert!(checks::signature_aliases(&harfanglab).is_empty());
+    assert!(checks::signature_aliases(harfanglab.node()).is_empty());
 }

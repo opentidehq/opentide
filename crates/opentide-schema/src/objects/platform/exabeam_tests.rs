@@ -8,6 +8,7 @@ use serde_json::{Value as Json, json};
 use super::*;
 use crate::from_node::FromNode;
 use crate::objects::platform::json_node;
+use crate::tree::NodeRef;
 
 const QUERY: &str = "activity_type:\"app-login\"";
 
@@ -51,7 +52,7 @@ fn block(keys: &Json) -> Json {
 }
 
 fn codes(keys: &Json) -> BTreeSet<&'static str> {
-    block_codes(&json_node(&block(keys)))
+    block_codes(json_node(&block(keys)).node())
 }
 
 fn threshold(overrides: &Json) -> Json {
@@ -71,7 +72,7 @@ fn threshold(overrides: &Json) -> Json {
 /// `(code, field_path)` of each error the model reports, as validate does.
 fn errors(block: &Json) -> Vec<(String, Vec<String>)> {
     let mut cx = Context::new();
-    let _ = ExabeamConfig::from_node(&json_node(block), &mut cx);
+    let _ = ExabeamConfig::from_node(json_node(block).node(), &mut cx);
     let errors = cx.into_errors();
     errors
         .iter()
@@ -91,13 +92,13 @@ fn pair(code: &str, path: &[&str]) -> (String, Vec<String>) {
     )
 }
 
-fn yaml_block(name: &str) -> std::sync::Arc<Node> {
+fn yaml_block(name: &str) -> NodeRef {
     let document = crate::node::load(fixture(name)).unwrap();
-    let root = document.root().unwrap().clone();
+    let root = document.root_node().unwrap();
     root.get("configurations")
         .and_then(|configurations| configurations.get("exabeam"))
         .unwrap()
-        .clone()
+        .to_ref()
 }
 
 #[test]
@@ -108,9 +109,9 @@ fn the_specification_fixtures_validate() {
         "rule-exabeam-sequence-1.0.yaml",
     ] {
         let node = yaml_block(name);
-        assert_eq!(block_findings(&node), Vec::new(), "{name}");
+        assert_eq!(block_findings(node.node()), Vec::new(), "{name}");
         let mut cx = Context::new();
-        let value = ExabeamConfig::from_node(&node, &mut cx);
+        let value = ExabeamConfig::from_node(node.node(), &mut cx);
         assert_eq!(cx.into_errors(), Vec::new(), "{name}");
         assert!(value.is_some());
     }
@@ -135,7 +136,7 @@ fn each_invalid_fixture_fails_with_its_code() {
     ] {
         let node = yaml_block(&format!("invalid/{name}"));
         let mut cx = Context::new();
-        assert!(ExabeamConfig::from_node(&node, &mut cx).is_none());
+        assert!(ExabeamConfig::from_node(node.node(), &mut cx).is_none());
         let found: BTreeSet<String> = cx
             .into_errors()
             .iter()
@@ -148,7 +149,7 @@ fn each_invalid_fixture_fails_with_its_code() {
 #[test]
 fn the_advanced_query_fixture_is_the_engines() {
     let node = yaml_block("invalid/rule-exabeam-advanced-query.yaml");
-    assert_eq!(block_findings(&node), Vec::new());
+    assert_eq!(block_findings(node.node()), Vec::new());
 }
 
 /// The cases of the Exabeam block checker's reference tests in
@@ -393,12 +394,15 @@ fn each_code_is_reported_at_its_spec_path() {
 
 #[test]
 fn the_messages_name_the_values() {
-    let findings = block_findings(&json_node(&block(&json!({
-        "severity": "High",
-        "outcome": ["x"],
-        "sequences": threshold(&json!({"function": "median"})),
-        "delay": "5m",
-    }))));
+    let findings = block_findings(
+        json_node(&block(&json!({
+            "severity": "High",
+            "outcome": ["x"],
+            "sequences": threshold(&json!({"function": "median"})),
+            "delay": "5m",
+        })))
+        .node(),
+    );
     let messages: Vec<&str> = findings.iter().map(|f| f.message.as_str()).collect();
     assert_eq!(
         messages,
@@ -409,10 +413,13 @@ fn the_messages_name_the_values() {
             "delay is 7 to 180 minutes, written in m or h: 7m to 180m, 1h to 3h",
         ]
     );
-    let findings = block_findings(&json_node(&block(&json!({
-        "sequences": threshold(&json!({"operator": "in", "value": [1]})),
-        "name": "é".repeat(130),
-    }))));
+    let findings = block_findings(
+        json_node(&block(&json!({
+            "sequences": threshold(&json!({"operator": "in", "value": [1]})),
+            "name": "é".repeat(130),
+        })))
+        .node(),
+    );
     let messages: Vec<&str> = findings.iter().map(|f| f.message.as_str()).collect();
     assert_eq!(
         messages,
@@ -422,20 +429,26 @@ fn the_messages_name_the_values() {
              configurations.exabeam.name",
         ]
     );
-    let findings = block_findings(&json_node(&block(&json!({
-        "sequences": threshold(&json!({"function": "value", "field": "f", "operator": null})),
-    }))));
+    let findings = block_findings(
+        json_node(&block(&json!({
+            "sequences": threshold(&json!({"function": "value", "field": "f", "operator": null})),
+        })))
+        .node(),
+    );
     assert_eq!(
         findings[0].message,
         "value takes the operator in or not_in: set operator"
     );
-    let findings = block_findings(&json_node(&block(&json!({
-        "sequences": threshold(&json!({"function": "max", "field": "f", "value": "x"})),
-    }))));
+    let findings = block_findings(
+        json_node(&block(&json!({
+            "sequences": threshold(&json!({"function": "max", "field": "f", "value": "x"})),
+        })))
+        .node(),
+    );
     assert_eq!(findings[0].message, "max more_than compares with a number");
-    let findings = block_findings(&json_node(&block(&json!({
+    let findings = block_findings(json_node(&block(&json!({
         "schedule": [{"every": "day", "from": "08:00Z", "to": "18:00Z", "last": "x", "days": [1]}],
-    }))));
+    }))).node());
     assert_eq!(
         findings[0].message,
         "a day recurrence does not take days, last"
@@ -477,18 +490,18 @@ fn threshold_and_window_paths() {
 fn a_model_dump_validates_again() {
     let node = yaml_block("rule-exabeam-sequence-1.0.yaml");
     let mut cx = Context::new();
-    let first = ExabeamConfig::from_node(&node, &mut cx).unwrap();
+    let first = ExabeamConfig::from_node(node.node(), &mut cx).unwrap();
     let dumped = serde_json::to_value(&first).unwrap();
     assert_eq!(dumped["suppression"], Json::Null);
     assert_eq!(dumped["schedule"][0]["from"], json!("06:00Z"));
     let mut cx = Context::new();
-    let again = ExabeamConfig::from_node(&json_node(&dumped), &mut cx).unwrap();
+    let again = ExabeamConfig::from_node(json_node(&dumped).node(), &mut cx).unwrap();
     assert_eq!(again, first);
     // Every optional key written as null is the key left out.
     let mut with_nulls = dumped.clone();
     with_nulls["delay"] = Json::Null;
     with_nulls["sequences"][0]["threshold"] = Json::Null;
-    assert_eq!(block_findings(&json_node(&with_nulls)), Vec::new());
+    assert_eq!(block_findings(json_node(&with_nulls).node()), Vec::new());
 }
 
 #[test]
@@ -511,7 +524,7 @@ fn the_garde_check_runs_the_constraints() {
     use garde::Validate;
     let node = yaml_block("rule-exabeam-threshold-1.0.yaml");
     let mut cx = Context::new();
-    let mut config = ExabeamConfig::from_node(&node, &mut cx).unwrap();
+    let mut config = ExabeamConfig::from_node(node.node(), &mut cx).unwrap();
     assert!(config.validate_with(&crate::Pins::default()).is_ok());
     config.delay = Some("5m".to_owned());
     let error = config.validate_with(&crate::Pins::default()).unwrap_err();
@@ -601,7 +614,7 @@ fn a_null_attach_csv_or_correlation_group_by_is_the_key_left_out() {
         "email": {"recipients": ["soc@example.com"], "attach_csv": null},
     }));
     let mut cx = Context::new();
-    let config = ExabeamConfig::from_node(&json_node(&block), &mut cx).unwrap();
+    let config = ExabeamConfig::from_node(json_node(&block).node(), &mut cx).unwrap();
     assert!(config.correlation.unwrap().group_by.is_none());
     assert!(config.email.unwrap().attach_csv.is_none());
 }
@@ -677,7 +690,7 @@ fn shapes_the_checks_refuse_without_a_crash() {
     ] {
         assert!(!codes(&keys).is_empty(), "{keys}");
     }
-    assert_eq!(block_findings(&json_node(&json!("x"))), Vec::new());
+    assert_eq!(block_findings(json_node(&json!("x")).node()), Vec::new());
     let mut no_status = base();
     no_status["status"] = Json::Null;
     no_status["delay"] = json!("5m");
@@ -769,7 +782,7 @@ fn every_constraint_code_is_an_engine_code_with_a_description() {
     }
 }
 
-fn rule_node(value: &Json) -> Node {
+fn rule_node(value: &Json) -> NodeRef {
     json_node(value)
 }
 
@@ -781,30 +794,30 @@ fn rule_with(name: &str, block: &Json) -> Json {
 fn names_resolve_from_the_block_then_the_rule() {
     let enabled = json!({"enabled": true, "name": "Block name"});
     assert_eq!(
-        rule_exabeam_name(&rule_node(&rule_with("Rule", &enabled)), true).as_deref(),
+        rule_exabeam_name((rule_node(&rule_with("Rule", &enabled))).node(), true).as_deref(),
         Some("Block name")
     );
     let unnamed = json!({"enabled": true, "name": ""});
     assert_eq!(
-        rule_exabeam_name(&rule_node(&rule_with("Rule", &unnamed)), true).as_deref(),
+        rule_exabeam_name((rule_node(&rule_with("Rule", &unnamed))).node(), true).as_deref(),
         Some("Rule")
     );
     let disabled = json!({"enabled": false});
     assert_eq!(
-        rule_exabeam_name(&rule_node(&rule_with("Rule", &disabled)), true),
+        rule_exabeam_name((rule_node(&rule_with("Rule", &disabled))).node(), true),
         None
     );
     assert_eq!(
-        rule_exabeam_name(&rule_node(&rule_with("Rule", &disabled)), false).as_deref(),
+        rule_exabeam_name((rule_node(&rule_with("Rule", &disabled))).node(), false).as_deref(),
         Some("Rule")
     );
     assert_eq!(
-        rule_exabeam_name(&rule_node(&json!({"name": "x"})), false),
+        rule_exabeam_name((rule_node(&json!({"name": "x"}))).node(), false),
         None
     );
     assert_eq!(
         rule_exabeam_name(
-            &rule_node(&json!({"configurations": {"exabeam": "x"}})),
+            (rule_node(&json!({"configurations": {"exabeam": "x"}}))).node(),
             false
         ),
         None
@@ -826,12 +839,12 @@ fn duplicate_names_compare_case_insensitively_among_enabled_blocks() {
         &json!({"enabled": true, "name": "short"}),
     ));
     let rules = [
-        ("a", &a),
-        ("b", &b),
-        ("c", &c),
-        ("d", &d),
-        ("long", &long),
-        ("named", &named),
+        ("a", a.node()),
+        ("b", b.node()),
+        ("c", c.node()),
+        ("d", d.node()),
+        ("long", long.node()),
+        ("named", named.node()),
     ];
     let found = name_findings(&rules, ["a", "b", "c", "d", "long", "named", "missing"]);
     let summary: Vec<(&str, &str)> = found.iter().map(|f| (f.uuid.as_str(), f.code)).collect();
@@ -867,11 +880,11 @@ fn duplicate_names_compare_under_full_case_folding() {
     let double = rule_node(&rule_with("STRASSE", &json!({"enabled": true})));
     let accent = rule_node(&rule_with("Café 😀", &json!({"enabled": true})));
     let rules = [
-        ("a", &ligature),
-        ("b", &plain),
-        ("c", &sharp),
-        ("d", &double),
-        ("e", &accent),
+        ("a", ligature.node()),
+        ("b", plain.node()),
+        ("c", sharp.node()),
+        ("d", double.node()),
+        ("e", accent.node()),
     ];
     let found = name_findings(&rules, ["a", "b", "c", "d", "e"]);
     let summary: Vec<(&str, Option<&str>)> = found
@@ -892,7 +905,7 @@ fn duplicate_names_compare_under_full_case_folding() {
 #[test]
 fn advisories_of_a_block() {
     let silent = rule_node(&rule_with("r", &json!({"outcome": "none"})));
-    let found = advisories(&silent);
+    let found = advisories(silent.node());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].code, OUTCOME_SILENT);
     assert_eq!(
@@ -903,9 +916,9 @@ fn advisories_of_a_block() {
         "r",
         &json!({"outcome": "none", "email": {"recipients": ["a@b.co"]}}),
     ));
-    assert!(advisories(&emailed).is_empty());
+    assert!(advisories(emailed.node()).is_empty());
     let null_email = rule_node(&rule_with("r", &json!({"outcome": "none", "email": null})));
-    assert_eq!(advisories(&null_email).len(), 1);
+    assert_eq!(advisories(null_email.node()).len(), 1);
 
     let ordered = |within: &str| {
         rule_node(&rule_with(
@@ -920,7 +933,7 @@ fn advisories_of_a_block() {
         ))
     };
     // 1 (any match) + 10 + 1 between = 12 minutes.
-    let found = advisories(&ordered("12m"));
+    let found = advisories((ordered("12m")).node());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].code, CORRELATION_WINDOW);
     assert_eq!(
@@ -929,10 +942,10 @@ fn advisories_of_a_block() {
          (their windows, one minute for each any-match sequence, and one minute between \
          sequences): make it more than 12m"
     );
-    assert!(advisories(&ordered("13m")).is_empty());
-    assert!(advisories(&ordered("1h")).is_empty());
+    assert!(advisories((ordered("13m")).node()).is_empty());
+    assert!(advisories((ordered("1h")).node()).is_empty());
     assert!(
-        advisories(&ordered("1h30m")).is_empty(),
+        advisories((ordered("1h30m")).node()).is_empty(),
         "a bad window is a constraint error"
     );
     let bad_threshold = rule_node(&rule_with(
@@ -942,18 +955,18 @@ fn advisories_of_a_block() {
             "correlation": {"within": "1m"},
         }),
     ));
-    assert!(advisories(&bad_threshold).is_empty());
-    assert!(advisories(&rule_node(&json!({"name": "r"}))).is_empty());
-    let sequences = match &json_node(&json!([{"query": "a"}, "x", {"threshold": 3}])).value {
-        Value::Seq(items) => items.clone(),
-        _ => Vec::new(),
-    };
-    assert_eq!(ordered_minutes(&sequences), None);
-    let sequences = match &json_node(&json!([{"query": "a"}, "x"])).value {
-        Value::Seq(items) => items.clone(),
-        _ => Vec::new(),
-    };
-    assert_eq!(ordered_minutes(&sequences), Some(3));
+    assert!(advisories(bad_threshold.node()).is_empty());
+    assert!(advisories((rule_node(&json!({"name": "r"}))).node()).is_empty());
+    let sequences = json_node(&json!([{"query": "a"}, "x", {"threshold": 3}]));
+    assert_eq!(
+        ordered_minutes(sequences.node().items().unwrap_or_default()),
+        None
+    );
+    let sequences = json_node(&json!([{"query": "a"}, "x"]));
+    assert_eq!(
+        ordered_minutes(sequences.node().items().unwrap_or_default()),
+        Some(3)
+    );
 }
 
 /// #1945: each rule in scope is found by its UUID, not by a scan of every
@@ -961,7 +974,7 @@ fn advisories_of_a_block() {
 #[test]
 fn name_findings_look_at_each_rule_a_bounded_number_of_times() {
     let steps = |n: usize| {
-        let nodes: Vec<(String, Node)> = (0..n)
+        let nodes: Vec<(String, NodeRef)> = (0..n)
             .map(|i| {
                 // Every tenth rule shares its name with the one before it.
                 let name = format!("Rule {}", i - usize::from(i % 10 == 9));
@@ -971,9 +984,9 @@ fn name_findings_look_at_each_rule_a_bounded_number_of_times() {
                 )
             })
             .collect();
-        let rules: Vec<(&str, &Node)> = nodes
+        let rules: Vec<(&str, Node<'_>)> = nodes
             .iter()
-            .map(|(uuid, node)| (uuid.as_str(), node))
+            .map(|(uuid, node)| (uuid.as_str(), node.node()))
             .collect();
         let before = name_steps();
         let found = name_findings(&rules, rules.iter().map(|(uuid, _)| *uuid));

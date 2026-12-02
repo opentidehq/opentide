@@ -1,6 +1,6 @@
 //! `sharing.toml`, merged block by block.
 //!
-//! `deep_merge` replaces every list, so a later layer restating only a
+//! [`super::merge::merge_layers`] replaces every list, so a later layer restating only a
 //! block's `name` and `enabled` would drop its `url`: each integration array
 //! is merged by block `name` instead, key by key, later layers winning. Each
 //! merged block is then checked with [`MispIntegration`] and what the model
@@ -8,7 +8,7 @@
 //! key). Messages never hold a secret.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use regex::Regex;
 
@@ -17,7 +17,7 @@ use super::codes;
 use super::models::{MispIntegration, ObjectFamily, Redacted, is_table_array};
 use super::repr;
 use crate::from_node::{Context, FromNode};
-use crate::node::{Node, Value};
+use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
 
 /// The one sharing integration of sharing 1.0.
 pub const INTEGRATION_MISP: &str = "misp";
@@ -66,23 +66,23 @@ impl SharingIssue {
 struct Located<'n> {
     layer: usize,
     index: usize,
-    table: &'n Node,
+    table: Node<'n>,
 }
 
 impl Located<'_> {
     fn name(&self) -> Option<&str> {
-        self.table.get("name").and_then(|name| name.value.as_str())
+        self.table.get("name").and_then(|name| name.as_str())
     }
 }
 
 /// A block merged across layers, with where each key was set.
-struct Merged {
-    raw: Vec<(String, Arc<Node>)>,
+struct Merged<'n> {
+    raw: Vec<(String, Node<'n>)>,
     provenance: BTreeMap<String, (usize, usize)>,
     occurrences: Vec<(usize, usize)>,
 }
 
-impl Merged {
+impl<'n> Merged<'n> {
     fn location(&self, field: &str) -> (usize, Option<usize>) {
         let (layer, index) = self
             .provenance
@@ -93,33 +93,28 @@ impl Merged {
         (layer, Some(index))
     }
 
-    fn get(&self, key: &str) -> Option<&Node> {
+    fn get(&self, key: &str) -> Option<Node<'n>> {
         self.raw
             .iter()
             .find(|(name, _)| name == key)
-            .map(|(_, value)| value.as_ref())
+            .map(|(_, value)| *value)
     }
 
-    fn node(&self) -> Node {
-        Node {
-            value: Value::Map(
-                self.raw
-                    .iter()
-                    .map(|(key, value)| crate::node::Entry {
-                        key: Arc::new(Node {
-                            value: Value::Str(key.as_str().into()),
-                            start: value.start,
-                            end: value.start,
-                            text: None,
-                        }),
-                        value: Arc::clone(value),
-                    })
-                    .collect(),
-            ),
-            start: crate::node::Mark::default(),
-            end: crate::node::Mark::default(),
-            text: None,
+    /// The block as one mapping: each key at its value's start, each value
+    /// the layer's own node.
+    fn to_tree(&self) -> NodeRef {
+        let mut builder = Builder::new();
+        builder.at(crate::node::Mark::default()).map();
+        for (key, value) in &self.raw {
+            builder
+                .scalar_between(Scalar::Str(key), value.start(), value.start(), None)
+                .graft(*value);
         }
+        builder.at(crate::node::Mark::default()).end();
+        // Keys and values alternate in one mapping, so the builder makes a tree.
+        builder
+            .finish()
+            .unwrap_or_else(|_| NodeRef::null_at(crate::node::Mark::default()))
     }
 }
 
@@ -194,7 +189,7 @@ pub struct Sharing {
 /// each merged block. `status_names` are the merged `deployment.toml`
 /// statuses; `tlp_names` the `tlp` vocabulary's names.
 pub fn merge_sharing_documents(
-    layers: &[&Node],
+    layers: &[Node<'_>],
     status_names: &[String],
     tlp_names: &[String],
 ) -> Vec<SharingIssue> {
@@ -203,17 +198,21 @@ pub fn merge_sharing_documents(
 
 /// [`merge_sharing_documents`] with the blocks it merged
 /// (`merge_sharing_documents`' `SharingConfig`).
-pub fn merge_sharing(layers: &[&Node], status_names: &[String], tlp_names: &[String]) -> Sharing {
+pub fn merge_sharing(
+    layers: &[Node<'_>],
+    status_names: &[String],
+    tlp_names: &[String],
+) -> Sharing {
     let mut issues = Vec::new();
     let mut known: Vec<Located<'_>> = Vec::new();
     for (layer_index, layer) in layers.iter().enumerate() {
-        let Value::Map(entries) = &layer.value else {
+        let Value::Map(entries) = layer.value() else {
             continue;
         };
         let mut arrays: Vec<(String, Vec<Located<'_>>)> = Vec::new();
         for entry in entries {
-            let key = entry.key.value.to_string();
-            if !is_table_array(&entry.value) {
+            let key = entry.key.to_string();
+            if !is_table_array(entry.value) {
                 issues.push(SharingIssue {
                     field_name: Some(key.clone()),
                     location: Some((layer_index, None)),
@@ -228,7 +227,7 @@ pub fn merge_sharing(layers: &[&Node], status_names: &[String], tlp_names: &[Str
                 });
                 continue;
             }
-            let Value::Seq(items) = &entry.value.value else {
+            let Value::Seq(items) = entry.value.value() else {
                 continue;
             };
             let located = items
@@ -237,7 +236,7 @@ pub fn merge_sharing(layers: &[&Node], status_names: &[String], tlp_names: &[Str
                 .map(|(index, table)| Located {
                     layer: layer_index,
                     index,
-                    table: table.as_ref(),
+                    table,
                 })
                 .collect();
             if key != INTEGRATION_MISP {
@@ -337,12 +336,12 @@ fn reject_duplicate_names(
     duplicated
 }
 
-fn merge_named(
-    items: &[Located<'_>],
+fn merge_named<'n>(
+    items: &[Located<'n>],
     integration: &str,
     issues: &mut Vec<SharingIssue>,
-) -> Vec<Merged> {
-    let mut merged: Vec<(String, Merged)> = Vec::new();
+) -> Vec<Merged<'n>> {
+    let mut merged: Vec<(String, Merged<'n>)> = Vec::new();
     for item in items {
         let Some(name) = item.name() else {
             issues.push(SharingIssue {
@@ -372,12 +371,12 @@ fn merge_named(
         };
         let current = &mut merged[position].1;
         current.occurrences.push((item.layer, item.index));
-        if let Value::Map(entries) = &item.table.value {
+        if let Value::Map(entries) = item.table.value() {
             for entry in entries {
-                let key = entry.key.value.to_string();
+                let key = entry.key.to_string();
                 match current.raw.iter_mut().find(|(seen, _)| *seen == key) {
-                    Some((_, value)) => *value = Arc::clone(&entry.value),
-                    None => current.raw.push((key.clone(), Arc::clone(&entry.value))),
+                    Some((_, value)) => *value = entry.value,
+                    None => current.raw.push((key.clone(), entry.value)),
                 }
                 current.provenance.insert(key, (item.layer, item.index));
             }
@@ -408,18 +407,19 @@ fn api_key_pattern() -> &'static Regex {
 type Found = (&'static str, String, Option<String>);
 
 fn misp_block(
-    merged: &Merged,
+    merged: &Merged<'_>,
     status_names: &[String],
     tlp_names: &[String],
 ) -> (Option<MispBlock>, Vec<SharingIssue>) {
     let block = merged
         .get("name")
-        .and_then(|name| name.value.as_str())
+        .and_then(|name| name.as_str())
         .map(str::to_owned);
     let mut found: Vec<Found> = Vec::new();
-    let node = merged.node();
+    let tree = merged.to_tree();
+    let node = tree.node();
     let mut cx = Context::new();
-    let model = MispIntegration::from_node(&node, &mut cx);
+    let model = MispIntegration::from_node(node, &mut cx);
     let errors = cx.into_errors();
     let model = if errors.is_empty() { model } else { None };
     if let Some(model) = &model {
@@ -429,13 +429,9 @@ fn misp_block(
     } else {
         found.extend(model_findings(&errors, merged));
     }
-    if let Some(Node {
-        value: Value::Seq(statuses),
-        ..
-    }) = merged.get("rule_statuses")
-    {
+    if let Some(Value::Seq(statuses)) = merged.get("rule_statuses").map(Node::value) {
         for status in statuses {
-            if let Value::Str(text) = &status.value
+            if let Value::Str(text) = status.value()
                 && !text.is_empty()
                 && !status_names.iter().any(|known| known == text)
             {
@@ -447,7 +443,7 @@ fn misp_block(
             }
         }
     }
-    if let Some(Value::Str(key)) = merged.get("api_key").map(|node| &node.value)
+    if let Some(Value::Str(key)) = merged.get("api_key").map(Node::value)
         && !key.is_empty()
         && !api_key_pattern().is_match(key)
     {
@@ -492,7 +488,7 @@ fn misp_block(
 
 /// `(code, key, entry)` per `MispIntegration` error. Inputs are never echoed,
 /// except list entries.
-fn model_findings(errors: &[crate::SchemaError], merged: &Merged) -> Vec<Found> {
+fn model_findings(errors: &[crate::SchemaError], merged: &Merged<'_>) -> Vec<Found> {
     let mut found = Vec::new();
     for error in errors {
         let Some(crate::PathSegment::Key(field)) = error.path.first() else {
@@ -501,7 +497,7 @@ fn model_findings(errors: &[crate::SchemaError], merged: &Merged) -> Vec<Found> 
         let kind = error.kind;
         let empty = merged
             .get(field)
-            .is_some_and(|value| value.value.as_str() == Some(""));
+            .is_some_and(|value| value.as_str() == Some(""));
         let code = if kind == crate::ErrorKind::UnknownKey {
             codes::UNKNOWN_KEY
         } else if kind == crate::ErrorKind::Missing || (empty && field != "name") {
@@ -512,7 +508,7 @@ fn model_findings(errors: &[crate::SchemaError], merged: &Merged) -> Vec<Found> 
         let mut entry = None;
         if (code == codes::OBJECT_TYPE_UNKNOWN || code == codes::RULE_STATUS_UNKNOWN)
             && let (Some(crate::PathSegment::Index(index)), Some(Value::Seq(items))) =
-                (error.path.get(1), merged.get(field).map(|node| &node.value))
+                (error.path.get(1), merged.get(field).map(Node::value))
             && let Some(item) = items.get(*index)
         {
             entry = Some(repr::node(item));
@@ -526,7 +522,7 @@ fn issue(
     code: &'static str,
     field: &str,
     block: Option<&str>,
-    merged: &Merged,
+    merged: &Merged<'_>,
     entry: Option<String>,
 ) -> SharingIssue {
     let place = block.map_or_else(

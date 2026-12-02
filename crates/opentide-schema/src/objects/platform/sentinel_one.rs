@@ -10,9 +10,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::FromNode;
 use crate::error::{ErrorKind, ValueRule};
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::platform::{literal_enum, platform_block};
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 /// Overrides for name, description, severity, and expiration (`SentinelOneDetails`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
@@ -126,11 +126,11 @@ pub enum TreatAsThreat {
 const TREAT_AS_THREAT_EXPECTED: &str = "false, \"Malicious\" or \"Suspicious\"";
 
 impl FromNode for TreatAsThreat {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        match &node.value {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        match node.value() {
             Value::Bool(false) => return Some(Self::No),
-            Value::Str(text) if text == "Malicious" => return Some(Self::Malicious),
-            Value::Str(text) if text == "Suspicious" => return Some(Self::Suspicious),
+            Value::Str("Malicious") => return Some(Self::Malicious),
+            Value::Str("Suspicious") => return Some(Self::Suspicious),
             _ => {}
         }
         cx.error_with(

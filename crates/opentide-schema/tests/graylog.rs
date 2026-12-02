@@ -13,23 +13,24 @@ use std::path::{Path, PathBuf};
 use opentide_schema::FromNode;
 use opentide_schema::error::{ErrorKind, SchemaError};
 use opentide_schema::from_node::Context;
-use opentide_schema::node::{self, Node};
+use opentide_schema::node;
 use opentide_schema::objects::platform::graylog::{
     self, GraylogConfig, GraylogEventField, StringOrList, block_findings, constraint_codes,
     event_field_kind, list_ok,
 };
+use opentide_schema::tree::{Node, NodeRef};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn yaml(text: &str) -> Node {
-    node::load(text).unwrap().root().unwrap().as_ref().clone()
+fn yaml(text: &str) -> NodeRef {
+    node::load(text).unwrap().root_ref().unwrap()
 }
 
 /// A block: the shared keys and `query: EventID:1` (unless `extra` sets
 /// one), then `extra` (YAML lines at the block's level).
-fn block(extra: &str) -> Node {
+fn block(extra: &str) -> NodeRef {
     let query = if extra.starts_with("query:") {
         ""
     } else {
@@ -41,20 +42,20 @@ fn block(extra: &str) -> Node {
 }
 
 fn codes(extra: &str) -> BTreeSet<&'static str> {
-    block_findings(&block(extra))
+    block_findings(block(extra).node())
         .into_iter()
         .map(|finding| finding.code)
         .collect()
 }
 
-fn convert(node: &Node) -> (Option<GraylogConfig>, Vec<SchemaError>) {
+fn convert(node: Node<'_>) -> (Option<GraylogConfig>, Vec<SchemaError>) {
     let mut cx = Context::new();
     let value = GraylogConfig::from_node(node, &mut cx);
     (value, cx.into_errors())
 }
 
 /// Each error's type and path.
-fn errors(node: &Node) -> Vec<(String, Vec<String>)> {
+fn errors(node: Node<'_>) -> Vec<(String, Vec<String>)> {
     let (value, errors) = convert(node);
     assert!(value.is_none() || !errors.is_empty() || errors.is_empty());
     errors
@@ -200,7 +201,7 @@ fn each_code_is_reported_at_its_spec_path() {
         ),
     ];
     for (extra, code, path) in cases {
-        let found = errors(&block(extra));
+        let found = errors(block(extra).node());
         let path: Vec<String> = path.iter().map(|part| (*part).to_owned()).collect();
         assert!(
             found.contains(&((*code).to_owned(), path.clone())),
@@ -212,7 +213,7 @@ fn each_code_is_reported_at_its_spec_path() {
 #[test]
 fn the_messages_are_the_models() {
     let message = |extra: &str| {
-        let (_, errors) = convert(&block(extra));
+        let (_, errors) = convert(block(extra).node());
         errors
             .iter()
             .map(|error| error.message.clone())
@@ -281,7 +282,7 @@ fn every_constraint_code_has_a_case() {
 
 #[test]
 fn a_constraint_error_is_typed_by_its_code() {
-    let (value, errors) = convert(&block("priority: high"));
+    let (value, errors) = convert((block("priority: high")).node());
     assert!(value.is_none());
     assert_eq!(errors[0].kind, ErrorKind::Constraint("graylog_priority"));
     assert_eq!(errors[0].input, None);
@@ -290,13 +291,15 @@ fn a_constraint_error_is_typed_by_its_code() {
 #[test]
 fn a_missing_query_is_graylog_query_blank() {
     let node = yaml("enabled: true\nstatus: STAGING\n");
-    assert!(errors(&node).contains(&("graylog_query_blank".to_owned(), vec!["query".to_owned()])));
+    assert!(
+        errors(node.node()).contains(&("graylog_query_blank".to_owned(), vec!["query".to_owned()]))
+    );
 }
 
 #[test]
 fn status_is_required() {
     let node = yaml("enabled: true\nquery: EventID:1\n");
-    assert!(errors(&node).contains(&("missing_field".to_owned(), vec!["status".to_owned()])));
+    assert!(errors(node.node()).contains(&("missing_field".to_owned(), vec!["status".to_owned()])));
 }
 
 #[test]
@@ -307,7 +310,7 @@ fn unknown_keys_fail() {
         "aggregation: {condition: count() > 1, series: []}",
     ] {
         assert!(
-            errors(&block(extra))
+            errors(block(extra).node())
                 .iter()
                 .any(|(kind, _)| kind == "unknown_key"),
             "{extra}"
@@ -317,9 +320,7 @@ fn unknown_keys_fail() {
 
 #[test]
 fn an_unknown_key_in_an_event_field_map_fails() {
-    let found = errors(&block(
-        "event_fields: {x: {template: a, require_values: true}}",
-    ));
+    let found = errors((block("event_fields: {x: {template: a, require_values: true}}")).node());
     assert!(found.contains(&(
         "graylog_event_field".to_owned(),
         vec!["event_fields".to_owned(), "x".to_owned()]
@@ -328,10 +329,10 @@ fn an_unknown_key_in_an_event_field_map_fails() {
 
 #[test]
 fn a_bad_grace_period_fails() {
-    let (value, errors) = convert(&block("grace_period: soon"));
+    let (value, errors) = convert((block("grace_period: soon")).node());
     assert!(value.is_none());
     assert_eq!(errors[0].message, "Invalid duration format: \"soon\"");
-    let (value, _) = convert(&block("grace_period: 0s"));
+    let (value, _) = convert((block("grace_period: 0s")).node());
     assert_eq!(value.unwrap().grace_period.as_deref(), Some("0s"));
 }
 
@@ -345,7 +346,7 @@ fn durations_past_the_deployable_bound_fail() {
     );
     let over = "9223372036854776s";
     let max = "9223372036854775s";
-    let (value, errors) = convert(&block(&format!("grace_period: {over}")));
+    let (value, errors) = convert((block(&format!("grace_period: {over}"))).node());
     assert!(value.is_none());
     assert_eq!(
         errors[0].message,
@@ -354,10 +355,10 @@ fn durations_past_the_deployable_bound_fail() {
              9223372036854775 seconds"
         )
     );
-    let (value, _) = convert(&block(&format!("grace_period: {max}")));
+    let (value, _) = convert((block(&format!("grace_period: {max}"))).node());
     assert_eq!(value.unwrap().grace_period.as_deref(), Some(max));
     for key in ["every", "window"] {
-        let found = block_findings(&block(&format!("schedule: {{{key}: {over}}}")));
+        let found = block_findings((block(&format!("schedule: {{{key}: {over}}}"))).node());
         assert_eq!(found.len(), 1, "{key}: {found:?}");
         assert_eq!(found[0].code, "graylog_schedule");
         assert_eq!(found[0].path, ["schedule", key]);
@@ -385,30 +386,29 @@ fn durations_past_the_deployable_bound_fail() {
 
 #[test]
 fn backlog_is_zero_or_more() {
-    let (value, _) = convert(&block("backlog: -1"));
+    let (value, _) = convert((block("backlog: -1")).node());
     assert!(value.is_none());
-    let (value, _) = convert(&block("backlog: 0"));
+    let (value, _) = convert((block("backlog: 0")).node());
     assert_eq!(value.unwrap().backlog, Some(0));
 }
 
 #[test]
 fn alert_defaults_to_true() {
-    let (value, _) = convert(&block(""));
+    let (value, _) = convert((block("")).node());
     assert!(value.unwrap().alert);
-    let (value, _) = convert(&block("alert: false"));
+    let (value, _) = convert((block("alert: false")).node());
     assert!(!value.unwrap().alert);
 }
 
-fn fixture_block(path: &Path) -> Node {
+fn fixture_block(path: &Path) -> NodeRef {
     let text = std::fs::read_to_string(path).unwrap();
     let document = node::load(&text).unwrap();
     document
-        .root()
+        .root_node()
         .and_then(|root| root.get("configurations"))
         .and_then(|configurations| configurations.get("graylog"))
         .unwrap()
-        .as_ref()
-        .clone()
+        .to_ref()
 }
 
 #[test]
@@ -420,8 +420,8 @@ fn valid_fixtures_load() {
         "rule-graylog-filter-1.1.yaml",
     ] {
         let node = fixture_block(&root.join(name));
-        assert_eq!(block_findings(&node), [], "{name}");
-        let (value, errors) = convert(&node);
+        assert_eq!(block_findings(node.node()), [], "{name}");
+        let (value, errors) = convert(node.node());
         assert_eq!(errors, [], "{name}");
         assert!(value.is_some(), "{name}");
     }
@@ -431,7 +431,7 @@ fn valid_fixtures_load() {
 fn the_aggregation_fixture_reads_into_the_model() {
     let node =
         fixture_block(&repo().join("tests/fixtures/graylog/rule-graylog-aggregation-1.0.yaml"));
-    let block = convert(&node).0.unwrap();
+    let block = convert(node.node()).0.unwrap();
     assert_eq!(block.streams, Some(StringOrList::One("sysmon".into())));
     assert_eq!(block.stream_aliases(), ["sysmon"]);
     assert_eq!(
@@ -455,9 +455,9 @@ fn the_aggregation_fixture_reads_into_the_model() {
 fn a_dump_validates_again() {
     let node =
         fixture_block(&repo().join("tests/fixtures/graylog/rule-graylog-aggregation-1.0.yaml"));
-    let block = convert(&node).0.unwrap();
+    let block = convert(node.node()).0.unwrap();
     let text = serde_json::to_string(&block).unwrap();
-    let again = convert(&yaml(&text)).0.unwrap();
+    let again = convert((yaml(&text)).node()).0.unwrap();
     assert_eq!(again, block);
     // garde runs the same check on a block built in memory.
     let pins = opentide_schema::Pins::default();
@@ -477,7 +477,7 @@ fn invalid_fixtures_report_their_code() {
         ("rule-graylog-event-key.yaml", "graylog_event_key"),
         ("rule-graylog-schedule.yaml", "graylog_schedule"),
     ] {
-        let found: BTreeSet<&str> = block_findings(&fixture_block(&root.join(name)))
+        let found: BTreeSet<&str> = block_findings((fixture_block(&root.join(name))).node())
             .into_iter()
             .map(|finding| finding.code)
             .collect();
@@ -487,7 +487,7 @@ fn invalid_fixtures_report_their_code() {
 
 #[test]
 fn list_fields() {
-    let ok = |text: &str| list_ok(Some(&yaml(text)));
+    let ok = |text: &str| list_ok(Some(yaml(text).node()));
     assert!(ok("[]") && ok("x") && !ok("{a: 1}") && !ok("[a, 1]") && !ok("' '"));
     assert_eq!(
         graylog::as_list(Some(&StringOrList::One("sysmon".into()))),
@@ -513,15 +513,15 @@ fn event_field_value_forms() {
         ("{template: a, lookup: {}}", None),
         ("3", None),
     ] {
-        assert_eq!(event_field_kind(&yaml(text)), kind, "{text}");
+        assert_eq!(event_field_kind(yaml(text).node()), kind, "{text}");
     }
 }
 
 #[test]
 fn a_block_without_status_is_left_to_the_field() {
     let node = yaml("query: ''\npriority: high\n");
-    assert!(graylog::findings(&node).is_empty());
-    assert!(!block_findings(&node).is_empty());
+    assert!(graylog::findings(node.node()).is_empty());
+    assert!(!block_findings(node.node()).is_empty());
 }
 
 #[test]
@@ -595,7 +595,7 @@ fn the_tenant_fixture_reads_into_the_configuration_model() {
     let text = std::fs::read_to_string(repo().join("tests/fixtures/graylog/tenant.toml")).unwrap();
     let merged = opentide_schema::configuration::toml::parse(&text).unwrap();
     let mut cx = Context::new();
-    let configuration = GraylogConfiguration::from_node(&merged, &mut cx);
+    let configuration = GraylogConfiguration::from_node(merged.node(), &mut cx);
     // The fixture's `[platform]` carries the retired `identifier`,
     // `subschema` and `flags`: only the tenants are this test's.
     assert!(
@@ -604,15 +604,13 @@ fn the_tenant_fixture_reads_into_the_configuration_model() {
             .all(|error| error.field_path()[0] == "platform")
     );
     let _ = configuration;
-    let tenants = opentide_schema::configuration::toml::parse(&text)
-        .unwrap()
-        .get("tenants")
-        .unwrap()
-        .as_ref()
-        .clone();
+    let tenants = opentide_schema::configuration::toml::parse(&text).unwrap();
+    let tenants = tenants.node().get("tenants").unwrap().to_ref();
     let mut cx = Context::new();
-    let tenants =
-        Vec::<opentide_schema::configuration::models::GraylogTenant>::from_node(&tenants, &mut cx);
+    let tenants = Vec::<opentide_schema::configuration::models::GraylogTenant>::from_node(
+        tenants.node(),
+        &mut cx,
+    );
     assert_eq!(cx.into_errors(), []);
     let tenant = &tenants.unwrap()[0];
     let setup = &tenant.setup;
@@ -637,7 +635,7 @@ fn a_tenant_id_is_24_lower_case_hex() {
         let text = format!("url = \"https://g\"\ntoken = \"$T\"\n{extra}");
         let node = opentide_schema::configuration::toml::parse(&text).unwrap();
         let mut cx = Context::new();
-        let value = GraylogSetup::from_node(&node, &mut cx);
+        let value = GraylogSetup::from_node(node.node(), &mut cx);
         (value, cx.into_errors())
     };
     let (value, errors) = setup("");
@@ -666,7 +664,7 @@ fn tenant(name: &str, has_streams: bool, allow_leading_wildcard: bool) -> Tenant
     }
 }
 
-fn rule(extra: &str) -> Node {
+fn rule(extra: &str) -> NodeRef {
     let extra: String = extra
         .lines()
         .flat_map(|line| ["    ", line, "\n"])
@@ -678,7 +676,7 @@ fn rule(extra: &str) -> Node {
 }
 
 fn advisory_codes(extra: &str, tenants: &[TenantView<'_>]) -> Vec<&'static str> {
-    advisories(&rule(extra), tenants)
+    advisories(rule(extra).node(), tenants)
         .into_iter()
         .map(|advisory| advisory.code)
         .collect()
@@ -704,7 +702,7 @@ fn overlapping_window() {
     ] {
         assert_eq!(advisory_codes(extra, &prod), expected, "{extra}");
     }
-    let found = advisories(&rule("schedule: {window: 10m}"), &prod);
+    let found = advisories((rule("schedule: {window: 10m}")).node(), &prod);
     assert_eq!(
         found[0].field_path,
         ["configurations", "graylog", "schedule"]
@@ -738,7 +736,7 @@ fn all_streams() {
     for (extra, tenants, expected) in cases {
         assert_eq!(advisory_codes(extra, &tenants), expected, "{extra}");
     }
-    let found = advisories(&rule(""), &[lab]);
+    let found = advisories((rule("")).node(), &[lab]);
     assert_eq!(found[0].field_path, ["configurations", "graylog"]);
     assert_eq!(
         found[0].message,
@@ -749,8 +747,8 @@ fn all_streams() {
 
 #[test]
 fn a_rule_without_a_graylog_block_has_none() {
-    assert!(advisories(&yaml("configurations: {splunk: {}}"), &[]).is_empty());
-    assert!(advisories(&yaml("{}"), &[]).is_empty());
+    assert!(advisories((yaml("configurations: {splunk: {}}")).node(), &[]).is_empty());
+    assert!(advisories((yaml("{}")).node(), &[]).is_empty());
 }
 
 #[test]
@@ -758,17 +756,17 @@ fn leading_wildcard_allowed_on_every_targeted_tenant() {
     let allowed = tenant("prod", true, true);
     let lab = tenant("lab", true, false);
     let block = |extra: &str| yaml(&format!("status: STAGING\n{extra}"));
-    assert!(!leading_wildcard_allowed(&block(""), &[]));
+    assert!(!leading_wildcard_allowed((block("")).node(), &[]));
     assert!(leading_wildcard_allowed(
-        &block(""),
+        (block("")).node(),
         std::slice::from_ref(&allowed)
     ));
     assert!(!leading_wildcard_allowed(
-        &block(""),
+        (block("")).node(),
         &[allowed.clone(), lab.clone()]
     ));
     assert!(leading_wildcard_allowed(
-        &block("tenants: [prod]"),
+        (block("tenants: [prod]")).node(),
         &[allowed, lab]
     ));
 }
@@ -779,7 +777,7 @@ fn the_configured_tenants_are_read_from_the_platforms_table() {
     let platforms = yaml(
         "graylog:\n  tenants:\n    - name: prod\n      setup: {streams: [sysmon], allow_leading_wildcard: true}\n    - name: lab\n      setup: {streams: []}\n    - setup: {}\n",
     );
-    let tenants = configured_tenants(Some(&platforms));
+    let tenants = configured_tenants(Some(platforms.node()));
     assert_eq!(
         tenants,
         [
@@ -797,7 +795,7 @@ fn the_configured_tenants_are_read_from_the_platforms_table() {
     );
     assert_eq!(tenants[1].view(), tenant("lab", false, false));
     assert!(configured_tenants(None).is_empty());
-    assert!(configured_tenants(Some(&yaml("splunk: {}"))).is_empty());
+    assert!(configured_tenants(Some((yaml("splunk: {}")).node())).is_empty());
 }
 
 #[test]
@@ -818,11 +816,16 @@ fn one_definition_title_per_enabled_block() {
         "    enabled: true\n    name: Encoded PowerShell\n",
     );
     let off = rule_with("Encoded PowerShell", "    enabled: false\n");
-    assert_eq!(definition_title(&a), Some("Encoded PowerShell"));
-    assert_eq!(definition_title(&c), Some("Encoded PowerShell"));
-    assert_eq!(definition_title(&off), None);
-    assert_eq!(definition_title(&yaml("name: x")), None);
-    let rules: Vec<(&str, &Node)> = vec![("a", &a), ("b", &b), ("c", &c), ("d", &off)];
+    assert_eq!(definition_title(a.node()), Some("Encoded PowerShell"));
+    assert_eq!(definition_title(c.node()), Some("Encoded PowerShell"));
+    assert_eq!(definition_title(off.node()), None);
+    assert_eq!(definition_title((yaml("name: x")).node()), None);
+    let rules: Vec<(&str, Node<'_>)> = vec![
+        ("a", a.node()),
+        ("b", b.node()),
+        ("c", c.node()),
+        ("d", off.node()),
+    ];
     assert_eq!(
         title_duplicates("a", "Encoded PowerShell", &rules),
         ["b", "c"]

@@ -409,10 +409,10 @@ fn every_revision_in_the_corpora_dispatches_to_its_struct() {
             panic!("{id}: {:?}", read.selection)
         };
         let written = document
-            .root()
+            .root_node()
             .and_then(|root| root.get("metadata"))
             .and_then(|metadata| metadata.get("schema"))
-            .and_then(|schema| schema.value.as_str().map(str::to_owned));
+            .and_then(|schema| schema.as_str().map(str::to_owned));
         assert_eq!(Some(revision.identifier.to_owned()), written, "{id}");
         if let Ok(object) = &read.result {
             assert_eq!(object.schema_identifier(), revision.identifier, "{id}");

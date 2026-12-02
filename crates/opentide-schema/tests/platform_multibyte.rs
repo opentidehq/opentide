@@ -218,7 +218,7 @@ fn read(rule: &Value) {
                 }
             }
         }
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         if let Some(configurations) = root.get("configurations") {
             for platform in opentide_schema::platforms::PLATFORMS {
                 if let Some(block) = configurations.get(platform.id) {

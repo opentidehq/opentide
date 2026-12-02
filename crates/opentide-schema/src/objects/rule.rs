@@ -254,7 +254,7 @@ impl NamedRule for RuleV1_1 {
 /// ([`crate::objects::platform::harfanglab::rule_name`]).
 fn harfanglab_yara_rule_name<R: NamedRule>(
     rule: &R,
-    node: &crate::node::Node,
+    node: crate::tree::Node<'_>,
     cx: &mut crate::from_node::Context,
 ) -> bool {
     match crate::objects::platform::harfanglab::rule_name(rule.name(), rule.harfanglab()) {

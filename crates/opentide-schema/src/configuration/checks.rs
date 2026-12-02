@@ -6,8 +6,6 @@
 //! state (a status name, an asset name, the file name) run beside it and
 //! return the same records.
 
-use std::sync::Arc;
-
 use super::errors::{code_of, describe_error, model_errors};
 use super::merge::merge_layers;
 use super::models::{
@@ -21,7 +19,7 @@ use super::models::{
 use super::sharing::{SharingIssue, merge_sharing_documents};
 use super::{Finding, Severity, bundled, codes, models::TLP_ORDER, repr, toml};
 use crate::from_node::{Context, FromNode};
-use crate::node::{Node, Value};
+use crate::tree::{Builder, Node, NodeRef, Value};
 
 /// Router key of a platform file opentide has no dedicated model for.
 pub const GENERIC_PLATFORM_FILE: &str = "platforms/*.toml";
@@ -146,9 +144,9 @@ fn retired_entry(parts: &[String]) -> Option<(String, &'static str)> {
 pub struct Layers<'a> {
     /// The layers before the file; `None` for the bundled file of the same
     /// name.
-    pub earlier: Option<Vec<&'a Node>>,
+    pub earlier: Option<Vec<Node<'a>>>,
     /// The layers after it (the parent instance's file).
-    pub later: Vec<&'a Node>,
+    pub later: Vec<Node<'a>>,
     /// The merged `deployment.toml` statuses `sharing.toml` `rule_statuses`
     /// must name; `None` for the bundled ones.
     pub status_names: Option<Vec<String>>,
@@ -170,13 +168,13 @@ fn finding(
 }
 
 /// The status names of a `deployment.toml` document.
-pub fn status_names(deployment: &Node) -> Vec<String> {
-    let Some(Value::Seq(statuses)) = deployment.get("statuses").map(|node| &node.value) else {
+pub fn status_names(deployment: Node<'_>) -> Vec<String> {
+    let Some(Value::Seq(statuses)) = deployment.get("statuses").map(Node::value) else {
         return Vec::new();
     };
     let mut names: Vec<String> = Vec::new();
     for entry in statuses {
-        if let Some(Value::Str(name)) = entry.get("name").map(|node| &node.value)
+        if let Some(Value::Str(name)) = entry.get("name").map(Node::value)
             && !names.iter().any(|known| known == name)
         {
             names.push(name.to_string());
@@ -187,13 +185,13 @@ pub fn status_names(deployment: &Node) -> Vec<String> {
 
 /// The statuses of the bundled `deployment.toml`.
 pub fn bundled_status_names() -> Vec<String> {
-    status_names(&bundled::layer("deployment.toml"))
+    status_names((bundled::layer("deployment.toml")).node())
 }
 
 /// The findings of a configuration text.
 pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> {
     match toml::parse(text) {
-        Ok(document) => file_issues(path, &document, layers),
+        Ok(document) => file_issues(path, document.node(), layers),
         Err(error) => vec![finding(
             codes::CONFIG_PARSE,
             Severity::Error,
@@ -209,7 +207,7 @@ pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> 
 }
 
 /// The findings of a parsed configuration file.
-pub fn file_issues(path: &str, document: &Node, layers: &Layers<'_>) -> Vec<Finding> {
+pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<Finding> {
     let parts = parts(path);
     let count = parts.len();
     if count >= 3 && parts[count - 2] == "sharing" && parts[count - 3] == "configurations" {
@@ -247,14 +245,14 @@ pub fn file_issues(path: &str, document: &Node, layers: &Layers<'_>) -> Vec<Find
         )];
     };
     let bundled_layer;
-    let earlier: Vec<&Node> = match &layers.earlier {
+    let earlier: Vec<Node<'_>> = match &layers.earlier {
         Some(earlier) => earlier.clone(),
         None => {
             bundled_layer = bundled::layer(&key);
-            vec![&bundled_layer]
+            vec![bundled_layer.node()]
         }
     };
-    let mut all: Vec<&Node> = earlier.clone();
+    let mut all: Vec<Node<'_>> = earlier.clone();
     all.push(document);
     all.extend(layers.later.iter().copied());
 
@@ -275,7 +273,7 @@ pub fn file_issues(path: &str, document: &Node, layers: &Layers<'_>) -> Vec<Find
     }
     let merged = merge_layers(all);
     let mut issues = Vec::new();
-    for issue in validate(&key, &merged) {
+    for issue in validate(&key, merged.node()) {
         if layers.partial && issue.code == codes::MISSING_FIELD {
             continue;
         }
@@ -289,12 +287,13 @@ pub fn file_issues(path: &str, document: &Node, layers: &Layers<'_>) -> Vec<Find
 
 /// The model of router key `key` over `merged`: its findings (no file), the
 /// responders' made warnings, then the cross checks when the model holds.
-fn validate(key: &str, merged: &Node) -> Vec<Finding> {
+fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
     let (errors, cross) = match key {
         "deployment.toml" => {
             let (errors, model) = convert::<DeploymentConfiguration>(merged);
-            let model = model
-                .or_else(|| convert::<DeploymentConfiguration>(&without(merged, RESPONDERS)).1);
+            let model = model.or_else(|| {
+                convert::<DeploymentConfiguration>(without(merged, RESPONDERS).node()).1
+            });
             (errors, model.map(|model| deployment_cross_issues(&model)))
         }
         "visibility.toml" => {
@@ -349,7 +348,7 @@ fn validate(key: &str, merged: &Node) -> Vec<Finding> {
 }
 
 /// The model over `merged`, and its errors placed in it.
-fn convert<T: FromNode>(merged: &Node) -> (Vec<super::errors::ModelError>, Option<T>) {
+fn convert<T: FromNode>(merged: Node<'_>) -> (Vec<super::errors::ModelError>, Option<T>) {
     let mut cx = Context::new();
     let model = T::from_node(merged, &mut cx);
     let errors = cx.into_errors();
@@ -361,22 +360,20 @@ fn convert<T: FromNode>(merged: &Node) -> (Vec<super::errors::ModelError>, Optio
 }
 
 /// `merged` without its top-level `key`.
-fn without(merged: &Node, key: &str) -> Node {
-    let Value::Map(entries) = &merged.value else {
-        return merged.clone();
+fn without(merged: Node<'_>, key: &str) -> NodeRef {
+    let Value::Map(entries) = merged.value() else {
+        return merged.to_ref();
     };
-    Node {
-        value: Value::Map(
-            entries
-                .iter()
-                .filter(|entry| entry.key.value.as_str() != Some(key))
-                .cloned()
-                .collect(),
-        ),
-        start: merged.start,
-        end: merged.end,
-        text: None,
+    let mut builder = Builder::new();
+    builder.at(merged.start()).map();
+    for entry in entries {
+        if entry.key.as_str() != Some(key) {
+            builder.graft(entry.key).graft(entry.value);
+        }
     }
+    builder.at(merged.end()).end();
+    // Keys and values alternate in one mapping, so the builder makes a tree.
+    builder.finish().unwrap_or_else(|_| merged.to_ref())
 }
 
 /// `promotion.promotion_target` names a status of the merged file.
@@ -452,7 +449,7 @@ fn sharing_directory(path: &str) -> Finding {
 /// in `layers`), a field path points into that file; without it, it is
 /// `(integration, block name, key)`.
 pub fn sharing_issues(
-    layers: &[&Node],
+    layers: &[Node<'_>],
     status_names: &[String],
     tlp_names: &[String],
     sharing_directory_found: bool,
@@ -575,14 +572,15 @@ pub fn buffer_issues(path: &str, text: &str, context: &BufferContext) -> Vec<Fin
         .and_then(|text| toml::parse(text.trim_start_matches('\u{feff}')).ok());
     let mut layers = Layers::default();
     if let Some(parent) = &parent {
-        layers.later.push(parent);
+        layers.later.push(parent.node());
     }
     let relative = configurations_directory(path).map(|(_, relative)| relative);
     if relative.as_deref() == Some("sharing.toml") {
         layers.status_names = context.deployment.as_deref().and_then(|text| {
             let layer = toml::parse(text).ok()?;
-            let merged = merge_layers([&bundled::layer("deployment.toml"), &layer]);
-            let names = status_names(&merged);
+            let bundled = bundled::layer("deployment.toml");
+            let merged = merge_layers([bundled.node(), layer.node()]);
+            let names = status_names(merged.node());
             (!names.is_empty()).then_some(names)
         });
         layers.sharing_directory = context.sharing_directory;
@@ -598,8 +596,8 @@ pub fn buffer_issues(path: &str, text: &str, context: &BufferContext) -> Vec<Fin
 /// each finding's message names the file
 /// and key, its context the file. Sharing has its own check; a platform
 /// plugin's file is its own.
-pub fn workspace_issues(resolved: &Node) -> Vec<Finding> {
-    let mut documents: Vec<(String, &Node)> = Vec::new();
+pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
+    let mut documents: Vec<(String, Node<'_>)> = Vec::new();
     for (key, file_key) in [
         ("paths", "paths.toml"),
         ("deployment", "deployment.toml"),
@@ -610,23 +608,19 @@ pub fn workspace_issues(resolved: &Node) -> Vec<Finding> {
             documents.push((file_key.to_owned(), document));
         }
     }
-    if let Some(Node {
-        value: Value::Map(platforms),
-        ..
-    }) = resolved.get("platforms").map(Arc::as_ref)
-    {
+    if let Some(Value::Map(platforms)) = resolved.get("platforms").map(Node::value) {
         let mut sorted: Vec<_> = platforms.iter().collect();
-        sorted.sort_by_key(|entry| entry.key.value.to_string());
+        sorted.sort_by_key(|entry| entry.key.to_string());
         for entry in sorted {
-            let identifier = entry.key.value.to_string();
+            let identifier = entry.key.to_string();
             if PLATFORMS.contains(&identifier.as_str()) {
-                documents.push((format!("platforms/{identifier}.toml"), &entry.value));
+                documents.push((format!("platforms/{identifier}.toml"), entry.value));
             }
         }
     }
     let mut issues = Vec::new();
     for (file_key, document) in documents {
-        if !matches!(document.value, Value::Map(_)) {
+        if !matches!(document.value(), Value::Map(_)) {
             issues.push(
                 Finding::new(
                     codes::SCHEMA_VALIDATION,
@@ -639,7 +633,8 @@ pub fn workspace_issues(resolved: &Node) -> Vec<Finding> {
             );
             continue;
         }
-        if file_key == "visibility.toml" && matches!(&document.value, Value::Map(e) if e.is_empty())
+        if file_key == "visibility.toml"
+            && matches!(&document.value(), Value::Map(e) if e.is_empty())
         {
             continue;
         }
@@ -702,7 +697,7 @@ pub fn sharing_config_issues(
         source = Some(format!("{folder}/sharing.toml"));
         match toml::parse(text) {
             Ok(document) => {
-                if matches!(&document.value, Value::Map(entries) if !entries.is_empty()) {
+                if matches!(document.node().value(), Value::Map(entries) if !entries.is_empty()) {
                     documents.push(document);
                 }
             }
@@ -718,7 +713,7 @@ pub fn sharing_config_issues(
             }),
         }
     }
-    let references: Vec<&Node> = documents.iter().collect();
+    let references: Vec<Node<'_>> = documents.iter().map(NodeRef::node).collect();
     let merged = merge_sharing_documents(&references, status_names, &bundled::tlp_names());
     structural
         .into_iter()

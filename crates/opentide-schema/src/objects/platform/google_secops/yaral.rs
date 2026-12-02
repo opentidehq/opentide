@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use crate::configuration::repr;
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 
 /// Case-insensitive keywords (yara-l-1.0, Lexical structure), section names
 /// included.
@@ -310,11 +310,11 @@ pub fn section_header_line(text: &str) -> Option<usize> {
 }
 
 /// A mapping's entries whose key is a string, with their key.
-fn string_entries(node: &Node) -> Vec<(String, &Node)> {
-    match &node.value {
+fn string_entries(node: Node<'_>) -> Vec<(String, Node<'_>)> {
+    match node.value() {
         Value::Map(entries) => entries
             .iter()
-            .map(|entry| (key_text(&entry.key), entry.value.as_ref()))
+            .map(|entry| (key_text(entry.key), entry.value))
             .collect(),
         _ => Vec::new(),
     }
@@ -322,22 +322,22 @@ fn string_entries(node: &Node) -> Vec<(String, &Node)> {
 
 /// A mapping key as text: a string or a date as itself, any other key as
 /// YAML writes it (`true`, `1`, `null`).
-pub(crate) fn key_text(key: &Node) -> String {
-    match &key.value {
+pub(crate) fn key_text(key: Node<'_>) -> String {
+    match key.value() {
         Value::Str(text) | Value::Datetime(text) => text.to_string(),
         _ => repr::node(key),
     }
 }
 
 /// The value of `key` in a mapping node.
-fn lookup<'n>(block: &'n Node, key: &str) -> Option<&'n Node> {
-    block.get(key).map(AsRef::as_ref)
+fn lookup<'n>(block: Node<'n>, key: &str) -> Option<Node<'n>> {
+    block.get(key)
 }
 
 // --- YaraLSections ---------------------------------------------------------
 
 /// The structural codes of the block's sections (yara-l-1.0, YaraLSections).
-pub fn section_findings(block: &Node) -> Vec<Finding> {
+pub fn section_findings(block: Node<'_>) -> Vec<Finding> {
     let mut found: Vec<Finding> = REQUIRED_SECTIONS
         .iter()
         .filter(|key| lookup(block, key).is_none())
@@ -355,7 +355,7 @@ pub fn section_findings(block: &Node) -> Vec<Finding> {
         let Some(text) = lookup(block, key) else {
             continue;
         };
-        match &text.value {
+        match text.value() {
             Value::Null => found.push(Finding::new(
                 "yaral_section_empty",
                 &[key],
@@ -384,7 +384,7 @@ pub fn section_findings(block: &Node) -> Vec<Finding> {
                 &[key],
                 format!(
                     "{key} is YARA-L text, not a YAML {}: write it as a block scalar (|)",
-                    text.value.type_name()
+                    text.type_name()
                 ),
             )),
         }
@@ -433,8 +433,8 @@ pub fn match_keyword(kind: &str) -> Option<&'static str> {
 
 /// `yaral_match_shape` and `yaral_match_window` (yara-l-1.0, YaraLMatch).
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-pub fn match_findings(node: &Node) -> Vec<Finding> {
-    if !matches!(node.value, Value::Map(_)) {
+pub fn match_findings(node: Node<'_>) -> Vec<Finding> {
+    if !matches!(node.value(), Value::Map(_)) {
         return vec![Finding::new(
             "yaral_match_shape",
             &["match"],
@@ -442,9 +442,9 @@ pub fn match_findings(node: &Node) -> Vec<Finding> {
         )];
     }
     // An unset field (YAML null) is absent.
-    let entries: Vec<(String, &Node)> = string_entries(node)
+    let entries: Vec<(String, Node<'_>)> = string_entries(node)
         .into_iter()
-        .filter(|(_, value)| !matches!(value.value, Value::Null))
+        .filter(|(_, value)| !matches!(value.value(), Value::Null))
         .collect();
     let get = |key: &str| {
         entries
@@ -469,9 +469,9 @@ pub fn match_findings(node: &Node) -> Vec<Finding> {
             ),
         ));
     }
-    let group_by_ok = get("group_by").is_some_and(|group_by| match &group_by.value {
+    let group_by_ok = get("group_by").is_some_and(|group_by| match group_by.value() {
         Value::Seq(items) if !items.is_empty() => {
-            let names: Vec<Option<&str>> = items.iter().map(|item| item.value.as_str()).collect();
+            let names: Vec<Option<&str>> = items.iter().map(|item| item.as_str()).collect();
             names.iter().all(|name| name.is_some_and(is_variable))
                 && names
                     .iter()
@@ -488,7 +488,7 @@ pub fn match_findings(node: &Node) -> Vec<Finding> {
         ));
     }
     let kind_node = get("type");
-    let kind = kind_node.map_or(Some("hop"), |node| node.value.as_str());
+    let kind = kind_node.map_or(Some("hop"), |node| node.as_str());
     let known_kind = kind.filter(|kind| match_keyword(kind).is_some());
     if known_kind.is_none() {
         let shown = kind_node.map_or_else(|| repr::quote("hop"), repr::node);
@@ -502,10 +502,10 @@ pub fn match_findings(node: &Node) -> Vec<Finding> {
     let direction = get("direction");
     if kind == Some("sliding") {
         let pivot_ok = pivot
-            .and_then(|node| node.value.as_str())
+            .and_then(|node| node.as_str())
             .is_some_and(is_variable);
         let direction_ok = direction
-            .and_then(|node| node.value.as_str())
+            .and_then(|node| node.as_str())
             .is_some_and(|text| text == "before" || text == "after");
         if !(pivot_ok && direction_ok) {
             found.push(Finding::new(
@@ -531,7 +531,7 @@ pub fn match_findings(node: &Node) -> Vec<Finding> {
     }
     let window = get("window");
     match window
-        .and_then(|node| node.value.as_str())
+        .and_then(|node| node.as_str())
         .map(|text| (text, window_minutes(text)))
     {
         Some((text, Some(minutes))) => {
@@ -569,19 +569,17 @@ pub fn match_findings(node: &Node) -> Vec<Finding> {
 
 /// The `match:` line deploy writes from a block's `match`, or `None` when it
 /// is not a mapping with `group_by` and `window`.
-pub fn render_match(node: &Node) -> Option<String> {
+pub fn render_match(node: Node<'_>) -> Option<String> {
     let entries = string_entries(node);
     let get = |key: &str| {
         entries
             .iter()
-            .find(|(name, value)| name == key && !matches!(value.value, Value::Null))
+            .find(|(name, value)| name == key && !matches!(value.value(), Value::Null))
             .map(|(_, value)| *value)
     };
-    let kind = get("type")
-        .and_then(|node| node.value.as_str())
-        .unwrap_or("hop");
+    let kind = get("type").and_then(|node| node.as_str()).unwrap_or("hop");
     let keyword = match_keyword(kind)?;
-    let Value::Seq(group_by) = &get("group_by")?.value else {
+    let Value::Seq(group_by) = &get("group_by")?.value() else {
         return None;
     };
     let names: Vec<String> = group_by.iter().map(|item| scalar_text(item)).collect();
@@ -597,8 +595,8 @@ pub fn render_match(node: &Node) -> Option<String> {
 
 /// A scalar as YARA-L spells it: a string as written, a boolean as `true`
 /// or `false`, anything else as its YAML text.
-fn scalar_text(node: &Node) -> String {
-    match &node.value {
+fn scalar_text(node: Node<'_>) -> String {
+    match node.value() {
         Value::Str(text) | Value::Datetime(text) => text.to_string(),
         Value::Bool(flag) => flag.to_string(),
         _ => repr::node(node),
@@ -608,8 +606,8 @@ fn scalar_text(node: &Node) -> String {
 // --- YaraLOptions ----------------------------------------------------------
 
 /// `yaral_option` (yara-l-1.0, YaraLOptions).
-pub fn options_findings(node: &Node) -> Vec<Finding> {
-    let Value::Map(entries) = &node.value else {
+pub fn options_findings(node: Node<'_>) -> Vec<Finding> {
+    let Value::Map(entries) = node.value() else {
         return vec![Finding::new(
             "yaral_option",
             &["options"],
@@ -618,18 +616,18 @@ pub fn options_findings(node: &Node) -> Vec<Finding> {
     };
     let mut found = Vec::new();
     for entry in entries {
-        let value = entry.value.as_ref();
-        if matches!(value.value, Value::Null) {
+        let value = entry.value;
+        if matches!(value.value(), Value::Null) {
             continue; // unset
         }
-        let key = key_text(&entry.key);
-        let is_str_key = matches!(entry.key.value, Value::Str(_));
-        if is_str_key && key == "allow_zero_values" && matches!(value.value, Value::Bool(_)) {
+        let key = key_text(entry.key);
+        let is_str_key = matches!(entry.key.value(), Value::Str(_));
+        if is_str_key && key == "allow_zero_values" && matches!(value.value(), Value::Bool(_)) {
             continue;
         }
         if is_str_key
             && key == "suppression_window"
-            && value.value.as_str().and_then(window_minutes).is_some()
+            && value.as_str().and_then(window_minutes).is_some()
         {
             continue;
         }
@@ -643,7 +641,7 @@ pub fn options_findings(node: &Node) -> Vec<Finding> {
         } else {
             format!(
                 "{} is not an option: options takes allow_zero_values and suppression_window",
-                repr::node(&entry.key)
+                repr::node(entry.key)
             )
         };
         found.push(Finding::new("yaral_option", &["options", &key], message));
@@ -653,15 +651,15 @@ pub fn options_findings(node: &Node) -> Vec<Finding> {
 
 /// The `options:` lines deploy writes: only the keys set, in [`OPTION_KEYS`]
 /// order.
-pub fn render_options(node: &Node) -> Vec<String> {
+pub fn render_options(node: Node<'_>) -> Vec<String> {
     let entries = string_entries(node);
     OPTION_KEYS
         .iter()
         .filter_map(|key| {
             let (_, value) = entries
                 .iter()
-                .find(|(name, value)| name == key && !matches!(value.value, Value::Null))?;
-            Some(format!("{key} = {}", scalar_text(value)))
+                .find(|(name, value)| name == key && !matches!(value.value(), Value::Null))?;
+            Some(format!("{key} = {}", scalar_text(*value)))
         })
         .collect()
 }
@@ -669,13 +667,11 @@ pub fn render_options(node: &Node) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::NodeRef;
 
-    fn yaml(text: &str) -> Node {
+    fn yaml(text: &str) -> NodeRef {
         let document = crate::node::load(text).unwrap_or_else(|error| panic!("{error:?}"));
-        document
-            .root()
-            .map(|root| (**root).clone())
-            .unwrap_or_else(|| panic!("empty"))
+        document.root_ref().unwrap_or_else(|| panic!("empty"))
     }
 
     fn codes(findings: &[Finding]) -> Vec<(&'static str, String)> {
@@ -750,7 +746,7 @@ mod tests {
     fn sections_missing_empty_and_with_headers() {
         let block = yaml("events: |\n  events:\n  $e\nsetup:\noutcome: [a]\nexport: \"  \"\n");
         assert_eq!(
-            codes(&section_findings(&block)),
+            codes(&section_findings(block.node())),
             [
                 ("yaral_section_missing", "condition".to_owned()),
                 ("yaral_section_empty", "setup".to_owned()),
@@ -759,7 +755,7 @@ mod tests {
                 ("yaral_section_empty", "export".to_owned()),
             ]
         );
-        let findings = section_findings(&block);
+        let findings = section_findings(block.node());
         assert!(
             findings[1].message.ends_with("(|)"),
             "{}",
@@ -775,29 +771,32 @@ mod tests {
     #[test]
     fn match_shapes() {
         let ok = yaml("group_by: [$user, $ip]\nwindow: 30m\n");
-        assert!(match_findings(&ok).is_empty());
-        assert_eq!(render_match(&ok).as_deref(), Some("$user, $ip over 30m"));
+        assert!(match_findings(ok.node()).is_empty());
+        assert_eq!(
+            render_match(ok.node()).as_deref(),
+            Some("$user, $ip over 30m")
+        );
         let sliding =
             yaml("group_by: [$u]\nwindow: 1h\ntype: sliding\npivot: $e\ndirection: after\n");
-        assert!(match_findings(&sliding).is_empty());
+        assert!(match_findings(sliding.node()).is_empty());
         assert_eq!(
-            render_match(&sliding).as_deref(),
+            render_match(sliding.node()).as_deref(),
             Some("$u over 1h after $e")
         );
         let tumbling = yaml("group_by: [$u]\nwindow: 73h\ntype: tumbling\n");
         assert_eq!(
-            codes(&match_findings(&tumbling)),
+            codes(&match_findings(tumbling.node())),
             [("yaral_match_window", "match.window".to_owned())]
         );
         assert_eq!(
-            match_findings(&tumbling)[0].message,
+            match_findings(tumbling.node())[0].message,
             "window 73h: a tumbling window in a rule is at most 72h"
         );
-        assert_eq!(render_match(&tumbling).as_deref(), Some("$u by 73h"));
+        assert_eq!(render_match(tumbling.node()).as_deref(), Some("$u by 73h"));
         let bad =
             yaml("group_by: [$u, $u]\nwindow: 15d\ntype: hopping\npivot: $e\nzeta: 1\nalpha: 2\n");
         assert_eq!(
-            codes(&match_findings(&bad)),
+            codes(&match_findings(bad.node())),
             [
                 ("yaral_match_shape", "match.alpha".to_owned()),
                 ("yaral_match_shape", "match.group_by".to_owned()),
@@ -806,7 +805,7 @@ mod tests {
                 ("yaral_match_window", "match.window".to_owned()),
             ]
         );
-        let found = match_findings(&bad);
+        let found = match_findings(bad.node());
         assert_eq!(
             found[0].message,
             "unknown match key(s) alpha, zeta: match takes group_by, window, type, pivot and direction"
@@ -821,20 +820,20 @@ mod tests {
         );
         let no_pivot = yaml("group_by: [$u]\nwindow: 1h\ntype: sliding\n");
         assert_eq!(
-            codes(&match_findings(&no_pivot)),
+            codes(&match_findings(no_pivot.node())),
             [("yaral_match_shape", "match".to_owned())]
         );
         let missing = yaml("[a]");
         assert_eq!(
-            codes(&match_findings(&missing)),
+            codes(&match_findings(missing.node())),
             [("yaral_match_shape", "match".to_owned())]
         );
         let no_window = yaml("group_by: [$u]\n");
         assert_eq!(
-            match_findings(&no_window)[0].message,
+            match_findings(no_window.node())[0].message,
             "window is missing: write a duration in m, h or d (10m, 1h, 2d)"
         );
-        assert_eq!(render_match(&no_window), None);
+        assert_eq!(render_match(no_window.node()), None);
     }
 
     /// A boolean in `match` is refused, and deploy writes it as YARA-L spells
@@ -844,14 +843,14 @@ mod tests {
         let flagged =
             yaml("group_by: [true]\nwindow: 1h\ntype: sliding\npivot: $e\ndirection: false\n");
         assert_eq!(
-            codes(&match_findings(&flagged)),
+            codes(&match_findings(flagged.node())),
             [
                 ("yaral_match_shape", "match.group_by".to_owned()),
                 ("yaral_match_shape", "match".to_owned()),
             ]
         );
         assert_eq!(
-            render_match(&flagged).as_deref(),
+            render_match(flagged.node()).as_deref(),
             Some("true over 1h false $e")
         );
     }
@@ -859,13 +858,13 @@ mod tests {
     #[test]
     fn options() {
         let ok = yaml("suppression_window: 1h\nallow_zero_values: true\n");
-        assert!(options_findings(&ok).is_empty());
+        assert!(options_findings(ok.node()).is_empty());
         assert_eq!(
-            render_options(&ok),
+            render_options(ok.node()),
             ["allow_zero_values = true", "suppression_window = 1h"]
         );
         let bad = yaml("allow_zero_values: 'yes'\nsuppression_window: 10s\nother: 1\nx:\n");
-        let found = options_findings(&bad);
+        let found = options_findings(bad.node());
         assert_eq!(
             codes(&found),
             [
@@ -883,7 +882,7 @@ mod tests {
             "\"other\" is not an option: options takes allow_zero_values and suppression_window"
         );
         assert_eq!(
-            codes(&options_findings(&yaml("[1]"))),
+            codes(&options_findings((yaml("[1]")).node())),
             [("yaral_option", "options".to_owned())]
         );
     }

@@ -7,5 +7,5 @@ opentide-connectors 3
 opentide-core 4
 opentide-lsp 4
 python 23
-opentide-schema 533
+opentide-schema 335
 opentide-workspace 163
