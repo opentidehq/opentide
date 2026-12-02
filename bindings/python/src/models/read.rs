@@ -11,14 +11,16 @@ use serde::Serialize;
 use opentide_schema::error::{ErrorKind, ExpectedType, PathSegment, SchemaError, ValueRule};
 use opentide_schema::node::{Entry, MAX_DEPTH, Mark, Node, Value};
 
-
 // ---------------------------------------------------------------------------
 // Values: serde data and nodes to Python, Python to nodes.
 // ---------------------------------------------------------------------------
 
 /// A JSON value as the matching Python value: `None`, `bool`, `int`,
 /// `float`, `str`, `list` or `dict`.
-pub(super) fn json_to_py<'py>(py: Python<'py>, value: &serde_json::Value) -> PyResult<Bound<'py, PyAny>> {
+pub(super) fn json_to_py<'py>(
+    py: Python<'py>,
+    value: &serde_json::Value,
+) -> PyResult<Bound<'py, PyAny>> {
     Ok(match value {
         serde_json::Value::Null => py.None().into_bound(py),
         serde_json::Value::Bool(flag) => PyBool::new(py, *flag).to_owned().into_any(),
@@ -283,4 +285,3 @@ fn temporal(value: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
     }
     Ok(Some(text))
 }
-

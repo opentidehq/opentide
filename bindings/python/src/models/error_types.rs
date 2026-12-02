@@ -59,6 +59,12 @@ pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
     })
 }
 
+/// The model crate's tests read the retired Pydantic models' recordings
+/// through a copy of this table; the two are one table.
+#[cfg(test)]
+#[path = "../../../../crates/opentide-schema/tests/support/mod.rs"]
+mod oracle;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,11 +135,6 @@ mod tests {
         );
     }
 
-    /// The model crate's tests read the retired Pydantic models' recordings
-    /// through a copy of this table; the two are one table.
-    #[path = "../../../../../../crates/opentide-schema/tests/support/mod.rs"]
-    mod oracle;
-
     #[test]
     fn the_model_crates_oracle_copy_is_this_table() {
         let mut kinds = vec![
@@ -146,7 +147,11 @@ mod tests {
         kinds.extend(ExpectedType::ALL.iter().map(|&t| ErrorKind::InvalidType(t)));
         kinds.extend(ValueRule::ALL.iter().map(|&r| ErrorKind::InvalidValue(r)));
         for kind in kinds {
-            assert_eq!(sdk_error_type(kind), oracle::sdk_error_type(kind), "{kind:?}");
+            assert_eq!(
+                sdk_error_type(kind),
+                super::oracle::sdk_error_type(kind),
+                "{kind:?}"
+            );
         }
     }
 }

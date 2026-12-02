@@ -11,13 +11,15 @@ use serde::Serialize;
 
 use opentide_schema::from_node::{Context, FromNode, Model};
 
+use super::MODULE;
 use super::errors::raise;
 use super::read::{Reader, json_to_py};
-use super::MODULE;
 
 /// A wrapper class: the model it holds, behind an `Arc` (a frozen class is
 /// cloned by reference count).
-pub trait Wrapper: pyo3::PyClass<Frozen = pyo3::pyclass::boolean_struct::True> + Sync + Clone {
+pub trait Wrapper:
+    pyo3::PyClass<Frozen = pyo3::pyclass::boolean_struct::True> + Sync + Clone
+{
     /// The model crate's type.
     type Core: FromNode + Model + Serialize + schemars::JsonSchema + Clone;
 

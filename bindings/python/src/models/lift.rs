@@ -58,7 +58,9 @@ macro_rules! scalar {
     )+};
 }
 
-scalar!(String, bool, u8, u16, u32, u64, i8, i16, i32, i64, usize, f32, f64);
+scalar!(
+    String, bool, u8, u16, u32, u64, i8, i16, i32, i64, usize, f32, f64
+);
 
 impl<T: Lift> Lift for Option<T> {
     type Out = Option<T::Out>;
@@ -214,10 +216,8 @@ impl<'py> IntoPyObject<'py> for SeverityOut {
     type Error = PyErr;
 
     #[cfg(feature = "stubs")]
-    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
-        hint::STR,
-        <ElasticSeverity as pyo3::PyTypeInfo>::TYPE_HINT
-    );
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        type_hint_union!(hint::STR, <ElasticSeverity as pyo3::PyTypeInfo>::TYPE_HINT);
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         match self {
