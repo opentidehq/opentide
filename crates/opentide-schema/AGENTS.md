@@ -67,7 +67,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
   `tests/test_models/test_native_models.py` runs the classes (names, validation errors, dumps,
   copies, pickling), `tests/test_package/test_public_api.py` holds `opentide.models` to them, and
   `cargo xtask stubs` regenerates the stub after a change. `tests/support/` holds the retired
-  Pydantic models' error names for the oracle tests alone (the SDK's table is the binding's).
+  Pydantic models' error names for the tests against the recorded results alone (the SDK's table is the binding's).
 - A `tide.*` key keeps its name and value: `#[schemars(extend("tide.…" = …))]`, and the key is in
   `keys::ALL`. A new key is a new row in the ADR's table and in `keys.rs` (`tests/adr.rs` checks).
 - Identifiers stay `String`, checked where the Pydantic models checks them (`invalid_uuid` is a workspace

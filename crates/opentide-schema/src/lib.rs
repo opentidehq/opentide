@@ -43,7 +43,7 @@ pub mod revisions;
 pub mod sample;
 pub mod vocab;
 
-/// The retired Pydantic models' error names, for the oracle tests.
+/// The retired Pydantic models' error names, for the tests against the recorded results.
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 mod support;
