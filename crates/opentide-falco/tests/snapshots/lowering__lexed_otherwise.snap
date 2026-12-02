@@ -1,0 +1,100 @@
+---
+source: crates/opentide-falco/tests/lowering.rs
+expression: "recorded.join(\"\\n\")"
+---
+"proc.name contains\"x\""
+  Err(("expected a valid check operator: one of 'exists', '<=', '<', '>=', '>', '==', '=', '!=', 'glob', 'iglob', 'contains', 'icontains', 'bcontains', 'startswith', 'bstartswith', 'endswith', 'regex', 'intersects', 'in', 'pmatch'", 10))
+"proc.name =anyof (a)"
+  Err(("unexpected token after 'anyof', expecting 'or', 'and'", 17))
+"proc.name = anyof(a)"
+  Err(("unexpected token after 'anyof', expecting 'or', 'and'", 17))
+"proc.name = some (a)"
+  Err(("unexpected token after 'some', expecting 'or', 'and'", 17))
+"proc.name = anyof not"
+  Err(("unexpected token after 'anyof', expecting 'or', 'and'", 18))
+"proc.name = anyof or_list"
+  Err(("expected blank or '(' after 'or'", 20))
+"proc.aname[ 2] = x"
+  Err(("expected a valid field argument: a quoted string or a bare string", 11))
+"proc.aname[\"x\" ] = x"
+  Err(("expected a ']' token", 14))
+"a or(b) and c"
+  Err(("unexpected token after ')', expecting 'or', 'and'", 8))
+"a and(b) or c"
+  Ok(Or([And([Identifier("a", Span { start: 0, end: 1 }), Identifier("b", Span { start: 6, end: 7 })], Span { start: 0, end: 9 }), Identifier("c", Span { start: 12, end: 13 })], Span { start: 0, end: 13 }))
+"not(a) and not (b)"
+  Ok(And([Not(Identifier("a", Span { start: 4, end: 5 }), Span { start: 0, end: 6 }), Not(Identifier("b", Span { start: 16, end: 17 }), Span { start: 11, end: 18 })], Span { start: 0, end: 18 }))
+"proc.pid > 1e5"
+  Err(("unexpected token after '1', expecting 'or', 'and'", 12))
+"proc.pid > \"5\""
+  Err(("expected a number value or a field with a valid transformer: 'val', 'tolower', 'toupper', 'b64', 'basename', 'len', 'join', 'concat', 'getopt'", 11))
+"proc.name = \"\\q\""
+  Err(("unsupported string escape sequence: \\q", 16))
+"proc.name = a\u{c}and b"
+  Err(("unexpected token after 'a', expecting 'or', 'and'", 13))
+"not\u{8}(a)"
+  Err(("unexpected token after 'not', expecting 'or', 'and'", 4))
+"not\u{b}(a)"
+  Ok(Not(Identifier("a", Span { start: 5, end: 6 }), Span { start: 0, end: 7 }))
+"not\u{c} a"
+  Ok(Not(Identifier("a", Span { start: 5, end: 6 }), Span { start: 0, end: 6 }))
+"proc.name = a\u{8}b and c"
+  Ok(And([Binary { left: Field { name: "proc.name", arg: None, span: Span { start: 0, end: 9 }, name_span: Span { start: 0, end: 9 } }, op: "=", op_span: Span { start: 10, end: 11 }, right: Value("a\u{8}b", Span { start: 12, end: 15 }), span: Span { start: 0, end: 15 } }, Identifier("c", Span { start: 20, end: 21 })], Span { start: 0, end: 21 }))
+"proc.name = a\u{8} and c"
+  Ok(And([Binary { left: Field { name: "proc.name", arg: None, span: Span { start: 0, end: 9 }, name_span: Span { start: 0, end: 9 } }, op: "=", op_span: Span { start: 10, end: 11 }, right: Value("a\u{8}", Span { start: 12, end: 14 }), span: Span { start: 0, end: 14 } }, Identifier("c", Span { start: 19, end: 20 })], Span { start: 0, end: 20 }))
+"evt.arg[a\u{b}b] exists"
+  Err(("expected a ']' token", 9))
+"evt.arg[a\u{8}b] exists"
+  Ok(Unary { left: Field { name: "evt.arg", arg: Some("a\u{8}b"), span: Span { start: 0, end: 12 }, name_span: Span { start: 0, end: 7 } }, op: "exists", op_span: Span { start: 13, end: 19 }, span: Span { start: 0, end: 19 } })
+"evt.arg[\u{8}] exists"
+  Ok(Unary { left: Field { name: "evt.arg", arg: Some("\u{8}"), span: Span { start: 0, end: 10 }, name_span: Span { start: 0, end: 7 } }, op: "exists", op_span: Span { start: 11, end: 17 }, span: Span { start: 0, end: 17 } })
+"proc.aname[2\u{b}] = x"
+  Err(("expected a ']' token", 12))
+"and proc.name = a"
+  Ok(And([Identifier("tuned_rule_condition", Span { start: 0, end: 20 }), Binary { left: Field { name: "proc.name", arg: None, span: Span { start: 25, end: 34 }, name_span: Span { start: 25, end: 34 } }, op: "=", op_span: Span { start: 35, end: 36 }, right: Value("a", Span { start: 37, end: 38 }), span: Span { start: 25, end: 38 } }], Span { start: 0, end: 38 }))
+"and proc.name = a"
+  Err(("unexpected token after 'and', expecting 'or', 'and'", 4))
+"and proc.name = a or b and c"
+  Ok(Or([And([Identifier("tuned_rule_condition", Span { start: 0, end: 20 }), Binary { left: Field { name: "proc.name", arg: None, span: Span { start: 25, end: 34 }, name_span: Span { start: 25, end: 34 } }, op: "=", op_span: Span { start: 35, end: 36 }, right: Value("a", Span { start: 37, end: 38 }), span: Span { start: 25, end: 38 } }], Span { start: 0, end: 39 }), And([Identifier("b", Span { start: 42, end: 43 }), Identifier("c", Span { start: 48, end: 49 })], Span { start: 42, end: 49 })], Span { start: 0, end: 49 }))
+"and proc.name = a or b and c"
+  Err(("unexpected token after 'and', expecting 'or', 'and'", 4))
+"or a and b or c"
+  Ok(Or([Identifier("tuned_rule_condition", Span { start: 0, end: 20 }), And([Identifier("a", Span { start: 24, end: 25 }), Identifier("b", Span { start: 30, end: 31 })], Span { start: 24, end: 32 }), Identifier("c", Span { start: 35, end: 36 })], Span { start: 0, end: 36 }))
+"or a and b or c"
+  Err(("unexpected token after 'or', expecting 'or', 'and'", 3))
+"and(a) or b"
+  Ok(Or([And([Identifier("tuned_rule_condition", Span { start: 0, end: 20 }), Identifier("a", Span { start: 25, end: 26 })], Span { start: 0, end: 28 }), Identifier("b", Span { start: 31, end: 32 })], Span { start: 0, end: 32 }))
+"and(a) or b"
+  Err(("unexpected token after 'and', expecting 'or', 'and'", 3))
+"or(a) and b"
+  Err(("unexpected token after ')', expecting 'or', 'and'", 6))
+"or(a) and b"
+  Err(("unexpected token after 'or', expecting 'or', 'and'", 2))
+"  and a and b"
+  Ok(And([Identifier("tuned_rule_condition", Span { start: 0, end: 20 }), Identifier("a", Span { start: 27, end: 28 }), Identifier("b", Span { start: 33, end: 34 })], Span { start: 0, end: 34 }))
+"  and a and b"
+  Err(("unexpected token after 'and', expecting 'or', 'and'", 6))
+"((((((((((((a))))))))))))"
+  Ok(Identifier("a", Span { start: 12, end: 13 }))
+"not(not(not(not(not(not(not(not(not(not(not(not(proc.name in (a)))))))))))))"
+  Ok(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Binary { left: Field { name: "proc.name", arg: None, span: Span { start: 48, end: 57 }, name_span: Span { start: 48, end: 57 } }, op: "in", op_span: Span { start: 58, end: 60 }, right: List([("a", Span { start: 62, end: 63 })], Span { start: 61, end: 64 }), span: Span { start: 48, end: 64 } }, Span { start: 44, end: 65 }), Span { start: 40, end: 66 }), Span { start: 36, end: 67 }), Span { start: 32, end: 68 }), Span { start: 28, end: 69 }), Span { start: 24, end: 70 }), Span { start: 20, end: 71 }), Span { start: 16, end: 72 }), Span { start: 12, end: 73 }), Span { start: 8, end: 74 }), Span { start: 4, end: 75 }), Span { start: 0, end: 76 }))
+"(((((((((((((a)))))))))))))"
+  Ok(Identifier("a", Span { start: 13, end: 14 }))
+"not(not(not(not(not(not(not(not(not(not(not(not(not(proc.name in (a))))))))))))))"
+  Ok(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Binary { left: Field { name: "proc.name", arg: None, span: Span { start: 52, end: 61 }, name_span: Span { start: 52, end: 61 } }, op: "in", op_span: Span { start: 62, end: 64 }, right: List([("a", Span { start: 66, end: 67 })], Span { start: 65, end: 68 }), span: Span { start: 52, end: 68 } }, Span { start: 48, end: 69 }), Span { start: 44, end: 70 }), Span { start: 40, end: 71 }), Span { start: 36, end: 72 }), Span { start: 32, end: 73 }), Span { start: 28, end: 74 }), Span { start: 24, end: 75 }), Span { start: 20, end: 76 }), Span { start: 16, end: 77 }), Span { start: 12, end: 78 }), Span { start: 8, end: 79 }), Span { start: 4, end: 80 }), Span { start: 0, end: 81 }))
+"(((((((((((((((((((a)))))))))))))))))))"
+  Ok(Identifier("a", Span { start: 19, end: 20 }))
+"not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(proc.name in (a))))))))))))))))))))"
+  Ok(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Binary { left: Field { name: "proc.name", arg: None, span: Span { start: 76, end: 85 }, name_span: Span { start: 76, end: 85 } }, op: "in", op_span: Span { start: 86, end: 88 }, right: List([("a", Span { start: 90, end: 91 })], Span { start: 89, end: 92 }), span: Span { start: 76, end: 92 } }, Span { start: 72, end: 93 }), Span { start: 68, end: 94 }), Span { start: 64, end: 95 }), Span { start: 60, end: 96 }), Span { start: 56, end: 97 }), Span { start: 52, end: 98 }), Span { start: 48, end: 99 }), Span { start: 44, end: 100 }), Span { start: 40, end: 101 }), Span { start: 36, end: 102 }), Span { start: 32, end: 103 }), Span { start: 28, end: 104 }), Span { start: 24, end: 105 }), Span { start: 20, end: 106 }), Span { start: 16, end: 107 }), Span { start: 12, end: 108 }), Span { start: 8, end: 109 }), Span { start: 4, end: 110 }), Span { start: 0, end: 111 }))
+"((((((((((((((((((((a))))))))))))))))))))"
+  Err(("exceeded max depth limit of 100", 20))
+"not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(proc.name in (a)))))))))))))))))))))"
+  Ok(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(Binary { left: Field { name: "proc.name", arg: None, span: Span { start: 80, end: 89 }, name_span: Span { start: 80, end: 89 } }, op: "in", op_span: Span { start: 90, end: 92 }, right: List([("a", Span { start: 94, end: 95 })], Span { start: 93, end: 96 }), span: Span { start: 80, end: 96 } }, Span { start: 76, end: 97 }), Span { start: 72, end: 98 }), Span { start: 68, end: 99 }), Span { start: 64, end: 100 }), Span { start: 60, end: 101 }), Span { start: 56, end: 102 }), Span { start: 52, end: 103 }), Span { start: 48, end: 104 }), Span { start: 44, end: 105 }), Span { start: 40, end: 106 }), Span { start: 36, end: 107 }), Span { start: 32, end: 108 }), Span { start: 28, end: 109 }), Span { start: 24, end: 110 }), Span { start: 20, end: 111 }), Span { start: 16, end: 112 }), Span { start: 12, end: 113 }), Span { start: 8, end: 114 }), Span { start: 4, end: 115 }), Span { start: 0, end: 116 }))
+"((((((((((((((((((((((((a))))))))))))))))))))))))"
+  Err(("exceeded max depth limit of 100", 20))
+"not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(proc.name in (a)))))))))))))))))))))))))"
+  Err(("exceeded max depth limit of 100", 96))
+"(((((((((((((((((((((((((a)))))))))))))))))))))))))"
+  Err(("exceeded max depth limit of 100", 20))
+"not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(not(proc.name in (a))))))))))))))))))))))))))"
+  Err(("exceeded max depth limit of 100", 100))

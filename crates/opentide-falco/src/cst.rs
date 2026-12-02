@@ -14,8 +14,8 @@
 //! `or` < `and` < `not`; a run of `and` (or `or`) is one flat node, so a
 //! 20,000-term chain is not 20,000 levels deep.
 
+use crate::expr::{MODIFIERS, unescape_str};
 use crate::lexer::lex;
-use crate::parser::{MODIFIERS, unescape_str};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Grammar, Input, LastParse, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
@@ -103,7 +103,7 @@ mod says {
 }
 
 /// libsinsp's refusal of a text: its message and where its cursor stopped,
-/// byte for byte (`parser::parse`'s `sinsp_exception`). The message is
+/// byte for byte (`parser::parse`'s `sinsp_exception` in libsinsp). The message is
 /// written when it is read ([`Refusal::message`]): a parse alone allocates
 /// none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,21 +173,51 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
     max_depth: MAX_DEPTH,
 };
 
-/// Parses `source`.
+/// Parses `source`, a rule's condition: one that starts with `and` or `or`
+/// is a tuning's fragment, which libsinsp reads after the tuned rule's.
 pub(crate) fn parse(source: &str) -> Parsed {
+    parse_with(source, true)
+}
+
+/// Parses `source` as a condition of its own: a macro's, an exception's.
+pub(crate) fn parse_plain(source: &str) -> Parsed {
+    parse_with(source, false)
+}
+
+/// Parses the field or transformer that starts `source`, as libsinsp's
+/// formatter reads an output's `%` token (`parse_field_or_transformer`,
+/// partially): what follows it is left unread, plain tokens of the root.
+pub(crate) fn parse_operand(source: &str) -> Parsed {
+    let input = Input::new(source, lex(source), GRAMMAR);
+    let mut p = P::new(&input, false);
+    let m = p.start();
+    // `parse_field_or_transformer`'s own frame.
+    p.frame(At::End);
+    let at_start = start_of_current(&p) == 0;
+    if at_start && at(&p, K::FieldName) {
+        p.frame(At::TokenEnd);
+        field(&mut p);
+        p.leave();
+    } else if at_start && at(&p, K::TransformerName) && !is_val(&p) {
+        call(&mut p, Call::Check);
+    } else {
+        p.refuse(0, "unexpected token after '");
+    }
+    p.leave();
+    while !p.at_eof() {
+        p.tree.bump();
+    }
+    m.complete(&mut p, K::SourceFile.raw());
+    let refusal = p.refusal.take();
+    let parse = build(&input, p.tree.finish());
+    (SyntaxNode::new_root(parse.green.clone()), parse, refusal)
+}
+
+fn parse_with(source: &str, fragments: bool) -> Parsed {
     #[cfg(test)]
     TREE_PARSES.set(TREE_PARSES.get() + 1);
     let input = Input::new(source, lex(source), GRAMMAR);
-    let mut p = P {
-        tree: Parser::new(&input),
-        refusal: None,
-        last: Last::Plain(TextRange::default()),
-        end: 0,
-        depth: 0,
-        groups: 0,
-        or_paren: false,
-        stops: source.bytes().any(|b| matches!(b, 11 | 12)),
-    };
+    let mut p = P::new(&input, fragments);
     source_file(&mut p);
     let refusal = p.refusal.take();
     let parse = build(&input, p.tree.finish());
@@ -256,6 +286,8 @@ struct P<'i> {
     /// Whether the text holds a vertical tab or a form feed, where
     /// libsinsp's cursor may stop short of a token.
     stops: bool,
+    /// Whether a text that starts with `and` or `or` is a tuning's fragment.
+    fragments: bool,
 }
 
 impl<'i> Deref for P<'i> {
@@ -281,7 +313,21 @@ fn posix_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 11 | 12 | b'\r')
 }
 
-impl P<'_> {
+impl<'i> P<'i> {
+    fn new(input: &'i Input<'i>, fragments: bool) -> Self {
+        P {
+            tree: Parser::new(input),
+            refusal: None,
+            last: Last::Plain(TextRange::default()),
+            end: 0,
+            depth: 0,
+            groups: 0,
+            or_paren: false,
+            stops: input.source().bytes().any(|b| matches!(b, 11 | 12)),
+            fragments,
+        }
+    }
+
     fn bump(&mut self) {
         if let Some(r) = self.tree.current_range() {
             self.end = usize::from(r.end());
@@ -487,7 +533,7 @@ fn source_file(p: &mut P<'_>) {
     if p.source().is_empty() {
         p.refuse(0, says::EMPTY);
     }
-    let fragment = crate::loader::leading_bool_op(p.source()).is_some();
+    let fragment = p.fragments && crate::loader::leading_bool_op(p.source()).is_some();
     if fragment && (p.blocked().is_some() || !(word(p, "and") || word(p, "or"))) {
         // libsinsp reads the tuned rule's condition, then stops (at a space
         // its `lex_blank` does not read).

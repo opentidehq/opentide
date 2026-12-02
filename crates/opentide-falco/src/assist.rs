@@ -4,7 +4,7 @@
 use crate::catalog::Lookup;
 use crate::cst::parse_memo;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
-use crate::{Catalog, Context, FALCO_DOCS, Field, MODIFIABLE, compile, cut, parser};
+use crate::{Catalog, Context, FALCO_DOCS, Field, MODIFIABLE, compile, cut, expr};
 use opentide_core::CompletionItem;
 use rowan::{NodeOrToken, TextSize};
 
@@ -273,14 +273,14 @@ fn is_field_word(w: &str) -> bool {
 }
 
 fn is_operator_word(w: &str) -> bool {
-    parser::OPERATORS.contains(&w) && w.chars().all(|c| c.is_ascii_alphabetic())
+    expr::OPERATORS.contains(&w) && w.chars().all(|c| c.is_ascii_alphabetic())
 }
 
 /// The field a comparison at `op` (the operator token's index) is about.
 fn field_before(toks: &[Tok], op: usize) -> Option<usize> {
     let mut i = op.checked_sub(1)?;
     if let Tok::Word(w) = &toks[i]
-        && parser::MODIFIERS.contains(&w.as_str())
+        && expr::MODIFIERS.contains(&w.as_str())
     {
         i = i.checked_sub(1)?;
         i = i.checked_sub(1)?;
@@ -315,13 +315,13 @@ fn spot(toks: &[Tok]) -> Spot {
             Tok::Open => {
                 let kind = match i.checked_sub(1).map(|p| &toks[p]) {
                     Some(Tok::Word(w))
-                        if parser::LIST_OPERATORS.contains(&w.as_str())
-                            || parser::MODIFIERS.contains(&w.as_str()) =>
+                        if expr::LIST_OPERATORS.contains(&w.as_str())
+                            || expr::MODIFIERS.contains(&w.as_str()) =>
                     {
                         Paren::List(field_before(toks, i - 1))
                     }
                     Some(Tok::Word(w))
-                        if parser::TRANSFORMERS.contains(&w.as_str()) || w == "val" =>
+                        if expr::TRANSFORMERS.contains(&w.as_str()) || w == "val" =>
                     {
                         Paren::Call
                     }
@@ -345,7 +345,7 @@ fn spot(toks: &[Tok]) -> Spot {
     match last {
         Tok::Open | Tok::Comma => Spot::Check,
         Tok::Word(w) if matches!(w.as_str(), "and" | "or" | "not") => Spot::Check,
-        Tok::Word(w) if parser::MODIFIERS.contains(&w.as_str()) => Spot::Nothing,
+        Tok::Word(w) if expr::MODIFIERS.contains(&w.as_str()) => Spot::Nothing,
         Tok::Word(w) if w == "exists" => Spot::Boolean,
         Tok::Word(w) if is_operator_word(w) => Spot::Value(field_before(toks, n)),
         Tok::Sym(_) => Spot::Value(field_before(toks, n)),
@@ -375,7 +375,7 @@ fn spot(toks: &[Tok]) -> Spot {
             }
             let callee = open.and_then(|o| o.checked_sub(1)).map(|p| &toks[p]);
             match callee {
-                Some(Tok::Word(w)) if parser::TRANSFORMERS.contains(&w.as_str()) => {
+                Some(Tok::Word(w)) if expr::TRANSFORMERS.contains(&w.as_str()) => {
                     // The call is a value when an operator came before it.
                     let before = open.and_then(|o| o.checked_sub(2)).map(|p| &toks[p]);
                     match before {
@@ -408,7 +408,7 @@ fn operator_items(field: Option<&Field>) -> Vec<CompletionItem> {
             .find(|(k, _)| *k == op)
             .map(|(_, d)| (*d).to_string())
     };
-    for op in parser::OPERATORS {
+    for op in expr::OPERATORS {
         let ok = field.is_none_or(|f| compile::comparable(op, &f.field_type, f.list).is_ok());
         if !ok {
             continue;
@@ -417,8 +417,8 @@ fn operator_items(field: Option<&Field>) -> Vec<CompletionItem> {
         item.documentation = doc(op);
         items.push(item);
     }
-    for op in parser::OPERATORS {
-        for m in parser::MODIFIERS {
+    for op in expr::OPERATORS {
+        for m in expr::MODIFIERS {
             let full = format!("{op} {m}");
             if !MODIFIABLE.contains(op) {
                 continue;
@@ -505,7 +505,7 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
                 item.documentation = Some(m.condition.clone());
                 items.push(item);
             }
-            for kw in ["not"].iter().chain(parser::TRANSFORMERS.iter()) {
+            for kw in ["not"].iter().chain(expr::TRANSFORMERS.iter()) {
                 items.push(CompletionItem::new(*kw, "keyword"));
             }
         }

@@ -2,62 +2,103 @@
 //! one parse of a condition serves its highlighting and its checks (#1612,
 //! ADR 0014 §5a).
 //!
-//! [`lower`] gives what [`crate::parser::parse`] gives for the same text,
-//! spans and values included, or `None`. `None` is never wrong: the caller
-//! then has the tree's refusal, libsinsp's syntax error, or runs the parser.
-//! It is `None` when the tree has an error, and wherever libsinsp lexes the
-//! text otherwise than the tree:
+//! [`lower`] gives what libsinsp's parser gives for the same text, spans and
+//! values included: the AST, or the refusal the tree recorded (its message
+//! and cursor, `cst::Refusal`). A tuning's fragment is read as libsinsp reads
+//! it after the tuned rule's condition (`tuned_rule_condition and ...`), its
+//! spans in that text.
 //!
-//! - a backspace, vertical tab or form feed (libsinsp's blanks and its POSIX
-//!   spaces are not the tree's whitespace);
-//! - a word operator with no blank after it;
-//! - a field argument longer than libsinsp lexes it;
-//! - `or(` before an `and`, which libsinsp's `or` loop does not read;
-//! - a tuning's fragment, and nesting past [`MAX_NESTING`].
-//!
-//! Each step stands for the function of `parser.rs` it names and moves the
-//! same cursor; a token that is not where the cursor is ends the lowering.
-//! `tests/lowering.rs` holds the result to the parser's.
+//! Each step stands for the function of libsinsp's `parser.cpp` it names and
+//! moves the same cursor; a token that is not where the cursor is ends the
+//! lowering. `tests/lowering.rs` holds the result to libsinsp's parser.
 
 use crate::ast;
 use crate::cst::{Parsed, is_number};
-use crate::parser::{Expr, Span, unescape_str};
+use crate::expr::{Expr, ParseError, Span, unescape_str};
+use crate::loader::TUNED;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
 
 type Element = NodeOrToken<SyntaxNode, SyntaxToken>;
 
-/// Parentheses and transformers nested deeper than this are left to the
-/// parser. libsinsp stops at 100 frames of its descent, five a level of
-/// parentheses and two a transformer: twelve levels stay far below it.
-const MAX_NESTING: u32 = 12;
-
 const NUM_OPS: [&str; 4] = ["<=", "<", ">=", ">"];
 
-/// libsinsp's AST of `text`, read off its tree `parsed`; `None` where the
-/// parser must decide (see the module).
-pub(crate) fn lower(parsed: &Parsed, text: &str) -> Option<Expr> {
-    if text.bytes().any(|b| matches!(b, 8 | 11 | 12)) {
-        return None;
-    }
-    read(parsed, text)
+/// What libsinsp's parser makes of `text`: its AST, or its refusal. A text
+/// that starts with `and` or `or` is a tuning's fragment (`cst::parse`).
+pub(crate) fn parse(text: &str) -> Result<Expr, ParseError> {
+    lower(&crate::cst::parse(text), text)
 }
 
-/// [`lower`] without its control-byte guard.
+/// [`parse`], a fragment read as a condition of its own (a macro's, an
+/// exception's), as libsinsp reads the text alone.
+pub(crate) fn parse_plain(text: &str) -> Result<Expr, ParseError> {
+    lower(&crate::cst::parse_plain(text), text)
+}
+
+/// libsinsp's AST of `text`, read off its tree `parsed`, or the refusal the
+/// parse recorded. A tuning's fragment is the AST of `tuned_rule_condition
+/// <text>`, its spans in that text.
+pub(crate) fn lower(parsed: &Parsed, text: &str) -> Result<Expr, ParseError> {
+    if let Some(refusal) = &parsed.2 {
+        return Err(ParseError {
+            message: refusal.message(text),
+            offset: refusal.offset,
+        });
+    }
+    read(parsed, text).ok_or_else(|| ParseError {
+        message: UNREAD.to_owned(),
+        offset: 0,
+    })
+}
+
+/// The field or transformer libsinsp's formatter reads at the start of
+/// `text` (`parse_field_or_transformer`, partially), and the bytes it read;
+/// `None` where it reads none.
+pub(crate) fn operand(text: &str) -> Option<(Expr, usize)> {
+    let (root, parse, refusal) = crate::cst::parse_operand(text);
+    if refusal.is_some() || !parse.errors.is_empty() {
+        return None;
+    }
+    let mut lower = Lower {
+        text,
+        pos: 0,
+        shift: 0,
+    };
+    let node = root.first_child()?;
+    let expr = if let Some(field) = ast::Field::cast(node.clone()) {
+        lower.field(&field, 0)?
+    } else {
+        lower.transformer(&ast::FieldTransformer::cast(node)?, 0)?
+    };
+    Some((expr, lower.pos))
+}
+
+/// What a text libsinsp accepts but the lowering could not read says: never
+/// seen over the texts `tests/lowering.rs` reads.
+const UNREAD: &str =
+    "the condition could not be read (an engine bug: please report this condition)";
+
+/// [`lower`] of a text libsinsp accepts.
 fn read(parsed: &Parsed, text: &str) -> Option<Expr> {
     let (root, parse, _) = parsed;
     if !parse.errors.is_empty() {
         return None;
     }
     let file = ast::SourceFile::cast(root.clone())?;
-    if file.append_fragment().is_some() {
-        return None;
+    if let Some(fragment) = file.append_fragment() {
+        let mut lower = Lower {
+            text,
+            pos: 0,
+            shift: TUNED.len() + 1,
+        };
+        let expr = lower.fragment(&fragment)?;
+        return (lower.pos == text.len()).then_some(expr);
     }
     let mut lower = Lower {
         text,
         pos: 0,
-        nesting: 0,
+        shift: 0,
     };
     let expr = lower.or(&file.expr()?)?;
     (lower.pos == text.len()).then_some(expr)
@@ -83,11 +124,12 @@ fn keyword_before(node: &SyntaxNode) -> Option<SyntaxToken> {
     None
 }
 
-/// libsinsp's cursor over the text.
+/// libsinsp's cursor over the text, and where the text starts in the one
+/// libsinsp reads: after `tuned_rule_condition ` for a fragment.
 struct Lower<'a> {
     text: &'a str,
     pos: usize,
-    nesting: u32,
+    shift: usize,
 }
 
 impl Lower<'_> {
@@ -97,7 +139,7 @@ impl Lower<'_> {
         let bytes = self.text.as_bytes();
         while bytes
             .get(self.pos)
-            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | 8 | b'\r' | b'\n'))
         {
             self.pos += 1;
         }
@@ -110,8 +152,8 @@ impl Lower<'_> {
 
     fn span(&self, start: usize) -> Span {
         Span {
-            start,
-            end: self.pos,
+            start: start + self.shift,
+            end: self.pos + self.shift,
         }
     }
 
@@ -130,9 +172,89 @@ impl Lower<'_> {
         self.over(n.syntax().text_range())
     }
 
-    fn nest(&mut self) -> Option<()> {
-        self.nesting += 1;
-        (self.nesting <= MAX_NESTING).then_some(())
+    /// A tuning's fragment, as libsinsp reads `tuned_rule_condition <text>`:
+    /// the tuned rule's condition, then libsinsp's `and` loop over the `and`
+    /// operands that follow an `and`, then its `or` loop.
+    fn fragment(&mut self, f: &ast::AppendFragment) -> Option<Expr> {
+        let tuned = Expr::Identifier(
+            TUNED.to_owned(),
+            Span {
+                start: 0,
+                end: TUNED.len(),
+            },
+        );
+        let kw = f
+            .syntax()
+            .children_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .find(|t| matches!(t.kind(), K::AndKw | K::OrKw))?;
+        let ors: Vec<ast::Expr> = match f.expr()? {
+            ast::Expr::OrExpression(or) => or
+                .or_operands()
+                .filter_map(|o| ast::Expr::cast(o.syntax().clone()))
+                .collect(),
+            e => vec![e],
+        };
+        self.blank();
+        let mut or_children = Vec::new();
+        let mut rest = ors.iter();
+        if kw.kind() == K::AndKw {
+            let ands: Vec<ast::Expr> = match rest.next()? {
+                ast::Expr::AndExpression(and) => and
+                    .and_operands()
+                    .filter_map(|o| ast::Expr::cast(o.syntax().clone()))
+                    .collect(),
+                e => vec![e.clone()],
+            };
+            let mut children = vec![tuned];
+            for (i, e) in ands.iter().enumerate() {
+                let at = if i == 0 {
+                    Some(kw.clone())
+                } else {
+                    keyword_before(e.syntax()).filter(|t| t.kind() == K::AndKw)
+                };
+                self.keyword(at, e)?;
+                children.push(self.not(e)?);
+                self.blank();
+            }
+            or_children.push(Expr::And(children, self.span_from_origin()));
+        } else {
+            or_children.push(tuned);
+            let first = rest.next()?;
+            self.keyword(Some(kw), first)?;
+            or_children.push(self.and(first)?);
+            self.blank();
+        }
+        for e in rest {
+            self.keyword(
+                keyword_before(e.syntax()).filter(|t| t.kind() == K::OrKw),
+                e,
+            )?;
+            or_children.push(self.and(e)?);
+            self.blank();
+        }
+        Some(if or_children.len() > 1 {
+            Expr::Or(or_children, self.span_from_origin())
+        } else {
+            or_children.pop()?
+        })
+    }
+
+    /// The span from the start of the text libsinsp reads to the cursor.
+    fn span_from_origin(&self) -> Span {
+        Span {
+            start: 0,
+            end: self.pos + self.shift,
+        }
+    }
+
+    /// The keyword `kw` of a chain, before its operand `e`: a blank after
+    /// it, or the `(` of the parentheses libsinsp then reads alone.
+    fn keyword(&mut self, kw: Option<SyntaxToken>, e: &ast::Expr) -> Option<()> {
+        self.token(kw)?;
+        (self.blank()
+            || (self.byte() == b'(' && matches!(e, ast::Expr::ParenthesizedExpression(_))))
+        .then_some(())
     }
 
     /// `parse_or`.
@@ -173,15 +295,10 @@ impl Lower<'_> {
         let mut children = Vec::new();
         for (i, e) in operands.iter().enumerate() {
             if i > 0 {
-                self.token(keyword_before(e.syntax()).filter(|t| t.kind() == kw))?;
                 // After `or(` libsinsp reads the parentheses alone
                 // (`parse_embedded_remainder`): what follows them is not
                 // part of the operand.
-                if !self.blank()
-                    && (self.byte() != b'(' || !matches!(e, ast::Expr::ParenthesizedExpression(_)))
-                {
-                    return None;
-                }
+                self.keyword(keyword_before(e.syntax()).filter(|t| t.kind() == kw), e)?;
             }
             children.push(operand(self, e)?);
             self.blank();
@@ -210,7 +327,18 @@ impl Lower<'_> {
             if t.kind() == K::NotKw {
                 self.token(Some(t))?;
                 negated = !negated;
-                if !self.blank() && self.byte() != b'(' {
+                // `lex_not_blank`: `not` and POSIX spaces, or `not(`.
+                let from = self.pos;
+                while self
+                    .text
+                    .as_bytes()
+                    .get(self.pos)
+                    .copied()
+                    .is_some_and(posix_space)
+                {
+                    self.pos += 1;
+                }
+                if self.pos == from && self.byte() != b'(' {
                     return None;
                 }
             }
@@ -229,14 +357,12 @@ impl Lower<'_> {
         let start = self.pos;
         match e {
             ast::Expr::ParenthesizedExpression(group) => {
-                self.nest()?;
                 self.token(group.l_paren_token())?;
                 // `parse_embedded_remainder`.
                 self.blank();
                 let inner = self.or(&group.expr()?)?;
                 self.blank();
                 self.token(group.r_paren_token())?;
-                self.nesting -= 1;
                 Some(inner)
             }
             ast::Expr::MacroReference(name) => {
@@ -303,8 +429,8 @@ impl Lower<'_> {
                     self.blank();
                     let list = right?;
                     let op_span = Span {
-                        start: op_start,
-                        end: saved + text.len(),
+                        start: op_start + self.shift,
+                        end: saved + text.len() + self.shift,
                     };
                     (
                         format!("{op} {text}"),
@@ -359,12 +485,13 @@ impl Lower<'_> {
                 self.token(Some(quoted.clone()))?;
                 unescaped(&quoted)?
             }
-            (None, Some(value)) => {
-                let text = value.syntax().text().to_string();
-                (field_arg_len(self.text.as_bytes().get(self.pos..)?) == text.len())
-                    .then_some(())?;
-                self.node(&value)?;
-                text
+            (None, Some(_)) => {
+                // `lex_field_arg_bare_str` from the cursor: backspaces are
+                // in it, which the tree holds as trivia.
+                let n = field_arg_len(self.text.as_bytes().get(self.pos..)?);
+                let value = self.text.get(self.pos..self.pos + n)?.to_owned();
+                self.pos += n;
+                value
             }
             _ => return None,
         };
@@ -375,7 +502,6 @@ impl Lower<'_> {
     /// `parse_field_or_transformer_remainder`, for a transformer that
     /// starts at `start`.
     fn transformer(&mut self, t: &ast::FieldTransformer, start: usize) -> Option<Expr> {
-        self.nest()?;
         let name = self.token(t.transformer_name_token())?;
         let name = name.text().strip_suffix('(')?.to_owned();
         let mut values = Vec::new();
@@ -401,7 +527,6 @@ impl Lower<'_> {
             Some(a) => Some(self.field_argument(&a)?),
             None => None,
         };
-        self.nesting -= 1;
         Some(Expr::Transformer {
             name,
             values,
@@ -433,7 +558,6 @@ impl Lower<'_> {
 
     /// `parse_transformer_list`, at its `(`.
     fn transformer_list(&mut self, l: &ast::TransformerList) -> Option<Expr> {
-        self.nest()?;
         let start = self.pos;
         let mut children = Vec::new();
         self.token(l.l_paren_token())?;
@@ -444,7 +568,6 @@ impl Lower<'_> {
                 NodeOrToken::Token(t) if t.kind() == K::Comma => self.token(Some(t)).map(drop)?,
                 NodeOrToken::Token(t) if t.kind() == K::RParen => {
                     self.token(Some(t))?;
-                    self.nesting -= 1;
                     return Some(Expr::TransformerList(children, self.span(start)));
                 }
                 NodeOrToken::Token(t) => children.push(self.constant(&t)?),
@@ -512,12 +635,15 @@ impl Lower<'_> {
         Some(Expr::Value(value, self.span(start)))
     }
 
-    /// `lex_bare_str`, at the cursor.
+    /// `lex_bare_str`, at the cursor: backspaces are in it, which the tree
+    /// holds as trivia.
     fn bare(&mut self, b: &ast::BareString) -> Option<Expr> {
         let start = self.pos;
-        let text = b.syntax().text().to_string();
-        (bare_len(self.text.as_bytes().get(start..)?) == text.len()).then_some(())?;
         self.node(b)?;
+        let n = bare_len(self.text.as_bytes().get(start..)?);
+        (start + n >= self.pos).then_some(())?;
+        self.pos = start + n;
+        let text = self.text.get(start..self.pos)?.to_owned();
         Some(Expr::Value(text, self.span(start)))
     }
 
@@ -581,6 +707,11 @@ fn unescaped(t: &SyntaxToken) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// POSIX `[[:space:]]`.
+fn posix_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 11 | 12 | b'\r')
+}
+
 /// `lex_bare_str`'s length: `[^()\"'[:space:]=,]+`.
 fn bare_len(rest: &[u8]) -> usize {
     rest.iter()
@@ -624,5 +755,59 @@ mod tests {
             )
             .is_some()
         );
+    }
+}
+
+#[cfg(test)]
+mod parse_tests {
+    //! The cases of the port of libsinsp's parser (#1612), read off the tree.
+    use super::*;
+
+    fn s(input: &str) -> String {
+        parse_plain(input).unwrap().as_string()
+    }
+
+    fn parse(input: &str) -> Result<Expr, ParseError> {
+        parse_plain(input)
+    }
+
+    #[test]
+    fn precedence_and_ast_strings() {
+        assert_eq!(s("a and b or c"), "((a and b) or c)");
+        assert_eq!(s("not not a"), "a");
+        assert_eq!(s("not(a)"), "not a");
+        assert_eq!(s("proc.name in (a, \"b c\")"), "proc.name in (a, \"b c\")");
+        assert_eq!(
+            s(r#"getopt(proc.args, "nt:")[t] = value"#),
+            "getopt(proc.args,nt:)[t] = value"
+        );
+        assert_eq!(s("fd.name = anyof (a, b)"), "fd.name = anyof (a, b)");
+        assert_eq!(s("fd.name contains allof x"), "fd.name contains allof x");
+    }
+
+    #[test]
+    fn libs_quirks() {
+        // Word operators need a blank after them; `in` does not.
+        assert!(parse("proc.name contains(x)").is_err());
+        assert!(parse("proc.name in(a)").is_ok());
+        // A list's first element that fails to lex leaves the list empty.
+        assert!(parse("proc.name in (\"\\q\")").is_ok());
+        // Numbers: an exponent needs a sign; hex needs a digit.
+        assert!(parse("proc.pid > 1e+5").is_ok());
+        assert!(parse("proc.pid > abc").is_err());
+        // `not` at the end of input is a macro name.
+        assert_eq!(s("not"), "not");
+        let err = parse("proc.name = a b").unwrap_err();
+        assert_eq!(
+            err.message,
+            "unexpected token after 'a', expecting 'or', 'and'"
+        );
+    }
+
+    #[test]
+    fn depth_limit() {
+        let err = parse(&"(".repeat(100_000)).unwrap_err();
+        assert_eq!(err.message, "exceeded max depth limit of 100");
+        assert!(parse("((((((((((a))))))))))").is_ok());
     }
 }

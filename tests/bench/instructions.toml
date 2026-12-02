@@ -104,13 +104,13 @@ parse_external = 245049
 parse_external_allocations = 330
 
 [falco]
-analyze_corpus = 2728091
+analyze_corpus = 2708523
 analyze_corpus_allocations = 4616
-analyze_external = 47376194
-analyze_external_allocations = 69745
-parse_corpus = 1042030
+analyze_external = 46337433
+analyze_external_allocations = 65307
+parse_corpus = 1042421
 parse_corpus_allocations = 2303
-parse_external = 7475074
+parse_external = 7477870
 parse_external_allocations = 12932
 
 [kql]

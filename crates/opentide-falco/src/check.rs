@@ -1,7 +1,7 @@
 //! The checks of a condition and of an output template: the diagnostics, and
 //! the highlight tokens handed back with them, from the one parse and the
 //! one walk of its tree (#1612, ADR 0014 §5a, ADR 0017 §3.3). The rules are
-//! libsinsp's (`compile`, `parser`) and Falco's rule loader's (`loader`,
+//! libsinsp's (`compile`, `cst`) and Falco's rule loader's (`loader`,
 //! `event_types`); this file runs them in order and turns what they find into
 //! diagnostics. The walk hands each element to [`crate::highlight::capture`].
 
@@ -9,10 +9,10 @@ use crate::catalog::Lookup;
 use crate::event_types::EventCodes;
 use crate::highlight::{self, Element};
 use crate::loader::{
-    TUNED, collect_identifiers, collect_list_identifiers, expand_lists, leading_bool_op,
-    misplaced_lists,
+    TUNED, collect_identifiers, collect_list_identifiers, expand_in_ast, expand_lists,
+    leading_bool_op, misplaced_lists,
 };
-use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, lower, parser};
+use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, expr, lower};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
 use opentide_highlight::{HighlightSpec, tokens_from_spans};
 use opentide_parse::walk_once;
@@ -128,23 +128,13 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         )
     };
 
-    // libsinsp's AST of the text before list expansion: read off the tree
-    // where it can be, parsed otherwise (`lower`). Where libsinsp refuses the
-    // text, the tree holds its message and cursor (`cst::Refusal`).
-    let original = match (
-        &tree.2,
-        prefix
-            .is_empty()
-            .then(|| lower::lower(tree, text))
-            .flatten(),
-    ) {
-        (Some(refusal), _) => Err(parser::ParseError {
-            message: refusal.message(text),
-            offset: refusal.offset + prefix.len(),
-        }),
-        (None, Some(ast)) => Ok(ast),
-        (None, None) => parser::parse(&full),
-    };
+    // libsinsp's AST of the text before list expansion, read off the tree,
+    // or its refusal, its message and cursor (`lower`, `cst::Refusal`); in
+    // the text libsinsp reads, the tuned rule's condition before a fragment.
+    let original = lower::lower(tree, text).map_err(|e| expr::ParseError {
+        offset: e.offset + prefix.len(),
+        ..e
+    });
     if let Some(misplaced) = original
         .as_ref()
         .ok()
@@ -161,13 +151,38 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     }
 
     let expanded = expand_lists(&full, ctx);
-    // Falco parses the text after expansion; when no list expanded, that is
-    // the text already read.
-    let after = (expanded.text != full).then(|| parser::parse(&expanded.text));
+    // Falco parses the text after expansion. When no list expanded, that is
+    // the text already read; where the lists' items only stand in for their
+    // names among a list's items, the AST already read takes them
+    // (`expand_in_ast`, its spans in the text before expansion). Otherwise
+    // the tree reads the expanded text, a second text as in Falco.
+    let rewritten = expanded.text != full;
+    let mut in_place = false;
+    let after = rewritten.then(|| {
+        match original
+            .as_ref()
+            .ok()
+            .and_then(|ast| expand_in_ast(ast, &full, &expanded, ctx))
+        {
+            Some(ast) => {
+                in_place = true;
+                Ok(ast)
+            }
+            None => lower::parse_plain(&expanded.text),
+        }
+    });
+    // Where a span of the AST stands in the text before expansion.
+    let place = |span: expr::Span| {
+        if in_place {
+            (span.start, span.end)
+        } else {
+            expanded.original(span)
+        }
+    };
     let ast = match after.as_ref().unwrap_or(&original) {
         Ok(ast) => ast,
         Err(e) => {
-            let at = expanded.original(parser::Span {
+            let at = expanded.original(expr::Span {
                 start: e.offset,
                 end: e.offset + 1,
             });
@@ -194,7 +209,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             compile::Level::Error => Diagnostic::error(f.code, f.message, Range::point(0, 0)),
             compile::Level::Warning => Diagnostic::warning(f.code, f.message, Range::point(0, 0)),
         };
-        d.range = range(text, to_text(expanded.original(f.span)));
+        d.range = range(text, to_text(place(f.span)));
         if let Some(s) = f.suggestion {
             d = d.with_suggestion(s);
         }
@@ -213,7 +228,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
                 format!(
                     "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
                 ),
-                range(text, to_text(expanded.original(span))),
+                range(text, to_text(place(span))),
             );
             let names = ctx
                 .macros
@@ -251,7 +266,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         out.push(Diagnostic::warning(
             codes::FALCO_NEWER_SYNTAX,
             message,
-            range(text, to_text(expanded.original(span))),
+            range(text, to_text(place(span))),
         ));
     }
 
@@ -261,7 +276,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         out.push(Diagnostic::warning(
             codes::FALCO_UNSAFE_NA_CHECK,
             "comparing a `ka.` or `jevt.` field with `<NA>`: such a field may hold the string `<NA>`, so the check does not tell a missing value apart",
-            range(text, to_text(expanded.original(span))),
+            range(text, to_text(place(span))),
         ));
     }
 
@@ -274,7 +289,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             .filter(|rule| rule.source == ctx.source())
             .and_then(|rule| {
                 let combined = format!("{} {text}", rule.condition);
-                parser::parse(&expand_lists(&combined, ctx).text).ok()
+                lower::parse_plain(&expand_lists(&combined, ctx).text).ok()
             })
     } else {
         None
@@ -310,7 +325,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
 pub(crate) fn unknown_field_finding(
     name: &str,
     source: &str,
-    span: parser::Span,
+    span: expr::Span,
 ) -> compile::Finding {
     let catalog = Catalog::cached();
     let message = match catalog.lookup(name, source) {
@@ -454,7 +469,7 @@ pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
         }
         // Shrink from the end until a prefix parses and compiles.
         let mut chosen: Option<usize> = None;
-        let mut first_failure: Option<(parser::Expr, Vec<compile::Finding>)> = None;
+        let mut first_failure: Option<(expr::Expr, Vec<compile::Finding>)> = None;
         for (expr, consumed) in compile::output_prefixes(rest) {
             let mut compiler = compile::Compiler::new(catalog, ctx.source());
             let ok = compiler.output_token(&expr);
