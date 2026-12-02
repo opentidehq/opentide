@@ -349,18 +349,6 @@ pub fn debug_refusal(source: &str) -> Option<(String, usize)> {
         .map(|r| (r.message(source), r.offset))
 }
 
-/// libsinsp's refusal of `source`, read off its parse: its message and its
-/// cursor, or `None` where libsinsp accepts the text. A tuning's fragment is
-/// judged after the tuned rule's condition, its offset in `source`. What
-/// `tests/tree_verdicts.rs` holds to libsinsp's parser. Not part of the API.
-#[doc(hidden)]
-#[must_use]
-pub fn debug_refusal(source: &str) -> Option<(String, usize)> {
-    cst::parse_memo(source)
-        .2
-        .map(|r| (r.message(source), r.offset))
-}
-
 /// Where the tree of `source` departs from `falco.ungram`, one line each
 /// (`opentide_parse::conformance::check`): what `tests/ast_conformance.rs`
 /// holds empty. Not part of the API.
