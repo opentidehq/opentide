@@ -1,0 +1,3 @@
+#### `opentide-connectors`
+- **Google SecOps' client returns typed answers** ([opentide#1951](https://github.com/opentidehq/opentide/issues/1951)). `google_secops::client::Client::verify` returns a `VerifyOutcome` and `udm_search` a `UdmSearch` (`into_outcome(limit)` makes the `QueryOutcome`), where each returned the answer's `Json`; `client::retry_after` takes the `Answer` in place of its body as `Option<&Json>`. `diagnostics::read_verify_answer` and `search::search_result`, which read those `Json` values, are removed. The requests it sends and what a deploy, a live check and a query report are unchanged.
+  - the crate is internal (the supported API is `opentide`); callers of `google_secops::client` outside the workspace read the new types in place of the `Json`

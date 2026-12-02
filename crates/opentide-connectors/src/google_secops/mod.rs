@@ -206,7 +206,7 @@ pub async fn check_rule(
             });
         }
     };
-    let outcome = diagnostics::read_verify_answer(&answer);
+    let outcome = answer;
     let mut errors: Vec<String> = outcome
         .errors
         .iter()
@@ -296,7 +296,7 @@ impl QueryRunner for GoogleSecops {
             let authorizer = self.authorizer(cx.tenant)?;
             let client = Client::new(cx, &authorizer, &instance.endpoint, &instance.resource);
             match client.udm_search(&search::params(request)).await {
-                Ok(answer) => Ok(search::search_result(&answer, request.limit)),
+                Ok(answer) => Ok(answer.into_outcome(request.limit)),
                 Err(Failure::Tenant(error)) => Err(error.into()),
                 Err(Failure::Api(error)) => {
                     let status = if error.status.is_empty() {

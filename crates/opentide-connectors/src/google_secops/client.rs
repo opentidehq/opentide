@@ -21,11 +21,13 @@ use serde::Deserialize;
 use crate::answer::Answer;
 use crate::connector::{CodedError, TenantContext};
 use crate::error::ConnectorError;
-use crate::reply::{Member, object_or_none};
+use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::{MAX_BACKOFF, parse_retry_after};
 
 use super::PLATFORM;
 use super::auth::{Authorizer, TENANT_UNAUTHORIZED};
+use super::diagnostics::VerifyOutcome;
+use super::search::UdmSearch;
 
 /// Seconds each request may take.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -105,26 +107,47 @@ fn duration(value: Option<&Json>) -> Option<f64> {
 }
 
 /// The wait an answer names: `Retry-After` ([`parse_retry_after`]), else
-/// `RetryInfo.retryDelay`; at most [`MAX_BACKOFF`].
+/// `RetryInfo.retryDelay` of its body; at most [`MAX_BACKOFF`].
 pub fn retry_after(
     header: Option<&str>,
-    body: Option<&Json>,
+    answer: &Answer,
     now: jiff::Timestamp,
 ) -> Option<Duration> {
     if let Some(wait) = header.and_then(|value| parse_retry_after(value, now)) {
         return Some(wait);
     }
-    let Some(Json::Array(details)) = body
-        .and_then(|body| body.get("error"))
-        .and_then(|error| error.get("details"))
-    else {
-        return None;
-    };
-    details
+    let body: RetryAnswer = answer.read()?;
+    body.error
+        .details
         .iter()
-        .filter(|detail| detail.get("@type").and_then(Json::as_str) == Some(RETRY_INFO))
-        .find_map(|detail| duration(detail.get("retryDelay")))
+        .filter_map(|detail| detail.0.as_ref())
+        .filter(|detail| detail.0.kind.as_deref() == Some(RETRY_INFO))
+        .find_map(|detail| duration(detail.0.delay.get()))
         .map(|seconds| Duration::from_secs_f64(seconds.clamp(0.0, MAX_BACKOFF.as_secs_f64())))
+}
+
+/// What a refused call may carry besides its message: `error.details`.
+#[derive(Default, Deserialize)]
+struct RetryAnswer {
+    #[serde(default, deserialize_with = "object")]
+    error: RetryError,
+}
+
+/// The `error` of a [`RetryAnswer`].
+#[derive(Default, Deserialize)]
+struct RetryError {
+    /// Each detail an object; anything else names no wait.
+    #[serde(default, deserialize_with = "lenient")]
+    details: Vec<Lenient<Option<Obj<RetryDetail>>>>,
+}
+
+/// One of the `details`: its `@type` and its `retryDelay`.
+#[derive(Default, Deserialize)]
+struct RetryDetail {
+    #[serde(default, rename = "@type", deserialize_with = "lenient")]
+    kind: Option<String>,
+    #[serde(default, rename = "retryDelay")]
+    delay: Member,
 }
 
 /// What Google answers to a call it refuses: an `error` object.
@@ -215,7 +238,7 @@ where
         // naming a wait must not hold the run forever.
         let wait = retry_after(
             reply.retry_after.as_deref(),
-            reply.answer.json().as_ref(),
+            &reply.answer,
             jiff::Timestamp::now(),
         )
         .unwrap_or(BACKOFF[retries]);
@@ -446,9 +469,10 @@ impl<'a> Client<'a> {
     /// # Errors
     ///
     /// As [`Client::request`].
-    pub async fn verify(&self, text: &str) -> Result<Json, Failure> {
+    pub async fn verify(&self, text: &str) -> Result<VerifyOutcome, Failure> {
         self.request(&compile::verify_request(self.instance, text), true)
             .await
+            .map(|answer| VerifyOutcome::from_json(&answer))
     }
 
     /// `POST rules`, never resent after a 5xx: the rule may have been
@@ -567,9 +591,13 @@ impl<'a> Client<'a> {
     /// # Errors
     ///
     /// As [`Client::request`].
-    pub async fn udm_search(&self, params: &[(&'static str, String)]) -> Result<Json, Failure> {
+    pub async fn udm_search(
+        &self,
+        params: &[(&'static str, String)],
+    ) -> Result<UdmSearch, Failure> {
         self.request(&compile::udm_search_request(self.instance, params), true)
             .await
+            .map(|answer| UdmSearch::from_json(&answer))
     }
 }
 
@@ -725,38 +753,44 @@ mod tests {
         assert!(matches!(outcome, Err(ConnectorError::Cancelled)));
     }
 
+    fn answer_of(body: &str) -> crate::answer::Answer {
+        crate::answer::Answer {
+            status: 429,
+            content_type: Some("application/json".to_owned()),
+            body: body.as_bytes().to_vec(),
+            elapsed: std::time::Duration::ZERO,
+            credentials: crate::answer::Credentials::default(),
+        }
+    }
+
     #[test]
     fn retry_after_values() {
         let now: jiff::Timestamp = "2026-11-11T12:00:00Z".parse().unwrap_or_default();
         assert_eq!(
-            retry_after(Some(" 7 "), None, now),
+            retry_after(Some(" 7 "), &answer_of(""), now),
             Some(Duration::from_secs(7))
         );
-        assert_eq!(retry_after(Some("3600"), None, now), Some(MAX_BACKOFF));
-        assert_eq!(retry_after(Some("-3"), None, now), None);
         assert_eq!(
-            retry_after(Some("Wed, 11 Nov 2026 12:00:30 GMT"), None, now),
-            Some(Duration::from_secs(30))
-        );
-        assert_eq!(retry_after(None, Some(&Json::Null), now), None);
-        let body: Json = serde_json::from_str(
-            r#"{"error": {"details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo",
-                "retryDelay": "900s"}]}}"#,
-        )
-        .unwrap_or(Json::Null);
-        assert_eq!(
-            retry_after(Some("soon"), Some(&body), now),
+            retry_after(Some("3600"), &answer_of(""), now),
             Some(MAX_BACKOFF)
         );
+        assert_eq!(retry_after(Some("-3"), &answer_of(""), now), None);
+        assert_eq!(
+            retry_after(Some("Wed, 11 Nov 2026 12:00:30 GMT"), &answer_of(""), now),
+            Some(Duration::from_secs(30))
+        );
+        assert_eq!(retry_after(None, &answer_of("null"), now), None);
+        let body = answer_of(
+            r#"{"error": {"details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo",
+                "retryDelay": "900s"}]}}"#,
+        );
+        assert_eq!(retry_after(Some("soon"), &body, now), Some(MAX_BACKOFF));
     }
 
     #[test]
     fn a_wait_is_read_from_odd_details_as_it_always_was() {
         let now: jiff::Timestamp = "2026-11-11T12:00:00Z".parse().unwrap_or_default();
-        let wait = |body: &str| {
-            let body: Json = serde_json::from_str(body).unwrap_or(Json::Null);
-            retry_after(None, Some(&body), now)
-        };
+        let wait = |body: &str| retry_after(None, &answer_of(body), now);
         let info = r#"{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"2.5s"}"#;
         assert_eq!(
             wait(&format!(r#"{{"error":{{"details":[{info}]}}}}"#)),
