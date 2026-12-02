@@ -148,13 +148,12 @@ pub fn deploy_http_settings(platform: &str) -> HttpSettings {
     }
 }
 
-/// The tenant a deploy reaches and its client: the setup resolved in *mode*
+/// A tenant and its client: the setup resolved in *mode*
 /// ([`credentials::Mode::Counting`] for a run that sends nothing,
-/// [`credentials::Mode::Required`] for one that reaches the tenant), on the
-/// settings [`deploy_http_settings`] gives *platform* (a plugin's platform
-/// the defaults), and a client built from them, *env*'s CA bundles and
-/// proxies and the run's `--proxy` (*explicit_proxy*). `opentide deploy`
-/// opens every tenant this way, a built-in platform's and a plugin's alike.
+/// [`credentials::Mode::Required`] for one that reaches the tenant) on
+/// *settings* (the timeout and retries no tenant key sets), and a client built
+/// from them, *env*'s CA bundles and proxies and the run's `--proxy`
+/// (*explicit_proxy*). Every command that reaches a tenant opens it this way.
 ///
 /// # Errors
 ///
@@ -162,6 +161,28 @@ pub fn deploy_http_settings(platform: &str) -> HttpSettings {
 /// [`ConnectorError::MissingCredential`] for a variable unset in
 /// [`credentials::Mode::Required`], and the client's own refusal (a CA bundle
 /// that cannot be read, a proxy that cannot be parsed).
+pub fn connect(
+    platform: &str,
+    name: &str,
+    setup: &opentide_core::json::Object,
+    env: &Environment,
+    mode: credentials::Mode,
+    settings: &HttpSettings,
+    explicit_proxy: Option<&str>,
+) -> Result<(Tenant, HttpClient), ConnectorError> {
+    let tenant = Tenant::from_setup(platform, name, setup, env, mode, settings)?;
+    let http = HttpClient::new(&tenant.label, &tenant.http, env, explicit_proxy)?;
+    Ok((tenant, http))
+}
+
+/// [`connect`] as a deploy opens a tenant: on the settings
+/// [`deploy_http_settings`] gives *platform* (a plugin's platform the
+/// defaults). `opentide deploy` opens every tenant this way, a built-in
+/// platform's and a plugin's alike.
+///
+/// # Errors
+///
+/// As [`connect`].
 pub fn deploy_connection(
     platform: &str,
     name: &str,
@@ -170,16 +191,15 @@ pub fn deploy_connection(
     mode: credentials::Mode,
     explicit_proxy: Option<&str>,
 ) -> Result<(Tenant, HttpClient), ConnectorError> {
-    let tenant = Tenant::from_setup(
+    connect(
         platform,
         name,
         setup,
         env,
         mode,
         &deploy_http_settings(platform),
-    )?;
-    let http = HttpClient::new(&tenant.label, &tenant.http, env, explicit_proxy)?;
-    Ok((tenant, http))
+        explicit_proxy,
+    )
 }
 
 /// The built-in platforms with a connector, in the platform table's order
@@ -326,6 +346,22 @@ mod tests {
             super::deploy_connection("sysdig", "lab", &setup("$HOST"), &env, required, None)
                 .expect("a Sysdig tenant");
         assert_eq!(sysdig.http, super::deploy_http_settings("sysdig"));
+        // `connect` mounts the settings it is given, whatever the platform.
+        let slow = super::HttpSettings {
+            timeout: Duration::from_secs(7),
+            ..super::HttpSettings::default()
+        };
+        let (custom, _) = super::connect(
+            "sysdig",
+            "lab",
+            &setup("$HOST"),
+            &env,
+            required,
+            &slow,
+            None,
+        )
+        .expect("a tenant on its own settings");
+        assert_eq!(custom.http.timeout, Duration::from_secs(7));
         // An unset variable fails a run that reaches the tenant, and is a
         // placeholder in one that sends nothing.
         let unset = setup("$NOT_SET_ANYWHERE");

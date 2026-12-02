@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use super::interrupt::watched;
 use opentide_connectors::connector::{QueryOutcome, QueryRequest, TenantContext, TimeWindow};
 use opentide_connectors::credentials::{self, Mode as Resolve};
-use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
+use opentide_connectors::{ConnectorError, Environment, HttpSettings};
 use opentide_schema::platforms::PlatformKey;
 use tokio_util::sync::CancellationToken;
 
@@ -638,22 +638,16 @@ fn run_on_tenant(
     } else {
         Resolve::Counting
     };
-    let tenant = match Tenant::from_setup(
+    let (tenant, http) = match opentide_connectors::connect(
         platform,
         &configured.name,
         &configured.setup,
         environment,
         resolve,
         &settings,
+        cx.proxy,
     ) {
-        Ok(tenant) => tenant,
-        Err(error) => {
-            outcome.error = Some(error.to_string());
-            return finish(outcome);
-        }
-    };
-    let http = match HttpClient::new(&tenant.label, &tenant.http, environment, cx.proxy) {
-        Ok(http) => http,
+        Ok(connected) => connected,
         Err(error) => {
             outcome.error = Some(error.to_string());
             return finish(outcome);
