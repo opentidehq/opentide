@@ -34,7 +34,7 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, CodedError, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn,
-    QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext,
+    QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext, TenantState,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -1185,11 +1185,31 @@ impl Deployer for Graylog {
         crate::connector::opening(async move { resolve(cx) })
     }
 
+    /// The tenant opened, and its version read, once, before any rule
+    /// ([`Graylog::read_version`]): the state is that [`Version`], which the
+    /// caller compiles its rules for and hands back on each request
+    /// ([`DeployRequest::with_state`]), so a deploy reads it no more. A
+    /// failure is the tenant's, before any rule is sent.
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<TenantState, DeployError>> {
+        Box::pin(async move {
+            resolve(cx).map_err(|error| {
+                let mut failed = DeployError::from(error);
+                failed.scope = crate::connector::DeployScope::Tenant;
+                failed
+            })?;
+            Ok(TenantState::of(Self::read_version(cx).await?))
+        })
+    }
+
     /// One rule, from the compiled create body alone (a delete needs none):
     /// the definition is read back from it (flat, or wrapped in `entity`),
     /// then the tenant's version is read, as `opentide deploy` reads it
-    /// before any write, unless the platform was made for it
-    /// ([`Graylog::on_version`]). A body that carries fields the version
+    /// before any write, unless the request carries the version
+    /// [`Deployer::begin`] read ([`DeployRequest::state`]) or the platform was
+    /// made for it ([`Graylog::on_version`]). A body that carries fields the version
     /// does not take ([`graylog::unsupported_fields`]: `deploy_plan`
     /// compiles for 7.2) fails the rule before any write
     /// ([`FIELD_UNSUPPORTED`]), since Graylog would drop them; one that fits
@@ -1222,7 +1242,7 @@ impl Deployer for Graylog {
                     .with_field("tenant", tenant)
             };
             let definition = definition_of(request).map_err(|error| error.refusal(tenant))?;
-            let version = match self.version {
+            let version = match request.state.get::<Version>().copied().or(self.version) {
                 Some(version) => version,
                 None => Self::read_version(cx).await?,
             };
