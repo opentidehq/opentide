@@ -78,9 +78,46 @@ fn source_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '.' | '_' | '-')
 }
 
+/// The `source:` value `rest` starts with: one name, quoted or not, or a parenthesised group of
+/// them. A name that ends in a wildcard (`ngi*`) is a pattern, not a source, and is left out.
+fn source_values(rest: &str) -> Vec<&str> {
+    fn value(word: &str) -> Option<&str> {
+        let word = word.trim_matches('"');
+        (!word.is_empty()).then_some(word)
+    }
+    match rest.strip_prefix('(') {
+        Some(group) => group
+            .split(')')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .filter(|w| *w != "OR" && *w != "AND")
+            .filter(|w| !w.ends_with(['*', '?']))
+            .filter_map(value)
+            .collect(),
+        None => {
+            let (quoted, rest) = rest
+                .strip_prefix('"')
+                .map_or((false, rest), |inner| (true, inner));
+            let end = rest
+                .find(|c: char| if quoted { c == '"' } else { !source_char(c) })
+                .unwrap_or(rest.len());
+            let (name, after) = rest.split_at(end);
+            if after.starts_with(['*', '?']) && !quoted {
+                return Vec::new();
+            }
+            value(name).into_iter().collect()
+        }
+    }
+}
+
 /// The pipelines of the catalogue that the `source:` terms of `text` name: `source:nginx`,
-/// `source:(nginx OR apache)`.
-pub(crate) fn named_sources(text: &str) -> Vec<&'static Source> {
+/// `source:"nginx"`, `source:(nginx OR apache)`. A query with no `source:` does not read the
+/// catalogue.
+fn named_sources(text: &str) -> Vec<&'static Source> {
+    if !text.contains("source:") {
+        return Vec::new();
+    }
     let sources = Sources::cached();
     let mut found = Vec::new();
     // `split` on the key keeps each piece's end next to the key: the char before it is the
@@ -90,22 +127,36 @@ pub(crate) fn named_sources(text: &str) -> Vec<&'static Source> {
     for rest in pieces {
         let keyed = !before.chars().next_back().is_some_and(path_char);
         before = rest;
-        if !keyed {
-            continue;
+        if keyed {
+            found.extend(
+                source_values(rest)
+                    .into_iter()
+                    .filter_map(|n| sources.source(n)),
+            );
         }
-        let names: Vec<&str> = match rest.strip_prefix('(') {
-            Some(group) => group
-                .split(')')
-                .next()
-                .unwrap_or("")
-                .split_whitespace()
-                .filter(|w| *w != "OR" && *w != "AND")
-                .collect(),
-            None => vec![rest.split(|c: char| !source_char(c)).next().unwrap_or("")],
-        };
-        found.extend(names.into_iter().filter_map(|n| sources.source(n)));
     }
     found
+}
+
+/// Whether the word that starts at the end of `head` is a `source:` value: right after the key,
+/// or in a group, after `(` or an `OR`/`AND` (`source:(nginx OR `).
+fn in_source_value(head: &str) -> bool {
+    if let Some(key) = head
+        .strip_suffix("source:")
+        .or_else(|| head.strip_suffix("source:\""))
+    {
+        return !key.chars().next_back().is_some_and(path_char);
+    }
+    let Some((before, group)) = head.rsplit_once("source:(") else {
+        return false;
+    };
+    let keyed = !before.chars().next_back().is_some_and(path_char);
+    keyed
+        && !group.contains(')')
+        && group
+            .split_whitespace()
+            .next_back()
+            .is_none_or(|last| group.ends_with(char::is_whitespace) && matches!(last, "OR" | "AND"))
 }
 
 /// The completions at byte `offset` of `source`: after `@`, the standard attributes and those
@@ -122,11 +173,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     // `word_start` starts on a char.
     let word = before.split_at_checked(start).map_or("", |(_, word)| word);
     let catalog = Catalog::cached();
-    if before
-        .get(..start)
-        .and_then(|head| head.strip_suffix("source:"))
-        .is_some_and(|head| !head.chars().next_back().is_some_and(path_char))
-    {
+    if before.get(..start).is_some_and(in_source_value) {
         let sources = Sources::cached();
         return sources
             .names()
@@ -261,5 +308,24 @@ mod tests {
         let unique: std::collections::HashSet<_> = labels.iter().collect();
         assert_eq!(labels.len(), unique.len());
         assert!(labels.contains(&"@http.ident"));
+    }
+
+    #[test]
+    fn completion_in_a_source_group_and_the_nits_of_named_sources() {
+        let names = |q: &str| completions(q, q.len()).iter().any(|i| i.label == "nginx");
+        assert!(names("source:(apache OR ng"));
+        assert!(names("source:(ng"));
+        assert!(names("source:(apache AND "));
+        assert!(names("source:\"ng"));
+        assert!(!names("source:(apache ng"), "no operator before it");
+        assert!(!names("source:(apache) ng"), "the group is closed");
+        assert!(!names("resource:(ng"));
+        // Quoting is read, a wildcard is a pattern, a query with no source reads no catalogue.
+        let nginx = |q: &str| named_sources(q).iter().any(|s| s.integration == "nginx");
+        assert!(nginx("source:\"nginx\" @x"));
+        assert!(nginx("source:(\"nginx\" OR apache) @x"));
+        assert!(!nginx("source:ngin* @x"));
+        assert!(!nginx("source:(ngin* OR apache) @x"));
+        assert!(named_sources("service:web @x").is_empty());
     }
 }

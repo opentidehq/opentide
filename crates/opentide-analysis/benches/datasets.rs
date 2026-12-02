@@ -189,8 +189,7 @@ const CASES: &[Case] = &[
         name: "exabeam",
         run: || query(LanguageId::Exabeam, None, "process_name = \"cmd.exe\""),
     },
-    // The attribute catalogue serves hover and completion, and the `@attribute` hint of a query
-    // that names a source reads it.
+    // The attribute catalogue serves hover and completion only: the checks never read it.
     Case {
         name: "datadog",
         run: || {
@@ -202,8 +201,7 @@ const CASES: &[Case] = &[
             ));
         },
     },
-    // The source-pipeline catalogue (#1919): the first completion of a `source:` value, and
-    // what the `@attribute` hint reads once a query names a source.
+    // The source-pipeline catalogue (#1919): the first completion of a `source:` value.
     Case {
         name: "datadog-sources",
         run: || {

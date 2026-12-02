@@ -96,7 +96,7 @@ recovery rebuilt is noise. A fault inside a range is `datadog_range`, every othe
 | `datadog_full_text_in_rule` | warning | `*:term` in profile `rule` |
 | `datadog_calculated_field_in_rule` | warning | `#name` in profile `rule` |
 | `datadog_pipelines_only` | warning | `_exists_:`, `_missing_:`, a quoted field name |
-| `datadog_unknown_attribute` | hint | a dotted bare key (`evt.name:x`), searched as a tag where an attribute was probably meant; an `@attribute` no catalogue knows |
+| `datadog_unknown_attribute` | hint | a dotted bare key (`evt.name:x`), searched as a tag where an attribute was probably meant|
 
 Each code has an explain page (`opentide explain <code>`, `src/opentide/data/diagnostics/`).
 
@@ -124,7 +124,7 @@ name: `host`, `device`, `source`, `status`, `service`, `trace_id`, `message`, `e
 199 standard attributes (searched as `@<name>`), each with its type, group and products, from the
 "Default Standard Attributes" table of DataDog/documentation. Facts only: Datadog's descriptions are
 not copied, and hover is written from the facts. The catalogue serves hover and completion; it
-never makes a finding on its own, because a team's pipelines remap attributes (RFC §14); its one finding is the hint below.
+never makes a finding, because a team's pipelines remap attributes (RFC §14).
 
 Two more catalogues sit beside it (#1919), each a dataset of its own, loaded on first use:
 
@@ -133,8 +133,7 @@ Two more catalogues sit beside it (#1919), each a dataset of its own, loaded on 
   so the RFC's 408 files are 204 pipelines): one row per pipeline with the `source:` values its filter
   selects (219 names in all: `source:(a OR b)` is two) and the attribute paths it sets, from its facets,
   its processors' targets and the names its grok rules extract. It completes the value after `source:`
-  and, after `@`, the attributes of the sources the query names, and it is the second catalogue of the
-  `@attribute` arm of `datadog_unknown_attribute`.
+  and, after `@`, the attributes of the sources the query names.
 - `data/catalogs/datadog/template_variables.toml`, from the "Variables" page of the security
   notifications: the 11 template variables, 5 conditional variables and 4 helpers
   (`eval`, `local_time`, `urlencode`, `raw`), by name and kind. It is loaded and tested; the `message`
@@ -143,13 +142,13 @@ Two more catalogues sit beside it (#1919), each a dataset of its own, loaded on 
 `scripts/engine/sync_datadog_sources.py --integrations <integrations-core> --docs <documentation>`
 writes both (`--check` fails when they are stale); the pinned commits are in the script.
 
-`datadog_unknown_attribute` has its `@attribute` arm: in a query whose `source:` terms name
-catalogued pipelines, an `@path` that is neither a standard nor a reserved attribute nor set by one
-of those pipelines (nor under an object it fills, nor an object above one, nor a pattern) is a hint.
-A query that names no catalogued source is not checked: without a source nothing says which
-pipeline's attributes to expect, and the unconditioned arm reported 27% of Datadog's published
-queries. It stays a hint, because a pipeline of the team's own, or the log's JSON, sets attributes
-no catalogue can list.
+Neither catalogue makes a finding. `datadog_unknown_attribute` stays what it was, a dotted bare key
+searched as a tag: an `@attribute` that no catalogue lists is not reported. The arm was built and
+removed (#1919): under a `source:` that names a catalogued pipeline it reported 20 findings in 17 of
+Datadog's 2,895 published queries, and every one was a valid attribute (the log's own JSON keys, such
+as `@notificationItems.NotificationRequestItem.success` under `source:adyen`); without that condition
+it reported 914 in 788 queries (27%). The pipelines set what their grok rules and processors write,
+not what a JSON log carries, so a catalogue of them cannot say an attribute is wrong.
 
 ## Conformance results
 
@@ -170,7 +169,7 @@ Each query runs under profile `rule` (profile `search` for an Observability Pipe
 
 | Code | Findings | Queries | Prototype (RFC §11, 3,229 queries) |
 |------|---------:|--------:|-----------------------------------:|
-| `datadog_unknown_attribute` (hint) | 70 | 66 | 58 |
+| `datadog_unknown_attribute` (hint) | 50 | 49 | 58 |
 | `datadog_full_text_in_rule` | 5 | 5 | 5 |
 | `datadog_pipelines_only` | 3 | 3 | 3 |
 | `datadog_wildcard_in_phrase` | 3 | 3 | 3 |
@@ -190,8 +189,6 @@ clients' examples: a range never closed, so `datadog_range`), `message:*!*` and 
 space before the colon, which makes the field free text and leaves `:` where no clause starts, so
 `datadog_parse_error`). The RFC's fifth, `models.litellm[.]cloud` from a Security Labs article, is
 measured, not vendored.
-
-**The `@attribute` arm of `datadog_unknown_attribute`** (#1919) adds 20 findings in 17 queries (50 → 70 findings, 49 → 66 queries), all under a `source:` that names a catalogued pipeline: `@notificationItems.NotificationRequestItem.success` under `source:adyen`, `@CPUUtilization` under `source:zscaler-private-access`. The pipelines do not set these (the log's JSON supplies them), so each is a hint that your own knowledge overrides, as the RFC says it must stay. A query that names no catalogued source is not checked: the same arm without that condition reported 914 findings in 788 of the 2,895 queries (27%), almost all custom attributes, and was not shipped.
 
 **Why the counts differ from the prototype's.** The prototype ran on 3,229 queries; 334 of them are
 not vendored (the Terraform provider's 95 docs and test queries, MPL-2.0, and 239 from the blog and

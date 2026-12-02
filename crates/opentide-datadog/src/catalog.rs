@@ -112,30 +112,6 @@ impl Sources {
         names.sort_unstable();
         names
     }
-
-    /// Whether `source` sets the attribute at `path` (without `@`), or sets one above it
-    /// (`system.properties` holds `system.properties.context.x`: the keys under an object a
-    /// pipeline fills are the log's own), or one below it (`@http` is the object of
-    /// `http.method`).
-    #[must_use]
-    pub fn sets(&self, source: &Source, path: &str) -> bool {
-        let mut prefix = path;
-        loop {
-            if source
-                .attributes
-                .binary_search_by(|a| a.as_str().cmp(prefix))
-                .is_ok()
-            {
-                return true;
-            }
-            match prefix.rsplit_once('.') {
-                Some((above, _)) => prefix = above,
-                None => break,
-            }
-        }
-        let below = format!("{path}.");
-        source.attributes.iter().any(|a| a.starts_with(&below))
-    }
 }
 
 /// The template-variable catalogue (#1919), built on first use.
@@ -262,25 +238,6 @@ mod tests {
         assert!(sources.source("not-a-source").is_none());
         assert!(sources.names().windows(2).all(|w| w[0] < w[1]));
         assert_eq!(sources.names().len(), 219);
-    }
-
-    #[test]
-    fn a_pipeline_sets_a_path_or_what_is_around_it() {
-        let sources = super::Sources::cached();
-        let nginx = sources.source("nginx").expect("nginx");
-        // Set by nginx's grok rules, not in the standard table.
-        assert!(sources.sets(nginx, "http.ident"));
-        assert!(sources.sets(nginx, "date_access"));
-        // An object above one it sets, and a key under an object it fills (a parser's target).
-        assert!(sources.sets(nginx, "ocsf.metadata"));
-        assert!(sources.sets(nginx, "ocsf"));
-        assert!(sources.sets(nginx, "http.url_details.made_up"));
-        assert!(!sources.sets(nginx, "no_pipeline_sets_this.at.all"));
-        assert!(!sources.sets(nginx, "http.id"));
-        assert!(!sources.sets(nginx, "net"));
-        // Another pipeline does not set it.
-        let postmark = sources.source("postmark").expect("postmark");
-        assert!(!sources.sets(postmark, "http.ident"));
     }
 
     #[test]

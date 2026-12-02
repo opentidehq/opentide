@@ -2,9 +2,10 @@
 # Source: DataDog/documentation@12f7b8d3cc0cea32358affe1ec0fe99fb09e13b0, hugo/content/en/security/notifications/variables.md
 # BSD-3-Clause (LICENSE-BSD-3-Clause.txt, NOTICE). Facts only: no description is copied.
 #
-# kind: `variable` (`{{severity}}`), `conditional` (`{{#is_match ...}}`, a prefix `#` opens
-# and `^` negates; `{{/name}}` closes) or `helper` (`{{eval ...}}`). `parameter` is `query`
-# for a variable that ends in a query name (`events_matched_per_query.<name>`).
+# kind: `variable` (`{{severity}}`), `conditional` (`{{#is_match ...}}`: a prefix
+# `#` opens and `^` negates; `{{/name}}` closes) or `helper` (`{{eval ...}}`).
+# `parameter` is `query` for a variable that ends in a query name
+# (`events_matched_per_query.<name>`).
 # The `{{@attribute}}` and `{{tag.name}}` forms are syntax, not rows.
 
 [[variables]]

@@ -120,7 +120,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_tenant_unreachable`](#datadog_tenant_unreachable) | The Datadog tenant did not answer. |
 | [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog's docs say to escape. |
 | [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, `<` or `>`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
-| [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant; or an `@attribute` that no catalog knows. |
+| [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant. |
 | [`datadog_wildcard_in_phrase`](#datadog_wildcard_in_phrase) | A `*` or `?` touches a word inside a quoted phrase, where it is punctuation, not a wildcard. |
 | [`datadog_window_order`](#datadog_window_order) | `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`. |
 | [`defender_output_columns`](#defender_output_columns) | A Defender custom detection must return the columns Defender requires. |
@@ -2509,13 +2509,11 @@ Escape the character (`foo\!bar`, `@x:\-1`) or quote the value (`@x:"-1"`). To e
 
 ## datadog_unknown_attribute
 
-A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant; or an `@attribute` that no catalog knows.
+A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant.
 
 Severity: hint. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
 
 A bare key (`host`, `service`, `env:prod`) searches a reserved attribute or a tag; an attribute of the log is written with `@`. A dotted bare key such as `evt.name` searches a tag named `evt.name`, which is rarely what was meant.
-
-In a query that names an integration with `source:` (`source:nginx`), an `@attribute` is also checked against Datadog's standard and reserved attributes and against the attributes that integration's pipeline sets, from DataDog/integrations-core. An attribute that is in neither, such as a typo (`@http.stauts_code`), is reported as a hint. A pipeline of your own, or the log's JSON, sets attributes no catalog lists, so this one only asks you to look: it never fails a rule. A query with no `source:` of a catalogued integration is not checked, and neither are a key under an object the pipeline fills, the object itself and a pattern (`@http.*`).
 
 ### Example
 
@@ -2525,7 +2523,7 @@ evt.name:ConsoleLogin
 
 ### How to fix
 
-Add `@` to search the attribute: `@evt.name:ConsoleLogin`. If the tag is meant, escape the dot (`evt\.name:ConsoleLogin`) to say so. If the attribute is one your own pipeline sets, nothing needs to change.
+Add `@` to search the attribute: `@evt.name:ConsoleLogin`. If the tag is meant, escape the dot (`evt\.name:ConsoleLogin`) to say so.
 
 ## datadog_wildcard_in_phrase
 

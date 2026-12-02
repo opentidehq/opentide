@@ -188,7 +188,8 @@ def read_variables(docs: Path) -> list[dict[str, str]]:
         name = cell.removeprefix("{{").removesuffix("}}")
         if "<" in name:
             # `events_matched_per_query.<name_of_the_query>`: a variable per query name.
-            rows.append({"name": name.split("<")[0].rstrip("."), "kind": "variable", "parameter": "query"})
+            base = name.split("<")[0].rstrip(".")
+            rows.append({"name": base, "kind": "variable", "parameter": "query"})
         else:
             rows.append({"name": name, "kind": "variable", "parameter": ""})
     for cell in table_rows(text, "Conditional variables"):
@@ -207,9 +208,10 @@ def render_variables(rows: list[dict[str, str]], commit: str) -> str:
         f"# Source: {DOCS}@{commit}, {VARIABLES_PAGE}",
         "# BSD-3-Clause (LICENSE-BSD-3-Clause.txt, NOTICE). Facts only: no description is copied.",
         "#",
-        "# kind: `variable` (`{{severity}}`), `conditional` (`{{#is_match ...}}`, a prefix `#` opens",
-        "# and `^` negates; `{{/name}}` closes) or `helper` (`{{eval ...}}`). `parameter` is `query`",
-        "# for a variable that ends in a query name (`events_matched_per_query.<name>`).",
+        "# kind: `variable` (`{{severity}}`), `conditional` (`{{#is_match ...}}`: a prefix",
+        "# `#` opens and `^` negates; `{{/name}}` closes) or `helper` (`{{eval ...}}`).",
+        "# `parameter` is `query` for a variable that ends in a query name",
+        "# (`events_matched_per_query.<name>`).",
         "# The `{{@attribute}}` and `{{tag.name}}` forms are syntax, not rows.",
         "",
     ]
@@ -225,7 +227,9 @@ def render_variables(rows: list[dict[str, str]], commit: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--integrations", type=Path, required=True, help="an integrations-core checkout")
+    parser.add_argument(
+        "--integrations", type=Path, required=True, help="an integrations-core checkout"
+    )
     parser.add_argument("--docs", type=Path, required=True, help="a DataDog/documentation checkout")
     parser.add_argument("--check", action="store_true", help="fail if the output would change")
     args = parser.parse_args()
