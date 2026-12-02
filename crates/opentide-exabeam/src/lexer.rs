@@ -1,13 +1,17 @@
-//! The Exabeam Query Language's lexer.
+//! The Exabeam Query Language's lexers: the scanners the grammar reads its
+//! tokens with, and the context-free pieces of the text it does not read.
 //!
-//! The tree-sitter grammar (`grammars/tree-sitter-opentide-exabeam`) lexes by
-//! what its parse state expects next: `abc*` is one free-text word, `abc` then
-//! `*` a column and a star, `ASx` after `GROUP-BY a` the keyword `AS` then the
-//! table `x`. So this lexer is context free and cuts the source into pieces
-//! no token of the grammar ever splits, and the parser ([`crate::parser`]) glues
-//! the pieces of each token by the longest match among the tokens its state
-//! expects. A run of letters is cut after every keyword it starts with, since
-//! a keyword alone can be the token where no name is expected.
+//! Where a token ends depends on what the grammar expects there, as the
+//! reference checker reads it: `abc*` is one free-text word, `abc` then `*` a
+//! column and a star; `a-b` is a field before an operator, `a` then free text
+//! elsewhere. So the grammar ([`crate::parser`]) asks a scanner below for the
+//! token it expects at its cursor ([`string_end`], [`ident_end`],
+//! [`bare_end`], ...), the reference checker's own reading of each.
+//!
+//! The text after the first error, and a query that starts with `/`, are cut
+//! into context-free pieces ([`lex`]): letters, digits, closed strings and
+//! each punctuation character, a run of letters cut after every keyword it
+//! starts with. The highlighting still reads their strings and punctuation.
 
 use logos::Logos;
 use opentide_parse::Lexeme;
@@ -247,6 +251,221 @@ fn cut_after_keywords(source: &str, pieces: Vec<Lexeme>) -> Vec<Lexeme> {
 fn range(start: usize, end: usize) -> TextRange {
     let size = |n: usize| TextSize::from(u32::try_from(n).unwrap_or(u32::MAX));
     TextRange::new(size(start), size(end))
+}
+
+// ---------------------------------------------------------------------------
+// The scanners: where a token of the grammar ends, read where the grammar
+// expects one (`crate::parser`). Offsets are bytes; every scan moves over whole
+// characters, so its ends are char boundaries.
+
+/// The end of the quoted string at `at` (its quote, `"` or `'`, is the
+/// character there): past its closing quote, a backslash escaping the
+/// character after it. `None` when it never closes.
+pub(crate) fn string_end(text: &str, at: usize) -> Option<usize> {
+    let mut chars = tail(text, at).char_indices();
+    let (_, quote) = chars.next()?;
+    while let Some((i, c)) = chars.next() {
+        if c == '\\' {
+            chars.next();
+            continue;
+        }
+        if c == quote {
+            return Some(at + i + 1);
+        }
+    }
+    None
+}
+
+pub(crate) fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+pub(crate) fn is_ident_start(c: u8) -> bool {
+    c.is_ascii_alphabetic() || c == b'_'
+}
+
+pub(crate) fn is_ident_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// `IDENT` at `at`: `[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*`.
+pub(crate) fn ident_end(text: &str, at: usize) -> Option<usize> {
+    ident_like_end(text, at, false)
+}
+
+/// `FIELD` at `at`: as `IDENT`, with `-` inside a part.
+pub(crate) fn field_end(text: &str, at: usize) -> Option<usize> {
+    ident_like_end(text, at, true)
+}
+
+pub(crate) fn ident_like_end(text: &str, at: usize, hyphen: bool) -> Option<usize> {
+    let b = text.as_bytes();
+    let part = |mut i: usize| -> Option<usize> {
+        if i >= b.len() || !is_ident_start(b[i]) {
+            return None;
+        }
+        i += 1;
+        while i < b.len() && (is_ident_char(b[i]) || (hyphen && b[i] == b'-')) {
+            i += 1;
+        }
+        Some(i)
+    };
+    let mut end = part(at)?;
+    while end < b.len() && b[end] == b'.' {
+        match part(end + 1) {
+            Some(next) => end = next,
+            None => break,
+        }
+    }
+    Some(end)
+}
+
+/// `(?i)(group|order)-by\b` at `at`.
+pub(crate) fn hyphen_word_end(text: &str, at: usize) -> Option<usize> {
+    let rest = text.get(at..)?;
+    for word in ["group-by", "order-by"] {
+        if let Some(after) = strip_prefix_ignore_case(rest, word)
+            && after.chars().next().is_none_or(|c| !is_word_char(c))
+        {
+            return Some(at + word.len());
+        }
+    }
+    None
+}
+
+/// `text[start..end]`, a span this checker cut: its cursor and scans move
+/// past whole characters, so their positions are char boundaries. A span
+/// that is not fails a debug assertion and reads as empty.
+pub(crate) fn span(text: &str, start: usize, end: usize) -> &str {
+    let span = text.get(start..end);
+    debug_assert!(span.is_some(), "{start}..{end} in {} bytes", text.len());
+    span.unwrap_or_default()
+}
+
+/// `text` from `at`, a position as [`span`] takes.
+pub(crate) fn tail(text: &str, at: usize) -> &str {
+    span(text, at, text.len())
+}
+
+/// `text` after `prefix`, an ASCII word, when `text` starts with it in any
+/// case.
+pub(crate) fn strip_prefix_ignore_case<'t>(text: &'t str, prefix: &str) -> Option<&'t str> {
+    let (head, rest) = text.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
+/// The first character of `text`, as text (empty for an empty `text`).
+pub(crate) fn first_char(text: &str) -> &str {
+    let len = text.chars().next().map_or(0, char::len_utf8);
+    text.split_at_checked(len).map_or("", |(first, _)| first)
+}
+
+/// `BARE`: a run of anything but whitespace, `()[]{},"'|=<>!`.
+pub(crate) fn bare_end(text: &str, at: usize) -> Option<usize> {
+    let mut end = at;
+    for (i, c) in tail(text, at).char_indices() {
+        if c.is_whitespace() || "()[]{},\"'|=<>!".contains(c) {
+            break;
+        }
+        end = at + i + c.len_utf8();
+    }
+    (end > at).then_some(end)
+}
+
+/// `[+-]?\d+(\.\d+)?` as the whole text.
+pub(crate) fn is_number(text: &str) -> bool {
+    let t = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (int, frac) = match t.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (t, None),
+    };
+    !int.is_empty()
+        && int.bytes().all(|b| b.is_ascii_digit())
+        && frac.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `text` (already trimmed) starts with a comparison or match operator.
+pub(crate) fn starts_with_operator(text: &str) -> bool {
+    ["==", "!=", "<=", ">="]
+        .iter()
+        .any(|op| text.starts_with(op))
+        || text.starts_with([':', '=', '<', '>'])
+}
+
+/// `(?i)in\b` at the start of `text`.
+pub(crate) fn starts_with_in(text: &str) -> bool {
+    strip_prefix_ignore_case(text, "in")
+        .is_some_and(|rest| rest.chars().next().is_none_or(|c| !is_word_char(c)))
+}
+
+/// `(?i)as\s+name\s*` before the end, a pipe, GROUP-BY, ORDER-BY, or LIMIT:
+/// a statement alias (`WHERE vendor:"x" AS t`).
+pub(crate) fn statement_alias(text: &str) -> bool {
+    let Some(rest) = strip_prefix_ignore_case(text, "as") else {
+        return false;
+    };
+    let after_ws = rest.trim_start_matches(char::is_whitespace);
+    if after_ws.len() == rest.len() {
+        return false;
+    }
+    let Some(end) = ident_like_end(after_ws, 0, false) else {
+        return false;
+    };
+    let (name, after_name) = (span(after_ws, 0, end), tail(after_ws, end));
+    if name.contains('.') {
+        return false;
+    }
+    let tail = after_name.trim_start_matches(char::is_whitespace);
+    if tail.len() == after_name.len() && !tail.is_empty() && !tail.starts_with('|') {
+        return false; // the name runs on: not a whole word
+    }
+    tail.is_empty()
+        || tail.starts_with('|')
+        || hyphen_word_end(tail, 0).is_some()
+        || strip_prefix_ignore_case(tail, "limit")
+            .is_some_and(|rest| rest.chars().next().is_none_or(|c| !is_word_char(c)))
+}
+
+/// `(?i)limit\s+\d+\s*\Z`: a trailing `LIMIT <n>`.
+pub(crate) fn trailing_limit(text: &str) -> bool {
+    let Some(rest) = strip_prefix_ignore_case(text, "limit") else {
+        return false;
+    };
+    let after_ws = rest.trim_start_matches(char::is_whitespace);
+    if after_ws.len() == rest.len() {
+        return false;
+    }
+    let after_digits = after_ws.trim_start_matches(|c: char| c.is_ascii_digit());
+    after_digits.len() < after_ws.len()
+        && after_digits
+            .trim_start_matches(char::is_whitespace)
+            .is_empty()
+}
+
+/// `\s*([0-9A-Fa-f:.]+)/(\d{1,3})\s*\]` at `at`: the network's span.
+pub(crate) fn cidr_at(text: &str, at: usize) -> Option<(usize, usize)> {
+    let rest = tail(text, at);
+    let lead = rest.len() - rest.trim_start_matches(char::is_whitespace).len();
+    let start = at + lead;
+    let b = text.as_bytes();
+    let mut i = start;
+    while i < b.len() && (b[i].is_ascii_hexdigit() || b[i] == b':' || b[i] == b'.') {
+        i += 1;
+    }
+    if i == start || b.get(i) != Some(&b'/') {
+        return None;
+    }
+    let digits_start = i + 1;
+    let mut j = digits_start;
+    while j < b.len() && b[j].is_ascii_digit() && j - digits_start < 3 {
+        j += 1;
+    }
+    if j == digits_start {
+        return None;
+    }
+    let after = tail(text, j);
+    let close = j + (after.len() - after.trim_start_matches(char::is_whitespace).len());
+    (b.get(close) == Some(&b']')).then_some((start, j))
 }
 
 #[cfg(test)]
