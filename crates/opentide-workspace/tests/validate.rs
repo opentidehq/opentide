@@ -272,11 +272,9 @@ mod validate {
             .filter(|d| d.field_path == ["composition"])
             .collect();
         assert_eq!(found.len(), 1, "{:?}", all(&validation));
-        assert!(
-            found[0]
-                .message
-                .starts_with(opentide_schema::from_node::messages::EXTRA_FORBIDDEN)
-        );
+        // The root `composition` is recognised by the finding's kind, not by
+        // the words it is reported in.
+        assert_eq!(found[0].kind, Some(opentide_schema::ErrorKind::UnknownKey));
         let help = found[0].help.as_deref().unwrap_or_default();
         assert!(
             help.starts_with("move it under `objective:`, or delete the root copy"),
@@ -285,8 +283,8 @@ mod validate {
         assert!(found[0].fix.is_none());
     }
 
-    /// #1950: annotate words a missing key from the schema's own message for
-    /// it (`from_node::messages::FIELD_REQUIRED`), not from a copy of its text.
+    /// #1950: annotate words a missing key's header from the finding's kind
+    /// (`ErrorKind::Missing`), not from the message's text.
     #[test]
     fn a_missing_key_is_worded_from_the_schemas_message() {
         let fs = workspace();
@@ -300,10 +298,7 @@ mod validate {
             .filter(|d| d.field_path == ["name"])
             .collect();
         assert_eq!(found.len(), 1, "{:?}", all(&validation));
-        assert_eq!(
-            found[0].message,
-            opentide_schema::from_node::messages::FIELD_REQUIRED
-        );
+        assert_eq!(found[0].kind, Some(opentide_schema::ErrorKind::Missing));
         assert_eq!(
             found[0].headline.as_deref(),
             Some("missing required field \"name\"")
@@ -2051,6 +2046,15 @@ mod validate {
                 .any(|d| d.field_path == place(&["configurations", "acme"])),
             "an unknown platform's block is an extra key without a plugin"
         );
+        let extra = without
+            .report
+            .issues
+            .iter()
+            .find(|d| d.field_path == place(&["configurations", "acme"]))
+            .expect("the unknown block is reported");
+        // The frame points at the key because the finding says it is about
+        // a key, not because of its wording.
+        assert_eq!(extra.kind, Some(opentide_schema::ErrorKind::UnknownKey));
         let with = run(
             &fs,
             &Options {
