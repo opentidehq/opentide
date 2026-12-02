@@ -509,7 +509,7 @@ mod tests {
              response:\n  alert_severity: High\nconfigurations:\n  sentinel:\n{block}"
         );
         let document = opentide_schema::node::load(&text).unwrap();
-        Rule::new(document.root().unwrap(), None)
+        Rule::new(document.root_node().unwrap(), None)
     }
 
     const VALID: &str = "    status: STAGING\n    query: SecurityEvent\n    scheduling:\n      \

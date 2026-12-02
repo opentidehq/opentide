@@ -15,7 +15,7 @@ use std::process::Command;
 
 use indexmap::IndexMap;
 use opentide_compile::ci::{Options, Provider, render};
-use opentide_schema::node::Value;
+use opentide_schema::tree::Value;
 
 /// The validate job's `after_script`, as the GitLab pipeline holds it.
 fn merge_script() -> String {
@@ -42,15 +42,15 @@ fn merge_script() -> String {
     .unwrap();
     let document = opentide_schema::node::load(&pipeline).unwrap();
     let script = document
-        .root()
+        .root_node()
         .and_then(|root| root.get("validate"))
         .and_then(|job| job.get("after_script"))
         .unwrap();
-    let Value::Seq(items) = &script.value else {
+    let Value::Seq(items) = script.value() else {
         panic!("after_script is not a list: {pipeline}");
     };
     assert_eq!(items.len(), 1, "{pipeline}");
-    items[0].value.as_str().unwrap().to_owned()
+    items.first().unwrap().as_str().unwrap().to_owned()
 }
 
 fn issue(fingerprint: &str) -> String {

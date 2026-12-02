@@ -19,7 +19,7 @@ use opentide_core::datasets::glob_matches;
 use opentide_core::text::unique;
 use opentide_schema::configuration::models::VisibilityConfig;
 use opentide_schema::from_node::{Context, FromNode};
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Index;
 
 use super::relations::node_text;
@@ -85,7 +85,7 @@ pub struct VisibilityError {
 /// # Errors
 ///
 /// The model's first error, as the report's `problem` words it.
-pub fn declared(tree: &Node) -> Result<Vec<Declared>, VisibilityError> {
+pub fn declared(tree: Node<'_>) -> Result<Vec<Declared>, VisibilityError> {
     let mut cx = Context::new();
     let model = VisibilityConfig::from_node(tree, &mut cx);
     let errors = cx.into_errors();
@@ -156,17 +156,17 @@ pub struct Inputs {
 }
 
 /// A value or values as a list: a blank string is none.
-fn as_list(node: Option<&Node>) -> Vec<&Node> {
-    match node.map(|node| &node.value) {
+fn as_list(node: Option<Node<'_>>) -> Vec<Node<'_>> {
+    match node.map(Node::value) {
         Some(Value::Str(text)) if !text.trim().is_empty() => node.into_iter().collect(),
-        Some(Value::Seq(items)) => items.iter().map(AsRef::as_ref).collect(),
+        Some(Value::Seq(items)) => items.iter().collect(),
         _ => Vec::new(),
     }
 }
 
 /// The text of a name, or nothing.
-fn or_empty(node: Option<&Node>) -> String {
-    node.filter(|value| opentide_workspace::index::holds_name(value))
+fn or_empty(node: Option<Node<'_>>) -> String {
+    node.filter(|value| opentide_workspace::index::holds_name(*value))
         .map(node_text)
         .unwrap_or_default()
 }
@@ -252,32 +252,24 @@ pub fn report(index: &Index, inputs: &Inputs) -> Json {
         let Some(root) = object.root() else {
             continue;
         };
-        let section = root.get("objective").map(AsRef::as_ref);
-        for signal in as_list(
-            section
-                .and_then(|section| section.get("signals"))
-                .map(AsRef::as_ref),
-        ) {
-            if !matches!(signal.value, Value::Map(_)) {
+        let section = root.get("objective");
+        for signal in as_list(section.and_then(|section| section.get("signals"))) {
+            if !matches!(signal.value(), Value::Map(_)) {
                 continue;
             }
             let data = signal
                 .get("data")
-                .map(AsRef::as_ref)
-                .filter(|data| matches!(data.value, Value::Map(_)));
-            let names = as_list(
-                data.and_then(|data| data.get("logsources"))
-                    .map(AsRef::as_ref),
-            )
-            .into_iter()
-            .filter_map(|name| name.value.as_str().map(str::to_owned))
-            .collect();
+                .filter(|data| matches!(data.value(), Value::Map(_)));
+            let names = as_list(data.and_then(|data| data.get("logsources")))
+                .into_iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect();
             signal_sources
                 .entry(object.uuid.clone())
                 .or_default()
                 .push((
-                    or_empty(signal.get("uuid").map(AsRef::as_ref)),
-                    or_empty(signal.get("name").map(AsRef::as_ref)),
+                    or_empty(signal.get("uuid")),
+                    or_empty(signal.get("name")),
                     names,
                 ));
         }
@@ -287,7 +279,7 @@ pub fn report(index: &Index, inputs: &Inputs) -> Json {
         if let Some(Value::Str(target)) = rule
             .root()
             .and_then(|root| root.get("detection_model"))
-            .map(|node| &node.value)
+            .map(Node::value)
         {
             implementers
                 .entry(target.to_string())
@@ -504,7 +496,7 @@ mod tests {
         )
         .unwrap();
         let inputs = Inputs {
-            declared: Some(declared(tree.root().unwrap()).unwrap()),
+            declared: Some(declared(tree.root_node().unwrap()).unwrap()),
             reads: vec![
                 read("r3", "sentinel", "SecurityEvent"),
                 read("r3", "sentinel", "DeviceEvents"),
@@ -553,7 +545,7 @@ mod tests {
         )
         .unwrap();
         let inputs = Inputs {
-            declared: Some(declared(tree.root().unwrap()).unwrap()),
+            declared: Some(declared(tree.root_node().unwrap()).unwrap()),
             ..Inputs::default()
         };
         let report = report(&index, &inputs);
@@ -573,7 +565,7 @@ mod tests {
     #[test]
     fn a_file_its_model_refuses_is_a_problem() {
         let tree = opentide_schema::node::load("logsources:\n- {name: x}\n").unwrap();
-        let problem = declared(tree.root().unwrap()).unwrap_err();
+        let problem = declared(tree.root_node().unwrap()).unwrap_err();
         assert!(!problem.at.is_empty(), "{problem:?}");
         assert_eq!(
             problem.to_string(),

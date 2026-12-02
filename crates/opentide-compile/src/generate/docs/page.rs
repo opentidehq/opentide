@@ -434,8 +434,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("no front matter in {rendered:?}"));
             let document = opentide_schema::node::load(yaml)
                 .unwrap_or_else(|error| panic!("{title:?}: {error:?} in {yaml:?}"));
-            let root = document.root().expect("a document");
-            let read = root.get("title").and_then(|node| node.value.as_str());
+            let root = document.root_node().expect("a document");
+            let read = root
+                .get("title")
+                .and_then(opentide_schema::tree::Node::as_str);
             assert_eq!(read, Some(title), "{yaml}");
             assert_eq!(yaml.lines().count(), 1, "{yaml}");
         }

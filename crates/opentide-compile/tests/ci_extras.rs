@@ -40,7 +40,7 @@ fn data(text: &str) -> Json {
     let document = opentide_schema::node::load(text).unwrap_or_else(|error| {
         panic!("not YAML: {error:?}\n{text}");
     });
-    Json::from_node(document.root().unwrap())
+    Json::from_node(document.root_node().unwrap())
 }
 
 /// A job's steps; a deployment job's are the ones its `runOnce` deploys.

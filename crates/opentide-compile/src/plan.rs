@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::models::DEFAULT_MAX_CHANGED_RULES;
-use opentide_schema::node::{Node, Value};
 use opentide_schema::platforms::PlatformKey;
+use opentide_schema::tree::{NodeRef, Value};
 use opentide_workspace::FileSystem;
 
 use crate::config::{Config, Strategies, Tenant as ConfigTenant};
@@ -206,16 +206,13 @@ pub enum ObjectFileProblem {
 /// # Errors
 ///
 /// [`ObjectFileProblem`]: the file cannot be read, is not YAML, or is empty.
-pub fn read_object_file(fs: &dyn FileSystem, path: &Path) -> Result<Node, ObjectFileProblem> {
+pub fn read_object_file(fs: &dyn FileSystem, path: &Path) -> Result<NodeRef, ObjectFileProblem> {
     let bytes = fs
         .read(path)
         .map_err(|error| ObjectFileProblem::Unreadable(error.to_string()))?;
     let document = opentide_schema::node::load_bytes(&bytes)
         .map_err(|error| ObjectFileProblem::Invalid(error.to_string()))?;
-    document
-        .root()
-        .map(|root| (**root).clone())
-        .ok_or(ObjectFileProblem::Empty)
+    document.root_ref().ok_or(ObjectFileProblem::Empty)
 }
 
 /// Why a plan could not be made.
@@ -313,22 +310,23 @@ fn run_names(options: &SelectOptions<'_>) -> String {
 
 /// The rule file at `path`, read: its document, name and uuid.
 fn read_rule(
-    read: &dyn Fn(&Path) -> Result<Node, ObjectFileProblem>,
+    read: &dyn Fn(&Path) -> Result<NodeRef, ObjectFileProblem>,
     path: &Path,
 ) -> Result<(Json, String, String), PlanError> {
     let root = read(path).map_err(|problem| PlanError::ObjectFile {
         path: path.to_path_buf(),
         problem,
     })?;
-    if !matches!(root.value, Value::Map(_)) {
+    let root = root.node();
+    if !matches!(root.value(), Value::Map(_)) {
         return Err(PlanError::ObjectFile {
             path: path.to_path_buf(),
             problem: ObjectFileProblem::NotAMapping {
-                found: root.value.type_name().to_owned(),
+                found: root.type_name().to_owned(),
             },
         });
     }
-    let data = Json::from_node(&root);
+    let data = Json::from_node(root);
     let name = match data.get("name") {
         Some(Json::Str(name)) => name.clone(),
         Some(other) => other.to_compact(),
@@ -496,7 +494,7 @@ fn refused_for_vendor_ids(
 pub fn select(
     statuses: &Statuses,
     scope: &Scope,
-    read: &dyn Fn(&Path) -> Result<Node, ObjectFileProblem>,
+    read: &dyn Fn(&Path) -> Result<NodeRef, ObjectFileProblem>,
     options: &SelectOptions<'_>,
 ) -> Result<Selection, PlanError> {
     let mut selection = Selection::default();
@@ -1075,7 +1073,12 @@ mod tests {
     use StatusStrategy::{Deletion, Preview, Release, Universal};
 
     fn json(yaml: &str) -> Json {
-        Json::from_node(opentide_schema::node::load(yaml).unwrap().root().unwrap())
+        Json::from_node(
+            opentide_schema::node::load(yaml)
+                .unwrap()
+                .root_node()
+                .unwrap(),
+        )
     }
 
     fn change_on(platform: &str, tenant: Option<&str>, uuid: &str, fails: bool) -> Change {
@@ -1251,9 +1254,9 @@ mod tests {
     #[test]
     fn a_rule_without_a_name_or_uuid_names_its_file() {
         let fail = |yaml: &'static str| {
-            let read = move |_: &Path| -> Result<Node, ObjectFileProblem> {
+            let read = move |_: &Path| -> Result<NodeRef, ObjectFileProblem> {
                 let document = opentide_schema::node::load(yaml).unwrap();
-                Ok(document.root().unwrap().as_ref().clone())
+                Ok(document.root_ref().unwrap())
             };
             let scope = Scope {
                 files: vec![PathBuf::from("rules/r.yaml")],
@@ -1452,7 +1455,7 @@ mod tests {
             &["platforms"],
         );
         for resolved in [by_systems, by_platforms] {
-            let config = Config::from_tree(&Json::from_node(&resolved.tree)).unwrap();
+            let config = Config::from_tree(&Json::from_node(resolved.tree.node())).unwrap();
             let model: Vec<&str> = resolved
                 .enabled_platforms()
                 .into_iter()

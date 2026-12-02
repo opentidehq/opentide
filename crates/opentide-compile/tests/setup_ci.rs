@@ -95,7 +95,7 @@ fn first_difference(recorded: &str, rendered: &str) -> Option<String> {
 
 fn data(text: &str) -> Option<Json> {
     let document = opentide_schema::node::load(text).ok()?;
-    document.root().map(|root| Json::from_node(root))
+    document.root_node().map(Json::from_node)
 }
 
 #[test]

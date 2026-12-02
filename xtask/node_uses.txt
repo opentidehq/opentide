@@ -2,7 +2,6 @@
 # `cargo xtask check-node-uses`: a count may only fall, and a fall is committed here.
 opentide-analysis 79
 opentide-cli 129
-opentide-compile 92
 opentide-connectors 3
 opentide-lsp 2
 python 23

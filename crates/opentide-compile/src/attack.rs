@@ -1,7 +1,7 @@
 //! MITRE ATT&CK for the compilers: the techniques a rule inherits through its
 //! detection model, and the `att&ck` vocabulary's names, links and stages.
 
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{Entry, Vocabularies, Vocabulary};
 use opentide_workspace::Index;
 
@@ -16,7 +16,7 @@ pub struct MissingKey(pub String);
 
 /// The family the index files `uuid` under (`get_type`): an object family, or
 /// `signal`.
-fn family_of<'i>(index: &'i Index, uuid: &str) -> Option<(&'i str, &'i Node)> {
+fn family_of<'i>(index: &'i Index, uuid: &str) -> Option<(&'i str, Node<'i>)> {
     for (family, objects) in &index.objects {
         if let Some(object) = objects.get(uuid) {
             return object.root().map(|root| (family.as_str(), root));
@@ -25,15 +25,15 @@ fn family_of<'i>(index: &'i Index, uuid: &str) -> Option<(&'i str, &'i Node)> {
     index
         .signals
         .get(uuid)
-        .map(|signal| ("signal", signal.node.as_ref()))
+        .map(|signal| ("signal", signal.node.node()))
 }
 
 /// The strings of a sequence node; anything else is no strings.
-fn strings(node: Option<&Node>) -> Vec<String> {
-    match node.map(|node| &node.value) {
+fn strings(node: Option<Node<'_>>) -> Vec<String> {
+    match node.map(Node::value) {
         Some(Value::Seq(items)) => items
             .iter()
-            .filter_map(|item| match &item.value {
+            .filter_map(|item| match item.value() {
                 Value::Str(text) => Some(text.to_string()),
                 Value::Int(integer) => Some(integer.to_string()),
                 _ => None,
@@ -67,11 +67,11 @@ fn resolve(index: &Index, uuid: &str, depth: usize) -> Result<Vec<String>, Missi
         "rule" => {
             let Some(parent) = body
                 .get("detection_model")
-                .filter(|node| opentide_workspace::index::holds_name(node))
+                .filter(|node| opentide_workspace::index::holds_name(*node))
             else {
                 return Ok(Vec::new());
             };
-            if let Some(parent) = parent.value.as_str() {
+            if let Some(parent) = parent.as_str() {
                 found.extend(resolve(index, parent, depth + 1)?);
             }
         }
@@ -79,14 +79,14 @@ fn resolve(index: &Index, uuid: &str, depth: usize) -> Result<Vec<String>, Missi
             let objective = body
                 .get("objective")
                 .ok_or_else(|| MissingKey("objective".to_owned()))?;
-            let attack = objective.get("mitre_attack").map(AsRef::as_ref);
+            let attack = objective.get("mitre_attack");
             if attack.is_some_and(
-                |attack| matches!(&attack.value, Value::Seq(items) if !items.is_empty()),
+                |attack| matches!(attack.value(), Value::Seq(items) if !items.is_empty()),
             ) {
                 found = strings(attack);
-            } else if let Some(Value::Seq(threats)) = objective.get("threats").map(|n| &n.value) {
+            } else if let Some(Value::Seq(threats)) = objective.get("threats").map(Node::value) {
                 for threat in threats {
-                    if let Some(threat) = threat.value.as_str() {
+                    if let Some(threat) = threat.as_str() {
                         found.extend(resolve(index, threat, depth + 1)?);
                     }
                 }

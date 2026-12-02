@@ -84,7 +84,7 @@ fn render(workspace: &Workspace, flavor: Option<&str>) -> Result<BTreeMap<String
 
 /// The deployment facts of a workspace, as the command line reads them.
 fn deployment_facts(workspace: &Workspace, catalog: &Catalog<'_>) -> DeploymentFacts {
-    let config = opentide_compile::Json::from_node(&workspace.configuration().resolved.tree);
+    let config = opentide_compile::Json::from_node(workspace.configuration().resolved.tree.node());
     let enabled = opentide_compile::plan::enabled(
         &opentide_compile::config::Config::from_tree(&config).unwrap(),
     );
@@ -292,13 +292,7 @@ fn gitlab_front_matter_reads_back_as_the_name() {
             .unwrap()
             .0;
         let document = opentide_schema::node::load(yaml).unwrap();
-        let title = document
-            .root()
-            .unwrap()
-            .get("title")
-            .unwrap()
-            .value
-            .as_str();
+        let title = document.root_node().unwrap().get("title").unwrap().as_str();
         assert_eq!(title, Some(name), "{yaml}");
     }
 }

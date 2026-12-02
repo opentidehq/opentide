@@ -15,11 +15,11 @@
 //! This module reads no file: the host reads the rule files, logs, and
 //! writes what [`promote_block_statuses`] returns.
 
-use std::collections::HashSet;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use opentide_schema::configuration::merge::to_json;
-use opentide_schema::node::{self, Document, Node, Value};
+use opentide_schema::node::{self, Document};
+use opentide_schema::tree::{Node, Value};
 use regex::Regex;
 
 use crate::Json;
@@ -120,7 +120,7 @@ pub enum NameError {
     /// Not a mapping: what it holds instead (`sequence`, `string`, ...).
     #[error("rule file holds {} {kind}, not a mapping with a name", article(kind))]
     NotMapping {
-        /// What the root holds, as [`Value::type_name`] names it.
+        /// What the root holds, as [`Node::type_name`] names it.
         kind: &'static str,
     },
 }
@@ -136,13 +136,13 @@ fn article(word: &str) -> &'static str {
 
 /// Whether a rule file read as `root` is a mapping with a `name`, the error
 /// saying what it is instead.
-pub fn name_error(root: Option<&Node>) -> Result<(), NameError> {
-    match root.map(|root| (root, &root.value)) {
+pub fn name_error(root: Option<Node<'_>>) -> Result<(), NameError> {
+    match root.map(|root| (root, root.value())) {
         None => Err(NameError::Empty),
         Some((root, Value::Map(_))) if root.get("name").is_some() => Ok(()),
         Some((_, Value::Map(_))) => Err(NameError::NoName),
-        Some((_, other)) => Err(NameError::NotMapping {
-            kind: other.type_name(),
+        Some((root, _)) => Err(NameError::NotMapping {
+            kind: root.type_name(),
         }),
     }
 }
@@ -150,34 +150,34 @@ pub fn name_error(root: Option<&Node>) -> Result<(), NameError> {
 /// The platform blocks a promotion moves in a rule:
 /// each platform whose block's `status` is a string that is not one of
 /// `non_promotable`, with that status, in the file's order.
-pub fn promotable(root: &Node, non_promotable: &[String]) -> Vec<(String, String)> {
-    let Some(Value::Map(platforms)) = root.get("configurations").map(|node| &node.value) else {
+pub fn promotable(root: Node<'_>, non_promotable: &[String]) -> Vec<(String, String)> {
+    let Some(Value::Map(platforms)) = root.get("configurations").map(Node::value) else {
         return Vec::new();
     };
     platforms
         .iter()
         .filter_map(|entry| {
-            let status = entry.value.get("status")?.value.as_str()?;
+            let status = entry.value.get("status")?.as_str()?;
             if non_promotable.iter().any(|name| name == status) {
                 return None;
             }
-            Some((key_text(&entry.key), status.to_owned()))
+            Some((key_text(entry.key), status.to_owned()))
         })
         .collect()
 }
 
 /// A key as text: a string as it is, anything else as YAML writes it
 /// (`null`, `true`, `1`).
-fn key_text(key: &Node) -> String {
-    match &key.value {
-        Value::Str(text) => text.to_string(),
-        other => other.to_string(),
+fn key_text(key: Node<'_>) -> String {
+    match key.value() {
+        Value::Str(text) => text.to_owned(),
+        _ => key.to_string(),
     }
 }
 
 /// Whether `key` is YAML 1.1's merge key: `<<`, written plain.
-fn is_merge(key: &Node, source: &str, offsets: &[usize]) -> bool {
-    key.value.as_str() == Some("<<") && span(source, offsets, key) == "<<"
+fn is_merge(key: Node<'_>, source: &str, offsets: &[usize]) -> bool {
+    key.as_str() == Some("<<") && span(source, offsets, key) == "<<"
 }
 
 /// Byte offsets of each character of `source`, and of its end.
@@ -195,9 +195,9 @@ fn byte(offsets: &[usize], index: usize) -> usize {
         .unwrap_or(0)
 }
 
-fn span<'s>(source: &'s str, offsets: &[usize], node: &Node) -> &'s str {
-    let start = byte(offsets, node.start.index());
-    let end = byte(offsets, node.end.index()).max(start);
+fn span<'s>(source: &'s str, offsets: &[usize], node: Node<'_>) -> &'s str {
+    let start = byte(offsets, node.start().index());
+    let end = byte(offsets, node.end().index()).max(start);
     source.get(start..end).unwrap_or_default()
 }
 
@@ -271,52 +271,52 @@ pub fn promote_block_statuses(
     // Each status to rewrite: its bytes, its platform's name as written, and
     // whether that key is a string.
     let mut spans: Vec<(usize, usize, String, bool)> = Vec::new();
-    let mut seen: HashSet<*const Node> = HashSet::new();
-    if let Some(Value::Map(entries)) = document.root().map(|root| &root.value) {
+    // The statuses taken so far: an alias is its anchor's node.
+    let mut seen: Vec<Node<'_>> = Vec::new();
+    if let Some(Value::Map(entries)) = document.root_node().map(Node::value) {
         for entry in entries {
-            let Value::Map(platforms) = &entry.value.value else {
+            let Value::Map(platforms) = entry.value.value() else {
                 continue;
             };
-            if entry.key.value.as_str() != Some("configurations") {
+            if entry.key.as_str() != Some("configurations") {
                 continue;
             }
             for platform in platforms {
-                if is_merge(&platform.key, source, &offsets) {
+                if is_merge(platform.key, source, &offsets) {
                     return Err(Error::Refused(
                         "configurations uses a merge key (<<)".to_owned(),
                     ));
                 }
-                let Value::Map(fields) = &platform.value.value else {
+                let Value::Map(fields) = platform.value.value() else {
                     continue;
                 };
                 // A plain key that YAML 1.1 reads as another type (`yes`,
                 // `1_0`) is not a string key: promoting a status under it is
                 // `Error::NonStringKey`.
-                let plain = !span(source, &offsets, &platform.key)
+                let plain = !span(source, &offsets, platform.key)
                     .trim_start()
                     .starts_with(['"', '\'', '!']);
-                let (name, string_key) = match &platform.key.value {
+                let (name, string_key) = match platform.key.value() {
                     Value::Str(name) if !(plain && yaml11_non_string(name)) => {
-                        (name.to_string(), true)
+                        (name.to_owned(), true)
                     }
                     _ => (
-                        span(source, &offsets, &platform.key).trim().to_owned(),
+                        span(source, &offsets, platform.key).trim().to_owned(),
                         false,
                     ),
                 };
                 if fields
                     .iter()
-                    .any(|field| is_merge(&field.key, source, &offsets))
+                    .any(|field| is_merge(field.key, source, &offsets))
                 {
                     return Err(Error::Refused(format!(
                         "configurations.{name} uses a merge key (<<)"
                     )));
                 }
                 for field in fields {
-                    let value = &field.value;
-                    let promoted = field.key.value.as_str() == Some("status")
+                    let value = field.value;
+                    let promoted = field.key.as_str() == Some("status")
                         && value
-                            .value
                             .as_str()
                             .is_some_and(|status| statuses.iter().any(|s| s == status));
                     if !promoted {
@@ -326,15 +326,17 @@ pub fn promote_block_statuses(
                     // starts at its `&name`: rewriting either changes another
                     // value or breaks the alias.
                     let first = source
-                        .get(byte(&offsets, value.start.index())..)
+                        .get(byte(&offsets, value.start().index())..)
                         .and_then(|rest| rest.chars().next());
-                    if !seen.insert(Arc::as_ptr(value)) || matches!(first, Some('&' | '*')) {
+                    let repeated = seen.iter().any(|taken| taken.is_same(value));
+                    seen.push(value);
+                    if repeated || matches!(first, Some('&' | '*')) {
                         return Err(Error::Refused(format!(
                             "configurations.{name}.status is an anchor or an alias"
                         )));
                     }
-                    let start = byte(&offsets, value.start.index());
-                    let end = scalar_end(source, start, byte(&offsets, value.end.index()));
+                    let start = byte(&offsets, value.start().index());
+                    let end = scalar_end(source, start, byte(&offsets, value.end().index()));
                     spans.push((start, end, name.clone(), string_key));
                 }
             }
@@ -351,8 +353,8 @@ pub fn promote_block_statuses(
         promoted.replace_range(*start..*end, &replacement);
     }
     let mut expected = document
-        .root()
-        .map_or(serde_json::Value::Null, |root| to_json(root));
+        .root_node()
+        .map_or(serde_json::Value::Null, to_json);
     for (_, _, platform, string_key) in &spans {
         if !string_key {
             return Err(Error::NonStringKey(platform.clone()));
@@ -369,9 +371,7 @@ pub fn promote_block_statuses(
         }
     }
     let after = node::load(&promoted).map_err(|error| Error::Unreadable(placed(&error)))?;
-    let actual = after
-        .root()
-        .map_or(serde_json::Value::Null, |root| to_json(root));
+    let actual = after.root_node().map_or(serde_json::Value::Null, to_json);
     if actual != expected {
         return Err(Error::Refused(
             "promotion would change more than the platform statuses".to_owned(),
@@ -389,7 +389,7 @@ pub fn promote_block_statuses(
 /// [`Error::Unreadable`] for a target that does not read as YAML.
 pub fn replacement(target: &str) -> Result<String, Error> {
     let document = node::load(target).map_err(|error| Error::Unreadable(placed(&error)))?;
-    let plain = document.root().is_some_and(|root| match &root.value {
+    let plain = document.root_node().is_some_and(|root| match root.value() {
         Value::Seq(_) | Value::Map(_) => false,
         Value::Str(text) => text == target,
         _ => target == document.source().trim(),
@@ -472,7 +472,7 @@ mod tests {
             );
             let document = node::load(&text).unwrap();
             let value = document
-                .root()
+                .root_node()
                 .unwrap()
                 .get("configurations")
                 .unwrap()
@@ -480,7 +480,6 @@ mod tests {
                 .unwrap()
                 .get("status")
                 .unwrap()
-                .value
                 .as_str()
                 .unwrap()
                 .to_owned();
@@ -662,7 +661,7 @@ mod tests {
     #[test]
     fn promotable_blocks_and_names() {
         let document = node::load(RULE).unwrap();
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         assert_eq!(
             promotable(root, &["PRODUCTION".to_owned()]),
             vec![
@@ -678,7 +677,7 @@ mod tests {
             "rule file is empty, not a mapping with a name"
         );
         let nameless = node::load("a: 1\n").unwrap();
-        let nameless = name_error(nameless.root().map(AsRef::as_ref)).unwrap_err();
+        let nameless = name_error(nameless.root_node()).unwrap_err();
         assert_eq!(nameless, NameError::NoName);
         assert_eq!(nameless.to_string(), "rule has no name");
         // A root that is no mapping: what it holds instead.
@@ -692,7 +691,7 @@ mod tests {
             ("~\n", "a null"),
         ] {
             let document = node::load(text).unwrap();
-            let error = name_error(document.root().map(AsRef::as_ref)).unwrap_err();
+            let error = name_error(document.root_node()).unwrap_err();
             assert!(matches!(error, NameError::NotMapping { .. }), "{text:?}");
             assert_eq!(
                 error.to_string(),
@@ -717,7 +716,7 @@ mod tests {
                 "deployment:\n  promotion:\n    enabled: true\n    promotion_target: LIVE\n",
             )
             .unwrap()
-            .root()
+            .root_node()
             .unwrap(),
         ))
         .unwrap();

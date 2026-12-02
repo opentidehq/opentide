@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use opentide_schema::node::{Node, Value, load};
+use opentide_schema::node::load;
+use opentide_schema::tree::{Node, NodeRef, Value};
 
 use super::catalog::{Catalog, Direction, Scope};
 use crate::git::ChangedFile;
@@ -32,16 +33,16 @@ pub fn is_object_file(name: &str) -> bool {
 }
 
 /// An object's UUID and name, from its top level or its metadata.
-fn uuid_and_name(node: Option<&Node>) -> (Option<String>, Option<String>) {
-    let Some(node) = node.filter(|node| matches!(node.value, Value::Map(_))) else {
+fn uuid_and_name(node: Option<Node<'_>>) -> (Option<String>, Option<String>) {
+    let Some(node) = node.filter(|node| matches!(node.value(), Value::Map(_))) else {
         return (None, None);
     };
     let metadata = node.get("metadata");
     let field = |key: &str| -> Option<String> {
-        let top = node.get(key).and_then(|value| value.value.as_str());
+        let top = node.get(key).and_then(Node::as_str);
         let nested = metadata
             .and_then(|metadata| metadata.get(key))
-            .and_then(|value| value.value.as_str());
+            .and_then(Node::as_str);
         top.filter(|text| !text.is_empty())
             .or(nested)
             .filter(|text| !text.is_empty())
@@ -50,9 +51,9 @@ fn uuid_and_name(node: Option<&Node>) -> (Option<String>, Option<String>) {
     (field("uuid"), field("name"))
 }
 
-fn parse(bytes: &[u8]) -> Option<std::sync::Arc<Node>> {
+fn parse(bytes: &[u8]) -> Option<NodeRef> {
     let text = std::str::from_utf8(bytes).ok()?;
-    load(text).ok()?.root().cloned()
+    load(text).ok()?.root_ref()
 }
 
 /// The pages to rewrite for `files`, the object files git reports as
@@ -70,11 +71,11 @@ pub fn changes(catalog: &Catalog<'_>, files: &[ChangedFile]) -> Changes {
             let current = std::fs::read(&file.absolute)
                 .ok()
                 .and_then(|bytes| parse(&bytes));
-            if let (Some(uuid), _) = uuid_and_name(current.as_deref()) {
+            if let (Some(uuid), _) = uuid_and_name(current.as_ref().map(NodeRef::node)) {
                 changes.uuids.insert(uuid);
             }
         }
-        if let (Some(uuid), Some(name)) = uuid_and_name(baseline.as_deref()) {
+        if let (Some(uuid), Some(name)) = uuid_and_name(baseline.as_ref().map(NodeRef::node)) {
             previous_names.insert(uuid, name);
         }
     }
@@ -142,10 +143,10 @@ mod tests {
     fn uuid_and_name_from_the_top_or_the_metadata() {
         let node = load("name: N\nmetadata:\n  uuid: u\n").unwrap();
         assert_eq!(
-            uuid_and_name(node.root().map(AsRef::as_ref)),
+            uuid_and_name(node.root_node()),
             (Some("u".to_owned()), Some("N".to_owned()))
         );
         let node = load("- x\n").unwrap();
-        assert_eq!(uuid_and_name(node.root().map(AsRef::as_ref)), (None, None));
+        assert_eq!(uuid_and_name(node.root_node()), (None, None));
     }
 }
