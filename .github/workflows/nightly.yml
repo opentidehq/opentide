@@ -395,6 +395,27 @@ jobs:
       actions: read
     uses: ./.github/workflows/bench.yml
 
+  # A count that stayed more than 1% off its budget in each of the last three
+  # counted pushes to development (ci.yml's `throughput` job leaves each push's
+  # counts as an artifact): the creep the gate's 3% lets through, which the
+  # next record would absorb (#2507). Failing, so the nightly report files it.
+  throughput-drift:
+    name: Throughput drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # gh api artifacts and gh run download: the pushes' counts
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: development
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the last counted pushes with their budgets
+        run: python3 scripts/ci/throughput_drift.py
+
   oracle:
     name: Vendor-parser oracles
     permissions:
