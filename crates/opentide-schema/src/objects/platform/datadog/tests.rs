@@ -512,6 +512,43 @@ fn an_unlisted_conditional_or_helper_in_the_message_is_an_advisory() {
     assert!(advisories(&json_node(&clean)).is_empty());
 }
 
+/// Every conditional and helper the security and the monitors notification pages document, and
+/// the forms around them (`else`, triple braces, comments, an escaped tag), earn no advisory.
+#[test]
+fn nothing_the_notification_pages_document_is_an_advisory() {
+    let mut message = String::from("{{else}} {{{x}}} {{!-- a comment --}} \\{{#nonsense \"a\"}} ");
+    for name in [
+        "is_match",
+        "is_exact_match",
+        "if",
+        "is_alert",
+        "is_warning",
+        "is_recovery",
+        "is_warning_recovery",
+        "is_alert_recovery",
+        "is_alert_to_warning",
+        "is_no_data",
+        "is_no_data_recovery",
+        "is_priority",
+        "is_unknown",
+        "is_renotify",
+    ] {
+        message.push_str(&format!(
+            "{{{{#{name} 'P1' \"a\"}}}}x{{{{else}}}}{{{{/{name}}}}}"
+        ));
+        message.push_str(&format!("{{{{^{name} \"a\"}}}}y{{{{/{name}}}}} "));
+    }
+    for helper in ["eval", "local_time", "urlencode"] {
+        message.push_str(&format!("{{{{{helper} \"x\" \"y\"}}}} "));
+    }
+    message.push_str(
+        "{{{{raw}}}}{{ .x }}{{{{/raw}}}} {{{{is_match \"a\" \"b\"}}}}{{ .m }}{{{{/is_match}}}}",
+    );
+    let rule = json!({"configurations": {"datadog": block(&json!({"message": message}))}});
+    let found = advisories(&json_node(&rule));
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 fn every_code_has_a_message() {
     for code in constraint_codes() {

@@ -6,9 +6,12 @@
 //!
 //! The lexer reads what is between the braces of each tag and nothing else: the text around the
 //! tags is the host's. It never fails: an unterminated tag is read to the end of its line, and a
-//! sigiled word the catalogue does not list (`{{#is_mtach}}`) gets no token, so a typo shows as
-//! the one tag that stays uncoloured. Inside a raw block (`{{{{raw}}}}` ... `{{{{/raw}}}}`) the
-//! braces are text, as Datadog renders them.
+//! conditional or helper by its form that the catalogue does not list (`{{#is_mtach}}`) is
+//! [`TemplateClass::Unknown`], which the editor leaves uncoloured and `opentide lint` warns about.
+//! The catalogue holds what the security and the monitors notification pages document (the
+//! template language is one). Not tags: a backslash-escaped `\{{` (rendered as written), the
+//! text of a raw block (`{{{{raw}}}}` ... `{{{{/raw}}}}`). A triple-brace `{{{x}}}` is a variable
+//! rendered unescaped, and `{{!-- ... --}}` is a comment.
 
 use crate::catalog::template_variables;
 
@@ -29,8 +32,10 @@ pub enum TemplateClass {
     String,
     /// A word that is a conditional or a helper by its form, which the catalogue does not list:
     /// a sigiled word (`#is_mtach`), or a first word with quoted arguments (`evl "x"`). It
-    /// gets no colour, and `opentide lint` hints at it.
+    /// gets no colour, and `opentide lint` warns about it (`datadog_message_template`).
     Unknown,
+    /// A comment, `{{!-- ... --}}`.
+    Comment,
     /// A number argument.
     Number,
 }
@@ -46,16 +51,13 @@ pub struct TemplateToken {
     pub class: TemplateClass,
 }
 
-/// Whether the catalogue lists the conditional `sigil` + `word` (`#is_match`; `/is_match` closes
-/// what `#` or `^` opened).
-fn is_conditional(sigil: char, word: &str) -> bool {
+/// Whether the catalogue lists the conditional `word` (`is_match`, or `else`). `#` opens it, `^`
+/// negates it and `/` closes it, whichever the page writes: Datadog's engine negates any
+/// conditional with `^`, though a page lists `#is_priority` alone.
+fn is_conditional(word: &str) -> bool {
     template_variables().iter().any(|row| {
         row.kind == "conditional"
-            && row
-                .name
-                .strip_prefix(['#', '^'])
-                .is_some_and(|name| name == word)
-            && (sigil == '/' || row.name.starts_with(sigil))
+            && (row.name == word || row.name.strip_prefix(['#', '^']).is_some_and(|n| n == word))
     })
 }
 
@@ -72,13 +74,32 @@ pub fn tokens(text: &str) -> Vec<TemplateToken> {
     let mut at = 0;
     while let Some(found) = text.get(at..).and_then(|rest| rest.find("{{")) {
         let open = at + found;
+        // `\{{x}}` renders as written: an odd run of backslashes escapes the braces.
+        let slashes = text.get(..open).map_or(0, |head| {
+            head.bytes().rev().take_while(|b| *b == b'\\').count()
+        });
+        if slashes % 2 == 1 {
+            at = open + 2;
+            continue;
+        }
         let braces = text
             .get(open..)
             .map_or(0, |rest| rest.bytes().take_while(|b| *b == b'{').count());
-        // `{{{{` opens a raw tag; any other run is a tag whose first two braces are the open.
+        // `{{{{` opens a raw tag, `{{{` an unescaped variable; any other run is a tag whose first
+        // two braces are the open.
         let raw = braces >= 4;
-        let width = if raw { 4 } else { 2 };
-        let close = if raw { "}}}}" } else { "}}" };
+        let width = match braces {
+            0..=2 => 2,
+            3 => 3,
+            _ => 4,
+        };
+        let close = if width == 2 {
+            "}}"
+        } else if width == 3 {
+            "}}}"
+        } else {
+            "}}}}"
+        };
         let body_start = open + width;
         let line_end = text
             .get(body_start..)
@@ -96,7 +117,18 @@ pub fn tokens(text: &str) -> Vec<TemplateToken> {
             end: body_start,
             class: TemplateClass::Brace,
         });
-        tag_body(text, body_start, body_end, raw, &mut out);
+        if text
+            .get(body_start..body_end)
+            .is_some_and(|b| b.starts_with('!'))
+        {
+            out.push(TemplateToken {
+                start: body_start,
+                end: body_end,
+                class: TemplateClass::Comment,
+            });
+        } else {
+            tag_body(text, body_start, body_end, raw, &mut out);
+        }
         at = body_end;
         if closed {
             out.push(TemplateToken {
@@ -144,7 +176,7 @@ fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<Templ
             continue;
         }
         let len = match ch {
-            '"' => string_len(rest),
+            '"' | '\'' => string_len(rest, ch),
             '[' => {
                 let close = rest.find(']').map_or(rest.len(), |n| n + 1);
                 close + rest.get(close..).map_or(0, word_len)
@@ -153,11 +185,11 @@ fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<Templ
         };
         let word = rest.get(..len).unwrap_or("");
         match ch {
-            '"' => push(at, at + len, TemplateClass::String),
+            '"' | '\'' => push(at, at + len, TemplateClass::String),
             '@' => push(at, at + len, TemplateClass::Property),
             '#' | '^' | '/' if first => {
                 let name = word.get(1..).unwrap_or("");
-                if is_conditional(ch, name) {
+                if is_conditional(name) {
                     push(at, at + len, TemplateClass::Keyword);
                 } else if ch == '/' && is_helper(name) {
                     // `{{{{/raw}}}}`.
@@ -171,7 +203,7 @@ fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<Templ
             }
             _ if first && is_helper(word) => push(at, at + len, TemplateClass::Function),
             // A raw tag names its conditional without the sigil: `{{{{is_match "a" "b"}}}}`.
-            _ if first && raw && is_conditional('#', word) => {
+            _ if first && (raw || word == "else") && is_conditional(word) => {
                 push(at, at + len, TemplateClass::Keyword);
             }
             // A word with quoted arguments is a helper or a conditional, never a variable.
@@ -206,16 +238,16 @@ fn word_len(text: &str) -> usize {
     .unwrap_or(text.len())
 }
 
-/// The length of the quoted string at the start of `text`, quotes included; an unclosed one is
-/// the rest of the text. `\"` does not close it.
-fn string_len(text: &str) -> usize {
+/// The length of the string quoted with `quote` (`"` or `'`) at the start of `text`, quotes
+/// included; an unclosed one is the rest of the text. A backslash escapes the next character.
+fn string_len(text: &str, quote: char) -> usize {
     let mut chars = text.char_indices().skip(1);
     while let Some((i, c)) = chars.next() {
         match c {
             '\\' => {
                 chars.next();
             }
-            '"' => return i + 1,
+            c if c == quote => return i + 1,
             _ => {}
         }
     }
@@ -336,6 +368,89 @@ mod tests {
         let raw = lexed("{{{{is_match \"host.name\" \"<HOST>\"}}}}x{{{{/is_match}}}}");
         assert!(raw.contains(&("is_match", Keyword)), "{raw:?}");
         assert!(!raw.iter().any(|(_, c)| *c == Unknown), "{raw:?}");
+    }
+
+    /// Every conditional the two notification pages list (the security rule page's table and the
+    /// monitors page's), with the helpers and `else`: none is unknown, whichever sigil opens it.
+    #[test]
+    fn every_documented_conditional_is_known() {
+        let documented = [
+            "is_match",
+            "is_exact_match",
+            "if",
+            "is_alert",
+            "is_warning",
+            "is_recovery",
+            "is_warning_recovery",
+            "is_alert_recovery",
+            "is_alert_to_warning",
+            "is_no_data",
+            "is_no_data_recovery",
+            "is_priority",
+            "is_unknown",
+            "is_renotify",
+        ];
+        for name in documented {
+            for sigil in ['#', '^'] {
+                let text = format!("{{{{{sigil}{name} 'P1' \"x\"}}}}t{{{{/{name}}}}}");
+                let found = lexed(&text);
+                assert!(
+                    found
+                        .iter()
+                        .any(|(t, c)| t.get(1..) == Some(name) && *c == Keyword),
+                    "{text}: {found:?}"
+                );
+                assert!(
+                    !found.iter().any(|(_, c)| *c == Unknown),
+                    "{text}: {found:?}"
+                );
+            }
+        }
+        let found = lexed("{{#is_alert}}a{{else}}b{{/is_alert}}");
+        assert!(found.contains(&("else", Keyword)), "{found:?}");
+        // Single-quoted arguments, as `{{#is_priority 'P1'}}` writes them.
+        assert!(lexed("{{#is_priority 'P1'}}").contains(&("'P1'", String)));
+        // The catalogue names each of them, from the page that documents it.
+        for name in documented {
+            assert!(
+                template_variables()
+                    .iter()
+                    .any(|row| row.kind == "conditional"
+                        && row.name.trim_start_matches(['#', '^']) == name
+                        && !row.pages.is_empty()),
+                "{name}"
+            );
+        }
+        for helper in ["eval", "local_time", "urlencode", "raw"] {
+            assert!(
+                !lexed(&format!("{{{{{helper} \"x\"}}}}"))
+                    .iter()
+                    .any(|(_, c)| *c == Unknown)
+            );
+        }
+    }
+
+    #[test]
+    fn escaped_braces_triple_braces_and_comments() {
+        // A backslash escapes the braces: written as is, no tag, no unknown word.
+        assert!(tokens("\\{{#is_mtach \"a\"}} and \\{{severity}}").is_empty());
+        // Two backslashes are a backslash and a tag.
+        assert!(lexed("\\\\{{severity}}").contains(&("severity", Variable)));
+        // An escaped tag does not hide the next one.
+        assert!(lexed("\\{{x}} {{severity}}").contains(&("severity", Variable)));
+        // `{{{x}}}` is a variable; `{{!-- c --}}` a comment, whatever it holds.
+        assert_eq!(
+            lexed("{{{check_message}}}"),
+            [("{{{", Brace), ("check_message", Variable), ("}}}", Brace)]
+        );
+        assert_eq!(
+            lexed("{{!-- {{#is_mtach \"a\"}} --}}"),
+            [
+                ("{{", Brace),
+                ("!-- {{#is_mtach \"a\"", Comment),
+                ("}}", Brace)
+            ]
+        );
     }
 
     #[test]

@@ -1632,7 +1632,7 @@ pub mod codes {
         DATADOG_CONDITION_MIXED = "datadog_condition_mixed"
             => "A Datadog case condition mixes && and ||, whose precedence Datadog does not document.";
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
-            => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification variables page does not list.";
+            => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list.";
     }
 }
 

@@ -350,7 +350,7 @@ exit: 0
     },
     {
       "code": "datadog_message_template",
-      "meaning": "A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification variables page does not list."
+      "meaning": "A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list."
     },
     {
       "code": "datadog_method_unsupported",

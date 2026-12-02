@@ -168,6 +168,7 @@ fn template_tokens(text: &str) -> Vec<(usize, usize, Capture)> {
                 // No colour: the typo is the one tag that stays plain.
                 C::Unknown => return None,
                 C::Brace => Capture::BRACKET,
+                C::Comment => Capture::COMMENT,
                 C::Variable => Capture::VARIABLE,
                 C::Property => Capture::PROPERTY,
                 C::Keyword => Capture::KEYWORD,

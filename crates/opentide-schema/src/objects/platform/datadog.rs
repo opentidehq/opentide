@@ -1242,9 +1242,10 @@ fn message_advisories(block: &Node) -> Vec<super::Advisory> {
                 "message".to_owned(),
             ],
             message: format!(
-                "`{{{{{word}}}}}` is no conditional or helper Datadog documents for a signal \
-                 message (conditionals: #is_match, ^is_match, #is_exact_match, ^is_exact_match, \
-                 #if; helpers: eval, local_time, urlencode, raw), so it renders as written"
+                "`{{{{{word}}}}}` is no conditional or helper that Datadog's notification pages \
+                 document (is_match, is_exact_match, if, the monitor states such as is_alert, \
+                 is_recovery and is_priority; eval, local_time, urlencode, raw), so it may \
+                 render as written"
             ),
         });
     }
