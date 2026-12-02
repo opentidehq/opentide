@@ -43,7 +43,7 @@ pub mod revisions;
 pub mod sample;
 pub mod vocab;
 
-/// The SDK's error names, which the tests against the Pydantic models'
+/// The SDK's error names, which the tests against the recorded reference tables
 /// recordings compare with: the one table, the Python binding's.
 #[cfg(test)]
 #[path = "../../../bindings/python/src/models/error_types.rs"]
