@@ -40,7 +40,6 @@ pub(crate) mod rules;
 pub mod setup;
 pub mod share;
 pub mod skills;
-mod template;
 pub(crate) mod tui;
 pub mod validate;
 pub mod validate_live;
