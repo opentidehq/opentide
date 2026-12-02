@@ -184,21 +184,40 @@ pub(crate) fn parse_plain(source: &str) -> Parsed {
     parse_with(source, false)
 }
 
+/// Parses the field or transformer that starts `source`, as libsinsp's
+/// formatter reads an output's `%` token (`parse_field_or_transformer`,
+/// partially): what follows it is left unread, plain tokens of the root.
+pub(crate) fn parse_operand(source: &str) -> Parsed {
+    let input = Input::new(source, lex(source), GRAMMAR);
+    let mut p = P::new(&input, false);
+    let m = p.start();
+    // `parse_field_or_transformer`'s own frame.
+    p.frame(At::End);
+    let at_start = start_of_current(&p) == 0;
+    if at_start && at(&p, K::FieldName) {
+        p.frame(At::TokenEnd);
+        field(&mut p);
+        p.leave();
+    } else if at_start && at(&p, K::TransformerName) && !is_val(&p) {
+        call(&mut p, Call::Check);
+    } else {
+        p.refuse(0, "unexpected token after '");
+    }
+    p.leave();
+    while !p.at_eof() {
+        p.tree.bump();
+    }
+    m.complete(&mut p, K::SourceFile.raw());
+    let refusal = p.refusal.take();
+    let parse = build(&input, p.tree.finish());
+    (SyntaxNode::new_root(parse.green.clone()), parse, refusal)
+}
+
 fn parse_with(source: &str, fragments: bool) -> Parsed {
     #[cfg(test)]
     TREE_PARSES.set(TREE_PARSES.get() + 1);
     let input = Input::new(source, lex(source), GRAMMAR);
-    let mut p = P {
-        tree: Parser::new(&input),
-        refusal: None,
-        last: Last::Plain(TextRange::default()),
-        end: 0,
-        depth: 0,
-        groups: 0,
-        or_paren: false,
-        stops: source.bytes().any(|b| matches!(b, 11 | 12)),
-        fragments,
-    };
+    let mut p = P::new(&input, fragments);
     source_file(&mut p);
     let refusal = p.refusal.take();
     let parse = build(&input, p.tree.finish());
@@ -294,7 +313,21 @@ fn posix_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 11 | 12 | b'\r')
 }
 
-impl P<'_> {
+impl<'i> P<'i> {
+    fn new(input: &'i Input<'i>, fragments: bool) -> Self {
+        P {
+            tree: Parser::new(input),
+            refusal: None,
+            last: Last::Plain(TextRange::default()),
+            end: 0,
+            depth: 0,
+            groups: 0,
+            or_paren: false,
+            stops: input.source().bytes().any(|b| matches!(b, 11 | 12)),
+            fragments,
+        }
+    }
+
     fn bump(&mut self) {
         if let Some(r) = self.tree.current_range() {
             self.end = usize::from(r.end());

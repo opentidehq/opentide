@@ -34,7 +34,8 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
   text, the parse records its refusal (`cst::Refusal`): libsinsp's message and cursor, byte for
   byte, which `check.rs` reports (`tests/tree_verdicts.rs`). Every reader of a condition (the
   checks, the event types of a macro, an exception, the loader) goes through `lower::parse`, and
-  `tests/lowering.rs` holds the lowering to `parser`, which no analysis runs. Falco expands lists
+  `tests/lowering.rs` holds the lowering to `parser`, which no analysis runs: an output's `%`
+  token is read off the tree too (`cst::parse_operand`, `lower::operand`). Falco expands lists
   as text before it parses; the checks read that expansion off the first tree
   (`loader::expand_in_ast`, held to a parse of the expanded text by `tests/list_expansion.rs`),
   and parse the expanded text only where the expansion does more than put items in a list.
@@ -53,7 +54,8 @@ cargo nextest run --profile fast -p opentide-falco
 `tests/tree_agreement.rs` (inputs libsinsp accepts parse into a tree without an error),
 `tests/tree_verdicts.rs` (the tree's refusal is libsinsp's, message and cursor, over 820,000
 texts and nesting at libsinsp's depth limit), `tests/list_expansion.rs` (a list expansion read off
-the AST is the parse of the expanded text),
+the AST is the parse of the expanded text), `tests/output_operands.rs` (an output token's field or
+transformer read off the tree is libsinsp's),
 `tests/lowering.rs` (the AST read off the tree is the parser's), `tests/ast_conformance.rs`
 (the trees against `falco.ungram`), `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` (every
 `.falco` file of `crates/testdata`: the lexemes tile it, the tree holds every byte, no toolkit

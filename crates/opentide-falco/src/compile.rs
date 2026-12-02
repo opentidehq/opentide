@@ -30,7 +30,7 @@
 //! the Sysdig agent add fields.
 
 use crate::catalog::{ArgRule, Catalog, Field};
-use crate::parser::{Expr, Parser, Span, TRANSFORMERS};
+use crate::parser::{Expr, Span, TRANSFORMERS};
 use opentide_core::codes;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -1480,14 +1480,11 @@ pub fn output_prefixes(rest: &str) -> Vec<(Expr, usize)> {
     let mut found = Vec::new();
     let mut size = rest.len();
     while size > 0 {
-        if let Some(head) = rest.get(..size) {
-            let mut p = Parser::new(head);
-            if let Ok(e) = p.parse_field_or_transformer() {
-                let consumed = p.pos();
-                found.push((e, consumed));
-                // Every longer prefix parsed to the same token.
-                size = consumed.min(size);
-            }
+        // Read off the tree of the prefix (#1612).
+        if let Some((e, consumed)) = rest.get(..size).and_then(crate::lower::operand) {
+            found.push((e, consumed));
+            // Every longer prefix parsed to the same token.
+            size = consumed.min(size);
         }
         size -= 1;
     }

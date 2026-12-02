@@ -325,6 +325,16 @@ pub fn debug_expansion(
     Some((in_place, parsed))
 }
 
+/// The field or transformer libsinsp's formatter reads at the start of
+/// `source`, and the bytes it read, off the tree: what
+/// `tests/output_operands.rs` holds to libsinsp's parser. Not part of the
+/// API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_operand(source: &str) -> Option<(parser::Expr, usize)> {
+    lower::operand(source)
+}
+
 /// libsinsp's refusal of `source`, read off its parse: its message and its
 /// cursor, or `None` where libsinsp accepts the text. A tuning's fragment is
 /// judged after the tuned rule's condition, its offset in `source`. What

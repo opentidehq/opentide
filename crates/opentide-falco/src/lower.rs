@@ -52,6 +52,28 @@ pub(crate) fn lower(parsed: &Parsed, text: &str) -> Result<Expr, ParseError> {
     })
 }
 
+/// The field or transformer libsinsp's formatter reads at the start of
+/// `text` (`parse_field_or_transformer`, partially), and the bytes it read;
+/// `None` where it reads none.
+pub(crate) fn operand(text: &str) -> Option<(Expr, usize)> {
+    let (root, parse, refusal) = crate::cst::parse_operand(text);
+    if refusal.is_some() || !parse.errors.is_empty() {
+        return None;
+    }
+    let mut lower = Lower {
+        text,
+        pos: 0,
+        shift: 0,
+    };
+    let node = root.first_child()?;
+    let expr = if let Some(field) = ast::Field::cast(node.clone()) {
+        lower.field(&field, 0)?
+    } else {
+        lower.transformer(&ast::FieldTransformer::cast(node)?, 0)?
+    };
+    Some((expr, lower.pos))
+}
+
 /// What a text libsinsp accepts but the lowering could not read says: never
 /// seen over the texts `tests/lowering.rs` reads.
 const UNREAD: &str =
