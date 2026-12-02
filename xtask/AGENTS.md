@@ -68,6 +68,10 @@ of it): a command that failed early would measure nothing, so the bench stops wi
   (below) and only its time has a budget.
 - The language server's number is spawn to the first `publishDiagnostics` for the opened rule
   (`src/bench/lsp.rs`), with the workspace as its root.
+- `lsp_editor_typing_latency_5000` is `lsp_editor_typing_latency` on `Input::Large`: the heavy
+  workspace at scale 10 (5,000 rules), which the run generates beside the scale-1 one whatever `--scale` says
+  (a run at scale 10 reuses its own; `--workspace DIR` has no large one and reports the scenario as not implemented).
+  It is the scale where a keystroke's bookkeeping showed (#2122); its budget is an absolute `target_s`.
 - `--check` (`src/bench/check.rs`) fails a median or peak RSS more than `policy.regression` (10%)
   over the base branch's last result (`--previous`) or over the oracle baseline in the budgets
   (`python`), and a rust result over the absolute plan section 11 target (a time target + 10%:

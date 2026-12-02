@@ -13,8 +13,6 @@ crates/opentide-cli/src/commands/deploy.rs plan_view
 crates/opentide-cli/src/commands/deploy_promote.rs plan
 crates/opentide-cli/src/commands/doctor.rs vscode
 crates/opentide-cli/src/commands/explain.rs render_markdown
-crates/opentide-cli/src/commands/extract.rs defender_run
-crates/opentide-cli/src/commands/extract.rs elastic_run
 crates/opentide-cli/src/commands/generate.rs docs_phase
 crates/opentide-cli/src/commands/info.rs run
 crates/opentide-cli/src/commands/lint.rs run
@@ -33,7 +31,6 @@ crates/opentide-cli/src/commands/setup/skills.rs install
 crates/opentide-connectors/src/share/engine.rs retract_one
 crates/opentide-cli/src/commands/share/mod.rs shared
 crates/opentide-cli/src/commands/validate_live.rs elastic
-crates/opentide-cli/src/commands/validate_live.rs elastic_rule
 crates/opentide-cli/src/commands/validate_live.rs google_secops
 crates/opentide-cli/src/commands/validate_live.rs log_advisory
 crates/opentide-cli/src/commands/watch.rs run

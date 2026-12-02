@@ -26,7 +26,7 @@ use indexmap::IndexMap;
 use opentide_compile::Json as CJson;
 use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{DeployError, Deployer, Operation, TenantContext};
+use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
@@ -1510,18 +1510,7 @@ pub fn shard_path(workspace: &Path, uuid: &str) -> PathBuf {
     ))
 }
 
-/// The operation a planned action sends, and the remote id it names: an
-/// update of a rule whose strategy disables it is a disable.
-fn operation_of(action: &Planned, strategy: StatusStrategy) -> (Operation, Option<&str>) {
-    match action {
-        Planned::Create => (Operation::Create, None),
-        Planned::Update(id) if strategy == StatusStrategy::Disablement => {
-            (Operation::Disable, Some(id.as_str()))
-        }
-        Planned::Update(id) => (Operation::Update, Some(id.as_str())),
-        Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
-    }
-}
+use opentide_connectors::deploy::operation_of;
 
 #[cfg(test)]
 mod tests {

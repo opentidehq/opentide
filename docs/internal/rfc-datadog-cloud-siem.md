@@ -650,9 +650,12 @@ The YAML wiring:
   `sequences[].query`, Datadog's `queries[].query`) has no fixed path, so `EMBEDDED_LIST_QUERIES`
   names the platform, the list key, the query key and the language, and the Tide grammar reads
   the list's key and the items' dashes (#1919): one mechanism for both platforms.
-- **Conditions and `message` templates are not a language.** They get no tokens in 1.0, as
-  Graylog's conditions get none today. Colouring them would need a semantic-token hook in the
-  platform model; that is a follow-up for both platforms.
+- **Conditions and `message` templates are not a language** and have no engine. The platform
+  model's `platform_field_syntax` (`crates/opentide-analysis/src/tide/field_tokens.rs`, #1919)
+  names them by path, as `platform_field_language` names a query: `cases[].condition` is lexed by
+  the condition grammar of `opentide-schema` (`datadog/condition.rs`), `message` by
+  `opentide_datadog::template`, whose vocabulary is the template-variable catalogue (6.9). Graylog's
+  `aggregation.condition` uses the same hook.
 
 ### 6.9 Catalogs
 

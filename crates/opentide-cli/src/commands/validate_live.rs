@@ -2652,7 +2652,6 @@ enum RuleFailure {
 
 /// One Elastic rule: the advisories, the Elasticsearch
 /// checks, then a preview of the rule deploy would create.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 async fn elastic_rule(
     connector: &Elastic,
     context: TenantContext<'_>,
@@ -2729,35 +2728,27 @@ async fn elastic_rule(
         }
         Err(error) => return Err(RuleFailure::Connector(error)),
     };
-    if matches!(preview.get("isAborted"), Some(CJson::Bool(true))) {
+    if preview.is_aborted() {
         tracing::warn!(rule = rule.name.as_str(), "preview_inconclusive_aborted");
         warnings.push("Kibana aborted the preview before it finished".into());
     }
     let mut errors: Vec<String> = Vec::new();
-    if let Some(CJson::Array(logs)) = preview.get("logs") {
-        for entry in logs.iter().filter(|entry| entry.as_object().is_some()) {
-            if let Some(CJson::Array(items)) = entry.get("warnings") {
-                for item in items {
-                    let warning = Json::to_text(item);
-                    tracing::warn!(
-                        rule = rule.name.as_str(),
-                        warning = warning.as_str(),
-                        "preview_log_warning"
-                    );
-                    warnings.push(warning);
-                }
+    for log in preview.logs() {
+        for warning in log.warnings() {
+            tracing::warn!(
+                rule = rule.name.as_str(),
+                warning = warning.as_str(),
+                "preview_log_warning"
+            );
+            warnings.push(warning);
+        }
+        for error in log.errors() {
+            if error.contains("preview-index") || error.contains("preview.alerts") {
+                return Err(RuleFailure::Tenant(format!(
+                    "Tenant configuration error: missing preview-index privilege ({error})"
+                )));
             }
-            if let Some(CJson::Array(items)) = entry.get("errors") {
-                for item in items {
-                    let error = Json::to_text(item);
-                    if error.contains("preview-index") || error.contains("preview.alerts") {
-                        return Err(RuleFailure::Tenant(format!(
-                            "Tenant configuration error: missing preview-index privilege ({error})"
-                        )));
-                    }
-                    errors.push(error);
-                }
-            }
+            errors.push(error);
         }
     }
     if !errors.is_empty() {

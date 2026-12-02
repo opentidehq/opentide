@@ -349,6 +349,10 @@ exit: 0
       "meaning": "A query sets more than one measure, or `new_value` does not match the method."
     },
     {
+      "code": "datadog_message_template",
+      "meaning": "A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list."
+    },
+    {
       "code": "datadog_method_unsupported",
       "meaning": "`detection.method` is not a detection method of `platform::datadog::1.0`."
     },
@@ -2217,13 +2221,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "551 diagnostic codes",
+  "message": "552 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 551
+    "codes": 552
   }
 }
 

@@ -36,6 +36,7 @@ pub mod connector;
 pub mod credentials;
 pub mod crowdstrike;
 pub mod datadog;
+pub mod deploy;
 pub mod elastic;
 pub mod entra;
 pub mod env;
