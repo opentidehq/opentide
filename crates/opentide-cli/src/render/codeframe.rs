@@ -450,14 +450,65 @@ fn at_end_of_file(diagnostic: &Diagnostic, sources: &mut dyn Sources) -> Option<
     Some(moved)
 }
 
+/// The gutter of a frame: the line number, right-aligned to the widest one,
+/// then the bar.
+struct Gutter {
+    width: usize,
+    /// Blank, as wide as a numbered gutter without its bar.
+    pad: String,
+    blue: Style,
+}
+
+impl Gutter {
+    fn new(width: usize) -> Self {
+        Self {
+            width,
+            pad: " ".repeat(width + 1),
+            blue: gutter_style(),
+        }
+    }
+
+    /// A row's gutter: with the line `number`, or blank.
+    fn row(&self, number: Option<usize>) -> Text {
+        let width = self.width;
+        let mut text = Text::default();
+        match number {
+            Some(number) => text.append(&format!("{number:>width$} "), &self.blue),
+            None => text.append(&self.pad, &self.blue),
+        };
+        text.append(glyphs::FRAME_BAR, &self.blue);
+        text
+    }
+}
+
+/// The finding's source line, as it is shown, and how far its columns moved.
+/// A long line is shown as a window around the column (B22: a 989 KB line
+/// printed whole, then a caret line of as many spaces): the shift is how far
+/// the columns moved.
+fn shown_source(
+    diagnostic: &Diagnostic,
+    sources: &mut dyn Sources,
+) -> (Option<String>, Option<Shift>) {
+    let source = match (&diagnostic.file_path, diagnostic.line) {
+        (Some(path), Some(line)) => sources.line(path, line),
+        _ => None,
+    };
+    match source {
+        Some(text) if text.chars().count() > MAX_SOURCE => {
+            let (shown, shift) = window(&text, diagnostic.column.unwrap_or(1));
+            (Some(shown), Some(shift))
+        }
+        other => (other, None),
+    }
+}
+
 impl Frames {
     /// The lines of one diagnostic's frame.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub fn diagnostic_lines(
         &self,
         diagnostic: &Diagnostic,
         sources: &mut dyn Sources,
-        mut styles: Option<&mut QueryHighlighter>,
+        styles: Option<&mut QueryHighlighter>,
     ) -> Vec<Text> {
         // The headline's location stays where the finding is (the `✗` line,
         // the message and `--json` say the same); the source rows are drawn
@@ -466,16 +517,52 @@ impl Frames {
         let moved = at_end_of_file(diagnostic, sources);
         let diagnostic = moved.as_ref().unwrap_or(diagnostic);
         let style = severity_style(diagnostic.severity);
+        let mut lines = self.headline(diagnostic, &style);
+
+        let (source, shift) = shown_source(diagnostic, sources);
+        let width = match (&source, diagnostic.line) {
+            (Some(_), Some(line)) if line > 0 => line.to_string().len(),
+            _ => 1,
+        };
+        let gutter = Gutter::new(width);
+        let notes = notes(diagnostic);
+
+        if let Some(location) = location(reported, &self.cwd) {
+            let framed = source.is_some() || !notes.is_empty();
+            lines.push(self.location_row(reported, &location, framed, &gutter));
+        }
+
+        if let (Some(source), Some(number)) = (&source, diagnostic.line) {
+            lines.push(gutter.row(None));
+            lines.extend(
+                self.source_rows(diagnostic, source, number, shift, &gutter, sources, styles),
+            );
+            if let Some(column) = diagnostic.column {
+                lines.extend(
+                    self.underline_rows(diagnostic, source, column, shift, &gutter, &style),
+                );
+            }
+            if !notes.is_empty() {
+                lines.push(gutter.row(None));
+            }
+        }
+
+        lines.extend(self.note_rows(&notes, &gutter));
+        lines
+    }
+
+    /// The `error[code]: message` rows: a line break in the message continues
+    /// it on an indented row, so no printed line starts with text from a
+    /// file; wrapped at the terminal's width.
+    fn headline(&self, diagnostic: &Diagnostic, style: &Style) -> Vec<Text> {
         let bold = Style::new().bold();
         let mut header = Text::default();
         header.append(
             &format!("{}[{}]", diagnostic.severity.as_str(), diagnostic.code),
-            &style,
+            style,
         );
         header.append(": ", &bold);
         header.append(&shortened(&diagnostic.message, MAX_MESSAGE), &bold);
-        // A line break in the message continues it on an indented row: no
-        // printed line starts with text from a file.
         let mut lines = Vec::new();
         for (index, part) in header.split_lines().into_iter().enumerate() {
             let mut row = if index == 0 {
@@ -491,196 +578,205 @@ impl Frames {
                 _ => lines.push(row),
             }
         }
+        lines
+    }
 
-        let source = match (&diagnostic.file_path, diagnostic.line) {
-            (Some(path), Some(line)) => sources.line(path, line),
+    /// The `--> path:line:column` row, a hyperlink where links are on;
+    /// `framed` where source rows or notes follow.
+    fn location_row(
+        &self,
+        reported: &Diagnostic,
+        location: &str,
+        framed: bool,
+        gutter: &Gutter,
+    ) -> Text {
+        let opener = if framed {
+            glyphs::FRAME_OPEN
+        } else {
+            glyphs::FRAME_ONLY
+        };
+        let mut line = Text::plain(&gutter.pad);
+        line.append(opener, &gutter.blue);
+        line.push_str(" ");
+        let url = if self.links {
+            reported.file_path.as_deref().and_then(|path| {
+                link_url(path, reported.line, reported.column, &self.cwd, &self.env)
+            })
+        } else {
+            None
+        };
+        // `␤`: a file name's line break stays on its row.
+        let mut shown = location.replace('\n', "\u{2424}");
+        if let Some(columns) = self.columns.filter(|columns| *columns > 0) {
+            shown = shorten_path(&shown, columns.saturating_sub(line.cell_len()));
+        }
+        match url {
+            Some(url) => line.append_link(&shown, url),
+            None => line.push_str(&shown),
+        };
+        line
+    }
+
+    /// The finding's line, with the line before it where that is not blank;
+    /// query lines coloured as the engine's highlighter has them.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the frame's pieces: the finding and its line, the gutter, the sources and the colours"
+    )]
+    fn source_rows(
+        &self,
+        diagnostic: &Diagnostic,
+        source: &str,
+        number: usize,
+        shift: Option<Shift>,
+        gutter: &Gutter,
+        sources: &mut dyn Sources,
+        mut styles: Option<&mut QueryHighlighter>,
+    ) -> Vec<Text> {
+        let file = diagnostic.file_path.clone();
+        let previous = match (&file, number) {
+            (Some(path), number) if number > 1 => sources.line(path, number - 1),
             _ => None,
         };
-        // A long line is shown as a window around the column (B22: a 989 KB
-        // line printed whole, then a caret line of as many spaces): `shift`
-        // is how far its columns moved.
-        let (source, shift) = match source {
-            Some(text) if text.chars().count() > MAX_SOURCE => {
-                let (shown, shift) = window(&text, diagnostic.column.unwrap_or(1));
-                (Some(shown), Some(shift))
-            }
-            other => (other, None),
-        };
-        let width = match (&source, diagnostic.line) {
-            (Some(_), Some(line)) if line > 0 => line.to_string().len(),
-            _ => 1,
-        };
-        let pad = " ".repeat(width + 1);
-        let blue = gutter_style();
-        let notes = notes(diagnostic);
-        let gutter = |number: Option<usize>| -> Text {
-            let mut text = Text::default();
-            match number {
-                Some(number) => text.append(&format!("{number:>width$} "), &blue),
-                None => text.append(&pad, &blue),
-            };
-            text.append(glyphs::FRAME_BAR, &blue);
-            text
-        };
-
-        if let Some(location) = location(reported, &self.cwd) {
-            let opener = if source.is_some() || !notes.is_empty() {
-                glyphs::FRAME_OPEN
+        let highlighted = engine_reference(&diagnostic.code).is_some();
+        let mut source_text = |text: &str, line_number: usize| -> Text {
+            // The finding's own line is cut already ([`window`]).
+            let target = line_number == number && shift.is_some();
+            let long = !target && text.chars().count() > MAX_SOURCE;
+            let text = if long {
+                window(text, 1).0
             } else {
-                glyphs::FRAME_ONLY
+                text.to_owned()
             };
-            let mut line = Text::plain(&pad);
-            line.append(opener, &blue);
-            line.push_str(" ");
-            let url = if self.links {
-                reported.file_path.as_deref().and_then(|path| {
-                    link_url(path, reported.line, reported.column, &self.cwd, &self.env)
-                })
-            } else {
-                None
-            };
-            // `␤`: a file name's line break stays on its row.
-            let mut shown = location.replace('\n', "\u{2424}");
-            if let Some(columns) = self.columns.filter(|columns| *columns > 0) {
-                shown = shorten_path(&shown, columns.saturating_sub(line.cell_len()));
-            }
-            match url {
-                Some(url) => line.append_link(&shown, url),
-                None => line.push_str(&shown),
-            };
-            lines.push(line);
-        }
-
-        if let (Some(source), Some(number)) = (&source, diagnostic.line) {
-            lines.push(gutter(None));
-            let file = diagnostic.file_path.clone();
-            let previous = match (&file, number) {
-                (Some(path), number) if number > 1 => sources.line(path, number - 1),
-                _ => None,
-            };
-            let highlighted = engine_reference(&diagnostic.code).is_some();
-            let mut source_text = |text: &str, line_number: usize| -> Text {
-                // The finding's own line is cut already ([`window`]).
-                let target = line_number == number && shift.is_some();
-                let long = !target && text.chars().count() > MAX_SOURCE;
-                let text = if long {
-                    window(text, 1).0
-                } else {
-                    text.to_owned()
-                };
-                let mut line = Text::plain(&format!(" {}", text.trim_end()));
-                // A line shown in part keeps no colours: their columns are
-                // the whole line's.
-                let shown_whole = !long && !target;
-                if highlighted
-                    && shown_whole
-                    && let (Some(styles), Some(path)) = (styles.as_deref_mut(), &file)
+            let mut line = Text::plain(&format!(" {}", text.trim_end()));
+            // A line shown in part keeps no colours: their columns are
+            // the whole line's.
+            let shown_whole = !long && !target;
+            if highlighted
+                && shown_whole
+                && let (Some(styles), Some(path)) = (styles.as_deref_mut(), &file)
+            {
+                for (column, end_column, span_style) in
+                    styles.styles(path, line_number, &mut *sources)
                 {
-                    for (column, end_column, span_style) in
-                        styles.styles(path, line_number, &mut *sources)
-                    {
-                        line.stylize(&span_style, column, end_column);
-                    }
+                    line.stylize(&span_style, column, end_column);
                 }
-                line
-            };
-            if let Some(previous) = previous.filter(|text| !text.trim().is_empty()) {
-                let mut row = gutter(Some(number - 1));
-                row.append_text(&source_text(&previous, number - 1));
-                lines.push(row);
             }
-            let mut row = gutter(Some(number));
-            row.append_text(&source_text(source, number));
+            line
+        };
+        let mut lines = Vec::new();
+        if let Some(previous) = previous.filter(|text| !text.trim().is_empty()) {
+            let mut row = gutter.row(Some(number - 1));
+            row.append_text(&source_text(&previous, number - 1));
             lines.push(row);
-            if let Some(column) = diagnostic.column {
-                let end = diagnostic
-                    .single_line_end()
-                    .unwrap_or(column.saturating_add(1));
-                let (column, end) = match shift {
-                    Some(shift) => (shift.column(column), shift.column(end)),
-                    None => (column, end),
-                };
-                let start = column.saturating_sub(1);
-                let marked: String = source
-                    .chars()
-                    .skip(start)
-                    .take(end.saturating_sub(1).saturating_sub(start))
-                    .collect();
-                // Measured as the terminal shows the row: the source starts one
-                // cell after the gutter, and a tab reaches the next stop of 8.
-                let from = gutter(None).cell_len() + 1;
-                let prefix: String = source.chars().take(start).collect();
-                let span_start = expanded_end(&prefix, from);
-                let length = if marked.is_empty() {
-                    end.saturating_sub(column)
-                } else {
-                    expanded_end(&marked, span_start) - span_start
-                }
-                .max(1);
-                let mut row = gutter(None);
-                row.push_str(&format!(" {}", underline_offset(source, column)));
-                row.append(&glyphs::UNDERLINE.repeat(length), &style);
-                let label_lines: Vec<&str> = diagnostic
-                    .label
-                    .as_deref()
-                    .filter(|label| !label.is_empty())
-                    .map(|label| label.split('\n').collect())
-                    .unwrap_or_default();
-                if let Some(label) = label_lines.first() {
-                    match self.columns {
-                        Some(columns)
-                            if columns > 0 && row.cell_len() + 1 + cell_len(label) > columns =>
-                        {
-                            // Past the edge the terminal would break the label
-                            // mid-word: it goes on the next row, under the
-                            // underline when it fits there.
-                            lines.push(row);
-                            row = gutter(None);
-                            let mut offset = underline_offset(source, column);
-                            if row.cell_len() + 1 + cell_len(&offset) + cell_len(label) > columns {
-                                offset = String::new();
-                            }
-                            row.push_str(&format!(" {offset}"));
-                            row.append(label, &style);
-                        }
-                        _ => {
-                            row.append(&format!(" {label}"), &style);
-                        }
-                    }
-                }
-                // The label's further lines, each on its own row under the first.
-                for part in label_lines.iter().skip(1) {
+        }
+        let mut row = gutter.row(Some(number));
+        row.append_text(&source_text(source, number));
+        lines.push(row);
+        lines
+    }
+
+    /// The underline below the finding's span and its label: on the same
+    /// row where it fits, else on the next, and each further line of the
+    /// label on a row of its own.
+    fn underline_rows(
+        &self,
+        diagnostic: &Diagnostic,
+        source: &str,
+        column: usize,
+        shift: Option<Shift>,
+        gutter: &Gutter,
+        style: &Style,
+    ) -> Vec<Text> {
+        let mut lines = Vec::new();
+        let end = diagnostic
+            .single_line_end()
+            .unwrap_or(column.saturating_add(1));
+        let (column, end) = match shift {
+            Some(shift) => (shift.column(column), shift.column(end)),
+            None => (column, end),
+        };
+        let start = column.saturating_sub(1);
+        let marked: String = source
+            .chars()
+            .skip(start)
+            .take(end.saturating_sub(1).saturating_sub(start))
+            .collect();
+        // Measured as the terminal shows the row: the source starts one
+        // cell after the gutter, and a tab reaches the next stop of 8.
+        let from = gutter.row(None).cell_len() + 1;
+        let prefix: String = source.chars().take(start).collect();
+        let span_start = expanded_end(&prefix, from);
+        let length = if marked.is_empty() {
+            end.saturating_sub(column)
+        } else {
+            expanded_end(&marked, span_start) - span_start
+        }
+        .max(1);
+        let mut row = gutter.row(None);
+        row.push_str(&format!(" {}", underline_offset(source, column)));
+        row.append(&glyphs::UNDERLINE.repeat(length), style);
+        let label_lines: Vec<&str> = diagnostic
+            .label
+            .as_deref()
+            .filter(|label| !label.is_empty())
+            .map(|label| label.split('\n').collect())
+            .unwrap_or_default();
+        if let Some(label) = label_lines.first() {
+            match self.columns {
+                Some(columns) if columns > 0 && row.cell_len() + 1 + cell_len(label) > columns => {
+                    // Past the edge the terminal would break the label
+                    // mid-word: it goes on the next row, under the
+                    // underline when it fits there.
                     lines.push(row);
-                    row = gutter(None);
-                    row.push_str(&format!(" {}", underline_offset(source, column)));
-                    row.append(part, &style);
+                    row = gutter.row(None);
+                    let mut offset = underline_offset(source, column);
+                    if row.cell_len() + 1 + cell_len(&offset) + cell_len(label) > columns {
+                        offset = String::new();
+                    }
+                    row.push_str(&format!(" {offset}"));
+                    row.append(label, style);
                 }
-                lines.push(row);
-            }
-            if !notes.is_empty() {
-                lines.push(gutter(None));
+                _ => {
+                    row.append(&format!(" {label}"), style);
+                }
             }
         }
+        // The label's further lines, each on its own row under the first.
+        for part in label_lines.iter().skip(1) {
+            lines.push(row);
+            row = gutter.row(None);
+            row.push_str(&format!(" {}", underline_offset(source, column)));
+            row.append(part, style);
+        }
+        lines.push(row);
+        lines
+    }
 
+    /// The `= note:` and `= help:` rows below the frame, a line break in one
+    /// continuing it under its text.
+    fn note_rows(&self, notes: &[(String, String)], gutter: &Gutter) -> Vec<Text> {
+        let mut lines = Vec::new();
+        let (pad, blue) = (&gutter.pad, &gutter.blue);
         let count = notes.len();
         for (index, (label, text)) in notes.iter().enumerate() {
             let last = index + 1 == count;
-            let mut row = Text::plain(&pad);
+            let mut row = Text::plain(pad);
             row.append(
                 if last {
                     glyphs::FRAME_CLOSE
                 } else {
                     glyphs::FRAME_NOTE
                 },
-                &blue,
+                blue,
             );
             row.push_str(" ");
             row.append(&format!("{label}:"), &note_style(label));
             let lead = row.cell_len() + 1;
             row.push_str(&format!(" {text}"));
             // Continuation lines keep the frame's bar and start under the text.
-            let mut indent = Text::plain(&pad);
-            indent.append(if last { " " } else { glyphs::FRAME_BAR }, &blue);
+            let mut indent = Text::plain(pad);
+            indent.append(if last { " " } else { glyphs::FRAME_BAR }, blue);
             let fill = lead.saturating_sub(indent.cell_len());
             indent.push_str(&" ".repeat(fill));
             // A line break in the note continues it on such a line too.
