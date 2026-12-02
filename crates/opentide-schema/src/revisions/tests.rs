@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use serde_json::Value as Json;
 
 use super::*;
-use crate::error::{ErrorKind, PydanticType};
+use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::node;
 use crate::objects::checks;
 
@@ -256,7 +256,7 @@ fn an_unknown_revision_is_checked_against_the_newest_without_the_unknown_key_che
     let errors = read.result.unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert_eq!(errors[0].field_path(), ["metadata", "schema"]);
-    assert_eq!(errors[0].kind, ErrorKind::InvalidValue("value_error"));
+    assert_eq!(errors[0].kind, ErrorKind::InvalidValue(ValueRule::Invalid));
     assert_eq!(
         errors[0].message,
         "unknown schema identifier: \"rule::7.0\"; checked against rule::1.1, the \
@@ -380,7 +380,7 @@ fn the_loader_refuses_what_is_not_a_revision_of_the_family() {
         else {
             panic!("{text:?} is not a mapping")
         };
-        assert_eq!(error.kind, ErrorKind::InvalidType(PydanticType::DictType));
+        assert_eq!(error.kind, ErrorKind::InvalidType(ExpectedType::Mapping));
         assert_eq!(error.field_path(), ["metadata"]);
         assert!(error.span.is_some());
     }

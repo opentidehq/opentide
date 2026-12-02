@@ -7,9 +7,12 @@
 //! nothing: [`defender`], [`elastic`] and [`sentinel`] hold a platform's conversion, and this module
 //! what the platforms share: the file name, the field errors that keep a rule from
 //! being imported, and the check that the YAML written loads as a rule.
+//! [`plan`] is what an import does with the rules a tenant listed: the files,
+//! the skips and the warnings, in order, for the command line to log and write.
 
 pub mod defender;
 pub mod elastic;
+pub mod plan;
 pub mod sentinel;
 
 use opentide_compile::json::{Json, Object};

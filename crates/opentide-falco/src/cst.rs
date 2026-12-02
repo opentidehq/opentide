@@ -13,6 +13,7 @@
 //! 20,000-term chain is not 20,000 levels deep.
 
 use crate::lexer::lex;
+use crate::parser::MODIFIERS;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Grammar, Input, LastParse, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
@@ -240,7 +241,7 @@ fn comparison(p: &mut Parser<'_>) {
     operand(p);
     match operator(p) {
         Operator::Unary => {}
-        Operator::Compare => value(p),
+        Operator::Compare(end) => value(p, end),
         Operator::List => list_value(p, true),
         Operator::Missing => p.error("expected an operator"),
     }
@@ -310,7 +311,8 @@ fn glue(p: &mut Parser<'_>, stop: TokenSet) -> bool {
 
 enum Operator {
     Unary,
-    Compare,
+    /// A string or number operator, which ends at the offset.
+    Compare(TextSize),
     List,
     Missing,
 }
@@ -322,7 +324,9 @@ fn operator(p: &mut Parser<'_>) -> Operator {
     if kind == K::Identifier.raw() {
         let (node, op) = match p.nth_text(0) {
             "exists" => (K::UnaryOperator, Operator::Unary),
-            w if COMPARISON_WORDS.contains(&w) => (K::ComparisonOperator, Operator::Compare),
+            w if COMPARISON_WORDS.contains(&w) => {
+                (K::ComparisonOperator, Operator::Compare(end_of_current(p)))
+            }
             w if LIST_WORDS.contains(&w) => (K::ListOperator, Operator::List),
             _ => return Operator::Missing,
         };
@@ -338,10 +342,11 @@ fn operator(p: &mut Parser<'_>) -> Operator {
     }
     let bang = text == "!";
     let m = p.start();
-    let end = end_of_current(p);
+    let mut end = end_of_current(p);
     p.bump();
     let touching = adjacent(p, end, K::Eq);
     if touching {
+        end = end_of_current(p);
         p.bump();
     }
     if bang && !touching {
@@ -351,36 +356,57 @@ fn operator(p: &mut Parser<'_>) -> Operator {
         return Operator::Missing;
     }
     m.complete(p, K::ComparisonOperator.raw());
-    Operator::Compare
+    Operator::Compare(end)
 }
 
-/// A string operator's right side: a value, or a modifier and a list.
-fn value(p: &mut Parser<'_>) {
+/// A string operator's right side, the operator ending at `op_end`: a value,
+/// or a modifier and a list.
+fn value(p: &mut Parser<'_>, op_end: TextSize) {
     if at(p, K::TransformerName) {
         call(p);
     } else if !p.eat(K::QuotedString.raw()) {
         let m = p.start();
-        if !glue(p, VALUE_STOP) {
+        if modifier_follows(p, op_end) {
+            p.bump();
+            m.complete(p, K::OperatorModifier.raw());
+            list_value(p, false);
+        } else if glue(p, VALUE_STOP) {
+            m.complete(p, K::BareString.raw());
+        } else {
             m.abandon(p);
             p.error("expected a value");
-            return;
-        }
-        // libsinsp reads a modifier only when a list or a list name follows.
-        let modifier =
-            at(p, K::LParen) || (at(p, K::Identifier) && !word(p, "and") && !word(p, "or"));
-        m.complete(
-            p,
-            if modifier {
-                K::OperatorModifier
-            } else {
-                K::BareString
-            }
-            .raw(),
-        );
-        if modifier {
-            list_value(p, false);
         }
     }
+}
+
+/// libsinsp's `lex_str_op_modifier`, `list_value_follows` and
+/// `bool_keyword_follows`: the current token is a modifier when a blank
+/// comes before and after it and a list or a list's name follows that is not
+/// a boolean keyword. Anything else is a value, and a word after it ends the
+/// condition (libsinsp: `unexpected token`).
+fn modifier_follows(p: &Parser<'_>, op_end: TextSize) -> bool {
+    let (Some(at_word), Some(next)) = (p.current_range(), p.nth_range(1)) else {
+        return false;
+    };
+    word_in(p, MODIFIERS)
+        && at_word.start() > op_end
+        && next.start() > at_word.end()
+        && (p.nth(1) == K::LParen.raw()
+            || (p.nth_text(1).starts_with(|c: char| c.is_ascii_alphabetic())
+                && !bool_keyword(p.nth_text(1))))
+}
+
+fn word_in(p: &Parser<'_>, words: &[&str]) -> bool {
+    p.nth(0) == K::Identifier.raw() && words.contains(&p.nth_text(0))
+}
+
+/// Whether `text` starts with `and`, `or` or `not` and no letter, digit or
+/// underscore-free boundary follows (`bool_keyword_follows`: `not_a` counts).
+fn bool_keyword(text: &str) -> bool {
+    ["and", "or", "not"].iter().any(|kw| {
+        text.strip_prefix(kw)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
+    })
 }
 
 /// A list: `(a, b)`, or a list's name; after a list operator also a transformer.

@@ -18,7 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
-use crate::error::{ErrorKind, PydanticType};
+use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::from_node::Context;
 use crate::node::{Node, Value};
 use crate::objects::platform::{get, is_map, platform_block, present};
@@ -174,7 +174,7 @@ pub fn minimum_engine_version(node: &Node, cx: &mut Context) -> Option<Option<i6
         Value::Int(value) if value >= 0 => Some(Some(value)),
         Value::Int(_) => {
             cx.error_with(
-                ErrorKind::InvalidValue("greater_than_equal"),
+                ErrorKind::InvalidValue(ValueRule::BelowMinimum),
                 "Input should be greater than or equal to 0",
                 node,
                 &[("ge", "0".to_owned())],
@@ -183,7 +183,7 @@ pub fn minimum_engine_version(node: &Node, cx: &mut Context) -> Option<Option<i6
         }
         _ => {
             cx.error(
-                ErrorKind::InvalidType(PydanticType::IntType),
+                ErrorKind::InvalidType(ExpectedType::Integer),
                 crate::from_node::messages::INT_TYPE,
                 node,
             );
@@ -358,7 +358,11 @@ pub fn exception_values(
 fn report_at(cx: &mut Context, path: &[usize], null: &Node) {
     match path.split_first() {
         Some((index, rest)) => cx.at_index(*index, |cx| report_at(cx, rest, null)),
-        None => cx.error(ErrorKind::InvalidValue("value_error"), NULL_VALUE, null),
+        None => cx.error(
+            ErrorKind::InvalidValue(ValueRule::Invalid),
+            NULL_VALUE,
+            null,
+        ),
     }
 }
 

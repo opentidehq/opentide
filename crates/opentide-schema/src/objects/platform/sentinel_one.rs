@@ -8,7 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::FromNode;
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, ValueRule};
 use crate::from_node::Context;
 use crate::node::{Node, Value};
 use crate::objects::platform::{literal_enum, platform_block};
@@ -219,7 +219,7 @@ impl FromNode for TreatAsThreat {
             _ => {}
         }
         cx.error_with(
-            ErrorKind::InvalidValue("literal_error"),
+            ErrorKind::InvalidValue(ValueRule::NotLiteral),
             format!("Input should be {TREAT_AS_THREAT_EXPECTED}"),
             node,
             &[("expected", TREAT_AS_THREAT_EXPECTED.to_owned())],

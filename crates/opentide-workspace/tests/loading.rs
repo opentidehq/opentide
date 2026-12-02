@@ -1260,4 +1260,31 @@ mod loading {
             PathBuf::from("/ws/.opentide/configurations")
         );
     }
+    /// The configuration is compared as a tree, not as JSON (#2502): the
+    /// order of `[metaschemas]` is the order of the families, and a JSON
+    /// object has none.
+    #[test]
+    fn a_reordered_metaschemas_table_is_a_changed_configuration() {
+        let paths = |first: &str, second: &str| {
+            format!("[metaschemas]\n{first} = \"{first}\"\n{second} = \"{second}\"\n")
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        fs.write(
+            "/ws/.opentide/configurations/paths.toml",
+            paths("rule", "threat"),
+        );
+        let workspace = open(&fs);
+        assert!(!workspace.configuration_changed());
+        fs.write(
+            "/ws/.opentide/configurations/paths.toml",
+            paths("threat", "rule"),
+        );
+        assert!(workspace.configuration_changed());
+        fs.write(
+            "/ws/.opentide/configurations/paths.toml",
+            paths("rule", "threat"),
+        );
+        assert!(!workspace.configuration_changed());
+    }
 }

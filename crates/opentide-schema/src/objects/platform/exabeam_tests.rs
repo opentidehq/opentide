@@ -77,7 +77,7 @@ fn errors(block: &Json) -> Vec<(String, Vec<String>)> {
         .iter()
         .map(|error| {
             (
-                error.kind.pydantic_type().unwrap_or_default().to_owned(),
+                error.kind.name().unwrap_or_default().to_owned(),
                 error.field_path(),
             )
         })
@@ -495,7 +495,7 @@ fn a_model_dump_validates_again() {
 fn an_unknown_key_fails_load() {
     assert_eq!(
         errors(&block(&json!({"tags": ["x"]}))),
-        vec![pair("extra_forbidden", &["tags"])]
+        vec![pair("unknown_key", &["tags"])]
     );
 }
 
@@ -503,7 +503,7 @@ fn an_unknown_key_fails_load() {
 fn status_is_required() {
     let mut without = base();
     without.as_object_mut().map(|map| map.remove("status"));
-    assert_eq!(errors(&without), vec![pair("missing", &["status"])]);
+    assert_eq!(errors(&without), vec![pair("missing_field", &["status"])]);
 }
 
 #[test]
@@ -639,7 +639,7 @@ fn nested_unknown_keys_fail_as_unknown_keys_at_their_path() {
     for (keys, path) in cases {
         assert_eq!(
             errors(&block(&keys)),
-            vec![pair("extra_forbidden", &path)],
+            vec![pair("unknown_key", &path)],
             "{keys}"
         );
     }

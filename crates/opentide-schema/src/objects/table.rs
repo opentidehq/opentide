@@ -54,7 +54,7 @@ fn convert(family: &str, document: &Document) -> Json {
 
 fn error_json(error: &SchemaError) -> Json {
     json!({
-        "type": error.kind.pydantic_type(),
+        "type": crate::python::sdk_error_type(error.kind),
         "field_path": error.field_path(),
         "msg": error.message,
         "input": error.input,

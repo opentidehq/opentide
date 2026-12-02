@@ -26,7 +26,7 @@ use indexmap::IndexMap;
 use opentide_compile::Json as CJson;
 use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{DeployError, Deployer, Operation, TenantContext};
+use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
@@ -501,38 +501,7 @@ fn deploy(
 
 // ---------------------------------------------------------------- sending
 
-/// The tenant's table with each `setup` string that names a variable
-/// (`$NAME`, `${NAME}`) replaced by what the variable holds, for the compile
-/// crates, which are I/O-free and read the raw table: without this a
-/// CrowdStrike `customer_id` or a SentinelOne `site_id` written as `$NAME`
-/// went into the body as the text `$NAME` (#1721).
-///
-/// The values come from the connection's [`Tenant`], resolved the way the
-/// connectors resolve them. A reference whose variable is unset is the
-/// [`ConnectorError::MissingCredential`] that names the variable (never a
-/// value, never the literal); the caller fails the rule with it. The copy
-/// holds secrets: it goes to the compile and nowhere else, and everything
-/// the compile writes into a body is redacted from the log like the rest of
-/// the tenant's values.
-fn resolved_table(table: &CJson, tenant: &Tenant) -> Result<CJson, ConnectorError> {
-    let mut resolved = table.clone();
-    let Some(setup) = resolved.get_mut("setup").and_then(CJson::as_object_mut) else {
-        return Ok(resolved);
-    };
-    let keys: Vec<String> = setup
-        .iter()
-        .filter(|(_, value)| matches!(value, CJson::Str(text) if text.starts_with('$')))
-        .map(|(key, _)| key.clone())
-        .collect();
-    for key in keys {
-        // `ssl` is read by the connection, not here: it holds no entry.
-        if tenant.setup.contains_key(&key) {
-            let value = tenant.secret(&key)?.expose().to_owned();
-            setup.insert(key, CJson::Str(value));
-        }
-    }
-    Ok(resolved)
-}
+use opentide_connectors::deploy::resolved_table;
 
 /// `create`, `update` or `delete`: what a planned change does.
 fn action_verb(action: &Planned) -> &'static str {
@@ -1512,18 +1481,7 @@ pub fn shard_path(workspace: &Path, uuid: &str) -> PathBuf {
     ))
 }
 
-/// The operation a planned action sends, and the remote id it names: an
-/// update of a rule whose strategy disables it is a disable.
-fn operation_of(action: &Planned, strategy: StatusStrategy) -> (Operation, Option<&str>) {
-    match action {
-        Planned::Create => (Operation::Create, None),
-        Planned::Update(id) if strategy == StatusStrategy::Disablement => {
-            (Operation::Disable, Some(id.as_str()))
-        }
-        Planned::Update(id) => (Operation::Update, Some(id.as_str())),
-        Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
-    }
-}
+use opentide_connectors::deploy::operation_of;
 
 #[cfg(test)]
 mod tests {

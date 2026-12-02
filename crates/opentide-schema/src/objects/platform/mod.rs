@@ -406,7 +406,7 @@ pub struct NamedCheck {
     pub run: fn(&Node) -> BTreeSet<&'static str>,
     /// For a check that places each code (graylog-1.0 and the platforms after
     /// it): its findings, each reported as its own error typed by its code at
-    /// its path. `None` reports the codes as one `value_error` on the block.
+    /// its path. `None` reports the codes as one `invalid_value` on the block.
     pub findings: Option<fn(&Node) -> Vec<Finding>>,
 }
 
@@ -461,7 +461,7 @@ pub const NAMED_CHECKS: [NamedCheck; 5] = [
 /// ([`graylog::constraint_codes`]), Exabeam's ([`exabeam::constraint_codes`]),
 /// Microsoft Defender's ([`microsoft_defender::CONSTRAINT_CODES`]), HarfangLab's
 /// ([`harfanglab::CONSTRAINT_CODES`]), Microsoft Sentinel's ([`sentinel::CONSTRAINT_CODES`]) and Google
-/// SecOps' ([`google_secops::CONSTRAINT_CODES`], but `extra_forbidden`, which
+/// SecOps' ([`google_secops::CONSTRAINT_CODES`], but `unknown_key`, which
 /// its model reports as an unknown key), then Datadog's
 /// ([`datadog::constraint_codes`]). `validate` attributes a finding
 /// under one of them to its `schema` check, which runs the models. The other
@@ -480,7 +480,7 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
         .chain(
             google_secops::CONSTRAINT_CODES
                 .into_iter()
-                .filter(|code| *code != "extra_forbidden"),
+                .filter(|code| *code != "unknown_key"),
         )
 }
 
@@ -550,7 +550,7 @@ pub fn codes_message(model: &str, codes: &BTreeSet<&str>) -> String {
 /// Runs the named check of `model` on a block's raw node as a `mode="before"`
 /// model validator: a block without `status` is left to the field (a missing
 /// status is "Field required", as on the other platforms); codes found are one
-/// `value_error` on the block, and the block's fields are not converted.
+/// `invalid_value` on the block, and the block's fields are not converted.
 pub(crate) fn before(model: &'static str, node: &Node, cx: &mut Context) -> bool {
     let Some(check) = NAMED_CHECKS.iter().find(|check| check.model == model) else {
         return true;

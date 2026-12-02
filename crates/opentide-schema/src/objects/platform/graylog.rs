@@ -4,7 +4,7 @@
 //! `field_path` the specification fixes for it.
 //!
 //! Unlike the Elastic and Sysdig checks, which report their codes as one
-//! `value_error` on the block, each finding is its own error, typed by its
+//! `invalid_value` on the block, each finding is its own error, typed by its
 //! code ([`crate::error::ErrorKind::Constraint`]), so `validate` and the editor
 //! name the same finding at the same key.
 //!

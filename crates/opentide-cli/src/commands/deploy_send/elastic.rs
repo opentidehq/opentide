@@ -3,9 +3,7 @@
 
 use opentide_compile::Json as CJson;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{
-    DeployError, DeployOutcome, DeployRequest, DeployScope, Operation,
-};
+use opentide_connectors::connector::{DeployError, DeployOutcome, DeployRequest, DeployScope};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
@@ -210,14 +208,11 @@ impl Sender<'_, '_> {
         tenant_state: &mut ElasticTenant,
         batch: &Batch,
     ) -> Result<DeployRequest, String> {
-        use opentide_compile::compiler::{Compiler, Elastic};
+        use opentide_connectors::deploy::{BuildError, elastic_request, elastic_suppression};
         let tenant = batch.tenant.name.as_str();
-        let block = opentide_compile::preview::config_dump(PlatformId::Elastic, raw);
         if strategy != StatusStrategy::Deletion
             && tenant_state.suppression_off
-            && block
-                .get("suppression")
-                .is_some_and(|value| !value.is_null())
+            && elastic_suppression(raw)
             && !tenant_state.warned_rules.contains(&rule.uuid)
         {
             self.warned = true;
@@ -229,46 +224,18 @@ impl Sender<'_, '_> {
             );
             tenant_state.warned_rules.push(rule.uuid.clone());
         }
-        let compiled = if strategy == StatusStrategy::Deletion {
-            None
-        } else {
-            match Elastic::compile(self.compile, rule, Some(&batch.table)) {
-                Ok(compiled) => Some(compiled),
-                Err(error) => {
-                    return Err(format!("Rule {} ({}): {error}", rule.uuid, rule.name));
+        let built = elastic_request(self.compile, rule, &batch.table, strategy).map_err(
+            |error| match error {
+                BuildError::Compile(error) => {
+                    format!("Rule {} ({}): {error}", rule.uuid, rule.name)
                 }
-            }
-        };
-        let non_enterprise = strategy != StatusStrategy::Deletion
-            && opentide_compile::elastic::rule_techniques(self.compile, rule)
-                .iter()
-                .any(|id| {
-                    self.compile
-                        .attack
-                        .name(id)
-                        .is_some_and(opentide_compile::attack::non_enterprise)
-                });
-        if non_enterprise {
+                other => other.to_string(),
+            },
+        )?;
+        if built.non_enterprise {
             self.warned = true;
         }
-        Ok(match compiled {
-            None => DeployRequest::delete(rule.uuid.clone()),
-            Some(compiled) => {
-                // The body the dry run shows for it.
-                let body = Elastic::body(&compiled);
-                let operation = if strategy == StatusStrategy::Disablement {
-                    Operation::Disable
-                } else {
-                    Operation::Update
-                };
-                match serde_json::to_vec(&body) {
-                    Ok(body) => DeployRequest::new(rule.uuid.clone(), operation, body),
-                    Err(error) => {
-                        return Err(format!("the compiled rule is not JSON: {error}"));
-                    }
-                }
-            }
-        })
+        Ok(built.request)
     }
 
     /// The Elasticsearch checks' warnings of an Elastic deploy, failed or not.

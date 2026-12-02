@@ -14,7 +14,7 @@ use opentide_connectors::connector::{
     CodedError, Operation, QueryRequest, QueryRunner, TenantContext, TimeWindow,
 };
 use opentide_connectors::connector::{
-    DeployError, DeployRequest, DeployScope, Deployer, LiveValidator,
+    DeployError, DeployRequest, DeployScope, Deployer, LiveValidator, TenantState,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::graylog::{
@@ -1077,7 +1077,7 @@ fn basic(text: &str) -> String {
     out
 }
 
-/// `request` through [`Graylog::on_version`] 7.2.0, to a stand-in that
+/// `request` on a tenant whose version, 7.2.0, was read already, to a stand-in that
 /// `mount` sets up: the outcome and the requests sent.
 fn deploy_on_7_2(
     mount: impl FnOnce(&MockServer, &tokio::runtime::Runtime),
@@ -1095,7 +1095,11 @@ fn deploy_on_7_2(
         http: &http,
         cancel: &cancel,
     };
-    let outcome = runtime.block_on(Graylog::on_version(Version(7, 2, 0)).deploy(cx, request));
+    // The request carries the version a `begin` read, as the sender's do.
+    let request = request
+        .clone()
+        .with_state(TenantState::of(Version(7, 2, 0)));
+    let outcome = runtime.block_on(Graylog::new().deploy(cx, &request));
     (
         outcome,
         runtime.block_on(server.received_requests()).unwrap(),
@@ -1137,6 +1141,85 @@ fn the_platform_on_a_known_version_reads_none_and_names_the_definition_created()
     );
     let paths: Vec<&str> = requests.iter().map(|r| r.url.path()).collect();
     assert_eq!(paths, ["/api/search/validate", "/api/events/definitions"]);
+}
+
+/// A tenant begun through the platform's deployer is read once: the state is
+/// the version, and a rule deployed on a request that carries it asks no
+/// version again (#1954), where the same request without it reads it first.
+#[test]
+fn a_begun_tenant_hands_its_version_to_the_deploys_that_follow() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/system"))
+            .respond_with(version("7.1.0"))
+            .mount(&server)
+            .await;
+        mount_validate(&server, ok_verdict()).await;
+        Mock::given(method("POST"))
+            .and(path("/api/events/definitions"))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(serde_json::json!({"id": DEFINITION_ID})),
+            )
+            .mount(&server)
+            .await;
+    });
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = Graylog::new();
+    let state = runtime.block_on(platform.begin(cx)).unwrap();
+    assert_eq!(state.get::<Version>(), Some(&Version(7, 1, 0)));
+    assert_eq!(TenantState::none().get::<Version>(), None);
+    let body = serde_json::to_vec(&compile::create_body(&definition(Version(7, 1, 0)))).unwrap();
+    for _ in 0..2 {
+        let request =
+            DeployRequest::new("rule", Operation::Create, body.clone()).with_state(state.clone());
+        let outcome = runtime.block_on(platform.deploy(cx, &request)).unwrap();
+        assert_eq!(outcome.remote_id.as_deref(), Some(DEFINITION_ID));
+    }
+    let systems = runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/api/system")
+        .count();
+    assert_eq!(systems, 1, "the version is read by `begin`, once");
+}
+
+/// A tenant whose version Graylog refuses is not begun: the failure is the
+/// tenant's, with the read's code, and no rule is sent.
+#[test]
+fn a_tenant_whose_version_read_fails_is_not_begun() {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/system"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(serde_json::json!({"type": "ApiError", "message": "no"})),
+            )
+            .mount(&server)
+            .await;
+    });
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let error = runtime.block_on(Graylog::new().begin(cx)).unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure.code, "graylog_forbidden");
+    assert_eq!(
+        runtime.block_on(server.received_requests()).unwrap().len(),
+        1
+    );
 }
 
 /// A rule Graylog refuses fails alone, with Graylog's code, status and
@@ -1319,9 +1402,10 @@ fn an_unconfirmed_create_names_the_rules_own_tag() {
         DEFINITION_ID,
         Operation::Update,
         serde_json::to_vec(&compile::create_body(&compiled)).unwrap(),
-    );
+    )
+    .with_state(TenantState::of(Version(7, 2, 0)));
     let error = runtime
-        .block_on(Graylog::on_version(Version(7, 2, 0)).deploy(cx, &request))
+        .block_on(Graylog::new().deploy(cx, &request))
         .unwrap_err();
     assert_eq!(error.failure.code, "graylog_create_unconfirmed");
     assert!(

@@ -702,9 +702,14 @@ impl RootChecks {
                 .filter(|path| !known.contains(path))
                 .map(Change::changed),
         );
-        changes.push(Change::changed(
-            root.join(".opentide").join("configurations"),
-        ));
+        // A configuration change lists and indexes every object again, and
+        // holds the old index beside the new one while it does (#2458): named
+        // only when the files merge to something else than the workspace read.
+        if workspace.configuration_changed() {
+            changes.push(Change::changed(
+                root.join(".opentide").join("configurations"),
+            ));
+        }
         changes
     }
 
@@ -2114,6 +2119,70 @@ mod tests {
         );
         assert_eq!(*found, *fresh);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The workspace of `root` for a client that watches no files, loaded on
+    /// its thread and waited for, and the checks of it after `during` ran
+    /// (the disk changing after the load read it) and one batch of findings.
+    #[cfg(not(any(target_family = "wasm", fuzzing)))]
+    fn unwatched_resolutions(during: impl FnOnce(&Path)) -> usize {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+        let root = std::env::temp_dir().join(format!(
+            "opentide-unwatched-config-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("t")
+                .replace("::", "-")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+        let rule = root.join("objects/rules/a.yaml");
+        std::fs::copy(source.join("rules/rule-1.0.yaml"), &rule).unwrap();
+        let mut kept = RootChecks {
+            unwatched: true,
+            ..RootChecks::default()
+        };
+        kept.prefetch(&root);
+        while kept
+            .opening
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        during(&root);
+        kept.disk().forget();
+        let _ = kept.findings(&root, Buffers::default(), vec![rule], 1, 0);
+        let resolutions = kept.stats().unwrap().config_resolutions;
+        let _ = std::fs::remove_dir_all(&root);
+        resolutions
+    }
+
+    /// #2458: a client that watches no files is not told the configuration
+    /// changed when it did not: the workspace its load made is kept as it is,
+    /// not listed and indexed again (which held two indexes at once and
+    /// raised the first diagnostics' peak memory by a tenth).
+    #[cfg(all(debug_assertions, not(any(target_family = "wasm", fuzzing))))]
+    #[test]
+    fn an_unchanged_configuration_is_not_resolved_again_after_the_load() {
+        assert_eq!(unwatched_resolutions(|_| {}), 1);
+    }
+
+    /// #2320 beside #2458: a configuration file written after the load read
+    /// the folder is still resolved again.
+    #[cfg(all(debug_assertions, not(any(target_family = "wasm", fuzzing))))]
+    #[test]
+    fn a_configuration_written_while_the_load_ran_is_resolved_again() {
+        let resolutions = unwatched_resolutions(|root| {
+            std::fs::write(
+                root.join(".opentide/configurations/visibility.toml"),
+                "[[logsources]]\nname = \"Other_CL\"\ndescription = \"Other\"\nsystem = \"sentinel\"\n",
+            )
+            .unwrap();
+        });
+        assert_eq!(resolutions, 2);
     }
 
     /// #1777: a file that comes below a family's folder (no object: the
