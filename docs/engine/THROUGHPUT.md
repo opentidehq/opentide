@@ -237,3 +237,19 @@ None of these parsers was run here.
   Whether a generated parser's fixed cost per call (building the lexer, the parser and their caches)
   outweighs opentide's per-call floor (5 to 30 µs to parse a short query) is a hypothesis each
   language's comparison tests, not a result.
+
+## What raised the counts before #2505 recorded them
+
+#2505 re-recorded 41 counts that had risen by up to 3.0% inside the gate's tolerance. #2507 traced
+each rise to a push with the Throughput job's table (every push to `development` prints every count,
+stable to about 0.01%) and reproduced the two largest on the recording host with callgrind.
+
+| Count | Rise | Push | Verdict |
+|---|---|---|---|
+| datadog `analyze_*` | +2.6% | #2112 (editor hooks on `QueryEngine`) | Not intended: no analysis code changed, the build inlined the walk differently, and `walk_once` copied every element twice. Recovered by `walk_once` (-2.3%, and esql, kql, kuery, lucene, falco -0.5% to -2.2%) |
+| kql `parse_external` | +1.56% | #2275 (reserved words as names) | A binary search per bare name. Recovered 1.1% by skipping names that cannot be reserved; the rest is the check |
+| esql `parse_*` | +1.1% | #2126 (`clippy::string_slice`) | Intended: the checked slice replaces a panic on user text (#1946) |
+| kql `parse_*` | +0.7% | #2123 (`clippy::string_slice`) | Intended, as #2126 |
+| esql `parse_*` | +0.5% | #2020 (migration scaffolding removed) | Code layout; no code on the path changed |
+| datadog `analyze_*` | +0.4% / +0.3% | #2244 (typed AST), #2484 | Intended: the accessors step instead of collecting |
+| esql `parse_corpus`, kql `parse_external` | +0.9%, +0.2% | #1868 (the unified core landed, 5,069 commits) | Within the tolerance at the landing; not bisected inside it |

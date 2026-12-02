@@ -142,7 +142,8 @@ pub trait WriteFs: FileSystem {
     /// only while it still holds `before`. The new bytes go to a temporary
     /// file in the same folder, given the original's permissions, which is
     /// then renamed over it: a write that fails partway leaves the original
-    /// whole.
+    /// whole. A filesystem on disk flushes the file and then its folder, so
+    /// the replace survives a crash (a user's file is not lost to one).
     ///
     /// # Errors
     ///
@@ -301,7 +302,13 @@ impl WriteFs for OsFs {
         if std::fs::read(&target)? != before {
             return Err(WriteError::Changed);
         }
-        Ok(write_atomically(&target, after)?)
+        write_atomically(&target, after)?;
+        // The new bytes were flushed with the temporary file; the folder is
+        // flushed too, so the rename survives a crash, as `write_durable`'s.
+        if let Some(parent) = target.parent() {
+            sync_dir(parent);
+        }
+        Ok(())
     }
 
     fn rename_file(&self, from: &Path, to: &Path) -> io::Result<()> {
