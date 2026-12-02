@@ -422,90 +422,111 @@ fn payload(args: &Args, cx: &Context<'_>) -> Payload {
     shared(args, cx, &workspace, &sharing).redacted(&secrets)
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
+/// The refusal for a sharing configuration with errors.
+fn config_failure(sharing: &Sharing) -> Payload {
+    let mut payload = Payload::result(
+        preflight_message("sharing_config"),
+        1,
+        "failed",
+        sharing.warnings(),
+    );
+    payload.put("preflight", Json::str("sharing_config"));
+    payload.put(
+        "issues",
+        Json::Array(
+            sharing
+                .errors()
+                .iter()
+                .map(|issue| Json::str(&issue.message))
+                .collect(),
+        ),
+    );
+    payload
+}
+
+/// The refusal of `--changed` outside a push CI run: not on CI, or on a
+/// pull request.
+fn changed_refusal(args: &Args, cx: &Context<'_>, sharing: &Sharing) -> Option<Payload> {
+    let env_get = |name: &str| cx.env.get(name).map(str::to_owned);
+    let ci = opentide_compile::git::ci(&env_get);
+    let problem = if ci == opentide_compile::git::Ci::Local {
+        args.since.is_none().then_some("changed_outside_ci")
+    } else if opentide_compile::git::is_change_request(ci, &env_get) {
+        Some("changed_on_pull_request")
+    } else {
+        None
+    };
+    problem.map(|problem| Payload::preflight(problem, sharing, &[], None))
+}
+
+/// The usage error for a `--target` that is not configured.
+fn unknown_target(args: &Args, sharing: &Sharing) -> Option<Payload> {
+    let names: Vec<&str> = sharing
+        .blocks
+        .iter()
+        .map(|block| block.name.as_str())
+        .collect();
+    let missing = args
+        .targets
+        .iter()
+        .find(|name| !names.contains(&name.as_str()))?;
+    let listed = if names.is_empty() {
+        "none configured".to_owned()
+    } else {
+        names.join(", ")
+    };
+    let mut payload = Payload::usage(
+        &format!(
+            "Unknown sharing target {}. Configured targets: {listed}.",
+            opentide_schema::configuration::repr::quote(missing)
+        ),
+        USAGE_INVALID_CHOICE,
+        "--target",
+    );
+    payload.put("preflight", Json::str("scope_no_match"));
+    payload.put("records", Json::Array(Vec::new()));
+    payload.warnings = sharing.warnings();
+    payload.failure_suggestion =
+        opentide_core::suggest::closest(missing, names.iter().copied()).map(str::to_owned);
+    Some(payload)
+}
+
+/// What a run that selects no destination answers.
+fn no_destination(args: &Args, sharing: &Sharing) -> Payload {
+    if args.changed && args.mode == Mode::Push && args.targets.is_empty() {
+        return Payload::quiet(NO_ENABLED_TARGET, sharing);
+    }
+    if sharing.blocks.is_empty() {
+        let mut payload = Payload::preflight("scope_no_match", sharing, &[], Some(NO_TARGET));
+        payload.put("advice", Json::str(ADD_TARGET));
+        return payload;
+    }
+    Payload::preflight("scope_no_match", sharing, &[], None)
+}
+
 fn shared(args: &Args, cx: &Context<'_>, workspace: &Workspace, sharing: &Sharing) -> Payload {
     if !sharing.errors().is_empty() {
-        let mut payload = Payload::result(
-            preflight_message("sharing_config"),
-            1,
-            "failed",
-            sharing.warnings(),
-        );
-        payload.put("preflight", Json::str("sharing_config"));
-        payload.put(
-            "issues",
-            Json::Array(
-                sharing
-                    .errors()
-                    .iter()
-                    .map(|issue| Json::str(&issue.message))
-                    .collect(),
-            ),
-        );
-        return payload;
+        return config_failure(sharing);
     }
     if args.mode == Mode::Targets {
         return targets_payload(sharing);
     }
-    let env_get = |name: &str| cx.env.get(name).map(str::to_owned);
-    if args.changed && args.mode == Mode::Push {
-        let ci = opentide_compile::git::ci(&env_get);
-        let problem = if ci == opentide_compile::git::Ci::Local {
-            args.since.is_none().then_some("changed_outside_ci")
-        } else if opentide_compile::git::is_change_request(ci, &env_get) {
-            Some("changed_on_pull_request")
-        } else {
-            None
-        };
-        if let Some(problem) = problem {
-            return Payload::preflight(problem, sharing, &[], None);
-        }
+    if args.changed
+        && args.mode == Mode::Push
+        && let Some(payload) = changed_refusal(args, cx, sharing)
+    {
+        return payload;
     }
     let effective = if args.dry_run && args.mode == Mode::Push {
         Mode::Preview
     } else {
         args.mode
     };
-    let names: Vec<&str> = sharing
-        .blocks
-        .iter()
-        .map(|block| block.name.as_str())
-        .collect();
-    if let Some(missing) = args
-        .targets
-        .iter()
-        .find(|name| !names.contains(&name.as_str()))
-    {
-        let listed = if names.is_empty() {
-            "none configured".to_owned()
-        } else {
-            names.join(", ")
-        };
-        let mut payload = Payload::usage(
-            &format!(
-                "Unknown sharing target {}. Configured targets: {listed}.",
-                opentide_schema::configuration::repr::quote(missing)
-            ),
-            USAGE_INVALID_CHOICE,
-            "--target",
-        );
-        payload.put("preflight", Json::str("scope_no_match"));
-        payload.put("records", Json::Array(Vec::new()));
-        payload.warnings = sharing.warnings();
-        payload.failure_suggestion =
-            opentide_core::suggest::closest(missing, names.iter().copied()).map(str::to_owned);
+    if let Some(payload) = unknown_target(args, sharing) {
         return payload;
     }
     let Some(selected) = select_blocks(&sharing.blocks, &args.targets) else {
-        if args.changed && args.mode == Mode::Push && args.targets.is_empty() {
-            return Payload::quiet(NO_ENABLED_TARGET, sharing);
-        }
-        if sharing.blocks.is_empty() {
-            let mut payload = Payload::preflight("scope_no_match", sharing, &[], Some(NO_TARGET));
-            payload.put("advice", Json::str(ADD_TARGET));
-            return payload;
-        }
-        return Payload::preflight("scope_no_match", sharing, &[], None);
+        return no_destination(args, sharing);
     };
     let documents = document::catalogue(workspace);
     let nested: Vec<String> = super::generate::nested_warning(workspace)

@@ -1662,7 +1662,6 @@ fn vulnerability_lookup() -> (String, Arc<Mutex<Vec<String>>>) {
 /// The page's CVE parts are opentide 0.28.1's, byte for byte, on the same
 /// stand-in.
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn docs_with_cve_details_fetch_each_record() {
     let scratch = tempfile::tempdir().unwrap();
     let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
@@ -1693,11 +1692,32 @@ fn docs_with_cve_details_fetch_each_record() {
         ),
         "{page}"
     );
+    assert_cve_section(&page);
+    // GCVE-0-2024-3094 is CVE-2024-3094: one row, one request each; a CVE
+    // the instance does not know has no EPSS request.
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "GET /api/vulnerability/CVE-2023-4966?with_linked=true HTTP/1.1",
+            "GET /api/epss/CVE-2023-4966 HTTP/1.1",
+            "GET /api/vulnerability/CVE-2024-3094?with_linked=true HTTP/1.1",
+            "GET /api/epss/CVE-2024-3094 HTTP/1.1",
+            "GET /api/vulnerability/CVE-2024-9999?with_linked=true HTTP/1.1",
+        ]
+    );
+    assert_cve_pages_without_details(&ws);
+    assert_eq!(seen.lock().unwrap().len(), 5);
+}
+
+/// Where the bundled documentation.toml's
+/// `default_db_link` places them.
+const CVE_PAGES: &str = "https://vulnerability.circl.lu/vuln/";
+
+/// The page's CVE section, as the stand-in Vulnerability-Lookup fills it.
+fn assert_cve_section(page: &str) {
     let section = &page[page.find("## CVE").unwrap()..];
     // The CVE section ends where the next one, Detection coverage, begins.
     let section = &section[..section.find("\n## Detection coverage").unwrap()];
-    // The bundled documentation.toml's `default_db_link` places the pages.
-    const PAGES: &str = "https://vulnerability.circl.lu/vuln/";
     assert_eq!(
         section,
         format!(
@@ -1705,15 +1725,15 @@ fn docs_with_cve_details_fetch_each_record() {
              which aggregates CVE, GHSA, CSAF, NVD, and related feeds.\n\n\
              | Identifier | Severity | EPSS | Exploitation | Weakness | Published |\n\
              | --- | --- | --- | --- | --- | --- |\n\
-             | [CVE-2023-4966]({PAGES}CVE-2023-4966) | **9.4** CRITICAL<br>CVSS 3.1 | 94.3%<br>top 0.3% \
+             | [CVE-2023-4966]({CVE_PAGES}CVE-2023-4966) | **9.4** CRITICAL<br>CVSS 3.1 | 94.3%<br>top 0.3% \
              | **Known exploited**<br>CISA KEV, 2023-10-18 \
              | [CWE-119](https://cwe.mitre.org/data/definitions/119.html) Improper Restriction of \
              Operations within the Bounds of a Memory Buffer | 2023-10-10 |\n\
-             | [CVE-2024-3094]({PAGES}CVE-2024-3094) | **10.0** CRITICAL<br>CVSS 3.1 | - \
+             | [CVE-2024-3094]({CVE_PAGES}CVE-2024-3094) | **10.0** CRITICAL<br>CVSS 3.1 | - \
              | None reported<br>CISA SSVC \
              | [CWE-506](https://cwe.mitre.org/data/definitions/506.html) Embedded Malicious Code \
              | 2024-03-29 |\n\
-             | [CVE-2024-9999]({PAGES}CVE-2024-9999) | - | - | - | - | Not found in Vulnerability-Lookup. |\n\n\
+             | [CVE-2024-9999]({CVE_PAGES}CVE-2024-9999) | - | - | - | - | Not found in Vulnerability-Lookup. |\n\n\
              - **CVE-2023-4966**: Unauthenticated sensitive information disclosure. Affects Citrix \
              NetScaler ADC, Citrix NetScaler Gateway. Vector \
              `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:L`.\n\
@@ -1727,32 +1747,24 @@ fn docs_with_cve_details_fetch_each_record() {
              Known Exploited Vulnerabilities catalog, else its SSVC assessment.*\n"
         )
     );
-    // GCVE-0-2024-3094 is CVE-2024-3094: one row, one request each; a CVE
-    // the instance does not know has no EPSS request.
-    assert_eq!(
-        *seen.lock().unwrap(),
-        [
-            "GET /api/vulnerability/CVE-2023-4966?with_linked=true HTTP/1.1",
-            "GET /api/epss/CVE-2023-4966 HTTP/1.1",
-            "GET /api/vulnerability/CVE-2024-3094?with_linked=true HTTP/1.1",
-            "GET /api/epss/CVE-2024-3094 HTTP/1.1",
-            "GET /api/vulnerability/CVE-2024-9999?with_linked=true HTTP/1.1",
-        ]
-    );
+}
+
+/// The pages with the instance unreachable, and with the details turned off.
+fn assert_cve_pages_without_details(ws: &Path) {
     // An instance that cannot be reached: each row says so, and no warning.
     std::fs::write(
         ws.join(".opentide/configurations/documentation.toml"),
         "[cve]\nbase_url = \"http://127.0.0.1:1\"\ntimeout = 2\n",
     )
     .unwrap();
-    let (code, stdout) = run_at(&ws, &["--json", "generate", "docs", "threats"]);
+    let (code, stdout) = run_at(ws, &["--json", "generate", "docs", "threats"]);
     assert_eq!(code, 0, "{stdout}");
     let page = std::fs::read_to_string(ws.join("docs/threats/simulated-actor.md")).unwrap();
     assert!(page.contains("\n| CVE | 3 CVEs |\n"), "{page}");
     assert!(!page.contains("exploited in the wild"), "{page}");
     assert!(
         page.contains(&format!(
-            "| [CVE-2023-4966]({PAGES}CVE-2023-4966) | - | - | - | - | Details unavailable from \
+            "| [CVE-2023-4966]({CVE_PAGES}CVE-2023-4966) | - | - | - | - | Details unavailable from \
              Vulnerability-Lookup. |\n"
         )),
         "{page}"
@@ -1770,7 +1782,7 @@ fn docs_with_cve_details_fetch_each_record() {
         "[cve]\nretrieve_details = false\n",
     )
     .unwrap();
-    let (code, stdout) = run_at(&ws, &["--json", "generate", "docs"]);
+    let (code, stdout) = run_at(ws, &["--json", "generate", "docs"]);
     assert_eq!(code, 0, "{stdout}");
     let page = std::fs::read_to_string(ws.join("docs/threats/simulated-actor.md")).unwrap();
     assert!(
@@ -1778,7 +1790,6 @@ fn docs_with_cve_details_fetch_each_record() {
         "{page}"
     );
     assert!(page.contains("\n| CVE | 3 CVEs |\n"), "{page}");
-    assert_eq!(seen.lock().unwrap().len(), 5);
 }
 
 /// `[paths.core] docs_folder` (CoreTIDE's docs folder) is not a key of

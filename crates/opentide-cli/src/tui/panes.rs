@@ -10,7 +10,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::configuration::{
-    ConfigFile, ConfigFinding, ConfigurationView, HIDDEN, PlatformCard, Setting,
+    ConfigFile, ConfigFinding, ConfigurationView, Credential, HIDDEN, PlatformCard, Setting,
+    TenantCard,
 };
 use super::model::{Catalogue, Kind, LogSource, TechniqueCoverage, Undeclared, Visibility};
 
@@ -209,33 +210,11 @@ pub fn visibility_cells(row: VisibilityRow<'_>) -> [Line<'static>; 6] {
 }
 
 /// The highlighted row drilled into.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn visibility_detail(
     row: Option<VisibilityRow<'_>>,
     catalogue: &Catalogue,
     report: &Visibility,
 ) -> Vec<Line<'static>> {
-    let names = |uuids: &[String]| -> Vec<Span<'static>> {
-        if uuids.is_empty() {
-            return vec![Span::styled("none", dim())];
-        }
-        let mut spans = Vec::new();
-        for (index, uuid) in uuids.iter().enumerate() {
-            if index > 0 {
-                spans.push(Span::raw(", "));
-            }
-            match catalogue.entries.get(uuid) {
-                Some(entry) => spans.push(Span::styled(entry.name.clone(), bold())),
-                None => spans.push(Span::styled(uuid.clone(), dim())),
-            }
-        }
-        spans
-    };
-    let labelled = |label: &str, uuids: &[String]| {
-        let mut spans = vec![Span::styled(label.to_owned(), bold())];
-        spans.extend(names(uuids));
-        Line::from(spans)
-    };
     match row {
         None => {
             if let Some(why) = &report.reads_unavailable {
@@ -249,89 +228,126 @@ pub fn visibility_detail(
                 dim(),
             )]
         }
-        Some(VisibilityRow::Undeclared(item)) => {
-            let mut lines = vec![
-                Line::from(vec![
-                    Span::styled(item.name.clone(), bold()),
-                    Span::styled(format!("  {}", item.system), dim()),
-                ]),
-                Line::styled(
-                    "Read by rules, declared by no log source",
-                    bold().fg(Color::Red),
-                ),
-            ];
-            if !item.system_declares {
-                lines.push(Line::styled(
-                    format!(
-                        "{} declares no log source, so the query checks do not warn about it.",
-                        item.system
-                    ),
-                    dim(),
-                ));
-            }
-            lines.push(labelled("Rules: ", &item.rules));
-            lines
+        Some(VisibilityRow::Undeclared(item)) => undeclared_detail(item, catalogue),
+        Some(VisibilityRow::Declared(source)) => declared_detail(source, catalogue),
+    }
+}
+
+/// `label` followed by the names of `uuids` (the UUID when the catalogue does
+/// not know it), `none` when there are none.
+fn labelled_names(label: &str, uuids: &[String], catalogue: &Catalogue) -> Line<'static> {
+    let mut spans = vec![Span::styled(label.to_owned(), bold())];
+    if uuids.is_empty() {
+        spans.push(Span::styled("none", dim()));
+    }
+    for (index, uuid) in uuids.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::raw(", "));
         }
-        Some(VisibilityRow::Declared(source)) => {
-            let mut lines = vec![
-                Line::from(vec![
-                    Span::styled(source.name.clone(), bold()),
-                    Span::styled(format!("  {}", source.system), dim()),
-                ]),
-                Line::styled(
-                    if source.description.is_empty() {
-                        "No description.".to_owned()
-                    } else {
-                        source.description.clone()
-                    },
-                    Style::new().add_modifier(Modifier::ITALIC),
-                ),
-            ];
-            if !source.tenants.is_empty() {
-                lines.push(Line::styled(
-                    format!("Tenants: {}", source.tenants.join(", ")),
-                    dim(),
-                ));
-            }
-            lines.push(labelled("Read by queries: ", &source.read_by));
-            lines.push(labelled("Rules through signals: ", &source.signal_rules));
-            lines.push(labelled("Objectives: ", &source.objectives));
-            if source.columns.is_empty() {
-                lines.push(Line::styled(
-                    "No columns declared: the column checks cannot run on this source.",
-                    yellow(),
-                ));
-            } else {
-                lines.push(Line::styled(
-                    format!("Columns ({})", source.columns.len()),
-                    bold(),
-                ));
-                let name_width = source
-                    .columns
-                    .iter()
-                    .map(|(name, _, _)| name.chars().count())
-                    .max()
-                    .unwrap_or(0);
-                let type_width = source
-                    .columns
-                    .iter()
-                    .map(|(_, kind, _)| kind.chars().count())
-                    .max()
-                    .unwrap_or(0);
-                for (name, kind, description) in &source.columns {
-                    lines.push(Line::from(vec![
-                        Span::styled(format!("  {name:<name_width$}  "), bold()),
-                        Span::styled(
-                            format!("{kind:<type_width$}  "),
-                            Style::new().fg(Color::Cyan),
-                        ),
-                        Span::raw(description.clone()),
-                    ]));
-                }
-            }
-            lines
+        match catalogue.entries.get(uuid) {
+            Some(entry) => spans.push(Span::styled(entry.name.clone(), bold())),
+            None => spans.push(Span::styled(uuid.clone(), dim())),
         }
     }
+    Line::from(spans)
+}
+
+/// A dataset rules read that no log source declares.
+fn undeclared_detail(item: &Undeclared, catalogue: &Catalogue) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(item.name.clone(), bold()),
+            Span::styled(format!("  {}", item.system), dim()),
+        ]),
+        Line::styled(
+            "Read by rules, declared by no log source",
+            bold().fg(Color::Red),
+        ),
+    ];
+    if !item.system_declares {
+        lines.push(Line::styled(
+            format!(
+                "{} declares no log source, so the query checks do not warn about it.",
+                item.system
+            ),
+            dim(),
+        ));
+    }
+    lines.push(labelled_names("Rules: ", &item.rules, catalogue));
+    lines
+}
+
+/// A declared log source: who reads it, and its columns.
+fn declared_detail(source: &LogSource, catalogue: &Catalogue) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(source.name.clone(), bold()),
+            Span::styled(format!("  {}", source.system), dim()),
+        ]),
+        Line::styled(
+            if source.description.is_empty() {
+                "No description.".to_owned()
+            } else {
+                source.description.clone()
+            },
+            Style::new().add_modifier(Modifier::ITALIC),
+        ),
+    ];
+    if !source.tenants.is_empty() {
+        lines.push(Line::styled(
+            format!("Tenants: {}", source.tenants.join(", ")),
+            dim(),
+        ));
+    }
+    lines.push(labelled_names(
+        "Read by queries: ",
+        &source.read_by,
+        catalogue,
+    ));
+    lines.push(labelled_names(
+        "Rules through signals: ",
+        &source.signal_rules,
+        catalogue,
+    ));
+    lines.push(labelled_names(
+        "Objectives: ",
+        &source.objectives,
+        catalogue,
+    ));
+    if source.columns.is_empty() {
+        lines.push(Line::styled(
+            "No columns declared: the column checks cannot run on this source.",
+            yellow(),
+        ));
+    } else {
+        lines.push(Line::styled(
+            format!("Columns ({})", source.columns.len()),
+            bold(),
+        ));
+        let name_width = source
+            .columns
+            .iter()
+            .map(|(name, _, _)| name.chars().count())
+            .max()
+            .unwrap_or(0);
+        let type_width = source
+            .columns
+            .iter()
+            .map(|(_, kind, _)| kind.chars().count())
+            .max()
+            .unwrap_or(0);
+        for (name, kind, description) in &source.columns {
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {name:<name_width$}  "), bold()),
+                Span::styled(
+                    format!("{kind:<type_width$}  "),
+                    Style::new().fg(Color::Cyan),
+                ),
+                Span::raw(description.clone()),
+            ]));
+        }
+    }
+    lines
 }
 
 // -- Configuration ------------------------------------------------------------
@@ -422,7 +438,6 @@ fn rule_names(uuids: &[String], catalogue: Option<&Catalogue>) -> String {
 
 /// A platform as a card: enabled or not, its tenants, and what reaches each
 /// (`platform_card`).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn platform_card(card: &PlatformCard, catalogue: Option<&Catalogue>) -> Vec<Line<'static>> {
     let border = if card.enabled {
         Style::new().fg(Color::Green)
@@ -456,68 +471,7 @@ pub fn platform_card(card: &PlatformCard, catalogue: Option<&Catalogue>) -> Vec<
         body.push(Line::styled("No tenant configured.", yellow()));
     }
     for tenant in &card.tenants {
-        let mut rows: Vec<(String, Vec<Span<'static>>)> = vec![(
-            "strategies".to_owned(),
-            vec![if tenant.strategies.is_empty() {
-                Span::styled("none", yellow())
-            } else {
-                Span::raw(tenant.strategies.join(", "))
-            }],
-        )];
-        if tenant.manual {
-            rows.push((
-                "manual".to_owned(),
-                vec![Span::raw("only the rules that list it reach it")],
-            ));
-        }
-        for credential in &tenant.credentials {
-            let shown = match (&credential.flag, &credential.variable) {
-                (Some(flag), _) => vec![Span::raw(if *flag { "true" } else { "false" })],
-                (None, None) => vec![Span::styled(
-                    format!("{HIDDEN}  (a literal in the file)"),
-                    dim(),
-                )],
-                (None, Some(variable)) => {
-                    let set = credential.is_set == Some(true);
-                    vec![
-                        Span::styled(format!("${{{variable}}}"), bold()),
-                        Span::styled(
-                            if set { "  set" } else { "  unset" },
-                            if set {
-                                Style::new().fg(Color::Green)
-                            } else {
-                                bold().fg(Color::Yellow)
-                            },
-                        ),
-                    ]
-                }
-            };
-            rows.push((credential.key.clone(), shown));
-        }
-        rows.push((
-            format!("rules ({})", tenant.rules.len()),
-            vec![Span::raw(rule_names(&tenant.rules, catalogue))],
-        ));
-        let width = rows
-            .iter()
-            .map(|(label, _)| label.chars().count())
-            .max()
-            .unwrap_or(0);
-        let grey = Style::new().fg(Color::DarkGray);
-        body.push(Line::from(vec![
-            Span::styled("╭─ ", grey),
-            Span::styled(tenant.name.clone(), bold()),
-            Span::styled(" ─", grey),
-        ]));
-        for (label, value) in rows {
-            let mut spans = vec![
-                Span::styled("│ ", grey),
-                Span::styled(format!("{label:<width$}  "), bold()),
-            ];
-            spans.extend(value);
-            body.push(Line::from(spans));
-        }
-        body.push(Line::styled("╰─", grey));
+        body.extend(tenant_box(tenant, catalogue));
     }
     for line in body {
         let mut spans = vec![Span::styled("│ ", border)];
@@ -526,6 +480,77 @@ pub fn platform_card(card: &PlatformCard, catalogue: Option<&Catalogue>) -> Vec<
     }
     lines.push(Line::styled("╰─", border));
     lines
+}
+
+/// A credential's value: its flag, or its variable and whether it is set.
+fn credential_value(credential: &Credential) -> Vec<Span<'static>> {
+    match (&credential.flag, &credential.variable) {
+        (Some(flag), _) => vec![Span::raw(if *flag { "true" } else { "false" })],
+        (None, None) => vec![Span::styled(
+            format!("{HIDDEN}  (a literal in the file)"),
+            dim(),
+        )],
+        (None, Some(variable)) => {
+            let set = credential.is_set == Some(true);
+            vec![
+                Span::styled(format!("${{{variable}}}"), bold()),
+                Span::styled(
+                    if set { "  set" } else { "  unset" },
+                    if set {
+                        Style::new().fg(Color::Green)
+                    } else {
+                        bold().fg(Color::Yellow)
+                    },
+                ),
+            ]
+        }
+    }
+}
+
+/// One tenant's box in a platform card.
+fn tenant_box(tenant: &TenantCard, catalogue: Option<&Catalogue>) -> Vec<Line<'static>> {
+    let mut rows: Vec<(String, Vec<Span<'static>>)> = vec![(
+        "strategies".to_owned(),
+        vec![if tenant.strategies.is_empty() {
+            Span::styled("none", yellow())
+        } else {
+            Span::raw(tenant.strategies.join(", "))
+        }],
+    )];
+    if tenant.manual {
+        rows.push((
+            "manual".to_owned(),
+            vec![Span::raw("only the rules that list it reach it")],
+        ));
+    }
+    for credential in &tenant.credentials {
+        rows.push((credential.key.clone(), credential_value(credential)));
+    }
+    rows.push((
+        format!("rules ({})", tenant.rules.len()),
+        vec![Span::raw(rule_names(&tenant.rules, catalogue))],
+    ));
+    let width = rows
+        .iter()
+        .map(|(label, _)| label.chars().count())
+        .max()
+        .unwrap_or(0);
+    let grey = Style::new().fg(Color::DarkGray);
+    let mut body = vec![Line::from(vec![
+        Span::styled("╭─ ", grey),
+        Span::styled(tenant.name.clone(), bold()),
+        Span::styled(" ─", grey),
+    ])];
+    for (label, value) in rows {
+        let mut spans = vec![
+            Span::styled("│ ", grey),
+            Span::styled(format!("{label:<width$}  "), bold()),
+        ];
+        spans.extend(value);
+        body.push(Line::from(spans));
+    }
+    body.push(Line::styled("╰─", grey));
+    body
 }
 
 /// A section's rule: `── deployment ─────`.
@@ -562,7 +587,6 @@ fn take_findings<'a>(
 
 /// One configuration file, read: its card, its settings by section, what it
 /// leaves unset (`file_view`).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn file_view(
     item: &ConfigFile,
     card: Option<&PlatformCard>,
@@ -611,45 +635,7 @@ pub fn file_view(
         } else {
             &section
         }));
-        let label = |setting: &Setting| {
-            setting
-                .path
-                .split_once('.')
-                .map_or(setting.path.clone(), |(_, rest)| rest.to_owned())
-        };
-        let width = settings
-            .iter()
-            .map(|setting| label(setting).chars().count().min(40))
-            .max()
-            .unwrap_or(0);
-        for setting in settings {
-            let mut spans = vec![Span::styled(
-                format!("{:<width$}  ", label(setting)),
-                bold(),
-            )];
-            spans.extend(setting_value(setting));
-            spans.push(Span::raw("  "));
-            spans.push(if setting.set_here {
-                Span::styled("set here", Style::new().fg(Color::Cyan))
-            } else {
-                Span::styled("default", dim())
-            });
-            if !setting.description.is_empty() {
-                spans.push(Span::styled(
-                    format!("  {}", setting.description),
-                    dim().add_modifier(Modifier::ITALIC),
-                ));
-            }
-            lines.push(Line::from(spans));
-            for finding in take_findings(&mut findings, &setting.path) {
-                let mut spans = vec![
-                    Span::raw(" ".repeat(width + 2)),
-                    Span::styled("╰─ ", Style::new().fg(Color::Blue)),
-                ];
-                spans.extend(finding_spans(finding));
-                lines.push(Line::from(spans));
-            }
-        }
+        settings_lines(&settings, &mut findings, &mut lines);
     }
     for (path, found) in findings {
         for finding in found {
@@ -679,6 +665,53 @@ pub fn file_view(
         }
     }
     lines
+}
+
+/// The settings of one section, each followed by its own findings.
+fn settings_lines(
+    settings: &[&Setting],
+    findings: &mut Vec<(String, Vec<&ConfigFinding>)>,
+    lines: &mut Vec<Line<'static>>,
+) {
+    let label = |setting: &Setting| {
+        setting
+            .path
+            .split_once('.')
+            .map_or(setting.path.clone(), |(_, rest)| rest.to_owned())
+    };
+    let width = settings
+        .iter()
+        .map(|setting| label(setting).chars().count().min(40))
+        .max()
+        .unwrap_or(0);
+    for setting in settings {
+        let mut spans = vec![Span::styled(
+            format!("{:<width$}  ", label(setting)),
+            bold(),
+        )];
+        spans.extend(setting_value(setting));
+        spans.push(Span::raw("  "));
+        spans.push(if setting.set_here {
+            Span::styled("set here", Style::new().fg(Color::Cyan))
+        } else {
+            Span::styled("default", dim())
+        });
+        if !setting.description.is_empty() {
+            spans.push(Span::styled(
+                format!("  {}", setting.description),
+                dim().add_modifier(Modifier::ITALIC),
+            ));
+        }
+        lines.push(Line::from(spans));
+        for finding in take_findings(findings, &setting.path) {
+            let mut spans = vec![
+                Span::raw(" ".repeat(width + 2)),
+                Span::styled("╰─ ", Style::new().fg(Color::Blue)),
+            ];
+            spans.extend(finding_spans(finding));
+            lines.push(Line::from(spans));
+        }
+    }
 }
 
 /// The workspace's file `item`, redacted, its lines numbered; why it has
