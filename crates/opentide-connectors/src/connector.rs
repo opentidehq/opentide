@@ -122,6 +122,10 @@ pub struct DeployRequest {
     /// The request body, as `opentide-compile` wrote it: bytes, so the key
     /// order and layout the platform receives are the compiled ones.
     pub body: Vec<u8>,
+    /// The body of the create a platform that updates first falls back to
+    /// when the rule is absent (Microsoft Defender, #1891: its update sends
+    /// explicit defaults a create omits). `None` creates from `body`.
+    pub create_body: Option<Vec<u8>>,
     /// Sysdig's runtime policies for the rule: `None` takes the tenant's
     /// (its setup's `policies`), `Some` exactly these, as `opentide deploy`
     /// takes a block's own `policies` first (a deploy plan's Sysdig entry
@@ -156,11 +160,20 @@ impl DeployRequest {
             rule_id: rule_id.into(),
             operation,
             body: body.into(),
+            create_body: None,
             policies: None,
             now: None,
             recreate_refusal: None,
             state: TenantState::none(),
         }
+    }
+
+    /// The same request with the `body` of the create it falls back to
+    /// ([`DeployRequest::create_body`]).
+    #[must_use]
+    pub fn with_create_body(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.create_body = Some(body.into());
+        self
     }
 
     /// The deletion of the rule `rule_id`: no body, which no platform but

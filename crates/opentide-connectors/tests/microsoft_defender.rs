@@ -325,6 +325,24 @@ client_id = "00000000-0000-4000-8000-00000000c11d"
 client_secret = "$DEFENDER_CLIENT_SECRET"
 "#;
 
+/// The create body (without its `id`) the golden deploy sent in its `POST`
+/// of rule `number`, if it posted one: what a create sends, which has none
+/// of the update's reset values (#1891).
+fn posted(cassette: &opentide_cassette::Cassette, number: &str) -> Option<Json> {
+    cassette.interactions.iter().find_map(|interaction| {
+        if interaction.request.method != "POST"
+            || !interaction.request.url.ends_with("detectionRules")
+        {
+            return None;
+        }
+        let mut body: Json = serde_json::from_slice(&interaction.request.body.bytes()).ok()?;
+        (body.get("id").and_then(Json::as_str) == Some(rule_id(number).as_str())).then(|| {
+            body.as_object_mut().unwrap().shift_remove("id");
+            body
+        })
+    })
+}
+
 /// The body the golden deploy sent in its `PATCH` of rule `id` (its
 /// first), read back from the cassette.
 fn recorded_body(cassette: &opentide_cassette::Cassette, id: &str) -> Json {
@@ -359,6 +377,11 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         .iter()
         .map(|number| recorded_body(&cassette, &rule(number)))
         .collect();
+    let post_bodies: Vec<Json> = ["d1", "d2", "d3", "d4", "d6", "d7"]
+        .iter()
+        .enumerate()
+        .map(|(at, number)| posted(&cassette, number).unwrap_or_else(|| bodies[at].clone()))
+        .collect();
     let tenant = Replayed::start_with(
         cassette,
         microsoft_defender::PLATFORM,
@@ -368,16 +391,20 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
     );
     let connector = MicrosoftDefender::new();
     let cx = tenant.cx();
-    let request = |id: &str, operation: Operation, body: &Json| {
+    let request = |id: &str, operation: Operation, body: &Json, create: &Json| {
         // An upper-case uuid addresses the same rule. Each uuid begins
         // with a digit, which Graph refuses as an id (#1886): the requests
         // name `opentide-<uuid>`.
         DeployRequest::new(id.to_uppercase(), operation, body.to_compact().into_bytes())
+            .with_create_body(create.to_compact().into_bytes())
     };
     block_on(async {
         // PATCH 404, then POST with `opentide-<uuid>` as id: created.
         let created = connector
-            .deploy(cx, &request(&rule("d1"), Operation::Update, &bodies[0]))
+            .deploy(
+                cx,
+                &request(&rule("d1"), Operation::Update, &bodies[0], &post_bodies[0]),
+            )
             .await
             .unwrap();
         assert_eq!(created.operation, Operation::Create);
@@ -390,7 +417,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         // PATCH 200: updated, in one call.
         assert_eq!(
             connector
-                .upsert(cx, &rule_id("d2"), &bodies[1])
+                .upsert_with(cx, &rule_id("d2"), &bodies[1], &post_bodies[1])
                 .await
                 .unwrap(),
             Sent::Updated
@@ -398,14 +425,17 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         // PATCH 404, POST 409 (created meanwhile), PATCH 200: updated.
         assert_eq!(
             connector
-                .upsert(cx, &rule_id("d3"), &bodies[2])
+                .upsert_with(cx, &rule_id("d3"), &bodies[2], &post_bodies[2])
                 .await
                 .unwrap(),
             Sent::Updated
         );
         // A DISABLEMENT's PATCH 404: nothing created, a warning.
         let absent = connector
-            .deploy(cx, &request(&rule("d4"), Operation::Disable, &bodies[3]))
+            .deploy(
+                cx,
+                &request(&rule("d4"), Operation::Disable, &bodies[3], &post_bodies[3]),
+            )
             .await
             .unwrap();
         assert_eq!(absent.remote_id, None);
@@ -419,7 +449,7 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         assert_eq!(gone.failure.status, Some(404));
         // A refusal fails the rule, with Graph's message.
         let refused = connector
-            .upsert(cx, &rule_id("d6"), &bodies[4])
+            .upsert_with(cx, &rule_id("d6"), &bodies[4], &post_bodies[4])
             .await
             .unwrap_err();
         assert_eq!(refused.failure.status, Some(400));
@@ -434,7 +464,10 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
         // PATCH 404, POST 409, PATCH 404: a rule 1.0.0 left under the
         // bare uuid holds the alert title (#1886).
         let held = connector
-            .deploy(cx, &request(&rule("d7"), Operation::Update, &bodies[5]))
+            .deploy(
+                cx,
+                &request(&rule("d7"), Operation::Update, &bodies[5], &post_bodies[5]),
+            )
             .await
             .unwrap_err();
         assert_eq!(held.failure.code, microsoft_defender::RULE_CONFLICT);
@@ -445,9 +478,9 @@ fn microsoft_defender_deploy_follows_the_spec_through_every_answer() {
     assert_eq!(tenant.verify(), Vec::new());
 }
 
-/// The create body is the update body with `id` first: the `POST` the
-/// golden deploy recorded is the `PATCH` before it, plus the id,
-/// `opentide-<uuid>` (#1886).
+/// The create body is `id` first, then the update body without its reset
+/// values (#1891): the `POST` the golden deploy recorded is the `PATCH`
+/// before it with the id, `opentide-<uuid>` (#1886), and without them.
 #[test]
 fn microsoft_defender_creates_with_the_opentide_rule_id() {
     let cassette = support::cassette("golden/deploy-defender-continues");
@@ -461,9 +494,20 @@ fn microsoft_defender_creates_with_the_opentide_rule_id() {
         })
         .unwrap();
     let post: Json = serde_json::from_slice(&post.request.body.bytes()).unwrap();
+    let detection = |body: &Json, key: &str| {
+        body.get("detectionAction")
+            .is_some_and(|action| action.get(key).is_some())
+    };
+    for key in ["automatedActions", "organizationalScope"] {
+        assert!(detection(&patch, key), "the update sends {key}");
+        assert!(!detection(&post, key), "the create omits {key}");
+    }
     assert_eq!(
         post,
-        opentide_compile::microsoft_defender::create_body(&rule_id("d1"), &patch)
+        opentide_compile::microsoft_defender::create_body(
+            &rule_id("d1"),
+            &posted(&cassette, "d1").unwrap()
+        )
     );
     assert_eq!(
         post.get("id").and_then(Json::as_str),
@@ -517,11 +561,13 @@ fn microsoft_defender_a_name_held_by_another_rule_is_a_conflict() {
         "DEFENDER_CLIENT_SECRET",
         &microsoft_defender::http_settings(),
     );
+    let create = posted(&recorded, "d3").unwrap();
     let request = DeployRequest::new(
         rule("d3"),
         Operation::Update,
         body.to_compact().into_bytes(),
-    );
+    )
+    .with_create_body(create.to_compact().into_bytes());
     let failed = block_on(async { MicrosoftDefender::new().deploy(tenant.cx(), &request).await })
         .unwrap()
         .unwrap_err();

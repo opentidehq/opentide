@@ -290,101 +290,126 @@ mod tests {
     /// Each clap error kind maps onto the documented `failure.code`, with
     /// the argument at fault and clap's closest suggestion.
     #[test]
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     fn framework_usage_codes_arguments_and_suggestions() {
-        for (line, command, failure_code, argument, suggestion) in [
-            (
-                "valdiate",
-                "",
-                code::USAGE_UNKNOWN_COMMAND,
-                Some("valdiate"),
-                Some("validate"),
-            ),
-            (
-                "rules zzzz",
-                "rules",
-                code::USAGE_UNKNOWN_COMMAND,
-                Some("zzzz"),
-                None,
-            ),
-            (
-                "validate --strictt",
-                "validate",
-                code::USAGE_UNKNOWN_OPTION,
-                Some("--strictt"),
-                Some("--strict"),
-            ),
-            (
-                "--jsn validate",
-                "",
-                code::USAGE_UNKNOWN_OPTION,
-                Some("--jsn"),
-                Some("--json"),
-            ),
-            (
-                "doctor extra",
-                "doctor",
-                code::USAGE_ERROR,
-                Some("extra"),
-                None,
-            ),
-            (
-                "lint --check filenamez",
-                "lint",
-                code::USAGE_INVALID_CHOICE,
-                Some("--check"),
-                Some("filenames"),
-            ),
-            (
-                "query --platform sentinel --limit many x",
-                "query",
-                code::USAGE_INVALID_VALUE,
-                Some("--limit"),
-                None,
-            ),
-            (
-                "query x",
-                "query",
-                code::USAGE_MISSING_OPTION,
-                Some("--platform"),
-                None,
-            ),
-            (
-                "setup ci --yes",
-                "setup ci",
-                code::USAGE_MISSING_OPTION,
-                Some("ci_platform"),
-                None,
-            ),
-            (
-                "validate --file",
-                "validate",
-                code::USAGE_ERROR,
-                Some("--file"),
-                None,
-            ),
-            (
-                "--json=1 commands",
-                "",
-                code::USAGE_ERROR,
-                Some("--json"),
-                None,
-            ),
-            ("rules", "rules", code::USAGE_ERROR, None, None),
-        ] {
-            let problem = parse(line);
-            assert_eq!(problem.command, command, "{line}");
-            assert_eq!(problem.failure.code, failure_code, "{line}");
-            assert_eq!(problem.failure.argument.as_deref(), argument, "{line}");
-            assert_eq!(problem.failure.suggestion.as_deref(), suggestion, "{line}");
-            // The message is clap's, on one line; the text modes print
-            // clap's whole rendering.
-            assert!(!problem.failure.message.contains('\n'), "{line}");
-            assert!(
-                problem.rendered.to_string().starts_with("error: "),
-                "{line}"
-            );
+        for (line, command, failure_code, argument, suggestion) in USAGE_CASES {
+            check_usage_case(line, command, failure_code, argument, suggestion);
         }
+        check_missing_platform_message();
+    }
+
+    /// One row of the table: the command line, its command path, the
+    /// `failure.code`, the argument at fault and clap's suggestion.
+    type UsageCase = (
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        Option<&'static str>,
+    );
+
+    const USAGE_CASES: [UsageCase; 12] = [
+        (
+            "valdiate",
+            "",
+            code::USAGE_UNKNOWN_COMMAND,
+            Some("valdiate"),
+            Some("validate"),
+        ),
+        (
+            "rules zzzz",
+            "rules",
+            code::USAGE_UNKNOWN_COMMAND,
+            Some("zzzz"),
+            None,
+        ),
+        (
+            "validate --strictt",
+            "validate",
+            code::USAGE_UNKNOWN_OPTION,
+            Some("--strictt"),
+            Some("--strict"),
+        ),
+        (
+            "--jsn validate",
+            "",
+            code::USAGE_UNKNOWN_OPTION,
+            Some("--jsn"),
+            Some("--json"),
+        ),
+        (
+            "doctor extra",
+            "doctor",
+            code::USAGE_ERROR,
+            Some("extra"),
+            None,
+        ),
+        (
+            "lint --check filenamez",
+            "lint",
+            code::USAGE_INVALID_CHOICE,
+            Some("--check"),
+            Some("filenames"),
+        ),
+        (
+            "query --platform sentinel --limit many x",
+            "query",
+            code::USAGE_INVALID_VALUE,
+            Some("--limit"),
+            None,
+        ),
+        (
+            "query x",
+            "query",
+            code::USAGE_MISSING_OPTION,
+            Some("--platform"),
+            None,
+        ),
+        (
+            "setup ci --yes",
+            "setup ci",
+            code::USAGE_MISSING_OPTION,
+            Some("ci_platform"),
+            None,
+        ),
+        (
+            "validate --file",
+            "validate",
+            code::USAGE_ERROR,
+            Some("--file"),
+            None,
+        ),
+        (
+            "--json=1 commands",
+            "",
+            code::USAGE_ERROR,
+            Some("--json"),
+            None,
+        ),
+        ("rules", "rules", code::USAGE_ERROR, None, None),
+    ];
+
+    fn check_usage_case(
+        line: &str,
+        command: &str,
+        failure_code: &str,
+        argument: Option<&str>,
+        suggestion: Option<&str>,
+    ) {
+        let problem = parse(line);
+        assert_eq!(problem.command, command, "{line}");
+        assert_eq!(problem.failure.code, failure_code, "{line}");
+        assert_eq!(problem.failure.argument.as_deref(), argument, "{line}");
+        assert_eq!(problem.failure.suggestion.as_deref(), suggestion, "{line}");
+        // The message is clap's, on one line; the text modes print
+        // clap's whole rendering.
+        assert!(!problem.failure.message.contains('\n'), "{line}");
+        assert!(
+            problem.rendered.to_string().starts_with("error: "),
+            "{line}"
+        );
+    }
+
+    fn check_missing_platform_message() {
         let missing = parse("query x");
         let platforms = opentide_schema::platforms::ids().join(", ");
         assert_eq!(
