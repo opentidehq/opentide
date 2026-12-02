@@ -8,44 +8,43 @@
 //! before the outcome line. `app::Run::emit_report` writes it in the run's
 //! mode.
 
-pub mod completion;
-pub mod cve;
-pub mod deploy;
+pub(crate) mod completion;
+pub(crate) mod cve;
+pub(crate) mod deploy;
 pub mod deploy_promote;
-pub mod deploy_replay;
+pub(crate) mod deploy_replay;
 pub mod deploy_retire;
 pub mod deploy_send;
 pub mod deploy_state;
-pub mod doctor;
-pub mod doctor_gitlab;
+pub(crate) mod doctor;
+pub(crate) mod doctor_gitlab;
 pub mod doctor_network;
-pub mod explain;
+pub(crate) mod explain;
 pub mod extract;
-pub mod findings;
-pub mod generate;
-pub mod home;
-pub mod info;
+pub(crate) mod findings;
+pub(crate) mod generate;
+pub(crate) mod home;
+pub(crate) mod info;
 mod interrupt;
-pub mod lint;
-pub mod lsp;
-pub mod migrate;
-pub mod migrate_state;
-pub mod new;
-pub mod plugin;
-pub mod promotion_preview;
-pub mod query;
-pub mod query_rule;
+pub(crate) mod lint;
+pub(crate) mod lsp;
+pub(crate) mod migrate;
+pub(crate) mod migrate_state;
+pub(crate) mod new;
+pub(crate) mod plugin;
+pub(crate) mod promotion_preview;
+pub(crate) mod query;
+pub(crate) mod query_rule;
 pub mod result;
-pub mod rules;
+pub(crate) mod rules;
 pub mod setup;
 pub mod share;
 pub mod skills;
-mod template;
-pub mod tui;
+pub(crate) mod tui;
 pub mod validate;
 pub mod validate_live;
 pub mod validate_query;
-pub mod watch;
+pub(crate) mod watch;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -60,9 +59,9 @@ use crate::render::outcome::OutcomeKind;
 use crate::render::text::Text;
 
 /// `failure.code` of a command that stopped on an error of its own.
-pub const COMMAND_FAILED: &str = "command_failed";
+pub(crate) const COMMAND_FAILED: &str = "command_failed";
 /// `failure.code` of a run that found problems and was asked to fail on them.
-pub const ISSUES_FOUND: &str = "issues_found";
+pub(crate) const ISSUES_FOUND: &str = "issues_found";
 
 /// What a command prints.
 #[derive(Clone, Debug)]
@@ -148,7 +147,7 @@ impl AfterSteps {
 }
 
 /// Where the nested-file warning points (`NESTED_OBJECTS_ISSUE`).
-pub const NESTED_OBJECTS_ISSUE: &str = "https://github.com/opentidehq/opentide/issues/584";
+pub(crate) const NESTED_OBJECTS_ISSUE: &str = "https://github.com/opentidehq/opentide/issues/584";
 
 /// One part of a body.
 #[derive(Clone, Debug)]
@@ -353,10 +352,10 @@ impl Report {
 }
 
 /// `code`'s re-exports the commands use.
-pub use code::{USAGE_INVALID_CHOICE, USAGE_INVALID_VALUE, USAGE_MISSING_OPTION};
+pub(crate) use code::{USAGE_INVALID_CHOICE, USAGE_INVALID_VALUE, USAGE_MISSING_OPTION};
 
 /// `value` serialised and read back as an order-keeping [`Json`].
-pub fn json<T: serde::Serialize>(value: &T) -> Json {
+pub(crate) fn json<T: serde::Serialize>(value: &T) -> Json {
     serde_json::to_string(value)
         .ok()
         .and_then(|text| Json::parse(&text).ok())
@@ -366,7 +365,7 @@ pub fn json<T: serde::Serialize>(value: &T) -> Json {
 /// The folders the run's search for a workspace does not go up into: the
 /// entries of `GIT_CEILING_DIRECTORIES` in `env`, read as git reads them
 /// (#2279).
-pub fn ceilings(env: &Env) -> Vec<PathBuf> {
+pub(crate) fn ceilings(env: &Env) -> Vec<PathBuf> {
     env.get(root::CEILING_VARIABLE)
         .map(|value| root::ceiling_directories(&OsFs, std::ffi::OsStr::new(value)))
         .unwrap_or_default()
@@ -377,7 +376,7 @@ pub fn ceilings(env: &Env) -> Vec<PathBuf> {
 /// and the options that open it: `OPENTIDE_REPO_ROOT` is the repository, and
 /// `OPENTIDE_TIDE_WORKSPACE` the repository too unless the environment names
 /// one and `--repo` is not given.
-pub fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, RootOptions) {
+pub(crate) fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, RootOptions) {
     let from_env = |name: &str| env.get(name).filter(|value| !value.is_empty());
     let given = repo.or_else(|| from_env("OPENTIDE_REPO_ROOT"));
     let ceilings = ceilings(env);
@@ -410,7 +409,7 @@ pub fn placement(repo: Option<&str>, env: &Env, cwd: &Path) -> (String, RootOpti
 /// catalogue tools (`mcp::plugin::missing_workspace`) apply, so a layout
 /// one serves the other serves too: a repository root with no markers and
 /// its detections in `OPENTIDE_TIDE_WORKSPACE` is a workspace.
-pub fn unplaced_root(repo: Option<&str>, env: &Env, cwd: &Path) -> Option<PathBuf> {
+pub(crate) fn unplaced_root(repo: Option<&str>, env: &Env, cwd: &Path) -> Option<PathBuf> {
     let (shown, options) = placement(repo, env, cwd);
     let absolute = |path: &Path| {
         if path.is_absolute() {
@@ -432,7 +431,12 @@ pub fn unplaced_root(repo: Option<&str>, env: &Env, cwd: &Path) -> Option<PathBu
 /// `generate` wrote 20 files into a stray folder and `migrate` reported 0
 /// files scanned, both exiting 0). `workspace_not_found`, exit 1, as
 /// `opentide new` refuses.
-pub fn no_workspace(command: &str, repo: Option<&str>, env: &Env, cwd: &Path) -> Option<Report> {
+pub(crate) fn no_workspace(
+    command: &str,
+    repo: Option<&str>,
+    env: &Env,
+    cwd: &Path,
+) -> Option<Report> {
     let root = unplaced_root(repo, env, cwd)?;
     let mut report = Report::failed(
         command,
@@ -458,7 +462,7 @@ pub fn no_workspace(command: &str, repo: Option<&str>, env: &Env, cwd: &Path) ->
 /// for a configuration file that stops the run, with its own message and
 /// help: it has no syntax to fix. Any other problem is `command_failed`, as
 /// before.
-pub fn open_for(command: &str, options: RootOptions) -> Result<Workspace, Box<Report>> {
+pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace, Box<Report>> {
     use opentide_schema::configuration::resolve::ResolveError;
     use opentide_workspace::ConfigError;
     let root = options
@@ -554,7 +558,7 @@ pub fn open_for(command: &str, options: RootOptions) -> Result<Workspace, Box<Re
 
 /// An [`open_for`] refusal as the parts a command that builds its own
 /// envelope carries: the failure code, the message and the `diagnostics`.
-pub fn refusal_parts(report: &Report) -> (String, String, Option<Json>) {
+pub(crate) fn refusal_parts(report: &Report) -> (String, String, Option<Json>) {
     let (code, message) = report.outcome.failure.as_ref().map_or_else(
         || (COMMAND_FAILED.to_owned(), report.outcome.message.clone()),
         |failure| (failure.code.clone(), failure.message.clone()),
@@ -564,18 +568,18 @@ pub fn refusal_parts(report: &Report) -> (String, String, Option<Json>) {
 }
 
 /// `failure.code` of a configuration TOML file that does not parse.
-pub const CONFIG_PARSE: &str = "config_parse";
+pub(crate) const CONFIG_PARSE: &str = "config_parse";
 
 /// `failure.code` of a rule file that a run reads itself (`deploy`) and that
 /// is not one mapping.
-pub const YAML_PARSE: &str = "yaml_parse";
+pub(crate) const YAML_PARSE: &str = "yaml_parse";
 
 /// Opens the workspace `options` place, on disk.
 ///
 /// # Errors
 ///
 /// The configuration does not resolve: the message.
-pub fn open(options: RootOptions) -> Result<Workspace, String> {
+pub(crate) fn open(options: RootOptions) -> Result<Workspace, String> {
     Workspace::open(
         Arc::new(OsFs),
         opentide_workspace::Options { roots: options },
@@ -584,7 +588,7 @@ pub fn open(options: RootOptions) -> Result<Workspace, String> {
 }
 
 /// `count noun`, with an `s` unless the count is one.
-pub fn counted(count: usize, noun: &str) -> String {
+pub(crate) fn counted(count: usize, noun: &str) -> String {
     if count == 1 {
         format!("1 {noun}")
     } else {
@@ -793,7 +797,7 @@ mod verbose_tests {
 /// The folders of the workspace's object families (`rules`, `objectives`,
 /// `threats`, as `paths.toml` places them), for the note on uncommitted
 /// object files.
-pub fn object_folders(workspace: &opentide_workspace::Workspace) -> Vec<std::path::PathBuf> {
+pub(crate) fn object_folders(workspace: &opentide_workspace::Workspace) -> Vec<std::path::PathBuf> {
     workspace
         .configuration()
         .object_folders

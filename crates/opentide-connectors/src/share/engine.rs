@@ -9,8 +9,8 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::misp::{Kind, Misp, MispCallError, RemoteEvent, TemplateView};
 use opentide_compile::json::{Json, Object};
-use opentide_connectors::misp::{Kind, Misp, MispCallError, RemoteEvent, TemplateView};
 use opentide_workspace::Workspace;
 use opentide_workspace::validate::{Check, Options as ValidateOptions, QueriesMode, Selection};
 
@@ -19,7 +19,7 @@ use super::document::{TideDocument, resolve};
 use super::event::{self, REQUIRED_RELATIONS, TEMPLATE_VERSION, is_canonical_uuid, is_ours};
 use super::ledger::Ledger;
 use super::{Mode, TLP_ORDER};
-use crate::json::Json as OutJson;
+use opentide_compile::json::Json as OutJson;
 
 /// The run's filters; `None` when the flag was not given.
 #[derive(Clone, Debug, Default)]
@@ -210,7 +210,7 @@ impl Validator {
                 queries: QueriesMode::Off,
                 query_check: None,
                 cve_check: None,
-                platform_configurations: crate::plugins::configurations(),
+                platform_configurations: crate::plugin::host::configurations(),
                 // Share checks each document alone: no compile check.
                 compile_check: None,
                 memo: None,
@@ -744,7 +744,7 @@ fn edit_body(created: &Json, remote: &RemoteEvent, tide_uuid: &str) -> Result<Js
 
 /// Runs `work` over `items`, `workers` at a time, keeping their order.
 fn map<T: Sync, R: Send>(workers: usize, items: &[T], work: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
-    if workers <= 1 || items.len() <= 1 || !crate::threads::AVAILABLE {
+    if workers <= 1 || items.len() <= 1 || cfg!(target_os = "wasi") {
         return items.iter().map(work).collect();
     }
     let next = Mutex::new(0usize);
@@ -1318,10 +1318,19 @@ fn status(documents: &[&TideDocument], blocks: &[Block], ledger: &Ledger) -> Vec
 mod tests {
     use std::sync::Mutex as StdMutex;
 
-    use opentide_connectors::misp::GalaxyCluster;
+    use crate::misp::GalaxyCluster;
 
     use super::*;
-    use crate::commands::share::documents_for_test;
+
+    /// The documents of the catalogue, for tests.
+    fn documents_for_test(texts: &[(&str, &str)]) -> Vec<TideDocument> {
+        texts
+            .iter()
+            .map(|(path, text)| {
+                super::super::document::load(text.as_bytes(), Some(PathBuf::from(path)))
+            })
+            .collect()
+    }
 
     const ORG: &str = "11111111-1111-4111-8111-111111111111";
 
