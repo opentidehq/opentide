@@ -3,15 +3,15 @@
 //! and `info coverage` read coverage from here, so they cannot disagree.
 
 use indexmap::IndexMap;
-use opentide_schema::node::{Node, Value};
 use opentide_schema::objects::FieldRole;
+use opentide_schema::tree::{Node, Value};
 use serde::Serialize;
 
 use crate::fields::{as_list, get, mapping, role_values};
 use crate::index::Index;
 
 /// The objects of `family` in the index, by UUID.
-pub fn bucket<'i>(index: &'i Index, family: &str) -> Vec<(&'i str, &'i Node)> {
+pub fn bucket<'i>(index: &'i Index, family: &str) -> Vec<(&'i str, Node<'i>)> {
     index
         .objects
         .get(family)
@@ -24,12 +24,12 @@ pub fn bucket<'i>(index: &'i Index, family: &str) -> Vec<(&'i str, &'i Node)> {
         .unwrap_or_default()
 }
 
-fn lookup<'i>(index: &'i Index, family: &str, uuid: &str) -> Option<&'i Node> {
+fn lookup<'i>(index: &'i Index, family: &str, uuid: &str) -> Option<Node<'i>> {
     index.objects.get(family)?.get(uuid)?.root()
 }
 
 /// The techniques an object lists itself, in authored order.
-pub fn own_techniques(root: &Node) -> Vec<String> {
+pub fn own_techniques(root: Node<'_>) -> Vec<String> {
     role_values(root, FieldRole::Techniques)
         .into_iter()
         .map(|(_, technique)| technique)
@@ -38,7 +38,7 @@ pub fn own_techniques(root: &Node) -> Vec<String> {
 
 /// An objective's techniques: its own, else those of each threat it covers
 /// that exists, each once.
-fn objective_techniques(objective: &Node, index: &Index) -> Vec<String> {
+fn objective_techniques(objective: Node<'_>, index: &Index) -> Vec<String> {
     let own = own_techniques(objective);
     if !own.is_empty() {
         return own;
@@ -46,7 +46,7 @@ fn objective_techniques(objective: &Node, index: &Index) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let covered = mapping(objective, "objective").map(|section| get(section, "threats"));
     for threat in as_list(covered.flatten()) {
-        if let Value::Str(uuid) = &threat.value
+        if let Value::Str(uuid) = threat.value()
             && let Some(parent) = lookup(index, "threat", uuid)
         {
             for technique in own_techniques(parent) {
@@ -61,20 +61,20 @@ fn objective_techniques(objective: &Node, index: &Index) -> Vec<String> {
 
 /// The objective a rule implements: its `detection_model`, or the owner of
 /// the signal it names.
-pub fn rule_objective<'i>(rule: &Node, index: &'i Index) -> Option<&'i Node> {
+pub fn rule_objective<'i>(rule: Node<'_>, index: &'i Index) -> Option<Node<'i>> {
     lookup(index, "objective", rule_objective_uuid(rule, index)?)
 }
 
 /// The UUID of the objective a rule implements, as the index keys it: its
 /// `detection_model`, or the owner of the signal it names. `None` when that
 /// is no objective of the index.
-pub fn rule_objective_uuid<'i>(rule: &Node, index: &'i Index) -> Option<&'i str> {
-    let Some(Value::Str(target)) = get(rule, "detection_model").map(|n| &n.value) else {
+pub fn rule_objective_uuid<'i>(rule: Node<'_>, index: &'i Index) -> Option<&'i str> {
+    let Some(Value::Str(target)) = get(rule, "detection_model").map(Node::value) else {
         return None;
     };
     let owner = index
         .signal(target)
-        .map_or(target.as_str(), |signal| signal.owner.as_str());
+        .map_or(target, |signal| signal.owner.as_str());
     index
         .objects
         .get("objective")?
@@ -84,7 +84,7 @@ pub fn rule_objective_uuid<'i>(rule: &Node, index: &'i Index) -> Option<&'i str>
 
 /// What an object gets from its parents: a rule its objective's
 /// techniques, an objective its threats'. May repeat the object's own.
-pub fn inherited_techniques(family: &str, root: &Node, index: &Index) -> Vec<String> {
+pub fn inherited_techniques(family: &str, root: Node<'_>, index: &Index) -> Vec<String> {
     match family {
         "objective" => objective_techniques(root, index),
         "rule" => rule_objective(root, index)

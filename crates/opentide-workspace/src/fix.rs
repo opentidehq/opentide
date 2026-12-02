@@ -28,7 +28,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
-use opentide_schema::node::{self, Node, Value};
+use opentide_schema::node;
+use opentide_schema::tree::{Node, Value};
 use serde::Serialize;
 use similar::{Algorithm, TextDiff};
 
@@ -324,8 +325,8 @@ fn plan_file(
             continue;
         };
         if !only_change(
-            document.root().map(AsRef::as_ref),
-            new_document.root().map(AsRef::as_ref),
+            document.root_node(),
+            new_document.root_node(),
             &before,
             &edit.replacement,
         ) {
@@ -364,7 +365,7 @@ fn overlaps(edit: &TextEdit, other: &TextEdit) -> bool {
 /// Whether `after` is `before` with exactly one string `old` replaced by
 /// `new`. `old` and `new` are the text as written: a plain scalar written over
 /// several lines reads back with its line breaks folded into spaces.
-fn only_change(before: Option<&Node>, after: Option<&Node>, old: &str, new: &str) -> bool {
+fn only_change(before: Option<Node<'_>>, after: Option<Node<'_>>, old: &str, new: &str) -> bool {
     let old = [old.to_owned(), folded(old)];
     let new = [new.to_owned(), folded(new)];
     changed_scalars(before, after, &old, &new) == Some(1)
@@ -380,8 +381,8 @@ fn folded(text: &str) -> String {
 /// How many strings changed from `old` to `new`; `None` on any other
 /// difference.
 fn changed_scalars(
-    before: Option<&Node>,
-    after: Option<&Node>,
+    before: Option<Node<'_>>,
+    after: Option<Node<'_>>,
     old: &[String; 2],
     new: &[String; 2],
 ) -> Option<usize> {
@@ -390,13 +391,13 @@ fn changed_scalars(
         (Some(before), Some(after)) => (before, after),
         _ => return None,
     };
-    match (&before.value, &after.value) {
+    match (before.value(), after.value()) {
         (Value::Map(a), Value::Map(b)) => {
-            if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.key.value != y.key.value) {
+            if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.key.value() != y.key.value()) {
                 return None;
             }
             a.iter().zip(b).try_fold(0, |total, (x, y)| {
-                Some(total + changed_scalars(Some(&x.value), Some(&y.value), old, new)?)
+                Some(total + changed_scalars(Some(x.value), Some(y.value), old, new)?)
             })
         }
         (Value::Seq(a), Value::Seq(b)) => {

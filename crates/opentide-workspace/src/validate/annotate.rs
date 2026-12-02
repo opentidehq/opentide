@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use opentide_schema::node::{self, Document, LoadErrorKind, Span, Value};
+use opentide_schema::node::{self, Document, LoadErrorKind, Span};
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::quote;
 
 use crate::diagnostic::{ContextValue, Diagnostic, Fix, TextEdit};
@@ -265,7 +266,7 @@ impl<'a> Sources<'a> {
                     // the same node tree (#1659).
                     opentide_schema::configuration::toml::parse(&text)
                         .ok()
-                        .map(|root| Document::with_root(&text, root))
+                        .map(|root| Document::from_tree(&text, &root))
                 } else {
                     node::load(&text).ok()
                 }
@@ -291,12 +292,12 @@ impl<'a> Sources<'a> {
         let mut target: Vec<String> = field_path.to_vec();
         if let Some(value) = value
             && let Some(node) = walk(&document, field_path)
-            && let Value::Seq(items) = &node.value
+            && let Value::Seq(items) = node.value()
         {
             let hits: Vec<usize> = items
                 .iter()
                 .enumerate()
-                .filter(|(_, item)| item.value.as_str() == Some(value))
+                .filter(|(_, item)| item.as_str() == Some(value))
                 .map(|(index, _)| index)
                 .collect();
             if let Some(last) = hits.last() {
@@ -313,16 +314,18 @@ impl<'a> Sources<'a> {
     fn alias_anchor(&mut self, path: &Path, field_path: &[String]) -> Option<Span> {
         let document = self.document(path)?;
         let platform = field_path.get(1)?;
-        let node =
-            opentide_schema::objects::platform::aliased_yara_signature(document.root()?, platform)?;
-        let start = node.start;
+        let node = opentide_schema::objects::platform::aliased_yara_signature(
+            document.root_node()?,
+            platform,
+        )?;
+        let start = node.start();
         let line = document
             .source()
             .lines()
             .nth(start.line().checked_sub(1)?)?;
         let chars: Vec<char> = line.chars().collect();
-        let end = if node.end.line() == start.line() {
-            node.end.column()
+        let end = if node.end().line() == start.line() {
+            node.end().column()
         } else {
             chars
                 .iter()
@@ -403,10 +406,10 @@ impl<'a> Sources<'a> {
 }
 
 /// The node at `field_path`.
-fn walk<'d>(document: &'d Document, field_path: &[String]) -> Option<&'d node::Node> {
-    let mut current: &node::Node = document.root()?;
+fn walk<'d>(document: &'d Document, field_path: &[String]) -> Option<Node<'d>> {
+    let mut current = document.root_node()?;
     for part in field_path {
-        current = match &current.value {
+        current = match current.value() {
             Value::Map(_) => current.get(part)?,
             Value::Seq(items) => items.get(part.parse::<usize>().ok()?)?,
             _ => return None,

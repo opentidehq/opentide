@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use opentide_schema::node::{self, Document, LoadErrorKind, Value};
+use opentide_schema::node::{self, Document, LoadErrorKind};
+use opentide_schema::tree::Value;
 
 /// Why an object file did not load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,7 +51,7 @@ pub fn not_utf8_problem(bytes: &[u8], offset: usize) -> String {
 
 /// Why a parsed document is not one mapping; `None` when it is.
 pub fn root_mapping_problem(document: &Document) -> Option<String> {
-    let found = match document.root().map(|root| &root.value) {
+    let found = match document.root_node().map(|root| root.value()) {
         Some(Value::Map(_)) => return None,
         None | Some(Value::Null) => "an empty file",
         Some(Value::Seq(_)) => "a list",

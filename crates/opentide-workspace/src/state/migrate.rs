@@ -18,7 +18,8 @@ use std::path::Path;
 
 use opentide_core::json::Json;
 use opentide_schema::configuration::merge::to_json;
-use opentide_schema::node::{self, Node, Value};
+use opentide_schema::node;
+use opentide_schema::tree::{Node, Value};
 
 use super::shard::Shard;
 use crate::fs::FileSystem;
@@ -96,15 +97,15 @@ impl RuleIds {
 
 /// A node as a message shows it: the JSON of the value the YAML holds
 /// (`"x"`, `1.5`, `null`, `true`, `[1, "x"]` without spaces).
-fn node_repr(node: &Node) -> String {
+fn node_repr(node: Node<'_>) -> String {
     Json::from_node(node).to_compact()
 }
 
 /// The node as a vendor id: a string or an integer (`normalise_external_id`
 /// refuses anything else, a boolean included).
-fn external_id(node: &Node) -> Option<super::shard::ExternalId> {
-    match &node.value {
-        Value::Int(integer) => Some(super::shard::ExternalId::Int(*integer)),
+fn external_id(node: Node<'_>) -> Option<super::shard::ExternalId> {
+    match node.value() {
+        Value::Int(integer) => Some(super::shard::ExternalId::Int(integer)),
         Value::Str(text) => Some(super::shard::ExternalId::Text(text.to_string())),
         _ => None,
     }
@@ -116,10 +117,10 @@ struct Source {
 }
 
 impl Source {
-    /// Whether the collection that starts at `node.start` is written in flow
+    /// Whether the collection that starts at `node.start()` is written in flow
     /// style (`[a, b]`, `{a: 1}`), after its anchor and tag if any.
-    fn is_flow(&self, node: &Node) -> bool {
-        let mut index = node.start.index();
+    fn is_flow(&self, node: Node<'_>) -> bool {
+        let mut index = node.start().index();
         loop {
             match self.chars.get(index) {
                 Some('&' | '!') => {
@@ -137,12 +138,12 @@ impl Source {
     }
 
     /// The zero-based last line `node` occupies.
-    fn last_line(&self, node: &Node) -> usize {
+    fn last_line(&self, node: Node<'_>) -> usize {
         let (start, end) = (
-            node.start.line().saturating_sub(1),
-            node.end.line().saturating_sub(1),
+            node.start().line().saturating_sub(1),
+            node.end().line().saturating_sub(1),
         );
-        match &node.value {
+        match node.value() {
             Value::Seq(items) if !items.is_empty() && !self.is_flow(node) => items
                 .iter()
                 .map(|item| self.last_line(item))
@@ -150,11 +151,11 @@ impl Source {
                 .unwrap_or(end),
             Value::Map(entries) if !entries.is_empty() && !self.is_flow(node) => entries
                 .iter()
-                .flat_map(|entry| [self.last_line(&entry.key), self.last_line(&entry.value)])
+                .flat_map(|entry| [self.last_line(entry.key), self.last_line(entry.value)])
                 .max()
                 .unwrap_or(end),
             Value::Seq(_) | Value::Map(_) => end,
-            _ if end > start && self.at_line_start(node.end.index()) => end - 1,
+            _ if end > start && self.at_line_start(node.end().index()) => end - 1,
             _ => end,
         }
     }
@@ -182,7 +183,7 @@ fn bind(
     platform: &str,
     tenant: Option<&str>,
     tenant_repr: &str,
-    id: &Node,
+    id: Node<'_>,
     seen: &mut Vec<(String, String)>,
 ) {
     let Some(tenant) = tenant.filter(|tenant| !tenant.trim().is_empty()) else {
@@ -230,30 +231,30 @@ fn bind(
 }
 
 /// Every legacy key under `configurations`.
-fn collect(rule: &mut RuleIds, source: &Source, root: &Node) {
+fn collect(rule: &mut RuleIds, source: &Source, root: Node<'_>) {
     let Some(configurations) = root.get("configurations") else {
         return;
     };
-    let Value::Map(blocks) = &configurations.value else {
+    let Value::Map(blocks) = configurations.value() else {
         return;
     };
     let mut seen = Vec::new();
     for block_entry in blocks {
-        let Value::Map(keys) = &block_entry.value.value else {
+        let Value::Map(keys) = block_entry.value.value() else {
             continue;
         };
-        let platform = block_entry.key.value.to_string();
+        let platform = block_entry.key.to_string();
         for entry in keys {
-            let Some(key) = entry.key.value.as_str().filter(|key| is_legacy_key(key)) else {
+            let Some(key) = entry.key.as_str().filter(|key| is_legacy_key(key)) else {
                 continue;
             };
             rule.removed.push((platform.clone(), key.to_owned()));
             rule.spans.push((
-                entry.key.start.line().saturating_sub(1),
-                source.last_line(&entry.value),
+                entry.key.start().line().saturating_sub(1),
+                source.last_line(entry.value),
             ));
             if LEGACY_MAP_KEYS.contains(&key) {
-                let Value::Map(tenants) = &entry.value.value else {
+                let Value::Map(tenants) = entry.value.value() else {
                     rule.fail(
                         "external_id_shape",
                         format!("configurations.{platform}.{key} is not a mapping of tenant to id"),
@@ -261,7 +262,7 @@ fn collect(rule: &mut RuleIds, source: &Source, root: &Node) {
                     continue;
                 };
                 for tenant in tenants {
-                    if matches!(tenant.value.value, Value::Seq(_) | Value::Map(_)) {
+                    if matches!(tenant.value.value(), Value::Seq(_) | Value::Map(_)) {
                         rule.fail(
                             "external_id_shape",
                             format!("configurations.{platform}.{key}: the id is not a scalar"),
@@ -271,14 +272,14 @@ fn collect(rule: &mut RuleIds, source: &Source, root: &Node) {
                     bind(
                         rule,
                         &platform,
-                        tenant.key.value.as_str(),
-                        &node_repr(&tenant.key),
-                        &tenant.value,
+                        tenant.key.as_str(),
+                        &node_repr(tenant.key),
+                        tenant.value,
                         &mut seen,
                     );
                 }
             } else {
-                if matches!(entry.value.value, Value::Seq(_) | Value::Map(_)) {
+                if matches!(entry.value.value(), Value::Seq(_) | Value::Map(_)) {
                     rule.fail(
                         "external_id_shape",
                         format!("configurations.{platform}.{key}: the id is not a scalar"),
@@ -300,7 +301,7 @@ fn collect(rule: &mut RuleIds, source: &Source, root: &Node) {
                     &platform,
                     Some(tenant),
                     &format!("{tenant:?}"),
-                    &entry.value,
+                    entry.value,
                     &mut seen,
                 );
             }
@@ -325,7 +326,7 @@ fn strip_lines(text: &str, spans: &[(usize, usize)]) -> String {
 /// The document as plain values, with every legacy key removed from the
 /// platform blocks when `strip`.
 fn plain(document: &node::Document, strip: bool) -> serde_json::Value {
-    let Some(root) = document.root() else {
+    let Some(root) = document.root_node() else {
         return serde_json::Value::Null;
     };
     let mut value = to_json(root);
@@ -370,7 +371,7 @@ pub fn plan(path: &Path, text: &str) -> (RuleIds, Option<String>) {
             return (rule, None);
         }
     };
-    let Some(root) = document.root() else {
+    let Some(root) = document.root_node() else {
         return (rule, None);
     };
     let source = Source {
@@ -383,9 +384,9 @@ pub fn plan(path: &Path, text: &str) -> (RuleIds, Option<String>) {
     let raw_uuid = root
         .get("metadata")
         .and_then(|metadata| metadata.get("uuid"))
-        .filter(|uuid| !matches!(uuid.value, Value::Seq(_) | Value::Map(_)));
+        .filter(|uuid| !matches!(uuid.value(), Value::Seq(_) | Value::Map(_)));
     if rule.shard_bindings().next().is_some() {
-        let canonical = raw_uuid.and_then(|uuid| match &uuid.value {
+        let canonical = raw_uuid.and_then(|uuid| match uuid.value() {
             Value::Str(text) => super::shard::canonical(text),
             Value::Int(integer) => super::shard::canonical(&integer.to_string()),
             _ => None,
@@ -393,18 +394,15 @@ pub fn plan(path: &Path, text: &str) -> (RuleIds, Option<String>) {
         match canonical {
             Some(uuid) => rule.object_uuid = Some(uuid),
             None => {
-                let shown = raw_uuid.map_or_else(|| "null".to_owned(), |uuid| node_repr(uuid));
+                let shown = raw_uuid.map_or_else(|| "null".to_owned(), node_repr);
                 rule.fail(
                     "invalid_uuid",
                     format!("metadata.uuid {shown} is not a UUID"),
                 );
             }
         }
-    } else if let Some(uuid) = raw_uuid.filter(|uuid| uuid.value != Value::Null) {
-        rule.object_uuid = Some(match &uuid.value {
-            Value::Str(text) => text.to_string(),
-            other => other.to_string(),
-        });
+    } else if let Some(uuid) = raw_uuid.filter(|uuid| uuid.value() != Value::Null) {
+        rule.object_uuid = Some(uuid.to_string());
     }
     if !rule.errors.is_empty() {
         return (rule, None);
@@ -511,7 +509,7 @@ mod tests {
         let source = Source {
             chars: document.source().chars().collect(),
         };
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         let a = root.get("a").unwrap();
         // `b` ends before `c`'s line: the blank line goes too.
         assert_eq!(source.last_line(a.get("b").unwrap()), 4);
@@ -525,7 +523,7 @@ mod tests {
     #[test]
     fn values_print_as_the_json_they_hold() {
         let document = node::load("a: [1, null, 1.5, x, {k: false}]\nb: 2024-01-01\n").unwrap();
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         assert_eq!(
             node_repr(root.get("a").unwrap()),
             r#"[1,null,1.5,"x",{"k":false}]"#

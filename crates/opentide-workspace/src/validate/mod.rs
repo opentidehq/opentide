@@ -33,7 +33,7 @@ use std::time::Instant;
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::{self, Finding};
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 use rayon::prelude::*;
 use serde::Serialize;
 
@@ -315,7 +315,7 @@ pub struct CompileRule<'a> {
     /// Its file.
     pub path: &'a Path,
     /// Its document's root mapping.
-    pub root: &'a Node,
+    pub root: Node<'a>,
 }
 
 /// A rule a platform's offline compiler refuses: the
@@ -697,7 +697,7 @@ struct IdRow<'a> {
     family: &'a str,
     uuid: std::borrow::Cow<'a, str>,
     /// What holds the row's `name`: the object's root, or its signal.
-    named: &'a Node,
+    named: Node<'a>,
     /// Where a signal's UUID is in its objective's `signals`; `None` for
     /// the object's own.
     signal: Option<usize>,
@@ -708,7 +708,7 @@ impl IdRow<'_> {
         id_rows_named(1);
         self.named
             .get("name")
-            .map_or_else(String::new, |n| n.value.to_string())
+            .map_or_else(String::new, |n| n.to_string())
     }
 
     fn field_path(&self) -> Vec<String> {
@@ -725,11 +725,11 @@ impl IdRow<'_> {
 }
 
 /// A scalar as its text, borrowed where it is a string: what
-/// `value.to_string()` makes.
-fn scalar_text(value: &Value) -> std::borrow::Cow<'_, str> {
-    match value {
+/// `node.to_string()` makes.
+fn scalar_text(node: Node<'_>) -> std::borrow::Cow<'_, str> {
+    match node.value() {
         Value::Str(text) | Value::Datetime(text) => std::borrow::Cow::Borrowed(text),
-        other => std::borrow::Cow::Owned(other.to_string()),
+        _ => std::borrow::Cow::Owned(node.to_string()),
     }
 }
 
@@ -747,11 +747,11 @@ fn id_rows_named(n: usize) {
 /// The node `id_rows` lists for an object file: its `metadata.uuid`, when that
 /// holds a name. (The object's identity is `index::identifier`, which prefers
 /// a top-level `uuid`; the two differ in a file that has both.)
-fn metadata_uuid_node(root: &Node) -> Option<&std::sync::Arc<Node>> {
+fn metadata_uuid_node(root: Node<'_>) -> Option<Node<'_>> {
     root.get("metadata")
-        .filter(|m| matches!(m.value, Value::Map(_)))
+        .filter(|m| matches!(m.value(), Value::Map(_)))
         .and_then(|m| m.get("uuid"))
-        .filter(|uuid| crate::index::holds_name(uuid))
+        .filter(|uuid| crate::index::holds_name(*uuid))
 }
 
 /// The UUID text `id_rows` lists for a document's own row, if any: what an
@@ -760,21 +760,21 @@ pub(crate) fn metadata_uuid_text(parsed: &crate::load::Parsed) -> Option<String>
     let crate::load::Parsed::Document(document) = parsed else {
         return None;
     };
-    let uuid = metadata_uuid_node(document.root()?)?;
-    Some(scalar_text(&uuid.value).into_owned())
+    let uuid = metadata_uuid_node(document.root_node()?)?;
+    Some(scalar_text(uuid).into_owned())
 }
 
 fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
     let mut rows = Vec::new();
     for source in &index.sources {
-        let Some(root) = source.document.root() else {
+        let Some(root) = source.document.root_node() else {
             continue;
         };
         if let Some(uuid) = metadata_uuid_node(root) {
             rows.push(IdRow {
                 path: &source.path,
                 family: &source.family,
-                uuid: scalar_text(&uuid.value),
+                uuid: scalar_text(uuid),
                 named: root,
                 signal: None,
             });
@@ -782,18 +782,19 @@ fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
         if source.family == "objective" {
             let signals = root
                 .get("objective")
-                .filter(|o| matches!(o.value, Value::Map(_)))
+                .filter(|o| matches!(o.value(), Value::Map(_)))
                 .and_then(|o| o.get("signals"));
-            if let Some(Value::Seq(signals)) = signals.map(|s| &s.value) {
+            if let Some(Value::Seq(signals)) = signals.map(Node::value) {
                 for (position, signal) in signals.iter().enumerate() {
-                    if !matches!(signal.value, Value::Map(_)) {
+                    if !matches!(signal.value(), Value::Map(_)) {
                         continue;
                     }
-                    if let Some(uuid) = signal.get("uuid").filter(|u| crate::index::holds_name(u)) {
+                    if let Some(uuid) = signal.get("uuid").filter(|u| crate::index::holds_name(*u))
+                    {
                         rows.push(IdRow {
                             path: &source.path,
                             family: "signal",
-                            uuid: scalar_text(&uuid.value),
+                            uuid: scalar_text(uuid),
                             named: signal,
                             signal: Some(position),
                         });
@@ -892,7 +893,7 @@ fn exabeam_names(
     let in_scope = keys.iter().filter_map(|key| {
         cross_rule_steps(1);
         let source = groups.exabeam_source(index, key)?;
-        Some((key.as_str(), source.document.root()?.as_ref()))
+        Some((key.as_str(), source.document.root_node()?))
     });
     let mut out = Vec::new();
     for finding in groups.exabeam.findings(in_scope) {
@@ -1055,7 +1056,7 @@ fn configuration_diagnostic(finding: Finding) -> Diagnostic {
 
 /// The platforms deploy sends to, and the keys that misspell `enabled`.
 fn enabled_platforms(
-    platforms: Option<&Node>,
+    platforms: Option<Node<'_>>,
 ) -> (BTreeSet<String>, std::collections::HashMap<String, String>) {
     let mut enabled = BTreeSet::new();
     let mut misspelled = std::collections::HashMap::new();
@@ -1069,9 +1070,9 @@ fn enabled_platforms(
         if opentide_schema::configuration::resolve::platform_enabled(platforms, platform) {
             enabled.insert(platform.to_owned());
         }
-        if let Value::Map(entries) = &block.value {
+        if let Value::Map(entries) = block.value() {
             for entry in entries {
-                let key = entry.key.value.to_string();
+                let key = entry.key.to_string();
                 if key != "enabled"
                     && (key.to_lowercase() == "enabled"
                         || opentide_core::suggest::closest(&key.to_lowercase(), ["enabled"])
@@ -1102,14 +1103,14 @@ fn plugin_blocks(
     for subject in work.iter().filter(|subject| subject.family == "rule") {
         let Some(Value::Map(blocks)) = subject
             .document
-            .root()
+            .root_node()
             .and_then(|root| root.get("configurations"))
-            .map(|node| &node.value)
+            .map(Node::value)
         else {
             continue;
         };
         for block in blocks {
-            let platform = block.key.value.to_string();
+            let platform = block.key.to_string();
             if !owned.contains(&platform) || objects::PLATFORMS.contains(&platform.as_str()) {
                 continue;
             }
@@ -1119,7 +1120,7 @@ fn plugin_blocks(
                     && issue.file_path.as_deref() == Some(subject.path)
                     && issue.field_path == place)
             });
-            let json = opentide_schema::configuration::merge::to_json(&block.value);
+            let json = opentide_schema::configuration::merge::to_json(block.value);
             for finding in plugins.check(&platform, &json) {
                 let mut field_path = place.to_vec();
                 field_path.extend(finding.field_path);
@@ -1156,12 +1157,12 @@ fn compile_findings(
         .iter()
         .filter(|subject| subject.family == "rule")
         .filter_map(|subject| {
-            let root = subject.document.root()?;
+            let root = subject.document.root_node()?;
             Some((
                 subject,
                 CompileRule {
                     path: subject.path,
-                    root: root.as_ref(),
+                    root,
                 },
             ))
         })
@@ -1189,27 +1190,27 @@ fn compile_findings(
     findings
 }
 
-fn root_of<'d>(subject: &Subject<'d>) -> Option<&'d Node> {
-    subject.document.root().map(AsRef::as_ref)
+fn root_of<'d>(subject: &Subject<'d>) -> Option<Node<'d>> {
+    subject.document.root_node()
 }
 
 /// The line, from 0, of the deepest key of `field_path` the document has:
 /// the key at fault, or the block that should hold it (`_nearest_line`).
-fn nearest_key_line(root: Option<&Node>, field_path: &[String]) -> Option<usize> {
+fn nearest_key_line(root: Option<Node<'_>>, field_path: &[String]) -> Option<usize> {
     let mut node = root?;
     let mut line = None;
     for part in field_path {
-        let Value::Map(entries) = &node.value else {
+        let Value::Map(entries) = node.value() else {
             break;
         };
         let Some(entry) = entries
             .iter()
-            .find(|entry| entry.key.value.as_str() == Some(part.as_str()))
+            .find(|entry| entry.key.as_str() == Some(part.as_str()))
         else {
             break;
         };
-        line = entry.key.start.line().checked_sub(1);
-        node = &entry.value;
+        line = entry.key.start().line().checked_sub(1);
+        node = entry.value;
     }
     line
 }
@@ -1269,10 +1270,10 @@ fn clock_start() -> Option<Instant> {
 
 /// The entries of a `cve` field: the field's items, or the field itself
 /// when it is one value; none when it is absent or null.
-fn cve_entries(field: Option<&Node>) -> Vec<&Node> {
-    match field.map(|field| (field, &field.value)) {
+fn cve_entries(field: Option<Node<'_>>) -> Vec<Node<'_>> {
+    match field.map(|field| (field, field.value())) {
         None | Some((_, Value::Null)) => Vec::new(),
-        Some((_, Value::Seq(items))) => items.iter().map(AsRef::as_ref).collect(),
+        Some((_, Value::Seq(items))) => items.iter().collect(),
         Some((field, _)) => vec![field],
     }
 }
@@ -1280,10 +1281,10 @@ fn cve_entries(field: Option<&Node>) -> Vec<&Node> {
 /// The identifiers of a `cve` field, canonical, each once.
 /// An entry that is not a string is no
 /// identifier: [`cve_non_strings`] names it.
-pub fn cve_identifiers(field: Option<&Node>, canonical: &dyn Fn(&str) -> String) -> Vec<String> {
+pub fn cve_identifiers(field: Option<Node<'_>>, canonical: &dyn Fn(&str) -> String) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for entry in cve_entries(field) {
-        let Value::Str(text) = &entry.value else {
+        let Value::Str(text) = entry.value() else {
             continue;
         };
         let id = canonical(text);
@@ -1296,17 +1297,13 @@ pub fn cve_identifiers(field: Option<&Node>, canonical: &dyn Fn(&str) -> String)
 
 /// The entries of a `cve` field that are not strings, each as YAML writes
 /// it and with its type (`5 (integer, not a string)`), each once.
-pub fn cve_non_strings(field: Option<&Node>) -> Vec<String> {
+pub fn cve_non_strings(field: Option<Node<'_>>) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for entry in cve_entries(field) {
-        if matches!(entry.value, Value::Str(_)) {
+        if matches!(entry.value(), Value::Str(_)) {
             continue;
         }
-        let shown = format!(
-            "{} ({}, not a string)",
-            entry.value,
-            entry.value.type_name()
-        );
+        let shown = format!("{} ({}, not a string)", entry, entry.type_name());
         if !found.contains(&shown) {
             found.push(shown);
         }
@@ -1321,9 +1318,8 @@ fn cve_findings(threat: &crate::index::Object, lookup: &dyn CveCheck) -> Vec<Dia
     let field = threat
         .root()
         .and_then(|root| root.get("threat"))
-        .filter(|block| matches!(block.value, Value::Map(_)))
-        .and_then(|block| block.get("cve"))
-        .map(AsRef::as_ref);
+        .filter(|block| matches!(block.value(), Value::Map(_)))
+        .and_then(|block| block.get("cve"));
     let ids = cve_identifiers(field, &|text| lookup.canonical(text));
     let mut broken: Vec<String> = cve_non_strings(field);
     let mut unchecked: Vec<String> = Vec::new();

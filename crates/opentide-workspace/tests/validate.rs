@@ -1974,8 +1974,8 @@ mod validate {
                 "a: CVE-1\nb: [1, true, null, CVE-1, CVE-1]\nc: 5\nd: ' '\n",
             )
             .unwrap();
-            let root = doc.root().unwrap();
-            let get = |key: &str| root.get(key).map(AsRef::as_ref);
+            let root = doc.root_node().unwrap();
+            let get = |key: &str| root.get(key);
             assert_eq!(cve_identifiers(get("a"), &canonical), ["CVE-1"]);
             assert_eq!(cve_identifiers(get("b"), &canonical), ["CVE-1"]);
             assert_eq!(

@@ -32,8 +32,9 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::lint::{CODE_OFF, FilenameConfig, LintConfig};
-use opentide_schema::node::{self, Node, Value};
+use opentide_schema::node;
 use opentide_schema::objects::checks;
+use opentide_schema::tree::{Node, NodeRef, Value};
 use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -558,12 +559,12 @@ struct Record {
     kind: Option<String>,
     name: Option<String>,
     uuid: Option<String>,
-    metadata: Option<std::sync::Arc<Node>>,
+    metadata: Option<NodeRef>,
     /// The parsed mapping, for the recommended check: taken as soon as the
     /// record is loaded. A file lint parsed itself (the command line's
     /// `lint`) is then freed; one read from the workspace's index stays
     /// alive in the index.
-    root: Option<std::sync::Arc<Node>>,
+    root: Option<NodeRef>,
     schema: Option<String>,
     parse_error: Option<String>,
     parse_position: Option<(usize, usize)>,
@@ -859,7 +860,7 @@ fn lint_with(
                 && recommended
                 && in_scope(&record.path)
             {
-                missing.extend(recommended_fields.findings(&record, &root));
+                missing.extend(recommended_fields.findings(&record, root.node()));
             }
             records.push(record);
         }
@@ -1301,8 +1302,8 @@ fn lines(text: &str) -> Vec<&str> {
 }
 
 /// A trimmed string with something in it.
-fn as_str(node: Option<&Node>) -> Option<String> {
-    node.and_then(|node| node.value.as_str())
+fn as_str(node: Option<Node<'_>>) -> Option<String> {
+    node.and_then(Node::as_str)
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
@@ -1389,17 +1390,17 @@ fn read_parsed(mut record: Record, document: &std::sync::Arc<node::Document>) ->
         return record;
     }
     record.document = Some(std::sync::Arc::clone(document));
-    let Some(root_node) = document.root() else {
+    let Some(root_node) = document.root_node() else {
         return record;
     };
-    record.root = Some(std::sync::Arc::clone(root_node));
-    record.name = as_str(root_node.get("name").map(AsRef::as_ref));
+    record.root = Some(root_node.to_ref());
+    record.name = as_str(root_node.get("name"));
     if let Some(metadata) = root_node.get("metadata")
-        && matches!(metadata.value, Value::Map(_))
+        && matches!(metadata.value(), Value::Map(_))
     {
-        record.uuid = as_str(metadata.get("uuid").map(AsRef::as_ref));
-        record.schema = as_str(metadata.get("schema").map(AsRef::as_ref));
-        record.metadata = Some(std::sync::Arc::clone(metadata));
+        record.uuid = as_str(metadata.get("uuid"));
+        record.schema = as_str(metadata.get("schema"));
+        record.metadata = Some(metadata.to_ref());
     }
     record
 }
@@ -1724,17 +1725,17 @@ fn has_metadata(record: &Record, key: &str) -> bool {
     let Some(metadata) = &record.metadata else {
         return false;
     };
+    let metadata = metadata.node();
     if key == "organisation" {
-        let named = |node: Option<&std::sync::Arc<Node>>| {
+        let named = |node: Option<Node<'_>>| {
             node.is_some_and(|node| {
                 as_str(Some(node)).is_some()
-                    || matches!(node.value, Value::Map(_))
-                        && as_str(node.get("name").map(AsRef::as_ref)).is_some()
+                    || matches!(node.value(), Value::Map(_)) && as_str(node.get("name")).is_some()
             })
         };
         return named(metadata.get("organisation")) || named(metadata.get("organization"));
     }
-    match metadata.get(key).map(|node| &node.value) {
+    match metadata.get(key).map(Node::value) {
         None | Some(Value::Null) => false,
         Some(Value::Str(text)) => !text.trim().is_empty(),
         Some(Value::Seq(items)) => !items.is_empty(),
@@ -1797,8 +1798,8 @@ fn metadata_findings<'r>(
 /// The calendar day of `metadata.<key>` when it is a valid ISO 8601 date or
 /// datetime (`YYYY-MM-DD`, as written: an offset is not applied), `None` when
 /// the key is missing or the value is not one: the schema check reports those.
-fn metadata_day(metadata: &Node, key: &str) -> Option<String> {
-    let text = as_str(metadata.get(key).map(AsRef::as_ref))?;
+fn metadata_day(metadata: Node<'_>, key: &str) -> Option<String> {
+    let text = as_str(metadata.get(key))?;
     checks::check_instant(&format!("metadata.{key}"), &text).ok()?;
     text.get(..10).map(str::to_owned)
 }
@@ -1819,8 +1820,8 @@ fn reviewed_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Draft
             continue;
         }
         let (Some(reviewed), Some(modified)) = (
-            metadata_day(metadata, "reviewed"),
-            metadata_day(metadata, "modified"),
+            metadata_day(metadata.node(), "reviewed"),
+            metadata_day(metadata.node(), "modified"),
         ) else {
             continue;
         };
@@ -1846,12 +1847,12 @@ fn reviewed_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Draft
 
 /// The mapping at the dotted `path` under `root` (`""` is `root`), or
 /// `None` when there is none.
-fn mapping_at<'n>(root: &'n Node, path: &str) -> Option<&'n Node> {
+fn mapping_at<'n>(root: Node<'n>, path: &str) -> Option<Node<'n>> {
     let mut current = root;
     for part in path.split('.').filter(|_| !path.is_empty()) {
         current = current.get(part)?;
     }
-    matches!(current.value, Value::Map(_)).then_some(current)
+    matches!(current.value(), Value::Map(_)).then_some(current)
 }
 
 /// One note per field the templates ask for and validation does not require.
@@ -1867,7 +1868,7 @@ struct RecommendedFields {
 
 impl RecommendedFields {
     /// The notes on `record`, whose parsed mapping is `root`.
-    fn findings(&mut self, record: &Record, root: &Node) -> Vec<Draft> {
+    fn findings(&mut self, record: &Record, root: Node<'_>) -> Vec<Draft> {
         let mut findings = Vec::new();
         let (None, Some(schema)) = (&record.parse_error, &record.schema) else {
             return findings;

@@ -100,7 +100,7 @@ mod loading {
                 .resolved
                 .get("deployment")
                 .and_then(|d| d.get("default_responders"))
-                .and_then(|v| v.value.as_str()),
+                .and_then(|v| v.as_str()),
             Some("soc")
         );
     }
@@ -295,7 +295,7 @@ mod loading {
         let signals = &workspace.index().signals;
         assert_eq!(signals["s"].owner, "o-a");
         assert_eq!(
-            signals["s"].node.get("name").unwrap().value.as_str(),
+            signals["s"].node.node().get("name").unwrap().as_str(),
             Some("replaced")
         );
         assert_eq!(signals["t"].owner, "o-b");
@@ -312,7 +312,7 @@ mod loading {
         let signals = &workspace.index().signals;
         assert_eq!(signals["s"].owner, "o-a");
         assert_eq!(
-            signals["s"].node.get("name").unwrap().value.as_str(),
+            signals["s"].node.node().get("name").unwrap().as_str(),
             Some("first")
         );
     }
@@ -332,7 +332,7 @@ mod loading {
         let signals = &workspace.index().signals;
         assert_eq!(signals["s"].owner, "o-a");
         assert_eq!(
-            signals["s"].node.get("name").unwrap().value.as_str(),
+            signals["s"].node.node().get("name").unwrap().as_str(),
             Some("own")
         );
     }
@@ -451,7 +451,7 @@ mod loading {
                 .and_then(|paths| paths.get("paths"))
                 .and_then(|paths| paths.get("core"))
                 .and_then(|core| core.get("docs_folder"))
-                .and_then(|folder| folder.value.as_str()),
+                .and_then(|folder| folder.as_str()),
             Some("site")
         );
         fs.write("/ws/.opentide/configurations/paths.toml", "[paths\n");
@@ -979,7 +979,7 @@ mod loading {
     fn rule_name(workspace: &Workspace) -> Option<String> {
         let rule = workspace.index().get("rule", "r-1")?;
         let root = rule.root()?;
-        let name = root.get("metadata")?.get("name")?.value.as_str()?;
+        let name = root.get("metadata")?.get("name")?.as_str()?;
         Some(name.to_owned())
     }
 

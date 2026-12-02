@@ -6,4 +6,3 @@ opentide-compile 92
 opentide-connectors 3
 opentide-lsp 2
 python 23
-opentide-workspace 159

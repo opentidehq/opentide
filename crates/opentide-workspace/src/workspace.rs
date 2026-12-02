@@ -848,9 +848,9 @@ fn stale_scan_steps(n: usize) {
 
 /// `node` as text, where it is written ignored: scalars as they are, a
 /// collection with its contents, so two nodes that say the same dump the same.
-fn dump(node: &opentide_schema::node::Node, out: &mut String) {
-    use opentide_schema::node::Value;
-    match &node.value {
+fn dump(node: opentide_schema::tree::Node<'_>, out: &mut String) {
+    use opentide_schema::tree::Value;
+    match node.value() {
         Value::Seq(items) => {
             out.push('[');
             for item in items {
@@ -862,9 +862,9 @@ fn dump(node: &opentide_schema::node::Node, out: &mut String) {
         Value::Map(entries) => {
             out.push('{');
             for entry in entries {
-                dump(&entry.key, out);
+                dump(entry.key, out);
                 out.push(':');
-                dump(&entry.value, out);
+                dump(entry.value, out);
                 out.push(',');
             }
             out.push('}');
@@ -873,7 +873,9 @@ fn dump(node: &opentide_schema::node::Node, out: &mut String) {
         Value::Str(text) | Value::Datetime(text) => {
             out.push_str(&format!("{text:?}"));
         }
-        other => out.push_str(&other.to_string()),
+        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {
+            out.push_str(&node.to_string());
+        }
     }
 }
 
@@ -1012,7 +1014,7 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
         let name = object
             .root()
             .and_then(|root| root.get("name"))
-            .map_or_else(|| object.uuid.clone(), |name| name.value.to_string());
+            .map_or_else(|| object.uuid.clone(), |name| name.to_string());
         owners.insert(object.uuid.as_str());
         facts.insert((0, object.family.clone(), object.uuid.clone(), name));
     }
@@ -1028,8 +1030,9 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
         if owners.contains(signal.owner.as_str()) {
             let name = signal
                 .node
+                .node()
                 .get("name")
-                .map_or_else(|| signal.uuid.clone(), |name| name.value.to_string());
+                .map_or_else(|| signal.uuid.clone(), |name| name.to_string());
             facts.insert((2, signal.owner.clone(), signal.uuid.clone(), name));
         }
     }

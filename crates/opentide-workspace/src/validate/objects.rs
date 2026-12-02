@@ -6,9 +6,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use opentide_schema::node::{Document, Node, Value};
+use opentide_schema::node::Document;
 use opentide_schema::objects::platform::deprecation::deprecated_fields;
 use opentide_schema::revisions::dispatch::{self, Rejection, Selection};
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{Resolved, Selector, VocabRef, Vocabularies, Vocabulary, quote};
 use opentide_schema::{SchemaError, Surface};
 use serde_json::Value as Json;
@@ -61,13 +62,13 @@ fn object_name(object: &Object) -> String {
     object
         .root()
         .and_then(|root| root.get("name"))
-        .map_or_else(|| object.uuid.clone(), |name| name.value.to_string())
+        .map_or_else(|| object.uuid.clone(), |name| name.to_string())
 }
 
 impl<'a> Graph<'a> {
     /// The graph of `index`, with `vocabularies` and the configuration's
     /// `deployment` table.
-    pub fn new(index: &'a Index, vocabularies: Vocabularies, deployment: Option<&Node>) -> Self {
+    pub fn new(index: &'a Index, vocabularies: Vocabularies, deployment: Option<Node<'_>>) -> Self {
         Self::with_objects(
             index,
             with_object_vocabularies(index, vocabularies),
@@ -81,7 +82,7 @@ impl<'a> Graph<'a> {
     pub(crate) fn with_objects(
         index: &'a Index,
         vocabularies: Vocabularies,
-        deployment: Option<&Node>,
+        deployment: Option<Node<'_>>,
     ) -> Self {
         let statuses = deployment
             .map(opentide_schema::configuration::checks::status_names)
@@ -135,8 +136,9 @@ impl<'a> Graph<'a> {
             for signal in self.index.signals.values() {
                 let name = signal
                     .node
+                    .node()
                     .get("name")
-                    .map_or_else(|| signal.uuid.clone(), |name| name.value.to_string());
+                    .map_or_else(|| signal.uuid.clone(), |name| name.to_string());
                 names
                     .entry(signal.uuid.clone())
                     .or_insert(("signal".to_owned(), name));
@@ -192,15 +194,15 @@ impl<'a> Graph<'a> {
 }
 
 /// The `[[responders]]` names of a `deployment` table.
-fn responder_names(deployment: &Node) -> Vec<String> {
-    let Some(Value::Seq(responders)) = deployment.get("responders").map(|node| &node.value) else {
+fn responder_names(deployment: Node<'_>) -> Vec<String> {
+    let Some(Value::Seq(responders)) = deployment.get("responders").map(Node::value) else {
         return Vec::new();
     };
     responders
         .iter()
         .filter_map(|responder| responder.get("name"))
-        .filter(|name| holds_name(name))
-        .map(|name| name.value.to_string())
+        .filter(|name| holds_name(*name))
+        .map(|name| name.to_string())
         .collect()
 }
 
@@ -406,7 +408,7 @@ pub fn check_object(
     workspace: &Path,
 ) -> Found {
     let mut found = Found::default();
-    let Some(root) = subject.document.root() else {
+    let Some(root) = subject.document.root_node() else {
         return found;
     };
     let mut issues = Vec::new();
@@ -419,17 +421,17 @@ pub fn check_object(
     if checks.uuid_format {
         let raw = root
             .get("uuid")
-            .filter(|node| holds_name(node))
+            .filter(|node| holds_name(*node))
             .or_else(|| {
                 root.get("metadata")
-                    .filter(|m| matches!(m.value, Value::Map(_)))
+                    .filter(|m| matches!(m.value(), Value::Map(_)))
                     .and_then(|m| m.get("uuid"))
             });
         if !raw.is_some_and(|node| is_uuid_v4(node)) {
             let shown = raw.map_or_else(|| "null".to_owned(), |node| scalar_shown(node));
             let name = root
                 .get("name")
-                .map_or_else(String::new, |name| name.value.to_string());
+                .map_or_else(String::new, |name| name.to_string());
             issues.push(
                 new(
                     "invalid_uuid",
@@ -535,7 +537,7 @@ pub fn check_object(
                 )
                 .at(path.map(str::to_owned));
                 // Where the aliased text is written: the anchor's node.
-                issue.yaml_line = anchored.start.line().checked_sub(1);
+                issue.yaml_line = anchored.start().line().checked_sub(1);
                 issues.push(issue);
             }
             for (platform, key) in states::legacy_external_id_keys(root) {
@@ -576,7 +578,7 @@ pub fn check_object(
                 ));
                 // Where the aliased text is written: the anchor's node, as
                 // HarfangLab's above.
-                issue.yaml_line = anchored.start.line().checked_sub(1);
+                issue.yaml_line = anchored.start().line().checked_sub(1);
                 issues.push(issue);
             }
         }
@@ -611,7 +613,7 @@ pub fn check_object(
 
 /// A `deprecated_field` warning for every deprecated field `root` sets, by
 /// `schema` (the bundled models (0.23.0) deprecate none).
-fn deprecated_warnings(subject: &Subject<'_>, root: &Node, schema: &Json) -> Vec<Diagnostic> {
+fn deprecated_warnings(subject: &Subject<'_>, root: Node<'_>, schema: &Json) -> Vec<Diagnostic> {
     deprecated_fields(root, schema)
         .into_iter()
         .map(|deprecated| {
@@ -626,17 +628,17 @@ fn deprecated_warnings(subject: &Subject<'_>, root: &Node, schema: &Json) -> Vec
 
 /// Whether a node is a version 4 UUID written `8-4-4-4-12`, hex digits in
 /// either case ([`opentide_core::ids::is_v4`]).
-fn is_uuid_v4(node: &Node) -> bool {
-    opentide_core::ids::is_v4(&node.value.to_string())
+fn is_uuid_v4(node: Node<'_>) -> bool {
+    opentide_core::ids::is_v4(&node.to_string())
 }
 
 /// A scalar as the messages that quote a value show it: a string quoted as
 /// every message quotes one, anything else as YAML writes it (`null`,
 /// `true`, `1.5`).
-fn scalar_shown(node: &Node) -> String {
-    match &node.value {
+fn scalar_shown(node: Node<'_>) -> String {
+    match node.value() {
         Value::Str(text) | Value::Datetime(text) => quote(text),
-        other => other.to_string(),
+        _ => node.to_string(),
     }
 }
 
@@ -803,7 +805,7 @@ struct Walk<'g> {
 
 /// The `tide.vocab` and configured-value fields of `payload`.
 fn walk_vocab(
-    payload: &Node,
+    payload: Node<'_>,
     schema: &Json,
     root: &Json,
     path: &mut Vec<String>,
@@ -820,8 +822,8 @@ fn walk_vocab(
             continue;
         }
         path.push(name.clone());
-        let value = match &payload.value {
-            Value::Map(_) => payload.get(name).map(AsRef::as_ref),
+        let value = match payload.value() {
+            Value::Map(_) => payload.get(name),
             _ => None,
         };
         let resolved = deref(field, root);
@@ -843,20 +845,20 @@ fn walk_vocab(
         }
         for branch in branches(field, root) {
             if let (Some(_), Some(value)) = (branch.get("properties"), value)
-                && matches!(value.value, Value::Map(_))
+                && matches!(value.value(), Value::Map(_))
             {
                 walk_vocab(value, branch, root, path, walk, out);
             }
             let Some(items) = branch.get("items").filter(|items| items.is_object()) else {
                 continue;
             };
-            let Some(Value::Seq(list)) = value.map(|value| &value.value) else {
+            let Some(Value::Seq(list)) = value.map(Node::value) else {
                 continue;
             };
             let item_schema = deref(items, root);
             if item_schema.get("properties").is_some_and(Json::is_object) {
                 for (index, item) in list.iter().enumerate() {
-                    if matches!(item.value, Value::Map(_)) {
+                    if matches!(item.value(), Value::Map(_)) {
                         path.push(index.to_string());
                         walk_vocab(item, item_schema, root, path, walk, out);
                         path.pop();
@@ -880,26 +882,23 @@ fn walk_vocab(
     }
 }
 
-fn strings(value: &Node) -> Vec<&str> {
-    match &value.value {
-        Value::Seq(items) => items
-            .iter()
-            .filter_map(|item| item.value.as_str())
-            .collect(),
-        other => other.as_str().into_iter().collect(),
+fn strings(value: Node<'_>) -> Vec<&str> {
+    match value.value() {
+        Value::Seq(items) => items.iter().filter_map(Node::as_str).collect(),
+        _ => value.as_str().into_iter().collect(),
     }
 }
 
 /// The `vocab_unknown` findings of a field the schema marks as a vocabulary
 /// (`tide.vocab`): each value the vocabulary does not hold.
 fn vocab_values(
-    value: Option<&Node>,
+    value: Option<Node<'_>>,
     schema: &Json,
     path: &[String],
     walk: &Walk<'_>,
 ) -> Vec<Located> {
     let graph = walk.graph;
-    let Some(value) = value.filter(|value| !matches!(value.value, Value::Null)) else {
+    let Some(value) = value.filter(|value| !matches!(value.value(), Value::Null)) else {
         return Vec::new();
     };
     let vocab = match schema.get("tide.vocab") {
@@ -964,12 +963,12 @@ fn config_keyword(schema: &Json) -> Option<&'static str> {
 /// `_validate_config_enum_value`: a value the workspace's configuration
 /// does not declare. A workspace that declares none leaves the field open.
 fn config_values(
-    value: Option<&Node>,
+    value: Option<Node<'_>>,
     schema: &Json,
     path: &[String],
     graph: &Graph<'_>,
 ) -> Vec<Located> {
-    let Some(value) = value.filter(|value| !matches!(value.value, Value::Null)) else {
+    let Some(value) = value.filter(|value| !matches!(value.value(), Value::Null)) else {
         return Vec::new();
     };
     let Some(keyword) = config_keyword(schema) else {
@@ -1030,8 +1029,8 @@ fn config_values(
 
 /// Each platform block's `status` against `[[statuses]]`
 /// (`_platform_status_issues`).
-fn platform_status_issues(root: &Node, graph: &Graph<'_>) -> Vec<Located> {
-    let Some(Value::Map(blocks)) = root.get("configurations").map(|node| &node.value) else {
+fn platform_status_issues(root: Node<'_>, graph: &Graph<'_>) -> Vec<Located> {
+    let Some(Value::Map(blocks)) = root.get("configurations").map(Node::value) else {
         return Vec::new();
     };
     let schema = serde_json::json!({"tide.config.statuses": true});
@@ -1040,7 +1039,7 @@ fn platform_status_issues(root: &Node, graph: &Graph<'_>) -> Vec<Located> {
         if let Some(status) = block.value.get("status") {
             let path = vec![
                 "configurations".to_owned(),
-                block.key.value.to_string(),
+                block.key.to_string(),
                 "status".to_owned(),
             ];
             out.extend(config_values(Some(status), &schema, &path, graph));
@@ -1052,16 +1051,16 @@ fn platform_status_issues(root: &Node, graph: &Graph<'_>) -> Vec<Located> {
 /// One warning per known platform block whose platform the workspace has
 /// not enabled.
 fn platform_not_enabled(
-    root: &Node,
+    root: Node<'_>,
     enabled: &BTreeSet<String>,
     graph: &Graph<'_>,
 ) -> Vec<Diagnostic> {
-    let Some(Value::Map(blocks)) = root.get("configurations").map(|node| &node.value) else {
+    let Some(Value::Map(blocks)) = root.get("configurations").map(Node::value) else {
         return Vec::new();
     };
     blocks
         .iter()
-        .filter_map(|block| block.key.value.as_str())
+        .filter_map(|block| block.key.as_str())
         .filter(|platform| PLATFORMS.contains(platform) && !enabled.contains(*platform))
         .map(|platform| {
             let (message, key) = match graph.misspelled_enabled.get(platform) {
@@ -1107,7 +1106,7 @@ pub fn enable_platform_command(platform: &str) -> String {
 }
 
 /// `check_references_for_object`.
-fn references(subject: &Subject<'_>, root: &Node, graph: &Graph<'_>) -> Vec<Diagnostic> {
+fn references(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Diagnostic> {
     let new =
         |field_path: Vec<String>, message: String, suggestion: Option<String>, value: String| {
             Diagnostic::error("invalid_ref", message)
@@ -1119,16 +1118,16 @@ fn references(subject: &Subject<'_>, root: &Node, graph: &Graph<'_>) -> Vec<Diag
         };
     let block = |key: &str| {
         root.get(key)
-            .filter(|node| matches!(node.value, Value::Map(_)))
+            .filter(|node| matches!(node.value(), Value::Map(_)))
     };
     let mut out = Vec::new();
     match subject.family {
         "rule" => {
             if let Some(parent) = root.get("detection_model")
                 && holds_name(parent)
-                && matches!(parent.value, Value::Str(_) | Value::Int(_))
+                && matches!(parent.value(), Value::Str(_) | Value::Int(_))
             {
-                let parent = parent.value.to_string();
+                let parent = parent.to_string();
                 if !graph.has("objective", &parent) && !graph.has("signal", &parent) {
                     let found = ["objective", "signal"].into_iter().find_map(|family| {
                         graph.suggest_ref(family, &parent).map(|suggestion| {
@@ -1154,10 +1153,10 @@ fn references(subject: &Subject<'_>, root: &Node, graph: &Graph<'_>) -> Vec<Diag
         "objective" => {
             if let Some(Value::Seq(threats)) = block("objective")
                 .and_then(|objective| objective.get("threats"))
-                .map(|node| &node.value)
+                .map(Node::value)
             {
                 for threat in threats {
-                    let value = threat.value.to_string();
+                    let value = threat.to_string();
                     if !graph.has("threat", &value) {
                         out.push(new(
                             vec!["objective".to_owned(), "threats".to_owned()],
@@ -1171,8 +1170,8 @@ fn references(subject: &Subject<'_>, root: &Node, graph: &Graph<'_>) -> Vec<Diag
         }
         "threat" => {
             for (index, link) in chain_links(root) {
-                if let Some(vector) = link.get("vector").filter(|vector| holds_name(vector)) {
-                    let value = vector.value.to_string();
+                if let Some(vector) = link.get("vector").filter(|vector| holds_name(*vector)) {
+                    let value = vector.to_string();
                     if !graph.has("threat", &value) {
                         out.push(new(
                             vec![
@@ -1194,20 +1193,19 @@ fn references(subject: &Subject<'_>, root: &Node, graph: &Graph<'_>) -> Vec<Diag
     out
 }
 
-fn chain_links(root: &Node) -> Vec<(usize, &Node)> {
+fn chain_links(root: Node<'_>) -> Vec<(usize, Node<'_>)> {
     let Some(Value::Seq(links)) = root
         .get("threat")
-        .filter(|threat| matches!(threat.value, Value::Map(_)))
+        .filter(|threat| matches!(threat.value(), Value::Map(_)))
         .and_then(|threat| threat.get("chaining"))
-        .map(|node| &node.value)
+        .map(Node::value)
     else {
         return Vec::new();
     };
     links
         .iter()
         .enumerate()
-        .filter(|(_, link)| matches!(link.value, Value::Map(_)))
-        .map(|(index, link)| (index, link.as_ref()))
+        .filter(|(_, link)| matches!(link.value(), Value::Map(_)))
         .collect()
 }
 
@@ -1224,7 +1222,7 @@ const CHAIN_DESCRIPTION: &str = "description";
 ///   that is the threat itself;
 /// - a warning for any other key opentide does not read (`description` is
 ///   read), and for a link missing `vector` or `relation`.
-fn chain_shapes(subject: &Subject<'_>, root: &Node) -> Vec<Diagnostic> {
+fn chain_shapes(subject: &Subject<'_>, root: Node<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let finding = |error: bool, message: String, path: Vec<String>| {
         let diagnostic = if error {
@@ -1238,7 +1236,7 @@ fn chain_shapes(subject: &Subject<'_>, root: &Node) -> Vec<Diagnostic> {
             .at(path)
     };
     for (index, link) in chain_links(root) {
-        let Value::Map(entries) = &link.value else {
+        let Value::Map(entries) = link.value() else {
             continue;
         };
         let at = |key: Option<&str>| {
@@ -1252,7 +1250,7 @@ fn chain_shapes(subject: &Subject<'_>, root: &Node) -> Vec<Diagnostic> {
         };
         let mut misspelt = false;
         for entry in entries {
-            let key = entry.key.value.to_string();
+            let key = entry.key.to_string();
             if CHAIN_KEYS.contains(&key.as_str()) || key == CHAIN_DESCRIPTION {
                 continue;
             }
@@ -1288,8 +1286,8 @@ fn chain_shapes(subject: &Subject<'_>, root: &Node) -> Vec<Diagnostic> {
                 at(None),
             ));
         }
-        if let Some(vector) = link.get("vector").filter(|vector| holds_name(vector))
-            && vector.value.to_string().eq_ignore_ascii_case(subject.uuid)
+        if let Some(vector) = link.get("vector").filter(|vector| holds_name(*vector))
+            && vector.to_string().eq_ignore_ascii_case(subject.uuid)
         {
             out.push(finding(
                 true,
@@ -1302,14 +1300,14 @@ fn chain_shapes(subject: &Subject<'_>, root: &Node) -> Vec<Diagnostic> {
 }
 
 /// `check_chaining_for_object`.
-fn chaining(subject: &Subject<'_>, root: &Node, graph: &Graph<'_>) -> Vec<Diagnostic> {
+fn chaining(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Diagnostic> {
     let mut shapes = chain_shapes(subject, root);
     shapes.extend(relations(subject, root, graph));
     shapes
 }
 
 /// The chaining relations no vocabulary holds (`chaining_relation_unknown`).
-fn relations(subject: &Subject<'_>, root: &Node, graph: &Graph<'_>) -> Vec<Diagnostic> {
+fn relations(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Diagnostic> {
     let Ok(vocab) = "chaining_relations".parse::<VocabRef>() else {
         return Vec::new();
     };
@@ -1321,8 +1319,8 @@ fn relations(subject: &Subject<'_>, root: &Node, graph: &Graph<'_>) -> Vec<Diagn
         .filter_map(|(index, link)| {
             let relation = link
                 .get("relation")
-                .filter(|relation| holds_name(relation))?;
-            let relation = relation.value.to_string();
+                .filter(|relation| holds_name(*relation))?;
+            let relation = relation.to_string();
             if resolved.is_valid(&relation) {
                 return None;
             }
@@ -1433,7 +1431,7 @@ mod tests {
             path: Path::new("/ws/objects/rules/a.yaml"),
             document: &document,
         };
-        let found = deprecated_warnings(&subject, document.root().unwrap(), &schema);
+        let found = deprecated_warnings(&subject, document.root_node().unwrap(), &schema);
         assert_eq!(found.len(), 1);
         let warning = &found[0];
         assert_eq!(warning.code, "deprecated_field");
