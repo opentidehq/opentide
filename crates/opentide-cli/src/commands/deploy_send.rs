@@ -27,7 +27,8 @@ use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
-use opentide_connectors::deploy::outcome::{RemoteId, StateChange};
+use opentide_connectors::deploy::driver::{StateEffect, StateTarget, apply_state};
+use opentide_connectors::deploy::outcome::StateChange;
 use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
@@ -35,7 +36,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::Report;
 use super::deploy_retire;
-use super::deploy_state::{self, ExternalId, StateError};
+use super::deploy_state::{self, StateError};
 use super::query::Configured;
 use super::result::{CommandResult, ExitCode};
 use super::validate_live::{Batch, batches};
@@ -49,7 +50,6 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 
 mod bitdefender;
 mod by_uuid;
-mod crowdstrike;
 mod datadog;
 mod elastic;
 mod ending;
@@ -61,13 +61,14 @@ mod planning;
 mod plugin;
 mod raised;
 mod reading;
+mod render;
 #[cfg(test)]
 mod results;
 mod retire;
 mod routing;
 mod sending;
-mod sentinel_one;
 mod sysdig;
+mod tenant;
 
 use ending::{Ran, ending, stopped_by};
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
@@ -77,8 +78,10 @@ use raised::{
     raised, scoped, unset_variable,
 };
 use reading::{promote, promotion_warnings, scope, strategies};
+use render::At;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
+use tenant::{Outgoing, Prep};
 
 /// The command path.
 pub const COMMAND: &str = "deploy";
@@ -763,16 +766,6 @@ enum StatePlatform {
     Crowdstrike,
 }
 
-impl StatePlatform {
-    /// The product's name, as a rule's error names it.
-    const fn display(self) -> &'static str {
-        match self {
-            Self::SentinelOne => "SentinelOne",
-            Self::Crowdstrike => "CrowdStrike",
-        }
-    }
-}
-
 use opentide_compile::state_plan::Planned;
 
 impl<'c> Sender<'_, 'c> {
@@ -1017,44 +1010,6 @@ impl<'c> Sender<'_, 'c> {
         true
     }
 
-    /// A deploy the tenant failed on: the rule fails with the connector's
-    /// text, an interrupt stops the run, and otherwise the tenant's other
-    /// rules are not attempted. A failure before the tenant took anything
-    /// ([`Sender::before_any_rule`]) leaves the rule `not attempted` too.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one rule's failure on its tenant, the connection telling whether it took anything"
-    )]
-    fn tenant_deploy_failed(
-        &mut self,
-        connection: &Connection,
-        platform: &str,
-        event: &str,
-        tenant: &str,
-        error: DeployError,
-        mut result: RuleResult,
-        log: &mut DeployLog<'_>,
-    ) -> Result<(), Raised> {
-        let before_any = self.before_any_rule(connection, platform, tenant, log);
-        let text = error.into_connector().text();
-        tracing::error!(tenant, error = text.as_str(), critical = true, "{event}");
-        if before_any {
-            // The key or the connection failed on the tenant's first
-            // request: no rule was sent (#1701).
-            self.unused(platform, tenant, log, &text);
-            return Ok(());
-        }
-        self.failed = true;
-        result.fail(&text);
-        log.finished(result);
-        // An interrupt stops the run, not the tenant.
-        if self.interrupted() {
-            return Err(Raised::new("interrupted").stopping(Stops::Run));
-        }
-        self.stop_tenant(platform, tenant, log);
-        Ok(())
-    }
-
     /// A tenant that failed on a rule, whose failed row and log line already
     /// report it: the run fails, the tenant counts as stopped (a platform
     /// none of whose tenants deployed is not in `deployed`), and its rules
@@ -1291,74 +1246,54 @@ impl<'c> Sender<'_, 'c> {
         planned
     }
 
-    /// `record_created`, its refusal reported on the rule.
-    fn record_created(
+    /// What writing a rule's deployment state came to, rendered on the rule:
+    /// the id recorded is said, a refusal fails the rule. `no_id` is the
+    /// platform's words for a create that gave none.
+    fn render_effect(
         &mut self,
         result: &mut RuleResult,
-        platform: &str,
-        tenant: &str,
-        id: &ExternalId,
+        (platform, tenant): (&str, &str),
+        effect: Option<StateEffect>,
+        no_id: &dyn Fn() -> String,
     ) {
-        let root = self.workspace.root().to_path_buf();
-        match deploy_state::record_created(&root, &result.id.clone(), platform, tenant, id) {
-            Ok(stored) => {
-                tracing::warn!(
-                    uuid = result.id.as_str(),
-                    platform,
-                    tenant = tenant.trim(),
-                    external_id = stored.as_str(),
-                    "external_id_recorded"
-                );
-            }
-            Err(error) => {
+        match effect {
+            None | Some(StateEffect::Forgotten) => {}
+            Some(StateEffect::Recorded(stored)) => tracing::warn!(
+                uuid = result.id.as_str(),
+                platform,
+                tenant = tenant.trim(),
+                external_id = stored.as_str(),
+                "external_id_recorded"
+            ),
+            Some(StateEffect::Refused(error)) => {
                 self.report_failure(&error, &result.id.clone(), platform, tenant);
                 result.fail(&error.message);
             }
-        }
-    }
-
-    /// A deployed rule's [`StateChange`], applied to deployment state, each
-    /// refusal reported on the rule. The only place a sender records or
-    /// forgets an id.
-    fn apply_state(
-        &mut self,
-        result: &mut RuleResult,
-        platform: &str,
-        tenant: &str,
-        change: StateChange,
-    ) {
-        match change {
-            StateChange::None | StateChange::Keep => {}
-            StateChange::Forget => self.record_deleted(result, platform, tenant),
-            StateChange::Record(id) => {
-                let id = match id {
-                    RemoteId::Text(text) => ExternalId::Text(text),
-                    RemoteId::Int(number) => ExternalId::Int(number),
-                };
-                self.record_created(result, platform, tenant, &id);
-            }
             // A create must give its id: without it the rule cannot be
             // updated or deleted later.
-            StateChange::NoId => self.rule_error(
+            Some(StateEffect::NoId) => self.rule_error(result, &no_id()),
+            Some(StateEffect::NotANumber(id)) => self.rule_error(
                 result,
-                &format!("{platform} created the rule without an id to record"),
-            ),
-            StateChange::NotANumber(id) => self.rule_error(
-                result,
-                &format!("{platform} created the rule with an id that is not a number: {id}"),
+                &format!(
+                    "{} created the rule with an id that is not a number: {id}",
+                    render::rendering_of(platform).product
+                ),
             ),
         }
     }
 
-    /// `record_deleted`, its refusal reported on the rule.
-    fn record_deleted(&mut self, result: &mut RuleResult, platform: &str, tenant: &str) {
-        let root = self.workspace.root().to_path_buf();
-        if let Err(error) =
-            deploy_state::record_deleted(&root, &result.id.clone(), platform, tenant)
-        {
-            self.report_failure(&error, &result.id.clone(), platform, tenant);
-            result.fail(&error.message);
-        }
+    /// The rule's id removed from deployment state (a retired rule), its
+    /// refusal reported on the rule.
+    fn forget(&mut self, result: &mut RuleResult, platform: &str, tenant: &str) {
+        let target = StateTarget {
+            fs: &OsFs,
+            root: self.workspace.root(),
+            uuid: &result.id,
+            platform,
+            tenant,
+        };
+        let effect = apply_state(&target, &StateChange::Forget);
+        self.render_effect(result, (platform, tenant), effect, &String::new);
     }
 
     /// SentinelOne and CrowdStrike: each rule planned
@@ -1395,108 +1330,102 @@ impl<'c> Sender<'_, 'c> {
         let Some(connection) = self.open_or_fail(platform, batch, log, deployer)? else {
             return Ok(());
         };
-        let cancel = self.cancel.clone();
-        let context = TenantContext {
-            tenant: &connection.tenant,
-            http: &connection.http,
-            cancel: &cancel,
-        };
-        for (rule, action) in planned {
-            let tenant = batch.tenant.name.as_str();
-            let mut result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
-            connection.rule_begins();
-            let outcome = self.state_rule(
-                kind,
-                platform,
-                &batch.table,
-                tenant,
-                context,
-                deployer,
-                rule,
-                &action,
-                &mut result,
-            );
-            if self.raised_before_any_rule(&connection, platform, tenant, log, &outcome) {
-                break;
-            }
-            if let Err(raised) = self.close(log, result, outcome) {
-                self.tenant_failed(platform, tenant, log, raised, true)?;
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            platform,
+            &batch.tenant.name,
+            &connection,
+            deployer,
+            planned,
+            log,
+            false,
+            &mut |sender, connection, log, (rule, action)| {
+                sender.state_prepare(kind, platform, batch, connection, rule, action, log)
+            },
+        )
     }
 
+    /// One rule's request, compiled for the tenant, and the rule reported
+    /// when it has none.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one rule's send, as deploy_mdr takes it"
+        reason = "one rule's request: the platform's kind, its tenant's batch and connection, the rule and its action"
     )]
-    fn state_rule(
+    fn state_prepare(
         &mut self,
         kind: StatePlatform,
         platform: &str,
-        table: &opentide_compile::config::Tenant,
-        tenant: &str,
-        context: TenantContext<'_>,
-        deployer: &dyn Deployer,
+        batch: &Batch,
+        connection: &Connection,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        result: &mut RuleResult,
-    ) -> Result<(), Raised> {
+        log: &mut DeployLog<'_>,
+    ) -> Result<Prep, Raised> {
+        let tenant = batch.tenant.name.as_str();
+        let result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
+        match self.state_request(kind, &batch.table, &connection.tenant, rule, action) {
+            Ok(request) => Ok(Prep::Send(Box::new(Outgoing {
+                result,
+                request,
+                stored: match action {
+                    Planned::Create => None,
+                    Planned::Update(id) | Planned::Delete(id) => Some(id.clone()),
+                },
+                refusal: None,
+                absent_on_not_found: false,
+                names_rule: false,
+                verb: action_verb(action),
+            }))),
+            Err(raised) => {
+                let outcome = Err(raised);
+                if self.raised_before_any_rule(connection, platform, tenant, log, &outcome) {
+                    return Ok(Prep::Stop);
+                }
+                if let Err(raised) = self.close(log, result, outcome) {
+                    self.tenant_failed(platform, tenant, log, raised, true)?;
+                    return Ok(Prep::Stop);
+                }
+                Ok(Prep::Next)
+            }
+        }
+    }
+
+    /// One rule's request, compiled for the tenant. `Err` is a rule that does
+    /// not compile.
+    fn state_request(
+        &self,
+        kind: StatePlatform,
+        table: &opentide_compile::config::Tenant,
+        tenant: &Tenant,
+        rule: &opentide_compile::Rule,
+        action: &Planned,
+    ) -> Result<opentide_connectors::connector::DeployRequest, Raised> {
         use opentide_compile::compiler::{Compiler, Crowdstrike, SentinelOne};
         let compile_error = |error: opentide_compile::rule::CompileError| {
             Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
         };
         // The body the dry run shows in its create or update write.
-        let body = match kind {
+        let table = resolved_table(table, tenant).map_err(|e| unset_variable(&e))?;
+        match kind {
             StatePlatform::SentinelOne => {
-                let table =
-                    resolved_table(table, context.tenant).map_err(|e| unset_variable(&e))?;
-                SentinelOne::compile(self.compile, rule, &table)
-                    .map(|compiled| SentinelOne::body(&compiled))
+                SentinelOne::compile(self.compile, rule, &table).map(|compiled| {
+                    opentide_connectors::deploy::sentinel_one_request(
+                        rule,
+                        action,
+                        &SentinelOne::body(&compiled),
+                    )
+                })
             }
             StatePlatform::Crowdstrike => {
-                let table =
-                    resolved_table(table, context.tenant).map_err(|e| unset_variable(&e))?;
-                Crowdstrike::compile(self.compile, rule, &table)
-                    .map(|compiled| Crowdstrike::body(&compiled))
+                Crowdstrike::compile(self.compile, rule, &table).map(|compiled| {
+                    opentide_connectors::deploy::crowdstrike_request(
+                        rule,
+                        action,
+                        &Crowdstrike::body(&compiled),
+                    )
+                })
             }
         }
-        .map_err(compile_error)?;
-        let (remote_id, name) = match kind {
-            StatePlatform::SentinelOne => (
-                self.sentinel_one_deploy(tenant, context, rule, action, &body)?,
-                kind.display(),
-            ),
-            StatePlatform::Crowdstrike => (
-                self.crowdstrike_deploy(context, deployer, rule, action, &body)?,
-                kind.display(),
-            ),
-        };
-        match (action, remote_id) {
-            (Planned::Delete(_), _) => self.record_deleted(result, platform, tenant),
-            // CrowdStrike's ids are text; SentinelOne's numbers.
-            (Planned::Create, Some(id)) if kind == StatePlatform::Crowdstrike => {
-                self.record_created(result, platform, tenant, &ExternalId::Text(id));
-            }
-            (Planned::Create, Some(id)) => match id.parse::<i64>() {
-                Ok(id) => self.record_created(result, platform, tenant, &ExternalId::Int(id)),
-                Err(_) => self.rule_error(
-                    result,
-                    &format!("{name} created the rule with an id that is not a number: {id}"),
-                ),
-            },
-            // A create must give its id: without it the rule cannot be
-            // updated or deleted later.
-            (Planned::Create, None) => {
-                self.rule_error(
-                    result,
-                    &format!("{name} created the rule without an id to record"),
-                );
-            }
-            (Planned::Update(_), _) => {}
-        }
-        Ok(())
+        .map_err(compile_error)
     }
 }
 

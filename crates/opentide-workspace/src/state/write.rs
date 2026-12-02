@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use super::shard::{ExternalId, Shard, StateError};
-use crate::fs::{OsFs, WriteFs};
+use crate::fs::WriteFs;
 
 impl Shard {
     /// Writes the shard durably through *fs*, or removes the file when no
@@ -48,8 +48,8 @@ enum WriteError {
     },
 }
 
-fn save(shard: &mut Shard) -> Result<(), WriteError> {
-    shard.save(&OsFs).map_err(|error| WriteError::Io {
+fn save(fs: &dyn WriteFs, shard: &mut Shard) -> Result<(), WriteError> {
+    shard.save(fs).map_err(|error| WriteError::Io {
         error,
         path: shard.path.clone(),
     })
@@ -76,8 +76,9 @@ fn writing() -> std::sync::MutexGuard<'static, ()> {
 /// # Errors
 ///
 /// The shard cannot be used, the id is not in the platform's shape, or the
-/// file cannot be written.
+/// file cannot be written through *fs*.
 pub fn record_created(
+    fs: &dyn WriteFs,
     workspace: &Path,
     object_uuid: &str,
     platform: &str,
@@ -86,11 +87,11 @@ pub fn record_created(
 ) -> Result<String, StateError> {
     let written = (|| {
         let _writing = writing();
-        let mut shard = Shard::load(&OsFs, workspace, object_uuid).map_err(WriteError::State)?;
+        let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
         let stored = shard
             .set(platform, tenant, external_id)
             .map_err(WriteError::State)?;
-        save(&mut shard)?;
+        save(fs, &mut shard)?;
         Ok(stored)
     })();
     written.map_err(|error| {
@@ -115,6 +116,7 @@ pub fn record_created(
 ///
 /// The shard cannot be used or the file cannot be updated.
 pub fn record_deleted(
+    fs: &dyn WriteFs,
     workspace: &Path,
     object_uuid: &str,
     platform: &str,
@@ -122,9 +124,9 @@ pub fn record_deleted(
 ) -> Result<(), StateError> {
     let written = (|| {
         let _writing = writing();
-        let mut shard = Shard::load(&OsFs, workspace, object_uuid).map_err(WriteError::State)?;
+        let mut shard = Shard::load(fs, workspace, object_uuid).map_err(WriteError::State)?;
         if shard.remove(platform, tenant).is_some() {
-            save(&mut shard)?;
+            save(fs, &mut shard)?;
         }
         Ok(())
     })();
@@ -143,6 +145,8 @@ pub fn record_deleted(
 
 #[cfg(test)]
 mod tests {
+    use crate::fs::OsFs;
+
     use super::super::shard::state_dir;
     use super::super::test_platform::PATTERNED;
     use super::*;
@@ -160,6 +164,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shape = "a canonical lower-case UUID (8-4-4-4-12 hex digits)";
         let refused = record_created(
+            &OsFs,
             dir.path(),
             UUID,
             "exabeam",
@@ -177,8 +182,15 @@ mod tests {
         );
         assert!(!state_dir(dir.path()).join(format!("{UUID}.json")).exists());
         // A number for a patterned platform is refused the same way.
-        let refused =
-            record_created(dir.path(), UUID, PATTERNED, "lab", &ExternalId::Int(12)).unwrap_err();
+        let refused = record_created(
+            &OsFs,
+            dir.path(),
+            UUID,
+            PATTERNED,
+            "lab",
+            &ExternalId::Int(12),
+        )
+        .unwrap_err();
         assert!(
             refused.message.contains("is a number, not"),
             "{}",
@@ -194,6 +206,7 @@ mod tests {
         assert!(!shard.exists);
         assert!(shard.platforms.is_empty());
         let stored = record_created(
+            &OsFs,
             dir.path(),
             UUID,
             "sentinel_one",
@@ -217,7 +230,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, [format!("{UUID}.json")]);
-        record_deleted(dir.path(), UUID, "sentinel_one", "prod").unwrap();
+        record_deleted(&OsFs, dir.path(), UUID, "sentinel_one", "prod").unwrap();
         assert!(!path.exists());
     }
 
@@ -238,6 +251,7 @@ mod tests {
         let tenants: Vec<&String> = shard.platforms["crowdstrike"].keys().collect();
         assert_eq!(tenants, ["b", "a"]);
         record_created(
+            &OsFs,
             dir.path(),
             UUID,
             "sentinel_one",
@@ -250,9 +264,9 @@ mod tests {
             text.contains("\"crowdstrike\": {\n      \"a\": \"y\",\n      \"b\": \"x\"\n    }")
         );
         assert!(text.contains("\"zeta\": [\n    1,\n    {\n      \"a\": \"é\",\n      \"b\": 2\n"));
-        record_deleted(dir.path(), UUID, "sentinel_one", "lab").unwrap();
-        record_deleted(dir.path(), UUID, "crowdstrike", "a").unwrap();
-        record_deleted(dir.path(), UUID, "crowdstrike", "b").unwrap();
+        record_deleted(&OsFs, dir.path(), UUID, "sentinel_one", "lab").unwrap();
+        record_deleted(&OsFs, dir.path(), UUID, "crowdstrike", "a").unwrap();
+        record_deleted(&OsFs, dir.path(), UUID, "crowdstrike", "b").unwrap();
         assert!(!path.exists());
     }
 
@@ -295,8 +309,15 @@ mod tests {
         let Some(read_only) = ReadOnly::new(&folder) else {
             return; // root writes anywhere: nothing to refuse the write
         };
-        let error =
-            record_created(dir.path(), UUID, "sysdig", "other", &ExternalId::Int(43)).unwrap_err();
+        let error = record_created(
+            &OsFs,
+            dir.path(),
+            UUID,
+            "sysdig",
+            "other",
+            &ExternalId::Int(43),
+        )
+        .unwrap_err();
         assert_eq!(error.code, "deployment_state_write_failed");
         assert!(error.message.starts_with(&format!(
             "sysdig created rule 43 for {UUID} on tenant \"other\", but the deployment state \
@@ -319,7 +340,15 @@ mod tests {
         for taken in [format!(".{UUID}.json.tmp"), format!("{UUID}.json.tmp")] {
             std::fs::create_dir_all(folder.join(taken)).unwrap();
         }
-        record_created(dir.path(), UUID, "sysdig", "other", &ExternalId::Int(43)).unwrap();
+        record_created(
+            &OsFs,
+            dir.path(),
+            UUID,
+            "sysdig",
+            "other",
+            &ExternalId::Int(43),
+        )
+        .unwrap();
         assert!(
             std::fs::read_to_string(&path)
                 .unwrap()
@@ -346,7 +375,8 @@ mod tests {
             for tenant in ["a", "b", "c", "d"] {
                 let root = dir.path();
                 scope.spawn(move || {
-                    record_created(root, UUID, "sysdig", tenant, &ExternalId::Int(1)).unwrap();
+                    record_created(&OsFs, root, UUID, "sysdig", tenant, &ExternalId::Int(1))
+                        .unwrap();
                 });
             }
         });

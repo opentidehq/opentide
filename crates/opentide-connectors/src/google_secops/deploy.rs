@@ -497,6 +497,11 @@ async fn update(
     Ok(())
 }
 
+/// The warning a rule to retire raises when the tenant lost it: its id is
+/// forgotten (`StateChange::Forget`, and the command line's deployment state
+/// follows, [`crate::deploy::outcome::StateChange::of_partial`]).
+pub const RULE_MISSING: &str = "google_secops_rule_missing";
+
 /// The bound rule no longer exists: create it again, or forget it when
 /// retiring it.
 async fn gone(
@@ -506,7 +511,7 @@ async fn gone(
 ) -> Result<(), CodedError> {
     if rule.retiring {
         outcome.warn(
-            "google_secops_rule_missing",
+            RULE_MISSING,
             "the recorded rule no longer exists on the instance; its id is removed",
         );
         outcome.state = StateChange::Forget;
@@ -576,7 +581,7 @@ async fn archive(
         let error = api(failure)?;
         if error.not_found() {
             outcome.warn(
-                "google_secops_rule_missing",
+                RULE_MISSING,
                 "the recorded rule no longer exists on the instance; its id is removed",
             );
             outcome.state = StateChange::Forget;

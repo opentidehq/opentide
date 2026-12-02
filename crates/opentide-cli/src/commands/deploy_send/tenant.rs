@@ -1,0 +1,205 @@
+//! A tenant's rules, driven by the library (#2514): the command line's side
+//! of [`TenantHost`]. The library owns the loop, the send's settling and the
+//! state written for each rule; this file is how the command line builds a
+//! rule's request (compile, warnings), waits on the wire with Ctrl-C watched,
+//! and renders how the rule ended.
+
+use opentide_connectors::connector::Deployer;
+use opentide_connectors::connector::{DeployError, DeployFailure, DeployOutcome, DeployRequest};
+use opentide_connectors::deploy::driver::{
+    Driven, Flow, Prepare, Prepared, TenantHost, drive_tenant,
+};
+use opentide_connectors::deploy::outcome::{IdKind, Keeps, keeps};
+use opentide_schema::platforms::PlatformId;
+use opentide_workspace::OsFs;
+
+use super::{At, Connection, DeployLog, Planned, Raised, RuleResult, Sender};
+use crate::commands::deploy_state::StateError;
+
+/// A rule of a tenant, as the senders plan it.
+pub(super) trait Ruled {
+    /// The rule it is.
+    fn rule(&self) -> &opentide_compile::Rule;
+}
+
+impl Ruled for &opentide_compile::Rule {
+    fn rule(&self) -> &opentide_compile::Rule {
+        self
+    }
+}
+
+impl Ruled for (&opentide_compile::Rule, Planned) {
+    fn rule(&self) -> &opentide_compile::Rule {
+        self.0
+    }
+}
+
+/// A rule's request and what rendering its end needs.
+pub(super) struct Outgoing {
+    /// The rule's row, begun.
+    pub result: RuleResult,
+    /// What the platform's deployer receives.
+    pub request: DeployRequest,
+    /// The id deployment state held for the rule.
+    pub stored: Option<String>,
+    /// The refusal to recreate the rule's state carried, as the row reads it.
+    pub refusal: Option<StateError>,
+    /// A deletion answered `404` is not a failure (Defender).
+    pub absent_on_not_found: bool,
+    /// Whether a rule failure's line names the rule.
+    pub names_rule: bool,
+    /// What the rule's planned action does, as a refusal names it.
+    pub verb: &'static str,
+}
+
+/// What a sender made of a rule before it is sent.
+pub(super) enum Prep {
+    /// The rule was reported (skipped, or it did not build); the next goes.
+    Next,
+    /// The rule was reported and the tenant's other rules are left out.
+    Stop,
+    /// Send the request.
+    Send(Box<Outgoing>),
+}
+
+/// What a platform's deployment state keeps, for a platform plugin too: a
+/// text id, which a create must give.
+fn keeps_of(platform: &str) -> Keeps {
+    PlatformId::parse(platform).map_or(
+        Keeps {
+            id: IdKind::Text,
+            gone_without_id: false,
+        },
+        keeps,
+    )
+}
+
+/// How a sender builds the request of one rule, reporting the rule itself
+/// when it has none.
+pub(super) type Prepare2<'f, 's, 'c, 'l, R> = dyn FnMut(&mut Sender<'s, 'c>, &Connection, &mut DeployLog<'l>, &R) -> Result<Prep, Raised>
+    + 'f;
+
+/// One tenant's rules in flight.
+struct Run<'r, 's, 'c, 'l, 'f, R> {
+    sender: &'r mut Sender<'s, 'c>,
+    log: &'r mut DeployLog<'l>,
+    connection: &'r Connection,
+    deployer: &'r dyn Deployer,
+    platform: &'r str,
+    tenant: &'r str,
+    /// A failure of the call itself is the tenant's (Elastic's, whatever
+    /// scope the connector gave it).
+    call_fails_tenant: bool,
+    prepare: &'r mut Prepare2<'f, 's, 'c, 'l, R>,
+    /// The rule being sent.
+    pending: Option<(RuleResult, Option<StateError>, bool, &'static str)>,
+}
+
+impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
+    type Rule = R;
+    type Error = Raised;
+
+    fn begin(&mut self, _: &R) {
+        self.connection.rule_begins();
+    }
+
+    fn prepare(&mut self, rule: &R) -> Result<Prepare, Raised> {
+        let prepared = (self.prepare)(self.sender, self.connection, self.log, rule)?;
+        let Prep::Send(out) = prepared else {
+            return Ok(match prepared {
+                Prep::Stop => Prepare::Stop,
+                _ => Prepare::Next,
+            });
+        };
+        let out = *out;
+        self.pending = Some((out.result, out.refusal.clone(), out.names_rule, out.verb));
+        Ok(Prepare::Send(Box::new(Prepared {
+            request: out.request,
+            stored: out.stored,
+            keeps: keeps_of(self.platform),
+            refusal: out
+                .refusal
+                .map(|refusal| DeployFailure::new(refusal.code, refusal.message)),
+            absent_on_not_found: out.absent_on_not_found,
+            uuid: rule.rule().uuid.clone(),
+            platform: self.platform.to_owned(),
+            tenant: self.tenant.to_owned(),
+        })))
+    }
+
+    fn send(&mut self, request: &DeployRequest) -> Result<DeployOutcome, DeployError> {
+        let context = self.sender.context(self.connection);
+        let deployer = self.deployer;
+        let call_fails_tenant = self.call_fails_tenant;
+        self.sender
+            .block(async { Ok(deployer.deploy(context, request).await) })
+            // State follows the operation asked for: a plugin sets the one it
+            // answers with, and may set another. A built-in deployer echoes it.
+            .map(|answer| {
+                answer.map(|mut done| {
+                    done.operation = request.operation;
+                    done
+                })
+            })
+            .unwrap_or_else(|error| {
+                let mut failed = DeployError::from(error);
+                if call_fails_tenant {
+                    failed.scope = opentide_connectors::connector::DeployScope::Tenant;
+                }
+                Err(failed)
+            })
+    }
+
+    fn ended(&mut self, rule: &R, driven: Driven) -> Result<Flow, Raised> {
+        let Some((result, refusal, names_rule, verb)) = self.pending.take() else {
+            return Ok(Flow::Continue);
+        };
+        let at = At {
+            platform: self.platform,
+            verb,
+            rule: rule.rule(),
+            tenant: self.tenant,
+            connection: self.connection,
+            refusal: refusal.as_ref(),
+            names_rule,
+        };
+        let stopped = self.sender.finish_rule(&at, result, driven, self.log)?;
+        Ok(if stopped { Flow::Stop } else { Flow::Continue })
+    }
+}
+
+impl<'s, 'c> Sender<'s, 'c> {
+    /// A tenant's rules through the library's driver: *prepare* builds each
+    /// rule's request (reporting a rule that has none), the library sends it,
+    /// settles the result and writes the state it changes, and the command
+    /// line renders how the rule ended.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one tenant's run: its connection, deployer and names, and the sender's two hooks"
+    )]
+    pub(super) fn run_tenant<'l, R: Ruled>(
+        &mut self,
+        platform: &str,
+        tenant: &str,
+        connection: &Connection,
+        deployer: &dyn Deployer,
+        rules: impl IntoIterator<Item = R>,
+        log: &mut DeployLog<'l>,
+        call_fails_tenant: bool,
+        prepare: &mut Prepare2<'_, 's, 'c, 'l, R>,
+    ) -> Result<(), Raised> {
+        let root = self.workspace.root().to_path_buf();
+        let mut run = Run {
+            sender: self,
+            log,
+            connection,
+            deployer,
+            platform,
+            tenant,
+            call_fails_tenant,
+            prepare,
+            pending: None,
+        };
+        drive_tenant(rules, &mut run, &OsFs, &root)
+    }
+}
