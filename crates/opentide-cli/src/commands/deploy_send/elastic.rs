@@ -3,13 +3,11 @@
 
 use opentide_compile::Json as CJson;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{DeployError, DeployOutcome, DeployRequest, DeployScope};
+use opentide_connectors::connector::{DeployError, DeployRequest, DeployScope};
+use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
 use opentide_schema::platforms::PlatformId;
 
-use super::{
-    Batch, Connection, DeployLog, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE, UNCHANGED,
-    raised,
-};
+use super::{At, Batch, Connection, DeployLog, Raised, RuleResult, Sender, TENANTS_AT_ONCE};
 use crate::json::Json;
 
 impl Sender<'_, '_> {
@@ -46,52 +44,6 @@ impl Sender<'_, '_> {
         Ok(())
     }
 
-    /// An Elastic deploy the tenant failed on (unreachable, or a key or
-    /// privilege it refuses): the rule fails, an interrupt stops the run, and
-    /// otherwise the tenant's other rules are not attempted.
-    fn elastic_tenant_failed(
-        &mut self,
-        connection: &Connection,
-        error: DeployError,
-        mut result: RuleResult,
-        tenant: &str,
-        log: &mut DeployLog<'_>,
-    ) -> Result<(), Raised> {
-        const PLATFORM: &str = PlatformId::Elastic.as_str();
-        let before_any = self.before_any_rule(connection, PLATFORM, tenant, log);
-        let stopped = match error.connector {
-            // The tenant could not be reached.
-            Some(connector) => {
-                result.fail(&raised(&connector).describe());
-                connector.to_string()
-            }
-            // A key or privilege the tenant refuses.
-            None => {
-                result.fail(&error.failure.message);
-                error.failure.message
-            }
-        };
-        tracing::error!(
-            tenant = tenant,
-            error = stopped.as_str(),
-            critical = true,
-            "elastic_tenant_deployment_failed"
-        );
-        if before_any {
-            // The key or the connection failed on the tenant's first
-            // request: no rule was sent (#1701).
-            self.unused(PLATFORM, tenant, log, &stopped);
-            return Ok(());
-        }
-        log.finished(result);
-        // An interrupt stops the run, not the tenant.
-        if self.interrupted() {
-            return Err(Raised::new("interrupted").stopping(Stops::Run));
-        }
-        self.stop_tenant(PlatformId::Elastic.as_str(), tenant, log);
-        Ok(())
-    }
-
     /// One Elastic rule: screened by its status, compiled, sent, and its
     /// result logged. `true` when the tenant failed and the rest of its rules
     /// are left out.
@@ -104,7 +56,6 @@ impl Sender<'_, '_> {
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
         const PLATFORM: &str = PlatformId::Elastic.as_str();
-        use opentide_connectors::elastic::FAILURE_EVENTS;
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
         let Some(raw) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
@@ -143,57 +94,22 @@ impl Sender<'_, '_> {
                 failed.scope = DeployScope::Tenant;
                 Err(failed)
             });
-        match deployed {
-            Ok(done) => {
-                self.elastic_warnings(rule, &done);
-                // An `upsert` reads as what Kibana did: a create, or an
-                // update (#1662, E10); a rule Kibana already held as it is,
-                // whatever the plan, is unchanged (#1711).
-                if done.unchanged() {
-                    result.action = Some(UNCHANGED.to_owned());
-                } else if log.planned_action(PLATFORM, Some(&tenant), &rule.uuid) == Some("upsert")
-                {
-                    result.action = elastic_done_action(&done).map(str::to_owned);
-                }
-                log.finished(result);
-            }
-            // The rule itself failed: the other rules go on.
-            Err(error) if error.scope == DeployScope::Rule => {
-                if let Some(done) = &error.partial {
-                    self.elastic_warnings(rule, done);
-                }
-                let failure = &error.failure;
-                if FAILURE_EVENTS.contains(&failure.code) {
-                    self.elastic_failure(
-                        &mut result,
-                        rule,
-                        failure.code,
-                        failure.status,
-                        &failure.message,
-                    );
-                } else {
-                    self.rule_error(&mut result, &failure.message);
-                }
-                log.finished(result);
-            }
-            Err(error) if error.is_interrupted() => {
-                result.fail("interrupted");
-                log.finished(result);
-                self.failed = true;
-                tracing::error!(
-                    tenant = tenant.as_str(),
-                    error = "interrupted",
-                    critical = true,
-                    "elastic_tenant_deployment_failed"
-                );
-                return Err(Raised::new("interrupted").stopping(Stops::Run));
-            }
-            Err(error) => {
-                self.elastic_tenant_failed(connection, error, result, &tenant, log)?;
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        // Kibana is addressed by the rule's id: the state keeps none.
+        let plan = Plan {
+            stored: None,
+            keeps: keeps(PlatformId::Elastic),
+            refusal: None,
+            absent_on_not_found: false,
+        };
+        let at = At {
+            platform: PlatformId::Elastic,
+            rule,
+            tenant: &tenant,
+            connection,
+            refusal: None,
+            names_rule: false,
+        };
+        self.finish_rule(&at, result, settle(deployed, &plan), log)
     }
 
     /// The request an Elastic rule sends, compiled for its tenant as the dry
@@ -237,73 +153,6 @@ impl Sender<'_, '_> {
         }
         Ok(built.request)
     }
-
-    /// The Elasticsearch checks' warnings of an Elastic deploy, failed or not.
-    fn elastic_warnings(&mut self, rule: &opentide_compile::Rule, done: &DeployOutcome) {
-        for warning in &done.warnings {
-            if warning.code != opentide_connectors::elastic::CHECK_WARNING {
-                continue;
-            }
-            self.warned = true;
-            tracing::warn!(
-                rule_id = rule.uuid.as_str(),
-                rule = rule.name.as_str(),
-                warning = warning.message.as_str(),
-                "elasticsearch_check_warning"
-            );
-        }
-    }
-
-    /// The failure of an Elastic rule, with the fields its event logs.
-    fn elastic_failure(
-        &mut self,
-        result: &mut RuleResult,
-        rule: &opentide_compile::Rule,
-        event: &str,
-        status: Option<u16>,
-        error: &str,
-    ) {
-        let rule_id = rule.uuid.as_str();
-        match (event, status) {
-            ("elasticsearch_checks_failed", _) => {
-                tracing::error!(rule_id, rule = rule.name.as_str(), error, "{}", event);
-            }
-            ("refusing_to_modify_prebuilt_rule", _) => {
-                tracing::error!(rule_id, name = rule.name.as_str(), "{}", event);
-            }
-            (_, Some(status)) => {
-                tracing::error!(rule_id, status_code = status, error, "{}", event);
-            }
-            (_, None) => tracing::error!(rule_id, error, "{}", event),
-        }
-        if event == "recreate_elastic_rule_failed" {
-            tracing::error!(rule_id, "elastic_rule_deleted_not_recreated");
-        }
-        let message = match status {
-            Some(status) => format!("HTTP {status}: {error}"),
-            None => error.to_owned(),
-        };
-        // The code leads the row's error, as a rule's failure's does
-        // (#1909); the prebuilt rule's refusal is its code in words.
-        let message = if event == "refusing_to_modify_prebuilt_rule" && status.is_none() {
-            event.replace('_', " ")
-        } else {
-            format!("{event}: {message}")
-        };
-        self.rule_error(result, &message);
-    }
-}
-
-/// What an Elastic deploy did to a rule, as a plan's action: `create` for a
-/// rule Kibana did not have, `update` for one it replaced or recreated.
-fn elastic_done_action(done: &DeployOutcome) -> Option<&'static str> {
-    done.events
-        .iter()
-        .find_map(|event| match event.name.as_str() {
-            "elastic_rule_created" => Some("create"),
-            "elastic_rule_updated" | "elastic_rule_recreated" => Some("update"),
-            _ => None,
-        })
 }
 
 /// What an Elastic tenant's rules share: whether it turns suppression off,

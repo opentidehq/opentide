@@ -61,6 +61,7 @@ mod planning;
 mod plugin;
 mod raised;
 mod reading;
+mod render;
 #[cfg(test)]
 mod results;
 mod retire;
@@ -77,6 +78,7 @@ use raised::{
     raised, scoped, unset_variable,
 };
 use reading::{promote, promotion_warnings, scope, strategies};
+use render::At;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
 
@@ -1015,44 +1017,6 @@ impl<'c> Sender<'_, 'c> {
         );
         self.unused(platform, tenant, log, &error);
         true
-    }
-
-    /// A deploy the tenant failed on: the rule fails with the connector's
-    /// text, an interrupt stops the run, and otherwise the tenant's other
-    /// rules are not attempted. A failure before the tenant took anything
-    /// ([`Sender::before_any_rule`]) leaves the rule `not attempted` too.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one rule's failure on its tenant, the connection telling whether it took anything"
-    )]
-    fn tenant_deploy_failed(
-        &mut self,
-        connection: &Connection,
-        platform: &str,
-        event: &str,
-        tenant: &str,
-        error: DeployError,
-        mut result: RuleResult,
-        log: &mut DeployLog<'_>,
-    ) -> Result<(), Raised> {
-        let before_any = self.before_any_rule(connection, platform, tenant, log);
-        let text = error.into_connector().text();
-        tracing::error!(tenant, error = text.as_str(), critical = true, "{event}");
-        if before_any {
-            // The key or the connection failed on the tenant's first
-            // request: no rule was sent (#1701).
-            self.unused(platform, tenant, log, &text);
-            return Ok(());
-        }
-        self.failed = true;
-        result.fail(&text);
-        log.finished(result);
-        // An interrupt stops the run, not the tenant.
-        if self.interrupted() {
-            return Err(Raised::new("interrupted").stopping(Stops::Run));
-        }
-        self.stop_tenant(platform, tenant, log);
-        Ok(())
     }
 
     /// A tenant that failed on a rule, whose failed row and log line already

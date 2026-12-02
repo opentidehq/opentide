@@ -6,12 +6,12 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext,
 };
+use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
 use opentide_connectors::deploy::{self, BuildError};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    Batch, Connection, DeployLog, Raised, RuleResult, Sender, TENANTS_AT_ONCE, UNCHANGED,
-    coded_failure, raised, unset_variable,
+    At, Batch, Connection, DeployLog, Raised, RuleResult, Sender, TENANTS_AT_ONCE, unset_variable,
 };
 
 impl Sender<'_, '_> {
@@ -82,17 +82,46 @@ impl Sender<'_, '_> {
                     continue;
                 }
             }
-            let mut result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
+            let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
             connection.rule_begins();
-            // Sentinel's `upsert` reads as what ARM did (OT-3).
-            let upsert = log.planned_action(platform, Some(&tenant), &rule.uuid) == Some("upsert");
-            let outcome =
-                self.by_uuid_rule(platform, &connection, batch, rule, &mut result, upsert);
-            if self.raised_before_any_rule(&connection, platform, &tenant, log, &outcome) {
-                break;
-            }
-            if let Err(raised) = self.close(log, result, outcome) {
-                self.tenant_failed(platform, &tenant, log, raised, true)?;
+            let prepared = self.by_uuid_send(platform, &connection, batch, rule);
+            let (deployed, id, deletion) = match prepared {
+                Ok(Some(sent)) => sent,
+                // A rule that compiles to nothing to send.
+                Ok(None) => {
+                    log.finished(result);
+                    continue;
+                }
+                Err(raised) => {
+                    let outcome = Err(raised);
+                    if self.raised_before_any_rule(&connection, platform, &tenant, log, &outcome) {
+                        break;
+                    }
+                    if let Err(raised) = self.close(log, result, outcome) {
+                        self.tenant_failed(platform, &tenant, log, raised, true)?;
+                        break;
+                    }
+                    continue;
+                }
+            };
+            // Nothing is kept in deployment state; a deletion Defender
+            // answers `404` to is not "already gone": a rule opentide 1.0.0
+            // deployed under the bare uuid may still run there (#1886).
+            let plan = Plan {
+                stored: None,
+                keeps: keeps(id),
+                refusal: None,
+                absent_on_not_found: id == PlatformId::MicrosoftDefender && deletion,
+            };
+            let at = At {
+                platform: id,
+                rule,
+                tenant: &tenant,
+                connection: &connection,
+                refusal: None,
+                names_rule: false,
+            };
+            if self.finish_rule(&at, result, settle(deployed, &plan), log)? {
                 break;
             }
         }
@@ -214,15 +243,16 @@ impl Sender<'_, '_> {
         }
     }
 
-    fn by_uuid_rule(
+    /// A by-uuid rule's request, built and sent: how the deploy ended, the
+    /// platform and whether the rule is deleted. `None` when the rule
+    /// compiles to nothing to send (Carbon Black Cloud).
+    fn by_uuid_send(
         &mut self,
         platform: &str,
         connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
-        result: &mut RuleResult,
-        upsert: bool,
-    ) -> Result<(), Raised> {
+    ) -> Result<Option<(Result<DeployOutcome, DeployError>, PlatformId, bool)>, Raised> {
         let strategy = self.strategy_of(rule, platform)?;
         let deletion = strategy == StatusStrategy::Deletion;
         let id = by_uuid_platform(platform)?;
@@ -235,7 +265,7 @@ impl Sender<'_, '_> {
             PlatformId::CarbonBlackCloud => {
                 match self.carbon_black_request(connection, batch, rule)? {
                     Some(request) => request,
-                    None => return Ok(()),
+                    None => return Ok(None),
                 }
             }
             PlatformId::Harfanglab => self.harfanglab_request(connection, batch, rule, deletion)?,
@@ -244,103 +274,10 @@ impl Sender<'_, '_> {
         };
         let deployer = self.deployer(platform)?;
         let context = self.context(connection);
-        let answer = self
+        let deployed = self
             .block(async { Ok(deployer.deploy(context, &request).await) })
-            .map_err(|error| raised(&error))?;
-        let answer = match answer {
-            // A DELETION whose rule id the tenant does not have. Not "already
-            // gone": a rule opentide 1.0.0 deployed under the bare uuid may
-            // still run there (#1886).
-            Err(failed)
-                if id == PlatformId::MicrosoftDefender
-                    && deletion
-                    && failed.failure.status == Some(404) =>
-            {
-                result.skip(&format!(
-                    "no rule {} on the tenant",
-                    opentide_compile::microsoft_defender::rule_id_of(&rule.uuid)
-                ));
-                return Ok(());
-            }
-            other => other,
-        };
-        let (outcome, failed) = match answer {
-            Ok(outcome) => (outcome, None),
-            // What the deploy did before it failed (the old saved searches
-            // a Splunk rule's cleanup deleted) is still reported.
-            Err(mut failed) => {
-                let done = failed
-                    .partial
-                    .take()
-                    .map(|done| *done)
-                    .unwrap_or_else(|| DeployOutcome::new(None, request.operation));
-                (done, Some(failed))
-            }
-        };
-        for warning in &outcome.warnings {
-            match id {
-                // `splunk_alert_deleted`: the saved search the tenant had;
-                // `splunk_renamed_search_deleted`: one an earlier name of
-                // the rule left, which the result lists (#1657).
-                PlatformId::Splunk => {
-                    tracing::warn!(name = warning.message.as_str(), "{}", warning.code);
-                    if warning.code == opentide_connectors::splunk::RENAMED_DELETED {
-                        result.removed.push(warning.message.clone());
-                    }
-                }
-                // `report_deleted_with_rule`, `report_auto_deleted`: said, not raised.
-                PlatformId::CarbonBlackCloud => {
-                    tracing::warn!(report = warning.message.as_str(), "{}", warning.code);
-                }
-                // `microsoft_defender_rule_absent`: a DISABLEMENT found no
-                // rule with the rule id; nothing was created.
-                PlatformId::MicrosoftDefender => {
-                    self.warned |= warning.raised;
-                    tracing::warn!(detail = warning.message.as_str(), "{}", warning.code);
-                    if warning.code == opentide_connectors::microsoft_defender::RULE_ABSENT {
-                        result.skip("not on the tenant: nothing to disable");
-                    }
-                }
-                _ => {}
-            }
-        }
-        // The tenant already held it: nothing was written (#1711). A
-        // rename's cleanup may still have deleted old copies (`removed`).
-        if failed.is_none() && outcome.unchanged() {
-            result.action = Some(UNCHANGED.to_owned());
-        } else if failed.is_none() && id == PlatformId::MicrosoftDefender && upsert {
-            // Defender's `PATCH` first (microsoft-defender-1.0, Deploy): an
-            // `upsert` reads as what Graph did, a create after a `404` or an
-            // update.
-            if let Some(action) =
-                outcome
-                    .events
-                    .iter()
-                    .find_map(|event| match event.name.as_str() {
-                        opentide_connectors::microsoft_defender::RULE_CREATED => Some("create"),
-                        opentide_connectors::microsoft_defender::RULE_UPDATED => Some("update"),
-                        _ => None,
-                    })
-            {
-                result.action = Some(action.to_owned());
-            }
-        } else if failed.is_none() && id == PlatformId::Sentinel && upsert {
-            // Sentinel reads before it writes (OT-3): an `upsert` reads as
-            // what ARM did, a create or an update; none found keeps the plan's.
-            if let Some(action) =
-                outcome
-                    .events
-                    .iter()
-                    .find_map(|event| match event.name.as_str() {
-                        opentide_connectors::sentinel::RULE_CREATED => Some("create"),
-                        opentide_connectors::sentinel::RULE_UPDATED => Some("update"),
-                        _ => None,
-                    })
-            {
-                result.action = Some(action.to_owned());
-            }
-        }
-        failed.map_or(Ok(()), |failed| Err(coded_failure(failed)))
+            .unwrap_or_else(|error| Err(DeployError::from(error)));
+        Ok(Some((deployed, id, deletion)))
     }
 }
 

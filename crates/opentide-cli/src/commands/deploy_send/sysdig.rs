@@ -2,14 +2,14 @@
 //! deploy the rules of `--platform sysdig`.
 
 use opentide_compile::Json as CJson;
-use opentide_connectors::connector::{DeployError, DeployFailure, DeployOutcome, DeployScope};
+use opentide_connectors::connector::{DeployError, DeployFailure};
+use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE, coded_text,
+    At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
     operation_of,
 };
-use crate::commands::deploy_state::ExternalId;
 use crate::json::Json;
 
 impl Sender<'_, '_> {
@@ -61,7 +61,7 @@ impl Sender<'_, '_> {
     ) -> Result<bool, Raised> {
         const PLATFORM: &str = PlatformId::Sysdig.as_str();
         let tenant = batch.tenant.name.clone();
-        let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
+        let result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
         let strategy = self.strategy_of(rule, PLATFORM);
         // The dry run's compile ([`Compiler`]), so it shows this body and
         // the block's policies.
@@ -95,95 +95,23 @@ impl Sender<'_, '_> {
         let deployed = self
             .block(async { Ok(engine.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
-        match deployed {
-            Ok(done) => {
-                let forget = done.remote_id.is_none();
-                self.sysdig_done(&mut result, &rule.uuid, &tenant, &done, stored);
-                if forget {
-                    self.record_deleted(&mut result, PLATFORM, &tenant);
-                }
-                log.finished(result);
-            }
-            Err(error) if error.scope == DeployScope::Rule => {
-                if let Some(done) = &error.partial {
-                    self.sysdig_done(&mut result, &rule.uuid, &tenant, done, stored);
-                }
-                match recreate_refusal
-                    .as_ref()
-                    .filter(|refusal| refusal.code == error.failure.code)
-                {
-                    Some(refusal) => {
-                        self.report_failure(refusal, &rule.uuid, PLATFORM, &tenant);
-                        result.fail(&refusal.message);
-                    }
-                    None => {
-                        tracing::error!(
-                            uuid = rule.uuid.as_str(),
-                            tenant = tenant.as_str(),
-                            status_code = error.failure.status,
-                            error = error.failure.message.as_str(),
-                            "sysdig_request_failed"
-                        );
-                        self.rule_error(&mut result, &coded_text(&error.failure));
-                    }
-                }
-                log.finished(result);
-            }
-            Err(error) => {
-                self.tenant_deploy_failed(
-                    connection,
-                    PlatformId::Sysdig.as_str(),
-                    "sysdig_tenant_deployment_failed",
-                    &tenant,
-                    error,
-                    result,
-                    log,
-                )?;
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// What a Sysdig deploy did, failed or not: its warnings, then the id
-    /// of a rule it created (its `sysdig_rule_created` event), recorded
-    /// when it is not the `stored` one.
-    fn sysdig_done(
-        &mut self,
-        result: &mut RuleResult,
-        uuid: &str,
-        tenant: &str,
-        done: &DeployOutcome,
-        stored: Option<&str>,
-    ) {
-        const PLATFORM: &str = PlatformId::Sysdig.as_str();
-        for warning in &done.warnings {
-            self.warned = true;
-            tracing::warn!(
-                uuid,
-                tenant,
-                detail = warning.message.as_str(),
-                "{}",
-                warning.code
-            );
-        }
-        for event in &done.events {
-            tracing::info!(
-                uuid,
-                rule_id = event
-                    .fields
-                    .iter()
-                    .find(|(key, _)| key == "rule_id")
-                    .map_or("", |(_, id)| id.as_str()),
-                "{}",
-                event.name
-            );
-        }
-        if let Some(id) = done.remote_id.as_deref().filter(|id| Some(*id) != stored) {
-            let external = id
-                .parse::<i64>()
-                .map_or_else(|_| ExternalId::Text(id.to_owned()), ExternalId::Int);
-            self.record_created(result, PLATFORM, tenant, &external);
-        }
+        let refusal = recreate_refusal
+            .as_ref()
+            .map(|refusal| DeployFailure::new(refusal.code, refusal.message.clone()));
+        let plan = Plan {
+            stored,
+            keeps: keeps(PlatformId::Sysdig),
+            refusal: refusal.as_ref(),
+            absent_on_not_found: false,
+        };
+        let at = At {
+            platform: PlatformId::Sysdig,
+            rule,
+            tenant: &tenant,
+            connection,
+            refusal: recreate_refusal.as_ref(),
+            names_rule: false,
+        };
+        self.finish_rule(&at, result, settle(deployed, &plan), log)
     }
 }

@@ -2,16 +2,15 @@
 //! rules of `--platform datadog`.
 
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, Deployer, TenantContext,
+    DeployError, DeployFailure, Deployer, TenantContext,
 };
-use opentide_connectors::deploy::outcome::{Applied, Plan, RuleOutcome, keeps, settle};
+use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
-    UNCHANGED, coded_text, operation_of, raised,
+    At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    operation_of, raised,
 };
-use crate::commands::deploy_state::StateError;
 
 impl Sender<'_, '_> {
     /// Datadog Cloud SIEM (RFC rfc-datadog-cloud-siem §8.3): each rule
@@ -99,7 +98,7 @@ impl Sender<'_, '_> {
     ) -> Result<bool, Raised> {
         let platform = opentide_compile::datadog::PLATFORM;
         let tenant = batch.tenant.name.clone();
-        let mut result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
+        let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
         let strategy = match self.strategy_of(rule, platform) {
             Ok(strategy) => strategy,
             Err(raised) => {
@@ -141,141 +140,16 @@ impl Sender<'_, '_> {
             stored,
             keeps: keeps(PlatformId::Datadog),
             refusal: refusal.as_ref(),
+            absent_on_not_found: false,
         };
-        match settle(deployed, &plan) {
-            RuleOutcome::Done {
-                done,
-                applied,
-                state,
-            } => {
-                self.datadog_done(&rule.uuid, &tenant, &done);
-                // The tenant already held the rule as compiled: nothing was
-                // written (#1711).
-                if applied == Applied::Unchanged {
-                    result.action = Some(UNCHANGED.to_owned());
-                }
-                self.apply_state(&mut result, platform, &tenant, state);
-                log.finished(result);
-            }
-            RuleOutcome::RuleFailed { error, state } => {
-                self.apply_state(&mut result, platform, &tenant, state);
-                self.datadog_rule_failed(&mut result, rule, &tenant, &error, None);
-                log.finished(result);
-            }
-            RuleOutcome::Refused { error, state } => {
-                self.apply_state(&mut result, platform, &tenant, state);
-                let refusal = recreate_refusal.as_ref();
-                self.datadog_rule_failed(&mut result, rule, &tenant, &error, refusal);
-                log.finished(result);
-            }
-            RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
-                return self.datadog_tenant_failed(connection, &tenant, &error, result, log);
-            }
-        }
-        Ok(false)
-    }
-
-    /// A Datadog rule the tenant refused: what the deploy did before the
-    /// failure, then the failure, a refused re-creation as its own.
-    fn datadog_rule_failed(
-        &mut self,
-        result: &mut RuleResult,
-        rule: &opentide_compile::Rule,
-        tenant: &str,
-        error: &DeployError,
-        recreate_refusal: Option<&StateError>,
-    ) {
-        let platform = opentide_compile::datadog::PLATFORM;
-        if let Some(done) = &error.partial {
-            self.datadog_done(&rule.uuid, tenant, done);
-        }
-        let failure = &error.failure;
-        match recreate_refusal {
-            Some(refusal) => {
-                self.report_failure(refusal, &rule.uuid, platform, tenant);
-                result.fail(&refusal.message);
-            }
-            None => {
-                tracing::error!(
-                    code = failure.code,
-                    error = failure.message.as_str(),
-                    detail = failure.field("detail"),
-                    errors = failure.field("errors"),
-                    uuid = rule.uuid.as_str(),
-                    tenant,
-                    "{}",
-                    failure.code
-                );
-                self.rule_error(result, &format!("{}: {}", failure.code, failure.message));
-            }
-        }
-    }
-
-    /// A Datadog deploy the tenant failed on: the rule fails, an interrupt
-    /// stops the run, and otherwise the tenant's other rules are not
-    /// attempted (`true`). A failure before the tenant took anything leaves
-    /// the rule `not attempted` too.
-    fn datadog_tenant_failed(
-        &mut self,
-        connection: &Connection,
-        tenant: &str,
-        error: &DeployError,
-        mut result: RuleResult,
-        log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
-        let platform = opentide_compile::datadog::PLATFORM;
-        tracing::error!(
-            code = error.failure.code,
-            tenant,
-            error = error.failure.message.as_str(),
-            critical = true,
-            "datadog_tenant_deployment_failed"
-        );
-        // The code leads the row's error, as a rule's failure's does (#1909).
-        let text = coded_text(&error.failure);
-        if self.before_any_rule(connection, platform, tenant, log) {
-            self.unused(platform, tenant, log, &text);
-            return Ok(true);
-        }
-        self.failed = true;
-        result.fail(&text);
-        log.finished(result);
-        if self.interrupted() {
-            return Err(Raised::new("interrupted").stopping(Stops::Run));
-        }
-        self.stop_tenant(platform, tenant, log);
-        Ok(true)
-    }
-
-    /// What a Datadog deploy did, failed or not: its warnings, then what was
-    /// done (an update names the properties it changed).
-    fn datadog_done(&mut self, uuid: &str, tenant: &str, done: &DeployOutcome) {
-        for warning in &done.warnings {
-            self.warned = true;
-            tracing::warn!(
-                code = warning.code.as_str(),
-                uuid,
-                tenant,
-                detail = warning.message.as_str(),
-                "{}",
-                warning.code
-            );
-        }
-        for event in &done.events {
-            let field = |name: &str| {
-                event
-                    .fields
-                    .iter()
-                    .find(|(key, _)| key == name)
-                    .map_or("", |(_, value)| value.as_str())
-            };
-            tracing::info!(
-                uuid,
-                rule_id = field("rule_id"),
-                changed = field("changed"),
-                "{}",
-                event.name
-            );
-        }
+        let at = At {
+            platform: PlatformId::Datadog,
+            rule,
+            tenant: &tenant,
+            connection,
+            refusal: recreate_refusal.as_ref(),
+            names_rule: false,
+        };
+        self.finish_rule(&at, result, settle(deployed, &plan), log)
     }
 }

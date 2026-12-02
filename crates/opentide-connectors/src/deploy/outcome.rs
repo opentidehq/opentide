@@ -129,9 +129,11 @@ pub enum Applied {
 }
 
 impl Applied {
-    /// What *done* applied. A platform's `upsert` is an update here; its
-    /// sender refines it from its own events until they are data
-    /// (the Elastic port).
+    /// What *done* applied. A platform's `upsert` (Elastic, Sentinel,
+    /// Defender: the plan does not know whether the tenant has the rule) is an
+    /// update by its operation and reads as what the tenant did, from the
+    /// event the deploy raised ([`created_or_updated`]): the hint the sender
+    /// shows as the row's action.
     #[must_use]
     pub fn of(done: &DeployOutcome) -> Self {
         if done.unchanged() {
@@ -141,9 +143,25 @@ impl Applied {
             Operation::Create => Self::Created,
             Operation::Disable => Self::Disabled,
             Operation::Delete => Self::Deleted,
-            Operation::Update => Self::Updated,
+            Operation::Update => created_or_updated(done).unwrap_or(Self::Updated),
         }
     }
+}
+
+/// What an `upsert` did, from its events: a create after the tenant did not
+/// have the rule (Kibana's `elastic_rule_created`, ARM's, Graph's), or an
+/// update (a replace, or a rule created again); `None` when it raised none.
+fn created_or_updated(done: &DeployOutcome) -> Option<Applied> {
+    use crate::{microsoft_defender, sentinel};
+    done.events.iter().find_map(|event| {
+        match event.name.as_str() {
+            "elastic_rule_created" => Some(Applied::Created),
+            "elastic_rule_updated" | "elastic_rule_recreated" => Some(Applied::Updated),
+            sentinel::RULE_CREATED | microsoft_defender::RULE_CREATED => Some(Applied::Created),
+            sentinel::RULE_UPDATED | microsoft_defender::RULE_UPDATED => Some(Applied::Updated),
+            _ => None,
+        }
+    })
 }
 
 /// What a sender knows of a rule before it deploys it, and settles with.
@@ -156,6 +174,10 @@ pub struct Plan<'a> {
     /// The refusal the request carries (`refusing_recreate`): a failure of
     /// this code is [`RuleOutcome::Refused`].
     pub refusal: Option<&'a DeployFailure>,
+    /// A deletion the tenant answered `404` to is [`RuleOutcome::Absent`], not
+    /// a failure (Defender: a rule deployed under the bare uuid by an earlier
+    /// opentide may still run there, #1886).
+    pub absent_on_not_found: bool,
 }
 
 impl StateChange {
@@ -186,10 +208,21 @@ impl StateChange {
 
     /// The change a deploy that *failed* leaves, from what it did before
     /// ([`DeployError::partial`]): an id the tenant gave the rule is recorded
-    /// (a Sysdig rule created, then refused its runtime policies); a partial
-    /// without one says nothing about the rule, so the state stays as it is.
+    /// (a Sysdig rule created, then refused its runtime policies); a rule to
+    /// retire that the tenant had lost is forgotten (Google SecOps's
+    /// `RULE_MISSING` warning, raised before the failure that followed it); a
+    /// partial without either says nothing about the rule, so the state stays
+    /// as it is.
     #[must_use]
     pub fn of_partial(partial: &DeployOutcome, plan: &Plan<'_>) -> Self {
+        if plan.keeps.id != IdKind::Nothing
+            && partial
+                .warnings
+                .iter()
+                .any(|warning| warning.code == crate::google_secops::deploy::RULE_MISSING)
+        {
+            return Self::Forget;
+        }
         match partial
             .remote_id
             .as_deref()
@@ -241,6 +274,9 @@ pub enum RuleOutcome {
         /// [`StateChange::Keep`] when it did nothing the state holds).
         state: StateChange,
     },
+    /// A deletion found no rule on the tenant ([`Plan::absent_on_not_found`]):
+    /// nothing was deleted, and nothing failed.
+    Absent(DeployError),
     /// The tenant cannot take any rule: its other rules are not attempted.
     TenantFailed(DeployError),
     /// The run was interrupted (Ctrl-C, a cancelled MCP call).
@@ -256,6 +292,9 @@ pub fn failures(error: &DeployError) -> impl Iterator<Item = &DeployFailure> {
 #[must_use]
 pub fn settle(deployed: Result<DeployOutcome, DeployError>, plan: &Plan<'_>) -> RuleOutcome {
     match deployed {
+        Err(error) if plan.absent_on_not_found && error.failure.status == Some(404) => {
+            RuleOutcome::Absent(error)
+        }
         Ok(done) => RuleOutcome::Done {
             applied: Applied::of(&done),
             state: StateChange::of(&done, plan),
@@ -303,6 +342,7 @@ mod tests {
             stored,
             keeps,
             refusal: None,
+            absent_on_not_found: false,
         }
     }
 
@@ -479,6 +519,26 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_to_retire_that_the_tenant_lost_is_forgotten_though_the_deploy_failed() {
+        // Google SecOps: the recorded rule is gone, then the archive failed.
+        let mut error = DeployError::rule(DeployFailure::new("c", "m"));
+        error.partial = Some(Box::new(
+            done(None, Operation::Delete).with_warnings(vec![crate::connector::DeployWarning::new(
+                crate::google_secops::deploy::RULE_MISSING,
+                "gone",
+            )]),
+        ));
+        let outcome = settle(Err(error), &plan(Some("a"), kept(IdKind::Text)));
+        assert!(matches!(
+            outcome,
+            RuleOutcome::RuleFailed {
+                state: StateChange::Forget,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn a_rule_that_failed_after_the_tenant_gave_it_an_id_keeps_the_id() {
         // Sysdig: created, then refused its runtime policies.
         let mut error = DeployError::rule(DeployFailure::new("policies_refused", "m"));
@@ -500,6 +560,7 @@ mod tests {
             stored: Some("a"),
             keeps: kept(IdKind::Text),
             refusal: Some(&refusal),
+            absent_on_not_found: false,
         };
         let refused = settle(
             Err(DeployError::rule(DeployFailure::new("refused", "no"))),
@@ -529,6 +590,40 @@ mod tests {
             settle(Err(rule), &text),
             RuleOutcome::RuleFailed { .. }
         ));
+    }
+
+    #[test]
+    fn a_delete_answered_not_found_is_absent_only_where_the_plan_says_so() {
+        let mut plan = plan(Some("a"), kept(IdKind::Nothing));
+        let missing = || {
+            let mut failure = DeployFailure::new("c", "m");
+            failure.status = Some(404);
+            Err(DeployError::rule(failure))
+        };
+        assert!(matches!(
+            settle(missing(), &plan),
+            RuleOutcome::RuleFailed { .. }
+        ));
+        plan.absent_on_not_found = true;
+        assert!(matches!(settle(missing(), &plan), RuleOutcome::Absent(_)));
+    }
+
+    #[test]
+    fn an_upsert_reads_as_what_the_tenant_did() {
+        let event = |name: &str| {
+            done(None, Operation::Update)
+                .with_events(vec![crate::connector::DeployEvent::new(name)])
+        };
+        assert_eq!(Applied::of(&event("elastic_rule_created")), Applied::Created);
+        assert_eq!(
+            Applied::of(&event("elastic_rule_recreated")),
+            Applied::Updated
+        );
+        assert_eq!(
+            Applied::of(&event(crate::sentinel::RULE_CREATED)),
+            Applied::Created
+        );
+        assert_eq!(Applied::of(&event("other")), Applied::Updated);
     }
 
     #[test]
