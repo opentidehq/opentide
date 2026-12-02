@@ -261,6 +261,7 @@ fn comparison(p: &mut Parser<'_>) {
     match operator(p) {
         Operator::Unary => {}
         Operator::Compare(end) => value(p, end),
+        Operator::Number => number_value(p),
         Operator::List => list_value(p, true),
         Operator::Missing => p.error("expected an operator"),
     }
@@ -355,8 +356,10 @@ fn glue_to(p: &mut Parser<'_>, stop: TokenSet) -> Option<TextSize> {
 
 enum Operator {
     Unary,
-    /// A string or number operator, which ends at the offset.
+    /// A string operator, which ends at the offset.
     Compare(TextSize),
+    /// `<`, `<=`, `>` or `>=`.
+    Number,
     List,
     Missing,
 }
@@ -385,6 +388,7 @@ fn operator(p: &mut Parser<'_>) -> Operator {
         return Operator::Missing;
     }
     let bang = text == "!";
+    let number = matches!(text, "<" | ">");
     let m = p.start();
     let mut end = end_of_current(p);
     p.bump();
@@ -400,7 +404,26 @@ fn operator(p: &mut Parser<'_>) -> Operator {
         return Operator::Missing;
     }
     m.complete(p, K::ComparisonOperator.raw());
-    Operator::Compare(end)
+    if number {
+        Operator::Number
+    } else {
+        Operator::Compare(end)
+    }
+}
+
+/// A number operator's right side: one number or a transformer, which is all
+/// libsinsp's `parse_num_value_or_transformer` lexes. What touches a number
+/// is a stray token.
+fn number_value(p: &mut Parser<'_>) {
+    if at(p, K::TransformerName) {
+        call(p);
+    } else if at(p, K::Number) {
+        let m = p.start();
+        p.bump();
+        m.complete(p, K::BareString.raw());
+    } else {
+        p.error("expected a number value or a field with a valid transformer");
+    }
 }
 
 /// A string operator's right side, the operator ending at `op_end`: a value,

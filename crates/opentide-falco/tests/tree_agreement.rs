@@ -112,3 +112,29 @@ fn a_quoted_string_with_an_escape_libsinsp_refuses_is_an_error() {
         assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
     }
 }
+
+/// A number operator takes one number or a transformer, and nothing that
+/// touches it (#1612).
+#[test]
+fn a_number_operator_takes_one_number() {
+    for (text, refused) in [
+        ("test.num < 5", false),
+        ("test.num >= -1.5e+3", false),
+        ("test.num <= 0x1F", false),
+        ("test.num > len(a.b)", false),
+        ("test.num < +", true),
+        ("test.num < 0x", true),
+        ("test.num <= 0aB00AB", true),
+        ("test.num < 5abc", true),
+        ("test.num < 1e5", true),
+        (r#"test.num < "5""#, true),
+        ("test.num < abc", true),
+    ] {
+        assert_eq!(
+            opentide_falco::parser::parse(text).is_err(),
+            refused,
+            "libsinsp: {text:?}"
+        );
+        assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
+    }
+}
