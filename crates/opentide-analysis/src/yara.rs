@@ -91,7 +91,7 @@ pub fn references(
 /// Why [`rename`] has no edits. The `Display` text is the message an editor
 /// shows.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum RenameError {
+pub enum RenameRefused {
     /// The offset is in no YARA text.
     #[error("nothing to rename here")]
     NothingHere,
@@ -103,14 +103,14 @@ pub enum RenameError {
     Refused(#[from] editor::RenameError),
 }
 
-/// The edits that rename the YARA string at `offset`. A [`RenameError`] says
+/// The edits that rename the YARA string at `offset`. A [`RenameRefused`] says
 /// why there is nothing to rename, or why it is refused.
 pub fn rename(
     language: LanguageId,
     text: &str,
     offset: usize,
     new_name: &str,
-) -> Result<Vec<(ByteSpan, String)>, RenameError> {
+) -> Result<Vec<(ByteSpan, String)>, RenameRefused> {
     match at(language, text, offset) {
         Some(At::Raw) => Ok(editor::rename(text, offset, new_name)?
             .into_iter()
@@ -121,10 +121,10 @@ pub fn rename(
             .map(|(span, t)| {
                 host(&inj, bom, span)
                     .map(|s| (s, t))
-                    .ok_or(RenameError::Generated)
+                    .ok_or(RenameRefused::Generated)
             })
             .collect(),
-        None => Err(RenameError::NothingHere),
+        None => Err(RenameRefused::NothingHere),
     }
 }
 
@@ -189,12 +189,12 @@ mod tests {
         assert_eq!(def.start, text.find("$cmd").unwrap());
         assert_eq!(references(LanguageId::Yara, text, at, true).len(), 3);
         let nothing = rename(LanguageId::TideYaml, text, at, "shell").unwrap_err();
-        assert_eq!(nothing, RenameError::NothingHere);
+        assert_eq!(nothing, RenameRefused::NothingHere);
         assert_eq!(nothing.to_string(), "nothing to rename here");
         let refused = rename(LanguageId::Yara, text, at, "a b").unwrap_err();
         assert!(matches!(
             refused,
-            RenameError::Refused(opentide_yara::editor::RenameError::NotAnIdentifier { .. })
+            RenameRefused::Refused(opentide_yara::editor::RenameError::NotAnIdentifier { .. })
         ));
     }
 

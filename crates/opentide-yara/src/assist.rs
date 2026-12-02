@@ -435,26 +435,22 @@ pub fn references(source: &str, offset: usize, with_definition: bool) -> Vec<Spa
 
 /// Why a rename is refused ([`rename`]). The `Display` text is the message
 /// an editor shows.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenameError {
     /// The offset is not on a string identifier (`$name`).
-    #[error("only a string identifier (`$name`) can be renamed")]
     NotAString,
     /// The new name has characters a string identifier cannot hold.
-    #[error("`${name}` is not a string identifier: use letters, digits and `_`")]
     NotAnIdentifier {
         /// The new name, without its sigil.
         name: String,
     },
     /// The rule already defines a string of that name.
-    #[error("the rule already has a string `${name}`")]
     AlreadyDefined {
         /// The new name, without its sigil.
         name: String,
     },
     /// A wildcard (`$a*`) matches the string now and would not match it
     /// under its new name.
-    #[error("`${wildcard}*` matches `${name}` and would not match `${new}`")]
     LeavesWildcard {
         /// The wildcard's prefix.
         wildcard: String,
@@ -464,6 +460,29 @@ pub enum RenameError {
         new: String,
     },
 }
+
+impl std::fmt::Display for RenameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAString => f.write_str("only a string identifier (`$name`) can be renamed"),
+            Self::NotAnIdentifier { name } => write!(
+                f,
+                "`${name}` is not a string identifier: use letters, digits and `_`"
+            ),
+            Self::AlreadyDefined { name } => write!(f, "the rule already has a string `${name}`"),
+            Self::LeavesWildcard {
+                wildcard,
+                name,
+                new,
+            } => write!(
+                f,
+                "`${wildcard}*` matches `${name}` and would not match `${new}`"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RenameError {}
 
 /// The edits that rename the string at `offset` to `new_name` (with or
 /// without its `$`): each identifier keeps its sigil. A [`RenameError`]

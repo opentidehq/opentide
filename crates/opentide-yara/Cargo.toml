@@ -19,7 +19,6 @@ opentide-core.workspace = true
 foldhash.workspace = true
 opentide-highlight.workspace = true
 serde.workspace = true
-thiserror.workspace = true
 yara-x-parser.workspace = true
 yara-x-fmt.workspace = true
 

@@ -3711,7 +3711,6 @@ dependencies = [
  "opentide-highlight",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "toml 0.8.23",
  "yara-x-fmt",
  "yara-x-parser",
