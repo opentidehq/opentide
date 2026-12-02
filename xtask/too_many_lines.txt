@@ -91,7 +91,6 @@ crates/opentide-workspace/src/validate/annotate.rs annotate_one
 crates/opentide-workspace/src/validate/objects.rs check_object
 crates/opentide-workspace/src/validate/states.rs read_shard
 crates/opentide-workspace/src/views/object.rs build_object_view
-crates/opentide-workspace/src/vocabularies.rs object_vocabularies
 crates/opentide-workspace/src/workspace.rs invalidate
 crates/opentide/src/connectors.rs every_connector_error_has_its_code_and_keeps_its_tenant
 xtask/src/bench/mod.rs run_in
