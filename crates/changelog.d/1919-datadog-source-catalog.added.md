@@ -1,0 +1,4 @@
+#### `opentide-datadog`
+- **Datadog completion knows the integration pipelines, and `datadog_unknown_attribute` checks `@attribute`** ([opentide#1919](https://github.com/opentidehq/opentide/issues/1919)). A new catalog of the 204 pipelines of DataDog/integrations-core (their `source:` values and the attribute paths they set) completes the value after `source:` and, after `@`, the attributes of the sources the query names.
+  - `datadog_unknown_attribute` also reports, in a query whose `source:` names a catalogued integration, an `@attribute` that is no standard or reserved attribute and that the integration's pipeline does not set. It stays a hint: a pipeline of your own, or the log's JSON, sets attributes no catalog lists.
+  - A second catalog holds the template and conditional variables of Datadog's notification messages (`{{severity}}`, `{{#is_match}}`, `{{eval}}`); nothing reads it yet.

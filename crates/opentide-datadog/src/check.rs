@@ -6,7 +6,9 @@
 //! `datadog.ungram`, [`crate::ast`]) or its ancestors' kinds (kept on one stack), never the
 //! whole tree again, so the walk is linear in the tree.
 
+use crate::assist::named_sources;
 use crate::ast;
+use crate::catalog::{Catalog, Source, Sources};
 use crate::highlight::capture;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::{ByteSpan, Severity, codes};
@@ -56,6 +58,7 @@ pub(crate) fn walk(
         findings: Vec::new(),
         term: TermFlags::default(),
         curly_open: false,
+        sources: None,
     };
     let mut ancestors: Ancestors<K> = Ancestors::default();
     walk_once(root, |element, depth| {
@@ -96,6 +99,8 @@ struct Walker<'s> {
     term: TermFlags,
     /// Whether a left curly quote is open: its closing quote is the same mistake, reported once.
     curly_open: bool,
+    /// The catalogued pipelines the query's `source:` terms name, read on the first `@attribute`.
+    sources: Option<Vec<&'static Source>>,
 }
 
 impl Walker<'_> {
@@ -147,6 +152,7 @@ impl Walker<'_> {
                 }
             }
             K::TAG_KEY => with_ast(node, |n: ast::TagKey| self.tag_key(&n, parent)),
+            K::ATTRIBUTE => self.attribute(node),
             K::QUOTED_FIELD => self.push(
                 codes::DATADOG_PIPELINES_ONLY,
                 Severity::Warning,
@@ -374,6 +380,43 @@ impl Walker<'_> {
                 );
             }
         }
+    }
+
+    /// An `@attribute` that no catalogue knows: not a standard or reserved attribute, and none
+    /// that an integration's pipeline sets (#1919). Only a hint: a team's own pipelines set
+    /// attributes the catalogue cannot list (RFC §14). A pattern (`@http.*`, an escape) is no
+    /// path and is not looked up.
+    fn attribute(&mut self, node: &SyntaxNode) {
+        let range = trimmed(node);
+        let source = self.source;
+        let Some(path) = source
+            .get(usize::from(range.start())..usize::from(range.end()))
+            .and_then(|text| text.strip_prefix('@'))
+        else {
+            return;
+        };
+        if path.is_empty() || path.contains(['\\', '*', '?']) {
+            return;
+        }
+        let catalog = Catalog::cached();
+        if catalog.attribute(path).is_some() || catalog.reserved(path).is_some() {
+            return;
+        }
+        // Only a query that names a catalogued pipeline says which attributes to expect.
+        let named = self.sources.get_or_insert_with(|| named_sources(source));
+        if named.is_empty() || named.iter().any(|s| Sources::cached().sets(s, path)) {
+            return;
+        }
+        let text = shorten(path);
+        self.push(
+            codes::DATADOG_UNKNOWN_ATTRIBUTE,
+            Severity::Hint,
+            format!(
+                "`@{text}` is in no Datadog standard attribute and no integration pipeline of \
+                 the catalogue; if your own pipeline sets it, ignore this"
+            ),
+            span(range),
+        );
     }
 
     /// A bare key: a dotted one is searched as a tag; `_exists_` and `_missing_` are the

@@ -434,6 +434,72 @@ fn unknown_attribute_is_a_hint() {
     assert!(search("source:okta").is_empty());
 }
 
+/// The `@attribute` arm of the hint (#1919): in a query that names a catalogued pipeline, an
+/// attribute that is no standard or reserved attribute and that the pipeline does not set.
+#[test]
+fn an_attribute_the_named_pipeline_does_not_set_is_a_hint() {
+    for profile in [Profile::Search, Profile::Rule] {
+        let query = "source:nginx @http.stauts_code:500";
+        let found = findings(query, profile);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, codes::DATADOG_UNKNOWN_ATTRIBUTE);
+        assert_eq!(found[0].severity, Severity::Hint);
+        assert!(
+            found[0].message.starts_with("`@http.stauts_code`"),
+            "{found:?}"
+        );
+        assert_eq!(
+            query.get(found[0].span.start..found[0].span.end),
+            Some("@http.stauts_code")
+        );
+    }
+    // The source may come later, in a group, or beside others of the pipeline's names.
+    for query in [
+        "@made_up:x source:nginx",
+        "source:(nginx OR apache) @made_up:x",
+    ] {
+        assert_eq!(
+            search(query),
+            vec![codes::DATADOG_UNKNOWN_ATTRIBUTE],
+            "{query}"
+        );
+    }
+    // Reported once per use.
+    assert_eq!(
+        search("source:nginx @made_up:x @made_up:y"),
+        vec![codes::DATADOG_UNKNOWN_ATTRIBUTE; 2]
+    );
+}
+
+#[test]
+fn an_attribute_that_a_catalog_or_the_pipeline_knows_is_not_reported() {
+    for known in [
+        // Standard, reserved.
+        "source:nginx @evt.name:x",
+        "source:nginx @service:x",
+        // Set by the named pipeline: a facet, its object, a key under an object it fills.
+        "source:nginx @http.ident:frank",
+        "source:nginx @ocsf.metadata:x",
+        "source:nginx @http.url_details.made_up:x",
+        // A pattern or an escape is no path.
+        "source:nginx @made_up.*:x",
+        r"source:nginx @made_up\.thing:x",
+        // No named pipeline says nothing about the attributes to expect.
+        "@made_up.thing:x",
+        "source:not-a-catalogued-source @made_up.thing:x",
+        "service:web @made_up:x",
+        // `source:` is not a key that merely ends in `source`.
+        "resource:nginx @made_up:x",
+    ] {
+        assert!(search(known).is_empty(), "{known}: {:?}", search(known));
+    }
+    // Another pipeline's facet is no pass for this one.
+    assert_eq!(
+        search("source:postmark @http.ident:frank"),
+        vec![codes::DATADOG_UNKNOWN_ATTRIBUTE]
+    );
+}
+
 #[test]
 fn the_documented_examples_are_clean() {
     for clean in [

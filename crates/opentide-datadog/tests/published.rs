@@ -28,7 +28,7 @@ const COUNTS: &[(&str, usize, usize)] = &[
     ("datadog_range", 1, 1),
     ("datadog_unescaped_colon", 3, 2),
     ("datadog_unescaped_special", 2, 2),
-    ("datadog_unknown_attribute", 50, 49),
+    ("datadog_unknown_attribute", 70, 66),
     ("datadog_wildcard_in_phrase", 3, 3),
 ];
 

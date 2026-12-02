@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-pub use crate::catalog_model::Attribute;
+pub use crate::catalog_model::{Attribute, Source, TemplateVariable};
 
 /// The catalogue, indexed by name.
 #[derive(Debug)]
@@ -69,6 +69,85 @@ impl Catalog {
     pub fn reserved(&self, name: &str) -> Option<&Attribute> {
         self.reserved_by_name.get(name).map(|&i| &self.reserved[i])
     }
+}
+
+/// The source-pipeline catalogue (#1919), built on first use: it is a dataset of its own, so
+/// the attribute catalogue's first use does not pay for it.
+#[derive(Debug)]
+pub struct Sources {
+    /// The pipelines, by integration.
+    pub sources: Vec<Source>,
+    by_name: HashMap<String, usize>,
+}
+
+impl Sources {
+    /// The catalogue, built on first use and shared by every thread.
+    pub fn cached() -> &'static Sources {
+        static SOURCES: OnceLock<Sources> = OnceLock::new();
+        SOURCES.get_or_init(|| {
+            let sources: Vec<Source> = opentide_dataset::compiled_value(
+                "datadog-sources",
+                opentide_dataset::blob!("datadog-sources"),
+            );
+            let mut by_name = HashMap::new();
+            for (i, source) in sources.iter().enumerate() {
+                for name in &source.names {
+                    by_name.insert(name.clone(), i);
+                }
+            }
+            Sources { sources, by_name }
+        })
+    }
+
+    /// The pipeline that selects `source:<name>`.
+    #[must_use]
+    pub fn source(&self, name: &str) -> Option<&Source> {
+        self.by_name.get(name).map(|&i| &self.sources[i])
+    }
+
+    /// Every `source:` value, sorted.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.by_name.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// Whether `source` sets the attribute at `path` (without `@`), or sets one above it
+    /// (`system.properties` holds `system.properties.context.x`: the keys under an object a
+    /// pipeline fills are the log's own), or one below it (`@http` is the object of
+    /// `http.method`).
+    #[must_use]
+    pub fn sets(&self, source: &Source, path: &str) -> bool {
+        let mut prefix = path;
+        loop {
+            if source
+                .attributes
+                .binary_search_by(|a| a.as_str().cmp(prefix))
+                .is_ok()
+            {
+                return true;
+            }
+            match prefix.rsplit_once('.') {
+                Some((above, _)) => prefix = above,
+                None => break,
+            }
+        }
+        let below = format!("{path}.");
+        source.attributes.iter().any(|a| a.starts_with(&below))
+    }
+}
+
+/// The template-variable catalogue (#1919), built on first use.
+#[must_use]
+pub fn template_variables() -> &'static [TemplateVariable] {
+    static VARIABLES: OnceLock<Vec<TemplateVariable>> = OnceLock::new();
+    VARIABLES.get_or_init(|| {
+        opentide_dataset::compiled_value(
+            "datadog-variables",
+            opentide_dataset::blob!("datadog-variables"),
+        )
+    })
 }
 
 /// The hover text of an attribute: what the catalogue states, nothing more.
@@ -142,6 +221,91 @@ mod tests {
         assert!(catalog.attribute("evt.outcome").is_some());
         assert!(catalog.attribute("@evt.outcome").is_none());
         assert!(std::ptr::eq(catalog, Catalog::cached()));
+    }
+
+    /// The stored source and variable catalogues are the TOML files, row for row (ADR 0013).
+    #[test]
+    fn the_stored_source_and_variable_catalogs_are_the_whole_files() {
+        #[derive(serde::Deserialize)]
+        struct Sources {
+            sources: Vec<Source>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Variables {
+            variables: Vec<TemplateVariable>,
+        }
+        let sources: Sources = toml::from_str(opentide_dataset::text!(
+            "data/catalogs/datadog/sources.toml"
+        ))
+        .expect("TOML");
+        assert_eq!(super::Sources::cached().sources, sources.sources);
+        let variables: Variables = toml::from_str(opentide_dataset::text!(
+            "data/catalogs/datadog/template_variables.toml"
+        ))
+        .expect("TOML");
+        assert_eq!(template_variables(), variables.variables);
+    }
+
+    #[test]
+    fn the_source_catalog_lists_the_pipelines() {
+        let sources = super::Sources::cached();
+        assert_eq!(sources.sources.len(), 204);
+        let nginx = sources.source("nginx").expect("nginx");
+        assert_eq!(nginx.integration, "nginx");
+        assert!(nginx.attributes.iter().any(|a| a == "http.status_code"));
+        // A pipeline that selects several sources answers to each.
+        let agent = sources.source("trace-agent").expect("trace-agent");
+        assert_eq!(
+            agent.integration,
+            sources.source("datadog-agent").expect("agent").integration
+        );
+        assert!(sources.source("not-a-source").is_none());
+        assert!(sources.names().windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(sources.names().len(), 219);
+    }
+
+    #[test]
+    fn a_pipeline_sets_a_path_or_what_is_around_it() {
+        let sources = super::Sources::cached();
+        let nginx = sources.source("nginx").expect("nginx");
+        // Set by nginx's grok rules, not in the standard table.
+        assert!(sources.sets(nginx, "http.ident"));
+        assert!(sources.sets(nginx, "date_access"));
+        // An object above one it sets, and a key under an object it fills (a parser's target).
+        assert!(sources.sets(nginx, "ocsf.metadata"));
+        assert!(sources.sets(nginx, "ocsf"));
+        assert!(sources.sets(nginx, "http.url_details.made_up"));
+        assert!(!sources.sets(nginx, "no_pipeline_sets_this.at.all"));
+        assert!(!sources.sets(nginx, "http.id"));
+        assert!(!sources.sets(nginx, "net"));
+        // Another pipeline does not set it.
+        let postmark = sources.source("postmark").expect("postmark");
+        assert!(!sources.sets(postmark, "http.ident"));
+    }
+
+    #[test]
+    fn the_template_variable_catalog_lists_the_page_tables() {
+        let rows = template_variables();
+        let of = |kind: &str| rows.iter().filter(|r| r.kind == kind).count();
+        assert_eq!(
+            (of("variable"), of("conditional"), of("helper")),
+            (11, 5, 4)
+        );
+        let per_query = rows
+            .iter()
+            .find(|r| r.name == "events_matched_per_query")
+            .expect("per query");
+        assert_eq!(per_query.parameter, "query");
+        assert!(
+            rows.iter()
+                .any(|r| r.name == "rule_name" && r.parameter.is_empty())
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.name == "#is_match" && r.kind == "conditional")
+        );
+        assert!(rows.iter().any(|r| r.name == "^is_exact_match"));
+        assert!(rows.iter().any(|r| r.name == "eval" && r.kind == "helper"));
     }
 
     #[test]
