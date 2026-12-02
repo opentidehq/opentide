@@ -80,3 +80,24 @@ fn the_alignment_fixture_is_what_the_server_sends() {
         }
     }
 }
+
+/// The generated grammar embeds an Elastic query by the keys the server reads
+/// (`ELASTIC_QUERY_LANGUAGES`, #1809): each selector's value gives the
+/// language the server analyses the query as.
+#[test]
+fn the_grammar_embeds_the_language_the_server_reads_an_elastic_query_as() {
+    for (selector, values, language) in opentide_highlight::ELASTIC_QUERY_LANGUAGES {
+        for value in values.split('|') {
+            let (rule_type, lang) = if *selector == "type" {
+                (Some(value), None)
+            } else {
+                (Some("query"), Some(value))
+            };
+            assert_eq!(
+                opentide_analysis::tide::elastic_query_language(rule_type, lang),
+                Some(*language),
+                "{selector}: {value}"
+            );
+        }
+    }
+}

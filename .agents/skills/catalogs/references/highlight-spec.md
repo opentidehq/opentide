@@ -4,7 +4,7 @@
 
 ## Versions
 
-`[meta].version` is `0.3.0` (0.3.0 added the embedded query regions in the Tide grammar, #171). Policy:
+`[meta].version` is `0.3.3` (0.3.0 added the embedded query regions in the Tide grammar, #171; 0.3.3 the Elastic ones, #1809). Policy:
 
 - Renaming or removing a capture is a **major** break. Editors and the highlight zip key off the name. Do not rename.
 - Adding a capture is a **minor**. Bump the patch or minor in `[meta].version` when you add one (`markdown.*` and `macro` were the 0.2.0 additions). Appending to `legend` is the compatible direction. Inserting in the middle changes semantic-token type indexes, which is a break for clients that cached the legend. Append.
@@ -56,3 +56,5 @@ A new capture needs all of:
 `markdown.heading`, `markdown.emphasis`, `markdown.strong`, `markdown.code`, `markdown.link`, `markdown.list`, `markdown.quote` highlight Tide markdown bodies. They are not a Markdown grammar. `tide.keyword`, `tide.property`, `tide.uuid`, and `tide.schema` are the YAML object layer. `macro` is the SPL macro capture.
 
 Do not reuse `keyword` for a Tide YAML key. The Tide scopes exist so editors can theme object structure separately from query keywords.
+
+Elastic's query is embedded by the keys above it (`ELASTIC_QUERY_LANGUAGES` in `crates/opentide-highlight/src/lib.rs`): `type: esql|eql` or `language: kuery|lucene`, and an event query type (`query`, `threshold`, `new_terms`, `threat_match`) reads Kibana KQL as the server does until `language:` says otherwise. A TextMate grammar reads lines in order, so a `query` written above its `type` is left to the server's tokens; `highlights/test/embedded.test.mjs` holds the cases.

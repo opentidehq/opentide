@@ -1127,8 +1127,7 @@ fn generate_tm_language_from(
 /// `docs/engine/ARCHITECTURE.md`'s injection table lists them: each platform block
 /// under `configurations`, its query keys, and the language. Elastic is not
 /// here: its language follows the block's `type` and `language` keys, which
-/// a TextMate grammar cannot read reliably, so its queries are coloured by
-/// semantic tokens only.
+/// [`ELASTIC_QUERY_LANGUAGES`] reads in order (#1809).
 pub const EMBEDDED_QUERIES: &[(&[&str], &[&str], LanguageId)] = &[
     (
         &["sentinel", "microsoft_defender"],
@@ -1178,57 +1177,161 @@ fn tide_embedded_queries(spec: &HighlightSpec) -> serde_json::Value {
     let platforms: Vec<serde_json::Value> = EMBEDDED_QUERIES
         .iter()
         .map(|(platforms, keys, language)| {
-            let scope = embedded_scope(*language);
-            let include = tm_scope_name(*language);
             let keys = keys.join("|");
             serde_json::json!({
                 "comment": format!("configurations.{{{}}}: {} queries (#171)", platforms.join(","), language.as_str()),
                 "begin": format!("^(\\s+)({})(\\s*)(:)\\s*(?:#.*)?$", platforms.join("|")),
                 "beginCaptures": { "2": { "name": key }, "4": { "name": tide_grammar::KEY_VALUE_SCOPE } },
                 "end": until_dedent,
-                "patterns": [
-                    {
-                        "begin": format!("^(\\s+)({keys})(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$"),
-                        "beginCaptures": { "2": { "name": key }, "4": { "name": tide_grammar::KEY_VALUE_SCOPE } },
-                        "end": until_dedent,
-                        "contentName": scope,
-                        "patterns": [{ "include": include }],
-                    },
-                    {
-                        // An inline value: the quotes of a quoted one are YAML's
-                        // (`string.quoted`), its text is the embedded language's, and a
-                        // trailing ` # comment` is YAML's too: it ends the query.
-                        "match": format!(
-                            "^(\\s+)({keys})(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\5)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
-                        ),
-                        "captures": {
-                            "2": { "name": key },
-                            "4": { "name": tide_grammar::KEY_VALUE_SCOPE },
-                            "5": { "name": "string.quoted.yaml punctuation.definition.string.begin.yaml" },
-                            "6": { "name": scope, "patterns": [{ "include": include }] },
-                            "7": { "name": "string.quoted.yaml punctuation.definition.string.end.yaml" },
-                            "8": { "name": scope, "patterns": [{ "include": include }] },
-                        },
-                    },
-                    // The ` # note` after an inline query (the line-start comment rule
-                    // of the Tide grammar does not see it).
-                    {
-                        "name": comment,
-                        "match": "(?<=[ \\t])#.*$",
-                        "comment": "capture:comment",
-                    },
-                    { "include": "$self" },
-                ],
+                "patterns": query_patterns(&key, &comment, &keys, *language, until_dedent),
             })
         })
         .collect();
     let mut patterns = platforms;
+    patterns.push(tide_elastic_queries(spec));
     patterns.push(serde_json::json!({ "include": "$self" }));
     serde_json::json!({
-        "comment": "configurations: the queries whose path fixes their language are embedded regions (#171); Elastic queries are left to semantic tokens",
+        "comment": "configurations: the queries whose path fixes their language are embedded regions (#171); Elastic's follows its type and language (#1809)",
         "begin": "^(configurations)(\\s*)(:)\\s*(?:#.*)?$",
         "beginCaptures": { "1": { "name": key }, "3": { "name": tide_grammar::KEY_VALUE_SCOPE } },
         "end": "^(?=\\S)",
+        "patterns": patterns,
+    })
+}
+
+/// The rules that read the query under `keys` as `language`: a block scalar
+/// until the indentation returns, an inline value (its quotes YAML's, its
+/// text the language's, a trailing ` # comment` YAML's), then the rest of the
+/// Tide grammar.
+fn query_patterns(
+    key: &str,
+    comment: &str,
+    keys: &str,
+    language: LanguageId,
+    until_dedent: &str,
+) -> Vec<serde_json::Value> {
+    let scope = embedded_scope(language);
+    let include = tm_scope_name(language);
+    vec![
+        serde_json::json!({
+            "begin": format!("^(\\s+)({keys})(\\s*)(:)\\s*[|>][-+0-9]*\\s*(?:#.*)?$"),
+            "beginCaptures": { "2": { "name": key }, "4": { "name": tide_grammar::KEY_VALUE_SCOPE } },
+            "end": until_dedent,
+            "contentName": scope,
+            "patterns": [{ "include": include }],
+        }),
+        serde_json::json!({
+            "match": format!(
+                "^(\\s+)({keys})(\\s*)(:)\\s+(?![|>])(?:(['\"])(.*)(\\5)|(.+?))(?=[ \\t]+#|[ \\t]*$)"
+            ),
+            "captures": {
+                "2": { "name": key },
+                "4": { "name": tide_grammar::KEY_VALUE_SCOPE },
+                "5": { "name": "string.quoted.yaml punctuation.definition.string.begin.yaml" },
+                "6": { "name": scope, "patterns": [{ "include": include }] },
+                "7": { "name": "string.quoted.yaml punctuation.definition.string.end.yaml" },
+                "8": { "name": scope, "patterns": [{ "include": include }] },
+            },
+        }),
+        // The ` # note` after an inline query (the line-start comment rule
+        // of the Tide grammar does not see it).
+        serde_json::json!({
+            "name": comment,
+            "match": "(?<=[ \\t])#.*$",
+            "comment": "capture:comment",
+        }),
+        serde_json::json!({ "include": "$self" }),
+    ]
+}
+
+/// The Elastic block keys that select the language of its `query`, with the
+/// values that select it (`elastic_query_language` in opentide-analysis): a
+/// `type` of `esql` or `eql`, and `language: kuery|lucene`. The event query
+/// types (`query`, `threshold`, `new_terms`, `threat_match`) read Kibana KQL
+/// until a `language` says otherwise.
+pub const ELASTIC_QUERY_LANGUAGES: &[(&str, &str, LanguageId)] = &[
+    ("type", "esql", LanguageId::Esql),
+    ("type", "eql", LanguageId::Eql),
+    (
+        "type",
+        "query|threshold|new_terms|threat_match",
+        LanguageId::Kuery,
+    ),
+    ("language", "kuery", LanguageId::Kuery),
+    ("language", "lucene", LanguageId::Lucene),
+];
+
+/// `configurations.elastic`: the language of a `query` follows the block's
+/// `type` and `language`, which a TextMate grammar reads in the order they
+/// are written. Each such line opens a region that holds the `query` under
+/// it until the block's indentation returns. `language:` after an event
+/// query's `type:` opens a narrower region, so the later key wins. A query
+/// above its `type`, or a type that selects no language (`machine_learning`),
+/// is left to the server's semantic tokens.
+fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
+    let key = spec
+        .captures
+        .get("tide.property")
+        .map(|m| m.tm.clone())
+        .unwrap_or_else(|| "entity.name.tag.yaml".to_string());
+    let comment = spec
+        .captures
+        .get("comment")
+        .map_or("comment", |m| m.tm.as_str())
+        .to_string();
+    let plain = tide_grammar::plain_value_scope();
+    // A line less indented than the `type` key ends its region.
+    let until_dedent = "^(?!\\1|\\s*$)";
+    let region = |selector: &str,
+                  values: &str,
+                  language: LanguageId,
+                  inner: Vec<serde_json::Value>| {
+        let mut patterns = inner;
+        patterns.extend(query_patterns(
+            &key,
+            &comment,
+            "query",
+            language,
+            until_dedent,
+        ));
+        serde_json::json!({
+            "comment": format!("configurations.elastic.{selector}: {values}: the query is {} (#1809)", language.as_str()),
+            "begin": format!("^(\\s+)({selector})(\\s*)(:)(\\s+)(['\"]?)({values})(\\6)[ \\t]*(?:#.*)?$"),
+            "beginCaptures": {
+                "2": { "name": key },
+                "4": { "name": tide_grammar::KEY_VALUE_SCOPE },
+                "6": { "name": "string.quoted.yaml punctuation.definition.string.begin.yaml" },
+                "7": { "name": plain },
+                "8": { "name": "string.quoted.yaml punctuation.definition.string.end.yaml" },
+            },
+            "end": until_dedent,
+            "patterns": patterns,
+        })
+    };
+    let languages: Vec<serde_json::Value> = ELASTIC_QUERY_LANGUAGES
+        .iter()
+        .filter(|(selector, _, _)| *selector == "language")
+        .map(|(selector, values, language)| region(selector, values, *language, Vec::new()))
+        .collect();
+    let mut patterns: Vec<serde_json::Value> = ELASTIC_QUERY_LANGUAGES
+        .iter()
+        .filter(|(selector, _, _)| *selector == "type")
+        .map(|(selector, values, language)| {
+            let inner = if *language == LanguageId::Kuery {
+                languages.clone()
+            } else {
+                Vec::new()
+            };
+            region(selector, values, *language, inner)
+        })
+        .collect();
+    patterns.extend(languages);
+    patterns.push(serde_json::json!({ "include": "$self" }));
+    serde_json::json!({
+        "comment": "configurations.elastic: its query's language follows the block's type and language (#1809)",
+        "begin": "^(\\s+)(elastic)(\\s*)(:)\\s*(?:#.*)?$",
+        "beginCaptures": { "2": { "name": key }, "4": { "name": tide_grammar::KEY_VALUE_SCOPE } },
+        "end": "^(?!\\1\\s+\\S|\\s*$)",
         "patterns": patterns,
     })
 }
@@ -1238,7 +1341,13 @@ fn tide_embedded_queries(spec: &HighlightSpec) -> serde_json::Value {
 pub fn generate_package_contributions() -> serde_json::Value {
     let embedded: serde_json::Map<String, serde_json::Value> = EMBEDDED_QUERIES
         .iter()
-        .map(|(_, _, language)| {
+        .map(|(_, _, language)| language)
+        .chain(
+            ELASTIC_QUERY_LANGUAGES
+                .iter()
+                .map(|(_, _, language)| language),
+        )
+        .map(|language| {
             (
                 embedded_scope(*language),
                 serde_json::Value::String(language.as_str().to_string()),
@@ -1774,11 +1883,12 @@ mod tm_language_stub_bug {
     }
 
     #[test]
-    fn embedded_regions_name_their_languages_and_leave_elastic_out() {
+    fn embedded_regions_name_their_languages_and_elastic_follows_its_type() {
         let platforms: Vec<&str> = super::EMBEDDED_QUERIES
             .iter()
             .flat_map(|(p, _, _)| p.iter().copied())
             .collect();
+        // Elastic's language follows its `type` and `language`, not its path.
         assert!(!platforms.contains(&"elastic"));
         let contributions = super::generate_package_contributions();
         let embedded = &contributions["contributes"]["grammars"][0]["embeddedLanguages"];
@@ -1787,6 +1897,39 @@ mod tm_language_stub_bug {
         assert_eq!(embedded["meta.embedded.block.lucene"], "lucene");
         assert_eq!(embedded["meta.embedded.block.falco"], "falco");
         assert_eq!(embedded["meta.embedded.block.cql"], "cql");
+        assert_eq!(embedded["meta.embedded.block.esql"], "esql");
+        assert_eq!(embedded["meta.embedded.block.eql"], "eql");
+        assert_eq!(embedded["meta.embedded.block.kuery"], "kuery");
+    }
+
+    /// The Elastic query's language follows `type` and `language` (#1809):
+    /// one region per selector inside `configurations.elastic`, each embedding
+    /// its language's grammar (the server's agreement is checked in
+    /// opentide-analysis's `tide_alignment`).
+    #[test]
+    fn elastic_queries_are_embedded_by_type_and_language() {
+        let spec = crate::HighlightSpec::load().unwrap();
+        let tm = crate::generate_tm_language(opentide_core::LanguageId::TideYaml, &spec);
+        let text = serde_json::to_string(&tm).unwrap();
+        for (_, _, language) in super::ELASTIC_QUERY_LANGUAGES {
+            let include = super::tm_scope_name(*language);
+            assert!(
+                text.contains(&format!(r#"{{"include":"{include}"}}"#)),
+                "{language}"
+            );
+            assert!(
+                text.contains(&super::embedded_scope(*language)),
+                "{language}"
+            );
+        }
+        let elastic = &tm["patterns"][0]["patterns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["begin"].as_str().is_some_and(|b| b.contains("(elastic)")))
+            .expect("the elastic block region")["patterns"];
+        // Five selector regions and the fall-through.
+        assert_eq!(elastic.as_array().unwrap().len(), 6);
     }
 
     /// CQL's grammar must not take Cassandra's `source.cql` scope, and its
