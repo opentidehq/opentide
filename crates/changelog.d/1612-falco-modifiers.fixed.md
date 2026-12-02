@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **Falco's tree reads a string operator's modifier as libsinsp does** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). A word after a value is a modifier only when it is `oneof`, `anyof` or `allof`, with a blank before and after it and a list or a list's name that is no `and`, `or` or `not` after that. Any other word (`proc.name = v alue`, `= anyof(a)`) is a stray token, so the highlighting and `tree_has_error` agree with libsinsp's parser on about 3,800 more texts of the corpus's neighbourhood.
