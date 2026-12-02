@@ -17,7 +17,7 @@
 //! character.
 
 use crate::catalog::{Catalog, FieldKind, ValueField};
-use crate::lexer::{cidr_at, is_number, tail};
+use crate::lexer::{cidr_at, is_number, span, tail};
 use crate::parser::parse_memo;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{AnalyzeResult, Context, ast, codes, highlight, is_warning};
@@ -26,6 +26,7 @@ use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::ast::AstNode;
 use opentide_parse::walk_once;
 use rowan::NodeOrToken;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -1080,32 +1081,36 @@ fn note_value(values: &mut Vec<ValueUse>, field: &str, raw: &str, start: usize, 
     });
 }
 
-/// What the walk keeps of a node until it leaves it.
-enum Data {
+/// What the walk keeps of a node until it leaves it. Names and values are
+/// slices of the query: the walk allocates for none of them.
+enum Data<'a> {
     None,
     /// The context lookups under an `OR`, for `exabeam_context_table_or`.
     Filter(Vec<(usize, usize)>),
     FieldTerm {
-        field: String,
+        field: &'a str,
+        time: bool,
         comparison: bool,
     },
     Call {
-        name: String,
+        name: &'a str,
         function: Option<bool>,
         named: bool,
         /// Each argument: its body (a string's, between its quotes), its span.
-        args: Vec<(String, usize, usize)>,
+        args: Vec<(&'a str, usize, usize)>,
     },
     Range {
-        field: String,
+        time: bool,
         cidr: bool,
-        bounds: Vec<(String, usize, usize)>,
+        /// Each bound: its value (a string's unescaped), its span.
+        bounds: Vec<(Cow<'a, str>, usize, usize)>,
         close: Option<char>,
     },
-    /// A group around one term, not right after `NOT`
+    /// A group: right after `NOT`, and the kind of what it holds
     /// (`exabeam_single_group`).
     Group {
-        single: bool,
+        negated: bool,
+        inner: Option<K>,
     },
     /// An `OR` chain: whether a branch is an `AND` chain
     /// (`exabeam_mixed_boolean`), and where the checker's cursor stood when
@@ -1114,10 +1119,17 @@ enum Data {
         mixed: bool,
         start: usize,
     },
+    /// An `AND` chain: its items so far, whether the last token was `AND`,
+    /// and whether the last item was free text.
+    And {
+        items: usize,
+        after_and: bool,
+        last_text: bool,
+    },
 }
 
 /// A node the walk is in.
-struct Frame {
+struct Frame<'a> {
     kind: K,
     depth: usize,
     start: usize,
@@ -1127,7 +1139,7 @@ struct Frame {
     implicit: Option<(usize, bool)>,
     /// Free text other than a lone `*`.
     text: bool,
-    data: Data,
+    data: Data<'a>,
 }
 
 /// How the walk reads the query: the reference checker reads none of a query
@@ -1150,7 +1162,7 @@ struct Walk<'a> {
     /// Every highlight span, and those of the tokens the checker read.
     spans: Vec<(ByteSpan, &'static str)>,
     read: Vec<Token>,
-    frames: Vec<Frame>,
+    frames: Vec<Frame<'a>>,
     error_seen: bool,
     in_foreach: usize,
     fields: Vec<FieldUse>,
@@ -1162,21 +1174,6 @@ struct Walk<'a> {
 fn node_span(node: &SyntaxNode) -> (usize, usize) {
     let range = node.text_range();
     (usize::from(range.start()), usize::from(range.end()))
-}
-
-/// The first token of `node`'s text and its span (its name, for a call or a
-/// field).
-fn first_word(node: &SyntaxNode) -> (String, usize, usize) {
-    node.first_token().map_or_else(
-        || (String::new(), 0, 0),
-        |t| {
-            let (s, e) = (
-                usize::from(t.text_range().start()),
-                usize::from(t.text_range().end()),
-            );
-            (t.text().to_string(), s, e)
-        },
-    )
 }
 
 impl<'a> Walk<'a> {
@@ -1224,13 +1221,13 @@ impl<'a> Walk<'a> {
         self.checks && !self.error_seen
     }
 
-    /// The field of the innermost field term.
-    fn field(&self) -> String {
+    /// The field of the innermost field term, and whether it is a time field.
+    fn field(&self) -> (&'a str, bool) {
         self.frames
             .iter()
             .rev()
-            .find_map(|f| match &f.data {
-                Data::FieldTerm { field, .. } => Some(field.clone()),
+            .find_map(|f| match f.data {
+                Data::FieldTerm { field, time, .. } => Some((field, time)),
                 _ => None,
             })
             .unwrap_or_default()
@@ -1243,10 +1240,6 @@ impl<'a> Walk<'a> {
         end + rest.len() - rest.trim_start_matches(char::is_whitespace).len()
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm a node kind, as the checker reads each"
-    )]
     fn enter(&mut self, node: &SyntaxNode, depth: usize) {
         let kind = node.kind();
         let (start, end) = node_span(node);
@@ -1257,55 +1250,49 @@ impl<'a> Walk<'a> {
             start,
             end,
             implicit: None,
-            text: kind == K::FreeText && node.first_token().is_some_and(|t| t.kind() != K::Star),
+            text: kind == K::FreeText,
             data: Data::None,
         };
         if kind == K::Error {
             self.error_seen = true;
         }
-        if !self.checking() {
-            // What the highlight needs of the node, without its checks: a
-            // call's name, and a field term's field and operator.
-            match kind {
-                K::ForeachStatement => self.in_foreach += 1,
-                K::Call => {
-                    frame.data = Data::Call {
-                        name: String::new(),
-                        function: None,
-                        named: false,
-                        args: Vec::new(),
-                    };
-                }
-                K::FieldTerm => {
-                    frame.data = Data::FieldTerm {
-                        field: String::new(),
-                        comparison: false,
-                    };
-                }
-                K::FieldName if parent == Some(K::FieldTerm) => {
-                    let (name, _, _) = first_word(node);
-                    if let Some(Frame {
-                        data: Data::FieldTerm { field, .. },
-                        ..
-                    }) = self.frames.last_mut()
-                    {
-                        *field = name;
-                    }
-                }
-                _ => {}
+        // What the highlight needs of a node too: a call's name, and a field
+        // term's field and operator.
+        match kind {
+            K::ForeachStatement => self.in_foreach += 1,
+            K::Call => {
+                frame.data = Data::Call {
+                    name: "",
+                    function: None,
+                    named: false,
+                    args: Vec::new(),
+                };
             }
+            K::FieldTerm => {
+                frame.data = Data::FieldTerm {
+                    field: "",
+                    time: false,
+                    comparison: false,
+                };
+            }
+            _ => {}
+        }
+        if !self.checking() {
             self.frames.push(frame);
             return;
         }
         // An item of an AND chain with no AND before it.
-        if parent == Some(K::AndExpression)
-            && let Some(previous) = node.prev_sibling()
+        if let Some(Frame {
+            data: Data::And {
+                items, after_and, ..
+            },
+            ..
+        }) = self.frames.last_mut()
         {
-            let after_and =
-                std::iter::successors(node.prev_sibling_or_token(), |e| e.prev_sibling_or_token())
-                    .find(|e| e.kind() != K::Whitespace)
-                    .is_some_and(|e| e.kind() == K::Keyword);
-            if !after_and {
+            let implicit = *items > 0 && !*after_and;
+            *items += 1;
+            *after_and = false;
+            if implicit {
                 if kind == K::NotExpression {
                     self.findings.diag(
                         codes::EXABEAM_IMPLICIT_OPERATOR,
@@ -1313,15 +1300,22 @@ impl<'a> Walk<'a> {
                         start,
                         start + 3,
                     );
-                } else {
-                    let after_text = previous.kind() == K::FreeText
-                        && previous.first_token().is_some_and(|t| t.kind() != K::Star);
-                    frame.implicit = Some((start, after_text));
+                } else if let Some(Frame {
+                    data: Data::And { last_text, .. },
+                    ..
+                }) = self.frames.last()
+                {
+                    frame.implicit = Some((start, *last_text));
                 }
             }
         }
+        // What a group holds, and whether an OR chain holds an AND chain.
+        match self.frames.last_mut().map(|f| &mut f.data) {
+            Some(Data::Group { inner, .. }) if inner.is_none() => *inner = Some(kind),
+            Some(Data::Or { mixed, .. }) if kind == K::AndExpression => *mixed = true,
+            _ => {}
+        }
         match kind {
-            K::ForeachStatement => self.in_foreach += 1,
             K::Filter => frame.data = Data::Filter(Vec::new()),
             K::ContextTerm => {
                 let under_or = self
@@ -1339,55 +1333,19 @@ impl<'a> Walk<'a> {
                     lookups.push((start, end));
                 }
             }
-            K::FieldTerm => {
-                frame.data = Data::FieldTerm {
-                    field: String::new(),
-                    comparison: false,
-                };
-            }
-            K::FieldName => self.field_name(node, parent, start, end),
-            K::Call => {
-                let (name, s, e) = first_word(node);
-                let upper = name.to_uppercase();
-                let function = filter_function(&upper);
-                if function.is_none() {
-                    let message = match foreign_hint(&upper) {
-                        Some(hint) => format!("{name}() is not an Exabeam filter function: {hint}"),
-                        None => format!(
-                            "{name}() is not an Exabeam filter function (RGX, RGXi, WLD, WLDi)"
-                        ),
-                    };
-                    self.findings
-                        .diag(codes::EXABEAM_UNKNOWN_FUNCTION, message, s, e);
-                }
-                frame.data = Data::Call {
-                    name,
-                    function,
-                    named: false,
-                    args: Vec::new(),
-                };
-            }
             K::Range => {
-                let cidr = self
-                    .text
-                    .get(start..)
-                    .is_some_and(|rest| rest.starts_with('['))
-                    && cidr_at(self.text, start + 1).is_some()
-                    && node
-                        .children_with_tokens()
-                        .all(|e| e.kind() != K::Keyword && e.kind() != K::String);
                 frame.data = Data::Range {
-                    field: self.field(),
-                    cidr,
+                    time: self.field().1,
+                    cidr: tail(self.text, start).starts_with('[')
+                        && cidr_at(self.text, start + 1).is_some(),
                     bounds: Vec::new(),
                     close: None,
                 };
             }
             K::Group => {
-                let inner = node.first_child().map(|c| c.kind());
                 frame.data = Data::Group {
-                    single: !matches!(inner, Some(K::OrExpression | K::AndExpression))
-                        && parent != Some(K::NotExpression),
+                    negated: parent == Some(K::NotExpression),
+                    inner: None,
                 };
             }
             K::OrExpression => {
@@ -1402,8 +1360,15 @@ impl<'a> Walk<'a> {
                     _ => start,
                 };
                 frame.data = Data::Or {
-                    mixed: node.children().any(|c| c.kind() == K::AndExpression),
+                    mixed: false,
                     start: begin,
+                };
+            }
+            K::AndExpression => {
+                frame.data = Data::And {
+                    items: 0,
+                    after_and: false,
+                    last_text: false,
                 };
             }
             _ => {}
@@ -1411,51 +1376,95 @@ impl<'a> Walk<'a> {
         self.frames.push(frame);
     }
 
-    fn field_name(&mut self, node: &SyntaxNode, parent: Option<K>, start: usize, end: usize) {
-        let (name, _, _) = first_word(node);
-        self.fields.push(FieldUse {
-            name: name.clone(),
-            start,
-            end,
-        });
-        if parent == Some(K::FieldTerm)
-            && let Some(Frame {
-                data: Data::FieldTerm { field, .. },
-                ..
-            }) = self.frames.last_mut()
+    /// A field's name, `name` over `s..e`: the catalogue's field, and a field
+    /// term's.
+    fn field_name(&mut self, name: &'a str, s: usize, e: usize) {
+        let n = self.frames.len();
+        if let Some(Frame {
+            data: Data::FieldTerm { field, time, .. },
+            ..
+        }) = n.checked_sub(2).and_then(|i| self.frames.get_mut(i))
         {
             *field = name;
+            *time = is_time_field(name);
+        }
+        if self.checking() {
+            self.fields.push(FieldUse {
+                name: name.to_string(),
+                start: s,
+                end: e,
+            });
+        }
+    }
+
+    /// A call's name, `name` over `s..e`: an unknown function.
+    fn call_name(&mut self, name: &'a str, s: usize, e: usize) {
+        let upper = name.to_uppercase();
+        let known = filter_function(&upper);
+        if let Some(Frame {
+            data: Data::Call {
+                name: n, function, ..
+            },
+            ..
+        }) = self.frames.last_mut()
+        {
+            *n = name;
+            *function = known;
+        }
+        if self.checking() && known.is_none() {
+            let message = match foreign_hint(&upper) {
+                Some(hint) => format!("{name}() is not an Exabeam filter function: {hint}"),
+                None => {
+                    format!("{name}() is not an Exabeam filter function (RGX, RGXi, WLD, WLDi)")
+                }
+            };
+            self.findings
+                .diag(codes::EXABEAM_UNKNOWN_FUNCTION, message, s, e);
         }
     }
 
     fn token(&mut self, token: &SyntaxToken) {
         let kind = token.kind();
-        let text = token.text();
         let range = token.text_range();
         let (s, e) = (usize::from(range.start()), usize::from(range.end()));
+        let text = span(self.text, s, e);
         let parent = self.frames.last().map_or(K::Error, |f| f.kind);
         let mut name = false;
         let mut comparison = false;
-        if let Some(Frame {
-            data: Data::Call { named, .. },
-            ..
-        }) = self.frames.last_mut()
-            && kind == K::Word
-        {
-            name = !*named;
-            *named = true;
-        }
-        if let Some(Frame {
-            data: Data::FieldTerm { comparison: c, .. },
-            ..
-        }) = self.frames.last_mut()
-        {
-            if matches!(kind, K::Lt | K::Gt | K::LtEq | K::GtEq) {
-                *c = true;
+        let mut time_field = false;
+        match self.frames.last_mut() {
+            Some(Frame {
+                data: Data::Call { named, .. },
+                ..
+            }) if kind == K::Word => {
+                name = !*named;
+                *named = true;
             }
-            comparison = *c;
+            Some(Frame {
+                data:
+                    Data::FieldTerm {
+                        comparison: c,
+                        time,
+                        ..
+                    },
+                ..
+            }) => {
+                if matches!(kind, K::Lt | K::Gt | K::LtEq | K::GtEq) {
+                    *c = true;
+                }
+                comparison = *c;
+                time_field = *time && !*c;
+            }
+            Some(frame) if kind == K::Star && frame.kind == K::FreeText => frame.text = false,
+            _ => {}
         }
-        let time_field = parent == K::FieldTerm && !comparison && is_time_field(&self.field());
+        if kind == K::Word {
+            if parent == K::FieldName {
+                self.field_name(text, s, e);
+            } else if name {
+                self.call_name(text, s, e);
+            }
+        }
         if let Some(capture) = highlight::capture(kind, text, parent, name, time_field) {
             self.spans.push((ByteSpan::new(s, e), capture));
             if self.checking() {
@@ -1471,6 +1480,13 @@ impl<'a> Walk<'a> {
         }
         match (kind, parent) {
             (K::Keyword, _) => {
+                if let Some(Frame {
+                    data: Data::And { after_and, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    *after_and = true;
+                }
                 if !["AND", "OR", "NOT", "IN", "TO"]
                     .iter()
                     .any(|k| text.eq_ignore_ascii_case(k))
@@ -1485,7 +1501,7 @@ impl<'a> Walk<'a> {
                 }
             }
             (K::NotEqual, _) => {
-                let field = self.field();
+                let field = self.field().0;
                 self.findings.diag(
                     codes::EXABEAM_NOT_EQUAL,
                     format!("there is no `!=` in a filter: write NOT {field}:value"),
@@ -1517,7 +1533,7 @@ impl<'a> Walk<'a> {
     }
 
     /// A quoted string's checks.
-    fn string(&mut self, text: &str, parent: K, s: usize, e: usize, comparison: bool) {
+    fn string(&mut self, text: &'a str, parent: K, s: usize, e: usize, comparison: bool) {
         let body = text
             .get(1..text.len().saturating_sub(1))
             .unwrap_or_default();
@@ -1534,8 +1550,8 @@ impl<'a> Walk<'a> {
                 }
             }
             K::FieldTerm | K::List => {
-                let field = self.field();
-                if parent == K::FieldTerm && is_time_field(&field) {
+                let (field, time) = self.field();
+                if parent == K::FieldTerm && time {
                     self.findings.diag(
                         codes::EXABEAM_TIME_EXACT,
                         format!(
@@ -1546,7 +1562,7 @@ impl<'a> Walk<'a> {
                     );
                 }
                 self.findings.phrase(body, s, e);
-                note_value(&mut self.values, &field, body, s, e);
+                note_value(&mut self.values, field, body, s, e);
             }
             K::Call => {
                 if let Some(Frame {
@@ -1554,7 +1570,7 @@ impl<'a> Walk<'a> {
                     ..
                 }) = self.frames.last_mut()
                 {
-                    args.push((body.to_string(), s, e));
+                    args.push((body, s, e));
                 }
             }
             K::Range => {
@@ -1563,7 +1579,7 @@ impl<'a> Walk<'a> {
                     ..
                 }) = self.frames.last_mut()
                 {
-                    bounds.push((unescape(body), s, e));
+                    bounds.push((Cow::Owned(unescape(body)), s, e));
                 }
             }
             _ => {}
@@ -1577,7 +1593,7 @@ impl<'a> Walk<'a> {
     )]
     fn word(
         &mut self,
-        text: &str,
+        text: &'a str,
         parent: K,
         s: usize,
         e: usize,
@@ -1602,7 +1618,7 @@ impl<'a> Walk<'a> {
                 }
             }
             K::FieldTerm if time_field && !text.eq_ignore_ascii_case("null") => {
-                let field = self.field();
+                let field = self.field().0;
                 self.findings.diag(
                     codes::EXABEAM_TIME_EXACT,
                     format!(
@@ -1613,8 +1629,8 @@ impl<'a> Walk<'a> {
                 );
             }
             K::FieldTerm | K::List => {
-                let field = self.field();
-                self.bare(text, &field, s, e, comparison && parent == K::FieldTerm);
+                let field = self.field().0;
+                self.bare(text, field, s, e, comparison && parent == K::FieldTerm);
             }
             K::Call if !name => {
                 if let Some(Frame {
@@ -1628,7 +1644,7 @@ impl<'a> Walk<'a> {
                     ..
                 }) = self.frames.last_mut()
                 {
-                    args.push((text.to_string(), s, e));
+                    args.push((text, s, e));
                     if function.is_some() {
                         let message = format!("{function_name}() takes one double-quoted pattern");
                         self.findings
@@ -1659,7 +1675,7 @@ impl<'a> Walk<'a> {
                             Some(_) => {}
                         }
                     } else {
-                        bounds.push((text.to_string(), s, e));
+                        bounds.push((Cow::Borrowed(text), s, e));
                     }
                 }
             }
@@ -1714,7 +1730,7 @@ impl<'a> Walk<'a> {
         note_value(&mut self.values, field, word, s, e);
     }
 
-    fn leave(&mut self, frame: Frame) {
+    fn leave(&mut self, frame: Frame<'a>) {
         if frame.kind == K::ForeachStatement {
             self.in_foreach = self.in_foreach.saturating_sub(1);
         }
@@ -1760,7 +1776,7 @@ impl<'a> Walk<'a> {
                 }
             }
             Data::Range {
-                field,
+                time,
                 cidr: false,
                 bounds,
                 close,
@@ -1775,11 +1791,12 @@ impl<'a> Walk<'a> {
                     );
                 }
                 if let [(lo, lo_s, _), (hi, _, hi_e)] = bounds.as_slice() {
-                    self.findings
-                        .range(lo, hi, *lo_s, *hi_e, is_time_field(&field));
+                    self.findings.range(lo, hi, *lo_s, *hi_e, time);
                 }
             }
-            Data::Group { single: true } => {
+            Data::Group { negated, inner }
+                if !negated && !matches!(inner, Some(K::OrExpression | K::AndExpression)) =>
+            {
                 self.findings.diag(
                     codes::EXABEAM_SINGLE_GROUP,
                     "parentheses around a single expression: Exabeam's guide calls it an error; drop them",
@@ -1813,6 +1830,13 @@ impl<'a> Walk<'a> {
                 here,
                 end,
             );
+        }
+        if let Some(Frame {
+            data: Data::And { last_text, .. },
+            ..
+        }) = self.frames.last_mut()
+        {
+            *last_text = frame.text;
         }
     }
 }
