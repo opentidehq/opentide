@@ -912,10 +912,7 @@ const ESQL_UNLOCATED: &[(&str, &str)] = &[
     ("ts_collapse_command__invalid.esql", BARE),
     ("ts_info_command__invalid.esql", BARE),
 ];
-const EXABEAM_UNLOCATED: &[(&str, &str)] = &[
-    ("free_text__invalid.exabeam", UNCLOSED),
-    ("statement__invalid.exabeam", UNFORMED),
-];
+const EXABEAM_UNLOCATED: &[(&str, &str)] = &[];
 const FALCO_UNLOCATED: &[(&str, &str)] = &[
     ("list_reference__invalid.falco", UNFORMED),
     ("macro_reference__invalid.falco", UNFORMED),

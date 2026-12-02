@@ -4,12 +4,11 @@
 //! call it "EQL"; opentide never does, because `eql` is Elastic's.
 //!
 //! The contract is specifications `specs/languages/exabeam-1.0.md`. Exabeam
-//! publishes no grammar and no parser, so the verdicts come from [`check`](mod@check), a
-//! recursive-descent parser that follows the specification's reference
-//! checker, and the field catalogue from Exabeam's
-//! Common Information Model ([`catalog`]). A parser on `opentide-parse`
-//! (`parser`), which accepts what `grammars/tree-sitter-opentide-exabeam` accepts,
-//! drives highlighting. See `docs/engine/EXABEAM.md`.
+//! publishes no grammar and no parser, so the verdicts follow the
+//! specification's reference checker: the tree on `opentide-parse` (`parser`)
+//! reads a query as that checker does, and [`check`](mod@check) reports its
+//! codes; the field catalogue comes from Exabeam's Common Information Model
+//! ([`catalog`]). See `docs/engine/EXABEAM.md`.
 //!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
@@ -35,7 +34,7 @@ mod syntax;
 pub use assist::{completions, hover};
 pub use check::{Profile, check};
 #[doc(hidden)]
-pub use highlight::highlight_captures;
+pub use highlight::{debug_read_captures, highlight_captures};
 #[doc(hidden)]
 pub use parser::{debug_parse, tree_has_error};
 
@@ -175,7 +174,18 @@ pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
 #[doc(hidden)]
 #[must_use]
 pub fn parses(source: &str) -> bool {
-    parser::parse(source).1.errors.is_empty()
+    parser::parse(source).parse.errors.is_empty()
+}
+
+/// The tree's first error in `source`, as the reference checker words and places it: its
+/// message and byte offset. What `tests/tree_verdicts.rs` reads. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_tree_error(source: &str) -> Option<(String, usize)> {
+    parser::parse_memo(source)
+        .error
+        .as_ref()
+        .map(|e| (e.message.clone(), e.pos))
 }
 
 /// The pieces the lexer cuts `source` into, each its kind's `Debug` name and byte range: what
@@ -199,22 +209,26 @@ pub fn debug_lex(source: &str) -> Vec<(String, std::ops::Range<usize>)> {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError>, usize) {
-    let (root, parse) = parser::parse(source);
-    (root.to_string(), parse.errors, parse.depth)
+    let parsed = parser::parse(source);
+    (
+        parsed.root.to_string(),
+        parsed.parse.errors,
+        parsed.parse.depth,
+    )
 }
 
-/// The tree's nesting limit (`parser.rs`): what `tests/parser_depth.rs` holds the parser
-/// to. Not part of the API.
+/// The nesting limit of groups, `NOT`s and `FOREACH`s (`parser.rs`): what
+/// `tests/parser_depth.rs` holds the parser to. Not part of the API.
 #[doc(hidden)]
-pub const MAX_DEPTH: u32 = parser::MAX_DEPTH;
+pub const MAX_DEPTH: usize = parser::MAX_DEPTH;
 
-/// Whether the grammar reports an error in `source`, and the `Debug` names of
+/// Whether the tree has an error in `source`, and the `Debug` names of
 /// the kinds of its tree, nodes and tokens in preorder: what the corpus gate of
 /// `opentide-analysis` reads. Not part of the API.
 #[doc(hidden)]
 #[must_use]
 pub fn debug_kinds(source: &str) -> (bool, Vec<String>) {
-    opentide_parse::debug_kinds::<syntax::Exabeam>(&parser::parse(source).1)
+    opentide_parse::debug_kinds::<syntax::Exabeam>(&parser::parse(source).parse)
 }
 
 /// For each syntax error of `source`, the `Debug` names of the nodes it was recorded in: what
@@ -223,7 +237,7 @@ pub fn debug_kinds(source: &str) -> (bool, Vec<String>) {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_error_kinds(source: &str) -> Vec<Vec<String>> {
-    opentide_parse::debug_error_kinds::<syntax::Exabeam>(&parser::parse(source).1)
+    opentide_parse::debug_error_kinds::<syntax::Exabeam>(&parser::parse(source).parse)
 }
 
 /// The `Debug` names of the node kinds the grammar declares, the error node

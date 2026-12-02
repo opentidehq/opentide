@@ -3,8 +3,10 @@
 
 use opentide_parse::TokenSet;
 
-/// A piece of the source, a token of the grammar glued from pieces, or a node
-/// of the tree. Pieces come first, so every one fits a [`TokenSet`].
+/// A token of the tree or a node. The grammar reads its tokens from the text
+/// where it expects them ([`crate::parser`]); the pieces of the context-free
+/// lexer ([`crate::lexer::lex`]) are the tokens of the text it does not read.
+/// Tokens come first, so every one fits a [`TokenSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
 pub(crate) enum SyntaxKind {
@@ -37,17 +39,18 @@ pub(crate) enum SyntaxKind {
     /// A quote that never closes.
     ErrorToken,
     Eof,
-    // Tokens of the grammar glued from pieces.
+    // Tokens only the grammar reads.
     Keyword,
     EqEq,
     LtEq,
     GtEq,
     NotEqual,
-    Identifier,
-    Number,
-    BareWord,
-    TextWord,
-    Bound,
+    /// A word the grammar reads where it expects one: a name, a bare value,
+    /// a range bound, a number. Its node and its text say which.
+    Word,
+    /// Text the grammar passes over in an aggregation's arguments after the
+    /// first (`COUNT(a, b)`): read as the reference checker does, not as tokens.
+    Skipped,
     // Nodes.
     SourceFile,
     ForeachStatement,
@@ -82,7 +85,7 @@ pub(crate) enum SyntaxKind {
 use SyntaxKind as K;
 
 /// Every kind, in discriminant order: `from_raw` indexes it.
-const ALL: [SyntaxKind; 62] = [
+const ALL: [SyntaxKind; 59] = [
     K::Whitespace,
     K::String,
     K::Letters,
@@ -112,11 +115,8 @@ const ALL: [SyntaxKind; 62] = [
     K::LtEq,
     K::GtEq,
     K::NotEqual,
-    K::Identifier,
-    K::Number,
-    K::BareWord,
-    K::TextWord,
-    K::Bound,
+    K::Word,
+    K::Skipped,
     K::SourceFile,
     K::ForeachStatement,
     K::Statement,
@@ -202,11 +202,8 @@ impl SyntaxKind {
             K::LtEq => "<=",
             K::GtEq => ">=",
             K::NotEqual => "not_equal",
-            K::Identifier => "identifier",
-            K::Number => "number",
-            K::BareWord => "bare_word",
-            K::TextWord => "text_word",
-            K::Bound => "bound",
+            K::Word => "word",
+            K::Skipped => "skipped",
             K::SourceFile => "source_file",
             K::ForeachStatement => "foreach_statement",
             K::Statement => "statement",

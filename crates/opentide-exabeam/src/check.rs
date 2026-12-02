@@ -2558,6 +2558,18 @@ pub fn check(text: &str, profile: Profile) -> Checked {
     Parser::new(text, profile).parse()
 }
 
+/// The first error of the verdict parser under the `search` profile, before
+/// the analysis places it: its message and offset. What `tests/tree_verdicts.rs`
+/// holds the tree's error to. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_reference_error(text: &str) -> Option<(String, usize)> {
+    Parser::new(text, Profile::Search)
+        .top()
+        .err()
+        .map(|e| (e.message, e.pos))
+}
+
 #[cfg(test)]
 mod unit {
     use super::*;

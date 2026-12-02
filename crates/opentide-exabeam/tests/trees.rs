@@ -27,13 +27,19 @@ fn trees() {
     insta::assert_snapshot!("unclosed_quote", debug_parse("a:\"b AND c:d"));
 }
 
-/// After a piece no statement continues with, a `FOREACH` still starts a
-/// `FOREACH` statement, as at the start of the text or after a pipe.
+/// The reference checker stops at its first error, and so does the tree: the rest of the text
+/// is one error node of the lexer's pieces, whatever it holds.
 #[test]
-fn foreach_after_a_stray_piece() {
-    for source in [") FOREACH a [b]", "LIMIT 1 , FOREACH x [y]"] {
+fn the_text_after_the_first_error_is_one_error_node() {
+    for source in [
+        ") FOREACH a [b]",
+        "a:b ) | FOREACH x [y]",
+        "a AND AND b OR (c)",
+    ] {
         let tree = debug_parse(source);
-        assert!(tree.contains("foreach_statement"), "{source}:\n{tree}");
+        assert!(!tree.contains("foreach_statement"), "{source}:\n{tree}");
+        assert_eq!(tree.matches("ERROR@").count(), 1, "{source}:\n{tree}");
+        assert_eq!(tree.matches("errors:").count(), 1, "{source}:\n{tree}");
     }
 }
 

@@ -6,16 +6,18 @@ opentide never does, because `eql` is Elastic's: the language id is `exabeam`. E
 grammar and no parser, so the verdicts come from `check.rs`, a step-for-step port of the reference
 checker of opentidehq/specifications' `exabeam-1.0`; the fields, subjects, activity types and
 outcomes from Exabeam's Common Information Model (`data/catalogs/exabeam/`,
-`scripts/engine/sync_exabeam_catalog.py`). A tree on opentide-parse (`parser.rs`) drives highlighting.
+`scripts/engine/sync_exabeam_catalog.py`). The tree on opentide-parse (`parser.rs`) reads a query as
+that checker does, token for token and error for error (#1612), and drives highlighting.
 Two profiles: `rule` and `search`. Design and conformance: `docs/engine/EXABEAM.md`.
 
 The files are the roles of ADR 0017's layout
 ([`docs/internal/adr/0017-language-crate-layout.md`](../../docs/internal/adr/0017-language-crate-layout.md)),
 and `cargo xtask check-languages` holds them there. `lib.rs` is the API and its dispatch;
-`syntax.rs` the kinds and the rowan language, `lexer.rs` the context-free lexer (the pieces),
-`parser.rs` the grammar on opentide-parse that glues them into tokens and builds the tree,
-`highlight.rs` the captures read from that tree, `check.rs` the verdicts (the reference
-checker's port, which reads the text, not the tree), `assist.rs` hover and completion,
+`syntax.rs` the kinds and the rowan language, `lexer.rs` the scanners the grammar reads each
+token with and the context-free pieces of the text it does not read, `parser.rs` the grammar on
+opentide-parse (the reference checker's reading, into the tree), `highlight.rs` a token's capture,
+`check.rs` the verdicts (the reference checker's port, which still reads the text: #1612 moves it
+onto the tree), `assist.rs` hover and completion,
 `catalog.rs` and `catalog_model.rs` the Common Information Model. Beside the canonical tests:
 `tests/reference.rs`, `tests/conformance.rs`, `tests/captures.rs` and `tests/content_hub.rs`.
 
@@ -42,11 +44,14 @@ cargo nextest run --profile fast -p opentide-exabeam
 ```
 
 `tests/reference.rs` and `tests/conformance.rs` hold the engine to the reference checker;
+`tests/tree_verdicts.rs` the tree to the verdict parser (the same first error, message and
+offset, and the same tokens, over the corpus with every prefix and one-character edit);
 `tests/trees.rs` (snapshots), `tests/captures.rs` and `tests/keywords.rs` the tree and its
 highlighting; `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` the lexer and the parser over
 every `.exabeam` file of `crates/testdata` (the pieces tile it, the tree holds every byte, no
 toolkit guard fires, a query no one broke parses clean); `tests/parser_depth.rs` the tree's
-`MAX_DEPTH` (512 levels on a 1 MB stack, then one `TooDeep`) and flat chains;
+`MAX_DEPTH` (200 levels of groups, `NOT`s and `FOREACH`s on a 1 MB stack, then one error) and
+flat chains;
 `tests/long_runs.rs` the length guards. `tests/content_hub.rs` measures Exabeam's
 published correlation rules, which may not be redistributed: it is ignored and reads a local
 checkout.

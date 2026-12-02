@@ -1,18 +1,17 @@
-//! The Exabeam Query Language's lexers: the context-free pieces the tree's
-//! grammar glues into tokens, and the scanners the verdict parser
-//! ([`crate::check`]) reads its tokens with.
+//! The Exabeam Query Language's lexers: the scanners the grammar reads its
+//! tokens with, and the context-free pieces of the text it does not read.
 //!
-//! The tree-sitter grammar (`grammars/tree-sitter-opentide-exabeam`) lexes by
-//! what its parse state expects next: `abc*` is one free-text word, `abc` then
-//! `*` a column and a star, `ASx` after `GROUP-BY a` the keyword `AS` then the
-//! table `x`. So this lexer is context free and cuts the source into pieces
-//! no token of the grammar ever splits, and the parser ([`crate::parser`]) glues
-//! the pieces of each token by the longest match among the tokens its state
-//! expects. A run of letters is cut after every keyword it starts with, since
-//! a keyword alone can be the token where no name is expected.
+//! Where a token ends depends on what the grammar expects there, as the
+//! reference checker reads it: `abc*` is one free-text word, `abc` then `*` a
+//! column and a star; `a-b` is a field before an operator, `a` then free text
+//! elsewhere. So the grammar ([`crate::parser`]) asks a scanner below for the
+//! token it expects at its cursor ([`string_end`], [`ident_end`],
+//! [`bare_end`], ...), the reference checker's own reading of each.
 //!
-//! The scanners ([`ident_end`], [`bare_end`], ...) are the reference checker's
-//! reading of each token where it expects one (#1612).
+//! The text after the first error, and a query that starts with `/`, are cut
+//! into context-free pieces ([`lex`]): letters, digits, closed strings and
+//! each punctuation character, a run of letters cut after every keyword it
+//! starts with. The highlighting still reads their strings and punctuation.
 
 use logos::Logos;
 use opentide_parse::Lexeme;
@@ -255,9 +254,27 @@ fn range(start: usize, end: usize) -> TextRange {
 }
 
 // ---------------------------------------------------------------------------
-// The scanners: where a token ends, read where the reference checker expects
-// one (`crate::check`). Offsets are bytes; every scan moves over whole
+// The scanners: where a token of the grammar ends, read where the grammar
+// expects one (`crate::parser`). Offsets are bytes; every scan moves over whole
 // characters, so its ends are char boundaries.
+
+/// The end of the quoted string at `at` (its quote, `"` or `'`, is the
+/// character there): past its closing quote, a backslash escaping the
+/// character after it. `None` when it never closes.
+pub(crate) fn string_end(text: &str, at: usize) -> Option<usize> {
+    let mut chars = tail(text, at).char_indices();
+    let (_, quote) = chars.next()?;
+    while let Some((i, c)) = chars.next() {
+        if c == '\\' {
+            chars.next();
+            continue;
+        }
+        if c == quote {
+            return Some(at + i + 1);
+        }
+    }
+    None
+}
 
 pub(crate) fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
