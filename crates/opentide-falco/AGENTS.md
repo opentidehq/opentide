@@ -30,9 +30,11 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
   `cst.rs`'s tree, and `check::walk` visits each of its elements once (`walk_once`, held by
   `one_walk_visits_each_element_once`); the checks
   through the typed AST of `src/falco.ungram` (`cargo xtask codegen`), which `lower.rs` turns into
-  libsinsp's AST. `parser` runs only where the tree cannot stand for it: the lexing differences
-  `lower.rs` lists, and, decided in `check.rs`, a syntax error's message, a text list expansion
-  rewrote and a tuning's appended text. `tests/lowering.rs` holds the two to the same AST.
+  libsinsp's AST. Where libsinsp refuses a text, the parse records its refusal
+  (`cst::Refusal`): libsinsp's message and cursor, byte for byte, which `check.rs` reports
+  (`tests/tree_verdicts.rs`). `parser` runs only where the tree cannot stand for it: the lexing
+  differences `lower.rs` lists, and, decided in `check.rs`, a text list expansion rewrote and a
+  tuning's appended text. `tests/lowering.rs` holds the two to the same AST.
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
 - Falco findings are `opentide_core::Diagnostic`s with codes from `opentide_core::codes`; no error enum of its own.
 - `parser` follows libsinsp's `parser.cpp` step for step, error messages included; libs' own parser and compiler tests (`crates/testdata/conformance/libsinsp/`) all agree.
@@ -46,6 +48,8 @@ cargo nextest run --profile fast -p opentide-falco
 
 `tests/libsinsp_parser.rs`, `tests/libsinsp_compiler.rs` (libs' tests),
 `tests/tree_agreement.rs` (inputs libsinsp accepts parse into a tree without an error),
+`tests/tree_verdicts.rs` (the tree's refusal is libsinsp's, message and cursor, over 820,000
+texts and nesting at libsinsp's depth limit),
 `tests/lowering.rs` (the AST read off the tree is the parser's), `tests/ast_conformance.rs`
 (the trees against `falco.ungram`), `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` (every
 `.falco` file of `crates/testdata`: the lexemes tile it, the tree holds every byte, no toolkit

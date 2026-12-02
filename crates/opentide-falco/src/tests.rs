@@ -815,9 +815,9 @@ mod event_code_tests {
     }
 
     /// One parse per analysis (#1612): the tree serves the highlighting and
-    /// the checks, and libsinsp's parser reads only what the tree cannot
-    /// stand for (a text list expansion rewrote, a syntax error's message, a
-    /// tuning's appended text). It read each condition three times, and the
+    /// the checks, and holds libsinsp's refusal of a text, its message and
+    /// cursor; libsinsp's parser reads only what the tree cannot stand for (a
+    /// text list expansion rewrote, a tuning's appended text). It read each condition three times, and the
     /// tree a fourth. Every `parser::parse` call counts (`parser::PARSES`),
     /// but for the macros resolved to event codes, each counted once on its
     /// own (`each_macro_is_parsed_once`).
@@ -848,7 +848,7 @@ mod event_code_tests {
             ),
             (1, 1)
         );
-        assert_eq!(count("spawned_process and proc.name = (", &plain), (1, 1));
+        assert_eq!(count("spawned_process and proc.name = (", &plain), (1, 0));
         let tuning = Context {
             append: Some(true),
             ..Context::default()

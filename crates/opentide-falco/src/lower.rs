@@ -4,9 +4,9 @@
 //!
 //! [`lower`] gives what [`crate::parser::parse`] gives for the same text,
 //! spans and values included, or `None`. `None` is never wrong: the caller
-//! then runs the parser, which reports libsinsp's syntax errors. It is `None`
-//! when the tree has an error, and wherever libsinsp lexes the text otherwise
-//! than the tree:
+//! then has the tree's refusal, libsinsp's syntax error, or runs the parser.
+//! It is `None` when the tree has an error, and wherever libsinsp lexes the
+//! text otherwise than the tree:
 //!
 //! - a backspace, vertical tab or form feed (libsinsp's blanks and its POSIX
 //!   spaces are not the tree's whitespace);
@@ -46,7 +46,7 @@ pub(crate) fn lower(parsed: &Parsed, text: &str) -> Option<Expr> {
 
 /// [`lower`] without its control-byte guard.
 fn read(parsed: &Parsed, text: &str) -> Option<Expr> {
-    let (root, parse) = parsed;
+    let (root, parse, _) = parsed;
     if !parse.errors.is_empty() {
         return None;
     }

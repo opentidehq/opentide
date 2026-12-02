@@ -268,7 +268,7 @@ pub fn debug_lex(source: &str) -> Vec<(SyntaxKind, std::ops::Range<usize>)> {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError>, usize) {
-    let (root, parse) = cst::parse(source);
+    let (root, parse, _) = cst::parse(source);
     (root.to_string(), parse.errors, parse.depth)
 }
 
@@ -284,6 +284,18 @@ pub const MAX_DEPTH: u32 = cst::MAX_DEPTH;
 #[must_use]
 pub fn debug_lower(source: &str) -> Option<parser::Expr> {
     lower::lower(&cst::parse(source), source)
+}
+
+/// libsinsp's refusal of `source`, read off its parse: its message and its
+/// cursor, or `None` where libsinsp accepts the text. A tuning's fragment is
+/// judged after the tuned rule's condition, its offset in `source`. What
+/// `tests/tree_verdicts.rs` holds to libsinsp's parser. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_refusal(source: &str) -> Option<(String, usize)> {
+    cst::parse_memo(source)
+        .2
+        .map(|r| (r.message(source), r.offset))
 }
 
 /// Where the tree of `source` departs from `falco.ungram`, one line each
