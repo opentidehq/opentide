@@ -133,7 +133,8 @@ impl Sender<'_, '_> {
             absent_on_not_found: false,
         };
         let at = At {
-            platform: PlatformId::Bitdefender,
+            platform: PlatformId::Bitdefender.as_str(),
+            verb: "",
             rule,
             tenant: &tenant,
             connection,

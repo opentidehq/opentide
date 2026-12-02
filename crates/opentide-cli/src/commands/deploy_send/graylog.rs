@@ -247,7 +247,8 @@ impl Sender<'_, '_> {
             absent_on_not_found: false,
         };
         let at = At {
-            platform: PlatformId::Graylog,
+            platform: PlatformId::Graylog.as_str(),
+            verb: "",
             rule,
             tenant: &tenant,
             connection,

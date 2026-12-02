@@ -4,12 +4,13 @@
 
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::{Deployer, Operation};
+use opentide_connectors::connector::{DeployError, DeployOutcome, Deployer, Operation};
+use opentide_connectors::deploy::outcome::{IdKind, Keeps, Plan, settle};
 
 use super::{
-    Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, raised, scoped,
+    At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, action_verb,
+    raised,
 };
-use crate::commands::deploy_state::ExternalId;
 
 impl Sender<'_, '_> {
     /// A platform plugin (UC-4.5b, #835): each rule planned from deployment
@@ -53,15 +54,43 @@ impl Sender<'_, '_> {
         };
         for (rule, action) in planned {
             let tenant = batch.tenant.name.as_str();
-            let mut result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
+            let result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
             connection.rule_begins();
-            let outcome =
-                self.plugin_rule(deployer, platform, &connection, rule, &action, &mut result);
-            if self.raised_before_any_rule(&connection, platform, tenant, log, &outcome) {
-                break;
-            }
-            if let Err(raised) = self.close(log, result, outcome) {
-                self.tenant_failed(platform, tenant, log, raised, true)?;
+            let sent = self.plugin_send(deployer, platform, &connection, rule, &action);
+            let (deployed, stored) = match sent {
+                Ok(sent) => sent,
+                Err(raised) => {
+                    let outcome = Err(raised);
+                    if self.raised_before_any_rule(&connection, platform, tenant, log, &outcome) {
+                        break;
+                    }
+                    if let Err(raised) = self.close(log, result, outcome) {
+                        self.tenant_failed(platform, tenant, log, raised, true)?;
+                        break;
+                    }
+                    continue;
+                }
+            };
+            // A plugin's id is text, and a create must give one.
+            let plan = Plan {
+                stored,
+                keeps: Keeps {
+                    id: IdKind::Text,
+                    gone_without_id: false,
+                },
+                refusal: None,
+                absent_on_not_found: false,
+            };
+            let at = At {
+                platform,
+                verb: action_verb(&action),
+                rule,
+                tenant,
+                connection: &connection,
+                refusal: None,
+                names_rule: false,
+            };
+            if self.finish_rule(&at, result, settle(deployed, &plan), log)? {
                 break;
             }
         }
@@ -69,18 +98,20 @@ impl Sender<'_, '_> {
     }
 
     /// One rule on a plugin's tenant: the request the plugin receives (its
-    /// `body` the rule, its block for the platform, and the stored id), then
-    /// the deployment state the answer changes.
-    fn plugin_rule(
+    /// `body` the rule, its block for the platform, and the stored id), sent;
+    /// how the deploy ended, and the id the state held.
+    #[expect(
+        clippy::type_complexity,
+        reason = "the result of a deploy and the id it replaced"
+    )]
+    fn plugin_send<'p>(
         &mut self,
-        deployer: &dyn opentide_connectors::connector::Deployer,
+        deployer: &dyn Deployer,
         platform: &str,
         connection: &Connection,
         rule: &opentide_compile::Rule,
-        action: &Planned,
-        result: &mut RuleResult,
-    ) -> Result<(), Raised> {
-        let tenant = connection.tenant.label.tenant.clone();
+        action: &'p Planned,
+    ) -> Result<(Result<DeployOutcome, DeployError>, Option<&'p str>), Raised> {
         let disables = self.strategy_of(rule, platform)? == StatusStrategy::Disablement;
         let (operation, stored) = match action {
             Planned::Create => (Operation::Create, None),
@@ -95,33 +126,10 @@ impl Sender<'_, '_> {
         // sent and what the tenant took cannot be counted, so from its first
         // call the tenant may have taken a rule.
         connection.sends_elsewhere();
-        let done = self
+        let deployed = self
             .block(async { Ok(deployer.deploy(context, &request).await) })
-            .map_err(|error| plugin_raised(&error))?
-            .map_err(|failed| scoped(failed, |error| plugin_raised(&error)))?;
-        match (operation, done.remote_id) {
-            (Operation::Delete, _) => self.record_deleted(result, platform, &tenant),
-            (Operation::Create, Some(id)) if !id.trim().is_empty() => {
-                self.record_created(result, platform, &tenant, &ExternalId::Text(id));
-            }
-            (Operation::Create, _) => self.rule_error(
-                result,
-                &format!(
-                    "platform plugin {platform} created rule {} on tenant {} but returned no \
-                     remote_id, so deployment state cannot record it: the next deploy creates \
-                     it again",
-                    rule.uuid,
-                    tenant.trim()
-                ),
-            ),
-            (_, Some(id)) if Some(id.as_str()) != stored && !id.trim().is_empty() => {
-                // The plugin answered another id for the rule (it recreated
-                // it): the state follows the platform.
-                self.record_created(result, platform, &tenant, &ExternalId::Text(id));
-            }
-            _ => {}
-        }
-        Ok(())
+            .unwrap_or_else(|error| Err(DeployError::from(error)));
+        Ok((deployed, stored))
     }
 }
 

@@ -8,14 +8,15 @@
 //! failure is logged under, the code a tenant failure carries) is data in
 //! [`rendering`], not a copy of the rendering.
 
-use opentide_connectors::connector::{DeployError, DeployOutcome, DeployWarning};
+use opentide_connectors::ConnectorError;
+use opentide_connectors::connector::{DeployError, DeployOutcome, DeployScope, DeployWarning};
 use opentide_connectors::deploy::outcome::{Applied, RuleOutcome, created_or_updated};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
 use super::{
     Connection, DeployLog, Raised, RuleResult, Sender, Stops, UNCHANGED, coded_failure,
-    coded_rule_text, coded_text, raised,
+    coded_rule_text, coded_text, raised, scoped,
 };
 use crate::commands::deploy_state::StateError;
 
@@ -61,6 +62,14 @@ pub(super) struct Rendering {
     pub tenant_code: fn(&DeployError) -> Option<&'static str>,
     /// How a tenant failure reads.
     pub tenant_text: TenantText,
+    /// The platform's own reading of a failure, as the exception that stops
+    /// the rule or its tenant (SentinelOne, CrowdStrike, plugins): it
+    /// replaces the row texts above, and may log what the platform logs.
+    pub raiser: Option<fn(DeployError, &At<'_>) -> Raised>,
+    /// The product's name, as a rule's error names it.
+    pub product: &'static str,
+    /// A create that answered no usable id: the rule's error.
+    pub no_id: fn(&At<'_>) -> String,
     /// Whether a tenant failure is logged as `<platform>_tenant_deployment_failed`
     /// (otherwise as `tenant_deployment_failed`, naming the platform).
     pub tenant_event_per_platform: bool,
@@ -145,6 +154,9 @@ const BASE: Rendering = Rendering {
     row: RowText::Coded,
     tenant_code: |_| None,
     tenant_text: TenantText::Connector,
+    raiser: None,
+    product: "",
+    no_id: |at| format!("{} created the rule without an id to record", at.platform),
     tenant_event_per_platform: true,
 };
 
@@ -160,6 +172,35 @@ const BY_UUID: Rendering = Rendering {
     tenant_event_per_platform: false,
     ..BASE
 };
+
+/// The platforms whose failures the platform reads itself.
+const STATE: Rendering = Rendering {
+    log_failure: false,
+    tenant_event_per_platform: false,
+    ..BASE
+};
+
+/// A platform plugin's [`Rendering`]: its failures read as the plugin's
+/// exceptions.
+const PLUGIN: Rendering = Rendering {
+    raiser: Some(plugin_raised_at),
+    no_id: |at| {
+        format!(
+            "platform plugin {} created rule {} on tenant {} but returned no remote_id, so \
+             deployment state cannot record it: the next deploy creates it again",
+            at.platform,
+            at.rule.uuid,
+            at.tenant.trim()
+        )
+    },
+    ..STATE
+};
+
+/// The [`Rendering`] of the platform named *name*: a built-in's, or a
+/// plugin's.
+pub(super) fn rendering_of(name: &str) -> Rendering {
+    PlatformId::parse(name).map_or(PLUGIN, rendering)
+}
 
 /// One platform's [`Rendering`]: the one table of codes, field names and
 /// warning rendering.
@@ -247,13 +288,28 @@ pub(super) const fn rendering(platform: PlatformId) -> Rendering {
             warning: WarningLine::Report,
             ..BY_UUID
         },
-        PlatformId::SentinelOne | PlatformId::Crowdstrike => BASE,
+        PlatformId::SentinelOne => Rendering {
+            raiser: Some(sentinel_one_raised),
+            product: "SentinelOne",
+            no_id: |_| "SentinelOne created the rule without an id to record".to_owned(),
+            ..STATE
+        },
+        PlatformId::Crowdstrike => Rendering {
+            raiser: Some(crowdstrike_raised),
+            product: "CrowdStrike",
+            no_id: |_| "CrowdStrike created the rule without an id to record".to_owned(),
+            ..STATE
+        },
     }
 }
 
 /// Where a rule's outcome is rendered.
 pub(super) struct At<'a> {
-    pub platform: PlatformId,
+    /// The platform's name: a built-in's id, or a plugin's.
+    pub platform: &'a str,
+    /// What the rule's planned action does (`create`, `update`, `delete`), as
+    /// a refusal names it.
+    pub verb: &'a str,
     pub rule: &'a opentide_compile::Rule,
     pub tenant: &'a str,
     pub connection: &'a Connection,
@@ -275,7 +331,7 @@ impl Sender<'_, '_> {
         outcome: RuleOutcome,
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
-        let platform = at.platform.as_str();
+        let platform = at.platform;
         match outcome {
             RuleOutcome::Done {
                 done,
@@ -301,24 +357,24 @@ impl Sender<'_, '_> {
                     }
                     _ => {}
                 }
-                self.apply_state(&mut result, platform, at.tenant, state);
+                self.apply_state(&mut result, at, state);
                 log.finished(result);
                 Ok(false)
             }
             RuleOutcome::Absent(_) => {
                 // Not "already gone": see [`Plan::absent_on_not_found`].
-                result.skip(&(rendering(at.platform).absent)(at.rule));
+                result.skip(&(rendering_of(at.platform).absent)(at.rule));
                 log.finished(result);
                 Ok(false)
             }
             RuleOutcome::RuleFailed { error, state } => {
-                self.apply_state(&mut result, platform, at.tenant, state);
+                self.apply_state(&mut result, at, state);
                 self.rule_failed(at, &mut result, error, false);
                 log.finished(result);
                 Ok(false)
             }
             RuleOutcome::Refused { error, state } => {
-                self.apply_state(&mut result, platform, at.tenant, state);
+                self.apply_state(&mut result, at, state);
                 self.rule_failed(at, &mut result, error, true);
                 log.finished(result);
                 Ok(false)
@@ -342,7 +398,7 @@ impl Sender<'_, '_> {
         result: &mut RuleResult,
         done: &DeployOutcome,
     ) {
-        let rendering = rendering(at.platform);
+        let rendering = rendering_of(at.platform);
         let (uuid, tenant) = (at.rule.uuid.as_str(), at.tenant);
         for warning in &done.warnings {
             let DeployWarning { code, message, .. } = warning;
@@ -424,9 +480,14 @@ impl Sender<'_, '_> {
         error: DeployError,
         refused: bool,
     ) {
-        let rendering = rendering(at.platform);
+        let rendering = rendering_of(at.platform);
         if let Some(done) = &error.partial {
             self.log_done(at, result, done);
+        }
+        if let Some(raise) = rendering.raiser {
+            let text = raise(error, at).describe();
+            self.rule_error(result, &text);
+            return;
         }
         if matches!(rendering.row, RowText::Raised) && !refused {
             let text = coded_failure(error).describe();
@@ -438,7 +499,7 @@ impl Sender<'_, '_> {
                 .then_some(rendering.refusal_is_request_failure)
                 .flatten();
             if let (true, None, Some(refusal)) = (refused, own, at.refusal) {
-                self.report_failure(refusal, &at.rule.uuid, at.platform.as_str(), at.tenant);
+                self.report_failure(refusal, &at.rule.uuid, at.platform, at.tenant);
                 result.fail(&refusal.message);
                 continue;
             }
@@ -469,7 +530,7 @@ impl Sender<'_, '_> {
         failure: &opentide_connectors::connector::DeployFailure,
         own: Option<&'static str>,
     ) {
-        let rendering = rendering(at.platform);
+        let rendering = rendering_of(at.platform);
         tracing::error!(
             uuid = at.rule.uuid.as_str(),
             tenant = at.tenant,
@@ -542,13 +603,19 @@ impl Sender<'_, '_> {
         mut result: RuleResult,
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
-        let rendering = rendering(at.platform);
-        let platform = at.platform.as_str();
+        let rendering = rendering_of(at.platform);
+        let platform = at.platform;
         // An interrupt is the run's, whichever request it came on.
         let before_any =
             !interrupted && self.before_any_rule(at.connection, platform, at.tenant, log);
         let code = (rendering.tenant_code)(&error);
         let (logged, row) = match rendering.tenant_text {
+            _ if rendering.raiser.is_some() => {
+                let raised = (rendering.raiser.unwrap_or(|error, _| raised(&error.into_connector())))(
+                    error, at,
+                );
+                (raised.error(), raised.describe())
+            }
             TenantText::Coded => (error.failure.message.clone(), coded_text(&error.failure)),
             TenantText::Connector => {
                 let text = error.into_connector().text();
@@ -597,4 +664,82 @@ impl Sender<'_, '_> {
         self.stop_tenant(platform, at.tenant, log);
         Ok(())
     }
+}
+
+/// SentinelOne's console refusal, by its code: each kind's event, the row's
+/// error leading with the code (#1894), a refused key failing the tenant.
+fn sentinel_one_raised(error: DeployError, at: &At<'_>) -> Raised {
+    let failure = &error.failure;
+    let detail = failure.field("detail").unwrap_or_default();
+    match failure.code {
+        _ if error.connector.is_some() => return raised(&error.into_connector()),
+        "sentinel_one_rule_invalid" => tracing::error!(
+            detail,
+            critical = true,
+            "received_code_400_invalid_user_input_received"
+        ),
+        "sentinel_one_unauthorized" => tracing::error!(
+            detail,
+            advice = "Check your configuration and API permissions again",
+            critical = true,
+            "received_code_401_unauthorized_access"
+        ),
+        "sentinel_one_rule_not_found" => tracing::error!(
+            detail,
+            advice = "Check in the SentinelOne console whether the rule still exists. If not, remove its sentinel_one entry from the rule's deployment state in .opentide/states/deployment/",
+            critical = true,
+            "fatal_error"
+        ),
+        "sentinel_one_request_failed" => tracing::error!(
+            detail = format!(
+                "Unforeseen error with code [{}]",
+                failure.status.unwrap_or_default()
+            )
+            .as_str(),
+            context = detail,
+            critical = true,
+            "fatal_error"
+        ),
+        _ => {}
+    }
+    // A refused key (`sentinel_one_unauthorized`) fails the tenant: its other
+    // rules are not attempted.
+    let stops = if error.scope == DeployScope::Tenant {
+        Stops::Tenant
+    } else {
+        Stops::Rule
+    };
+    Raised::new(format!(
+        "{}: could not {} the rule on tenant '{}': {}",
+        failure.code, at.verb, at.tenant, failure.message
+    ))
+    .stopping(stops)
+}
+
+/// CrowdStrike's refusal: logged as a fatal error with the answer's context.
+fn crowdstrike_raised(error: DeployError, at: &At<'_>) -> Raised {
+    scoped(error, |error| match &error {
+        ConnectorError::Refused {
+            message, detail, ..
+        } => {
+            let context = detail
+                .as_deref()
+                .and_then(|text| serde_json::from_str::<opentide_compile::Json>(text).ok())
+                .map(|value| crate::json::Json::to_text(&value))
+                .unwrap_or_default();
+            tracing::error!(
+                detail = message.as_str(),
+                context = context.as_str(),
+                critical = true,
+                "fatal_error"
+            );
+            Raised::new(format!("could not {} the rule: {message}", at.verb))
+        }
+        other => raised(other),
+    })
+}
+
+/// A plugin's failure as the exception that stops the rule or the run.
+fn plugin_raised_at(error: DeployError, _: &At<'_>) -> Raised {
+    scoped(error, |error| super::plugin::plugin_raised(&error))
 }

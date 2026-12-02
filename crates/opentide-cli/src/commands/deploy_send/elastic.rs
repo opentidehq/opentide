@@ -102,7 +102,8 @@ impl Sender<'_, '_> {
             absent_on_not_found: false,
         };
         let at = At {
-            platform: PlatformId::Elastic,
+            platform: PlatformId::Elastic.as_str(),
+            verb: "",
             rule,
             tenant: &tenant,
             connection,

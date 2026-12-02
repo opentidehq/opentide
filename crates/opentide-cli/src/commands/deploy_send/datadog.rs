@@ -143,7 +143,8 @@ impl Sender<'_, '_> {
             absent_on_not_found: false,
         };
         let at = At {
-            platform: PlatformId::Datadog,
+            platform: PlatformId::Datadog.as_str(),
+            verb: "",
             rule,
             tenant: &tenant,
             connection,

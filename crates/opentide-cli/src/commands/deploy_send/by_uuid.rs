@@ -114,7 +114,8 @@ impl Sender<'_, '_> {
                 absent_on_not_found: id == PlatformId::MicrosoftDefender && deletion,
             };
             let at = At {
-                platform: id,
+                platform: id.as_str(),
+                verb: "",
                 rule,
                 tenant: &tenant,
                 connection: &connection,
