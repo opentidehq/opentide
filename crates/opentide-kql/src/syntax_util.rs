@@ -98,25 +98,6 @@ pub(crate) fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
         .filter(|t| !is_trivia(t))
 }
 
-/// The first identifier directly under `node`: the name of a call, a `let`, a
-/// parameter, a table reference.
-pub(crate) fn ident(node: &SyntaxNode) -> Option<SyntaxToken> {
-    tokens(node).find(|t| t.kind() == K::IDENT)
-}
-
-/// The token that names a `TABLE_REF`: its identifier, or its quoted name
-/// (`['My Table']`, as one token or, after a scope's dot, the string between
-/// `[` and `]`). Its name is [`crate::schema::unquote_name`] of its text,
-/// which leaves an identifier as it is.
-pub(crate) fn table_token(table_ref: &SyntaxNode) -> Option<SyntaxToken> {
-    tokens(table_ref).find(|t| matches!(t.kind(), K::IDENT | K::QUOTED_IDENT | K::STRING))
-}
-
-/// The first child node of `kind`.
-pub(crate) fn child(node: &SyntaxNode, kind: K) -> Option<SyntaxNode> {
-    node.children().find(|c| c.kind() == kind)
-}
-
 /// The name a `NAME_REF` stands for: `['a b']` is `a b`.
 pub(crate) fn name<'s>(source: &'s str, name_ref: &SyntaxNode) -> &'s str {
     let text = text(source, name_ref);

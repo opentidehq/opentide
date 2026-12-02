@@ -64,8 +64,6 @@ adds none.
   its typed AST (`src/lower.rs`), but a port of libsinsp's parser beside it reads syntax errors,
   texts list expansion rewrote, tunings and the lexing differences `lower.rs` lists (#1612). It
   has no `EXCEPTIONS` entry.
-- Datadog, CQL and SPL generate a typed AST that no analysis reads; KQL's is read only by its
-  conformance hooks (`src/inspect.rs`) (#2236).
 - kuery and Lucene, whose trees have a few kinds, and YARA, which reads `yara-x-parser`'s tree,
   have no `.ungram` ([ADR 0012](../../../docs/internal/adr/0012-pure-rust-parsing.md)).
 
