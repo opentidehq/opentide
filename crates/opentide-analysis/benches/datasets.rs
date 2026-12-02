@@ -189,7 +189,8 @@ const CASES: &[Case] = &[
         name: "exabeam",
         run: || query(LanguageId::Exabeam, None, "process_name = \"cmd.exe\""),
     },
-    // The attribute catalogue serves hover and completion only: the checks never read it.
+    // The attribute catalogue serves hover and completion, and the `@attribute` hint of a query
+    // that names a source reads it.
     Case {
         name: "datadog",
         run: || {
@@ -198,6 +199,20 @@ const CASES: &[Case] = &[
                 LanguageId::Datadog,
                 "@network.client.ip:10.0.0.1",
                 2,
+            ));
+        },
+    },
+    // The source-pipeline catalogue (#1919): the first completion of a `source:` value, and
+    // what the `@attribute` hint reads once a query names a source.
+    Case {
+        name: "datadog-sources",
+        run: || {
+            let host = MemoryWorkspace::default();
+            std::hint::black_box(opentide_analysis::completions(
+                &host,
+                LanguageId::Datadog,
+                "source:",
+                7,
             ));
         },
     },

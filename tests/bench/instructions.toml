@@ -20,10 +20,10 @@ parse_external = 16050818
 parse_external_allocations = 10316
 
 [datadog]
-analyze_corpus = 1750143
-analyze_corpus_allocations = 5826
-analyze_external = 72489271
-analyze_external_allocations = 227936
+analyze_corpus = 1784666
+analyze_corpus_allocations = 5872
+analyze_external = 78049417
+analyze_external_allocations = 233257
 parse_corpus = 1006769
 parse_corpus_allocations = 2286
 parse_external = 47547564
@@ -35,6 +35,8 @@ complete-attack-technique_allocations = 56528
 cql = 6818040
 cql_allocations = 11087
 datadog = 600596
+datadog-sources = 5117026
+datadog-sources_allocations = 8597
 datadog_allocations = 1358
 eql = 2312261
 eql_allocations = 2771
