@@ -27,6 +27,8 @@ use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::deploy::outcome::{RemoteId, StateChange};
+use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
@@ -495,8 +497,6 @@ fn deploy(
 }
 
 // ---------------------------------------------------------------- sending
-
-use opentide_connectors::deploy::resolved_table;
 
 /// `create`, `update` or `delete`: what a planned change does.
 fn action_verb(action: &Planned) -> &'static str {
@@ -1314,6 +1314,39 @@ impl<'c> Sender<'_, 'c> {
                 self.report_failure(&error, &result.id.clone(), platform, tenant);
                 result.fail(&error.message);
             }
+        }
+    }
+
+    /// A deployed rule's [`StateChange`], applied to deployment state, each
+    /// refusal reported on the rule. The only place a sender records or
+    /// forgets an id.
+    fn apply_state(
+        &mut self,
+        result: &mut RuleResult,
+        platform: &str,
+        tenant: &str,
+        change: StateChange,
+    ) {
+        match change {
+            StateChange::None | StateChange::Keep => {}
+            StateChange::Forget => self.record_deleted(result, platform, tenant),
+            StateChange::Record(id) => {
+                let id = match id {
+                    RemoteId::Text(text) => ExternalId::Text(text),
+                    RemoteId::Int(number) => ExternalId::Int(number),
+                };
+                self.record_created(result, platform, tenant, &id);
+            }
+            // A create must give its id: without it the rule cannot be
+            // updated or deleted later.
+            StateChange::NoId => self.rule_error(
+                result,
+                &format!("{platform} created the rule without an id to record"),
+            ),
+            StateChange::NotANumber(id) => self.rule_error(
+                result,
+                &format!("{platform} created the rule with an id that is not a number: {id}"),
+            ),
         }
     }
 
