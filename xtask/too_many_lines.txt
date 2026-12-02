@@ -1,5 +1,0 @@
-# The functions whose `#[expect(clippy::too_many_lines)]` still gives a
-# deferred reason, "split when next touched" or another "split when next ..."
-# (#1959), one `path function` per line, 121 at the start, checked by
-# xtask/tests/lint_policy.rs. The list only shrinks: split a function, or give
-# it a reason of its own, and take it off. No new entry.
