@@ -94,14 +94,14 @@ parse_external = 834377
 parse_external_allocations = 1112
 
 [exabeam]
-analyze_corpus = 5976489
-analyze_corpus_allocations = 9639
-analyze_external = 857973
-analyze_external_allocations = 1735
-parse_corpus = 2622028
-parse_corpus_allocations = 3619
-parse_external = 460420
-parse_external_allocations = 560
+analyze_corpus = 5161716
+analyze_corpus_allocations = 8140
+analyze_external = 639412
+analyze_external_allocations = 1422
+parse_corpus = 1772664
+parse_corpus_allocations = 2454
+parse_external = 245049
+parse_external_allocations = 330
 
 [falco]
 analyze_corpus = 2688787
