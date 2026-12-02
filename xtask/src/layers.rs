@@ -348,6 +348,30 @@ fn matches_name(pattern: &str, name: &str) -> bool {
         .map_or(pattern == name, |prefix| name.starts_with(prefix))
 }
 
+/// Reports `dependency` of `name` when the table forbids it.
+fn forbid(
+    table: &LayerTable,
+    name: &str,
+    dependency: &Dependency,
+    places: &BTreeMap<&str, Place>,
+    report: &mut Report,
+) {
+    if !table.external_ok.iter().any(|ok| ok == name)
+        && table
+            .forbid_external
+            .iter()
+            .any(|pattern| matches_name(pattern, &dependency.name))
+        && let Some(from_place) = places.get(name)
+    {
+        report.violations.push(Violation::Forbidden {
+            from: name.to_string(),
+            layer: from_place.layer_name.clone(),
+            to: dependency.name.clone(),
+            kind: DepKind::of(dependency),
+        });
+    }
+}
+
 /// Checks the workspace that `metadata` describes against `table`.
 pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
     let mut report = Report {
@@ -411,20 +435,7 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
 
     for (name, package) in &members {
         for dependency in &package.dependencies {
-            if !table.external_ok.iter().any(|ok| ok == name)
-                && table
-                    .forbid_external
-                    .iter()
-                    .any(|pattern| matches_name(pattern, &dependency.name))
-                && let Some(from_place) = places.get(name)
-            {
-                report.violations.push(Violation::Forbidden {
-                    from: (*name).to_string(),
-                    layer: from_place.layer_name.clone(),
-                    to: dependency.name.clone(),
-                    kind: DepKind::of(dependency),
-                });
-            }
+            forbid(table, name, dependency, &places, &mut report);
             // Only dependencies on workspace members are edges of the table;
             // crates.io and git dependencies are not placed.
             if !members.contains_key(dependency.name.as_str()) {
@@ -477,6 +488,8 @@ mod tests {
 
     /// Crates, each with its dependencies on other packages as `(name, kind)`,
     /// where kind is `None`, `Some("dev")` or `Some("build")`.
+    type Entry<'a> = (&'a str, &'a [(&'a str, Option<&'a str>)]);
+
     type Graph<'a> = [(&'a str, &'a [(&'a str, Option<&'a str>)])];
 
     /// The metadata `cargo metadata` would print for `crates`.
@@ -876,7 +889,7 @@ mod tests {
             .flat_map(|layer| layer.tiers.iter().flatten().map(String::as_str))
             .collect();
         for krate in &crates {
-            let graph: Vec<(&str, &[(&str, Option<&str>)])> = crates
+            let graph: Vec<Entry<'_>> = crates
                 .iter()
                 .map(|name| {
                     (
