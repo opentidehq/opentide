@@ -1,0 +1,5 @@
+---
+source: crates/opentide-falco/tests/output_operands.rs
+expression: digest(lines)
+---
+573015 texts, FNV-1a d19077c9574f9016

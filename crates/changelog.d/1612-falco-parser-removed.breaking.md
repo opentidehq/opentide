@@ -1,0 +1,3 @@
+#### `opentide-falco`
+- **The port of libsinsp's parser is gone; libsinsp's AST is `opentide_falco::expr`** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). `parser::{parse, Parser}` are removed: the tree gives libsinsp's verdict, message and cursor, and every check reads libsinsp's AST off it. `Expr`, `Span`, `ParseError`, `escape_str`, `unescape_str` and the operator, modifier and transformer tables move from `parser` to `expr`; `Expr::map_spans` is new. What the analysis reports is unchanged, held by the digests the differential tests recorded before the port was deleted.
+  - the crate is internal (the supported API is `opentide`)

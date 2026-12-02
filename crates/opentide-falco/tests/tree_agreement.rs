@@ -47,7 +47,7 @@ fn a_modifier_is_one_libsinsp_reads() {
         ("proc.name = anyof and b", false),
     ] {
         assert_eq!(
-            opentide_falco::parser::parse(text).is_err(),
+            opentide_falco::debug_lower(text, true).is_err(),
             refused,
             "libsinsp: {text:?}"
         );
@@ -71,7 +71,7 @@ fn a_field_argument_has_no_blank_inside_its_brackets() {
         ("getopt(proc.args, \"nt:\")[t ] = value", true),
     ] {
         assert_eq!(
-            opentide_falco::parser::parse(text).is_err(),
+            opentide_falco::debug_lower(text, true).is_err(),
             refused,
             "libsinsp: {text:?}"
         );
@@ -111,7 +111,7 @@ fn a_quoted_string_with_an_escape_libsinsp_refuses_is_an_error() {
         (r#"test.str = join(",", ("a\q"))"#, true),
     ] {
         assert_eq!(
-            opentide_falco::parser::parse(text).is_err(),
+            opentide_falco::debug_lower(text, true).is_err(),
             refused,
             "libsinsp: {text:?}"
         );
@@ -137,7 +137,7 @@ fn a_number_operator_takes_one_number() {
         ("test.num < abc", true),
     ] {
         assert_eq!(
-            opentide_falco::parser::parse(text).is_err(),
+            opentide_falco::debug_lower(text, true).is_err(),
             refused,
             "libsinsp: {text:?}"
         );
@@ -160,7 +160,7 @@ fn a_word_operator_needs_a_blank_after_it() {
         ("a.b contains", true),
     ] {
         assert_eq!(
-            opentide_falco::parser::parse(text).is_err(),
+            opentide_falco::debug_lower(text, true).is_err(),
             refused,
             "libsinsp: {text:?}"
         );
@@ -184,7 +184,7 @@ fn a_not_with_nothing_after_it_is_a_macro() {
         ("a and notb", false),
     ] {
         assert_eq!(
-            opentide_falco::parser::parse(text).is_err(),
+            opentide_falco::debug_lower(text, true).is_err(),
             refused,
             "libsinsp: {text:?}"
         );
@@ -210,7 +210,7 @@ fn an_operator_is_a_prefix_of_the_word_libsinsp_lexes() {
         ("a.a x inv", true),
     ] {
         assert_eq!(
-            opentide_falco::parser::parse(text).is_err(),
+            opentide_falco::debug_lower(text, true).is_err(),
             refused,
             "libsinsp: {text:?}"
         );
@@ -225,7 +225,7 @@ fn an_operator_is_a_prefix_of_the_word_libsinsp_lexes() {
 fn an_and_alone_is_a_macro() {
     for (text, refused) in [("and", false), ("or", false), ("andx", false)] {
         assert_eq!(
-            opentide_falco::parser::parse(text).is_err(),
+            opentide_falco::debug_lower(text, true).is_err(),
             refused,
             "libsinsp: {text:?}"
         );

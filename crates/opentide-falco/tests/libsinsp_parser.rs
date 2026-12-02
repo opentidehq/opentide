@@ -9,9 +9,16 @@
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
-use opentide_falco::parser::parse;
+use opentide_falco::debug_lower;
+use opentide_falco::expr::Expr;
 use serde_json::Value;
 use std::path::PathBuf;
+
+/// libsinsp's parse of `text`, read off the tree (#1612): the AST, or the
+/// message and the cursor.
+fn parse(text: &str) -> Result<Expr, (String, usize)> {
+    debug_lower(text, true)
+}
 
 fn fixtures() -> Vec<Value> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -57,7 +64,7 @@ fn every_libsinsp_parser_verdict_agrees() {
                                 ));
                             }
                         }
-                        Err(e) => failures.push(format!("{at}: rejects {text:?}: {}", e.message)),
+                        Err(e) => failures.push(format!("{at}: rejects {text:?}: {}", e.0)),
                     }
                 }
             }
@@ -65,9 +72,9 @@ fn every_libsinsp_parser_verdict_agrees() {
                 Ok(ast) => failures.push(format!("{at}: accepts {input:?} as {}", ast.as_string())),
                 Err(e) => {
                     if let Some(msg) = fx.get("message").and_then(Value::as_str)
-                        && e.message != msg
+                        && e.0 != msg
                     {
-                        failures.push(format!("{at}: {input:?}: {:?}, libs {msg:?}", e.message));
+                        failures.push(format!("{at}: {input:?}: {:?}, libs {msg:?}", e.0));
                     }
                 }
             },
@@ -85,6 +92,6 @@ fn every_libsinsp_parser_verdict_agrees() {
 fn the_recursion_limit_matches_libsinsp() {
     // filter_parser.ut.cpp recursion_depth_limit (not a literal, so not in the file).
     let err = parse(&"(".repeat(100_000)).unwrap_err();
-    assert_eq!(err.message, "exceeded max depth limit of 100");
+    assert_eq!(err.0, "exceeded max depth limit of 100");
     assert!(parse("((((((((((a))))))))))").is_ok());
 }

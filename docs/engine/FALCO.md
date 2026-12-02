@@ -9,7 +9,7 @@ The Falco language engine (`crates/opentide-falco`) checks a Sysdig Secure / Fal
 
 | Layer | Source of truth | Engine |
 |-------|-----------------|--------|
-| Syntax | falcosecurity/libs `userspace/libsinsp/filter/parser.{h,cpp}`, `escaping.cpp` | `parser.rs`, a step-for-step port |
+| Syntax | falcosecurity/libs `userspace/libsinsp/filter/parser.{h,cpp}`, `escaping.cpp` | `cst.rs`, a grammar that follows `parser.cpp` to its verdict, message and cursor; `lower.rs` reads libsinsp's AST (`expr.rs`) off its tree. Until #1612, `parser.rs` was a step-for-step port, the tree held to it on over 800,000 texts before it was deleted |
 | Compile checks | libs `filter.cpp`, `filter_compare.cpp`, `value_parser.cpp`, `sinsp_filtercheck*.cpp`, `plugin_filtercheck.cpp`, `sinsp_filter_transformers/`, `sinsp_filtercheck_multivalue_transformer.cpp`, `filter/ppm_codes.cpp` | `compile.rs` |
 | Rule loading | falcosecurity/falco `userspace/engine/rule_loader_{reader,collector,compiler}.cpp`, `filter_warning_resolver.cpp`, `falco_load_result.cpp`, `falco_common.cpp` | `loader.rs`, `check.rs`, `event_types.rs`, `exceptions.rs` |
 | Fields, events | libs field tables, `driver/event_table.c`, `driver/ppm_events_public.h`; plugin READMEs | `data/catalogs/falco/` (`scripts/engine/sync_falco_catalog.py`) |
@@ -26,7 +26,10 @@ Pinned revisions: libs `f13bc241815d463be433e947b90f42713df1abf9`, falco `b3c37f
 | Falco default rules (`falcosecurity/rules`, plugin rules) | 241 conditions across six sources, unmodified | 241 / 241 clean (no finding), every broken twin a parse error | `crates/opentide-analysis/tests/external_falco.rs` |
 | Public rules converted to opentide (`crates/testdata/workspaces/falco/`) | 9 rules (syscall, k8s_audit, aws_cloudtrail, a tuning) | clean end to end, every injected fault reported where it is written | `crates/opentide-analysis/tests/falco_rules.rs` |
 | the tree (highlighting, `src/cst.rs`) | the 376 accepted libs inputs | 375 / 376 (`test.op existsand macro`, below) | `tests/tree_agreement.rs` |
-| libsinsp's AST read off the tree (`src/lower.rs`, #1612) | libs' parser and compiler inputs, the corpus and the default rules, each with every prefix and every one-character deletion and insertion | the parser's AST, spans and values included, wherever the tree stands for the text; every default rule read off the tree | `tests/lowering.rs` |
+| libsinsp's verdict and message from the tree (`src/cst.rs`'s `Refusal`, #1612) | libs' parser and compiler inputs, the corpus and the default rules, each with every prefix and every one-character deletion and insertion (a backspace, a vertical tab and a form feed among the characters inserted: 820,000 texts), tunings' fragments and blank texts included; nesting around libsinsp's depth limit | the tree records libsinsp's refusal exactly where `parser::parse` refuses, its message and cursor byte for byte; the tree has an error of its own there but for what it reads as trivia (a blank text, a fragment, a vertical tab or form feed) | `tests/tree_verdicts.rs` |
+| libsinsp's AST read off the tree (`src/lower.rs`, #1612) | libs' parser and compiler inputs, the corpus and the default rules, each with every prefix and every one-character deletion and insertion | the parser's AST, spans and values included, or its message and cursor, for every text, read as a rule's condition (a tuning's fragment after the tuned rule's) and alone; every default rule read off the tree | `tests/lowering.rs` |
+| Falco's list expansion read off the tree (`loader::expand_in_ast`, #1612) | the same texts, each under the default rules' lists and under block lists named after its own lists' items, with items of every kind (none, bare, with a space, quoted, escaped, unclosed, naming another list) | where the expansion only puts items in a list, the AST read off the text before it is the parse of the expanded text, spans mapped back; elsewhere the expanded text is parsed | `tests/list_expansion.rs` |
+| an output token's field or transformer read off the tree (`lower::operand`, #1612) | every prefix of the field- and transformer-led starts of a sample of the same texts, and output tokens written for it | the AST and the bytes read are those of libsinsp's `parse_field_or_transformer` | `tests/output_operands.rs` |
 | the tree against `src/falco.ungram` | every tree without an error of libs' inputs, the corpus and the default rules | conforms; every accessor returns what the grammar declares | `tests/ast_conformance.rs` |
 | the lexer and the tree over every `.falco` file of `crates/testdata` | the corpus fixtures, the 241 default-rule conditions and their broken twins | the lexemes tile each one, the tree holds every byte, no toolkit guard fires, every condition no one broke parses without an error | `tests/lexer_corpus.rs`, `tests/parser_corpus.rs` |
 | the tree's nesting limit (`MAX_DEPTH`, 512) | groups, negated groups, transformers, transformer lists, nested to the limit and past it, on a 1 MB stack | no error at the limit, one `TooDeep` past it, no overflow; a 20,000-check chain is flat | `tests/parser_depth.rs` |
@@ -39,7 +42,7 @@ Both harnesses were checked to fail when the engine is wrong (a reordered list-o
 |------------|--------|-----------|
 | `Expr ::= OrExpr`; `OrExpr ::= AndExpr ('or' OrExprTail)*`; `OrExprTail ::= ' ' AndExpr \| '(' Expr ')'` (`or(`) | yes | parser.json `parse_smoke_test`, `expr_parenthesis` |
 | `AndExpr`, `AndExprTail` (`and(`) | yes | parser.json |
-| `NotExpr ::= ('not ')* NotExprTail`; `NotExprTail ::= 'not(' Expr ')' \| Check`; `not` + POSIX `[[:space:]]+`; double negation cancels | yes | `expr_multi_negation`; `parser.rs` `precedence_and_ast_strings` |
+| `NotExpr ::= ('not ')* NotExprTail`; `NotExprTail ::= 'not(' Expr ')' \| Check`; `not` + POSIX `[[:space:]]+`; double negation cancels | yes | `expr_multi_negation`; `lower.rs` `precedence_and_ast_strings` |
 | `Check ::= Field Condition \| FieldTransformer Condition \| Identifier \| '(' Expr ')'` | yes | parser.json |
 | `FieldTransformer`, `FieldTransformerTail` with a trailing `[FieldArg]` | yes | `parse_transformer_with_arg`, `transformer_arg_optional` |
 | `FieldTransformerArg ::= FieldTransformer \| Field \| QuotedStr \| NumValue \| TransformerList` | yes | `parse_transformer_list_*` |
@@ -60,7 +63,7 @@ Both harnesses were checked to fail when the engine is wrong (a reordered list-o
 | `FieldArgBareStr ::= [^][\"'[:space:]]+` | yes | |
 | `HexNumber ::= 0[xX][0-9a-fA-F]+`; `Number ::= [+-]?[0-9]+\.?[0-9]*([eE][+-][0-9]+)?` | yes | an exponent needs a sign, as in libs |
 | `QuotedStr`, both quote styles; a quote after a backslash never closes | yes | `parse_str` |
-| Escapes `\b \f \n \r \t \\ \/ \" \' \xHH`, legacy `\ `; the wrong quote escape and unknown escapes refused | yes | `parse_str`; `parser.rs` `unescape_str` |
+| Escapes `\b \f \n \r \t \\ \/ \" \' \xHH`, legacy `\ `; the wrong quote escape and unknown escapes refused | yes | `parse_str`; `expr.rs` `unescape_str` |
 | `BareStr ::= [^()\"'[:space:]=,]+` (`evt.dir = <` compares with `<`) | yes | |
 | Blanks: space, tab, `\b`, `\r`, `\n` | yes | |
 | Keywords matched as prefixes (`and`, `or`), word operators need a blank after them, `in`/`intersects`/`pmatch`/`exists` do not | yes | `parse_operators`; `libs_quirks` |

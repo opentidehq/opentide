@@ -1,6 +1,6 @@
 //! What libsinsp's filter compiler (`filter.cpp`, `sinsp_filtercheck*.cpp`,
 //! `filter_compare.cpp`, `value_parser.cpp`, the transformers) checks once a
-//! condition parses, over [`crate::parser::Expr`]:
+//! condition parses, over [`crate::expr::Expr`]:
 //!
 //! - **field resolution**, class by class in libsinsp's order: a name is
 //!   resolved by the first class that knows a prefix of it, and only when that
@@ -30,7 +30,7 @@
 //! the Sysdig agent add fields.
 
 use crate::catalog::{ArgRule, Catalog, Field};
-use crate::parser::{Expr, Parser, Span, TRANSFORMERS};
+use crate::expr::{Expr, Span, TRANSFORMERS};
 use opentide_core::codes;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -1480,14 +1480,11 @@ pub fn output_prefixes(rest: &str) -> Vec<(Expr, usize)> {
     let mut found = Vec::new();
     let mut size = rest.len();
     while size > 0 {
-        if let Some(head) = rest.get(..size) {
-            let mut p = Parser::new(head);
-            if let Ok(e) = p.parse_field_or_transformer() {
-                let consumed = p.pos();
-                found.push((e, consumed));
-                // Every longer prefix parsed to the same token.
-                size = consumed.min(size);
-            }
+        // Read off the tree of the prefix (#1612).
+        if let Some((e, consumed)) = rest.get(..size).and_then(crate::lower::operand) {
+            found.push((e, consumed));
+            // Every longer prefix parsed to the same token.
+            size = consumed.min(size);
         }
         size -= 1;
     }
@@ -1588,7 +1585,7 @@ mod tests {
             );
         }
     }
-    use crate::parser::parse;
+    use crate::lower::parse_plain as parse;
 
     fn codes(text: &str, source: &str) -> Vec<&'static str> {
         let c = Catalog::cached();

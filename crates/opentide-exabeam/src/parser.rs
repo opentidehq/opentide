@@ -1,345 +1,97 @@
-//! The Exabeam Query Language's concrete syntax tree: a parser over
-//! [`opentide_parse`] that accepts what `grammars/tree-sitter-opentide-exabeam`
-//! accepts. The highlight captures read from the tree are
-//! [`crate::highlight`]'s.
+//! The Exabeam Query Language's grammar: the one parse of a query, into a
+//! lossless rowan tree on [`opentide_parse`] (#1612).
 //!
-//! Diagnostics do not come from here: [`crate::check`] follows the
-//! specification's reference checker, and its verdicts decide what is an
-//! error. The tree is for highlighting, so it recovers rather than reports.
+//! Exabeam publishes no grammar and no parser. The reference checker of
+//! opentidehq/specifications' exabeam-1.0 reads a query character by
+//! character, and its verdict on every conformance query is recorded
+//! (`crates/testdata/conformance/exabeam/reference.json`). This grammar reads
+//! a query as that checker does, step for step: the tree's first error is the
+//! checker's, with its message and offset ([`Parsed::error`]), and the tree's
+//! tokens are the checker's tokens. The checks ([`crate::check`]) and the
+//! highlighting ([`crate::highlight`]) read the tree.
 //!
-//! The grammar lexes by what its state expects ([`crate::lexer`]): each rule
-//! here names the tokens valid where it reads one ([`T`]), and [`next`] picks
-//! among them as tree-sitter does: the longest match, then a literal over a
-//! pattern, then the token the grammar defines first. A run of `AND` (or `OR`)
-//! is one flat node, so a 20,000-term chain is not 20,000 levels deep.
+//! Where a token ends depends on what the grammar expects there (`a-b:c` is a
+//! field and its value, `a-b` alone free text; `[1"x TO 2]` has the bound
+//! `1"x`), so the grammar reads each token from the text with the scanners of
+//! [`crate::lexer`], where it expects one, and records it as a lexeme and an
+//! event; [`opentide_parse::build`] replays them into the tree. The blanks
+//! between tokens are trivia.
+//!
+//! The checker stops at its first error. So does the grammar: the rest of the
+//! text goes into one error node, cut into the context-free lexer's pieces
+//! ([`crate::lexer::lex`]), which the highlighting still reads. A query that
+//! starts with `/` is not read at all (`exabeam_leading_slash`): its text is
+//! an error node with no error.
+//!
+//! A run of `AND` (or `OR`) is one flat node, so a 20,000-term chain is not
+//! 20,000 levels deep. Groups, `NOT`s and `FOREACH`s nest at most
+//! [`MAX_DEPTH`] levels.
 
-use crate::lexer::lex;
+use crate::lexer::{
+    bare_end, cidr_at, field_end, hyphen_word_end, ident_end, is_number, lex, span, starts_with_in,
+    starts_with_operator, statement_alias, string_end, strip_prefix_ignore_case, tail,
+    trailing_limit,
+};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_parse::{Grammar, Input, LastParse, Parse, Parser, build, debug_errors, debug_tree};
-use rowan::TextSize;
+use opentide_parse::{
+    ErrorKind, Event, Grammar, Input, LastParse, Lexeme, Parse, TokenSet, build, debug_errors,
+    debug_tree,
+};
+use rowan::{TextRange, TextSize};
 use std::rc::Rc;
 
-/// Nesting deeper than this is one error. The analysis' own limit is 200
-/// levels ([`crate::check`]), and the floor this parser keeps is
-/// `deep_queries`' `EXABEAM_NEST_FLOOR` (199), below `NESTING_CEILING`; 512
-/// is Falco's limit too. A level of parentheses is five frames of this
-/// descent (`group`, `expression`, `and_chain`, `unary`, `primary`): 512
-/// levels take about 750 KB of a debug build's stack, under the 1 MB of the
-/// browser module (`tests/long_runs.rs` highlights 500 levels there).
-pub(crate) const MAX_DEPTH: u32 = 512;
+/// Groups, `NOT`s and `FOREACH`s nested deeper than this are a parse error,
+/// so a query cannot exhaust the stack. The reference checker's own recursion
+/// limit falls near 200 levels.
+pub(crate) const MAX_DEPTH: usize = 200;
 
-/// A token of the grammar, as its parser states expect them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum T {
-    /// A keyword, upper case; it matches in any case.
-    Kw(&'static str),
-    /// A literal: punctuation or an operator.
-    Lit(&'static str),
-    Str,
-    Num,
-    Ident,
-    Bare,
-    Text,
-    Bound,
-}
-
-impl T {
-    /// Tree-sitter's order among tokens of one length: a literal first, then
-    /// the token defined first (the keywords, then `string` to `bound`).
-    fn rank(self) -> u8 {
-        match self {
-            T::Lit(_) => 0,
-            T::Kw(_) => 1,
-            T::Str => 2,
-            T::Num => 3,
-            T::Ident => 4,
-            T::Bare => 5,
-            T::Text => 6,
-            T::Bound => 7,
-        }
-    }
-}
-
-const NOT: T = T::Kw("NOT");
-const AND: T = T::Kw("AND");
-const OR: T = T::Kw("OR");
-const IN: T = T::Kw("IN");
-const TO: T = T::Kw("TO");
-const AS: T = T::Kw("AS");
-const LIMIT: T = T::Kw("LIMIT");
-const FOREACH: T = T::Kw("FOREACH");
-const DISTINCT: T = T::Kw("DISTINCT");
-const ASC: T = T::Kw("ASC");
-const DESC: T = T::Kw("DESC");
-const LPAREN: T = T::Lit("(");
-const RPAREN: T = T::Lit(")");
-const LBRACKET: T = T::Lit("[");
-const RBRACKET: T = T::Lit("]");
-const LBRACE: T = T::Lit("{");
-const RBRACE: T = T::Lit("}");
-const COMMA: T = T::Lit(",");
-const PIPE: T = T::Lit("|");
-const DOT: T = T::Lit(".");
-const STAR: T = T::Lit("*");
-
-/// What starts a term.
-const UNARY: [T; 5] = [NOT, LPAREN, T::Str, T::Ident, T::Text];
-/// The clause keywords of a statement.
-const CLAUSES: [T; 7] = [
-    T::Kw("SELECT"),
-    T::Kw("FROM"),
-    T::Kw("WHERE"),
-    AS,
-    T::Kw("GROUP-BY"),
-    T::Kw("ORDER-BY"),
-    LIMIT,
+/// The clause keywords, in the order a statement takes them.
+pub(crate) const CLAUSES: [&str; 7] = [
+    "SELECT", "FROM", "WHERE", "AS", "GROUP-BY", "ORDER-BY", "LIMIT",
 ];
-/// What follows a statement.
-const STATEMENT_END: [T; 2] = [PIPE, RBRACKET];
-/// The operators of a field term.
-const FIELD_OPERATORS: [T; 8] = [
-    T::Lit(":"),
-    T::Lit("="),
-    T::Lit("=="),
-    T::Lit("<"),
-    T::Lit(">"),
-    T::Lit("<="),
-    T::Lit(">="),
-    T::Lit("!="),
+/// Every clause keyword ends a statement's filter (exabeam-1.0: `WHERE a:"b"
+/// SELECT c` is `exabeam_clause_order`, not free text).
+const STOP: [&str; 8] = [
+    "SELECT", "FROM", "WHERE", "AS", "GROUP-BY", "ORDER-BY", "LIMIT", "FOREACH",
 ];
-const COMPARISONS: [T; 4] = [T::Lit("<"), T::Lit(">"), T::Lit("<="), T::Lit(">=")];
-const VALUE: [T; 7] = [T::Str, T::Num, T::Ident, T::Bare, LPAREN, LBRACKET, LBRACE];
-const SCALAR: [T; 4] = [T::Str, T::Num, T::Ident, T::Bare];
+/// Filter operators: never a term (exabeam-1.0: a missing operand).
+const OPERATOR_WORDS: [&str; 5] = ["AND", "OR", "NOT", "TO", "IN"];
 
-/// `parts` end to end, at compile time: the token sets the parser states
-/// expect are constants, so reading a token builds none (a `Vec` each was
-/// an allocation per token read, ADR 0014) and the recursive parse's frames
-/// hold a slice, not a set (ADR 0012's depth floor).
-const fn cat<const N: usize>(parts: &[&[T]]) -> [T; N] {
-    let mut out = [NOT; N];
-    let (mut at, mut i) = (0, 0);
-    while i < parts.len() {
-        let part = parts[i];
-        let mut j = 0;
-        while j < part.len() {
-            out[at] = part[j];
-            at += 1;
-            j += 1;
-        }
-        i += 1;
-    }
-    assert!(at == N, "a token set's length is the sum of its parts");
-    out
+/// The tree's kinds for the toolkit: its end, its error node and its trivia.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "MAX_DEPTH is 200: it fits a u32"
+)]
+pub(crate) const GRAMMAR: Grammar = Grammar {
+    eof: K::Eof.raw(),
+    error: K::Error.raw(),
+    trivia: K::set(&[K::Whitespace]),
+    max_depth: MAX_DEPTH as u32,
+};
+
+/// The first error: what the reference checker says, and the byte offset it
+/// says it at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParseError {
+    pub(crate) message: String,
+    pub(crate) pos: usize,
 }
 
-/// What may follow a term besides another term, `AND` and `OR`.
-#[derive(Clone, Copy)]
-enum AfterTerm {
-    /// Nothing else.
-    Plain,
-    /// A field term's operators and `IN`, after its field name.
-    FieldOperator,
-    /// `.`, after a table name.
-    Dot,
+type Read<T> = Result<T, ParseError>;
+
+fn fail<T>(message: impl Into<String>, pos: usize) -> Read<T> {
+    Err(ParseError {
+        message: message.into(),
+        pos,
+    })
 }
 
-const AFTER_TERM_TOP: [T; 16] = cat(&[&[AND, OR], &UNARY, &CLAUSES, &STATEMENT_END]);
-const AFTER_TERM_GROUP: [T; 8] = cat(&[&[AND, OR], &UNARY, &[RPAREN]]);
-const AFTER_TERM_TOP_OPERATOR: [T; 25] = cat(&[&AFTER_TERM_TOP, &FIELD_OPERATORS, &[IN]]);
-const AFTER_TERM_GROUP_OPERATOR: [T; 17] = cat(&[&AFTER_TERM_GROUP, &FIELD_OPERATORS, &[IN]]);
-const AFTER_TERM_TOP_DOT: [T; 17] = cat(&[&AFTER_TERM_TOP, &[DOT]]);
-const AFTER_TERM_GROUP_DOT: [T; 9] = cat(&[&AFTER_TERM_GROUP, &[DOT]]);
-
-/// The tokens valid after a term: another term, `AND`, `OR`, and what ends
-/// the filter (`)` in a group; a clause or the statement's end elsewhere).
-fn after_term(top: bool, more: AfterTerm) -> &'static [T] {
-    match (top, more) {
-        (true, AfterTerm::Plain) => &AFTER_TERM_TOP,
-        (false, AfterTerm::Plain) => &AFTER_TERM_GROUP,
-        (true, AfterTerm::FieldOperator) => &AFTER_TERM_TOP_OPERATOR,
-        (false, AfterTerm::FieldOperator) => &AFTER_TERM_GROUP_OPERATOR,
-        (true, AfterTerm::Dot) => &AFTER_TERM_TOP_DOT,
-        (false, AfterTerm::Dot) => &AFTER_TERM_GROUP_DOT,
-    }
+/// A query's tree, its parse and its first error.
+pub(crate) struct Parsed {
+    pub(crate) root: SyntaxNode,
+    pub(crate) parse: Parse,
+    pub(crate) error: Option<ParseError>,
 }
-
-/// The tokens valid after a clause: its own (the first part), then another
-/// clause or the statement's end.
-const AFTER_CLAUSE: [T; 9] = cat(&[&CLAUSES, &STATEMENT_END]);
-const AFTER_CLAUSE_COMMA: [T; 10] = cat(&[&[COMMA], &AFTER_CLAUSE]);
-const AFTER_CLAUSE_COMMA_AS: [T; 11] = cat(&[&[COMMA, AS], &AFTER_CLAUSE]);
-const AFTER_CLAUSE_ORDER: [T; 12] = cat(&[&[ASC, DESC, COMMA], &AFTER_CLAUSE]);
-const AFTER_CLAUSE_CALL: [T; 12] = cat(&[&[LPAREN, COMMA, AS], &AFTER_CLAUSE]);
-/// After `FROM` and its table: a filter, or what follows a clause.
-const AFTER_FROM: [T; 14] = cat(&[&UNARY, &AFTER_CLAUSE]);
-
-/// What starts a statement (`FOREACH` too at the top level), and in a
-/// `FOREACH` body, the `]` that ends it.
-const STATEMENT_START: [T; 12] = cat(&[&UNARY, &CLAUSES]);
-const STATEMENT_START_TOP: [T; 13] = cat(&[&STATEMENT_START, &[FOREACH]]);
-const FOREACH_BODY: [T; 13] = cat(&[&STATEMENT_START, &[RBRACKET]]);
-
-/// A field value, and after `:` or `=`, a comparison too.
-const VALUE_OR_COMPARISON: [T; 11] = cat(&[&VALUE, &COMPARISONS]);
-
-/// The length of the number `text` starts with: `[+-]?[0-9]+(\.[0-9]+)?`.
-pub(crate) fn number_len(text: &[u8]) -> usize {
-    let digits = |s: &[u8]| s.iter().take_while(|b| b.is_ascii_digit()).count();
-    let sign = usize::from(matches!(text.first(), Some(b'+' | b'-')));
-    let rest = text.get(sign..).unwrap_or_default();
-    let whole = digits(rest);
-    if whole == 0 {
-        return 0;
-    }
-    let mut len = sign + whole;
-    if text.get(len) == Some(&b'.') {
-        let fraction = digits(text.get(len + 1..).unwrap_or_default());
-        if fraction > 0 {
-            len += 1 + fraction;
-        }
-    }
-    len
-}
-
-fn ident_len(text: &[u8]) -> usize {
-    let start = |b: &u8| b.is_ascii_alphabetic() || *b == b'_';
-    let part = |s: &[u8]| {
-        if !s.first().is_some_and(start) {
-            return 0;
-        }
-        s.iter()
-            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_' || **b == b'-')
-            .count()
-    };
-    let mut len = part(text);
-    if len == 0 {
-        return 0;
-    }
-    while text.get(len) == Some(&b'.') {
-        let more = part(text.get(len + 1..).unwrap_or_default());
-        if more == 0 {
-            break;
-        }
-        len += 1 + more;
-    }
-    len
-}
-
-/// The length of a run of characters none of which is in `stop` (or ASCII
-/// whitespace).
-fn run_len(text: &str, stop: &[u8]) -> usize {
-    text.bytes()
-        .take_while(|b| !b.is_ascii_whitespace() && *b != 0x0b && !stop.contains(b))
-        .count()
-}
-
-/// How long a match of `t` at the start of `rest` is (`0`: none). `string`
-/// is the current piece, closed or not.
-fn match_len(t: T, rest: &str, string: Option<usize>) -> usize {
-    let bytes = rest.as_bytes();
-    match t {
-        T::Kw(k) | T::Lit(k) => {
-            let head = bytes.get(..k.len()).unwrap_or_default();
-            if head.eq_ignore_ascii_case(k.as_bytes()) {
-                k.len()
-            } else {
-                0
-            }
-        }
-        T::Str => string.unwrap_or(0),
-        T::Num => number_len(bytes),
-        T::Ident => ident_len(bytes),
-        T::Bare => run_len(rest, b"()[]{},\"'|=<>!"),
-        T::Text => run_len(rest, b"()[]{},\"'|=<>!:"),
-        T::Bound => run_len(rest, b"]}\"'"),
-    }
-}
-
-/// The token tree-sitter reads at the current piece where `valid` are the
-/// tokens its state expects, and where it ends.
-fn next(p: &Parser<'_>, valid: &[T]) -> Option<(T, TextSize)> {
-    let range = p.current_range()?;
-    let rest = p.source().get(usize::from(range.start())..)?;
-    let string = (p.nth(0) == K::String.raw()).then(|| usize::from(range.len()));
-    let mut best: Option<(T, usize)> = None;
-    for &t in valid {
-        let len = match_len(t, rest, string);
-        if len == 0 {
-            continue;
-        }
-        if best.is_none_or(|(b, l)| len > l || (len == l && t.rank() < b.rank())) {
-            best = Some((t, len));
-        }
-    }
-    let (t, len) = best?;
-    Some((t, range.start() + TextSize::try_from(len).ok()?))
-}
-
-/// Whether the token at the current piece, among `valid`, is `t`.
-fn at(p: &Parser<'_>, valid: &[T], t: T) -> bool {
-    next(p, valid).is_some_and(|(found, _)| found == t)
-}
-
-/// Consumes the token `t` that ends at `end`: its pieces, under one node
-/// unless it is one piece of its own kind.
-fn take(p: &mut Parser<'_>, t: T, end: TextSize) {
-    let kind = match t {
-        T::Kw(_) => Some(K::Keyword),
-        T::Lit("==") => Some(K::EqEq),
-        T::Lit("<=") => Some(K::LtEq),
-        T::Lit(">=") => Some(K::GtEq),
-        T::Lit("!=") => Some(K::NotEqual),
-        T::Lit(_) | T::Str => None,
-        T::Num => Some(K::Number),
-        T::Ident => Some(K::Identifier),
-        T::Bare => Some(K::BareWord),
-        T::Text => Some(K::TextWord),
-        T::Bound => Some(K::Bound),
-    };
-    let m = kind.map(|_| p.start());
-    while p.current_range().is_some_and(|r| r.end() <= end) {
-        p.bump();
-    }
-    if let (Some(m), Some(kind)) = (m, kind) {
-        m.complete(p, kind.raw());
-    }
-}
-
-/// Consumes the token among `valid` if it is `t`.
-fn eat(p: &mut Parser<'_>, valid: &[T], t: T) -> bool {
-    match next(p, valid) {
-        Some((found, end)) if found == t => {
-            take(p, t, end);
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Consumes one of `wanted` (read among `wanted`), or records `message`.
-fn expect(p: &mut Parser<'_>, wanted: &[T], message: &str) -> Option<T> {
-    if let Some((t, end)) = next(p, wanted) {
-        take(p, t, end);
-        Some(t)
-    } else {
-        p.error(message);
-        None
-    }
-}
-
-/// An identifier wrapped in `kind`, or an error.
-fn name(p: &mut Parser<'_>, kind: K, message: &str) {
-    if let Some((T::Ident, end)) = next(p, &[T::Ident]) {
-        let m = p.start();
-        take(p, T::Ident, end);
-        m.complete(p, kind.raw());
-    } else {
-        p.error(message);
-    }
-}
-
-/// A tree and its parse.
-pub(crate) type Parsed = (SyntaxNode, Parse);
 
 /// The parse of `source`, shared by the queries on one text: the last parse
 /// on this thread is kept.
@@ -350,411 +102,970 @@ pub(crate) fn parse_memo(source: &str) -> Rc<Parsed> {
     LAST.with(|last| last.get(source, parse))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The parses on this thread: [`parses`].
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many texts were parsed on this thread (a work count, ADR 0014 §7).
+#[cfg(test)]
+pub(crate) fn parses() -> usize {
+    PARSES.get()
+}
+
 /// Parses `source`.
 pub(crate) fn parse(source: &str) -> Parsed {
-    let grammar = Grammar {
-        eof: K::Eof.raw(),
-        error: K::Error.raw(),
-        trivia: K::set(&[K::Whitespace]),
-        max_depth: MAX_DEPTH,
-    };
-    let input = Input::new(source, lex(source), grammar);
-    let mut p = Parser::new(&input);
-    source_file(&mut p);
-    let parse = build(&input, p.finish());
-    (SyntaxNode::new_root(parse.green.clone()), parse)
+    #[cfg(test)]
+    PARSES.set(PARSES.get() + 1);
+    let mut r = Reader::new(source);
+    r.start(Some(K::SourceFile));
+    let error = r.top().err();
+    if let Some(err) = &error {
+        r.events.push(Event::Error {
+            kind: ErrorKind::Syntax,
+            message: err.message.clone(),
+            expected: TokenSet::EMPTY,
+            says_expected: false,
+        });
+        r.unread();
+    }
+    r.gap(source.len());
+    while let Some(&(_, kind)) = r.open.last() {
+        match kind {
+            Some(kind) => r.complete(kind),
+            None => r.abandon(),
+        }
+    }
+    let input = Input::new(source, r.lexemes, GRAMMAR);
+    let parse = build(&input, r.events);
+    Parsed {
+        root: SyntaxNode::new_root(parse.green.clone()),
+        parse,
+        error,
+    }
 }
 
 /// `source`'s tree and its errors as text, for snapshots.
 #[must_use]
 pub fn debug_parse(source: &str) -> String {
-    let (root, parse) = parse(source);
-    let mut out = debug_tree(&root, K::name);
-    let errors = debug_errors(&parse.errors, |k| K::from_raw(k).name());
-    if !errors.is_empty() {
+    let parsed = parse(source);
+    let mut out = debug_tree(&parsed.root, K::name);
+    let errors = debug_errors(&parsed.parse.errors, |k| K::from_raw(k).name());
+    if let Some(err) = &parsed.error {
+        out.push_str("errors:\n");
+        out.push_str(&format!("{}: {}\n", err.pos, err.message));
+    } else if !errors.is_empty() {
         out.push_str("errors:\n");
         out.push_str(&errors);
     }
     out
 }
 
-// ---------------------------------------------------------------------------
-// The grammar.
-
-fn source_file(p: &mut Parser<'_>) {
-    let m = p.start();
-    if !p.at_eof() {
-        statement_or_foreach(p);
-    }
-    while !p.at_eof() {
-        if eat(p, &[PIPE], PIPE) {
-            statement_or_foreach(p);
-            continue;
-        }
-        // What cannot continue a statement: skip a piece, and read on.
-        p.err_and_bump("unexpected");
-        if next(p, &STATEMENT_START_TOP).is_some() {
-            statement_or_foreach(p);
-        }
-    }
-    m.complete(p, K::SourceFile.raw());
-}
-
-fn statement_or_foreach(p: &mut Parser<'_>) {
-    match next(p, &STATEMENT_START_TOP) {
-        Some((FOREACH, _)) => foreach(p),
-        Some(_) => statement(p),
-        None => p.error("expected a statement"),
-    }
-}
-
-fn foreach(p: &mut Parser<'_>) {
-    let m = p.start();
-    eat(p, &[FOREACH], FOREACH);
-    name(p, K::FieldName, "expected a field");
-    if expect(p, &[LBRACKET], "missing `[`").is_some() {
-        if next(p, &FOREACH_BODY).is_some_and(|(t, _)| t != RBRACKET) {
-            statement(p);
-        }
-        expect(p, &[RBRACKET], "missing `]`");
-        if at(p, &[LIMIT, PIPE], LIMIT) {
-            limit(p);
-        }
-    }
-    m.complete(p, K::ForeachStatement.raw());
-}
-
-/// A filter then clauses, or clauses alone.
-fn statement(p: &mut Parser<'_>) {
-    let m = p.start();
-    if next(p, &STATEMENT_START).is_some_and(|(t, _)| UNARY.contains(&t)) {
-        filter(p, true);
-    }
-    while let Some((t, _)) = next(p, &AFTER_CLAUSE) {
-        if !CLAUSES.contains(&t) {
-            break;
-        }
-        clause(p, t);
-    }
-    m.complete(p, K::Statement.raw());
-}
-
-fn clause(p: &mut Parser<'_>, t: T) {
-    let m = p.start();
-    eat(p, &CLAUSES, t);
-    let kind = match t {
-        T::Kw("SELECT") => {
-            eat(p, &[DISTINCT, STAR, T::Ident], DISTINCT);
-            loop {
-                column(p);
-                if !eat(p, &AFTER_CLAUSE_COMMA_AS, COMMA) {
-                    break;
-                }
-            }
-            K::SelectClause
-        }
-        T::Kw("FROM") => {
-            name(p, K::TableName, "expected a table");
-            if next(p, &AFTER_FROM).is_some_and(|(t, _)| UNARY.contains(&t)) {
-                filter(p, true);
-            }
-            K::FromClause
-        }
-        T::Kw("WHERE") => {
-            filter(p, true);
-            K::WhereClause
-        }
-        T::Kw("AS") => {
-            name(p, K::TableName, "expected a table");
-            K::AsClause
-        }
-        T::Kw("GROUP-BY") => {
-            loop {
-                name(p, K::FieldName, "expected a field");
-                if !eat(p, &AFTER_CLAUSE_COMMA, COMMA) {
-                    break;
-                }
-            }
-            K::GroupByClause
-        }
-        T::Kw("ORDER-BY") => {
-            loop {
-                name(p, K::FieldName, "expected a field");
-                if let Some((t @ (ASC | DESC), end)) = next(p, &AFTER_CLAUSE_ORDER) {
-                    take(p, t, end);
-                }
-                if !eat(p, &AFTER_CLAUSE_COMMA, COMMA) {
-                    break;
-                }
-            }
-            K::OrderByClause
-        }
-        _ => {
-            expect(p, &[T::Num], "expected a number");
-            K::LimitClause
-        }
-    };
-    m.complete(p, kind.raw());
-}
-
-fn limit(p: &mut Parser<'_>) {
-    let m = p.start();
-    eat(p, &[LIMIT], LIMIT);
-    expect(p, &[T::Num], "expected a number");
-    m.complete(p, K::LimitClause.raw());
-}
-
-/// `*`, a field or an aggregate, then `AS alias`.
-fn column(p: &mut Parser<'_>) {
-    let m = p.start();
-    match next(p, &[STAR, T::Ident]) {
-        Some((STAR, end)) => take(p, STAR, end),
-        Some((T::Ident, end)) => {
-            let inner = p.start();
-            take(p, T::Ident, end);
-            if at(p, &AFTER_CLAUSE_CALL, LPAREN) {
-                arguments(p, &[STAR, T::Ident, T::Str, T::Bare], true);
-                inner.complete(p, K::Aggregate.raw());
-            } else {
-                inner.complete(p, K::FieldName.raw());
-            }
-        }
-        _ => p.error("expected a column"),
-    }
-    if eat(p, &AFTER_CLAUSE_COMMA_AS, AS) {
-        name(p, K::Alias, "expected a name");
-    }
-    m.complete(p, K::Column.raw());
-}
-
-/// `(` arguments `)`: of a call (`fields` false) or an aggregate, whose
-/// identifiers are fields.
-fn arguments(p: &mut Parser<'_>, args: &[T], fields: bool) {
-    eat(p, &[LPAREN], LPAREN);
-    let mut first = args.to_vec();
-    first.push(RPAREN);
-    if eat(p, &first, RPAREN) {
-        return;
-    }
-    loop {
-        match next(p, args) {
-            Some((T::Ident, end)) if fields => {
-                let m = p.start();
-                take(p, T::Ident, end);
-                m.complete(p, K::FieldName.raw());
-            }
-            Some((t, end)) => take(p, t, end),
-            None => {
-                p.error("expected an argument");
-                return;
-            }
-        }
-        if !eat(p, &[COMMA, RPAREN], COMMA) {
-            break;
-        }
-    }
-    expect(p, &[RPAREN], "missing `)`");
-}
-
-fn filter(p: &mut Parser<'_>, top: bool) {
-    let m = p.start();
-    expression(p, top);
-    m.complete(p, K::Filter.raw());
-}
-
-fn expression(p: &mut Parser<'_>, top: bool) {
-    let m = p.start();
-    and_chain(p, top);
-    let mut chained = false;
-    while eat(p, after_term(top, AfterTerm::Plain), OR) {
-        and_chain(p, top);
-        chained = true;
-    }
-    if chained {
-        m.complete(p, K::OrExpression.raw());
-    } else {
-        m.abandon(p);
-    }
-}
-
-/// Terms joined by `AND`, or side by side.
-fn and_chain(p: &mut Parser<'_>, top: bool) {
-    let m = p.start();
-    unary(p, top);
-    let mut chained = false;
-    loop {
-        match next(p, after_term(top, AfterTerm::Plain)) {
-            Some((AND, end)) => {
-                take(p, AND, end);
-                unary(p, top);
-            }
-            Some((t, _)) if UNARY.contains(&t) => unary(p, top),
-            _ => break,
-        }
-        chained = true;
-    }
-    if chained {
-        m.complete(p, K::AndExpression.raw());
-    } else {
-        m.abandon(p);
-    }
-}
-
-/// `NOT` (any number) then a term, as one node.
-fn unary(p: &mut Parser<'_>, top: bool) {
-    if !at(p, &UNARY, NOT) {
-        primary(p, top);
-        return;
-    }
-    let m = p.start();
-    while eat(p, &UNARY, NOT) {}
-    primary(p, top);
-    m.complete(p, K::NotExpression.raw());
-}
-
-fn primary(p: &mut Parser<'_>, top: bool) {
-    match next(p, &UNARY) {
-        Some((LPAREN, _)) => group(p),
-        Some((t @ (T::Str | T::Text), end)) => {
-            let m = p.start();
-            take(p, t, end);
-            m.complete(p, K::FreeText.raw());
-        }
-        Some((T::Ident, end)) => {
-            let m = p.start();
-            let field = p.start();
-            take(p, T::Ident, end);
-            match next(p, after_term(top, AfterTerm::FieldOperator)) {
-                Some((op, end)) if FIELD_OPERATORS.contains(&op) => {
-                    field.complete(p, K::FieldName.raw());
-                    take(p, op, end);
-                    field_value(p, op, top);
-                    m.complete(p, K::FieldTerm.raw());
-                }
-                Some((IN, end)) => {
-                    field.complete(p, K::FieldName.raw());
-                    take(p, IN, end);
-                    context_table(p, top);
-                    m.complete(p, K::ContextTerm.raw());
-                }
-                Some((LPAREN, _)) => {
-                    field.abandon(p);
-                    arguments(p, &SCALAR, false);
-                    m.complete(p, K::Call.raw());
-                }
-                _ => {
-                    field.abandon(p);
-                    m.complete(p, K::FreeText.raw());
-                }
-            }
-        }
-        _ => p.error("expected a term"),
-    }
-}
-
-fn group(p: &mut Parser<'_>) {
-    if !p.enter() {
-        return;
-    }
-    let m = p.start();
-    eat(p, &[LPAREN], LPAREN);
-    expression(p, false);
-    expect(p, &[RPAREN], "missing `)`");
-    m.complete(p, K::Group.raw());
-    p.exit();
-}
-
-/// What follows a field term's operator `op`.
-fn field_value(p: &mut Parser<'_>, op: T, top: bool) {
-    let comparison = |p: &mut Parser<'_>| {
-        expect(p, &[T::Num, T::Str, T::Bare, T::Ident], "expected a value");
-    };
-    if COMPARISONS.contains(&op) {
-        comparison(p);
-        return;
-    }
-    let valid: &[T] = if matches!(op, T::Lit(":" | "=")) {
-        &VALUE_OR_COMPARISON
-    } else {
-        &VALUE
-    };
-    match next(p, valid) {
-        Some((cmp, end)) if COMPARISONS.contains(&cmp) => {
-            take(p, cmp, end);
-            comparison(p);
-        }
-        Some((LPAREN, _)) => list(p),
-        Some((LBRACKET | LBRACE, _)) => range(p),
-        Some((T::Ident, end)) => {
-            let m = p.start();
-            take(p, T::Ident, end);
-            if at(p, after_term(top, AfterTerm::Plain), LPAREN) {
-                arguments(p, &SCALAR, false);
-                m.complete(p, K::Call.raw());
-            } else {
-                m.abandon(p);
-            }
-        }
-        Some((t, end)) => take(p, t, end),
-        None => p.error("expected a value"),
-    }
-}
-
-fn list(p: &mut Parser<'_>) {
-    let m = p.start();
-    eat(p, &[LPAREN], LPAREN);
-    loop {
-        if expect(p, &SCALAR, "expected a value").is_none() {
-            break;
-        }
-        if !eat(p, &[COMMA, RPAREN], COMMA) {
-            expect(p, &[RPAREN], "missing `)`");
-            break;
-        }
-    }
-    m.complete(p, K::List.raw());
-}
-
-fn range(p: &mut Parser<'_>) {
-    let m = p.start();
-    let open = expect(p, &[LBRACKET, LBRACE], "expected a range");
-    let low = expect(p, &[T::Str, T::Bound], "expected a bound");
-    // `[10.0.0.0/8]`: a CIDR block.
-    let block = open == Some(LBRACKET) && low == Some(T::Bound);
-    let after_low: &[T] = if block { &[TO, RBRACKET] } else { &[TO] };
-    if low.is_some() && !(block && eat(p, after_low, RBRACKET)) {
-        if eat(p, after_low, TO) {
-            if expect(p, &[T::Str, T::Bound], "expected a bound").is_some() {
-                expect(p, &[RBRACKET, RBRACE], "missing `]`");
-            }
-        } else {
-            p.error("expected `TO`");
-        }
-    }
-    m.complete(p, K::Range.raw());
-}
-
-/// `"Table"` then `."Column"`, after `IN`.
-fn context_table(p: &mut Parser<'_>, top: bool) {
-    let table = |p: &mut Parser<'_>| {
-        if let Some((T::Str, end)) = next(p, &[T::Str]) {
-            let m = p.start();
-            take(p, T::Str, end);
-            m.complete(p, K::ContextTable.raw());
-            true
-        } else {
-            p.error("expected a context table");
-            false
-        }
-    };
-    if table(p) && eat(p, after_term(top, AfterTerm::Dot), DOT) {
-        table(p);
-    }
-}
-
-/// Whether the parser found a syntax error in `source`. Not the verdict of
-/// the analysis (that is [`check`](mod@crate::check)): whether the tree is clean.
+/// Whether the tree has an error in `source`: the parse error the analysis
+/// reports, under the `search` profile.
 #[must_use]
 pub fn tree_has_error(source: &str) -> bool {
-    !parse_memo(source).1.errors.is_empty()
+    !parse_memo(source).parse.errors.is_empty()
+}
+
+fn range(start: usize, end: usize) -> TextRange {
+    let size = |n: usize| TextSize::from(u32::try_from(n).unwrap_or(u32::MAX));
+    TextRange::new(size(start), size(end))
+}
+
+/// The kind of a punctuation character's token.
+fn punctuation(ch: char) -> K {
+    match ch {
+        '(' => K::LParen,
+        ')' => K::RParen,
+        '[' => K::LBracket,
+        ']' => K::RBracket,
+        '{' => K::LBrace,
+        '}' => K::RBrace,
+        ',' => K::Comma,
+        '|' => K::Pipe,
+        '.' => K::Dot,
+        '*' => K::Star,
+        _ => K::Other,
+    }
+}
+
+/// The kind of a field operator's token.
+fn operator(op: &str) -> K {
+    match op {
+        "==" => K::EqEq,
+        "<=" => K::LtEq,
+        ">=" => K::GtEq,
+        "!=" => K::NotEqual,
+        ":" => K::Colon,
+        "=" => K::Eq,
+        "<" => K::Lt,
+        _ => K::Gt,
+    }
+}
+
+/// A word at the cursor: text, start, end.
+type Word<'a> = (&'a str, usize, usize);
+
+/// The grammar's cursor over the text, and what it records.
+struct Reader<'a> {
+    text: &'a str,
+    pos: usize,
+    depth: usize,
+    events: Vec<Event>,
+    lexemes: Vec<Lexeme>,
+    /// The end of the last lexeme recorded.
+    covered: usize,
+    /// Each open node's start event, and its kind; `None` for a node that
+    /// is one only if it gets a second operand (an `OR` or `AND` chain).
+    open: Vec<(usize, Option<K>)>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(text: &'a str) -> Self {
+        Reader {
+            text,
+            pos: 0,
+            depth: 0,
+            events: Vec::new(),
+            lexemes: Vec::new(),
+            covered: 0,
+            open: Vec::new(),
+        }
+    }
+
+    // -- the tree -------------------------------------------------------------
+
+    fn start(&mut self, kind: Option<K>) {
+        self.open.push((self.events.len(), kind));
+        self.events.push(Event::Start {
+            kind: kind.unwrap_or(K::Error).raw(),
+            forward_parent: None,
+        });
+    }
+
+    /// Closes the innermost open node as `kind`.
+    fn complete(&mut self, kind: K) {
+        if let Some((at, _)) = self.open.pop() {
+            if let Some(Event::Start { kind: k, .. }) = self.events.get_mut(at) {
+                *k = kind.raw();
+            }
+            self.events.push(Event::Finish);
+        }
+    }
+
+    /// Makes the innermost open node one of `kind`: an `AND` or `OR` chain
+    /// once it has its second operand, so an error inside it is inside it.
+    fn commit(&mut self, kind: K) {
+        if let Some(last) = self.open.last_mut() {
+            last.1 = Some(kind);
+        }
+    }
+
+    /// Drops the innermost open node: its tokens go to its parent.
+    fn abandon(&mut self) {
+        if let Some((at, _)) = self.open.pop()
+            && let Some(event) = self.events.get_mut(at)
+        {
+            *event = Event::Tombstone;
+        }
+    }
+
+    /// The blanks up to `to` as trivia.
+    fn gap(&mut self, to: usize) {
+        if to > self.covered {
+            debug_assert!(
+                span(self.text, self.covered, to)
+                    .chars()
+                    .all(char::is_whitespace),
+                "only blanks between tokens: {:?}",
+                span(self.text, self.covered, to)
+            );
+            self.lexemes.push(Lexeme {
+                kind: K::Whitespace.raw(),
+                range: range(self.covered, to),
+            });
+            self.covered = to;
+        }
+    }
+
+    /// A token of `kind` over `start..end`.
+    fn token(&mut self, kind: K, start: usize, end: usize) {
+        self.gap(start);
+        self.lexemes.push(Lexeme {
+            kind: kind.raw(),
+            range: range(start, end),
+        });
+        self.events.push(Event::Token { kind: kind.raw() });
+        self.covered = end;
+    }
+
+    /// The text from the last token on, in an error node, cut into the
+    /// context-free lexer's pieces.
+    fn unread(&mut self) {
+        self.start(Some(K::Error));
+        let from = self.covered;
+        for piece in lex(tail(self.text, from)) {
+            let kind = K::from_raw(piece.kind);
+            let (start, end) = (
+                from + usize::from(piece.range.start()),
+                from + usize::from(piece.range.end()),
+            );
+            if kind == K::Whitespace {
+                // The lexer's blanks, a byte-order mark first among them.
+                self.lexemes.push(Lexeme {
+                    kind: K::Whitespace.raw(),
+                    range: range(start, end),
+                });
+                self.covered = end;
+            } else {
+                self.token(kind, start, end);
+            }
+        }
+        self.pos = self.text.len();
+        self.complete(K::Error);
+    }
+
+    /// A name over `start..end`, in a node of `kind`.
+    fn name(&mut self, kind: K, start: usize, end: usize) {
+        self.start(Some(kind));
+        self.token(K::Word, start, end);
+        self.complete(kind);
+        self.pos = end;
+    }
+
+    // -- low level ------------------------------------------------------------
+
+    fn rest(&self) -> &'a str {
+        tail(self.text, self.pos.min(self.text.len()))
+    }
+
+    fn ws(&mut self) {
+        let rest = self.rest();
+        let trimmed = rest.trim_start_matches(char::is_whitespace);
+        self.pos += rest.len() - trimmed.len();
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        self.ws();
+        self.rest().chars().next()
+    }
+
+    fn at_end(&mut self) -> bool {
+        self.ws();
+        self.pos >= self.text.len()
+    }
+
+    fn char_at(&self, at: usize) -> Option<char> {
+        self.text.get(at..).and_then(|s| s.chars().next())
+    }
+
+    /// The identifier-like word at the cursor (`GROUP-BY` and `ORDER-BY` are
+    /// one word).
+    fn word_at(&mut self) -> Option<Word<'a>> {
+        self.ws();
+        let end =
+            hyphen_word_end(self.text, self.pos).or_else(|| ident_end(self.text, self.pos))?;
+        Some((span(self.text, self.pos, end), self.pos, end))
+    }
+
+    /// A field name at the cursor, `-` included (`c-uri`); GROUP-BY and
+    /// ORDER-BY stay keywords.
+    fn column_at(&mut self) -> Option<Word<'a>> {
+        self.ws();
+        if hyphen_word_end(self.text, self.pos).is_some() {
+            return None;
+        }
+        let end = field_end(self.text, self.pos)?;
+        Some((span(self.text, self.pos, end), self.pos, end))
+    }
+
+    fn keyword_at(&mut self, words: &[&str]) -> Option<Word<'a>> {
+        let w = self.word_at()?;
+        if !words.iter().any(|k| w.0.eq_ignore_ascii_case(k)) {
+            return None;
+        }
+        match self.char_at(w.2) {
+            Some(c) if c.is_alphanumeric() || c == '_' || c == '.' => None,
+            _ => Some(w),
+        }
+    }
+
+    fn take_keyword(&mut self, words: &[&str]) -> Option<Word<'a>> {
+        let w = self.keyword_at(words)?;
+        self.token(K::Keyword, w.1, w.2);
+        self.pos = w.2;
+        Some(w)
+    }
+
+    fn expect(&mut self, ch: char) -> Read<usize> {
+        self.ws();
+        if !self.rest().starts_with(ch) {
+            return fail(format!("expected `{ch}`"), self.pos);
+        }
+        let start = self.pos;
+        self.token(punctuation(ch), start, start + ch.len_utf8());
+        self.pos += ch.len_utf8();
+        Ok(start)
+    }
+
+    /// A quoted string at the cursor.
+    fn string(&mut self) -> Read<()> {
+        self.ws();
+        let start = self.pos;
+        let Some(end) = string_end(self.text, start) else {
+            return fail("unterminated string", start);
+        };
+        self.token(K::String, start, end);
+        self.pos = end;
+        Ok(())
+    }
+
+    fn deeper(&mut self) -> Read<()> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return fail(format!("nesting deeper than {MAX_DEPTH} levels"), self.pos);
+        }
+        Ok(())
+    }
+
+    // -- entry ----------------------------------------------------------------
+
+    fn top(&mut self) -> Read<()> {
+        if self.at_end() {
+            // An empty search queries every log; an empty sequence query is
+            // the `rule` profile's error (`crate::check`).
+            return Ok(());
+        }
+        if self.rest().starts_with('/') {
+            self.unread();
+            return Ok(());
+        }
+        if self.looks_advanced() {
+            self.advanced()?;
+        } else {
+            self.start(Some(K::Filter));
+            self.or_expr(&[])?;
+            self.complete(K::Filter);
+        }
+        if !self.at_end() {
+            let c = self.rest().chars().next().unwrap_or(' ');
+            return fail(format!("unexpected `{c}`"), self.pos);
+        }
+        Ok(())
+    }
+
+    /// The advanced form: it opens with SELECT, WHERE, FROM, or FOREACH, or
+    /// has a pipe, a GROUP-BY, an ORDER-BY, a statement `AS name`, or a
+    /// trailing `LIMIT <n>` outside strings and brackets, each a whole word.
+    fn looks_advanced(&mut self) -> bool {
+        if self
+            .keyword_at(&["SELECT", "WHERE", "FROM", "FOREACH"])
+            .is_some()
+        {
+            return true;
+        }
+        let text = self.text;
+        let mut depth: i64 = 0;
+        let mut previous: Option<char> = None;
+        let mut chars = text.char_indices();
+        while let Some((i, ch)) = chars.next() {
+            if ch == '"' || ch == '\'' {
+                // Skip the string; a backslash skips the next character.
+                let mut last = ch;
+                while let Some((_, c)) = chars.next() {
+                    last = c;
+                    if c == '\\' {
+                        if let Some((_, escaped)) = chars.next() {
+                            last = escaped;
+                        }
+                        continue;
+                    }
+                    if c == ch {
+                        break;
+                    }
+                }
+                previous = Some(last);
+                continue;
+            }
+            match ch {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                '|' if depth == 0 => return true,
+                _ if depth == 0
+                    && previous.is_none_or(|p| {
+                        !(p.is_alphanumeric() || p == '_' || p == '.' || p == '-')
+                    })
+                    && (hyphen_word_end(text, i).is_some()
+                        || trailing_limit(tail(text, i))
+                        || (i > 0 && statement_alias(tail(text, i)))) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            previous = Some(ch);
+        }
+        false
+    }
+
+    // -- filter ---------------------------------------------------------------
+
+    fn at_stop(&mut self, stop: &[&str]) -> bool {
+        if self.at_end() {
+            return true;
+        }
+        if matches!(self.peek(), Some(')' | ']' | '|')) {
+            return true;
+        }
+        !stop.is_empty() && self.keyword_at(stop).is_some()
+    }
+
+    fn or_expr(&mut self, stop: &[&str]) -> Read<()> {
+        self.start(None);
+        self.and_expr(stop)?;
+        let mut chained = false;
+        while self.take_keyword(&["OR"]).is_some() {
+            self.commit(K::OrExpression);
+            self.and_expr(stop)?;
+            chained = true;
+        }
+        if chained {
+            self.complete(K::OrExpression);
+        } else {
+            self.abandon();
+        }
+        Ok(())
+    }
+
+    /// Terms joined by `AND`, or side by side.
+    fn and_expr(&mut self, stop: &[&str]) -> Read<()> {
+        self.start(None);
+        self.unary()?;
+        let mut chained = false;
+        loop {
+            if self.take_keyword(&["AND"]).is_some() {
+                self.commit(K::AndExpression);
+                self.unary()?;
+            } else if self.at_stop(stop) || self.keyword_at(&["OR"]).is_some() {
+                break;
+            } else {
+                self.commit(K::AndExpression);
+                self.unary()?;
+            }
+            chained = true;
+        }
+        if chained {
+            self.complete(K::AndExpression);
+        } else {
+            self.abandon();
+        }
+        Ok(())
+    }
+
+    /// `NOT` then a term, one node a `NOT`.
+    fn unary(&mut self) -> Read<()> {
+        self.deeper()?;
+        if self.keyword_at(&["NOT"]).is_some() {
+            self.start(Some(K::NotExpression));
+            self.take_keyword(&["NOT"]);
+            self.unary()?;
+            self.complete(K::NotExpression);
+        } else {
+            self.primary()?;
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn primary(&mut self) -> Read<()> {
+        if self.peek() == Some('(') {
+            self.start(Some(K::Group));
+            self.expect('(')?;
+            self.or_expr(&[])?;
+            self.expect(')')?;
+            self.complete(K::Group);
+            return Ok(());
+        }
+        self.term()
+    }
+
+    fn term(&mut self) -> Read<()> {
+        if self.at_end() {
+            return fail("expected a term", self.pos);
+        }
+        let ch = self.rest().chars().next().unwrap_or(' ');
+        if ch == '"' || ch == '\'' {
+            self.start(Some(K::FreeText));
+            self.string()?;
+            self.complete(K::FreeText);
+            return Ok(());
+        }
+        if ch == '*'
+            && self
+                .char_at(self.pos + 1)
+                .is_none_or(|c| c.is_whitespace() || c == ')')
+        {
+            self.start(Some(K::FreeText));
+            self.token(K::Star, self.pos, self.pos + 1);
+            self.pos += 1;
+            self.complete(K::FreeText);
+            return Ok(());
+        }
+        if let Some(end) = field_end(self.text, self.pos) {
+            let name = span(self.text, self.pos, end);
+            let after = tail(self.text, end).trim_start();
+            if name.contains('-') && starts_with_operator(after) {
+                return self.field_term(self.pos, end);
+            }
+            if name.contains('-')
+                && starts_with_in(after)
+                && strip_prefix_ignore_case(after, "in")
+                    .is_some_and(|rest| rest.trim_start().starts_with(['"', '\'']))
+            {
+                return self.context_term(self.pos, end);
+            }
+        }
+        if let Some((_, s, e)) = self.word_at() {
+            let after = tail(self.text, e).trim_start();
+            if after.starts_with('(') {
+                return self.call(s, e);
+            }
+            if starts_with_operator(after) {
+                return self.field_term(s, e);
+            }
+            if starts_with_in(after) {
+                return self.context_term(s, e);
+            }
+        }
+        // Free text: a bare word.
+        let Some(end) = bare_end(self.text, self.pos) else {
+            return fail(format!("unexpected `{ch}`"), self.pos);
+        };
+        let word = span(self.text, self.pos, end);
+        if OPERATOR_WORDS
+            .iter()
+            .any(|op| word.eq_ignore_ascii_case(op))
+        {
+            return fail(
+                format!("`{word}` is an operator, not a term: an operand is missing"),
+                self.pos,
+            );
+        }
+        self.start(Some(K::FreeText));
+        self.token(K::Word, self.pos, end);
+        self.pos = end;
+        self.complete(K::FreeText);
+        Ok(())
+    }
+
+    fn field_term(&mut self, s: usize, e: usize) -> Read<()> {
+        self.start(Some(K::FieldTerm));
+        self.name(K::FieldName, s, e);
+        self.ws();
+        let rest = self.rest();
+        if rest.starts_with("!=") {
+            self.token(K::NotEqual, self.pos, self.pos + 2);
+            self.pos += 2;
+            self.value()?;
+            self.complete(K::FieldTerm);
+            return Ok(());
+        }
+        let mut op: &str = ["==", "<=", ">="]
+            .into_iter()
+            .find(|op| rest.starts_with(op))
+            .unwrap_or_else(|| crate::lexer::first_char(rest));
+        self.token(operator(op), self.pos, self.pos + op.len());
+        self.pos += op.len();
+        if op == ":" || op == "=" {
+            self.ws();
+            let rest = self.rest();
+            if let Some(two) = ["<=", ">="].into_iter().find(|op| rest.starts_with(op)) {
+                op = two;
+            } else if let Some(one) = ["<", ">"].into_iter().find(|op| rest.starts_with(op)) {
+                op = one;
+            }
+            if op != ":" && op != "=" {
+                self.token(operator(op), self.pos, self.pos + op.len());
+                self.pos += op.len();
+            }
+        }
+        if matches!(op, "<" | ">" | "<=" | ">=") {
+            self.scalar(true)?;
+        } else {
+            self.value()?;
+        }
+        self.complete(K::FieldTerm);
+        Ok(())
+    }
+
+    fn context_term(&mut self, s: usize, e: usize) -> Read<()> {
+        self.start(Some(K::ContextTerm));
+        self.name(K::FieldName, s, e);
+        self.take_keyword(&["IN"]);
+        if !matches!(self.peek(), Some('"' | '\'')) {
+            return fail("IN takes a context table name in double quotes", self.pos);
+        }
+        self.start(Some(K::ContextTable));
+        self.string()?;
+        self.complete(K::ContextTable);
+        if self.rest().starts_with('.') {
+            self.token(K::Dot, self.pos, self.pos + 1);
+            self.pos += 1;
+            if !self.rest().starts_with(['"', '\'']) {
+                return fail("a context table column is a quoted name", self.pos);
+            }
+            self.start(Some(K::ContextTable));
+            self.string()?;
+            self.complete(K::ContextTable);
+        }
+        self.complete(K::ContextTerm);
+        Ok(())
+    }
+
+    /// A field term's value after `:`, `=`, `==` or `!=`.
+    fn value(&mut self) -> Read<()> {
+        self.ws();
+        match self.rest().chars().next() {
+            Some('"' | '\'') => return self.string(),
+            Some('(') => return self.list_value(),
+            Some('[' | '{') => return self.range_value(),
+            _ => {}
+        }
+        if let Some((_, s, e)) = self.word_at()
+            && tail(self.text, e).trim_start().starts_with('(')
+        {
+            return self.call(s, e);
+        }
+        self.scalar(false)
+    }
+
+    /// A quoted or bare value; after a comparison, a number.
+    fn scalar(&mut self, comparison: bool) -> Read<()> {
+        self.ws();
+        if self.rest().starts_with(['"', '\'']) {
+            return self.string();
+        }
+        let Some(end) = bare_end(self.text, self.pos) else {
+            return fail("expected a value", self.pos);
+        };
+        let start = self.pos;
+        let word = span(self.text, start, end);
+        if comparison && !word.starts_with('@') && !is_number(word) {
+            return fail("a comparison takes a number", start);
+        }
+        self.token(K::Word, start, end);
+        self.pos = end;
+        Ok(())
+    }
+
+    fn list_value(&mut self) -> Read<()> {
+        self.start(Some(K::List));
+        self.expect('(')?;
+        loop {
+            self.scalar(false)?;
+            if self.peek() == Some(',') {
+                self.expect(',')?;
+                continue;
+            }
+            break;
+        }
+        self.expect(')')?;
+        self.complete(K::List);
+        Ok(())
+    }
+
+    fn range_value(&mut self) -> Read<()> {
+        self.ws();
+        let open = self.rest().chars().next().unwrap_or('[');
+        self.start(Some(K::Range));
+        self.expect(open)?;
+        if open == '['
+            && let Some((net_start, net_end)) = cidr_at(self.text, self.pos)
+        {
+            self.token(K::Word, net_start, net_end);
+            self.pos = net_end;
+            self.expect(']')?;
+            self.complete(K::Range);
+            return Ok(());
+        }
+        self.bound()?;
+        if self.take_keyword(&["TO"]).is_none() {
+            return fail("a range is [low TO high]", self.pos);
+        }
+        self.bound()?;
+        self.ws();
+        let Some(close @ (']' | '}')) = self.rest().chars().next() else {
+            return fail("a range closes with ] or }", self.pos);
+        };
+        self.expect(close)?;
+        self.complete(K::Range);
+        Ok(())
+    }
+
+    fn bound(&mut self) -> Read<()> {
+        self.ws();
+        if self.rest().starts_with(['"', '\'']) {
+            return self.string();
+        }
+        let start = self.pos;
+        let mut end = start;
+        for (i, c) in self.rest().char_indices() {
+            if c.is_whitespace() || c == ']' || c == '}' {
+                break;
+            }
+            end = start + i + c.len_utf8();
+        }
+        if end == start {
+            return fail("expected a range bound", self.pos);
+        }
+        self.token(K::Word, start, end);
+        self.pos = end;
+        Ok(())
+    }
+
+    /// A filter function's call: its name over `s..e`, then `(` arguments `)`.
+    fn call(&mut self, s: usize, e: usize) -> Read<()> {
+        self.start(Some(K::Call));
+        self.token(K::Word, s, e);
+        self.pos = e;
+        self.expect('(')?;
+        while self.peek() != Some(')') {
+            if self.at_end() {
+                return fail("unclosed function call", self.pos);
+            }
+            if matches!(self.peek(), Some('"' | '\'')) {
+                self.string()?;
+            } else {
+                let Some(end) = bare_end(self.text, self.pos) else {
+                    return fail("expected a function argument", self.pos);
+                };
+                self.token(K::Word, self.pos, end);
+                self.pos = end;
+            }
+            if self.peek() == Some(',') {
+                self.expect(',')?;
+            }
+        }
+        self.expect(')')?;
+        self.complete(K::Call);
+        Ok(())
+    }
+
+    // -- advanced (Search only) -------------------------------------------------
+
+    fn advanced(&mut self) -> Read<()> {
+        self.statement()?;
+        while self.peek() == Some('|') {
+            self.expect('|')?;
+            self.statement()?;
+        }
+        Ok(())
+    }
+
+    fn statement(&mut self) -> Read<()> {
+        if self.keyword_at(&["FOREACH"]).is_some() {
+            return self.foreach();
+        }
+        self.start(Some(K::Statement));
+        if self.at_end() || matches!(self.peek(), Some('|' | ']')) {
+            return fail("an empty statement: a pipe joins two statements", self.pos);
+        }
+        let mut seen: Vec<&'static str> = Vec::new();
+        while !self.at_end() && !matches!(self.peek(), Some('|' | ']')) {
+            let Some(kw) = self.keyword_at(&CLAUSES) else {
+                if seen.is_empty() || seen.last() == Some(&"FROM") {
+                    // A bare filter is an implicit WHERE.
+                    self.start(Some(K::Filter));
+                    self.or_expr(&STOP)?;
+                    self.complete(K::Filter);
+                    seen.push("WHERE");
+                    continue;
+                }
+                return fail("expected a clause", self.pos);
+            };
+            let word = CLAUSES
+                .iter()
+                .copied()
+                .find(|c| kw.0.eq_ignore_ascii_case(c))
+                .unwrap_or(CLAUSES[0]);
+            seen.push(word);
+            let kind = match word {
+                "SELECT" => K::SelectClause,
+                "FROM" => K::FromClause,
+                "WHERE" => K::WhereClause,
+                "AS" => K::AsClause,
+                "GROUP-BY" => K::GroupByClause,
+                "ORDER-BY" => K::OrderByClause,
+                _ => K::LimitClause,
+            };
+            self.start(Some(kind));
+            self.take_keyword(&[word]);
+            match word {
+                "SELECT" => self.select_list()?,
+                "FROM" | "AS" => self.alias(K::TableName)?,
+                "WHERE" => {
+                    self.start(Some(K::Filter));
+                    self.or_expr(&STOP)?;
+                    self.complete(K::Filter);
+                }
+                "GROUP-BY" => self.name_list(false)?,
+                "ORDER-BY" => self.name_list(true)?,
+                _ => self.limit()?,
+            }
+            self.complete(kind);
+        }
+        self.complete(K::Statement);
+        Ok(())
+    }
+
+    fn limit(&mut self) -> Read<()> {
+        self.ws();
+        let start = self.pos;
+        let digits = self.rest().bytes().take_while(u8::is_ascii_digit).count();
+        let value = span(self.text, start, start + digits);
+        if digits == 0 || value.bytes().all(|b| b == b'0') {
+            return fail("LIMIT takes a positive integer", self.pos);
+        }
+        self.token(K::Word, start, start + digits);
+        self.pos = start + digits;
+        Ok(())
+    }
+
+    fn foreach(&mut self) -> Read<()> {
+        // A FOREACH in a FOREACH's body nests as a group does.
+        self.deeper()?;
+        self.start(Some(K::ForeachStatement));
+        self.take_keyword(&["FOREACH"]);
+        let Some((_, s, e)) = self.column_at() else {
+            return fail("FOREACH names a field", self.pos);
+        };
+        self.name(K::FieldName, s, e);
+        self.expect('[')?;
+        self.statement()?;
+        self.expect(']')?;
+        if self.keyword_at(&["LIMIT"]).is_some() {
+            self.start(Some(K::LimitClause));
+            self.take_keyword(&["LIMIT"]);
+            self.limit()?;
+            self.complete(K::LimitClause);
+        }
+        self.complete(K::ForeachStatement);
+        self.depth -= 1;
+        Ok(())
+    }
+
+    /// The columns of `SELECT`, each `*`, a field or an aggregation, then `AS
+    /// name`.
+    fn select_list(&mut self) -> Read<()> {
+        self.take_keyword(&["DISTINCT"]);
+        loop {
+            self.ws();
+            self.start(Some(K::Column));
+            if self.rest().starts_with('*') {
+                self.token(K::Star, self.pos, self.pos + 1);
+                self.pos += 1;
+            } else {
+                let Some((name, s, e)) = self.column_at() else {
+                    return fail("expected a column", self.pos);
+                };
+                if tail(self.text, e).trim_start().starts_with('(') {
+                    self.select_call(name, s, e)?;
+                } else {
+                    self.name(K::FieldName, s, e);
+                }
+            }
+            if self.take_keyword(&["AS"]).is_some() {
+                self.alias(K::Alias)?;
+            }
+            self.complete(K::Column);
+            if self.peek() == Some(',') {
+                self.expect(',')?;
+                continue;
+            }
+            return Ok(());
+        }
+    }
+
+    fn select_call(&mut self, name: &str, s: usize, e: usize) -> Read<()> {
+        self.start(Some(K::Aggregate));
+        self.token(K::Word, s, e);
+        self.pos = e;
+        if name.eq_ignore_ascii_case("RGX_EXTRACT") {
+            self.expect('(')?;
+            while self.peek() != Some(')') {
+                if matches!(self.peek(), Some('"' | '\'')) {
+                    self.string()?;
+                } else {
+                    let Some((_, fs, fe)) = self.column_at() else {
+                        return fail("expected a field or a pattern", self.pos);
+                    };
+                    self.name(K::FieldName, fs, fe);
+                }
+                if self.peek() == Some(',') {
+                    self.expect(',')?;
+                }
+            }
+            self.expect(')')?;
+            self.complete(K::Aggregate);
+            return Ok(());
+        }
+        self.expect('(')?;
+        self.ws();
+        if self.rest().starts_with('*') {
+            self.token(K::Star, self.pos, self.pos + 1);
+            self.pos += 1;
+        } else {
+            let Some((_, fs, fe)) = self.column_at() else {
+                return fail("an aggregation takes one field", self.pos);
+            };
+            self.name(K::FieldName, fs, fe);
+        }
+        if self.peek() == Some(',') {
+            // More than one field: the reference checker passes over the rest
+            // to the `)`, a character at a time, strings or not.
+            while self.peek() != Some(')') && !self.at_end() {
+                let start = self.pos;
+                let mut end = start;
+                for (i, c) in self.rest().char_indices() {
+                    if c.is_whitespace() || c == ')' {
+                        break;
+                    }
+                    end = start + i + c.len_utf8();
+                }
+                self.token(K::Skipped, start, end);
+                self.pos = end;
+            }
+        }
+        self.expect(')')?;
+        self.complete(K::Aggregate);
+        Ok(())
+    }
+
+    /// A name after `AS` or `FROM`, in a node of `kind`.
+    fn alias(&mut self, kind: K) -> Read<()> {
+        let Some((_, s, e)) = self.word_at() else {
+            return fail("expected a name", self.pos);
+        };
+        self.name(kind, s, e);
+        Ok(())
+    }
+
+    fn name_list(&mut self, order_by: bool) -> Read<()> {
+        loop {
+            let Some((_, s, e)) = self.column_at() else {
+                return fail("expected a column", self.pos);
+            };
+            self.name(K::FieldName, s, e);
+            if order_by {
+                self.take_keyword(&["ASC", "DESC"]);
+            }
+            if self.peek() == Some(',') {
+                self.expect(',')?;
+                continue;
+            }
+            return Ok(());
+        }
+    }
 }
