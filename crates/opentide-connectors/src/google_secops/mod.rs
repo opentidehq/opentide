@@ -188,8 +188,8 @@ pub async fn check_rule(
     assembled: &AssembledRule,
     run_frequency: Option<&str>,
 ) -> Result<RuleCheck, ConnectorError> {
-    let answer = match client.verify(&assembled.text).await {
-        Ok(answer) => answer,
+    let outcome = match client.verify(&assembled.text).await {
+        Ok(outcome) => outcome,
         Err(Failure::Tenant(error)) => return Err(error.into()),
         Err(Failure::Api(error)) => {
             let status = if error.status.is_empty() {
@@ -206,7 +206,6 @@ pub async fn check_rule(
             });
         }
     };
-    let outcome = answer;
     let mut errors: Vec<String> = outcome
         .errors
         .iter()
