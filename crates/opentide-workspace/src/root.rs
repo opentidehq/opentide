@@ -327,10 +327,13 @@ mod tests {
     #[test]
     fn ceiling_directories_skip_relative_entries() {
         let fs = MemoryFs::new();
-        let value = std::env::join_paths(["/a/b", "relative", "", "/c"]).unwrap();
+        // A path with no drive letter is not absolute on Windows.
+        let drive = if cfg!(windows) { "C:" } else { "" };
+        let (ab, c) = (format!("{drive}/a/b"), format!("{drive}/c"));
+        let value = std::env::join_paths([ab.as_str(), "relative", "", c.as_str()]).unwrap();
         assert_eq!(
             ceiling_directories(&fs, &value),
-            [PathBuf::from("/a/b"), PathBuf::from("/c")]
+            [PathBuf::from(&ab), PathBuf::from(&c)]
         );
         assert!(ceiling_directories(&fs, std::ffi::OsStr::new("")).is_empty());
     }
