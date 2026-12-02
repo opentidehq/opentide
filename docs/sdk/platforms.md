@@ -103,7 +103,7 @@ url = "$ACME_URL"
 token = "$ACME_TOKEN"
 ```
 
-Rules give the platform a block under `configurations.acme`. `opentide validate` checks it with `configuration_model` (or your own `check_configuration`), and reports each problem as a `schema_validation` finding at its line and column in the rule file, its message prefixed with the platform: `acme: Input should be a valid integer`.
+Rules give the platform a block under `configurations.acme`. `opentide validate` checks it with `configuration_model` (or your own `check_configuration`), and reports each problem as a `schema_validation` finding at its line and column in the rule file, its message prefixed with the platform: `acme: expected an integer`.
 
 </Step>
 

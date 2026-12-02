@@ -120,7 +120,7 @@
   {
    "code": "schema_validation",
    "severity": "error",
-   "message": "platform.name: platforms/splunk.toml.platform.name: Input should be a valid string",
+   "message": "platform.name: platforms/splunk.toml.platform.name: expected a string",
    "path": null,
    "file_path": null,
    "line": null,
@@ -698,7 +698,7 @@
   {
    "code": "schema_validation",
    "severity": "error",
-   "message": "metadata.reviewed: Extra inputs are not permitted",
+   "message": "metadata.reviewed: unknown field",
    "path": "objects/rules/encoded-pivot-rule-0009.yaml",
    "file_path": "<WS>/objects/rules/encoded-pivot-rule-0009.yaml",
    "line": 14,

@@ -1,0 +1,1 @@
+1. If you track opentide's SARIF or GitLab Code Quality reports, expect the schema findings to open once as new: their fingerprints (`partialFingerprints.opentide/v1` and the Code Quality `fingerprint`) now hash the finding's kind instead of its message, and stay the same when the wording changes. Dismiss or accept the alerts once after upgrading.

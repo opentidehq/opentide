@@ -23,6 +23,16 @@ use std::path::PathBuf;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LayerTable {
+    /// Dependencies outside the workspace no crate may declare, of any kind: a
+    /// package name, or a prefix ending in `*` (`pyo3-*`). The engine's crates
+    /// are free of the hosts' build tooling, so no host's shape comes back into
+    /// them (ADR 0018); `external_ok` names the crates that are the hosts.
+    #[serde(default)]
+    pub forbid_external: Vec<String>,
+    /// The crates `forbid_external` does not apply to: the Python binding (the
+    /// one crate with PyO3) and the tooling that reads its extension.
+    #[serde(default)]
+    pub external_ok: Vec<String>,
     /// The layers, from the bottom up.
     pub layer: Vec<Layer>,
 }
@@ -42,6 +52,11 @@ pub struct Layer {
     /// of a lower place will do.
     #[serde(default)]
     pub may_depend_on: Option<Vec<String>>,
+    /// Workspace crates a crate of a layer that narrows the downward rule may
+    /// depend on besides `may_depend_on`, by crate (`opentide-native =
+    /// ["opentide-schema"]`): an exception of one crate, not of the layer.
+    #[serde(default)]
+    pub also_may_depend_on: BTreeMap<String, Vec<String>>,
 }
 
 impl LayerTable {
@@ -52,7 +67,21 @@ impl LayerTable {
     /// The text is not TOML, or not a table of `[[layer]]` entries with a
     /// `name` and `tiers`.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
-        toml::from_str(text)
+        let table: Self = toml::from_str(text)?;
+        for layer in &table.layer {
+            for krate in layer.also_may_depend_on.keys() {
+                let placed = layer.tiers.iter().flatten().any(|name| name == krate);
+                if !placed || layer.may_depend_on.is_none() {
+                    return Err(<toml::de::Error as serde::de::Error>::custom(format!(
+                        "`also_may_depend_on` names `{krate}`, which is not a crate of the \
+                         `{}` layer, or the layer does not narrow its dependencies \
+                         (`may_depend_on`)",
+                        layer.name
+                    )));
+                }
+            }
+        }
+        Ok(table)
     }
 }
 
@@ -211,6 +240,17 @@ pub enum Violation {
         /// The workspace crates the layer may depend on.
         allowed: Vec<String>,
     },
+    /// A dependency of a crate whose layer forbids it (`forbid_external`).
+    Forbidden {
+        /// The crate that declares the dependency.
+        from: String,
+        /// The layer `from` is in.
+        layer: String,
+        /// The package depended on.
+        to: String,
+        /// The dependency's kind.
+        kind: DepKind,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -266,6 +306,17 @@ impl fmt::Display for Violation {
                      it needs to the facade's API instead"
                 )
             }
+            Self::Forbidden {
+                from,
+                layer,
+                to,
+                kind,
+            } => write!(
+                f,
+                "`{from}` ({layer}) has a {kind} dependency on `{to}`, which no crate of the \
+                 {layer} layer may have: a host's binding belongs in bindings/ (ADR 0018), \
+                 never in an engine crate"
+            ),
         }
     }
 }
@@ -290,6 +341,37 @@ impl Report {
     }
 }
 
+/// Whether `name` is `pattern`, or starts with it when it ends in `*`.
+fn matches_name(pattern: &str, name: &str) -> bool {
+    pattern
+        .strip_suffix('*')
+        .map_or(pattern == name, |prefix| name.starts_with(prefix))
+}
+
+/// Reports `dependency` of `name` when the table forbids it.
+fn forbid(
+    table: &LayerTable,
+    name: &str,
+    dependency: &Dependency,
+    places: &BTreeMap<&str, Place>,
+    report: &mut Report,
+) {
+    if !table.external_ok.iter().any(|ok| ok == name)
+        && table
+            .forbid_external
+            .iter()
+            .any(|pattern| matches_name(pattern, &dependency.name))
+        && let Some(from_place) = places.get(name)
+    {
+        report.violations.push(Violation::Forbidden {
+            from: name.to_string(),
+            layer: from_place.layer_name.clone(),
+            to: dependency.name.clone(),
+            kind: DepKind::of(dependency),
+        });
+    }
+}
+
 /// Checks the workspace that `metadata` describes against `table`.
 pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
     let mut report = Report {
@@ -306,7 +388,7 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
     report.crates = members.len();
 
     let mut places: BTreeMap<&str, Place> = BTreeMap::new();
-    let mut only: BTreeMap<&str, &[String]> = BTreeMap::new();
+    let mut only: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (layer_index, layer) in table.layer.iter().enumerate() {
         for (tier_index, tier) in layer.tiers.iter().enumerate() {
             for krate in tier {
@@ -316,6 +398,10 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
                     tier: tier_index,
                 };
                 if let Some(allowed) = &layer.may_depend_on {
+                    let mut allowed = allowed.clone();
+                    if let Some(also) = layer.also_may_depend_on.get(krate) {
+                        allowed.extend(also.iter().cloned());
+                    }
                     only.insert(krate.as_str(), allowed);
                 }
                 if places.insert(krate.as_str(), place).is_some() {
@@ -332,6 +418,15 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
             krate: (*krate).to_string(),
         });
     }
+    for krate in table
+        .external_ok
+        .iter()
+        .filter(|krate| !members.contains_key(krate.as_str()))
+    {
+        report.violations.push(Violation::Stale {
+            krate: krate.clone(),
+        });
+    }
     for krate in members.keys().filter(|krate| !places.contains_key(*krate)) {
         report.violations.push(Violation::Unplaced {
             krate: (*krate).to_string(),
@@ -340,6 +435,7 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
 
     for (name, package) in &members {
         for dependency in &package.dependencies {
+            forbid(table, name, dependency, &places, &mut report);
             // Only dependencies on workspace members are edges of the table;
             // crates.io and git dependencies are not placed.
             if !members.contains_key(dependency.name.as_str()) {
@@ -374,7 +470,7 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
                     layer: from_place.layer_name.clone(),
                     to: dependency.name.clone(),
                     kind: DepKind::of(dependency),
-                    allowed: allowed.to_vec(),
+                    allowed: allowed.clone(),
                 });
             }
         }
@@ -392,6 +488,8 @@ mod tests {
 
     /// Crates, each with its dependencies on other packages as `(name, kind)`,
     /// where kind is `None`, `Some("dev")` or `Some("build")`.
+    type Entry<'a> = (&'a str, &'a [(&'a str, Option<&'a str>)]);
+
     type Graph<'a> = [(&'a str, &'a [(&'a str, Option<&'a str>)])];
 
     /// The metadata `cargo metadata` would print for `crates`.
@@ -693,6 +791,149 @@ mod tests {
             ]),
         );
         assert_eq!(report.violations, []);
+    }
+
+    const GUARDED: &str = r#"
+        forbid_external = ["pyo3", "pyo3-*"]
+        external_ok = ["binding"]
+
+        [[layer]]
+        name = "foundation"
+        tiers = [["core"]]
+
+        [[layer]]
+        name = "bindings"
+        tiers = [["binding", "other"]]
+        may_depend_on = ["facade"]
+        also_may_depend_on = { binding = ["core"] }
+    "#;
+
+    #[test]
+    fn a_package_is_forbidden_by_name_or_prefix_in_any_dependency_section() {
+        for (package, kind) in [
+            ("pyo3", None),
+            ("pyo3-build-config", Some("build")),
+            ("pyo3-introspection", Some("dev")),
+        ] {
+            let report = check(
+                &table(GUARDED),
+                &metadata(&[
+                    ("core", &[(package, kind)]),
+                    ("binding", &[(package, kind)]),
+                    ("other", &[]),
+                ]),
+            );
+            assert_eq!(
+                report.violations.len(),
+                1,
+                "{package}: the exempt crate may, `core` may not"
+            );
+            assert!(
+                matches!(&report.violations[0], Violation::Forbidden { from, to, .. } if from == "core" && to == package),
+                "{package}"
+            );
+        }
+        let report = check(
+            &table(GUARDED),
+            &metadata(&[
+                ("core", &[("pyo3_other_crate", None), ("serde", None)]),
+                ("binding", &[]),
+                ("other", &[]),
+            ]),
+        );
+        assert_eq!(report.violations, []);
+        assert!(
+            Violation::Forbidden {
+                from: "core".into(),
+                layer: "foundation".into(),
+                to: "pyo3".into(),
+                kind: DepKind::Normal,
+            }
+            .to_string()
+            .contains("never in an engine crate")
+        );
+    }
+
+    #[test]
+    fn a_crate_that_is_not_a_member_cannot_be_exempt_and_an_unplaced_exception_is_refused() {
+        let report = check(&table(GUARDED), &metadata(&[("core", &[]), ("other", &[])]));
+        assert!(report.violations.contains(&Violation::Stale {
+            krate: "binding".into()
+        }));
+        let unknown = GUARDED.replace("{ binding = [\"core\"] }", "{ nothing = [\"core\"] }");
+        assert!(LayerTable::parse(&unknown).is_err());
+        let unnarrowed = GUARDED.replace("may_depend_on = [\"facade\"]\n", "");
+        assert!(LayerTable::parse(&unnarrowed).is_err());
+    }
+
+    #[test]
+    fn the_repository_table_keeps_pyo3_out_of_every_crate_but_the_python_binding() {
+        let table = table(REPOSITORY_TABLE);
+        assert!(
+            table
+                .forbid_external
+                .iter()
+                .any(|pattern| matches_name(pattern, "pyo3"))
+        );
+        assert!(
+            table
+                .forbid_external
+                .iter()
+                .any(|pattern| matches_name(pattern, "pyo3-build-config"))
+        );
+        assert_eq!(table.external_ok, ["opentide-native", "xtask"]);
+        // Every placed crate with PyO3 fails but those two (wasm and node included).
+        let crates: Vec<&str> = table
+            .layer
+            .iter()
+            .flat_map(|layer| layer.tiers.iter().flatten().map(String::as_str))
+            .collect();
+        for krate in &crates {
+            let graph: Vec<Entry<'_>> = crates
+                .iter()
+                .map(|name| {
+                    (
+                        *name,
+                        if name == krate {
+                            &[("pyo3", None)][..]
+                        } else {
+                            &[][..]
+                        },
+                    )
+                })
+                .collect();
+            let forbidden = check(&table, &metadata(&graph))
+                .violations
+                .iter()
+                .any(|violation| matches!(violation, Violation::Forbidden { .. }));
+            assert_eq!(
+                forbidden,
+                !table.external_ok.iter().any(|ok| ok == krate),
+                "{krate}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_crate_of_a_narrowed_layer_may_name_more_than_the_layer_does() {
+        let report = check(
+            &table(GUARDED),
+            &metadata(&[
+                ("core", &[]),
+                ("binding", &[("core", None)]),
+                ("other", &[("core", None)]),
+            ]),
+        );
+        assert_eq!(
+            report.violations,
+            [Violation::NotAllowed {
+                from: "other".into(),
+                layer: "bindings".into(),
+                to: "core".into(),
+                kind: DepKind::Normal,
+                allowed: vec!["facade".into()],
+            }]
+        );
     }
 
     #[test]

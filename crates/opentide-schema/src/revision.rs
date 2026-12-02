@@ -1,9 +1,9 @@
 //! Revision structs (ADR 0001, "Revisions").
 //!
 //! Each schema revision is one concrete struct (`RuleV1_0`, `RuleV1_1`), with
-//! an alias for the newest (`pub type Rule = RuleV1_1`). `#[pyclass]` accepts
-//! no generic parameters (`tests/ui/pyclass_generic.rs` proves it), so a
-//! revision cannot be `Rule<V>`. Fields shared by every revision of a family
+//! an alias for the newest (`pub type Rule = RuleV1_1`). A revision is not a
+//! generic `Rule<V>`: a host generates one class per struct (ADR 0018), so
+//! each revision is a struct of its own. Fields shared by every revision of a family
 //! are written once, in [`revisions!`], which repeats them into each struct.
 //!
 //! Field order is serde order, which is also the template and serialisation

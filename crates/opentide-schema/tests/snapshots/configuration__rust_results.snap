@@ -12,7 +12,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "enabled"
       ],
       "file_path": "/w/.opentide/configurations/platforms/bitdefender.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -23,7 +23,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/platforms/bitdefender.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -39,7 +39,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "0"
       ],
       "file_path": "/w/.opentide/configurations/platforms/carbon_black_cloud.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -146,7 +146,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "device_groups"
       ],
       "file_path": "/w/.opentide/configurations/platforms/microsoft_defender.toml",
-      "message": "Input should be a valid list",
+      "message": "expected a list",
       "severity": "error"
     },
     {
@@ -172,7 +172,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "default_responders"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -184,7 +184,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "statuses"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "List should have at least 1 item after validation, not 0",
+      "message": "needs at least 1 item, found 0",
       "severity": "error"
     },
     {
@@ -194,7 +194,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "promotion"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "Input should be a valid dictionary or instance of PromotionSettings",
+      "message": "expected a PromotionSettings mapping",
       "severity": "error"
     }
   ],
@@ -234,7 +234,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "default_responders"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -288,7 +288,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "String should have at least 1 character",
+      "message": "must not be empty",
       "severity": "warning"
     },
     {
@@ -325,7 +325,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "statuses"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "Input should be a valid list",
+      "message": "expected a list",
       "severity": "error"
     }
   ],
@@ -351,7 +351,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "warning"
     }
   ],
@@ -365,7 +365,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "String should have at least 1 character",
+      "message": "must not be empty",
       "severity": "error"
     },
     {
@@ -377,7 +377,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "description"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -389,7 +389,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "strategy"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "Input should be an instance of StatusStrategy",
+      "message": "expected a StatusStrategy",
       "severity": "error"
     },
     {
@@ -400,7 +400,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "enabled"
       ],
       "file_path": "/w/.opentide/configurations/deployment.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     }
   ],
@@ -456,7 +456,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "skip_model_keys"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid list",
+      "message": "expected a list",
       "severity": "error"
     },
     {
@@ -466,7 +466,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "folder_index_pages"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -476,7 +476,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "output"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -487,7 +487,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "uuid_permalinks"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -498,7 +498,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "relations_direction"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be \"upstream\", \"downstream\" or \"both\"",
+      "message": "expected \"upstream\", \"downstream\" or \"both\"",
       "severity": "error"
     },
     {
@@ -509,7 +509,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "icons"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -520,7 +520,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "base_url"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -531,7 +531,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "timeout"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid number",
+      "message": "expected a number",
       "severity": "error"
     },
     {
@@ -542,7 +542,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "signal"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -555,7 +555,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "a"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -568,7 +568,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "default"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be 'github', 'gitlab', 'azure_devops' or 'generic'",
+      "message": "expected \"github\", \"gitlab\", \"azure_devops\" or \"generic\"",
       "severity": "error"
     }
   ],
@@ -607,7 +607,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "timeout"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be greater than 0",
+      "message": "must be greater than 0",
       "severity": "error"
     }
   ],
@@ -620,7 +620,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "0"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be \"threat\", \"objective\" or \"rule\"",
+      "message": "expected \"threat\", \"objective\" or \"rule\"",
       "severity": "error"
     },
     {
@@ -641,7 +641,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "timeout"
       ],
       "file_path": "/w/.opentide/configurations/documentation.toml",
-      "message": "Input should be greater than 0",
+      "message": "must be greater than 0",
       "severity": "error"
     }
   ],
@@ -656,7 +656,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "api_key"
       ],
       "file_path": "/w/.opentide/configurations/platforms/elastic.toml",
-      "message": "String should match pattern \"^\\\\$\"",
+      "message": "must match the pattern \"^\\$\"",
       "severity": "error"
     },
     {
@@ -682,7 +682,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "version"
       ],
       "file_path": "/w/.opentide/configurations/platforms/elastic.toml",
-      "message": "String should match pattern \"^(?:[0-9]+\\\\.[0-9]+|serverless)$\"",
+      "message": "must match the pattern \"^(?:[0-9]+\\.[0-9]+|serverless)$\"",
       "severity": "error"
     }
   ],
@@ -696,7 +696,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "enabled"
       ],
       "file_path": "/w/.opentide/configurations/platforms/exabeam.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -707,7 +707,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/platforms/exabeam.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -759,7 +759,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "parameters"
       ],
       "file_path": "/w/.opentide/configurations/platforms/foo.bar.toml",
-      "message": "Input should be a valid dictionary",
+      "message": "expected a mapping",
       "severity": "error"
     }
   ],
@@ -772,7 +772,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "enabled"
       ],
       "file_path": "/w/.opentide/configurations/platforms/google_secops.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -783,7 +783,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/platforms/google_secops.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -796,7 +796,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "enabled"
       ],
       "file_path": "/w/.opentide/configurations/platforms/graylog.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -807,7 +807,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/platforms/graylog.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -1027,7 +1027,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -1040,7 +1040,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "status"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "Input should be a valid list",
+      "message": "expected a list",
       "severity": "error"
     },
     {
@@ -1053,7 +1053,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "default"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -1109,7 +1109,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "rule"
       ],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -1133,7 +1133,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "router"
       ],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -1144,7 +1144,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "threat"
       ],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     }
   ],
@@ -1157,7 +1157,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "0"
       ],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "Input should be \"threat\", \"objective\" or \"rule\"",
+      "message": "expected \"threat\", \"objective\" or \"rule\"",
       "severity": "error"
     },
     {
@@ -1168,7 +1168,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "opentide"
       ],
       "file_path": "/w/.opentide/configurations/paths.toml",
-      "message": "Input should be a valid dictionary or instance of OpentidePaths",
+      "message": "expected an OpentidePaths mapping",
       "severity": "error"
     },
     {
@@ -1279,7 +1279,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -1303,7 +1303,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "resource_group"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sentinel.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -2476,7 +2476,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "String should have at least 1 character",
+      "message": "must not be empty",
       "severity": "error"
     },
     {
@@ -2488,7 +2488,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "manual"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     },
     {
@@ -2514,7 +2514,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "strategies"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "List should have at least 1 item after validation, not 0",
+      "message": "needs at least 1 item, found 0",
       "severity": "error"
     },
     {
@@ -2527,7 +2527,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "correlation_searches"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "String should match pattern \"^\\\\$\"",
+      "message": "must match the pattern \"^\\$\"",
       "severity": "error"
     },
     {
@@ -2553,7 +2553,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "enterprise_security"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "Input should be a valid boolean",
+      "message": "expected a boolean",
       "severity": "error"
     }
   ],
@@ -2568,7 +2568,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "1"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "Input should be an instance of StatusStrategy",
+      "message": "expected a StatusStrategy",
       "severity": "error"
     },
     {
@@ -2580,7 +2580,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "setup"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "Input should be a valid dictionary or instance of SplunkSetup",
+      "message": "expected a SplunkSetup mapping",
       "severity": "error"
     }
   ],
@@ -2607,7 +2607,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "ssl"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "String should match pattern \"^\\\\$\"",
+      "message": "must match the pattern \"^\\$\"",
       "severity": "error"
     },
     {
@@ -2620,7 +2620,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "url"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -2646,7 +2646,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "schedule_offset"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "Input should be a valid integer",
+      "message": "expected an integer",
       "severity": "error"
     }
   ],
@@ -2661,7 +2661,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "schedule_offset"
       ],
       "file_path": "/w/.opentide/configurations/platforms/splunk.toml",
-      "message": "Input should be a valid integer",
+      "message": "expected an integer",
       "severity": "error"
     }
   ],
@@ -2676,7 +2676,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "api_token"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sysdig.toml",
-      "message": "String should match pattern \"^\\\\$\"",
+      "message": "must match the pattern \"^\\$\"",
       "severity": "error"
     },
     {
@@ -2689,7 +2689,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "policies"
       ],
       "file_path": "/w/.opentide/configurations/platforms/sysdig.toml",
-      "message": "Input should be a valid list",
+      "message": "expected a list",
       "severity": "error"
     }
   ],
@@ -2733,7 +2733,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "name"
       ],
       "file_path": "/w/.opentide/configurations/visibility.toml",
-      "message": "Input should be a valid string",
+      "message": "expected a string",
       "severity": "error"
     },
     {
@@ -2892,7 +2892,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "0"
       ],
       "file_path": "/w/.opentide/configurations/visibility.toml",
-      "message": "Input should be a valid dictionary or instance of VisibilityLogSource",
+      "message": "expected a VisibilityLogSource mapping",
       "severity": "error"
     },
     {
@@ -3294,7 +3294,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "name"
         ],
         "file_path": null,
-        "message": "deployment.toml.responders.0.name: Input should be a valid string",
+        "message": "deployment.toml.responders.0.name: expected a string",
         "severity": "warning"
       },
       {
@@ -3935,7 +3935,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "platform"
         ],
         "file_path": null,
-        "message": "platforms/splunk.toml.platform: Input should be a valid dictionary or instance of PlatformIdentity",
+        "message": "platforms/splunk.toml.platform: expected a PlatformIdentity mapping",
         "severity": "error"
       }
     ],
@@ -4527,7 +4527,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "0"
         ],
         "file_path": null,
-        "message": "paths.toml.objects.0: Input should be \"threat\", \"objective\" or \"rule\"",
+        "message": "paths.toml.objects.0: expected \"threat\", \"objective\" or \"rule\"",
         "severity": "error"
       },
       {

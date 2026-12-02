@@ -227,7 +227,7 @@ source: crates/opentide-cli/tests/render.rs
 [34m  │[0m
   [34m╰─[0m [1m[36mhelp:[0m the template in .opentide/templates/ shows the field and its values
 
-[1m[31merror[schema_validation][0m[1m: metadata.reviewed: Extra inputs are not permitted[0m
+[1m[31merror[schema_validation][0m[1m: metadata.reviewed: unknown field[0m
    [34m╭─▶[0m ]8;;file://<WS>/objects/rules/encoded-pivot-rule-0009.yaml\objects/rules/encoded-pivot-rule-0009.yaml:14:3]8;;\
 [34m   │[0m
 [34m13 │[0m     name: Example Detection Team
@@ -876,8 +876,7 @@ source: crates/opentide-cli/tests/render.rs
 
 [1m[31merror[unknown_key][0m[1m: platforms/sentinel.toml.platform.colour: unknown key[0m
 
-[1m[31merror[schema_validation][0m[1m: platform.name: platforms/splunk.toml.platform.name: Input should be a[0m
-  [1mvalid string[0m
+[1m[31merror[schema_validation][0m[1m: platform.name: platforms/splunk.toml.platform.name: expected a string[0m
   [34m╰─[0m [1m[36mhelp:[0m the template in .opentide/templates/ shows the field and its values
 
 [1m[31merror[missing_field][0m[1m: platforms/microsoft_defender.toml.tenants.0.name: required key is missing[0m

@@ -25,6 +25,8 @@
 # - xtask is Tooling, the top layer: it may read any crate, and no crate may
 #   depend on it.
 # - bindings/python is the package `opentide-native` (the plan's bindings/python, UC-5.2, #837).
+#   It also depends on opentide-schema, whose models its classes wrap (ADR 0018):
+#   `also_may_depend_on`. No engine crate has PyO3 (`forbid_external`).
 # - bindings/node is the package `opentide-node` (UC-5.3, #838), compiled into
 #   the npm package @opentide/opentide: it depends on the facade alone.
 # - opentide-schema (UC-1.1, #807) is the top foundation tier: the plan's
@@ -79,6 +81,12 @@
 #   parsers' toolkit (logos, rowan) depends on no workspace crate, and every
 #   query engine above it builds on it.
 
+# No crate has PyO3 but the Python binding and the tooling that reads its
+# extension (ADR 0018): a host's shape never comes back into an engine crate,
+# the other bindings (wasm, node) included. Direct dependencies, of any kind.
+forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
+external_ok = ["opentide-native", "xtask"]
+
 [[layer]]
 name = "foundation"
 tiers = [
@@ -125,6 +133,9 @@ tiers = [
     ["opentide-native", "opentide-wasm", "opentide-node"],
 ]
 may_depend_on = ["opentide"]
+# bindings/python wraps the Tide models class by class (ADR 0018), and the
+# facade re-exports only the part of the model crate its own API names.
+also_may_depend_on = { opentide-native = ["opentide-schema"] }
 
 [[layer]]
 name = "tooling"

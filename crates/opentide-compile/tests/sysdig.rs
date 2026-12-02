@@ -466,21 +466,13 @@ fn an_empty_policies_list_replaces_the_tenants_policies_with_none() {
 #[test]
 fn a_block_the_model_refuses_fails_at_its_field() {
     for (extra, field, reason) in [
-        ("    tags: soc\n", "tags", "Input should be a valid list"),
-        (
-            "    surprisé: 😀\n",
-            "surprisé",
-            "Extra inputs are not permitted",
-        ),
-        (
-            "    output: [é]\n",
-            "output",
-            "Input should be a valid string",
-        ),
+        ("    tags: soc\n", "tags", "expected a list"),
+        ("    surprisé: 😀\n", "surprisé", "unknown field"),
+        ("    output: [é]\n", "output", "expected a string"),
         (
             "    minimum_engine_version: 1.5\n",
             "minimum_engine_version",
-            "Input should be a valid integer",
+            "expected an integer",
         ),
     ] {
         let workspace = workspace(&format!(

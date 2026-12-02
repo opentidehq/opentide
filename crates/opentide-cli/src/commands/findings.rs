@@ -48,6 +48,10 @@ pub fn diagnostic(item: &ws::Diagnostic) -> Diagnostic {
         label: item.label.clone(),
         notes: item.notes.clone(),
         object_uuid: Some(item.object_uuid.clone()).filter(|uuid| !uuid.is_empty()),
+        kind: item
+            .kind
+            .and_then(opentide_schema::ErrorKind::name)
+            .map(str::to_owned),
     }
 }
 
