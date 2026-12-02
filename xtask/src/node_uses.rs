@@ -8,7 +8,8 @@
 //! check is deleted with the old API in the last slice.
 //!
 //! The scan is lexical over `crates/*/src`, `crates/*/tests` and `bindings/*/src`, and counts a
-//! line only in a file that names `node::` (so another `Value` is not counted). The old
+//! line only in a file that names the old storage's types (`node::Node`, `node::{Value, ..}`,
+//! `node::*`), so another `Value`, `tree::Value` and `from_node::` are not counted. The old
 //! storage's own files (`opentide-core`'s `node.rs`, `node/`, `tree.rs`) and generated code are
 //! left out.
 
@@ -27,9 +28,12 @@ pub const RECORD: &str = "xtask/node_uses.txt";
 ///
 /// A directory or file that cannot be read.
 pub fn count(root: &Path) -> Result<BTreeMap<String, usize>> {
-    let uses = Regex::new(
-        r"Arc<Node>|\bValue::(Map|Seq|Str|Int|Float|Bool|Null|Datetime)\b|\bNode \{|Node::null_at|\bEntry \{",
-    )?;
+    let uses = Uses {
+        line: Regex::new(
+            r"Arc<Node>|\bValue::(Map|Seq|Str|Int|Float|Bool|Null|Datetime)\b|\bNode \{|Node::null_at|\bEntry \{",
+        )?,
+        file: Regex::new(r"\bnode::(\*|(Node|Value|Entry)\b|\{[^}]*\b(Node|Value|Entry)\b)")?,
+    };
     let mut counts = BTreeMap::new();
     for group in ["crates", "bindings"] {
         let dir = root.join(group);
@@ -62,7 +66,13 @@ fn sorted(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(entries)
 }
 
-fn scan(root: &Path, dir: &Path, uses: &Regex) -> Result<usize> {
+/// What the scan matches: a line that reads the old storage, in a file that imports it.
+struct Uses {
+    line: Regex,
+    file: Regex,
+}
+
+fn scan(root: &Path, dir: &Path, uses: &Uses) -> Result<usize> {
     if !dir.is_dir() {
         return Ok(0);
     }
@@ -84,8 +94,8 @@ fn scan(root: &Path, dir: &Path, uses: &Regex) -> Result<usize> {
             && !shown.starts_with("crates/opentide-core/src/node/")
         {
             let text = fs::read_to_string(&path).with_context(|| format!("read {shown}"))?;
-            if text.contains("node::") {
-                total += text.lines().filter(|line| uses.is_match(line)).count();
+            if uses.file.is_match(&text) {
+                total += text.lines().filter(|line| uses.line.is_match(line)).count();
             }
         }
     }
@@ -166,8 +176,18 @@ mod tests {
         )
         .unwrap();
         fs::write(src.join("b.rs"), "fn f() { Value::Map(x) }\n").unwrap();
+        fs::write(
+            src.join("c.rs"),
+            "use o::tree::{Node, Value};\nuse o::from_node::FromNode;\nfn f() { Value::Map(x) }\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("d.rs"),
+            "use o::node::{\n    Mark,\n    Value,\n};\nfn f() { Value::Seq(x) }\n",
+        )
+        .unwrap();
         let counts = count(&dir).unwrap();
         fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(counts.get("x"), Some(&1));
+        assert_eq!(counts.get("x"), Some(&2));
     }
 }
