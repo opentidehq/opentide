@@ -8,6 +8,9 @@
     reason = "a test helper: a panic is how the test fails"
 )]
 
+#[path = "../../../bindings/python/src/models/error_types.rs"]
+mod support;
+
 use opentide_schema::FromNode;
 use opentide_schema::from_node::{self, Context, Invalid};
 use opentide_schema::node::{self, Entry, Mark, Node, Value};
@@ -46,10 +49,7 @@ fn an_empty_document_is_null_to_the_model() {
     let errors = from_node::from_document::<SampleV1_1>(&document).unwrap_err();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].kind, ErrorKind::InvalidType(ExpectedType::Model));
-    assert_eq!(
-        errors[0].message,
-        "Input should be a valid dictionary or instance of SampleV1_1"
-    );
+    assert_eq!(errors[0].message, "expected a SampleV1_1 mapping");
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn a_closed_model_tolerates_only_the_keys_it_names() {
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert_eq!(errors[0].kind, ErrorKind::UnknownKey);
     assert_eq!(
-        opentide_schema::python::sdk_error_type(errors[0].kind),
+        support::sdk_error_type(errors[0].kind),
         Some("extra_forbidden")
     );
     assert_eq!(errors[0].field_path(), ["other"]);

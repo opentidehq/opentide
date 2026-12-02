@@ -39,23 +39,6 @@ use crate::pins::Pins;
 #[garde(allow_unvalidated)]
 #[schemars(rename = "HarfangLabSigmaLogSource", description = "")]
 #[from_node(model = "HarfangLabSigmaLogSource")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "HarfangLabSigmaLogSource",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct HarfangLabSigmaLogSource {
     /// Sigma logsource category (`process_creation`).
     pub category: String,
@@ -95,23 +78,6 @@ pub enum SelectionValue {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "HarfangLabSigmaSelection", description = "")]
 #[from_node(model = "HarfangLabSigmaSelection")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "HarfangLabSigmaSelection",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct HarfangLabSigmaSelection {
     /// Selection name used by `condition`.
     pub name: String,
@@ -132,23 +98,6 @@ pub struct HarfangLabSigmaSelection {
 #[garde(custom(garde_condition_selections))]
 #[schemars(rename = "HarfangLabSigma", description = "")]
 #[from_node(model = "HarfangLabSigma", after = "condition_selections")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "HarfangLabSigma",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct HarfangLabSigma {
     /// Sigma logsource: `category` and `product`.
     pub logsource: HarfangLabSigmaLogSource,
@@ -211,23 +160,6 @@ fn garde_condition_selections(value: &HarfangLabSigma, _pins: &Pins) -> garde::R
 #[garde(allow_unvalidated)]
 #[schemars(rename = "HarfangLabYaraMeta", description = "")]
 #[from_node(model = "HarfangLabYaraMeta")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "HarfangLabYaraMeta",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct HarfangLabYaraMeta {
     /// Scan contexts. The value `file` is rewritten from `os`: `Windows` → `file.pe`, `MacOS` →
     /// `file.macho`, `Linux` → `file.elf`. Other context values are kept.
@@ -255,23 +187,6 @@ pub struct HarfangLabYaraMeta {
 #[garde(custom(garde_decomposed_form))]
 #[schemars(rename = "HarfangLabYara")]
 #[from_node(model = "HarfangLabYara", after = "decomposed_form")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "HarfangLabYara",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct HarfangLabYara {
     /// A whole YARA text: imports, then one or more YARA rules, written out in the block. Deploy
     /// sends it as the YaraFile `content`, verbatim.
@@ -361,8 +276,6 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "HarfangLabConfig", description = "")]
     #[from_node(model = "HarfangLabConfig", before = "raw_block")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "HarfangLabConfig", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct HarfangLabConfig ["platform::harfanglab::1.0"] {
         /// Rule maturity. Mapped to HarfangLab `hl_status`.
         #[serde(default = "experimental")]

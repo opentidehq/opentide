@@ -243,7 +243,7 @@ fn block(rule: &Rule) -> Result<&Json, CompileError> {
 /// (`MicrosoftDefenderConfig`, #1951; [`typed::read_block`]), and as the
 /// rule wrote it: a block the model refuses fails with the field path the
 /// rule wrote and the model's reason (`configurations.microsoft_defender
-/// .schedule: Field required`). The entity mappings and the actions are sent
+/// .schedule: missing required field`). The entity mappings and the actions are sent
 /// from the written block (`kinds`), and so are the exclusions, once the
 /// model has read them: through serde a non-finite float of a `let` would
 /// become `null` and its statement be dropped.

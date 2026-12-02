@@ -56,7 +56,7 @@ The engine has no `reviewed` check. In the oracle, on `rule::1.1`: a word (`yest
 datetime without an offset is `schema_validation`; an impossible date (`2026-02-30`) is
 `yaml_parse` (PyYAML refuses it before the model sees it), from `validate` and `lint`; a date in
 the future (`2099-01-01`) is accepted silently. On `rule::1.0` the key is `schema_validation`
-("Extra inputs are not permitted"). Options: report a future review (warning); decide whether an
+("unknown field"). Options: report a future review (warning); decide whether an
 impossible date stays a parse error or becomes the field's own finding with its path.
 
 **Decided (UC-2.2, #817; [ADR 0010](../../docs/internal/adr/0010-one-diagnostic-model.md)): the

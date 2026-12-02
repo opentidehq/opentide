@@ -147,23 +147,6 @@ fn garde_group_by(names: &[String], _pins: &Pins) -> garde::Result {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "GoogleSecopsMatch", description = "")]
 #[from_node(model = "GoogleSecopsMatch")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "GoogleSecopsMatch",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct GoogleSecopsMatch {
     /// The placeholders the rule groups by, each `$name`, non-empty, no repeats. Rendered joined
     /// with `, `.
@@ -195,23 +178,6 @@ pub struct GoogleSecopsMatch {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "GoogleSecopsOptions", description = "")]
 #[from_node(model = "GoogleSecopsOptions")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "GoogleSecopsOptions",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct GoogleSecopsOptions {
     /// Keep zero values of match placeholders (`false` by default). Rendered
     /// `allow_zero_values = true`.
@@ -230,23 +196,6 @@ pub struct GoogleSecopsOptions {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "GoogleSecopsSchedule", description = "")]
 #[from_node(model = "GoogleSecopsSchedule")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(
-        frozen,
-        get_all,
-        eq,
-        name = "GoogleSecopsSchedule",
-        module = "opentide._native.models"
-    )
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct GoogleSecopsSchedule {
     /// Sent as `scheduleCustomizations.ensureEnrichmentCompleteness`. Google's default when
     /// omitted.
@@ -371,8 +320,6 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "GoogleSecopsConfig", description = "")]
     #[from_node(model = "GoogleSecopsConfig", before = "raw_block")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "GoogleSecopsConfig", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct GoogleSecopsConfig ["platform::google_secops::1.0"] {
         /// YARA-L `setup` section text.
         #[serde(default, skip_serializing_if = "Option::is_none")]

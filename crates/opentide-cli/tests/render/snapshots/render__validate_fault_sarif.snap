@@ -835,10 +835,10 @@ source: crates/opentide-cli/tests/render.rs
             }
           ],
           "message": {
-            "text": "metadata.reviewed: Extra inputs are not permitted\nhelp: the template in .opentide/templates/ shows the field and its values"
+            "text": "metadata.reviewed: unknown field\nhelp: the template in .opentide/templates/ shows the field and its values"
           },
           "partialFingerprints": {
-            "opentide/v1": "b238b190042383295b5a00497e3131eb3eb3c36b890ec938a8506f394c3a4681"
+            "opentide/v1": "3247a0be2913f875d6e897281b1b10e563c4633d61799ef905996dd3ae1a6040"
           },
           "ruleId": "schema_validation"
         },

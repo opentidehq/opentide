@@ -84,13 +84,6 @@ analysis = ["dep:opentide-analysis"]
 # The host is the connectors' (`opentide_connectors::plugin::host`), which the
 # command line reads too: this feature does not build the command line (#1966).
 plugins = ["connectors"]
-# The Tide models as Python classes (`opentide::python`, UC-1.9, #815): the
-# `opentide._native.models` registration the Python package compiles in. Brings
-# PyO3 (opentide-schema's `python`).
-python = ["schema", "opentide-schema/python"]
-# PyO3's introspection data behind `python`, from which `cargo xtask stubs`
-# writes the generated stubs. Only that build turns it on.
-stubs = ["python", "opentide-schema/stubs"]
 # Opening a workspace, validate, lint, info, the catalogue and coverage.
 workspace = ["schema", "dep:opentide-workspace"]
 # The deploy plan: what `opentide deploy --dry-run` would send.
