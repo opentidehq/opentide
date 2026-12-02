@@ -2,3 +2,4 @@
   - A log line leaves out a field the event does not carry (`rule_id`, `definition_id`, `changed`), where some platforms printed it empty
   - A Bitdefender, Google SecOps or Sysdig create the tenant answers without an id fails the rule instead of dropping the rule's state, as Graylog, Exabeam and Datadog already did
   - On Ctrl-C the by-uuid, SentinelOne, CrowdStrike and plugin platforms log a critical `tenant_deployment_failed` line, as the others did; the run stops and the rule is `interrupted` as before
+  - A call that fails on Datadog, Exabeam, SentinelOne, CrowdStrike, the by-uuid platforms or a plugin fails that tenant and the run goes on to the next, as on the other platforms, where some of them stopped the whole run
