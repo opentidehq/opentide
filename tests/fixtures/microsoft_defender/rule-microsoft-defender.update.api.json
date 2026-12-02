@@ -89,11 +89,25 @@
               "ntDomainColumn": "AccountDomain"
             }
           ],
+          "mailboxes": [],
+          "files": [],
           "processes": [
             {
               "sha256Column": "SHA256"
             }
-          ]
+          ],
+          "ips": [],
+          "urls": [],
+          "dns": [],
+          "registryValues": [],
+          "mailMessages": [],
+          "mailClusters": [],
+          "cloudApplications": [],
+          "oAuthApplications": [],
+          "securityGroups": [],
+          "azureResources": [],
+          "amazonResources": [],
+          "googleCloudResources": []
         },
         "customDetails": {
           "CommandLine": "ProcessCommandLine"
@@ -112,6 +126,10 @@
             "deviceIdColumn": "DeviceId"
           }
         ],
+        "runAntivirusScans": [],
+        "initiateInvestigations": [],
+        "restrictAppExecutions": [],
+        "allowFiles": [],
         "blockFiles": [
           {
             "sha256Column": "SHA256",
@@ -119,7 +137,16 @@
               "Tier 0"
             ]
           }
-        ]
+        ],
+        "stopAndQuarantineFiles": [],
+        "disableUsers": [],
+        "forceUserPasswordResets": [],
+        "markUsersAsCompromised": [],
+        "softDeleteEmails": [],
+        "hardDeleteEmails": [],
+        "moveEmailsToDeletedItems": [],
+        "moveEmailsToInbox": [],
+        "moveEmailsToJunk": []
       },
       "organizationalScope": {
         "deviceGroups": [

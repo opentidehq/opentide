@@ -731,7 +731,6 @@ fn register_plugin(stage: &mut Stage, root: &Path) -> Result<String, String> {
 ///
 /// No target, an unknown slug, or a catalogue or skill that cannot be
 /// read. What was staged before the error stays staged.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn install(
     stage: &mut Stage,
     root: &Path,
@@ -765,41 +764,17 @@ pub fn install(
     } else {
         Vec::new()
     };
-    let context = [
-        (
-            "name",
-            super::files::trimmed(options.name.as_deref())
-                .map_or_else(|| super::files::folder_name(root), str::to_owned),
-        ),
-        (
-            "org",
-            super::files::trimmed(options.org.as_deref())
-                .unwrap_or_default()
-                .to_owned(),
-        ),
-        (
-            "description",
-            options.description.clone().unwrap_or_default(),
-        ),
-    ];
+    let context = template_context(root, options);
     let mut entrypoints = Entrypoints::default();
-    let mut trees: Vec<(String, Files)> = Vec::new();
     let mut download_warnings: Vec<String> = Vec::new();
-    for slug in &slugs {
-        let dest = root.join(".agents").join("skills").join(slug);
-        match skill_files(stage, slug, &dest, catalogue, &mut download_warnings)? {
-            Fetched::Write(files) => {
-                replace_tree(stage, &dest, &files)?;
-                written.extend(
-                    files
-                        .iter()
-                        .map(|(relative, _)| format!(".agents/skills/{slug}/{relative}")),
-                );
-                trees.push((slug.clone(), files));
-            }
-            Fetched::Kept(files) => trees.push((slug.clone(), files)),
-        }
-    }
+    let trees = stage_skill_trees(
+        stage,
+        root,
+        &slugs,
+        catalogue,
+        &mut written,
+        &mut download_warnings,
+    )?;
     let mut also_applied: Vec<String> = Vec::new();
     let copy_into = |stage: &mut Stage, folder: &str, warnings: &mut Vec<String>| {
         let mut out = Vec::new();
@@ -850,17 +825,94 @@ pub fn install(
         skills = ?slugs,
         "agent_skills_created"
     );
+    let mut warnings = plugin_warnings;
+    warnings.append(&mut download_warnings);
+    warnings.append(&mut entrypoints.warnings);
+    Ok(install_result(
+        root,
+        options,
+        &InstallOutcome {
+            slugs: &slugs,
+            written: &written,
+            also_applied: &also_applied,
+            skipped: &entrypoints.skipped,
+            warnings: &warnings,
+        },
+    ))
+}
+
+/// The placeholders the entrypoint templates are filled with.
+fn template_context(root: &Path, options: &Options) -> [(&'static str, String); 3] {
+    [
+        (
+            "name",
+            super::files::trimmed(options.name.as_deref())
+                .map_or_else(|| super::files::folder_name(root), str::to_owned),
+        ),
+        (
+            "org",
+            super::files::trimmed(options.org.as_deref())
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+        (
+            "description",
+            options.description.clone().unwrap_or_default(),
+        ),
+    ]
+}
+
+/// Stages every skill of `slugs` under `.agents/skills/` and returns the
+/// trees (staged or kept), recording the files written.
+fn stage_skill_trees(
+    stage: &mut Stage,
+    root: &Path,
+    slugs: &[String],
+    catalogue: &Catalogue<'_>,
+    written: &mut Vec<String>,
+    download_warnings: &mut Vec<String>,
+) -> Result<Vec<(String, Files)>, Error> {
+    let mut trees: Vec<(String, Files)> = Vec::new();
+    for slug in slugs {
+        let dest = root.join(".agents").join("skills").join(slug);
+        match skill_files(stage, slug, &dest, catalogue, download_warnings)? {
+            Fetched::Write(files) => {
+                replace_tree(stage, &dest, &files)?;
+                written.extend(
+                    files
+                        .iter()
+                        .map(|(relative, _)| format!(".agents/skills/{slug}/{relative}")),
+                );
+                trees.push((slug.clone(), files));
+            }
+            Fetched::Kept(files) => trees.push((slug.clone(), files)),
+        }
+    }
+    Ok(trees)
+}
+
+/// What `install` did, for the step's result.
+struct InstallOutcome<'a> {
+    slugs: &'a [String],
+    written: &'a [String],
+    also_applied: &'a [String],
+    skipped: &'a [String],
+    warnings: &'a [String],
+}
+
+/// The step's result for what `install` did.
+fn install_result(root: &Path, options: &Options, outcome: &InstallOutcome<'_>) -> StepResult {
     let mut result = StepResult::new([
         ("message", Json::str("Agent skills installed")),
         ("path", Json::str(super::files::shown(root))),
-        ("skills", strings(&slugs)),
-        ("files", strings(&written)),
+        ("skills", strings(outcome.slugs)),
+        ("files", strings(outcome.written)),
     ]);
-    if !also_applied.is_empty() {
-        result.set("also_applied", strings(&also_applied));
+    if !outcome.also_applied.is_empty() {
+        result.set("also_applied", strings(outcome.also_applied));
     }
-    if !entrypoints.skipped.is_empty() {
-        result.set("skipped", strings(&entrypoints.skipped));
+    if !outcome.skipped.is_empty() {
+        result.set("skipped", strings(outcome.skipped));
     }
     if options.plugin {
         result.set("plugin", Json::str(PLUGIN_ID));
@@ -876,13 +928,10 @@ pub fn install(
             )),
         );
     }
-    let mut warnings = plugin_warnings;
-    warnings.append(&mut download_warnings);
-    warnings.append(&mut entrypoints.warnings);
-    if !warnings.is_empty() {
-        result.set("warnings", strings(&warnings));
+    if !outcome.warnings.is_empty() {
+        result.set("warnings", strings(outcome.warnings));
     }
-    Ok(result)
+    result
 }
 
 #[cfg(test)]

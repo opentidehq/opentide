@@ -389,9 +389,15 @@ fn strings(value: &Value) -> Vec<String> {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn render_ci_sinks_escaping_caps_and_summaries() {
     let data = input("ci.input.json");
+    check_ci_cases(&data);
+    check_summary_fits(&data);
+    check_ci_escapes(&data["escapes"]);
+    check_ci_results();
+}
+
+fn check_ci_cases(data: &Value) {
     for case in data["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let items = diagnostics(&case["diagnostics"]);
@@ -422,6 +428,9 @@ fn render_ci_sinks_escaping_caps_and_summaries() {
             "{name}"
         );
     }
+}
+
+fn check_summary_fits(data: &Value) {
     for fit in data["fits"].as_array().unwrap() {
         let limit = fit[1]
             .as_u64()
@@ -431,7 +440,9 @@ fn render_ci_sinks_escaping_caps_and_summaries() {
             fit[2].as_str().unwrap()
         );
     }
-    let escapes = &data["escapes"];
+}
+
+fn check_ci_escapes(escapes: &Value) {
     for pair in escapes["cell"].as_array().unwrap() {
         assert_eq!(
             summary::cell(pair[0].as_str().unwrap()),
@@ -479,6 +490,9 @@ fn render_ci_sinks_escaping_caps_and_summaries() {
         .as_slice(),
         warnings.as_slice()
     );
+}
+
+fn check_ci_results() {
     // The results keep their keys in order: read them through the order-keeping tree.
     let text = std::fs::read_to_string(dir().join("ci.input.json")).unwrap();
     let all = Json::parse(&text).unwrap();

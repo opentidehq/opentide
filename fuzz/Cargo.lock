@@ -3000,6 +3000,7 @@ dependencies = [
  "opentide-core",
  "opentide-datadog",
  "opentide-dataset",
+ "opentide-kql",
  "opentide-schema-derive",
  "regex",
  "regex-syntax",

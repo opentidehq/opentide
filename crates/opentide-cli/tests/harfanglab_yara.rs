@@ -147,10 +147,14 @@ fn file(path: &Value) -> String {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn validate_and_lint_report_what_0_28_1_reports() {
     let dir = workspace();
-    let report = &run(dir.path(), "validate")["report"];
+    assert_validate_issues(dir.path());
+    assert_lint_findings(dir.path());
+}
+
+fn assert_validate_issues(dir: &Path) {
+    let report = &run(dir, "validate")["report"];
     let validated: BTreeSet<(String, String, String, u64)> = report["issues"]
         .as_array()
         .unwrap()
@@ -248,8 +252,10 @@ fn validate_and_lint_report_what_0_28_1_reports() {
             "{code}: {messages:?}"
         );
     }
+}
 
-    let lint = run(dir.path(), "lint");
+fn assert_lint_findings(dir: &Path) {
+    let lint = run(dir, "lint");
     let advised: BTreeSet<(String, String, u64)> = lint["findings"]
         .as_array()
         .unwrap()

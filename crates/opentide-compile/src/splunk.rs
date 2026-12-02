@@ -7,7 +7,9 @@
 //! settings Splunk takes only once the others are set (`alert.suppress`,
 //! `is_scheduled`, `actions`, `search`).
 
-use opentide_schema::objects::platform::splunk::{SavedSearchValue, SplunkConfig};
+use opentide_schema::objects::platform::splunk::{
+    SavedSearchValue, SplunkActions, SplunkConfig, SplunkScheduling, SplunkTrigger,
+};
 
 use crate::Context;
 use crate::config::Tenant;
@@ -325,10 +327,6 @@ pub fn marked_rule(description: &str) -> Option<&str> {
 /// The saved search's settings from the block, as the model reads it and as
 /// the rule wrote it (`written`: a `schedule` of nothing but `null`s still
 /// schedules the search, which the model cannot tell from an absent one).
-#[expect(
-    clippy::too_many_lines,
-    reason = "one setting after another, in the order the request sends them"
-)]
 fn saved_search_settings(
     cx: &Context<'_>,
     rule: &Rule,
@@ -341,96 +339,10 @@ fn saved_search_settings(
     let mut config = Object::new();
     let name = rule.name.trim();
     if let Some(scheduling) = &block.scheduling {
-        let kind = set(scheduling.r#type.as_ref());
-        let scheduled = written
-            .get("scheduling")
-            .and_then(|scheduling| scheduling.get("schedule"))
-            .is_some_and(Json::is_filled);
-        if kind.map(str::to_lowercase).as_deref() == Some("real time") {
-            config.insert("dispatch.earliest_time".into(), "rt".into());
-            config.insert("dispatch.latest_time".into(), "rt".into());
-        } else if kind.is_some() || scheduled {
-            config.insert("is_scheduled".into(), Json::Int(1));
-        }
-        if let Some(expires) = set(scheduling.expires.as_ref()) {
-            config.insert("alert.expires".into(), expires.into());
-        }
-        if let Some(schedule) = &scheduling.schedule {
-            if let Some(cron) = set(schedule.cron.as_ref()) {
-                config.insert("cron_schedule".into(), cron.into());
-            } else if let Some(frequency) = set(schedule.frequency.as_ref()) {
-                // A drawn schedule is the rule's own, known without a
-                // clock; the current one is the send's (#1711).
-                let random =
-                    clock.map_or_else(|| rule_minute_and_hour(&rule.uuid), |clock| clock.random);
-                let now = clock.map(|clock| clock.now);
-                let cron = match set(schedule.custom_time.as_ref()) {
-                    Some(custom) => {
-                        timeframe(frequency, "custom", Some(custom), Some(random), now)?
-                    }
-                    None => timeframe(frequency, &settings.mode, None, Some(random), now)?,
-                };
-                config.insert("cron_schedule".into(), cron.into());
-            }
-        }
-        if let Some(timerange) = &scheduling.timerange {
-            if let Some(lookback) = set(timerange.lookback.as_ref()) {
-                config.insert(
-                    "dispatch.earliest_time".into(),
-                    splunk_timerange(lookback, settings.skew, settings.offset)?.into(),
-                );
-            }
-            if let Some(earliest) = set(timerange.earliest.as_ref()) {
-                config.insert("dispatch.earliest_time".into(), earliest.into());
-            }
-            if let Some(latest) = set(timerange.latest.as_ref()) {
-                config.insert("dispatch.latest_time".into(), latest.into());
-            }
-        }
+        scheduling_settings(&mut config, rule, scheduling, written, settings, clock)?;
     }
     if let Some(trigger) = &block.trigger {
-        for (value, setting) in [
-            (&trigger.condition, "alert_type"),
-            (&trigger.comparator, "alert_comparator"),
-        ] {
-            if let Some(value) = set(value.as_ref()) {
-                config.insert(setting.into(), value.into());
-            }
-        }
-        for (value, setting) in [
-            (trigger.threshold, "alert_threshold"),
-            (trigger.severity, "alert.severity"),
-        ] {
-            if let Some(value) = value {
-                config.insert(setting.into(), Json::Int(value));
-            }
-        }
-        if let Some(value) = set(trigger.custom_condition.as_ref()) {
-            config.insert("alert_condition".into(), value.into());
-        }
-        if let Some(kind) = set(trigger.r#type.as_ref()) {
-            let once = kind.to_lowercase() == "once";
-            config.insert(
-                "alert.digest_mode".into(),
-                if once { "true" } else { "false" }.into(),
-            );
-        }
-        if let Some(throttling) = &trigger.throttling {
-            if let Some(duration) = set(throttling.duration.as_ref()) {
-                config.insert("alert.suppress.period".into(), duration.into());
-                config.insert("alert.suppress".into(), "true".into());
-            }
-            if let Some(fields) = throttling
-                .fields
-                .as_ref()
-                .filter(|fields| !fields.is_empty())
-            {
-                config.insert("alert.suppress.fields".into(), fields.join(", ").into());
-            }
-            if let Some(group) = set(throttling.group_name.as_ref()) {
-                config.insert("alert.suppress.group_name".into(), group.into());
-            }
-        }
+        trigger_settings(&mut config, trigger);
     }
     if !config.contains_key("alert.severity") && rule.response().is_some() {
         let severity = match rule.alert_severity() {
@@ -446,124 +358,10 @@ fn saved_search_settings(
         config.insert("disabled".into(), "true".into());
     }
     if correlation {
-        config.insert("action.correlationsearch.enabled".into(), "true".into());
-        config.insert(
-            "action.correlationsearch.label".into(),
-            format!("{name} - Rule").into(),
-        );
-        let mut raw: Vec<String> = deploy::texts(rule.data.get("techniques"));
-        if cx.index.get("rule", &rule.uuid).is_some() {
-            raw.extend(deploy::inherited_techniques(cx, DISPLAY, rule)?);
-        }
-        let mut techniques: Vec<String> = Vec::new();
-        for technique in raw {
-            if !techniques.contains(&technique) {
-                techniques.push(technique);
-            }
-        }
-        if !techniques.is_empty() {
-            config.insert(
-                "action.correlationsearch.annotations.mitre_attack".into(),
-                techniques.join(", ").into(),
-            );
-        }
+        correlation_settings(&mut config, cx, rule, name)?;
     }
     if let Some(actions) = &block.actions {
-        if let Some(notable) = &actions.notable
-            && settings.enterprise_security
-        {
-            if let Some(event) = &notable.event {
-                for (value, setting) in [
-                    (&event.title, "action.notable.param.rule_title"),
-                    (&event.description, "action.notable.param.rule_description"),
-                ] {
-                    if let Some(value) = set(value.as_ref()) {
-                        config.insert(setting.into(), value.into());
-                    }
-                }
-            }
-            if let Some(drilldown) = &notable.drilldown {
-                for (value, setting) in [
-                    (&drilldown.name, "action.notable.param.drilldown_name"),
-                    (&drilldown.search, "action.notable.param.drilldown_search"),
-                ] {
-                    if let Some(value) = set(value.as_ref()) {
-                        config.insert(setting.into(), value.into());
-                    }
-                }
-            }
-            if let Some(domain) = set(notable.security_domain.as_ref()) {
-                config.insert(
-                    "action.notable.param.security_domain".into(),
-                    domain.to_lowercase().into(),
-                );
-            }
-        }
-        if let Some(risk) = &actions.risk
-            && settings.enterprise_security
-        {
-            let mut entries: Vec<Json> = Vec::new();
-            for object in risk.risk_objects.iter().flatten() {
-                let mut entry = Object::new();
-                entry.insert("risk_object_field".into(), object.field.as_str().into());
-                entry.insert("risk_object_type".into(), object.r#type.as_str().into());
-                entry.insert("risk_score".into(), Json::Int(object.score));
-                entries.push(Json::Object(entry));
-            }
-            for object in risk.threat_objects.iter().flatten() {
-                let mut entry = Object::new();
-                entry.insert("threat_object_field".into(), object.field.as_str().into());
-                entry.insert("threat_object_type".into(), object.r#type.as_str().into());
-                entries.push(Json::Object(entry));
-            }
-            if !entries.is_empty() {
-                // JSON for Splunk to read: written compact, not with
-                // json.dumps's spaces.
-                config.insert(
-                    "action.risk.param._risk".into(),
-                    Json::Array(entries).to_compact().into(),
-                );
-            }
-            if let Some(message) = set(risk.message.as_ref()) {
-                config.insert("action.risk.param._risk_message".into(), message.into());
-            }
-        }
-        if let Some(email) = &actions.email {
-            for (value, setting) in [
-                (&email.to, "action.email.to"),
-                (&email.cc, "action.email.cc"),
-                (&email.bcc, "action.email.bcc"),
-                (&email.priority, "action.email.priority"),
-                (&email.subject, "action.email.subject"),
-                (&email.message, "action.email.message.alert"),
-                (&email.content_type, "action.email.content_type"),
-            ] {
-                if let Some(value) = set(value.as_ref()) {
-                    config.insert(setting.into(), value.into());
-                }
-            }
-            for (value, setting) in [
-                (email.send_csv, "action.email.sendcsv"),
-                (email.send_pdf, "action.email.sendpdf"),
-                (email.inline_results, "action.email.inline"),
-            ] {
-                if let Some(value) = value {
-                    config.insert(setting.into(), flag(value));
-                }
-            }
-            if let Some(include) = &email.include {
-                for (value, setting) in [
-                    (include.results_link, "action.email.include.results_link"),
-                    (include.search_string, "action.email.include.search"),
-                    (include.trigger_condition, "action.email.include.trigger"),
-                    (include.trigger_time, "action.email.include.trigger_time"),
-                ] {
-                    if let Some(value) = value {
-                        config.insert(setting.into(), flag(value));
-                    }
-                }
-            }
-        }
+        action_settings(&mut config, actions, settings);
     }
     // Empty, Splunk's own default: opentide sets nothing here, and an update
     // sends only the settings it writes, so a saved search 0.28.1 deployed
@@ -575,6 +373,238 @@ fn saved_search_settings(
     }
     config.insert("description".into(), rule.description().into());
     Ok(config)
+}
+
+/// The settings of the block's `scheduling`.
+fn scheduling_settings(
+    config: &mut Object,
+    rule: &Rule,
+    scheduling: &SplunkScheduling,
+    written: &Json,
+    settings: &Settings,
+    clock: Option<Clock>,
+) -> Result<(), CompileError> {
+    let kind = set(scheduling.r#type.as_ref());
+    let scheduled = written
+        .get("scheduling")
+        .and_then(|scheduling| scheduling.get("schedule"))
+        .is_some_and(Json::is_filled);
+    if kind.map(str::to_lowercase).as_deref() == Some("real time") {
+        config.insert("dispatch.earliest_time".into(), "rt".into());
+        config.insert("dispatch.latest_time".into(), "rt".into());
+    } else if kind.is_some() || scheduled {
+        config.insert("is_scheduled".into(), Json::Int(1));
+    }
+    if let Some(expires) = set(scheduling.expires.as_ref()) {
+        config.insert("alert.expires".into(), expires.into());
+    }
+    if let Some(schedule) = &scheduling.schedule {
+        if let Some(cron) = set(schedule.cron.as_ref()) {
+            config.insert("cron_schedule".into(), cron.into());
+        } else if let Some(frequency) = set(schedule.frequency.as_ref()) {
+            // A drawn schedule is the rule's own, known without a
+            // clock; the current one is the send's (#1711).
+            let random =
+                clock.map_or_else(|| rule_minute_and_hour(&rule.uuid), |clock| clock.random);
+            let now = clock.map(|clock| clock.now);
+            let cron = match set(schedule.custom_time.as_ref()) {
+                Some(custom) => timeframe(frequency, "custom", Some(custom), Some(random), now)?,
+                None => timeframe(frequency, &settings.mode, None, Some(random), now)?,
+            };
+            config.insert("cron_schedule".into(), cron.into());
+        }
+    }
+    if let Some(timerange) = &scheduling.timerange {
+        if let Some(lookback) = set(timerange.lookback.as_ref()) {
+            config.insert(
+                "dispatch.earliest_time".into(),
+                splunk_timerange(lookback, settings.skew, settings.offset)?.into(),
+            );
+        }
+        if let Some(earliest) = set(timerange.earliest.as_ref()) {
+            config.insert("dispatch.earliest_time".into(), earliest.into());
+        }
+        if let Some(latest) = set(timerange.latest.as_ref()) {
+            config.insert("dispatch.latest_time".into(), latest.into());
+        }
+    }
+    Ok(())
+}
+
+/// The settings of the block's `trigger`.
+fn trigger_settings(config: &mut Object, trigger: &SplunkTrigger) {
+    for (value, setting) in [
+        (&trigger.condition, "alert_type"),
+        (&trigger.comparator, "alert_comparator"),
+    ] {
+        if let Some(value) = set(value.as_ref()) {
+            config.insert(setting.into(), value.into());
+        }
+    }
+    for (value, setting) in [
+        (trigger.threshold, "alert_threshold"),
+        (trigger.severity, "alert.severity"),
+    ] {
+        if let Some(value) = value {
+            config.insert(setting.into(), Json::Int(value));
+        }
+    }
+    if let Some(value) = set(trigger.custom_condition.as_ref()) {
+        config.insert("alert_condition".into(), value.into());
+    }
+    if let Some(kind) = set(trigger.r#type.as_ref()) {
+        let once = kind.to_lowercase() == "once";
+        config.insert(
+            "alert.digest_mode".into(),
+            if once { "true" } else { "false" }.into(),
+        );
+    }
+    if let Some(throttling) = &trigger.throttling {
+        if let Some(duration) = set(throttling.duration.as_ref()) {
+            config.insert("alert.suppress.period".into(), duration.into());
+            config.insert("alert.suppress".into(), "true".into());
+        }
+        if let Some(fields) = throttling
+            .fields
+            .as_ref()
+            .filter(|fields| !fields.is_empty())
+        {
+            config.insert("alert.suppress.fields".into(), fields.join(", ").into());
+        }
+        if let Some(group) = set(throttling.group_name.as_ref()) {
+            config.insert("alert.suppress.group_name".into(), group.into());
+        }
+    }
+}
+
+/// The settings of a correlation search: its label and ATT&CK annotations.
+fn correlation_settings(
+    config: &mut Object,
+    cx: &Context<'_>,
+    rule: &Rule,
+    name: &str,
+) -> Result<(), CompileError> {
+    config.insert("action.correlationsearch.enabled".into(), "true".into());
+    config.insert(
+        "action.correlationsearch.label".into(),
+        format!("{name} - Rule").into(),
+    );
+    let mut raw: Vec<String> = deploy::texts(rule.data.get("techniques"));
+    if cx.index.get("rule", &rule.uuid).is_some() {
+        raw.extend(deploy::inherited_techniques(cx, DISPLAY, rule)?);
+    }
+    let mut techniques: Vec<String> = Vec::new();
+    for technique in raw {
+        if !techniques.contains(&technique) {
+            techniques.push(technique);
+        }
+    }
+    if !techniques.is_empty() {
+        config.insert(
+            "action.correlationsearch.annotations.mitre_attack".into(),
+            techniques.join(", ").into(),
+        );
+    }
+    Ok(())
+}
+
+/// The settings of the block's `actions`: notable, risk and email.
+fn action_settings(config: &mut Object, actions: &SplunkActions, settings: &Settings) {
+    if let Some(notable) = &actions.notable
+        && settings.enterprise_security
+    {
+        if let Some(event) = &notable.event {
+            for (value, setting) in [
+                (&event.title, "action.notable.param.rule_title"),
+                (&event.description, "action.notable.param.rule_description"),
+            ] {
+                if let Some(value) = set(value.as_ref()) {
+                    config.insert(setting.into(), value.into());
+                }
+            }
+        }
+        if let Some(drilldown) = &notable.drilldown {
+            for (value, setting) in [
+                (&drilldown.name, "action.notable.param.drilldown_name"),
+                (&drilldown.search, "action.notable.param.drilldown_search"),
+            ] {
+                if let Some(value) = set(value.as_ref()) {
+                    config.insert(setting.into(), value.into());
+                }
+            }
+        }
+        if let Some(domain) = set(notable.security_domain.as_ref()) {
+            config.insert(
+                "action.notable.param.security_domain".into(),
+                domain.to_lowercase().into(),
+            );
+        }
+    }
+    if let Some(risk) = &actions.risk
+        && settings.enterprise_security
+    {
+        let mut entries: Vec<Json> = Vec::new();
+        for object in risk.risk_objects.iter().flatten() {
+            let mut entry = Object::new();
+            entry.insert("risk_object_field".into(), object.field.as_str().into());
+            entry.insert("risk_object_type".into(), object.r#type.as_str().into());
+            entry.insert("risk_score".into(), Json::Int(object.score));
+            entries.push(Json::Object(entry));
+        }
+        for object in risk.threat_objects.iter().flatten() {
+            let mut entry = Object::new();
+            entry.insert("threat_object_field".into(), object.field.as_str().into());
+            entry.insert("threat_object_type".into(), object.r#type.as_str().into());
+            entries.push(Json::Object(entry));
+        }
+        if !entries.is_empty() {
+            // JSON for Splunk to read: written compact, not with
+            // json.dumps's spaces.
+            config.insert(
+                "action.risk.param._risk".into(),
+                Json::Array(entries).to_compact().into(),
+            );
+        }
+        if let Some(message) = set(risk.message.as_ref()) {
+            config.insert("action.risk.param._risk_message".into(), message.into());
+        }
+    }
+    if let Some(email) = &actions.email {
+        for (value, setting) in [
+            (&email.to, "action.email.to"),
+            (&email.cc, "action.email.cc"),
+            (&email.bcc, "action.email.bcc"),
+            (&email.priority, "action.email.priority"),
+            (&email.subject, "action.email.subject"),
+            (&email.message, "action.email.message.alert"),
+            (&email.content_type, "action.email.content_type"),
+        ] {
+            if let Some(value) = set(value.as_ref()) {
+                config.insert(setting.into(), value.into());
+            }
+        }
+        for (value, setting) in [
+            (email.send_csv, "action.email.sendcsv"),
+            (email.send_pdf, "action.email.sendpdf"),
+            (email.inline_results, "action.email.inline"),
+        ] {
+            if let Some(value) = value {
+                config.insert(setting.into(), flag(value));
+            }
+        }
+        if let Some(include) = &email.include {
+            for (value, setting) in [
+                (include.results_link, "action.email.include.results_link"),
+                (include.search_string, "action.email.include.search"),
+                (include.trigger_condition, "action.email.include.trigger"),
+                (include.trigger_time, "action.email.include.trigger_time"),
+            ] {
+                if let Some(value) = value {
+                    config.insert(setting.into(), flag(value));
+                }
+            }
+        }
+    }
 }
 
 /// A value of the block's `advanced` table as `savedsearches.conf` text

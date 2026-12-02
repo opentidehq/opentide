@@ -2089,6 +2089,122 @@ fn answered(
     }
 }
 
+/// A tenant's rules being checked one by one: what an answer, a refusal or a
+/// timeout is recorded against.
+struct TenantRun<'a> {
+    platform: &'static str,
+    tenant: &'a str,
+    host: &'a str,
+    timeout: f64,
+    refusals: &'a Refusals,
+    streak: Streak,
+}
+
+/// Whether a tenant's remaining rules are still checked.
+enum Next {
+    /// The next rule is checked.
+    Rule,
+    /// The tenant failed as a whole: the next tenant is checked.
+    Tenant,
+}
+
+/// The rules of *batch* that have a block for *platform*.
+fn rules_with_block<'a>(batch: &'a Batch, platform: &str) -> Vec<&'a opentide_compile::Rule> {
+    batch
+        .rules
+        .iter()
+        .map(|sent| &sent.rule)
+        .filter(|rule| rule.block(platform).is_some())
+        .collect()
+}
+
+/// What Google's answer for one rule came to: a verdict, a refusal of the
+/// tenant, a timeout, or a failure that stops the check.
+fn google_secops_outcome(
+    run: &mut TenantRun<'_>,
+    rule: &opentide_compile::Rule,
+    found: Result<opentide_connectors::google_secops::RuleCheck, ConnectorError>,
+    report: &mut CheckReport,
+) -> Result<Next, Early> {
+    let platform = run.platform;
+    match found {
+        Ok(check) => {
+            run.streak.answered();
+            for error in &check.errors {
+                log_rejected(platform, rule, run.tenant, error);
+            }
+            for warning in &check.warnings {
+                tracing::warn!(
+                    detail = format!("{} ({}) on {}", rule.name, rule.uuid, run.tenant).as_str(),
+                    warning = warning.as_str(),
+                    "query_validation_warning"
+                );
+            }
+            if check.errors.is_empty() {
+                tracing::info!(
+                    rule_name = rule.name.as_str(),
+                    tenant = run.tenant,
+                    "valid_query"
+                );
+            }
+            report.checks.push(RuleCheck {
+                rule: rule.uuid.clone(),
+                place: Place::of(rule, platform),
+                name: rule.name.clone(),
+                tenant: run.tenant.to_owned(),
+                label: None,
+                errors: check.errors,
+                warnings: check.warnings,
+                code: None,
+            });
+        }
+        Err(refused @ ConnectorError::Authentication { .. }) => {
+            // The instance refuses every rule alike: the tenant fails,
+            // and no query of it counts as rejected (#1658, D4).
+            let text = refused.text();
+            tracing::error!(
+                tenant = run.tenant,
+                error = text.as_str(),
+                critical = true,
+                "google_secops_tenant_validation_failed"
+            );
+            // An answer: a refusal after timeouts is not an
+            // unreachable tenant.
+            run.streak.answered();
+            refuse(
+                run.refusals,
+                platform,
+                Refused::with_message(
+                    run.tenant,
+                    run.host,
+                    format!("{platform} tenant '{}': {text}", run.tenant),
+                ),
+                true,
+            );
+            return Ok(Next::Tenant);
+        }
+        Err(ConnectorError::Timeout {
+            address, seconds, ..
+        }) => {
+            let error = read_timeout_text(&address, seconds);
+            run.streak
+                .timed_out(&error, true)
+                .map_err(Early::Unreachable)?;
+            report.checks.push(timed_out(
+                platform,
+                rule,
+                run.tenant,
+                None,
+                &error,
+                run.timeout,
+                Vec::new(),
+            ));
+        }
+        Err(error) => return Err(early(platform, run.tenant, run.host, &error)),
+    }
+    Ok(Next::Rule)
+}
+
 /// Each rule's assembled YARA-L text,
 /// compiled by `verifyRuleText` on every instance deploy would send it to.
 /// Google's `ERROR` diagnostics fail the rule (`google_secops_compile_error`)
@@ -2096,7 +2212,6 @@ fn answered(
 /// line it falls in; a `run_frequency` Google does not allow fails it too.
 /// Credentials that cannot be loaded, or that the instance refuses, fail
 /// the tenant: the check stops there, and no query counts as rejected.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 async fn google_secops(
     batches: &[Batch],
     timeout: f64,
@@ -2113,12 +2228,7 @@ async fn google_secops(
     let cancel = CancellationToken::new();
     for batch in batches {
         let tenant = &batch.tenant;
-        let rules: Vec<&opentide_compile::Rule> = batch
-            .rules
-            .iter()
-            .map(|sent| &sent.rule)
-            .filter(|rule| rule.block(platform).is_some())
-            .collect();
+        let rules = rules_with_block(batch, platform);
         if rules.is_empty() {
             continue;
         }
@@ -2154,7 +2264,14 @@ async fn google_secops(
             cancel: &cancel,
         };
         let client = Client::new(context, &authorizer, &instance.endpoint, &instance.resource);
-        let mut streak = Streak::new(platform, &tenant.name, &host, timeout);
+        let mut run = TenantRun {
+            platform,
+            tenant: &tenant.name,
+            host: &host,
+            timeout,
+            refusals,
+            streak: Streak::new(platform, &tenant.name, &host, timeout),
+        };
         for rule in rules {
             tracing::info!(
                 rule_name = rule.name.as_str(),
@@ -2181,84 +2298,89 @@ async fn google_secops(
                 cx.interrupted,
             )
             .await;
-            match found {
-                Ok(check) => {
-                    streak.answered();
-                    for error in &check.errors {
-                        log_rejected(platform, rule, &tenant.name, error);
-                    }
-                    for warning in &check.warnings {
-                        tracing::warn!(
-                            detail = format!("{} ({}) on {}", rule.name, rule.uuid, tenant.name)
-                                .as_str(),
-                            warning = warning.as_str(),
-                            "query_validation_warning"
-                        );
-                    }
-                    if check.errors.is_empty() {
-                        tracing::info!(
-                            rule_name = rule.name.as_str(),
-                            tenant = tenant.name.as_str(),
-                            "valid_query"
-                        );
-                    }
-                    report.checks.push(RuleCheck {
-                        rule: rule.uuid.clone(),
-                        place: Place::of(rule, platform),
-                        name: rule.name.clone(),
-                        tenant: tenant.name.clone(),
-                        label: None,
-                        errors: check.errors,
-                        warnings: check.warnings,
-                        code: None,
-                    });
-                }
-                Err(refused @ ConnectorError::Authentication { .. }) => {
-                    // The instance refuses every rule alike: the tenant fails,
-                    // and no query of it counts as rejected (#1658, D4).
-                    let text = refused.text();
-                    tracing::error!(
-                        tenant = tenant.name.as_str(),
-                        error = text.as_str(),
-                        critical = true,
-                        "google_secops_tenant_validation_failed"
-                    );
-                    // An answer: a refusal after timeouts is not an
-                    // unreachable tenant.
-                    streak.answered();
-                    refuse(
-                        refusals,
-                        platform,
-                        Refused::with_message(
-                            &tenant.name,
-                            &host,
-                            format!("{platform} tenant '{}': {text}", tenant.name),
-                        ),
-                        true,
-                    );
-                    break;
-                }
-                Err(ConnectorError::Timeout {
-                    address, seconds, ..
-                }) => {
-                    let error = read_timeout_text(&address, seconds);
-                    streak.timed_out(&error, true).map_err(Early::Unreachable)?;
-                    report.checks.push(timed_out(
-                        platform,
-                        rule,
-                        &tenant.name,
-                        None,
-                        &error,
-                        timeout,
-                        Vec::new(),
-                    ));
-                }
-                Err(error) => return Err(early(platform, &tenant.name, &host, &error)),
+            if let Next::Tenant = google_secops_outcome(&mut run, rule, found, report)? {
+                break;
             }
         }
-        streak.finish().map_err(Early::Unreachable)?;
+        run.streak.finish().map_err(Early::Unreachable)?;
     }
     Ok(())
+}
+
+/// What Datadog's answer for one rule came to: a verdict, a refusal of the
+/// tenant, a timeout, or a failure that stops the check.
+fn datadog_outcome(
+    run: &mut TenantRun<'_>,
+    rule: &opentide_compile::Rule,
+    found: Result<LiveCheck, ConnectorError>,
+    report: &mut CheckReport,
+) -> Result<Next, Early> {
+    let platform = run.platform;
+    match found {
+        Ok(check) => {
+            run.streak.answered();
+            for error in &check.errors {
+                log_rejected(platform, rule, run.tenant, error);
+            }
+            if check.errors.is_empty() {
+                tracing::info!(
+                    rule_name = rule.name.as_str(),
+                    tenant = run.tenant,
+                    "valid_query"
+                );
+            }
+            report.checks.push(RuleCheck {
+                rule: rule.uuid.clone(),
+                place: Place::of(rule, platform),
+                name: rule.name.clone(),
+                tenant: run.tenant.to_owned(),
+                label: None,
+                errors: check.errors,
+                warnings: check.warnings,
+                code: None,
+            });
+        }
+        Err(refused @ ConnectorError::Authentication { .. }) => {
+            let text = refused.text();
+            tracing::error!(
+                tenant = run.tenant,
+                error = text.as_str(),
+                critical = true,
+                "datadog_tenant_validation_failed"
+            );
+            run.streak.answered();
+            refuse(
+                run.refusals,
+                platform,
+                Refused::with_message(
+                    run.tenant,
+                    run.host,
+                    format!("{platform} tenant '{}': {text}", run.tenant),
+                ),
+                true,
+            );
+            return Ok(Next::Tenant);
+        }
+        Err(ConnectorError::Timeout {
+            address, seconds, ..
+        }) => {
+            let error = read_timeout_text(&address, seconds);
+            run.streak
+                .timed_out(&error, true)
+                .map_err(Early::Unreachable)?;
+            report.checks.push(timed_out(
+                platform,
+                rule,
+                run.tenant,
+                None,
+                &error,
+                run.timeout,
+                Vec::new(),
+            ));
+        }
+        Err(error) => return Err(early(platform, run.tenant, run.host, &error)),
+    }
+    Ok(Next::Rule)
 }
 
 /// A Datadog rule checked whole (RFC rfc-datadog-cloud-siem §8.2): each
@@ -2268,11 +2390,6 @@ async fn google_secops(
 /// tenant (an alias it lacks) fails with the compiler's reason. A refused
 /// key fails the tenant: the check stops there, and no query counts as
 /// rejected.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one loop over the tenants and their rules, sharing the streak and the stop, as \
-              google_secops's"
-)]
 async fn datadog(
     batches: &[Batch],
     timeout: f64,
@@ -2288,12 +2405,7 @@ async fn datadog(
     let cancel = CancellationToken::new();
     for batch in batches {
         let tenant = &batch.tenant;
-        let rules: Vec<&opentide_compile::Rule> = batch
-            .rules
-            .iter()
-            .map(|sent| &sent.rule)
-            .filter(|rule| rule.block(platform).is_some())
-            .collect();
+        let rules = rules_with_block(batch, platform);
         if rules.is_empty() {
             continue;
         }
@@ -2325,7 +2437,14 @@ async fn datadog(
                 continue;
             }
         };
-        let mut streak = Streak::new(platform, &tenant.name, &host, timeout);
+        let mut run = TenantRun {
+            platform,
+            tenant: &tenant.name,
+            host: &host,
+            timeout,
+            refusals,
+            streak: Streak::new(platform, &tenant.name, &host, timeout),
+        };
         for rule in rules {
             tracing::info!(
                 rule_name = rule.name.as_str(),
@@ -2352,70 +2471,11 @@ async fn datadog(
                 cx.interrupted,
             )
             .await;
-            match found {
-                Ok(check) => {
-                    streak.answered();
-                    for error in &check.errors {
-                        log_rejected(platform, rule, &tenant.name, error);
-                    }
-                    if check.errors.is_empty() {
-                        tracing::info!(
-                            rule_name = rule.name.as_str(),
-                            tenant = tenant.name.as_str(),
-                            "valid_query"
-                        );
-                    }
-                    report.checks.push(RuleCheck {
-                        rule: rule.uuid.clone(),
-                        place: Place::of(rule, platform),
-                        name: rule.name.clone(),
-                        tenant: tenant.name.clone(),
-                        label: None,
-                        errors: check.errors,
-                        warnings: check.warnings,
-                        code: None,
-                    });
-                }
-                Err(refused @ ConnectorError::Authentication { .. }) => {
-                    let text = refused.text();
-                    tracing::error!(
-                        tenant = tenant.name.as_str(),
-                        error = text.as_str(),
-                        critical = true,
-                        "datadog_tenant_validation_failed"
-                    );
-                    streak.answered();
-                    refuse(
-                        refusals,
-                        platform,
-                        Refused::with_message(
-                            &tenant.name,
-                            &host,
-                            format!("{platform} tenant '{}': {text}", tenant.name),
-                        ),
-                        true,
-                    );
-                    break;
-                }
-                Err(ConnectorError::Timeout {
-                    address, seconds, ..
-                }) => {
-                    let error = read_timeout_text(&address, seconds);
-                    streak.timed_out(&error, true).map_err(Early::Unreachable)?;
-                    report.checks.push(timed_out(
-                        platform,
-                        rule,
-                        &tenant.name,
-                        None,
-                        &error,
-                        timeout,
-                        Vec::new(),
-                    ));
-                }
-                Err(error) => return Err(early(platform, &tenant.name, &host, &error)),
+            if let Next::Tenant = datadog_outcome(&mut run, rule, found, report)? {
+                break;
             }
         }
-        streak.finish().map_err(Early::Unreachable)?;
+        run.streak.finish().map_err(Early::Unreachable)?;
     }
     Ok(())
 }
@@ -2510,8 +2570,82 @@ fn timed_out(
 
 // ---------------------------------------------------------------- Elastic
 
+/// The `risk_band` advisory's log line.
+fn log_risk_band(code: &str, legacy: &str, rule: &str, block: &CJson, severity: &str) {
+    let score = match block.get("risk") {
+        Some(CJson::Int(score)) => *score,
+        Some(risk) => match risk.get("score") {
+            Some(CJson::Int(score)) => *score,
+            _ => 0,
+        },
+        None => 0,
+    };
+    let (low, high) = opentide_connectors::elastic::risk_band(severity).unwrap_or((0, 0));
+    tracing::warn!(
+        code,
+        legacy_event = legacy,
+        rule,
+        severity,
+        risk_score = score,
+        expected_band = format!("{low}-{high}").as_str(),
+        advice = format!(
+            "risk score {score} is outside the RFC 0007 band ({low}-{high}) for severity \
+             '{severity}'"
+        )
+        .as_str(),
+        "risk_band"
+    );
+}
+
+/// The EQL `maxspan` advisories' log line (`eql_maxspan_window` or
+/// `eql_maxspan_lookback`).
+fn log_eql_maxspan(
+    code: &str,
+    legacy: &str,
+    rule: &str,
+    block: &CJson,
+    interval: &str,
+    lookback: &str,
+) {
+    let query = block.get("query").map(Json::to_text).unwrap_or_default();
+    let maxspan = opentide_connectors::elastic::eql_maxspan(&query)
+        .map(|(text, _)| text)
+        .unwrap_or_default();
+    if code == "eql_maxspan_window" {
+        tracing::warn!(
+            code,
+            legacy_event = legacy,
+            rule,
+            maxspan = maxspan.as_str(),
+            interval,
+            lookback,
+            advice = format!(
+                "EQL sequence maxspan ({maxspan}) exceeds the total search window \
+                 interval + lookback ({interval} + {lookback}); sequences spanning the \
+                 full maxspan cannot match"
+            )
+            .as_str(),
+            "eql_maxspan_window"
+        );
+    } else {
+        tracing::warn!(
+            code,
+            legacy_event = legacy,
+            rule,
+            maxspan = maxspan.as_str(),
+            interval,
+            lookback,
+            advice = format!(
+                "EQL sequence maxspan ({maxspan}) exceeds scheduling.lookback \
+                 ({lookback}); sequences straddling two runs can be missed"
+            )
+            .as_str(),
+            "eql_maxspan_lookback"
+        );
+    }
+}
+
 /// One advisory's log line.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn log_advisory(code: &str, rule: &str, block: &CJson, tenant: &str, uuid: &str, severity: &str) {
     let scheduling = block.get("scheduling").filter(|s| s.is_filled());
     let text = |key: &str, default: &str| {
@@ -2562,68 +2696,9 @@ fn log_advisory(code: &str, rule: &str, block: &CJson, tenant: &str, uuid: &str,
                       deduplicated",
             "esql_metadata_id"
         ),
-        "risk_band" => {
-            let score = match block.get("risk") {
-                Some(CJson::Int(score)) => *score,
-                Some(risk) => match risk.get("score") {
-                    Some(CJson::Int(score)) => *score,
-                    _ => 0,
-                },
-                None => 0,
-            };
-            let (low, high) = opentide_connectors::elastic::risk_band(severity).unwrap_or((0, 0));
-            tracing::warn!(
-                code,
-                legacy_event = legacy,
-                rule,
-                severity,
-                risk_score = score,
-                expected_band = format!("{low}-{high}").as_str(),
-                advice = format!(
-                    "risk score {score} is outside the RFC 0007 band ({low}-{high}) for severity \
-                     '{severity}'"
-                )
-                .as_str(),
-                "risk_band"
-            );
-        }
+        "risk_band" => log_risk_band(code, legacy, rule, block, severity),
         "eql_maxspan_window" | "eql_maxspan_lookback" => {
-            let query = block.get("query").map(Json::to_text).unwrap_or_default();
-            let maxspan = opentide_connectors::elastic::eql_maxspan(&query)
-                .map(|(text, _)| text)
-                .unwrap_or_default();
-            if code == "eql_maxspan_window" {
-                tracing::warn!(
-                    code,
-                    legacy_event = legacy,
-                    rule,
-                    maxspan = maxspan.as_str(),
-                    interval = interval.as_str(),
-                    lookback = lookback.as_str(),
-                    advice = format!(
-                        "EQL sequence maxspan ({maxspan}) exceeds the total search window \
-                         interval + lookback ({interval} + {lookback}); sequences spanning the \
-                         full maxspan cannot match"
-                    )
-                    .as_str(),
-                    "eql_maxspan_window"
-                );
-            } else {
-                tracing::warn!(
-                    code,
-                    legacy_event = legacy,
-                    rule,
-                    maxspan = maxspan.as_str(),
-                    interval = interval.as_str(),
-                    lookback = lookback.as_str(),
-                    advice = format!(
-                        "EQL sequence maxspan ({maxspan}) exceeds scheduling.lookback \
-                         ({lookback}); sequences straddling two runs can be missed"
-                    )
-                    .as_str(),
-                    "eql_maxspan_lookback"
-                );
-            }
+            log_eql_maxspan(code, legacy, rule, block, &interval, &lookback);
         }
         "suppression_omitted_basic_license" => tracing::warn!(
             rule,
@@ -2759,8 +2834,113 @@ async fn elastic_rule(
     Ok(())
 }
 
+/// What one Elastic rule's check came to: an answer, a refusal of the
+/// tenant or of the rule, a timeout, or a failure that stops the check.
+fn elastic_outcome(
+    run: &mut TenantRun<'_>,
+    rule: &opentide_compile::Rule,
+    outcome: Result<(), RuleFailure>,
+    warnings: Vec<String>,
+    report: &mut CheckReport,
+) -> Result<Next, Early> {
+    match outcome {
+        Ok(()) => {
+            run.streak.answered();
+            if rule.block("elastic").is_some() {
+                report.checks.push(RuleCheck {
+                    rule: rule.uuid.clone(),
+                    place: Place::of(rule, "elastic"),
+                    name: rule.name.clone(),
+                    tenant: run.tenant.to_owned(),
+                    label: None,
+                    errors: Vec::new(),
+                    warnings,
+                    code: None,
+                });
+            }
+        }
+        Err(RuleFailure::Tenant(error)) => {
+            tracing::error!(
+                rule = rule.name.as_str(),
+                uuid = rule.uuid.as_str(),
+                error = error.as_str(),
+                critical = true,
+                "elastic_tenant_validation_failed"
+            );
+            // The tenant refused the check itself (a key, a
+            // privilege): its other rules are not sent, the next
+            // tenant is checked (#1658, E8).
+            // An answer: a refusal after timeouts is not an
+            // unreachable tenant.
+            run.streak.answered();
+            refuse(
+                run.refusals,
+                "elastic",
+                Refused::new("elastic", run.tenant, run.host, &error),
+                true,
+            );
+            return Ok(Next::Tenant);
+        }
+        Err(RuleFailure::Rule(error)) => {
+            run.streak.answered();
+            report.checks.push(RuleCheck {
+                rule: rule.uuid.clone(),
+                place: Place::of(rule, "elastic"),
+                name: rule.name.clone(),
+                tenant: run.tenant.to_owned(),
+                label: None,
+                errors: vec![error.clone()],
+                warnings,
+                code: None,
+            });
+            tracing::error!(
+                rule = rule.name.as_str(),
+                uuid = rule.uuid.as_str(),
+                error = error.as_str(),
+                critical = true,
+                "elastic_rule_validation_failed"
+            );
+        }
+        Err(RuleFailure::Connector(ConnectorError::Timeout {
+            address, seconds, ..
+        })) => {
+            let error = read_timeout_text(&address, seconds);
+            run.streak
+                .timed_out(&error, true)
+                .map_err(Early::Unreachable)?;
+            report.checks.push(timed_out(
+                "elastic",
+                rule,
+                run.tenant,
+                None,
+                &error,
+                run.timeout,
+                warnings,
+            ));
+        }
+        Err(RuleFailure::Connector(ConnectorError::Gateway { message, .. })) => {
+            run.streak
+                .timed_out(&message, false)
+                .map_err(Early::Unreachable)?;
+            report.checks.push(timed_out(
+                "elastic",
+                rule,
+                run.tenant,
+                None,
+                &message,
+                run.timeout,
+                warnings,
+            ));
+        }
+        Err(RuleFailure::Connector(error)) => {
+            return Err(early("elastic", run.tenant, run.host, &error));
+        }
+        Err(RuleFailure::Other(early)) => return Err(early),
+    }
+    Ok(Next::Rule)
+}
+
 /// Each rule checked as a whole on each tenant.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 async fn elastic(
     batches: &[Batch],
     timeout: f64,
@@ -2776,7 +2956,14 @@ async fn elastic(
         let tenant = &batch.tenant;
         let conn = connect("elastic", tenant, timeout, cx, &environment).map_err(Early::from)?;
         let host = tenant_host("elastic", tenant);
-        let mut streak = Streak::new("elastic", &tenant.name, &host, timeout);
+        let mut run = TenantRun {
+            platform: "elastic",
+            tenant: &tenant.name,
+            host: &host,
+            timeout,
+            refusals,
+            streak: Streak::new("elastic", &tenant.name, &host, timeout),
+        };
         let context = TenantContext {
             tenant: &conn.tenant,
             http: &conn.http,
@@ -2806,101 +2993,11 @@ async fn elastic(
                 Ok(outcome) => outcome,
                 Err(error) => Err(RuleFailure::Connector(error)),
             };
-            let failed_check = |error: &str, warnings: Vec<String>| RuleCheck {
-                rule: rule.uuid.clone(),
-                place: Place::of(rule, "elastic"),
-                name: rule.name.clone(),
-                tenant: tenant.name.clone(),
-                label: None,
-                errors: vec![error.to_owned()],
-                warnings,
-                code: None,
-            };
-            match outcome {
-                Ok(()) => {
-                    streak.answered();
-                    if rule.block("elastic").is_some() {
-                        report.checks.push(RuleCheck {
-                            rule: rule.uuid.clone(),
-                            place: Place::of(rule, "elastic"),
-                            name: rule.name.clone(),
-                            tenant: tenant.name.clone(),
-                            label: None,
-                            errors: Vec::new(),
-                            warnings,
-                            code: None,
-                        });
-                    }
-                }
-                Err(RuleFailure::Tenant(error)) => {
-                    tracing::error!(
-                        rule = rule.name.as_str(),
-                        uuid = rule.uuid.as_str(),
-                        error = error.as_str(),
-                        critical = true,
-                        "elastic_tenant_validation_failed"
-                    );
-                    // The tenant refused the check itself (a key, a
-                    // privilege): its other rules are not sent, the next
-                    // tenant is checked (#1658, E8).
-                    // An answer: a refusal after timeouts is not an
-                    // unreachable tenant.
-                    streak.answered();
-                    refuse(
-                        refusals,
-                        "elastic",
-                        Refused::new("elastic", &tenant.name, &host, &error),
-                        true,
-                    );
-                    break;
-                }
-                Err(RuleFailure::Rule(error)) => {
-                    streak.answered();
-                    report.checks.push(failed_check(&error, warnings));
-                    tracing::error!(
-                        rule = rule.name.as_str(),
-                        uuid = rule.uuid.as_str(),
-                        error = error.as_str(),
-                        critical = true,
-                        "elastic_rule_validation_failed"
-                    );
-                }
-                Err(RuleFailure::Connector(ConnectorError::Timeout {
-                    address, seconds, ..
-                })) => {
-                    let error = read_timeout_text(&address, seconds);
-                    streak.timed_out(&error, true).map_err(Early::Unreachable)?;
-                    report.checks.push(timed_out(
-                        "elastic",
-                        rule,
-                        &tenant.name,
-                        None,
-                        &error,
-                        timeout,
-                        warnings,
-                    ));
-                }
-                Err(RuleFailure::Connector(ConnectorError::Gateway { message, .. })) => {
-                    streak
-                        .timed_out(&message, false)
-                        .map_err(Early::Unreachable)?;
-                    report.checks.push(timed_out(
-                        "elastic",
-                        rule,
-                        &tenant.name,
-                        None,
-                        &message,
-                        timeout,
-                        warnings,
-                    ));
-                }
-                Err(RuleFailure::Connector(error)) => {
-                    return Err(early("elastic", &tenant.name, &host, &error));
-                }
-                Err(RuleFailure::Other(early)) => return Err(early),
+            if let Next::Tenant = elastic_outcome(&mut run, rule, outcome, warnings, report)? {
+                break;
             }
         }
-        streak.finish().map_err(Early::Unreachable)?;
+        run.streak.finish().map_err(Early::Unreachable)?;
     }
     Ok(())
 }

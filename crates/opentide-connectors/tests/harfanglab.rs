@@ -288,27 +288,12 @@ fn query_cassette() -> opentide_cassette::Cassette {
     cassette
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn harfanglab_telemetry_search_sends_the_documented_requests() {
-    let replay = replay_cassette(query_cassette(), &[TOKEN]);
-    let (tenant, http) = tenant(
-        &replay,
-        "harfanglab",
-        "hl",
-        &setup(),
-        &harfanglab::http_defaults(),
-    );
-    let registry = registry();
-    let runner = registry.get("harfanglab").unwrap().query_runner().unwrap();
-    let cancel = CancellationToken::new();
-    let cx = TenantContext {
-        tenant: &tenant,
-        http: &http,
-        cancel: &cancel,
-    };
-    let run = |request: QueryRequest| block_on(async { runner.run(cx, &request).await }).unwrap();
+/// What a search of the run answers.
+type Run<'a> = &'a dyn Fn(
+    QueryRequest,
+) -> Result<opentide_connectors::connector::QueryOutcome, ConnectorError>;
 
+fn telemetry_searches_read_their_rows(run: Run<'_>) {
     // Quoted words and a Windows path, encoded as `requests` encodes them.
     let first = run(query(
         r#"Processes process_name=cmd.exe 'commandline__icontains=a b' image_name="C:\Windows\System32\cmd.exe" parent_name=*~x@y"#,
@@ -344,7 +329,9 @@ fn harfanglab_telemetry_search_sends_the_documented_requests() {
     assert_eq!(second.rows.len(), 2);
     assert_eq!(second.columns.len(), 5);
     assert!(!second.truncated);
+}
 
+fn telemetry_searches_that_fail_are_refused(run: Run<'_>) {
     let broken = run(query(
         "processes process_name=broken.exe",
         DEFAULT_LIMIT,
@@ -404,5 +391,29 @@ fn harfanglab_telemetry_search_sends_the_documented_requests() {
             None
         )
     );
+}
+
+#[test]
+fn harfanglab_telemetry_search_sends_the_documented_requests() {
+    let replay = replay_cassette(query_cassette(), &[TOKEN]);
+    let (tenant, http) = tenant(
+        &replay,
+        "harfanglab",
+        "hl",
+        &setup(),
+        &harfanglab::http_defaults(),
+    );
+    let registry = registry();
+    let runner = registry.get("harfanglab").unwrap().query_runner().unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let run = |request: QueryRequest| block_on(async { runner.run(cx, &request).await }).unwrap();
+
+    telemetry_searches_read_their_rows(&run);
+    telemetry_searches_that_fail_are_refused(&run);
     assert_eq!(replay.proxy.verify(), Vec::new());
 }

@@ -356,13 +356,30 @@ exit: 0
               "description": "Simulated Defender rule for CLI E2E corpus.\n",
               "detectionAction": {
                 "alertTemplate": {
+                  "customDetails": {},
                   "description": "Simulated Defender rule for CLI E2E corpus.\n",
                   "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
                     "hosts": [
                       {
                         "deviceIdColumn": "DeviceId"
                       }
-                    ]
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
                   },
                   "eventGroupingKind": "alertPerEvent",
                   "severity": "high",
@@ -378,8 +395,29 @@ exit: 0
                   ],
                   "title": "Defender KQL Rule"
                 },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
                 "incidentConfiguration": {
                   "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
                 }
               },
               "displayName": "Defender KQL Rule",
@@ -387,7 +425,8 @@ exit: 0
                 "queryText": "DeviceProcessEvents\n| take 1\n| project Timestamp, DeviceId, ReportId\n"
               },
               "schedule": {
-                "frequency": "PT1H"
+                "frequency": "PT1H",
+                "lookback": "PT4H"
               },
               "status": "enabled"
             },

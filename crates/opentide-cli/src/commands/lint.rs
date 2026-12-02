@@ -116,68 +116,48 @@ fn changed_files(root: &Path, cwd: &Path, env: &Env, objects: &[PathBuf]) -> Cha
     }
 }
 
-/// `opentide lint`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-pub fn run(args: &Args, cx: &Context<'_>) -> Report {
-    let terminal = cx.terminal;
-    let format = args.format;
-    if let Some(failure) = check_report_options(
-        format,
-        args.output.is_some(),
-        terminal.mode == crate::mode::Mode::Json,
-    ) {
-        return Report::failed(COMMAND, ExitCode::Usage, failure);
-    }
-    let (_, root_options) = placement(cx.repo, cx.env, cx.cwd);
-    let ws = match super::open_for(COMMAND, root_options) {
-        Ok(ws) => ws,
-        Err(mut report) => {
-            // Every other problem with `lint.toml` exits 2 ("A value lint
-            // cannot use"): its syntax error too, with `config_parse` kept
-            // (#1659).
-            if report.outcome.failure.as_ref().is_some_and(|failure| {
-                failure.code == super::CONFIG_PARSE
-                    && failure.message.contains("configurations/lint.toml")
-            }) {
-                report.outcome.exit_code = ExitCode::Usage;
-            }
-            return *report;
-        }
-    };
+/// Runs the lint of `ws` with `args`' options.
+fn run_lint(
+    args: &Args,
+    cx: &Context<'_>,
+    ws: &opentide_workspace::Workspace,
+) -> opentide_workspace::lint::LintReport {
     let root = ws.root().to_path_buf();
     let changed = (args.changed && args.files.is_empty()).then(|| {
         changed_files(
             &OsFs.resolve(&root),
             cx.cwd,
             cx.env,
-            &super::object_folders(&ws),
+            &super::object_folders(ws),
         )
     });
     let wants_queries = args.checks.is_empty() || args.checks.contains(&LintCheck::Queries);
-    let lint = {
-        let queries = wants_queries.then(|| EngineLintQueries::install(&OsFs, &root));
-        let options = LintOptions {
-            checks: args.checks.clone(),
-            fix: args.fix,
-            strict: args.strict,
-            files: args.files.clone(),
-            changed: if args.changed && !args.files.is_empty() {
-                // lint refuses `--changed` with `--file` itself.
-                Some(Changed::Files {
-                    files: Vec::new(),
-                    warning: None,
-                })
-            } else {
-                changed
-            },
-            cwd: cx.cwd.to_path_buf(),
-            query_check: queries
-                .as_ref()
-                .map(|check| check as &dyn opentide_workspace::lint::LintQueryCheck),
-            selected: None,
-        };
-        ws.lint(Some(&OsFs), &options)
+    let queries = wants_queries.then(|| EngineLintQueries::install(&OsFs, &root));
+    let options = LintOptions {
+        checks: args.checks.clone(),
+        fix: args.fix,
+        strict: args.strict,
+        files: args.files.clone(),
+        changed: if args.changed && !args.files.is_empty() {
+            // lint refuses `--changed` with `--file` itself.
+            Some(Changed::Files {
+                files: Vec::new(),
+                warning: None,
+            })
+        } else {
+            changed
+        },
+        cwd: cx.cwd.to_path_buf(),
+        query_check: queries
+            .as_ref()
+            .map(|check| check as &dyn opentide_workspace::lint::LintQueryCheck),
+        selected: None,
     };
+    ws.lint(Some(&OsFs), &options)
+}
+
+/// The envelope a lint run reports, before any rendering.
+fn base_report(lint: &opentide_workspace::lint::LintReport) -> Report {
     // `payload()`'s order, with each finding's keys in its own order.
     let data: Object = lint
         .payload()
@@ -217,6 +197,38 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     if lint.outcome_ok {
         report.outcome_kind = Some(OutcomeKind::Ok);
     }
+    report
+}
+
+/// `opentide lint`.
+pub fn run(args: &Args, cx: &Context<'_>) -> Report {
+    let terminal = cx.terminal;
+    let format = args.format;
+    if let Some(failure) = check_report_options(
+        format,
+        args.output.is_some(),
+        terminal.mode == crate::mode::Mode::Json,
+    ) {
+        return Report::failed(COMMAND, ExitCode::Usage, failure);
+    }
+    let (_, root_options) = placement(cx.repo, cx.env, cx.cwd);
+    let ws = match super::open_for(COMMAND, root_options) {
+        Ok(ws) => ws,
+        Err(mut report) => {
+            // Every other problem with `lint.toml` exits 2 ("A value lint
+            // cannot use"): its syntax error too, with `config_parse` kept
+            // (#1659).
+            if report.outcome.failure.as_ref().is_some_and(|failure| {
+                failure.code == super::CONFIG_PARSE
+                    && failure.message.contains("configurations/lint.toml")
+            }) {
+                report.outcome.exit_code = ExitCode::Usage;
+            }
+            return *report;
+        }
+    };
+    let lint = run_lint(args, cx, &ws);
+    let mut report = base_report(&lint);
     if terminal.mode == crate::mode::Mode::Json && format == ReportFormat::Text {
         return report;
     }
