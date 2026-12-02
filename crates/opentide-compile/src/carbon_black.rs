@@ -14,7 +14,7 @@ use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
-use crate::typed;
+use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "carbon_black_cloud";
@@ -118,11 +118,6 @@ pub fn report(
         report: set(block.report.as_ref()).map_or_else(|| name.clone(), str::to_owned),
         name,
     }))
-}
-
-/// A string the block sets, not empty.
-fn set(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// A rule compiled for one tenant ([`crate::compiler::CarbonBlack`]): the

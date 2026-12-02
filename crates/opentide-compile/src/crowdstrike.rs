@@ -9,7 +9,7 @@ use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::sentinel_one::without_nulls;
 use crate::strategy::StatusStrategy;
-use crate::typed;
+use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
 pub const PLATFORM: &str = "crowdstrike";
@@ -50,11 +50,6 @@ pub fn fix_datetime(timestamp: &str) -> String {
     let joined = timestamp.replace(' ', "T");
     let head = joined.split('+').next().unwrap_or_default();
     format!("{head}Z")
-}
-
-/// A string the block sets, not empty.
-fn set(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// A string the block sets, as written (empty included), or `null`.
