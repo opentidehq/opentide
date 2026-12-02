@@ -17,9 +17,11 @@ use serde::Serialize;
 
 use crate::Context;
 use crate::attack::{TACTIC_ORDER, non_enterprise, tactic, techniques};
+use crate::deploy;
 use crate::duration;
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
+use crate::rule_query::field;
 use crate::strategy::StatusStrategy;
 use crate::typed;
 use opentide_core::duration::{ELASTIC_MAX_SECONDS, duration_seconds};
@@ -64,11 +66,6 @@ fn literal<T: Serialize>(value: &T) -> Json {
 /// A list of names.
 fn names(items: &[String]) -> Json {
     Json::Array(items.iter().map(|item| Json::from(item.as_str())).collect())
-}
-
-/// The value at `key`, unless absent or `null`: an explicit `null` reads as unset.
-fn get<'j>(object: &'j Json, key: &str) -> Option<&'j Json> {
-    object.get(key).filter(|value| !value.is_null())
 }
 
 /// A mapping the model keeps as it is written (`notify`, `respond`, a raw
@@ -164,9 +161,11 @@ fn compile_filter(filter: &ElasticFilter) -> Json {
 /// or a raw filter, kept as written): the shorthand becomes a phrase filter;
 /// anything else is sent as it is.
 fn compile_threat_filter(entry: &Json) -> Json {
-    if let (Some(field), None, None) =
-        (get(entry, "field"), get(entry, "meta"), get(entry, "query"))
-    {
+    if let (Some(field), None, None) = (
+        field(entry, "field"),
+        field(entry, "meta"),
+        field(entry, "query"),
+    ) {
         let value = entry.get("value").cloned().unwrap_or(Json::Null);
         let negate = entry.get("negate").is_some_and(Json::is_true);
         return phrase(field, &value, negate);
@@ -336,13 +335,6 @@ pub const LEGACY_MARKER_TAG: &str = "OpenTide";
 /// Whether `tag` is the marker opentide writes, or wrote before 0.29.
 pub fn is_marker_tag(tag: &str) -> bool {
     tag == MARKER_TAG || tag == LEGACY_MARKER_TAG
-}
-
-fn strings(value: Option<&Json>) -> Vec<String> {
-    match value {
-        Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
-        _ => Vec::new(),
-    }
 }
 
 /// The Detection Engine body of `rule` for a tenant with `setup`.
@@ -857,8 +849,8 @@ fn insert_provenance(body: &mut Object, rule: &Rule, block: &ElasticConfig, setu
     body.insert("tags".into(), tags.into());
 
     let metadata = rule.data.get("metadata");
-    let author = metadata.and_then(|metadata| get(metadata, "author"));
-    let contributors = strings(metadata.and_then(|metadata| get(metadata, "contributors")));
+    let author = metadata.and_then(|metadata| field(metadata, "author"));
+    let contributors = deploy::texts(metadata.and_then(|metadata| field(metadata, "contributors")));
     let candidates = author
         .into_iter()
         .map(Json::to_text)
@@ -871,7 +863,7 @@ fn insert_provenance(body: &mut Object, rule: &Rule, block: &ElasticConfig, setu
     if let Some(Json::Object(public)) = rule
         .data
         .get("references")
-        .and_then(|references| get(references, "public"))
+        .and_then(|references| field(references, "public"))
         && !public.is_empty()
     {
         let mut keys: Vec<&String> = public.keys().collect();
@@ -908,7 +900,7 @@ fn insert_note(body: &mut Object, rule: &Rule, block: &ElasticConfig) {
 
 /// The rule's techniques, its own and those it inherits, de-duplicated.
 pub fn rule_techniques(cx: &Context<'_>, rule: &Rule) -> Vec<String> {
-    let mut raw = strings(rule.data.get("techniques"));
+    let mut raw = deploy::texts(rule.data.get("techniques"));
     if rule.data.get("detection_model").is_some_and(Json::is_name)
         && !rule.uuid.is_empty()
         && let Ok(inherited) = techniques(cx.index, &rule.uuid)

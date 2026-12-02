@@ -974,6 +974,42 @@ pub(crate) fn get<'n>(node: Option<&'n Node>, key: &str) -> Option<&'n Node> {
     node.and_then(|node| node.get(key)).map(AsRef::as_ref)
 }
 
+/// A mapping's value at `name`, a null left out: a key whose value is null is
+/// the key not written.
+pub(crate) fn field<'n>(node: &'n Node, name: &str) -> Option<&'n Node> {
+    node.get(name)
+        .map(AsRef::as_ref)
+        .filter(|value| !matches!(value.value, Value::Null))
+}
+
+/// The mapping's keys whose values are set.
+pub(crate) fn keys(node: &Node) -> Vec<&str> {
+    match &node.value {
+        Value::Map(entries) => entries
+            .iter()
+            .filter(|entry| !matches!(entry.value.value, Value::Null))
+            .filter_map(|entry| entry.key.value.as_str())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The node's text when it is a string, empty or not.
+pub(crate) fn text(node: Option<&Node>) -> Option<&str> {
+    match node.map(|node| &node.value) {
+        Some(Value::Str(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// The items of a sequence; none for any other node.
+pub(crate) fn items(node: Option<&Node>) -> &[std::sync::Arc<Node>] {
+    match node.map(|node| &node.value) {
+        Some(Value::Seq(items)) => items,
+        _ => &[],
+    }
+}
+
 /// Whether the node is a mapping.
 pub(crate) fn is_map(node: Option<&Node>) -> bool {
     matches!(node.map(|node| &node.value), Some(Value::Map(_)))

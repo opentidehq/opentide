@@ -231,20 +231,44 @@ impl Run<'_> {
 
     /// `setup skills discover` and `setup skills show` (UC-4.1, #831): the
     /// target the command and its groups name, then the catalogue.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     fn setup_skills_catalogue(
         &self,
         matches: &clap::ArgMatches,
         group: &clap::ArgMatches,
         skills_command: SkillsCommand<'_>,
     ) -> crate::commands::Report {
-        use crate::commands::skills;
         let path = match skills_command {
             SkillsCommand::Discover(_) => "setup skills discover",
             SkillsCommand::Show(_) => "setup skills show",
         };
-        // The groups' own options, which the subcommand would ignore, and
-        // their paths, which it takes.
+        let (group_paths, refusal) = self.skills_group_options(matches);
+        if let Some(refusal) = refusal {
+            return skills_usage_error(path, refusal);
+        }
+        // `setup skills`' own matches, then the subcommand's.
+        let leaf = group
+            .subcommand()
+            .and_then(|(_, skills)| skills.subcommand())
+            .map(|(_, leaf)| leaf);
+        let mut warnings = Vec::new();
+        let own = match self.skills_own_path(skills_command, leaf, &mut warnings) {
+            Ok(own) => own,
+            Err(message) => return skills_usage_error(path, message),
+        };
+        let named: Vec<String> = group_paths.into_iter().chain(own).collect();
+        let repo = match self.skills_target(&named) {
+            Ok(repo) => repo,
+            Err(message) => return skills_usage_error(path, message),
+        };
+        let mut report = self.read_skills_catalogue(skills_command, repo);
+        report.warnings.splice(0..0, warnings);
+        report
+    }
+
+    /// The options of the groups above a `setup skills` subcommand, which the
+    /// subcommand would ignore, and their paths, which it takes: the paths,
+    /// and the refusal naming the first group option typed.
+    fn skills_group_options(&self, matches: &clap::ArgMatches) -> (Vec<String>, Option<String>) {
         let mut group_paths: Vec<String> = Vec::new();
         let mut refusal: Option<String> = None;
         let mut current = matches;
@@ -297,27 +321,26 @@ impl Run<'_> {
             current = sub;
             command = group;
         }
-        // `setup skills`' own matches, then the subcommand's.
-        let leaf = group
-            .subcommand()
-            .and_then(|(_, skills)| skills.subcommand())
-            .map(|(_, leaf)| leaf);
-        let usage = |message: String| {
-            let mut failure = crate::envelope::Failure::new(code::USAGE_INVALID_VALUE, message);
-            failure.argument = None;
-            crate::commands::Report::failed(path, ExitCode::Usage, failure)
-        };
-        if let Some(refusal) = refusal {
-            return usage(refusal);
-        }
-        let mut warnings = Vec::new();
+        (group_paths, refusal)
+    }
+
+    /// The path the subcommand itself names, if any: `discover` takes it as
+    /// `--path/-C` or as the deprecated positional (a warning, or the
+    /// `cli_command_deprecated` log under `--json`); `show` as its positional.
+    /// A usage message where `discover` is given both.
+    fn skills_own_path(
+        &self,
+        skills_command: SkillsCommand<'_>,
+        leaf: Option<&clap::ArgMatches>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<String>, String> {
         let leaf_given = |id: &str| leaf.is_some_and(|leaf| given(leaf, id));
-        let own = match skills_command {
+        Ok(match skills_command {
             SkillsCommand::Discover(discover) => {
                 let flag = leaf_given("path_flag");
                 let positional = leaf_given("path");
                 if flag && positional {
-                    return usage(
+                    return Err(
                         "Pass the repository path once: use --path/-C or the positional PATH, not both."
                             .to_owned(),
                     );
@@ -343,35 +366,49 @@ impl Run<'_> {
                 }
             }
             SkillsCommand::Show(show) => leaf_given("path").then(|| show.path.clone()),
-        };
-        let setup_path = |given: &str| -> std::path::PathBuf {
-            let candidate = std::path::Path::new(given);
-            match self.globals.repo.as_deref() {
-                Some(repo)
-                    if candidate == std::path::Path::new(".")
-                        && crate::commands::setup::resolved(
-                            &self.cwd,
-                            std::path::Path::new(repo),
-                        ) != crate::commands::setup::resolved(&self.cwd, &self.cwd) =>
-                {
-                    self.cwd.join(repo)
-                }
-                _ => self.cwd.join(candidate),
+        })
+    }
+
+    /// The folder `given` names, from the working directory; `--repo` where
+    /// the path is the default `.` and `--repo` points elsewhere.
+    fn setup_path(&self, given: &str) -> std::path::PathBuf {
+        let candidate = std::path::Path::new(given);
+        match self.globals.repo.as_deref() {
+            Some(repo)
+                if candidate == std::path::Path::new(".")
+                    && crate::commands::setup::resolved(&self.cwd, std::path::Path::new(repo))
+                        != crate::commands::setup::resolved(&self.cwd, &self.cwd) =>
+            {
+                self.cwd.join(repo)
             }
-        };
-        let named: Vec<String> = group_paths.into_iter().chain(own).collect();
+            _ => self.cwd.join(candidate),
+        }
+    }
+
+    /// The repository the paths `named` (the groups', then the subcommand's)
+    /// name, or the usage message where they name different ones.
+    fn skills_target(&self, named: &[String]) -> Result<std::path::PathBuf, String> {
         let mut targets: Vec<std::path::PathBuf> = named
             .iter()
-            .map(|given| crate::commands::setup::resolved(&self.cwd, &setup_path(given)))
+            .map(|given| crate::commands::setup::resolved(&self.cwd, &self.setup_path(given)))
             .collect();
         targets.dedup();
         if targets.len() > 1 {
-            return usage(format!(
+            return Err(format!(
                 "Pass the repository path once: {} name different targets.",
                 named.join(" and ")
             ));
         }
-        let repo = setup_path(named.last().map_or(".", String::as_str));
+        Ok(self.setup_path(named.last().map_or(".", String::as_str)))
+    }
+
+    /// Reads the catalogue of `repo`: `discover`'s list or `show`'s skill.
+    fn read_skills_catalogue(
+        &self,
+        skills_command: SkillsCommand<'_>,
+        repo: std::path::PathBuf,
+    ) -> crate::commands::Report {
+        use crate::commands::skills;
         let interrupt = &self.host.interrupt;
         let interrupted = || interrupt.requested();
         let network = skills::Network {
@@ -379,7 +416,7 @@ impl Run<'_> {
             proxy: self.globals.proxy.as_deref(),
             interrupted: &interrupted,
         };
-        let mut report = match skills_command {
+        match skills_command {
             SkillsCommand::Discover(discover) => skills::discover(
                 &skills::DiscoverArgs {
                     repo,
@@ -397,9 +434,7 @@ impl Run<'_> {
                 network,
                 self.mode == Mode::Json,
             ),
-        };
-        report.warnings.splice(0..0, warnings);
-        report
+        }
     }
 }
 
@@ -413,4 +448,11 @@ enum SkillsCommand<'a> {
 /// Whether `id` was typed on the command line, not defaulted.
 fn given(matches: &clap::ArgMatches, id: &str) -> bool {
     matches.value_source(id) == Some(ValueSource::CommandLine)
+}
+
+/// `setup skills discover|show` refused with `message`, a usage error.
+fn skills_usage_error(path: &str, message: String) -> crate::commands::Report {
+    let mut failure = crate::envelope::Failure::new(code::USAGE_INVALID_VALUE, message);
+    failure.argument = None;
+    crate::commands::Report::failed(path, ExitCode::Usage, failure)
 }

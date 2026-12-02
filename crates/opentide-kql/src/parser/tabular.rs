@@ -212,10 +212,10 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
         if scope(p) == Some("database") {
             expr::function_call(p);
         } else {
-            p.error("expected `database(...)` after `cluster(...)`");
+            p.expected("`database(...)` after `cluster(...)`");
         }
         if !p.eat(K::DOT) {
-            p.error("expected `.` and a table name");
+            p.expected("`.` and a table name");
             p.done(m, K::QUALIFIED_TABLE);
             return;
         }
@@ -302,7 +302,7 @@ fn operator(p: &mut P<'_>) {
             p.bump();
             // `top by x`: the count is missing, not a column named `by`.
             if p.at(K::BY_KW) {
-                p.error("expected an expression");
+                p.expected("an expression");
             } else {
                 expr::expr(p);
             }
@@ -331,7 +331,7 @@ fn operator(p: &mut P<'_>) {
             if p.name_at(0) && p.nth(1) == K::L_PAREN {
                 expr::function_call(p);
             } else {
-                p.error("expected a plugin call");
+                p.expected("a plugin call");
             }
             K::EVALUATE_OPERATOR
         }
@@ -459,7 +459,7 @@ fn operator(p: &mut P<'_>) {
             if p.name_at(0) {
                 p.bump_as(K::IDENT);
             } else {
-                p.error("expected an operator");
+                p.expected("an operator");
             }
             if expr::at_expr_start(p) {
                 expr::expr(p);
@@ -520,7 +520,7 @@ fn name_ref(p: &mut P<'_>) {
         expr::name_ref(p);
     } else {
         let m = p.start();
-        p.error("expected a name");
+        p.expected("a name");
         p.done(m, K::NAME_REF);
     }
 }
@@ -625,7 +625,7 @@ fn option_value(p: &mut P<'_>) {
         }
         K::BOOLEAN | K::NUMBER | K::TIMESPAN | K::STRING => p.bump(),
         _ if p.name_at(0) => p.bump_as(K::IDENT),
-        _ => p.error("expected an option value"),
+        _ => p.expected("an option value"),
     }
     p.done(v, K::OPTION_VALUE);
 }
@@ -821,7 +821,7 @@ fn parse_operator(p: &mut P<'_>) -> K {
         pieces += 1;
     }
     if pieces == 0 {
-        p.error("expected a pattern");
+        p.expected("a pattern");
     }
     kind
 }
@@ -886,7 +886,7 @@ fn make_series(p: &mut P<'_>) -> K {
         if p.name_at(0) && p.nth(1) == K::L_PAREN {
             expr::function_call(p);
         } else {
-            p.error("expected a call such as range(start, stop, step)");
+            p.expected("a call such as range(start, stop, step)");
         }
     } else {
         if p.eat(K::FROM_KW) {
@@ -1004,7 +1004,7 @@ fn partition(p: &mut P<'_>) -> K {
         } else if p.name_at(0) && p.nth(1) == K::L_PAREN {
             expr::function_call(p);
         } else {
-            p.error("expected a call or a dynamic list");
+            p.expected("a call or a dynamic list");
         }
     }
     if p.at(K::L_BRACE) {
@@ -1061,7 +1061,7 @@ fn scan_step(p: &mut P<'_>) {
         if matches!(p.current(), K::ALL_KW | K::LAST_KW | K::NONE_KW) {
             p.bump();
         } else {
-            p.error("expected `all`, `last` or `none`");
+            p.expected("`all`, `last` or `none`");
         }
     }
     p.expect(K::COLON);
@@ -1131,7 +1131,7 @@ fn with_options(p: &mut P<'_>) {
             if at_option(p) {
                 option_after_name(p, K::OPERATOR_OPTION);
             } else {
-                p.error("expected an option");
+                p.expected("an option");
                 break;
             }
             if !p.eat(K::COMMA) {
@@ -1193,7 +1193,7 @@ fn find_options(p: &mut P<'_>) -> bool {
         let value_ok = matches!(p.nth_text(2), "all" | "hotcache") && p.name_at(2);
         option_after_name(p, K::OPERATOR_OPTION);
         if !value_ok {
-            p.error("expected `all` or `hotcache`");
+            p.expected("`all` or `hotcache`");
         }
         any = true;
     }
@@ -1236,7 +1236,7 @@ fn search_options(p: &mut P<'_>) {
         ) && p.name_at(2);
         option_after_name(p, K::OPERATOR_OPTION);
         if kind && !value_ok {
-            p.error("expected `default`, `case_insensitive` or `case_sensitive`");
+            p.expected("`default`, `case_insensitive` or `case_sensitive`");
         }
     }
 }
@@ -1344,7 +1344,7 @@ fn render_with(p: &mut P<'_>) {
             } else if in_list && p.name_at(0) {
                 name_ref(p);
             } else {
-                p.error("expected `name = value`");
+                p.expected("`name = value`");
                 break;
             }
             if !p.eat(K::COMMA) {
@@ -1374,7 +1374,7 @@ fn reduce(p: &mut P<'_>) -> K {
     if p.eat(K::WITH_KW) && p.name_at(0) && p.nth(1) == K::EQ {
         loop {
             if !at_named_option(p, WITH) {
-                p.error("expected `threshold`, `characters` or `kind`");
+                p.expected("`threshold`, `characters` or `kind`");
                 break;
             }
             option_after_name(p, K::OPERATOR_OPTION);
@@ -1394,7 +1394,7 @@ fn graph_name(p: &mut P<'_>) -> bool {
         expr::name_ref(p);
         true
     } else {
-        p.error("expected a name");
+        p.expected("a name");
         false
     }
 }
@@ -1419,7 +1419,7 @@ fn make_graph(p: &mut P<'_>) -> K {
             p.bump();
         }
     } else {
-        p.error("expected `-->` or `--`");
+        p.expected("`-->` or `--`");
     }
     p.done(arrow, K::MAKE_GRAPH_ARROW);
     graph_name(p);
@@ -1520,7 +1520,7 @@ fn graph_path(p: &mut P<'_>) {
         any = true;
     }
     if !any {
-        p.error("expected a graph pattern, such as `(a)-[e]->(b)`");
+        p.expected("a graph pattern, such as `(a)-[e]->(b)`");
     }
     p.done(m, K::GRAPH_PATH);
 }
@@ -1559,14 +1559,14 @@ fn graph_edge(p: &mut P<'_>) {
             p.done(r, K::GRAPH_RANGE);
         }
         if !p.at(K::R_BRACKET) {
-            p.error("expected `]`");
+            p.expected("`]`");
             p.done(m, K::GRAPH_EDGE);
             return;
         }
         if p.nth(1) == K::MINUS && p.tokens_touch(0, 1) {
             p.bump();
         } else {
-            p.error("expected `]-` or `]->`, the tokens together");
+            p.expected("`]-` or `]->`, the tokens together");
             p.bump();
             p.done(m, K::GRAPH_EDGE);
             return;
@@ -1601,7 +1601,7 @@ fn graph_to_table_item(p: &mut P<'_>) {
         &[]
     };
     if names.is_empty() {
-        p.error("expected `nodes` or `edges`");
+        p.expected("`nodes` or `edges`");
         return;
     }
     let m = p.start();

@@ -99,17 +99,6 @@ impl Sender<'_, '_> {
         Ok(())
     }
 
-    fn deployer(
-        &self,
-        platform: &str,
-    ) -> Result<&dyn opentide_connectors::connector::Deployer, Raised> {
-        self.cx
-            .registry
-            .get(platform)
-            .and_then(opentide_connectors::Platform::deployer)
-            .ok_or_else(|| Raised::new(format!("Cannot find a deployment engine for {platform}")))
-    }
-
     /// The request a Sentinel rule sends: the compiled analytic rule, or its
     /// deletion (announced).
     fn sentinel_request(

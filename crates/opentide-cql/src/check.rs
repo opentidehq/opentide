@@ -115,11 +115,7 @@ impl Broken {
     fn new(errors: &[SyntaxError]) -> Self {
         let at = |e: &SyntaxError| u32::from(e.gap.start());
         let mut any: Vec<u32> = errors.iter().map(at).collect();
-        let mut unfinished: Vec<u32> = errors
-            .iter()
-            .filter(|e| e.message.starts_with("expected "))
-            .map(at)
-            .collect();
+        let mut unfinished: Vec<u32> = errors.iter().filter(|e| e.says_expected).map(at).collect();
         any.sort_unstable();
         unfinished.sort_unstable();
         Self { any, unfinished }
@@ -1028,6 +1024,24 @@ pub(crate) fn visits() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where "the construct was not finished" is read from the error's flag, not from how
+    /// its message is worded.
+    #[test]
+    fn an_unfinished_construct_is_read_from_the_flag_not_the_wording() {
+        let error = |message: &str, says_expected: bool| SyntaxError {
+            kind: opentide_parse::ErrorKind::Syntax,
+            message: message.to_owned(),
+            expected: opentide_parse::TokenSet::EMPTY,
+            says_expected,
+            gap: rowan::TextRange::new(4.into(), 4.into()),
+            within: Vec::new(),
+        };
+        let worded = Broken::new(&[error("expected a name", false)]);
+        assert_eq!((worded.any.len(), worded.unfinished.len()), (1, 0));
+        let flagged = Broken::new(&[error("a name is wanted", true)]);
+        assert_eq!((flagged.any.len(), flagged.unfinished.len()), (1, 1));
+    }
 
     fn param(
         ty: &str,

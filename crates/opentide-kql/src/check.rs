@@ -434,7 +434,7 @@ impl ErrorTokens {
 /// expected: at the token the error stands before.
 fn syntax_error(lines: &LineIndex, tokens: &ErrorTokens, error: &SyntaxError) -> Diagnostic {
     let mut message = format!("KQL syntax error: {}", error.message);
-    if !error.message.starts_with("expected")
+    if !error.says_expected
         && let Some(expected) = expected_phrase(error)
     {
         message.push_str(&format!("; expected {expected}"));
@@ -1212,6 +1212,39 @@ mod tests {
                 .message
                 .contains("'datetime(' starts a typed literal"),
             "{diagnostics:?}"
+        );
+    }
+
+    /// What a syntax error adds to its message is decided by the flag the
+    /// grammar set, not by how the message is worded: a message that says what
+    /// was expected, in any words, is left as it is, and one that does not
+    /// gets the expected set.
+    #[test]
+    fn a_syntax_error_adds_the_expected_set_by_its_flag_not_its_wording() {
+        use opentide_parse::{ErrorKind, TokenSet};
+        let lines = LineIndex::new("T | where");
+        let error = |message: &str, says_expected: bool| SyntaxError {
+            kind: ErrorKind::Syntax,
+            message: message.to_owned(),
+            expected: TokenSet::new(&[K::IDENT.raw()]),
+            says_expected,
+            gap: rowan::TextRange::new(9.into(), 9.into()),
+            within: Vec::new(),
+        };
+        let said = |message, says_expected| {
+            syntax_error(
+                &lines,
+                &ErrorTokens::default(),
+                &error(message, says_expected),
+            )
+            .message
+        };
+        // Worded as an "expected" error, but not recorded as one.
+        assert!(said("expected nothing in particular", false).ends_with("; expected a name"));
+        // Recorded as one, in other words.
+        assert_eq!(
+            said("a name is wanted", true),
+            "KQL syntax error: a name is wanted"
         );
     }
 }

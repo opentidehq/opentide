@@ -17,7 +17,7 @@ use opentide_schema::objects::platform::bitdefender::{
 
 use crate::Context;
 use crate::compiler::{self, Compiler};
-use crate::deploy::{Action, setup};
+use crate::deploy::{Action, setup, texts};
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
@@ -335,13 +335,6 @@ pub fn derive_settings(
     Ok(settings)
 }
 
-fn aliases(value: Option<&Json>) -> Vec<String> {
-    match value {
-        Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// `targets` aliases to GravityZone ids (`resolve_targets`):
 /// `bitdefender_target_unknown` for an unknown one. `None` only when there
 /// are no targets at all. Targets that hold no alias (`{}`, an empty or null
@@ -366,7 +359,7 @@ pub fn resolve_targets(
             None,
         ));
     }
-    let tags = aliases(targets.get("endpoint_tags"));
+    let tags = texts(targets.get("endpoint_tags"));
     if !tags.is_empty() {
         let known = |alias: &str| endpoint_tags.and_then(|table| table.get(alias));
         let missing: Vec<&str> = tags
@@ -399,7 +392,7 @@ pub fn resolve_targets(
         out.insert("endpointTags".into(), Json::Array(resolved));
         return Ok(Some(Json::Object(out)));
     }
-    let names = aliases(targets.get("companies"));
+    let names = texts(targets.get("companies"));
     if !names.is_empty() {
         let known = |alias: &str| companies.and_then(|table| table.get(alias));
         let missing: Vec<&str> = names
@@ -481,7 +474,7 @@ pub fn compile_rule(
                 Some(crate::deploy::tenant_name(tenant)),
             )
         })?;
-        tenant_tags = aliases(setup(tenant, "tags"));
+        tenant_tags = texts(setup(tenant, "tags"));
         company_id = setup(tenant, "company_id").map(Json::to_text);
     }
     Ok(GravityZoneRule {

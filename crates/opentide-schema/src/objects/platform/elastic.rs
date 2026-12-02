@@ -21,7 +21,7 @@ use crate::node::{Node, Value};
 use crate::objects::any::Any;
 use crate::objects::platform::durations::{ELASTIC_MAX_SECONDS, duration_seconds};
 use crate::objects::platform::{
-    filled, get, is_map, literal_enum, non_empty_str, platform_block, present,
+    filled, get, is_map, items, literal_enum, non_empty_str, platform_block, present,
 };
 use crate::pins::Pins;
 
@@ -742,15 +742,6 @@ fn valid_response(action: &Node) -> bool {
             && non_empty_str(get(Some(osquery), "query")).is_some();
     }
     false
-}
-
-/// The items of a list field. A value that is not a sequence has none here:
-/// the field's type refuses it (`list_type`).
-fn items(node: Option<&Node>) -> &[std::sync::Arc<Node>] {
-    match node.map(|node| &node.value) {
-        Some(Value::Seq(items)) => items,
-        _ => &[],
-    }
 }
 
 /// Whether an integer field's value is within `range`. Any other value fails
