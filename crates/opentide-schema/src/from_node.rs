@@ -31,7 +31,7 @@
 //!
 //! The messages are the engine's own ([`messages`]): the CLI, the language
 //! server and MCP print them. The Python SDK's `ValidationError.errors()`
-//! reports pydantic-core's text as `msg`, rendered from the error's code and
+//! reports the SDK's own `msg` text, rendered from the error's code and
 //! context in `crate::python`. Constraints (garde, with the
 //! [`crate::Pins`] context) run after a successful conversion: [`validate`].
 
