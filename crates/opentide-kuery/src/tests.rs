@@ -375,3 +375,52 @@ fn cut_reads_a_range_on_char_boundaries() {
     assert_eq!(cut("é😀x", 0, 2), "é");
     assert_eq!(cut("é😀x", 2, 7), "😀x");
 }
+
+/// `this query reads like Lucene (...)` names each kind of Lucene syntax the
+/// query holds, once, in the order they appear: what the checks found, not
+/// the words of their own messages.
+#[test]
+fn the_lucene_warning_names_each_kind_found_once_in_order() {
+    let said = |src: &str| {
+        find(src, codes::KUERY_LOOKS_LIKE_LUCENE)
+            .map(|d| d.message)
+            .unwrap_or_default()
+    };
+    for (src, kinds) in [
+        (
+            "_exists_:host.name AND bytes:[100 TO 200]",
+            "`_exists_`, ranges",
+        ),
+        (
+            "bytes:[100 TO 200] AND -user.name:root",
+            "ranges, `+`/`-` prefixes",
+        ),
+        ("a:1 and && and b:[1 TO 2]", "`&&`/`||`, ranges"),
+        (
+            "path:/[a-z]+/ and bytes:[1 TO 2]",
+            "a regular expression, ranges",
+        ),
+        (
+            "name:jon~2 and bytes:[1 TO 2]",
+            "fuzzy or boost suffixes, ranges",
+        ),
+        ("bytes:[1 TO 2] and c:[3 TO 4]", ""),
+        (
+            "a:[1 TO 2] OR b:x~ OR c:[3 TO 4] OR d:y^2",
+            "ranges, fuzzy or boost suffixes",
+        ),
+    ] {
+        let message = said(src);
+        if kinds.is_empty() {
+            assert_eq!(message, "", "{src}");
+        } else {
+            assert_eq!(
+                message,
+                format!(
+                    "this query reads like Lucene ({kinds}); if it is an Elastic rule, set `language: lucene`"
+                ),
+                "{src}"
+            );
+        }
+    }
+}
