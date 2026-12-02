@@ -138,3 +138,26 @@ fn a_number_operator_takes_one_number() {
         assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
     }
 }
+
+/// A word operator needs a blank after it (`lex_operator_list`); a symbol
+/// does not (#1612).
+#[test]
+fn a_word_operator_needs_a_blank_after_it() {
+    for (text, refused) in [
+        ("a.b contains x", false),
+        ("a.b contains\tx", false),
+        ("a.b =x", false),
+        ("a.b contains'x'", true),
+        ("a.b icontains'bla'", true),
+        ("evt.arg[0] contains/bin", true),
+        ("a.b startswith(x)", true),
+        ("a.b contains", true),
+    ] {
+        assert_eq!(
+            opentide_falco::parser::parse(text).is_err(),
+            refused,
+            "libsinsp: {text:?}"
+        );
+        assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
+    }
+}

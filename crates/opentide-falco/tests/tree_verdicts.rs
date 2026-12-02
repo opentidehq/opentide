@@ -14,8 +14,8 @@ use opentide_falco::{parser::parse, tree_has_error};
 use std::collections::BTreeMap;
 
 /// libsinsp refuses, the tree accepts: libsinsp's first message, its quoted
-/// parts left out.
-const TREE_ACCEPTS: &[&str] = &["expected a valid check operator"];
+/// parts left out. Empty: the tree refuses every text libsinsp does.
+const TREE_ACCEPTS: &[&str] = &[];
 
 /// libsinsp accepts, the tree refuses.
 const TREE_REFUSES: &[&str] = &[

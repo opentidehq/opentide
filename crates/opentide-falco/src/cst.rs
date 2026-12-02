@@ -371,7 +371,12 @@ fn operator(p: &mut Parser<'_>) -> Operator {
     if kind == K::Identifier.raw() {
         let (node, op) = match p.nth_text(0) {
             "exists" => (K::UnaryOperator, Operator::Unary),
+            // libsinsp's `lex_operator_list` reads a word operator only with a
+            // blank after it.
             w if COMPARISON_WORDS.contains(&w) => {
+                if !blank_follows(p) {
+                    return Operator::Missing;
+                }
                 (K::ComparisonOperator, Operator::Compare(end_of_current(p)))
             }
             w if LIST_WORDS.contains(&w) => (K::ListOperator, Operator::List),
@@ -424,6 +429,16 @@ fn number_value(p: &mut Parser<'_>) {
     } else {
         p.error("expected a number value or a field with a valid transformer");
     }
+}
+
+/// Whether a blank (libsinsp's `lex_blank`) follows the current token.
+fn blank_follows(p: &Parser<'_>) -> bool {
+    p.current_range().is_some_and(|r| {
+        p.source()
+            .as_bytes()
+            .get(usize::from(r.end()))
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    })
 }
 
 /// A string operator's right side, the operator ending at `op_end`: a value,
