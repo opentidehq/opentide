@@ -1,7 +1,7 @@
 //! Field types of the configuration models that carry a constraint or a
-//! pre-validation step, each reporting an error `type` and message in the
-//! vocabulary the SDK's `ValidationError.errors()` documents (pydantic-core's
-//! wording, which the CLI prints as is).
+//! pre-validation step, each reporting an error kind ([`ErrorKind`]) and a
+//! message, which the CLI prints as is (the SDK's `ValidationError.errors()`
+//! maps the kind in `crate::python`).
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
