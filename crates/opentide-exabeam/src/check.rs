@@ -3,7 +3,7 @@
 //! highlighting (#1612, ADR 0014 §5a, ADR 0017 §3.3).
 //!
 //! The tree reads a query as the specification's reference checker does
-//! ([`crate::parser`]), and the checks report what that checker reports, in
+//! (`parser.rs`), and the checks report what that checker reports, in
 //! its order, where it reports it: each node's checks as the walk enters it
 //! or leaves it, each token's as the walk meets it, as the checker reported
 //! them while reading. They stop at the first error, as it does. Then the
