@@ -61,7 +61,7 @@ fn errors(node: &Node) -> Vec<(String, Vec<String>)> {
         .iter()
         .map(|error| {
             (
-                error.kind.pydantic_type().unwrap_or_default().to_owned(),
+                error.kind.name().unwrap_or_default().to_owned(),
                 error.field_path(),
             )
         })
@@ -296,7 +296,7 @@ fn a_missing_query_is_graylog_query_blank() {
 #[test]
 fn status_is_required() {
     let node = yaml("enabled: true\nquery: EventID:1\n");
-    assert!(errors(&node).contains(&("missing".to_owned(), vec!["status".to_owned()])));
+    assert!(errors(&node).contains(&("missing_field".to_owned(), vec!["status".to_owned()])));
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn unknown_keys_fail() {
         assert!(
             errors(&block(extra))
                 .iter()
-                .any(|(kind, _)| kind == "extra_forbidden"),
+                .any(|(kind, _)| kind == "unknown_key"),
             "{extra}"
         );
     }

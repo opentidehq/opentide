@@ -7,7 +7,7 @@
 //!
 //! | Attribute | Effect |
 //! |-----------|--------|
-//! | `#[serde(deny_unknown_fields)]` | a closed model: an unused key is `extra_forbidden` |
+//! | `#[serde(deny_unknown_fields)]` | a closed model: an unused key is `unknown_key` |
 //! | `#[serde(rename = "x")]` | the key, looked up first |
 //! | `#[serde(alias = "y")]` | another key the field takes |
 //! | `#[serde(default)]`, `#[serde(default = "path")]` | a missing key is the default, not "Field required" |
