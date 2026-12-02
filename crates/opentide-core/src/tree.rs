@@ -721,6 +721,19 @@ impl<'a> Node<'a> {
             id: self.id,
         }
     }
+
+    /// An owning handle on a copy of this subtree, in a tree of its own: positions, written
+    /// text and shared nodes as here, but none of the rest of the document (its other nodes,
+    /// its source), which [`Node::to_ref`] keeps alive. For a small subtree kept after its
+    /// document is dropped.
+    #[must_use]
+    pub fn detach(self) -> NodeRef {
+        let mut builder = Builder::new();
+        builder.graft(self);
+        // A subtree of a tree within the arena's limits is within them too: the copy cannot
+        // fail, and if it did, the shared handle is the same node.
+        builder.finish().unwrap_or_else(|_| self.to_ref())
+    }
 }
 
 impl fmt::Debug for Node<'_> {
@@ -1405,6 +1418,21 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         assert_eq!(shape(items.get(1).unwrap()), shape(a));
         // No alias shares it, so each graft is its own copy.
         assert!(!items.get(0).unwrap().is_same(items.get(1).unwrap()));
+    }
+
+    /// A detached subtree is the same node, positions and written text included, in a tree
+    /// of its own that holds only it: it keeps nothing else of its document.
+    #[test]
+    fn a_detached_subtree_is_the_node_alone() {
+        let text = "name: x\nmetadata:\n  uuid: 0x1F\n  tags: [a, b]\nbody: [1, 2, 3, 4, 5, 6]\n";
+        let document = load(text).unwrap();
+        let metadata = document.root_node().unwrap().get("metadata").unwrap();
+        let detached = metadata.detach();
+        assert_eq!(detached.node(), metadata);
+        assert_eq!(detached.node().get("uuid").unwrap().text(), Some("0x1F"));
+        assert!(!detached.node().is_same(metadata));
+        assert!(detached.tree.recs.len() < metadata.to_ref().tree.recs.len());
+        assert!(detached.tree.source.is_empty());
     }
 
     #[test]

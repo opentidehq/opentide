@@ -1400,7 +1400,9 @@ fn read_parsed(mut record: Record, document: &std::sync::Arc<node::Document>) ->
     {
         record.uuid = as_str(metadata.get("uuid"));
         record.schema = as_str(metadata.get("schema"));
-        record.metadata = Some(metadata.to_ref());
+        // A copy of its own: the record outlives the document, which `root` and
+        // `document` drop once read, and a handle into it would keep it all.
+        record.metadata = Some(metadata.detach());
     }
     record
 }
@@ -2464,5 +2466,24 @@ mod multi_byte_tests {
                 (6, "value".to_owned(), 2, 4),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+
+    /// A record outlives its document (#1595): its metadata is a copy of
+    /// its own, not a handle that would keep the whole parse alive after
+    /// `root` and `document` are dropped.
+    #[test]
+    fn a_records_metadata_does_not_hold_its_document() {
+        let text = "name: Rule\nmetadata:\n  uuid: x\n  reviewed: 2026-01-02\nbody: [1, 2, 3]\n";
+        let document = std::sync::Arc::new(node::load(text).unwrap());
+        let record = read_parsed(Record::default(), &document);
+        let kept = record.metadata.as_ref().unwrap().node();
+        let read = document.root_node().unwrap().get("metadata").unwrap();
+        assert_eq!(kept, read);
+        assert!(!kept.is_same(read));
     }
 }
