@@ -25,22 +25,21 @@ impl Sender<'_, '_> {
         batches: &[Batch],
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
-        let connector =
-            opentide_connectors::google_secops::GoogleSecops::new(self.environment.clone());
+        // The registry's deployer: it holds the run's environment (its
+        // Application Default Credentials) and each tenant's authorizer.
+        let deployer = self.deployer(PlatformId::GoogleSecops.as_str())?;
         self.tenants(TENANTS_AT_ONCE, batches, log, |sender, batch, log| {
-            sender.google_secops_tenant(&connector, batch, log)
+            sender.google_secops_tenant(deployer, batch, log)
         })
     }
 
     /// One tenant's rules of [`google_secops`](Self::google_secops).
     fn google_secops_tenant(
         &mut self,
-        connector: &opentide_connectors::google_secops::GoogleSecops,
+        deployer: &dyn Deployer,
         batch: &Batch,
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
-        use opentide_connectors::connector::CodedError;
-        use opentide_connectors::google_secops::Instance;
         let platform = PlatformId::GoogleSecops.as_str();
         let tenant = batch.tenant.name.clone();
         let planned = self.screen(platform, batch, log);
@@ -52,21 +51,19 @@ impl Sender<'_, '_> {
         };
         // The instance and credentials, then the sign-in, once: the
         // rules reuse the token (#1701).
-        // `sign_in` is what `Deployer::open` does, with the failure's code.
-        let ready = Instance::of(&connection.tenant)
-            .map_err(CodedError::from)
-            .and_then(|_| connector.authorizer(&connection.tenant))
-            .and_then(|_| {
-                self.block(async { Ok(connector.sign_in(self.context(&connection)).await) })
-                    .map_err(CodedError::from)
-                    .and_then(|signed_in| signed_in)
-            });
-        match ready {
+        let opened = self
+            .block(async { Ok(deployer.open(self.context(&connection)).await) })
+            .map_err(DeployError::from)
+            .and_then(|opened| opened);
+        match opened {
             Ok(()) => connection.mark_opened(),
             Err(error) => {
                 // Unset or unreadable credentials: no rule on the tenant can deploy.
-                let text = error.error.text();
-                self.google_secops_tenant_failed(&tenant, error.code, &text);
+                let code = [CREDENTIALS_MISSING, TENANT_UNAUTHORIZED]
+                    .into_iter()
+                    .find(|code| *code == error.failure.code);
+                let text = error.into_connector().text();
+                self.google_secops_tenant_failed(&tenant, code, &text);
                 self.unusable(platform, Some(&tenant), &text);
                 log.unreached_on(
                     platform,
@@ -79,7 +76,7 @@ impl Sender<'_, '_> {
         }
         for (rule, action) in planned {
             connection.rule_begins();
-            if self.google_secops_rule(&connection, batch, rule, &action, connector, log)? {
+            if self.google_secops_rule(&connection, batch, rule, &action, deployer, log)? {
                 break;
             }
         }
@@ -140,7 +137,7 @@ impl Sender<'_, '_> {
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        connector: &opentide_connectors::google_secops::GoogleSecops,
+        deployer: &dyn Deployer,
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
         let platform = PlatformId::GoogleSecops.as_str();
@@ -187,10 +184,10 @@ impl Sender<'_, '_> {
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
         }
         let context = self.context(connection);
-        let deployed = self
-            .block(async { Ok(connector.deploy(context, &request).await) })
+        let sent = self
+            .block(async { Ok(deployer.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
-        match deployed {
+        match sent {
             Ok(done) => {
                 self.google_secops_done(&mut result, &rule.uuid, &tenant, &done, stored);
                 if done.remote_id.is_none() {
