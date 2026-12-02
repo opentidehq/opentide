@@ -11,8 +11,11 @@
 //! registered after the built-in ones, with a [`ConfigurationCheck`] of its
 //! own for its block of a rule's `configurations`.
 
+use std::any::Any;
 use std::future::Future;
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
@@ -45,6 +48,63 @@ pub enum Operation {
     Disable,
     /// The rule is removed.
     Delete,
+}
+
+/// What [`Deployer::begin`] read of a tenant, which the tenant's deploys then
+/// use: Graylog's version, which the rules are compiled for and which its
+/// deploy would otherwise read again before every rule. Opaque to the caller,
+/// who hands it back on each [`DeployRequest`] ([`DeployRequest::with_state`])
+/// and reads it by type ([`TenantState::get`]) where it needs the fact itself
+/// (the platform's own module says which type it holds). Most platforms hold
+/// none. The state is plain data (unwind-safe), so a request that carries it
+/// stays so.
+#[derive(Clone, Default)]
+pub struct TenantState(Option<Shared>);
+
+/// The state, shared and read-only: only a [`RefUnwindSafe`] value is put in
+/// ([`TenantState::of`]), so it is unwind-safe whatever the erased type.
+#[derive(Clone)]
+struct Shared(Arc<dyn Any + Send + Sync>);
+
+impl UnwindSafe for Shared {}
+impl RefUnwindSafe for Shared {}
+
+impl TenantState {
+    /// No state: the tenant needs nothing read before its first rule.
+    pub fn none() -> Self {
+        Self(None)
+    }
+
+    /// The state *value*.
+    pub fn of<T: Any + Send + Sync + RefUnwindSafe>(value: T) -> Self {
+        Self(Some(Shared(Arc::new(value))))
+    }
+
+    /// The state as a `T`, when it is one.
+    pub fn get<T: Any>(&self) -> Option<&T> {
+        self.0.as_ref().and_then(|state| state.0.downcast_ref())
+    }
+}
+
+impl std::fmt::Debug for TenantState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "TenantState(..)"
+        } else {
+            "TenantState(none)"
+        })
+    }
+}
+
+impl PartialEq for TenantState {
+    /// The same state: both none, or one read shared.
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(left), Some(right)) => Arc::ptr_eq(&left.0, &right.0),
+            _ => false,
+        }
+    }
 }
 
 /// One compiled rule to deploy (the body `opentide-compile` built).
@@ -81,6 +141,10 @@ pub struct DeployRequest {
     /// logs it; the other platforms' carry no warning yet. `None` creates it
     /// again.
     pub recreate_refusal: Option<DeployFailure>,
+    /// What [`Deployer::begin`] returned for the tenant: a platform that
+    /// read something of the tenant once (Graylog's version) uses it instead
+    /// of reading it again. None when the caller did not begin the tenant.
+    pub state: TenantState,
 }
 
 impl DeployRequest {
@@ -95,6 +159,7 @@ impl DeployRequest {
             policies: None,
             now: None,
             recreate_refusal: None,
+            state: TenantState::none(),
         }
     }
 
@@ -127,6 +192,14 @@ impl DeployRequest {
     #[must_use]
     pub fn refusing_recreate(mut self, refusal: DeployFailure) -> Self {
         self.recreate_refusal = Some(refusal);
+        self
+    }
+
+    /// The same request, on the tenant state [`Deployer::begin`] returned
+    /// ([`DeployRequest::state`]).
+    #[must_use]
+    pub fn with_state(mut self, state: TenantState) -> Self {
+        self.state = state;
         self
     }
 
@@ -890,6 +963,24 @@ pub trait Deployer: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// [`open`](Self::open), and what the platform reads of the tenant once
+    /// for the rules that follow: the [`TenantState`] the caller hands back on
+    /// each [`DeployRequest`], and reads where it compiles for it. By default
+    /// the platform reads nothing, and the state is none. A platform that does
+    /// read something (Graylog's version, one `GET` before any rule) fails the
+    /// tenant here as it would fail it at its first rule, before any rule is
+    /// sent.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open), and the failure of the read.
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<TenantState, DeployError>> {
+        Box::pin(async move { self.open(cx).await.map(|()| TenantState::none()) })
+    }
+
     /// Applies *request* to the tenant.
     fn deploy<'a>(
         &'a self,
@@ -1120,6 +1211,15 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// A request that crosses a `catch_unwind` (the facade's callers) must
+    /// keep doing so with a tenant's state on it (#1954).
+    #[test]
+    fn a_request_with_a_tenant_state_stays_unwind_safe() {
+        fn assert_safe<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+        assert_safe::<super::TenantState>();
+        assert_safe::<DeployRequest>();
+    }
+
     use super::{
         CodedError, ConnectorError, DeployError, DeployEvent, DeployFailure, DeployOutcome,
         DeployRequest, DeployScope, DeployWarning, Operation, kql_code, kql_with_limit,
