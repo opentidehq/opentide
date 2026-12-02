@@ -11,7 +11,7 @@ The contract is opentidehq/specifications [`specs/languages/exabeam-1.0.md`](htt
 
 | Layer | Source of truth | Engine |
 |-------|-----------------|--------|
-| Syntax, profiles, every language code | exabeam-1.0 and its reference checker | `src/parser.rs` reads a query as the reference checker does, and `src/check.rs` reports its codes in one walk of that tree (one parse per analysis, #1612; the advanced form's statements under `search` are still the verdict parser's, `src/verdict.rs`, until the next step) |
+| Syntax, profiles, every language code | exabeam-1.0 and its reference checker | `src/parser.rs` reads a query as the reference checker does, and `src/check.rs` reports its codes in one walk of that tree (one parse per analysis, #1612) |
 | Regular expressions (`RGX`, `RGXi`, `RGX_EXTRACT`) | RE2 | the `regex` crate's syntax parser (RE2 syntax), after RE2's own rules and refusals (below) |
 | Fields, subjects, activity types, outcomes | Exabeam's Common Information Model, ExabeamLabs/CIMLibrary@e72bfa2 (Apache-2.0) | `data/catalogs/exabeam/` (`scripts/engine/sync_exabeam_catalog.py`), `src/catalog.rs` |
 | The tree, and highlighting | the reference checker's reading, and the spec's highlight table (existing HighlightSpec captures only) | `crates/opentide-exabeam/src/parser.rs` (the tree, on `opentide-parse`, read as the reference checker reads a query: its first error, and its tokens; its shape `src/exabeam.ungram` and the typed AST `cargo xtask codegen` writes from it; the captures in `src/highlight.rs`) |

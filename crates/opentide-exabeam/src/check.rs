@@ -17,8 +17,8 @@
 //! character.
 
 use crate::catalog::{Catalog, FieldKind, ValueField};
-use crate::lexer::{cidr_at, is_number, tail};
-use crate::parser::parse_memo;
+use crate::lexer::{cidr_at, is_number, span, tail};
+use crate::parser::{CLAUSES, parse_memo};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{AnalyzeResult, Context, ast, codes, highlight, is_warning};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex};
@@ -26,7 +26,7 @@ use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::ast::AstNode;
 use opentide_parse::walk_once;
 use rowan::NodeOrToken;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Which use the query is checked for (exabeam-1.0, "Profiles").
@@ -1102,6 +1102,14 @@ enum Data {
         bounds: Vec<(String, usize, usize)>,
         close: Option<char>,
     },
+    Aggregate {
+        name: String,
+        rgx: bool,
+        args: usize,
+        pattern: Option<(String, usize, usize)>,
+        skipped: bool,
+    },
+    Statement(Box<StatementState>),
     /// A group around one term, not right after `NOT`
     /// (`exabeam_single_group`).
     Group {
@@ -1114,6 +1122,30 @@ enum Data {
         mixed: bool,
         start: usize,
     },
+}
+
+/// What a statement's checks gather: its clauses so far and what it selects
+/// and uses, for the clause order, GROUP-BY and the pipes.
+#[derive(Default)]
+struct StatementState {
+    seen: Vec<&'static str>,
+    select: Vec<(String, bool, usize, usize)>,
+    star: Option<(usize, usize)>,
+    group_by: Vec<String>,
+    /// The lower-case text of each `property` and `type` token.
+    fields: BTreeSet<String>,
+    /// The lower-case text of each `variable` token.
+    variables: Vec<String>,
+}
+
+/// What one advanced statement selects and uses, for the pipe guardrail.
+#[derive(Debug, Default)]
+struct StatementInfo {
+    foreach: bool,
+    star: bool,
+    has_select: bool,
+    select: BTreeSet<String>,
+    fields: BTreeSet<String>,
 }
 
 /// A node the walk is in.
@@ -1153,6 +1185,11 @@ struct Walk<'a> {
     frames: Vec<Frame>,
     error_seen: bool,
     in_foreach: usize,
+    rgx_extract: usize,
+    pipes: usize,
+    pipe: Option<usize>,
+    previous: Option<StatementInfo>,
+    last: Option<StatementInfo>,
     fields: Vec<FieldUse>,
     values: Vec<ValueUse>,
     aliases: Vec<(String, usize)>,
@@ -1193,6 +1230,11 @@ impl<'a> Walk<'a> {
             frames: Vec::new(),
             error_seen: false,
             in_foreach: 0,
+            rgx_extract: 0,
+            pipes: 0,
+            pipe: None,
+            previous: None,
+            last: None,
             fields: Vec::new(),
             values: Vec::new(),
             aliases: Vec::new(),
@@ -1222,6 +1264,17 @@ impl<'a> Walk<'a> {
 
     fn checking(&self) -> bool {
         self.checks && !self.error_seen
+    }
+
+    /// The innermost statement's state.
+    fn statement(&mut self) -> Option<&mut StatementState> {
+        self.frames
+            .iter_mut()
+            .rev()
+            .find_map(|f| match &mut f.data {
+                Data::Statement(state) => Some(&mut **state),
+                _ => None,
+            })
     }
 
     /// The field of the innermost field term.
@@ -1321,8 +1374,38 @@ impl<'a> Walk<'a> {
             }
         }
         match kind {
-            K::ForeachStatement => self.in_foreach += 1,
-            K::Filter => frame.data = Data::Filter(Vec::new()),
+            K::ForeachStatement => {
+                if parent == Some(K::SourceFile) && node.prev_sibling().is_none() {
+                    let (_, s, e) = first_word(node);
+                    self.findings.diag(
+                        codes::EXABEAM_FOREACH_POSITION,
+                        "FOREACH runs on the result of a preceding query: put a query and | before it",
+                        s,
+                        e,
+                    );
+                }
+                self.in_foreach += 1;
+            }
+            K::Statement => frame.data = Data::Statement(Box::default()),
+            K::Filter => {
+                if parent == Some(K::Statement)
+                    && let Some(state) = self.statement()
+                {
+                    state.seen.push("WHERE");
+                }
+                frame.data = Data::Filter(Vec::new());
+            }
+            K::SelectClause
+            | K::FromClause
+            | K::WhereClause
+            | K::AsClause
+            | K::GroupByClause
+            | K::OrderByClause
+            | K::LimitClause
+                if parent == Some(K::Statement) =>
+            {
+                self.clause(node);
+            }
             K::ContextTerm => {
                 let under_or = self
                     .frames
@@ -1346,6 +1429,18 @@ impl<'a> Walk<'a> {
                 };
             }
             K::FieldName => self.field_name(node, parent, start, end),
+            K::TableName | K::Alias => {
+                let (name, s, e) = first_word(node);
+                if is_reserved(&name) {
+                    self.findings.diag(
+                        codes::EXABEAM_RESERVED_ALIAS,
+                        format!("`{name}` is a reserved word"),
+                        s,
+                        e,
+                    );
+                }
+                self.aliases.push((name, s));
+            }
             K::Call => {
                 let (name, s, e) = first_word(node);
                 let upper = name.to_uppercase();
@@ -1383,6 +1478,7 @@ impl<'a> Walk<'a> {
                     close: None,
                 };
             }
+            K::Aggregate => frame.data = self.aggregate(node),
             K::Group => {
                 let inner = node.first_child().map(|c| c.kind());
                 frame.data = Data::Group {
@@ -1411,6 +1507,51 @@ impl<'a> Walk<'a> {
         self.frames.push(frame);
     }
 
+    /// A clause of a statement: its order among the statement's clauses.
+    fn clause(&mut self, node: &SyntaxNode) {
+        let (keyword, s, e) = first_word(node);
+        let word = CLAUSES
+            .iter()
+            .copied()
+            .find(|c| keyword.eq_ignore_ascii_case(c))
+            .unwrap_or(CLAUSES[0]);
+        let index = |w: &str| CLAUSES.iter().position(|c| *c == w).unwrap_or(0);
+        let Some(state) = self.statement() else {
+            return;
+        };
+        let last = state.seen.last().copied();
+        let twice = state.seen.contains(&word);
+        state.seen.push(word);
+        match word {
+            "SELECT" => {
+                state.select.clear();
+                state.star = None;
+            }
+            "GROUP-BY" => state.group_by.clear(),
+            _ => {}
+        }
+        if let Some(last) = last
+            && index(word) < index(last)
+        {
+            self.findings.diag(
+                codes::EXABEAM_CLAUSE_ORDER,
+                format!(
+                    "{word} comes before {last}: [SELECT] [FROM] [WHERE] [AS] [GROUP-BY] [ORDER-BY] [LIMIT]"
+                ),
+                s,
+                e,
+            );
+        }
+        if twice {
+            self.findings.diag(
+                codes::EXABEAM_CLAUSE_ORDER,
+                format!("{word} appears twice"),
+                s,
+                e,
+            );
+        }
+    }
+
     fn field_name(&mut self, node: &SyntaxNode, parent: Option<K>, start: usize, end: usize) {
         let (name, _, _) = first_word(node);
         self.fields.push(FieldUse {
@@ -1418,16 +1559,101 @@ impl<'a> Walk<'a> {
             start,
             end,
         });
-        if parent == Some(K::FieldTerm)
-            && let Some(Frame {
-                data: Data::FieldTerm { field, .. },
-                ..
-            }) = self.frames.last_mut()
-        {
-            *field = name;
+        match parent {
+            Some(K::GroupByClause) => {
+                if let Some(state) = self.statement() {
+                    state.group_by.push(name);
+                }
+            }
+            Some(K::Column) => {
+                if let Some(state) = self.statement() {
+                    state.select.push((name, false, start, end));
+                }
+            }
+            Some(K::Aggregate) => {
+                if let Some(Frame {
+                    data: Data::Aggregate { args, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    *args += 1;
+                }
+            }
+            Some(K::FieldTerm) => {
+                if let Some(Frame {
+                    data: Data::FieldTerm { field, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    *field = name;
+                }
+            }
+            _ => {}
         }
     }
 
+    /// An aggregation's name: what it is, and its checks.
+    fn aggregate(&mut self, node: &SyntaxNode) -> Data {
+        let (name, s, e) = first_word(node);
+        let upper = name.to_uppercase();
+        if let Some(state) = self.statement() {
+            state.select.push((name.clone(), true, s, e));
+        }
+        let rgx = upper == "RGX_EXTRACT";
+        if rgx {
+            self.rgx_extract += 1;
+            if self.rgx_extract == MAX_RGX_EXTRACT + 1 {
+                self.findings.diag(
+                    codes::EXABEAM_RGX_EXTRACT_LIMIT,
+                    format!("at most {MAX_RGX_EXTRACT} RGX_EXTRACT per query"),
+                    s,
+                    e,
+                );
+            }
+            if !one_case(&name) {
+                self.findings.diag(
+                    codes::EXABEAM_KEYWORD_CASE,
+                    format!("`{name}`: write RGX_EXTRACT or rgx_extract"),
+                    s,
+                    e,
+                );
+            }
+        } else {
+            let aggregate = AGGREGATES.contains(&upper.as_str());
+            if aggregate && !one_case(&name) {
+                self.findings.diag(
+                    codes::EXABEAM_KEYWORD_CASE,
+                    format!("`{name}`: write {upper} or {}", upper.to_lowercase()),
+                    s,
+                    e,
+                );
+            }
+            if !aggregate {
+                let message = match foreign_hint(&upper) {
+                    Some(hint) => format!(
+                        "{name}() is not an Exabeam aggregation (COUNT, MIN, MAX, SUM, AVG, RGX_EXTRACT): {hint}"
+                    ),
+                    None => format!(
+                        "{name}() is not an Exabeam aggregation (COUNT, MIN, MAX, SUM, AVG, RGX_EXTRACT)"
+                    ),
+                };
+                self.findings
+                    .diag(codes::EXABEAM_UNKNOWN_FUNCTION, message, s, e);
+            }
+        }
+        Data::Aggregate {
+            name,
+            rgx,
+            args: 0,
+            pattern: None,
+            skipped: false,
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm a token kind, as the checker reads each"
+    )]
     fn token(&mut self, token: &SyntaxToken) {
         let kind = token.kind();
         let text = token.text();
@@ -1464,6 +1690,20 @@ impl<'a> Walk<'a> {
                     end: e,
                     capture,
                 });
+                let lower = || text.to_lowercase();
+                match capture {
+                    "property" | "type" => {
+                        if let Some(state) = self.statement() {
+                            state.fields.insert(lower());
+                        }
+                    }
+                    "variable" => {
+                        if let Some(state) = self.statement() {
+                            state.variables.push(lower());
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         if !self.checking() {
@@ -1493,6 +1733,18 @@ impl<'a> Walk<'a> {
                     e,
                 );
             }
+            (K::Pipe, K::SourceFile) => {
+                self.pipes += 1;
+                if self.pipes == MAX_PIPES + 1 {
+                    self.findings.diag(
+                        codes::EXABEAM_PIPE_LIMIT,
+                        format!("at most {MAX_PIPES} pipes"),
+                        s,
+                        s + 1,
+                    );
+                }
+                self.pipe = Some(s);
+            }
             (K::Star, K::FreeText) => {
                 self.findings.diag(
                     codes::EXABEAM_BARE_WILDCARD,
@@ -1501,8 +1753,43 @@ impl<'a> Walk<'a> {
                     s + 1,
                 );
             }
+            (K::Star, K::Column) => {
+                if let Some(state) = self.statement() {
+                    state.star = Some((s, e));
+                }
+            }
             (K::String, _) => self.string(text, parent, s, e, comparison),
             (K::Word, _) => self.word(text, parent, s, e, comparison, time_field, name),
+            (K::Star | K::Skipped, K::Aggregate) => {
+                if let Some(Frame {
+                    data:
+                        Data::Aggregate {
+                            name: aggregate,
+                            skipped,
+                            ..
+                        },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    let aggregate = aggregate.clone();
+                    if kind == K::Star && !aggregate.eq_ignore_ascii_case("COUNT") {
+                        self.findings.diag(
+                            codes::EXABEAM_FUNCTION_ARITY,
+                            format!("{aggregate}(*): only COUNT takes *"),
+                            s,
+                            s + 1,
+                        );
+                    } else if kind == K::Skipped && !*skipped {
+                        *skipped = true;
+                        self.findings.diag(
+                            codes::EXABEAM_FUNCTION_ARITY,
+                            format!("{aggregate}() takes one field"),
+                            s,
+                            s + 1,
+                        );
+                    }
+                }
+            }
             (K::RBracket | K::RBrace, K::Range) => {
                 if let Some(Frame {
                     data: Data::Range { close, .. },
@@ -1564,6 +1851,16 @@ impl<'a> Walk<'a> {
                 }) = self.frames.last_mut()
                 {
                     bounds.push((unescape(body), s, e));
+                }
+            }
+            K::Aggregate => {
+                if let Some(Frame {
+                    data: Data::Aggregate { args, pattern, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    *args += 1;
+                    *pattern = Some((body.to_string(), s, e));
                 }
             }
             _ => {}
@@ -1714,7 +2011,12 @@ impl<'a> Walk<'a> {
         note_value(&mut self.values, field, word, s, e);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm a node kind, as the checker reads each"
+    )]
     fn leave(&mut self, frame: Frame) {
+        let parent = self.frames.last().map(|f| f.kind);
         if frame.kind == K::ForeachStatement {
             self.in_foreach = self.in_foreach.saturating_sub(1);
         }
@@ -1779,6 +2081,32 @@ impl<'a> Walk<'a> {
                         .range(lo, hi, *lo_s, *hi_e, is_time_field(&field));
                 }
             }
+            Data::Aggregate {
+                rgx: true,
+                args,
+                pattern,
+                ..
+            } => match pattern {
+                Some((body, ps, pe)) if args == 1 || args == 2 => {
+                    if let Some(why) = re2_refusal(&unescape(&body)) {
+                        self.findings.diag(
+                            codes::EXABEAM_REGEX,
+                            format!("invalid RE2 pattern: {why}"),
+                            ps,
+                            pe,
+                        );
+                    }
+                }
+                _ => {
+                    self.findings.diag(
+                        codes::EXABEAM_FUNCTION_ARITY,
+                        "RGX_EXTRACT takes an optional field and a double-quoted pattern: RGX_EXTRACT([field,] \"pattern\")",
+                        start,
+                        end,
+                    );
+                }
+            },
+            Data::Statement(state) => self.statement_end(*state, end),
             Data::Group { single: true } => {
                 self.findings.diag(
                     codes::EXABEAM_SINGLE_GROUP,
@@ -1801,8 +2129,14 @@ impl<'a> Walk<'a> {
             }
             _ => {}
         }
-        if frame.kind == K::ContextTerm {
-            self.context_tables.push((start, end));
+        match frame.kind {
+            K::ForeachStatement => {
+                if let Some(info) = &mut self.last {
+                    info.foreach = true;
+                }
+            }
+            K::ContextTerm => self.context_tables.push((start, end)),
+            _ => {}
         }
         if let Some((here, after_text)) = frame.implicit
             && !(after_text && frame.text)
@@ -1814,6 +2148,102 @@ impl<'a> Walk<'a> {
                 end,
             );
         }
+        if parent == Some(K::SourceFile) && matches!(frame.kind, K::Statement | K::ForeachStatement)
+        {
+            self.pipe_misuse();
+        }
+    }
+
+    /// A statement's checks once it is read: a FOREACH sub-query's clauses,
+    /// GROUP-BY against SELECT, and what it selects and uses for the pipes.
+    fn statement_end(&mut self, state: StatementState, end: usize) {
+        if self.in_foreach > 0
+            && state
+                .seen
+                .iter()
+                .any(|w| matches!(*w, "GROUP-BY" | "ORDER-BY"))
+        {
+            // The character before the cursor, whole (a `]` or a multi-byte one).
+            let pos = self.past_blanks(end);
+            let at = span(self.text, 0, pos)
+                .char_indices()
+                .last()
+                .map_or(0, |(i, _)| i);
+            self.findings.diag(
+                codes::EXABEAM_FOREACH_CLAUSE,
+                "a FOREACH sub-query has no GROUP-BY or ORDER-BY",
+                at,
+                pos,
+            );
+        }
+        if !state.group_by.is_empty() {
+            if let Some((s, e)) = state.star {
+                self.findings.diag(
+                    codes::EXABEAM_GROUP_BY_SELECT_STAR,
+                    "GROUP-BY does not combine with SELECT *",
+                    s,
+                    e,
+                );
+            }
+            let grouped: HashSet<String> =
+                state.group_by.iter().map(|g| g.to_lowercase()).collect();
+            for (column, aggregated, s, e) in &state.select {
+                if !aggregated && !grouped.contains(&column.to_lowercase()) {
+                    self.findings.diag(
+                        codes::EXABEAM_GROUP_BY_COLUMN,
+                        format!("{column} is selected but neither grouped nor aggregated"),
+                        *s,
+                        *e,
+                    );
+                }
+            }
+        }
+        let mut info = StatementInfo {
+            star: state.star.is_some(),
+            fields: state.fields,
+            ..StatementInfo::default()
+        };
+        if state.seen.contains(&"SELECT") {
+            info.has_select = true;
+            info.select = state
+                .select
+                .iter()
+                .map(|(c, ..)| c.to_lowercase())
+                .chain(state.variables)
+                .collect();
+            if state.star.is_some() {
+                info.select.insert("*".into());
+            }
+        }
+        self.last = Some(info);
+    }
+
+    /// `exabeam_pipe_misuse` on the statement just read, after the one
+    /// before it and the pipe between them.
+    fn pipe_misuse(&mut self) {
+        let Some(current) = self.last.take() else {
+            return;
+        };
+        if let (Some(previous), Some(ps)) = (self.previous.take(), self.pipe)
+            && !current.foreach
+        {
+            if !previous.has_select || previous.select.is_empty() {
+                self.findings.diag(
+                    codes::EXABEAM_PIPE_MISUSE,
+                    "the query before a pipe has no SELECT: write one query with AND or WHERE",
+                    ps,
+                    ps + 1,
+                );
+            } else if !previous.star && current.fields.is_disjoint(&previous.select) {
+                self.findings.diag(
+                    codes::EXABEAM_PIPE_MISUSE,
+                    "the query after a pipe uses no column the query before it selects: write one query with AND or WHERE",
+                    ps,
+                    ps + 1,
+                );
+            }
+        }
+        self.previous = Some(current);
     }
 }
 
@@ -1859,13 +2289,7 @@ fn run(text: &str, profile: Profile, checks: bool) -> (Checked, Vec<(ByteSpan, &
     let parsed = parse_memo(text);
     let form = form(&parsed.root, parsed.error.is_some());
     let rule_advanced = profile == Profile::Rule && form == Form::Advanced;
-    // The statements of the advanced form are still the verdict parser's to
-    // check (#1612 moves them next); the walk only highlights them.
-    let search_advanced = profile == Profile::Search && form == Form::Advanced;
-    let mut walk = Walk::new(
-        text,
-        checks && !rule_advanced && !search_advanced && form != Form::Slash,
-    );
+    let mut walk = Walk::new(text, checks && !rule_advanced && form != Form::Slash);
     walk.walk(&parsed.root);
     let Walk {
         findings: mut f,
@@ -1883,9 +2307,6 @@ fn run(text: &str, profile: Profile, checks: bool) -> (Checked, Vec<(ByteSpan, &
     };
     if !checks {
         return (out, spans);
-    }
-    if search_advanced {
-        return (crate::verdict::check(text, profile), spans);
     }
     let first = text.len() - text.trim_start_matches(char::is_whitespace).len();
     if rule_advanced {

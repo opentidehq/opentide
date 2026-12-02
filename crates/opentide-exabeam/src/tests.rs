@@ -473,7 +473,7 @@ fn multi_byte_text_is_read_whole_everywhere() {
 fn one_parse_and_one_walk_per_analysis() {
     for text in [
         r#"vendor:"Microsoft" AND (a:1 OR b IN "T"."C") NOT c:RGX("x") time:[1 TO 5}"#,
-        "a:b | SELECT a",
+        "SELECT count(*) AS n, user WHERE a:b GROUP-BY user | FOREACH user [c:@user] LIMIT 2",
         "a AND (b OR c:(\"x\", 1)",
         "/admin",
         "",
@@ -498,10 +498,7 @@ fn one_parse_and_one_walk_per_analysis() {
             1,
             "{fresh:?}: the memo serves the rest"
         );
-        // The advanced form's statements are still the verdict parser's to
-        // check under `search`, twice here: #1612 moves them next.
-        let advanced = usize::from(fresh.contains('|')) * 2;
-        assert_eq!(crate::verdict::reads() - reads, advanced, "{fresh:?}");
+        assert_eq!(crate::verdict::reads() - reads, 0, "{fresh:?}");
         let _ = result;
     }
 }
