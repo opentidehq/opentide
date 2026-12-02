@@ -38,7 +38,7 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
-use crate::reply::{Member, object};
+use crate::reply::{Lenient, Member, Obj, lenient, object};
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
@@ -295,89 +295,169 @@ pub const QUERY_WARNING: &str = "graylog_query_warning";
 /// A query Graylog refuses.
 pub const QUERY_INVALID: &str = "graylog_query_invalid";
 
-/// One explanation as a line: its title and message, at Graylog's line and
-/// column (`explanation_text`).
-pub fn explanation_text(explanation: &Json) -> String {
-    let Json::Object(_) = explanation else {
-        return Json::to_text(explanation);
-    };
-    let field = |key: &str| {
-        explanation
-            .get(key)
-            .filter(|value| value.is_filled())
-            .map(|value| Json::to_text(value).trim().to_owned())
-            .filter(|text| !text.is_empty())
-    };
-    let title = field("error_title").or_else(|| field("error_type"));
-    let message = field("error_message");
-    let mut text = [title, message]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(": ");
-    if text.is_empty() {
-        "no detail given".clone_into(&mut text);
-    }
-    if let (Some(Json::Int(line)), Some(Json::Int(column))) = (
-        explanation.get("begin_line"),
-        explanation.get("begin_column"),
-    ) {
-        text.push_str(&format!(" (line {line}, column {column})"));
-    }
-    text
+/// One of the `explanations` of a validate answer: an object, or anything
+/// else Graylog wrote, which a line quotes as JSON.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Explanation {
+    /// An object: its title and message, at its line and column.
+    Object(Obj<ExplanationFields>),
+    /// Anything else.
+    Other(Json),
 }
 
-/// `(errors, warnings)` of a `/api/search/validate` answer (`read_verdict`).
+/// What an explanation that is an object says.
+#[derive(Default, Deserialize)]
+struct ExplanationFields {
+    #[serde(default)]
+    error_title: Member,
+    #[serde(default)]
+    error_type: Member,
+    #[serde(default)]
+    error_message: Member,
+    #[serde(default, deserialize_with = "lenient")]
+    begin_line: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    begin_column: Option<i64>,
+}
+
+/// A member's text as an explanation puts it in a line: trimmed, and nothing
+/// for `null`, an empty value or a blank text.
+fn line_part(member: &Member) -> Option<String> {
+    member
+        .get()
+        .filter(|value| value.is_filled())
+        .map(|value| Json::to_text(value).trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+impl Explanation {
+    /// The explanation as a line: its title (else its type) and message, at
+    /// Graylog's line and column.
+    fn text(&self) -> String {
+        let fields = match self {
+            Self::Object(Obj(fields)) => fields,
+            Self::Other(other) => return Json::to_text(other),
+        };
+        let title = line_part(&fields.error_title).or_else(|| line_part(&fields.error_type));
+        let message = line_part(&fields.error_message);
+        let mut text = [title, message]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(": ");
+        if text.is_empty() {
+            "no detail given".clone_into(&mut text);
+        }
+        if let (Some(line), Some(column)) = (fields.begin_line, fields.begin_column) {
+            text.push_str(&format!(" (line {line}, column {column})"));
+        }
+        text
+    }
+
+    /// Its `error_type` as text, empty when it names none.
+    fn kind(&self) -> String {
+        match self {
+            Self::Object(Obj(fields)) => fields
+                .error_type
+                .get()
+                .filter(|kind| kind.is_filled())
+                .map(Json::to_text)
+                .unwrap_or_default(),
+            Self::Other(_) => String::new(),
+        }
+    }
+}
+
+/// What `/api/search/validate` answers.
+#[derive(Default, Deserialize)]
+struct VerdictAnswer {
+    #[serde(default)]
+    status: Member,
+    #[serde(default, deserialize_with = "lenient")]
+    explanations: Vec<Explanation>,
+}
+
+/// Graylog's verdict on a query (`/api/search/validate`): what refuses it,
+/// and what it only warns of.
 ///
 /// `status: ERROR` makes its explanations errors, but for the types Graylog
 /// reports as warnings (`UNKNOWN_FIELD`, `INVALID_VALUE_TYPE`); an ERROR with
 /// no other explanation is one error. A WARNING or INFO explanation is a
-/// `(code, text)` warning.
-pub fn read_verdict(payload: &Json) -> (Vec<String>, Vec<(&'static str, String)>) {
-    let status = payload
-        .get("status")
-        .filter(|status| status.is_filled())
-        .map_or_else(
-            || "OK".to_owned(),
-            |status| Json::to_text(status).to_uppercase(),
-        );
-    let explanations = match payload.get("explanations") {
-        Some(Json::Array(items)) => items.as_slice(),
-        _ => &[],
-    };
-    let mut errors: Vec<String> = Vec::new();
-    let mut warnings: Vec<(&'static str, String)> = Vec::new();
-    for explanation in explanations {
-        let kind = explanation
-            .get("error_type")
-            .filter(|kind| kind.is_filled())
-            .map(Json::to_text)
-            .unwrap_or_default();
-        let warning = WARNING_TYPES
-            .iter()
-            .find(|(name, _)| *name == kind)
-            .map(|(_, code)| *code);
-        if status == "ERROR" && warning.is_none() {
-            errors.push(explanation_text(explanation));
-        } else {
-            warnings.push((
-                warning.unwrap_or(QUERY_WARNING),
-                explanation_text(explanation),
-            ));
-        }
-    }
-    if status == "ERROR" && errors.is_empty() {
-        errors.push("Graylog reports the query as ERROR".to_owned());
-    }
-    (errors, warnings)
+/// warning, whose `event` is its code.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Verdict {
+    /// What makes the query invalid, one line each.
+    pub errors: Vec<String>,
+    /// What Graylog warns of, each with its opentide code.
+    pub warnings: Vec<Warning>,
 }
 
-/// The 24-hex `id` a create answered, lower-cased (`returned_id`).
-pub fn returned_id(payload: Option<&Json>) -> Option<String> {
-    let id = payload?.get("id")?.as_str()?.trim();
-    definition_id_pattern()
-        .is_match(id)
-        .then(|| id.to_lowercase())
+impl Verdict {
+    /// The verdict a validate answer gives; nothing wrong for JSON of another
+    /// shape.
+    fn from_json(payload: &Json) -> Self {
+        let answer: VerdictAnswer = crate::reply::read_json(payload);
+        let status = answer
+            .status
+            .get()
+            .filter(|status| status.is_filled())
+            .map_or_else(
+                || "OK".to_owned(),
+                |status| Json::to_text(status).to_uppercase(),
+            );
+        let mut verdict = Self::default();
+        for explanation in &answer.explanations {
+            let kind = explanation.kind();
+            let warning = WARNING_TYPES
+                .iter()
+                .find(|(name, _)| *name == kind)
+                .map(|(_, code)| *code);
+            if status == "ERROR" && warning.is_none() {
+                verdict.errors.push(explanation.text());
+            } else {
+                verdict.warnings.push(Warning {
+                    event: warning.unwrap_or(QUERY_WARNING),
+                    detail: explanation.text(),
+                });
+            }
+        }
+        if status == "ERROR" && verdict.errors.is_empty() {
+            verdict
+                .errors
+                .push("Graylog reports the query as ERROR".to_owned());
+        }
+        verdict
+    }
+}
+
+/// What a create answers: the definition's id.
+#[derive(Default, Deserialize)]
+struct CreatedAnswer {
+    #[serde(default, deserialize_with = "lenient")]
+    id: Option<String>,
+}
+
+/// What a create that Graylog answered with JSON named.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Created {
+    /// The 24-hex id of the definition, lower-cased; `None` when the answer
+    /// names none.
+    pub id: Option<String>,
+}
+
+impl Created {
+    fn from_json(payload: &Json) -> Self {
+        let answer: CreatedAnswer = crate::reply::read_json(payload);
+        let id = answer
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| definition_id_pattern().is_match(id));
+        Self {
+            id: id.map(str::to_lowercase),
+        }
+    }
 }
 
 /// What `/api/system` answers: the server's `version`, as the JSON it is.
@@ -560,7 +640,7 @@ impl<'a> Client<'a> {
         &self,
         body: &Json,
         timeout: Option<Duration>,
-    ) -> Result<Result<Json, ApiError>, CodedError> {
+    ) -> Result<Result<Verdict, ApiError>, CodedError> {
         let method = crate::transport::Method::POST;
         let answer = match self
             .send(method.clone(), VALIDATE_PATH, Some(body), timeout)
@@ -570,7 +650,7 @@ impl<'a> Client<'a> {
             Err(error) => return Ok(Err(error)),
         };
         Ok(match Self::json(&answer, &method, VALIDATE_PATH) {
-            Ok(payload @ Json::Object(_)) => Ok(payload),
+            Ok(payload @ Json::Object(_)) => Ok(Verdict::from_json(&payload)),
             Ok(_) => Err(ApiError {
                 method: method.as_str().to_owned(),
                 path: VALIDATE_PATH.to_owned(),
@@ -588,7 +668,7 @@ impl<'a> Client<'a> {
         &self,
         body: &Json,
         timeout: Option<Duration>,
-    ) -> Result<Result<Json, ApiError>, CodedError> {
+    ) -> Result<Result<Rows, ApiError>, CodedError> {
         let method = crate::transport::Method::POST;
         let answer = match self
             .send(method.clone(), MESSAGES_PATH, Some(body), timeout)
@@ -597,17 +677,20 @@ impl<'a> Client<'a> {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
-        Ok(Self::json(&answer, &method, MESSAGES_PATH))
+        Ok(Self::json(&answer, &method, MESSAGES_PATH).map(|payload| Rows::from_json(&payload)))
     }
 
-    /// `POST /api/events/definitions?schedule=true`; the answer's JSON
-    /// (`create`).
+    /// `POST /api/events/definitions?schedule=true`; the definition the answer
+    /// names (`create`).
     ///
     /// `Ok(None)` for a 2xx whose body is not JSON (empty, or a proxy's
     /// page): the definition may exist, so the caller reports it
     /// unconfirmed, never as a failed request a later run would create
     /// again.
-    pub async fn create(&self, body: &Json) -> Result<Result<Option<Json>, ApiError>, CodedError> {
+    pub async fn create(
+        &self,
+        body: &Json,
+    ) -> Result<Result<Option<Created>, ApiError>, CodedError> {
         let answer = match self
             .send(
                 crate::transport::Method::POST,
@@ -620,7 +703,9 @@ impl<'a> Client<'a> {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
-        Ok(Ok(answer.json()))
+        Ok(Ok(answer
+            .json()
+            .map(|payload| Created::from_json(&payload))))
     }
 
     /// `PUT /api/events/definitions/{id}?schedule=<enabled>` with the whole
@@ -809,13 +894,8 @@ async fn query_accepted(
     let verdict = client
         .validate_query(&validate_body(compiled), None)
         .await??;
-    let (errors, warnings) = read_verdict(&verdict);
-    for (code, detail) in warnings {
-        outcome.warnings.push(Warning {
-            event: code,
-            detail,
-        });
-    }
+    outcome.warnings.extend(verdict.warnings);
+    let errors = verdict.errors;
     if errors.is_empty() {
         return Ok(true);
     }
@@ -855,7 +935,7 @@ async fn create(
         }
         Err(error) => return Err(Failure::Tenant(error)),
     };
-    let Some(definition_id) = returned_id(answer.as_ref()) else {
+    let Some(definition_id) = answer.and_then(|created| created.id) else {
         outcome.failure = Some(RuleFailure {
             code: "graylog_create_unconfirmed",
             reason: format!(
@@ -1031,48 +1111,74 @@ pub fn resolve_streams(
         .collect())
 }
 
+/// What `/api/search/messages` answers.
+#[derive(Default, Deserialize)]
+struct RowsAnswer {
+    /// Each column an object; anything else is not one.
+    #[serde(default, deserialize_with = "lenient")]
+    schema: Vec<Lenient<Option<Obj<SchemaEntry>>>>,
+    /// Each row a list of cells; anything else is not a row.
+    #[serde(default, deserialize_with = "lenient")]
+    datarows: Vec<Lenient<Option<Vec<Json>>>>,
+}
+
+/// One column of the `schema`.
+#[derive(Default, Deserialize)]
+struct SchemaEntry {
+    #[serde(default)]
+    field: Member,
+    #[serde(default)]
+    name: Member,
+    #[serde(default, rename = "type", deserialize_with = "lenient")]
+    kind: Option<String>,
+}
+
 /// The columns and rows of a `/api/search/messages` answer: a value
 /// Graylog left out (`-`) or null is not in its row.
-pub fn read_rows(payload: &Json) -> (Vec<QueryColumn>, Vec<Row>) {
-    let schema = match payload.get("schema") {
-        Some(Json::Array(schema)) => schema.as_slice(),
-        _ => &[],
-    };
-    let columns: Vec<QueryColumn> = schema
-        .iter()
-        .filter(|entry| matches!(entry, Json::Object(_)))
-        .map(|entry| {
-            let name = entry
-                .get("field")
-                .filter(|name| name.is_filled())
-                .or_else(|| entry.get("name"))
-                .map(Json::to_text)
-                .unwrap_or_default();
-            QueryColumn {
-                name,
-                kind: entry.get("type").and_then(Json::as_str).map(str::to_owned),
-            }
-        })
-        .collect();
-    let datarows = match payload.get("datarows") {
-        Some(Json::Array(rows)) => rows.as_slice(),
-        _ => &[],
-    };
-    let mut rows: Vec<Row> = Vec::new();
-    for datarow in datarows {
-        let Json::Array(values) = datarow else {
-            continue;
-        };
-        let mut row = Row::new();
-        for (column, value) in columns.iter().zip(values) {
-            if value.is_null() || value.as_str() == Some(MISSING) {
-                continue;
-            }
-            row.insert(column.name.clone(), value.clone());
-        }
-        rows.push(row);
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Rows {
+    /// The columns, in the answer's order.
+    pub columns: Vec<QueryColumn>,
+    /// The rows, each by column name.
+    pub rows: Vec<Row>,
+}
+
+impl Rows {
+    /// The rows an answer holds; none for JSON of another shape.
+    fn from_json(payload: &Json) -> Self {
+        let answer: RowsAnswer = crate::reply::read_json(payload);
+        let columns: Vec<QueryColumn> = answer
+            .schema
+            .into_iter()
+            .filter_map(|entry| entry.0)
+            .map(|Obj(entry)| QueryColumn {
+                name: entry
+                    .field
+                    .get()
+                    .filter(|name| name.is_filled())
+                    .or_else(|| entry.name.get())
+                    .map(Json::to_text)
+                    .unwrap_or_default(),
+                kind: entry.kind,
+            })
+            .collect();
+        let rows = answer
+            .datarows
+            .into_iter()
+            .filter_map(|datarow| datarow.0)
+            .map(|values| {
+                let mut row = Row::new();
+                for (column, value) in columns.iter().zip(values) {
+                    if value.is_null() || value.as_str() == Some(MISSING) {
+                        continue;
+                    }
+                    row.insert(column.name.clone(), value);
+                }
+                row
+            })
+            .collect();
+        Self { columns, rows }
     }
-    (columns, rows)
 }
 
 fn refused(cx: TenantContext<'_>, error: &ApiError) -> ConnectorError {
@@ -1433,7 +1539,7 @@ impl LiveValidator for Graylog {
                 .validate_query(&Json::Object(body), Some(request.timeout))
                 .await?
                 .map_err(|error| refused(cx, &error))?;
-            let (errors, warnings) = read_verdict(&verdict);
+            let Verdict { errors, warnings } = verdict;
             if !errors.is_empty() {
                 return Err(ConnectorError::Refused {
                     platform: PLATFORM.to_owned(),
@@ -1447,7 +1553,7 @@ impl LiveValidator for Graylog {
                 errors: Vec::new(),
                 warnings: warnings
                     .into_iter()
-                    .map(|(code, text)| format!("{code}: {text}"))
+                    .map(|warning| format!("{}: {}", warning.event, warning.detail))
                     .collect(),
             })
         })
@@ -1498,11 +1604,10 @@ impl QueryRunner for Graylog {
                     Json::Array(fields.into_iter().map(Json::Str).collect()),
                 );
             }
-            let payload = client
+            let Rows { columns, rows } = client
                 .search_messages(&Json::Object(body), Some(request.timeout))
                 .await?
                 .map_err(|error| refused(cx, &error))?;
-            let (columns, rows) = read_rows(&payload);
             let truncated = rows.len() > request.limit;
             Ok(QueryOutcome {
                 columns,
@@ -1739,15 +1844,14 @@ mod tests {
 
     #[test]
     fn verdicts() {
-        let json = |text: &str| serde_json::from_str::<Json>(text).unwrap();
-        let (errors, warnings) = read_verdict(&json(r#"{"status": "OK"}"#));
+        let (errors, warnings) = verdict_of(r#"{"status": "OK"}"#);
         assert!(errors.is_empty() && warnings.is_empty());
-        let (errors, warnings) = read_verdict(&json(
+        let (errors, warnings) = verdict_of(
             r#"{"status": "ERROR", "explanations": [
                 {"error_type": "QUERY_PARSING_ERROR", "error_title": "Cannot parse",
                  "error_message": "unexpected `*`", "begin_line": 1, "begin_column": 7},
                 {"error_type": "UNKNOWN_FIELD", "error_message": "no such field"}]}"#,
-        ));
+        );
         assert_eq!(
             errors,
             ["Cannot parse: unexpected `*` (line 1, column 7)".to_owned()]
@@ -1760,12 +1864,12 @@ mod tests {
             )]
         );
         // An ERROR with no explanation of its own is still one error.
-        let (errors, _) = read_verdict(&json(r#"{"status": "ERROR"}"#));
+        let (errors, _) = verdict_of(r#"{"status": "ERROR"}"#);
         assert_eq!(errors, ["Graylog reports the query as ERROR".to_owned()]);
         // A WARNING status makes every explanation a warning.
-        let (errors, warnings) = read_verdict(&json(
+        let (errors, warnings) = verdict_of(
             r#"{"status": "WARNING", "explanations": [{"error_type": "INVALID_OPERATOR"}]}"#,
-        ));
+        );
         assert!(errors.is_empty());
         assert_eq!(
             warnings,
@@ -1775,14 +1879,13 @@ mod tests {
 
     #[test]
     fn created_ids() {
-        let json = |text: &str| serde_json::from_str::<Json>(text).unwrap();
         assert_eq!(
-            returned_id(Some(&json(r#"{"id": " 65F1C0DE2A3B4C5D6E7F8091 "}"#))).as_deref(),
+            id_of(Some(r#"{"id": " 65F1C0DE2A3B4C5D6E7F8091 "}"#)).as_deref(),
             Some("65f1c0de2a3b4c5d6e7f8091")
         );
-        assert_eq!(returned_id(Some(&json(r#"{"id": "short"}"#))), None);
-        assert_eq!(returned_id(Some(&json("{}"))), None);
-        assert_eq!(returned_id(None), None);
+        assert_eq!(id_of(Some(r#"{"id": "short"}"#)), None);
+        assert_eq!(id_of(Some("{}")), None);
+        assert_eq!(id_of(None), None);
     }
 
     #[test]
@@ -1807,19 +1910,17 @@ mod tests {
 
     #[test]
     fn rows_leave_out_what_graylog_left_out() {
-        let payload: Json = serde_json::from_str(
+        let (columns, rows) = rows_of(
             r#"{"schema": [{"field": "timestamp", "type": "date"}, {"field": "source"},
                            {"field": "user"}],
                 "datarows": [["2026-01-01T00:00:00Z", "host-1", "-"],
                              ["2026-01-02T00:00:00Z", "host-2", "bob"], "not a row"]}"#,
-        )
-        .unwrap();
-        let (columns, rows) = read_rows(&payload);
+        );
         assert_eq!(columns.len(), 3);
-        assert_eq!(columns[0].kind.as_deref(), Some("date"));
+        assert_eq!(columns[0].1.as_deref(), Some("date"));
         assert_eq!(rows.len(), 2);
-        assert!(!rows[0].contains_key("user"));
-        assert_eq!(rows[1]["user"], Json::Str("bob".to_owned()));
+        assert!(!rows[0].contains("user"));
+        assert!(rows[1].contains(r#""user":"bob""#));
     }
 
     /// The tag after the bare `opentide` one is read as any UUID spelling
@@ -1896,13 +1997,21 @@ mod tests {
 
     /// `(errors, warnings)` of a validate answer, as the client reads it.
     fn verdict_of(text: &str) -> (Vec<String>, Vec<(&'static str, String)>) {
-        read_verdict(&json_of(text))
+        let verdict = Verdict::from_json(&json_of(text));
+        (
+            verdict.errors,
+            verdict
+                .warnings
+                .into_iter()
+                .map(|warning| (warning.event, warning.detail))
+                .collect(),
+        )
     }
 
     /// The columns' `(name, type)` and the rows of a messages answer, as
     /// the client reads them (a row as its compact JSON).
     fn rows_of(text: &str) -> (Vec<(String, Option<String>)>, Vec<String>) {
-        let (columns, rows) = read_rows(&json_of(text));
+        let Rows { columns, rows } = Rows::from_json(&json_of(text));
         (
             columns
                 .into_iter()
@@ -1916,7 +2025,8 @@ mod tests {
 
     /// The id a create's answer names, as the client reads it.
     fn id_of(text: Option<&str>) -> Option<String> {
-        returned_id(text.map(json_of).as_ref())
+        text.map(json_of)
+            .and_then(|payload| Created::from_json(&payload).id)
     }
 
     /// A verdict reads `status` as text in upper case and each explanation as
