@@ -1392,12 +1392,11 @@ impl<'c> Sender<'_, 'c> {
         if planned.is_empty() {
             return Ok(());
         }
-        let crowdstrike = opentide_connectors::crowdstrike::Crowdstrike::new();
-        let opener: &dyn Deployer = match kind {
-            StatePlatform::Crowdstrike => &crowdstrike,
-            StatePlatform::SentinelOne => self.deployer(platform)?,
-        };
-        let Some(connection) = self.open_or_fail(platform, batch, log, opener)? else {
+        // The platform's deployer opens the tenant: its credentials resolved
+        // and, for CrowdStrike, its token taken once, so a tenant that refuses
+        // them fails before any rule is sent.
+        let deployer = self.deployer(platform)?;
+        let Some(connection) = self.open_or_fail(platform, batch, log, deployer)? else {
             return Ok(());
         };
         let cancel = self.cancel.clone();
@@ -1406,29 +1405,6 @@ impl<'c> Sender<'_, 'c> {
             http: &connection.http,
             cancel: &cancel,
         };
-        let session = match kind {
-            // A platform of the tenant's own, signed in once before any
-            // rule: its Deployer sends every rule on that token.
-            StatePlatform::Crowdstrike => self
-                .block(crowdstrike.sign_in(context))
-                .map(|()| Some(&crowdstrike)),
-            StatePlatform::SentinelOne => Ok(None),
-        };
-        // No token or session: no rule on the tenant can deploy.
-        let session = match session {
-            Ok(session) => session,
-            Err(error) => {
-                let stops = if matches!(error, ConnectorError::Cancelled) {
-                    Stops::Run
-                } else {
-                    Stops::Tenant
-                };
-                let failure = raised(&error).stopping(stops);
-                self.tenant_failed(platform, &batch.tenant.name, log, failure, false)?;
-                return Ok(());
-            }
-        };
-        connection.mark_opened();
         for (rule, action) in planned {
             let tenant = batch.tenant.name.as_str();
             let mut result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
@@ -1439,7 +1415,7 @@ impl<'c> Sender<'_, 'c> {
                 &batch.table,
                 tenant,
                 context,
-                session,
+                deployer,
                 rule,
                 &action,
                 &mut result,
@@ -1466,7 +1442,7 @@ impl<'c> Sender<'_, 'c> {
         table: &CJson,
         tenant: &str,
         context: TenantContext<'_>,
-        session: Option<&opentide_connectors::crowdstrike::Crowdstrike>,
+        deployer: &dyn Deployer,
         rule: &opentide_compile::Rule,
         action: &Planned,
         result: &mut RuleResult,
@@ -1496,17 +1472,10 @@ impl<'c> Sender<'_, 'c> {
                 self.sentinel_one_deploy(tenant, context, rule, action, &body)?,
                 kind.display(),
             ),
-            StatePlatform::Crowdstrike => {
-                let Some(session) = session else {
-                    return Err(Raised::new(format!(
-                        "{platform} tenant '{tenant}': Cannot authenticate with the tenant configuration"
-                    )));
-                };
-                (
-                    self.crowdstrike_deploy(context, session, rule, action, &body)?,
-                    kind.display(),
-                )
-            }
+            StatePlatform::Crowdstrike => (
+                self.crowdstrike_deploy(context, deployer, rule, action, &body)?,
+                kind.display(),
+            ),
         };
         match (action, remote_id) {
             (Planned::Delete(_), _) => self.record_deleted(result, platform, tenant),
