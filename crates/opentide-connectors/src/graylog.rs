@@ -1889,4 +1889,211 @@ mod tests {
         );
         assert_eq!(failure.detail.as_deref(), Some("connection reset"));
     }
+
+    fn json_of(text: &str) -> Json {
+        serde_json::from_str::<Json>(text).unwrap()
+    }
+
+    /// `(errors, warnings)` of a validate answer, as the client reads it.
+    fn verdict_of(text: &str) -> (Vec<String>, Vec<(&'static str, String)>) {
+        read_verdict(&json_of(text))
+    }
+
+    /// The columns' `(name, type)` and the rows of a messages answer, as
+    /// the client reads them (a row as its compact JSON).
+    fn rows_of(text: &str) -> (Vec<(String, Option<String>)>, Vec<String>) {
+        let (columns, rows) = read_rows(&json_of(text));
+        (
+            columns
+                .into_iter()
+                .map(|column| (column.name, column.kind))
+                .collect(),
+            rows.into_iter()
+                .map(|row| Json::Object(row).to_compact())
+                .collect(),
+        )
+    }
+
+    /// The id a create's answer names, as the client reads it.
+    fn id_of(text: Option<&str>) -> Option<String> {
+        returned_id(text.map(json_of).as_ref())
+    }
+
+    /// A verdict reads `status` as text in upper case and each explanation as
+    /// its title or type and its message; one that is no object is its text.
+    #[test]
+    fn a_verdict_reads_odd_answers_as_it_always_did() {
+        let warn = |code: &'static str, text: &str| (code, text.to_owned());
+        // Not an object, or no usable members: no findings.
+        for body in ["[]", "null", "7", r#""ERROR""#, "{}", r#"{"status":null}"#] {
+            assert_eq!(verdict_of(body), (vec![], vec![]), "{body}");
+        }
+        // Status is any value's text, upper-cased; an empty one is OK.
+        assert_eq!(
+            verdict_of(r#"{"status":"error"}"#).0,
+            ["Graylog reports the query as ERROR"]
+        );
+        assert_eq!(verdict_of(r#"{"status":""}"#), (vec![], vec![]));
+        assert_eq!(
+            verdict_of(r#"{"status":5,"explanations":[{}]}"#).1,
+            [warn(QUERY_WARNING, "no detail given")]
+        );
+        assert_eq!(
+            verdict_of(r#"{"status":["ERROR"],"explanations":[{"error_title":"t"}]}"#).1,
+            [warn(QUERY_WARNING, "t")]
+        );
+        // Explanations that are not a list are none; a list's odd members
+        // are their text.
+        assert_eq!(
+            verdict_of(r#"{"status":"ERROR","explanations":{"error_title":"t"}}"#).0,
+            ["Graylog reports the query as ERROR"]
+        );
+        let (errors, warnings) = verdict_of(
+            r#"{"status":"ERROR","explanations":["plain",7,null,[1,"a"],{"error_type":"UNKNOWN_FIELD"},
+                {"error_title":" Title ","error_type":"X","error_message":"m"},
+                {"error_type":"X","error_message":" "},{"error_title":"","error_type":"Y"},
+                {"error_title":3,"error_message":true}]}"#,
+        );
+        assert_eq!(
+            errors,
+            [
+                "plain",
+                "7",
+                "null",
+                r#"[1,"a"]"#,
+                "Title: m",
+                "X",
+                "Y",
+                "3: true"
+            ]
+        );
+        assert_eq!(warnings, [warn("graylog_unknown_field", "UNKNOWN_FIELD")]);
+        // Line and column are named only when both are whole numbers.
+        let line = |members: &str| {
+            verdict_of(&format!(
+                r#"{{"status":"ERROR","explanations":[{{"error_title":"t",{members}}}]}}"#
+            ))
+            .0
+            .remove(0)
+        };
+        assert_eq!(
+            line(r#""begin_line":1,"begin_column":2"#),
+            "t (line 1, column 2)"
+        );
+        assert_eq!(
+            line(r#""begin_line":-1,"begin_column":0"#),
+            "t (line -1, column 0)"
+        );
+        for odd in [
+            r#""begin_line":1"#,
+            r#""begin_column":2"#,
+            r#""begin_line":1.0,"begin_column":2"#,
+            r#""begin_line":"1","begin_column":2"#,
+            r#""begin_line":null,"begin_column":2"#,
+            r#""begin_line":18446744073709551615,"begin_column":2"#,
+        ] {
+            assert_eq!(line(odd), "t", "{odd}");
+        }
+        // Another status makes each explanation a warning, by its type.
+        let (errors, warnings) = verdict_of(
+            r#"{"status":"INFO","explanations":[{"error_type":"INVALID_VALUE_TYPE","error_message":"v"},{"error_type":5}]}"#,
+        );
+        assert!(errors.is_empty());
+        assert_eq!(
+            warnings,
+            [
+                warn("graylog_value_type", "INVALID_VALUE_TYPE: v"),
+                warn(QUERY_WARNING, "5")
+            ]
+        );
+    }
+
+    /// A create names its definition by the first 24 hex digits it can read:
+    /// trimmed, lower-cased, and only as a string.
+    #[test]
+    fn a_create_reads_odd_answers_as_it_always_did() {
+        let id = "65f1c0de2a3b4c5d6e7f8091";
+        assert_eq!(
+            id_of(Some(&format!(r#"{{"id":"{id}"}}"#))).as_deref(),
+            Some(id)
+        );
+        assert_eq!(
+            id_of(Some(&format!(r#"{{"id":"\t{}\n"}}"#, id.to_uppercase()))).as_deref(),
+            Some(id)
+        );
+        for body in [
+            "[]",
+            "null",
+            "7",
+            r#""65f1c0de2a3b4c5d6e7f8091""#,
+            "{}",
+            r#"{"id":null}"#,
+            r#"{"id":65}"#,
+            r#"{"id":["65f1c0de2a3b4c5d6e7f8091"]}"#,
+            r#"{"id":"65f1c0de2a3b4c5d6e7f80910"}"#,
+            r#"{"id":"65f1c0de2a3b4c5d6e7f809"}"#,
+            r#"{"id":"65f1c0de2a3b4c5d6e7f809g"}"#,
+            r#"{"id":"65f1c0de-2a3b-4c5d-6e7f"}"#,
+            r#"{"id":""}"#,
+            r#"{"ID":"65f1c0de2a3b4c5d6e7f8091"}"#,
+        ] {
+            assert_eq!(id_of(Some(body)), None, "{body}");
+        }
+        assert_eq!(id_of(None), None);
+        // The last of a repeated key.
+        assert_eq!(
+            id_of(Some(&format!(r#"{{"id":"x","id":"{id}"}}"#))).as_deref(),
+            Some(id)
+        );
+    }
+
+    /// Rows are read by the schema's `field` (else `name`) and `type`, a
+    /// value left out (`-`, `null`) is not in its row, and what is not a
+    /// schema entry or a row is skipped.
+    #[test]
+    fn rows_read_odd_answers_as_they_always_did() {
+        for body in ["[]", "null", "7", "{}", r#"{"schema":5,"datarows":5}"#] {
+            assert_eq!(rows_of(body), (vec![], vec![]), "{body}");
+        }
+        // Rows without a schema are empty rows.
+        assert_eq!(
+            rows_of(r#"{"datarows":[["a"],[],"x",7,null,{"a":1}]}"#),
+            (vec![], vec!["{}".to_owned(), "{}".to_owned()])
+        );
+        let (columns, rows) = rows_of(
+            r#"{"schema":[{"field":"a","type":"string"},"skip",{"name":"b","type":5},
+                {"field":"","name":"c"},{"field":7},{"field":null,"name":"d"},{"type":"x"},[],null,
+                {"field":["z",1],"type":null}],
+               "datarows":[["1",2,3.50,"4","-","6",null,"8"],"x",[null],["-"],[]]}"#,
+        );
+        assert_eq!(
+            columns,
+            [
+                ("a".to_owned(), Some("string".to_owned())),
+                ("b".to_owned(), None),
+                ("c".to_owned(), None),
+                ("7".to_owned(), None),
+                ("d".to_owned(), None),
+                (String::new(), Some("x".to_owned())),
+                (r#"["z",1]"#.to_owned(), None),
+            ]
+        );
+        assert_eq!(
+            rows,
+            [
+                r#"{"a":"1","b":2,"c":3.5,"7":"4","":"6"}"#.to_owned(),
+                "{}".to_owned(),
+                "{}".to_owned(),
+                "{}".to_owned()
+            ]
+        );
+        // The last of a repeated column name wins, in its first place.
+        assert_eq!(
+            rows_of(
+                r#"{"schema":[{"field":"a"},{"field":"b"},{"field":"a"}],"datarows":[[1,2,3]]}"#
+            )
+            .1,
+            [r#"{"a":3,"b":2}"#]
+        );
+    }
 }
