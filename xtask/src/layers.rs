@@ -756,6 +756,92 @@ mod tests {
         assert_eq!(report.violations, []);
     }
 
+    const GUARDED: &str = r#"
+        [[layer]]
+        name = "foundation"
+        tiers = [["core"]]
+        forbid_external = ["pyo3", "pyo3-*"]
+
+        [[layer]]
+        name = "bindings"
+        tiers = [["binding", "other"]]
+        may_depend_on = ["facade"]
+        also_may_depend_on = { binding = ["core"] }
+    "#;
+
+    #[test]
+    fn a_layer_forbids_a_package_by_name_or_prefix_in_any_dependency_section() {
+        for (package, kind) in [
+            ("pyo3", None),
+            ("pyo3-build-config", Some("build")),
+            ("pyo3-introspection", Some("dev")),
+        ] {
+            let report = check(
+                &table(GUARDED),
+                &metadata(&[
+                    ("core", &[(package, kind)]),
+                    ("binding", &[]),
+                    ("other", &[]),
+                ]),
+            );
+            assert_eq!(
+                report.violations,
+                [Violation::Forbidden {
+                    from: "core".into(),
+                    layer: "foundation".into(),
+                    to: package.into(),
+                    kind: DepKind::of(&Dependency {
+                        name: package.into(),
+                        kind: kind.map(str::to_owned),
+                    }),
+                }],
+                "{package}"
+            );
+        }
+        let report = check(
+            &table(GUARDED),
+            &metadata(&[
+                ("core", &[("pyo3_other_crate", None), ("serde", None)]),
+                ("binding", &[("pyo3", None)]),
+                ("other", &[]),
+            ]),
+        );
+        // `pyo3_other_crate` matches no pattern here; the bindings layer forbids nothing.
+        assert_eq!(report.violations, []);
+        assert!(
+            Violation::Forbidden {
+                from: "core".into(),
+                layer: "foundation".into(),
+                to: "pyo3".into(),
+                kind: DepKind::Normal,
+            }
+            .to_string()
+            .contains("never in an engine crate")
+        );
+    }
+
+    #[test]
+    fn one_crate_of_a_narrowed_layer_may_name_more_than_the_layer_does() {
+        let report = check(
+            &table(GUARDED),
+            &metadata(&[
+                ("core", &[]),
+                ("binding", &[("core", None)]),
+                ("other", &[("core", None)]),
+            ]),
+        );
+        assert_eq!(
+            report.violations,
+            [Violation::NotAllowed {
+                from: "other".into(),
+                layer: "bindings".into(),
+                to: "core".into(),
+                kind: DepKind::Normal,
+                allowed: vec!["facade".into()],
+            }]
+        );
+    }
+
     #[test]
     fn a_narrowed_layer_fails_a_downward_dependency_it_does_not_name() {
         let report = check(
