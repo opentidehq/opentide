@@ -33,9 +33,7 @@
 //! `opentide validate`'s and `lint`'s `queries` check and the editor report
 //! them, and a placeholder query carries none.
 
-use std::sync::Arc;
-
-use opentide_core::node::{Node, Value};
+use opentide_core::tree::{Node, Value};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes, suggest};
 use opentide_kql::Dialect;
 use opentide_kql::output::Output;
@@ -84,7 +82,7 @@ struct Named {
 /// The findings of the Defender block of `configurations` against its query.
 pub(crate) fn output_findings(
     source: &str,
-    configurations: &Arc<Node>,
+    configurations: Node<'_>,
     query: &InjectedQuery,
 ) -> Vec<Diagnostic> {
     let Some(block) = configurations.get(PLATFORM) else {
@@ -338,7 +336,7 @@ fn kql_name(name: &str) -> Option<String> {
 }
 
 /// Every column the block names, in source order.
-fn named_columns(source: &str, block: &Node) -> Vec<Named> {
+fn named_columns(source: &str, block: Node<'_>) -> Vec<Named> {
     let mut out = Vec::new();
     for key in mapping_keys(source) {
         let Some(at) = key.scalar else {
@@ -351,13 +349,13 @@ fn named_columns(source: &str, block: &Node) -> Vec<Named> {
         let Some(value) = node_at(block, rest) else {
             continue;
         };
-        let Value::Str(text) = &value.value else {
+        let Value::Str(text) = value.value() else {
             continue;
         };
         let Some(scalar) = scalar_at(source, at, key.column) else {
             continue;
         };
-        if scalar.text != **text {
+        if scalar.text != *text {
             continue;
         }
         let field_path = key.path.clone();
@@ -391,10 +389,10 @@ fn named_columns(source: &str, block: &Node) -> Vec<Named> {
 }
 
 /// The node at `path` under `block`, list items by index.
-fn node_at<'n>(block: &'n Node, path: &[&str]) -> Option<&'n Node> {
+fn node_at<'n>(block: Node<'n>, path: &[&str]) -> Option<Node<'n>> {
     let mut node = block;
     for step in path {
-        node = match &node.value {
+        node = match node.value() {
             Value::Seq(items) => items.get(step.parse::<usize>().ok()?)?,
             _ => node.get(step)?,
         };

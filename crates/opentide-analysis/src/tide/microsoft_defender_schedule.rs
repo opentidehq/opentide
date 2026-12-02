@@ -29,7 +29,7 @@
 //! `1D` is read as 24 hours, which it is; whether Graph takes `P1D` as it
 //! takes `PT24H` is for the tenant test.
 
-use opentide_core::node::Node;
+use opentide_core::tree::Node;
 use opentide_core::{Diagnostic, codes};
 use opentide_schema::objects::platform::microsoft_defender::Duration;
 use opentide_schema::objects::platform::microsoft_defender::required_columns::DEFENDER_XDR_TABLES;
@@ -51,11 +51,11 @@ fn reads_defender_xdr(text: &str) -> bool {
 }
 
 /// The block's `schedule.<field>` as written.
-fn written<'n>(block: &'n Node, field: &str) -> Option<&'n str> {
+fn written<'n>(block: Node<'n>, field: &str) -> Option<&'n str> {
     block
         .get("schedule")
         .and_then(|schedule| schedule.get(field))
-        .and_then(|value| value.value.as_str())
+        .and_then(Node::as_str)
 }
 
 /// The `microsoft_defender_xdr_schedule` findings of the Defender block
@@ -63,7 +63,7 @@ fn written<'n>(block: &'n Node, field: &str) -> Option<&'n str> {
 /// names no Defender XDR table.
 pub(crate) fn schedule_findings(
     source: &str,
-    block: &Node,
+    block: Node<'_>,
     query: &InjectedQuery,
 ) -> Vec<Diagnostic> {
     if !reads_defender_xdr(&query.inner) {

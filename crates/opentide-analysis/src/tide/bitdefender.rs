@@ -15,7 +15,7 @@
 //! completion works while the YAML being typed does not parse.
 
 use opentide_core::CompletionItem;
-use opentide_core::node::{Node, Value};
+use opentide_core::tree::Value;
 use opentide_schema::objects::platform::bitdefender::checks::{
     RELATIONS, SEVERITIES, action_allowed,
 };
@@ -364,17 +364,16 @@ fn block_keys(source: &str) -> Vec<String> {
 /// `criteria:`. Never from comments or other text.
 fn criteria_fields(source: &str) -> Vec<String> {
     if let Ok(document) = opentide_core::node::load(source) {
-        let get = |node: &Node, key: &str| node.get(key).cloned();
         return document
-            .root()
-            .and_then(|root| get(root, "configurations"))
-            .and_then(|configurations| get(&configurations, "bitdefender"))
-            .and_then(|block| get(&block, "detection"))
-            .and_then(|detection| get(&detection, "criteria"))
-            .map(|criteria| match &criteria.value {
+            .root_node()
+            .and_then(|root| root.get("configurations"))
+            .and_then(|configurations| configurations.get("bitdefender"))
+            .and_then(|block| block.get("detection"))
+            .and_then(|detection| detection.get("criteria"))
+            .map(|criteria| match criteria.value() {
                 Value::Seq(items) => items
                     .iter()
-                    .filter_map(|item| item.get("field")?.value.as_str().map(str::to_owned))
+                    .filter_map(|item| item.get("field")?.as_str().map(str::to_owned))
                     .collect(),
                 _ => Vec::new(),
             })

@@ -11,34 +11,39 @@
 //! before it: a string is only a string, a number prints as YAML writes it
 //! ([`YamlNode::scalar_text`]).
 
-use std::sync::Arc;
-
-use opentide_core::node::{self, Mark, Node, Value};
+use opentide_core::node::{self, Mark};
+use opentide_core::tree::{Builder, Items, Node, NodeRef, Scalar, Value};
 
 /// The root of `source`, read as an object file is (a leading byte order
 /// mark is dropped); a stream with no document (empty, or only comments) is
 /// a `null` root. `None` for a text the loader refuses.
-pub(crate) fn parse(source: &str) -> Option<Arc<Node>> {
+pub(crate) fn parse(source: &str) -> Option<NodeRef> {
     let document = node::load(source).ok()?;
     Some(root_of(&document))
 }
 
 /// The root of a parsed `document`: `null` for an empty one.
-pub(crate) fn root_of(document: &node::Document) -> Arc<Node> {
-    document
-        .root()
-        .cloned()
-        .unwrap_or_else(|| Arc::new(Node::null_at(Mark::default())))
+pub(crate) fn root_of(document: &node::Document) -> NodeRef {
+    document.root_ref().unwrap_or_else(null_root)
+}
+
+/// A `null` node at the start of the text, alone in its tree.
+#[expect(
+    clippy::expect_used,
+    reason = "a builder given one scalar and no collection cannot fail"
+)]
+fn null_root() -> NodeRef {
+    let mut builder = Builder::new();
+    builder.at(Mark::default()).scalar(Scalar::Null);
+    builder.finish().expect("one scalar is a tree")
 }
 
 /// What the engine reads of a node. An extension trait, not an abstraction
 /// awaiting a second implementation: [`Node`] is opentide-core's, so these
-/// cannot be inherent methods here.
-pub(crate) trait YamlNode {
-    /// The text of a string; `None` for any other node, a number included.
-    fn as_str(&self) -> Option<&str>;
+/// cannot be inherent methods here. (A string's text is [`Node::as_str`].)
+pub(crate) trait YamlNode<'a> {
     /// The items of a sequence.
-    fn as_sequence(&self) -> Option<&[Arc<Node>]>;
+    fn as_sequence(&self) -> Option<Items<'a>>;
     /// The value of an integer.
     fn as_i64(&self) -> Option<i64>;
     /// Whether the node is `null` (`null`, `~` or nothing).
@@ -51,47 +56,36 @@ pub(crate) trait YamlNode {
     fn scalar_text(&self) -> Option<String>;
 }
 
-impl YamlNode for Node {
-    fn as_str(&self) -> Option<&str> {
-        self.value.as_str()
-    }
-
-    fn as_sequence(&self) -> Option<&[Arc<Node>]> {
-        match &self.value {
-            Value::Seq(items) => Some(items),
-            _ => None,
-        }
+impl<'a> YamlNode<'a> for Node<'a> {
+    fn as_sequence(&self) -> Option<Items<'a>> {
+        self.items()
     }
 
     fn as_i64(&self) -> Option<i64> {
-        match self.value {
+        match self.value() {
             Value::Int(integer) => Some(integer),
             _ => None,
         }
     }
 
     fn is_null(&self) -> bool {
-        matches!(self.value, Value::Null)
+        matches!(self.value(), Value::Null)
     }
 
     fn is_mapping(&self) -> bool {
-        matches!(self.value, Value::Map(_))
+        matches!(self.value(), Value::Map(_))
     }
 
     fn scalar_text(&self) -> Option<String> {
-        match &self.value {
+        let value = self.value();
+        match value {
             Value::Str(text) | Value::Datetime(text) => Some(text.to_string()),
             // A boolean or a number as written (`True`, `1.50`), as Falco reads it.
-            Value::Bool(flag) => Some(
-                self.text
-                    .as_deref()
-                    .map_or_else(|| flag.to_string(), str::to_owned),
-            ),
+            Value::Bool(flag) => Some(self.text().map_or_else(|| flag.to_string(), str::to_owned)),
             Value::Int(_) | Value::Float(_) => self
-                .text
-                .as_deref()
+                .text()
                 .map(str::to_owned)
-                .or_else(|| number_text(&self.value)),
+                .or_else(|| number_text(value)),
             Value::Null | Value::Seq(_) | Value::Map(_) => None,
         }
     }
@@ -100,8 +94,8 @@ impl YamlNode for Node {
 /// A number as YAML writes it: an integer in decimal; a float as the
 /// shortest text that reads back the same (`ryu`, as `serde_yaml` printed
 /// one), `.inf`, `-.inf` or `.nan`.
-pub(crate) fn number_text(value: &Value) -> Option<String> {
-    match *value {
+pub(crate) fn number_text(value: Value<'_>) -> Option<String> {
+    match value {
         Value::Int(integer) => Some(integer.to_string()),
         Value::Float(float) if float.is_nan() => Some(".nan".to_owned()),
         Value::Float(float) if float.is_infinite() => Some(
@@ -121,15 +115,15 @@ pub(crate) fn number_text(value: &Value) -> Option<String> {
 /// a string's value; for a number, boolean or `null`, the plain scalar after
 /// any anchor and tag (`0x1F`, `1.50`, `True`), which a field read as text
 /// keeps. `None` for a collection.
-pub(crate) fn written_text(source: &str, node: &Node) -> Option<String> {
-    match &node.value {
+pub(crate) fn written_text(source: &str, node: Node<'_>) -> Option<String> {
+    match node.value() {
         Value::Str(text) | Value::Datetime(text) => Some(text.to_string()),
         Value::Seq(_) | Value::Map(_) => None,
         Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {
             let written: String = source
                 .chars()
-                .skip(node.start.index())
-                .take(node.end.index().saturating_sub(node.start.index()))
+                .skip(node.start().index())
+                .take(node.end().index().saturating_sub(node.start().index()))
                 .collect();
             // A number, boolean or null is one word; an anchor and a tag
             // (`&a !!int 12`) come before it. A tagged one may be quoted
@@ -152,7 +146,7 @@ pub(crate) fn written_text(source: &str, node: &Node) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn root(text: &str) -> Arc<Node> {
+    fn root(text: &str) -> NodeRef {
         parse(text).expect("loads")
     }
 
@@ -166,9 +160,9 @@ mod tests {
 
     #[test]
     fn an_empty_stream_is_a_null_root() {
-        assert!(root("").is_null());
-        assert!(root("# only a comment\n").is_null());
-        assert!(root("\u{feff}").is_null());
+        assert!(root("").node().is_null());
+        assert!(root("# only a comment\n").node().is_null());
+        assert!(root("\u{feff}").node().is_null());
     }
 
     #[test]
@@ -177,6 +171,7 @@ mod tests {
             "[1, -7, 0x1F, 1.5, 1e3, 1.0, .inf, -.inf, .nan, 0.00005, 1e16, 1e-7, true, x, ~, [], {}]",
         );
         let texts: Vec<Option<String>> = doc
+            .node()
             .as_sequence()
             .unwrap()
             .iter()
@@ -196,6 +191,7 @@ mod tests {
     fn a_field_read_as_text_keeps_the_scalar_as_written() {
         let source = "a: 0x1F\nb: &x !!float 1.50\nc: True\nd: 'q'\ne: [1]\nf: ~\ng: !!int \"12\"\nh: !!bool 'true'\n";
         let doc = root(source);
+        let doc = doc.node();
         let text = |key: &str| written_text(source, doc.get(key).unwrap());
         assert_eq!(text("a").as_deref(), Some("0x1F"));
         assert_eq!(text("b").as_deref(), Some("1.50"));
@@ -210,6 +206,7 @@ mod tests {
     #[test]
     fn only_a_string_reads_as_str() {
         let doc = root("a: '1'\nb: 1\nc: ~\nd: [x]\ne: {x: 1}\n");
+        let doc = doc.node();
         assert_eq!(doc.get("a").unwrap().as_str(), Some("1"));
         assert_eq!(doc.get("b").unwrap().as_str(), None);
         assert_eq!(doc.get("b").unwrap().as_i64(), Some(1));

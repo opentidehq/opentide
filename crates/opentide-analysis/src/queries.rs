@@ -292,7 +292,7 @@ impl Profiles {
         };
         let graylog_tenants = match read(GRAYLOG_CONFIGURATION) {
             Ok(Some(text)) => opentide_schema::configuration::toml::parse(&text)
-                .map(|config| graylog::tenants_of(Some(&config)))
+                .map(|config| graylog::tenants_of(Some(config.node())))
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
@@ -370,7 +370,7 @@ impl Profiles {
             return; // an unparsable file keeps every finding
         };
         let Some(block) = document
-            .root()
+            .root_node()
             .and_then(|root| root.get("configurations"))
             .and_then(|configurations| configurations.get("graylog"))
         else {
@@ -683,17 +683,17 @@ impl HarfangLabAdvisories {
         let Some(document) = document else {
             return none;
         };
-        let Some(root) = document.root() else {
+        let Some(root) = document.root_node() else {
             return none;
         };
         let yara = SIGNATURE_PATH[..3]
             .iter()
-            .try_fold(root.as_ref(), |node, key| node.get(key).map(AsRef::as_ref));
+            .try_fold(root, |node, key| node.get(key));
         let Some(yara) = yara else {
             return none;
         };
         if let Some(signature) = yara.get("signature") {
-            let Some(value) = signature.value.as_str() else {
+            let Some(value) = signature.as_str() else {
                 return none;
             };
             let line_of = signature_lines(text, signature, value);
@@ -724,16 +724,16 @@ impl HarfangLabAdvisories {
         let os = yara
             .get("meta")
             .and_then(|meta| meta.get("os"))
-            .and_then(|os| os.value.as_str());
+            .and_then(|os| os.as_str());
         let found = opentide_schema::objects::platform::harfanglab::yara::decomposed_advisory(
-            &entry.value,
+            entry.value,
             os,
         )
         .map(|(code, message)| {
             (
                 code,
                 message,
-                entry.key.start.line().saturating_sub(1),
+                entry.key.start().line().saturating_sub(1),
                 &CONTEXT_PATH[..],
                 String::new(),
             )
@@ -793,12 +793,12 @@ impl HarfangLabAdvisories {
 /// indicator; any other style places every offset on the scalar's first line.
 fn signature_lines<'v>(
     text: &str,
-    node: &opentide_schema::node::Node,
+    node: opentide_schema::tree::Node<'_>,
     value: &'v str,
 ) -> impl Fn(usize) -> usize + 'v {
     // A block scalar's node starts at its content; its indicator (`|`, `|-`,
     // after any anchor or tag) ends the line before.
-    let before: String = text.chars().take(node.start.index()).collect();
+    let before: String = text.chars().take(node.start().index()).collect();
     let header = before
         .trim_end_matches([' ', '\t'])
         .strip_suffix('\n')
@@ -809,7 +809,7 @@ fn signature_lines<'v>(
         .next()
         .and_then(|head| head.split_whitespace().last())
         .is_some_and(|token| token.starts_with('|'));
-    let first = node.start.line().saturating_sub(1);
+    let first = node.start().line().saturating_sub(1);
     move |offset: usize| {
         if literal {
             // Newlines are single bytes, so an offset inside a character
@@ -837,7 +837,7 @@ fn block_advisories(
     document: &opentide_schema::node::Document,
     graylog_tenants: &[ConfiguredTenant],
 ) -> Vec<opentide_workspace::lint::LintFinding> {
-    let Some(root) = document.root() else {
+    let Some(root) = document.root_node() else {
         return Vec::new();
     };
     let locator = document.locator();
@@ -1259,13 +1259,13 @@ mod tests {
         let text = "yara:\n  signature: |\n    é😀\n    rule x {}\n";
         let document = opentide_schema::node::load(text).unwrap();
         let signature = document
-            .root()
+            .root_node()
             .unwrap()
             .get("yara")
             .unwrap()
             .get("signature")
             .unwrap();
-        let value = signature.value.as_str().unwrap();
+        let value = signature.as_str().unwrap();
         let line_of = signature_lines(text, signature, value);
         assert_eq!(line_of(0), 2);
         assert_eq!(line_of("é".len() + 1), 2, "inside 😀");

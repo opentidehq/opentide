@@ -23,12 +23,10 @@
 //! What a YAML loader gives deploy is read with the workspace's one YAML
 //! reader ([`crate::tide::yaml`]).
 
-use std::sync::Arc;
-
 use crate::tide::yaml::{YamlNode, number_text};
 use crate::tide::yaml_scalar::{Scalar, YamlKey, scalar_at};
 use crate::tide::{InjectedQuery, InjectionPart};
-use opentide_core::node::{Node, Value};
+use opentide_core::tree::{Node, NodeRef, Value};
 // A string inside a YARA `meta` value, as the compiler writes it.
 use opentide_core::yara::escape_string as escape;
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, codes};
@@ -184,13 +182,13 @@ pub(crate) struct Item {
 }
 
 /// The document as deploy's YAML loader reads it, when it is valid YAML.
-pub(crate) fn document(source: &str) -> Option<Arc<Node>> {
+pub(crate) fn document(source: &str) -> Option<NodeRef> {
     crate::tide::yaml::parse(source)
 }
 
 /// The value at `p` in `doc`; a list index is a path component too.
-pub(crate) fn value_at<'a>(doc: &'a Arc<Node>, p: &[&str]) -> Option<&'a Arc<Node>> {
-    p.iter().try_fold(doc, |v, k| match &v.value {
+pub(crate) fn value_at<'a>(doc: Node<'a>, p: &[&str]) -> Option<Node<'a>> {
+    p.iter().try_fold(doc, |v, k| match v.value() {
         Value::Seq(items) => items.get(k.parse::<usize>().ok()?),
         Value::Map(_) => v.get(k),
         _ => None,
@@ -207,7 +205,7 @@ pub(crate) fn value_at<'a>(doc: &'a Arc<Node>, p: &[&str]) -> Option<&'a Arc<Nod
 pub(crate) fn items(
     keys: &[YamlKey],
     source: &str,
-    doc: Option<&Arc<Node>>,
+    doc: Option<Node<'_>>,
     p: &[&str],
 ) -> Vec<Item> {
     let raw = raw_items(keys, source, p);
@@ -242,13 +240,13 @@ pub(crate) fn items(
         .iter()
         .enumerate()
         .filter_map(|(i, v)| {
-            let text = match &v.value {
-                Value::Str(s) | Value::Datetime(s) => s.clone(),
-                Value::Int(_) | Value::Float(_) => (number_text(&v.value)?).into(),
-                Value::Bool(_) => (raw.get(i)?.0.clone()).into(),
+            let text = match v.value() {
+                Value::Str(s) | Value::Datetime(s) => s.to_owned(),
+                value @ (Value::Int(_) | Value::Float(_)) => number_text(value)?,
+                Value::Bool(_) => raw.get(i)?.0.clone(),
                 Value::Null | Value::Seq(_) | Value::Map(_) => return None,
             };
-            Some(item(i, text.into()))
+            Some(item(i, text))
         })
         .collect()
 }
@@ -611,7 +609,7 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     let imports = items(
         keys,
         source,
-        doc.as_ref(),
+        doc.as_ref().map(NodeRef::node),
         &["configurations", "harfanglab", "yara", "imports"],
     );
     if !imports.is_empty() {
@@ -748,7 +746,7 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     let tags = items(
         keys,
         source,
-        doc.as_ref(),
+        doc.as_ref().map(NodeRef::node),
         &["configurations", "harfanglab", "tags"],
     );
     if !tags.is_empty() {
@@ -763,26 +761,36 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     let os = scalar(&["configurations", "harfanglab", "yara", "meta", "os"]);
     let os_text = os.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
     let context_path = meta_field("context");
-    let contexts: Vec<Item> = items(keys, source, doc.as_ref(), &strs(&context_path))
-        .into_iter()
-        .map(|item| {
-            match OS_FILE_CONTEXT.iter().find(|(o, _)| *o == os_text) {
-                // Deploy writes `file` as the os's file context.
-                Some((_, file)) if item.text == "file" => Item {
-                    text: file.to_string(),
-                    map: vec![item.start; file.len()],
-                    ..item
-                },
-                _ => item,
-            }
-        })
-        .collect();
+    let contexts: Vec<Item> = items(
+        keys,
+        source,
+        doc.as_ref().map(NodeRef::node),
+        &strs(&context_path),
+    )
+    .into_iter()
+    .map(|item| {
+        match OS_FILE_CONTEXT.iter().find(|(o, _)| *o == os_text) {
+            // Deploy writes `file` as the os's file context.
+            Some((_, file)) if item.text == "file" => Item {
+                text: file.to_string(),
+                map: vec![item.start; file.len()],
+                ..item
+            },
+            _ => item,
+        }
+    })
+    .collect();
     if !contexts.is_empty() {
         joined(&mut b, "context", &strs(&context_path), &contexts, ",");
     }
     verbatim(&mut b, "os", &strs(&meta_field("os")), os);
     let arch_path = meta_field("arch");
-    let arch_items = items(keys, source, doc.as_ref(), &strs(&arch_path));
+    let arch_items = items(
+        keys,
+        source,
+        doc.as_ref().map(NodeRef::node),
+        &strs(&arch_path),
+    );
     if !arch_items.is_empty() {
         joined(&mut b, "arch", &strs(&arch_path), &arch_items, ",");
     } else if let Some(arch) = scalar(&strs(&arch_path)) {

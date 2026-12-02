@@ -13,11 +13,11 @@
 
 use opentide_analysis::tide::{elastic_query_language, extract_injections, hunt_query_language};
 use opentide_core::LanguageId;
-use opentide_core::node::{self, Node, Value};
+use opentide_core::node;
+use opentide_core::tree::{Items, Node};
 use opentide_schema::objects::platform::google_secops::yaral::section_header_line;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -40,20 +40,17 @@ fn yaml_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// `(path, language, platform, text)`.
 type Query = (String, &'static str, String, String);
 
-fn text(value: Option<&Arc<Node>>) -> Option<&str> {
-    value.and_then(|v| v.value.as_str())
+fn text(value: Option<Node<'_>>) -> Option<&str> {
+    value.and_then(Node::as_str)
 }
 
-fn sequence(value: Option<&Arc<Node>>) -> Option<&[Arc<Node>]> {
-    match &value?.value {
-        Value::Seq(items) => Some(items),
-        _ => None,
-    }
+fn sequence(value: Option<Node<'_>>) -> Option<Items<'_>> {
+    value?.items()
 }
 
 /// The queries a YAML loader finds, as `(path, language, platform, text)`.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
+fn expected(doc: Node<'_>, source: &str) -> BTreeSet<Query> {
     let mut out = BTreeSet::new();
     let mut add = |path: String, language: LanguageId, platform: &str, value: &str| {
         let value = value.trim_matches(['\n', '\r']);
@@ -164,7 +161,7 @@ fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
     // with no `events` text, or a section text holding a label or a header,
     // is not a rule: its sections are not queries.
     let sections = ["setup", "events", "outcome", "condition", "export"];
-    let checked = |secops: &Arc<Node>| {
+    let checked = |secops: &Node<'_>| {
         text(secops.get("events")).is_some_and(|events| !events.trim().is_empty())
             && sections.iter().all(|field| {
                 text(secops.get(field)).is_none_or(|value| section_header_line(value).is_none())
@@ -232,7 +229,7 @@ fn every_testdata_query_is_extracted_as_yaml_loads_it() {
         let Ok(document) = node::load(&source) else {
             continue;
         };
-        let Some(doc) = document.root() else {
+        let Some(doc) = document.root_node() else {
             continue;
         };
         let want = expected(doc, &source);

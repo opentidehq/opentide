@@ -102,7 +102,7 @@ const CASES: &[Case] = &[
             .expect("the bundled configuration resolves")
             .tree;
             let sources = Sources {
-                config: std::sync::Arc::new(config),
+                config,
                 vocabularies: std::sync::Arc::new(opentide_schema::vocab::Vocabularies::bundled()),
             };
             std::hint::black_box(dump(&fields_catalog("0.0.0", &sources)));

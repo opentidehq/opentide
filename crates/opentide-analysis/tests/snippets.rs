@@ -18,7 +18,7 @@ fn each_snippet_is_the_generated_template() {
         ..Instance::default()
     })
     .expect("the bundled configuration resolves");
-    let generated = templates(&resolved.tree).expect("`generate templates` runs");
+    let generated = templates(resolved.tree.node()).expect("`generate templates` runs");
     for (family, name) in [
         ("rule", "rule.1.0.template.yaml"),
         ("objective", "objective.1.0.template.yaml"),

@@ -11,9 +11,8 @@ use crate::tide::vocabs::bundled_vocabs;
 use crate::tide::yaml::YamlNode;
 use crate::tide::yaml_scalar::mapping_keys;
 use crate::tide::{IndexedObject, InjectedQuery, remap_span};
-use opentide_core::node::{Node, Value};
+use opentide_core::tree::{Node, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, Range, codes, span_to_range};
-use std::sync::Arc;
 
 /// Query language of `configurations.elastic.query`, or of `threat.query`
 /// when `rule_type` is `threat_match` and `language` is `threat.language`.
@@ -65,7 +64,7 @@ pub fn duration_millis(text: &str) -> Option<u64> {
 /// `lookback: 1m`.
 pub(crate) fn maxspan_advisories(
     source: &str,
-    configurations: Option<&Arc<Node>>,
+    configurations: Option<Node<'_>>,
     injection: &InjectedQuery,
 ) -> Vec<Diagnostic> {
     let scheduling = configurations
@@ -193,7 +192,7 @@ pub fn elastic_tenants(toml_text: &str) -> Vec<ElasticTenant> {
 /// tenant when omitted). `None` (the 8.19 floor) when there are no tenants,
 /// a target is unknown, or a target declares no valid version.
 pub(crate) fn stack_target(
-    block: Option<&Arc<Node>>,
+    block: Option<Node<'_>>,
     tenants: &[ElasticTenant],
 ) -> Option<opentide_esql::StackTarget> {
     let named: Vec<&str> = block
@@ -242,8 +241,8 @@ pub(crate) fn path_range(source: &str, path: &[&str]) -> Range {
 }
 
 /// A YAML list of strings, or a single string, as names.
-fn names(value: Option<&Arc<Node>>) -> Vec<String> {
-    match value.map(|v| &v.value) {
+fn names(value: Option<Node<'_>>) -> Vec<String> {
+    match value.map(Node::value) {
         Some(Value::Seq(items)) => items
             .iter()
             .filter_map(|v| v.as_str().map(str::to_string))
@@ -259,7 +258,7 @@ fn names(value: Option<&Arc<Node>>) -> Vec<String> {
 /// (its fields are Kibana's), or `index` omitted (the tenant's
 /// `setup.index`).
 pub(crate) fn query_indices(
-    configurations: Option<&Arc<Node>>,
+    configurations: Option<Node<'_>>,
     field_path: &[String],
 ) -> Option<Vec<String>> {
     let block = configurations?.get("elastic")?;
@@ -285,7 +284,7 @@ pub(crate) fn query_indices(
 /// ECS and the fields `visibility.toml` declares for them. A query whose
 /// indices are not known reads none.
 pub(crate) fn ecs_indices(
-    configurations: Option<&Arc<Node>>,
+    configurations: Option<Node<'_>>,
     field_path: &[String],
 ) -> Option<Vec<String>> {
     query_indices(configurations, field_path).filter(|i| opentide_ecs::indices_are_ecs(i))
@@ -315,7 +314,7 @@ fn item_range(source: &str, path: &[&str], item: &str) -> Range {
 /// `threat.index`, against the index patterns the workspace's elastic log
 /// sources name (opt-in: nothing when it has none). A `data_view_id` is not
 /// checked: `visibility.toml` declares no data views.
-pub(crate) fn dataset_declarations(source: &str, block: &Node) -> Vec<Diagnostic> {
+pub(crate) fn dataset_declarations(source: &str, block: Node<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let threat_index = block.get("threat").and_then(|t| t.get("index"));
     for (path, list) in [
@@ -353,7 +352,7 @@ fn risk_band(alert_severity: &str) -> Option<(&'static str, i64, i64)> {
 /// Techniques a rule inherits through `detection_model`: the objective's
 /// `mitre_attack`, else those of its threats.
 fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> Vec<String> {
-    let strings = |v: Option<&Arc<Node>>| -> Vec<String> {
+    let strings = |v: Option<Node<'_>>| -> Vec<String> {
         v.and_then(|v| v.as_sequence())
             .map(|s| {
                 s.iter()
@@ -368,7 +367,7 @@ fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> V
     else {
         return Vec::new();
     };
-    let body = objective.body.get("objective");
+    let body = objective.body.node().get("objective");
     let own = strings(body.and_then(|b| b.get("mitre_attack")));
     if !own.is_empty() {
         return own;
@@ -380,7 +379,14 @@ fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> V
                 .iter()
                 .find(|o| o.object_type == "threat" && &o.uuid == id)
         })
-        .flat_map(|t| strings(t.body.get("threat").and_then(|b| b.get("mitre_attack"))))
+        .flat_map(|t| {
+            strings(
+                t.body
+                    .node()
+                    .get("threat")
+                    .and_then(|b| b.get("mitre_attack")),
+            )
+        })
         .collect()
 }
 
@@ -391,7 +397,7 @@ fn inherited_techniques(detection_model: &str, workspace: &[IndexedObject]) -> V
 /// techniques that deploy skips because they are not Enterprise ATT&CK.
 pub(crate) fn block_advisories(
     source: &str,
-    rule: &Node,
+    rule: Node<'_>,
     workspace: &[IndexedObject],
 ) -> Vec<Diagnostic> {
     let Some(block) = rule.get("configurations").and_then(|c| c.get("elastic")) else {
@@ -565,7 +571,7 @@ mod tests {
 
     fn advisory_codes(source: &str, workspace: &[IndexedObject]) -> Vec<String> {
         let rule = crate::tide::yaml::parse(source).unwrap();
-        block_advisories(source, &rule, workspace)
+        block_advisories(source, rule.node(), workspace)
             .into_iter()
             .map(|d| d.code)
             .collect()
@@ -633,11 +639,11 @@ ssl = true
 "#;
         let tenants = elastic_tenants(toml);
         assert_eq!(tenants.len(), 3);
-        let block = |names: &str| -> Arc<Node> {
+        let block = |names: &str| -> opentide_core::tree::NodeRef {
             crate::tide::yaml::parse(&format!("tenants: [{names}]")).unwrap()
         };
         let target =
-            |names: &str| stack_target(Some(&block(names)), &tenants).map(|t| t.to_string());
+            |names: &str| stack_target(Some(block(names).node()), &tenants).map(|t| t.to_string());
         assert_eq!(target("prod"), Some("9.5".into()));
         assert_eq!(target("prod, legacy"), Some("8.19".into()));
         assert_eq!(
@@ -672,7 +678,7 @@ ssl = true
             vec![codes::THRESHOLD_LOOKBACK]
         );
         let rule = crate::tide::yaml::parse(&zero).unwrap();
-        let d = &block_advisories(&zero, &rule, &[])[0];
+        let d = &block_advisories(&zero, rule.node(), &[])[0];
         assert_eq!(d.range.start.line, 6, "points at the lookback key");
         assert_eq!(
             d.field_path.as_deref().unwrap().join("."),
@@ -754,7 +760,7 @@ ssl = true
         let inherited = format!("detection_model: o-1\n{}", block(""));
         let source = inherited.clone();
         let rule = crate::tide::yaml::parse(&source).unwrap();
-        let found = block_advisories(&source, &rule, &[objective, threat]);
+        let found = block_advisories(&source, rule.node(), &[objective, threat]);
         assert_eq!(found.len(), 1);
         assert!(
             found[0].message.contains("inherited"),
