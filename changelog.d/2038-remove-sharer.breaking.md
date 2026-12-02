@@ -1,0 +1,3 @@
+- **`Platform::sharer()`, `Platform::state_migrator()` and the `Sharer` and `StateMigrator` traits are removed from the Rust SDK** ([#2038](https://github.com/opentidehq/opentide/issues/2038)). They were deprecated by [#1961](https://github.com/opentidehq/opentide/issues/1961) in the same unreleased version, so no release carried the deprecation. No platform implemented either trait and no command called them: both methods always returned `None`.
+  - a Rust plugin platform that overrides either method no longer compiles; delete the override
+  - nothing replaces them: `opentide share` speaks to MISP directly

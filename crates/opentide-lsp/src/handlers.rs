@@ -2809,7 +2809,8 @@ fn handle_rename(
         return Ok(None);
     };
     let at = offset(&doc.text, position.position);
-    let edits = opentide_analysis::rename(doc.language, &doc.text, at, &params.new_name)?;
+    let edits = opentide_analysis::rename(doc.language, &doc.text, at, &params.new_name)
+        .map_err(|refused| refused.to_string())?;
     let lines = LineIndex::new(&doc.text);
     let edits = edits
         .into_iter()

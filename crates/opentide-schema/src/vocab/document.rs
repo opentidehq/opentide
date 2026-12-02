@@ -416,7 +416,7 @@ fn build_entries(
     let mut skipped = Vec::new();
     let mut add = |index: usize, raw: Option<Raw>| -> Result<(), VocabError> {
         match raw
-            .ok_or_else(|| "not a table".to_owned())
+            .ok_or(EntryError::NotATable)
             .and_then(|raw| entry_of(raw, key))
         {
             Ok(mut entry) => {
@@ -587,18 +587,60 @@ fn toml_items(text: &str, key: &str) -> Result<Vec<Json>, opentide_core::catalog
     Ok(items.into_iter().map(|TomlValue(item)| item).collect())
 }
 
+/// Why an entry of a vocabulary is skipped: what [`Vocabulary::skipped`]
+/// says of it, as data until it is written down.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+enum EntryError {
+    /// A TOML float for a version, which keeps no trailing zero.
+    #[error(
+        "`{key}` {number} is a number, which drops trailing zeros (1.10 reads as 1.1): write it \
+         as a string, \"M.m\""
+    )]
+    FloatVersion { key: &'static str, number: f64 },
+    /// A version or `removed` that is not `M.m`.
+    #[error("`{key}` {shown} is not M.m")]
+    NotAVersion { key: &'static str, shown: String },
+    /// An entry that is not a table.
+    #[error("not a table")]
+    NotATable,
+    /// No `name`.
+    #[error("no `name`")]
+    NoName,
+    /// No `id`, on a vocabulary keyed by it.
+    #[error("no `id`")]
+    NoId,
+    /// A key that is not text.
+    #[error("`{0}` is not text")]
+    NotText(&'static str),
+    /// An empty key.
+    #[error("an empty key")]
+    EmptyKey,
+    /// A `removed` that is not after `version`.
+    #[error("`removed` {removed} is not later than `version` {version}: the entry is never active")]
+    NeverActive { removed: Version, version: Version },
+    /// A stage that is not a string.
+    #[error("stage {0} is not a string")]
+    StageNotText(String),
+    /// `tide.vocab.stages` that is not a list.
+    #[error("`tide.vocab.stages` {0} is not a list")]
+    StagesNotAList(String),
+}
+
 /// An entry's `version` or `removed`: `M.m`, written as a string. A TOML
 /// float is refused, since it keeps no trailing zero (`1.10` reads as `1.1`,
 /// another version).
-fn version_of(key: &str, value: &Json) -> Result<Version, String> {
+fn version_of(key: &'static str, value: &Json) -> Result<Version, EntryError> {
     match value {
-        Json::Float(number) => Err(format!(
-            "`{key}` {number} is a number, which drops trailing zeros (1.10 reads as 1.1): \
-             write it as a string, \"M.m\""
-        )),
+        Json::Float(number) => Err(EntryError::FloatVersion {
+            key,
+            number: *number,
+        }),
         value => text_of(value)
             .and_then(|text| text.parse().ok())
-            .ok_or_else(|| format!("`{key}` {} is not M.m", value.to_compact())),
+            .ok_or_else(|| EntryError::NotAVersion {
+                key,
+                shown: value.to_compact(),
+            }),
     }
 }
 
@@ -629,7 +671,7 @@ fn stage_of(value: &Json) -> Option<Stage> {
     }
 }
 
-fn entry_of(raw: Raw, key: KeyKind) -> Result<Entry, String> {
+fn entry_of(raw: Raw, key: KeyKind) -> Result<Entry, EntryError> {
     let Raw {
         name,
         version,
@@ -640,17 +682,17 @@ fn entry_of(raw: Raw, key: KeyKind) -> Result<Entry, String> {
         link,
         extra,
     } = raw;
-    let name = name.ok_or_else(|| "no `name`".to_owned())?;
-    let name = text_owned(name).ok_or_else(|| "`name` is not text".to_owned())?;
+    let name = name.ok_or(EntryError::NoName)?;
+    let name = text_owned(name).ok_or(EntryError::NotText("name"))?;
     let key_text = match key {
         KeyKind::Name => name.clone(),
         KeyKind::Id => extra
             .get("id")
-            .ok_or_else(|| "no `id`".to_owned())
-            .and_then(|id| text_of(id).ok_or_else(|| "`id` is not text".to_owned()))?,
+            .ok_or(EntryError::NoId)
+            .and_then(|id| text_of(id).ok_or(EntryError::NotText("id")))?,
     };
     if key_text.is_empty() {
-        return Err("an empty key".to_owned());
+        return Err(EntryError::EmptyKey);
     }
     let version = match version {
         None => Version::new(1, 0),
@@ -662,9 +704,7 @@ fn entry_of(raw: Raw, key: KeyKind) -> Result<Entry, String> {
         Some(value) => Some(version_of("removed", &value)?),
     };
     if let Some(removed) = removed.filter(|removed| *removed <= version) {
-        return Err(format!(
-            "`removed` {removed} is not later than `version` {version}: the entry is never active"
-        ));
+        return Err(EntryError::NeverActive { removed, version });
     }
     let stages_raw = stages_raw.or_else(|| {
         extra
@@ -680,20 +720,17 @@ fn entry_of(raw: Raw, key: KeyKind) -> Result<Entry, String> {
             .into_iter()
             .map(|stage| match stage {
                 Json::Str(stage) => Ok(stage),
-                other => Err(format!("stage {} is not a string", other.to_compact())),
+                other => Err(EntryError::StageNotText(other.to_compact())),
             })
             .collect::<Result<_, _>>()?,
         Some(other) => {
-            return Err(format!(
-                "`tide.vocab.stages` {} is not a list",
-                other.to_compact()
-            ));
+            return Err(EntryError::StagesNotAList(other.to_compact()));
         }
     };
-    let text = |key: &str, value: Option<Json>| -> Result<String, String> {
+    let text = |key: &'static str, value: Option<Json>| -> Result<String, EntryError> {
         match value {
             None => Ok(String::new()),
-            Some(value) => text_owned(value).ok_or_else(|| format!("`{key}` is not text")),
+            Some(value) => text_owned(value).ok_or(EntryError::NotText(key)),
         }
     };
     let description = Description::from(text("description", description)?);
@@ -842,6 +879,52 @@ tide = { vocab = { stages = ["OS"] } }
         // `true` is no version: the entry is skipped, not kept as never removed.
         assert!(!set.entries.contains_key("c"));
         assert_eq!(set.skipped, ["entry 2: `removed` true is not M.m"]);
+    }
+
+    /// #1950: every reason an entry is skipped, with the words it has always
+    /// been given.
+    #[test]
+    fn an_entry_error_keeps_its_words() {
+        let cases = [
+            (
+                EntryError::FloatVersion {
+                    key: "version",
+                    number: 1.1,
+                },
+                "`version` 1.1 is a number, which drops trailing zeros (1.10 reads as 1.1): \
+                 write it as a string, \"M.m\"",
+            ),
+            (
+                EntryError::NotAVersion {
+                    key: "removed",
+                    shown: "true".into(),
+                },
+                "`removed` true is not M.m",
+            ),
+            (EntryError::NotATable, "not a table"),
+            (EntryError::NoName, "no `name`"),
+            (EntryError::NoId, "no `id`"),
+            (EntryError::NotText("icon"), "`icon` is not text"),
+            (EntryError::EmptyKey, "an empty key"),
+            (
+                EntryError::NeverActive {
+                    removed: Version::new(1, 0),
+                    version: Version::new(1, 0),
+                },
+                "`removed` 1.0 is not later than `version` 1.0: the entry is never active",
+            ),
+            (
+                EntryError::StageNotText("1".into()),
+                "stage 1 is not a string",
+            ),
+            (
+                EntryError::StagesNotAList("{}".into()),
+                "`tide.vocab.stages` {} is not a list",
+            ),
+        ];
+        for (error, words) in cases {
+            assert_eq!(error.to_string(), words);
+        }
     }
 
     #[test]

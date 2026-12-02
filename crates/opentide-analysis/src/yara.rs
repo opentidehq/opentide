@@ -88,14 +88,29 @@ pub fn references(
     }
 }
 
-/// The edits that rename the YARA string at `offset`. `Err` says why there
-/// is nothing to rename, or why it is refused.
+/// Why [`rename`] has no edits. The `Display` text is the message an editor
+/// shows.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RenameRefused {
+    /// The offset is in no YARA text.
+    #[error("nothing to rename here")]
+    NothingHere,
+    /// The string is in text deploy generates, which no edit reaches.
+    #[error("the string is in text deploy generates")]
+    Generated,
+    /// The engine refuses the rename.
+    #[error(transparent)]
+    Refused(#[from] editor::RenameError),
+}
+
+/// The edits that rename the YARA string at `offset`. A [`RenameRefused`] says
+/// why there is nothing to rename, or why it is refused.
 pub fn rename(
     language: LanguageId,
     text: &str,
     offset: usize,
     new_name: &str,
-) -> Result<Vec<(ByteSpan, String)>, String> {
+) -> Result<Vec<(ByteSpan, String)>, RenameRefused> {
     match at(language, text, offset) {
         Some(At::Raw) => Ok(editor::rename(text, offset, new_name)?
             .into_iter()
@@ -106,10 +121,10 @@ pub fn rename(
             .map(|(span, t)| {
                 host(&inj, bom, span)
                     .map(|s| (s, t))
-                    .ok_or_else(|| "the string is in text deploy generates".to_string())
+                    .ok_or(RenameRefused::Generated)
             })
             .collect(),
-        None => Err("nothing to rename here".into()),
+        None => Err(RenameRefused::NothingHere),
     }
 }
 
@@ -173,7 +188,14 @@ mod tests {
         let def = definition(LanguageId::Yara, text, text.rfind("$cmd").unwrap() + 1).unwrap();
         assert_eq!(def.start, text.find("$cmd").unwrap());
         assert_eq!(references(LanguageId::Yara, text, at, true).len(), 3);
-        assert!(rename(LanguageId::TideYaml, text, at, "shell").is_err());
+        let nothing = rename(LanguageId::TideYaml, text, at, "shell").unwrap_err();
+        assert_eq!(nothing, RenameRefused::NothingHere);
+        assert_eq!(nothing.to_string(), "nothing to rename here");
+        let refused = rename(LanguageId::Yara, text, at, "a b").unwrap_err();
+        assert!(matches!(
+            refused,
+            RenameRefused::Refused(opentide_yara::editor::RenameError::NotAnIdentifier { .. })
+        ));
     }
 
     /// Completion in a decomposed `condition` while it is typed, as in the

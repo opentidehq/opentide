@@ -15,6 +15,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use opentide_compile::json::{Json, Object};
+use serde::Deserialize;
 
 use crate::answer::{Answer, describe_answer, gateway_answer, page_title};
 use crate::connector::{
@@ -24,6 +25,7 @@ use crate::connector::{
     probe_verdict,
 };
 use crate::error::ConnectorError;
+use crate::reply::{Lenient, Member, Obj, lenient};
 use crate::{HttpSettings, TenantLabel};
 use opentide_compile::deploy::PATH_SEGMENT;
 use percent_encoding::utf8_percent_encode;
@@ -90,7 +92,7 @@ impl Reply {
 
     /// A searched answer's `ERROR` and `FATAL` messages, masked: a body
     /// that is not JSON is one message holding its text.
-    fn search_errors(&self, body: &Object) -> String {
+    fn search_errors(&self, body: &Body) -> String {
         self.answer
             .credentials
             .mask_text(&messages(body, &["ERROR", "FATAL"]))
@@ -357,40 +359,70 @@ pub fn spl_search(query: &str) -> String {
     format!("search {text}")
 }
 
-/// The body as a JSON object; a body that is not JSON is one
-/// `ERROR` message holding its text, an empty one `{}`.
-fn parse(body: &[u8]) -> Object {
+/// What Splunk answers to a search or a parser check: its messages, and a
+/// search's result rows and field names.
+#[derive(Default, Deserialize)]
+struct Body {
+    /// Each message that is an object (the rest say nothing).
+    #[serde(default, deserialize_with = "lenient")]
+    messages: Vec<Lenient<Option<Obj<Message>>>>,
+    /// Each result that is an object (the rest are no row).
+    #[serde(default, deserialize_with = "lenient")]
+    results: Vec<Lenient<Option<Obj<Object>>>>,
+    #[serde(default, deserialize_with = "lenient")]
+    fields: Vec<Lenient<Option<Obj<Field>>>>,
+}
+
+/// One of a [`Body`]'s messages: its kind and its text, as the JSON they are.
+#[derive(Default, Deserialize)]
+struct Message {
+    #[serde(default, rename = "type")]
+    kind: Member,
+    #[serde(default)]
+    text: Member,
+}
+
+/// One of a [`Body`]'s fields: its name, when it is text.
+#[derive(Default, Deserialize)]
+struct Field {
+    #[serde(default, deserialize_with = "lenient")]
+    name: Option<String>,
+}
+
+/// The body read as a [`Body`]; a body that is not JSON is one `ERROR`
+/// message holding its text, an empty one nothing.
+fn parse(body: &[u8]) -> Body {
     let text = String::from_utf8_lossy(body);
     if text.is_empty() {
-        return Object::new();
+        return Body::default();
     }
-    match serde_json::from_str::<Json>(&text) {
-        Ok(Json::Object(object)) => object,
-        Ok(_) => Object::new(),
-        Err(_) => {
-            let mut message = Object::new();
-            message.insert("type".into(), Json::Str("ERROR".into()));
-            message.insert("text".into(), Json::Str(text.into_owned()));
-            let mut object = Object::new();
-            object.insert("messages".into(), Json::Array(vec![Json::Object(message)]));
-            object
-        }
+    crate::reply::read::<Body>(text.as_bytes()).unwrap_or_else(|| Body {
+        messages: vec![Lenient(Some(Obj(Message {
+            kind: Member::Present(Json::Str("ERROR".into())),
+            text: Member::Present(Json::Str(text.into_owned())),
+        })))],
+        ..Body::default()
+    })
+}
+
+impl Body {
+    /// The messages that are objects.
+    fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.messages
+            .iter()
+            .filter_map(|message| message.0.as_ref())
+            .map(|Obj(message)| message)
     }
 }
 
 /// The texts of the messages of the *kinds*, joined by `; `.
-fn messages(body: &Object, kinds: &[&str]) -> String {
-    let Some(Json::Array(items)) = body.get("messages") else {
-        return String::new();
-    };
-    items
-        .iter()
-        .filter_map(Json::as_object)
+fn messages(body: &Body, kinds: &[&str]) -> String {
+    body.messages()
         .filter(|message| {
-            let kind = message.get("type").map(Json::to_text).unwrap_or_default();
+            let kind = message.kind.get().map(Json::to_text).unwrap_or_default();
             kinds.contains(&kind.to_uppercase().as_str())
         })
-        .map(|message| message.get("text").map(Json::to_text).unwrap_or_default())
+        .map(|message| message.text.get().map(Json::to_text).unwrap_or_default())
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("; ")
@@ -1017,18 +1049,7 @@ impl Splunk {
                 Some(errors),
             ));
         }
-        let rows: Vec<Row> = match body.get("results") {
-            Some(Json::Array(items)) => items.iter().filter_map(Json::as_object).cloned().collect(),
-            _ => Vec::new(),
-        };
-        let names: Vec<String> = match body.get("fields") {
-            Some(Json::Array(fields)) => fields
-                .iter()
-                .filter_map(|field| field.get("name"))
-                .filter_map(|name| name.as_str().map(str::to_owned))
-                .collect(),
-            _ => Vec::new(),
-        };
+        let (rows, names) = results(&body);
         let columns = if names.is_empty() {
             columns_of(&rows)
         } else {
@@ -1093,16 +1114,29 @@ impl Splunk {
     }
 }
 
+/// A search's result rows (the entries of `results` that are objects), and the
+/// names of its `fields` (the text of each one's `name`).
+fn results(body: &Body) -> (Vec<Row>, Vec<String>) {
+    let rows = body
+        .results
+        .iter()
+        .filter_map(|row| row.0.as_ref())
+        .map(|Obj(row)| row.clone())
+        .collect();
+    let names = body
+        .fields
+        .iter()
+        .filter_map(|field| field.0.as_ref())
+        .filter_map(|Obj(field)| field.name.clone())
+        .collect();
+    (rows, names)
+}
+
 /// Every message's text, whatever its type, joined by `; ` (the parser's
 /// refusal).
-fn all_messages(body: &Object) -> String {
-    let Some(Json::Array(items)) = body.get("messages") else {
-        return String::new();
-    };
-    items
-        .iter()
-        .filter_map(Json::as_object)
-        .map(|message| message.get("text").map(Json::to_text).unwrap_or_default())
+fn all_messages(body: &Body) -> String {
+    body.messages()
+        .map(|message| message.text.get().map(Json::to_text).unwrap_or_default())
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("; ")
@@ -1554,6 +1588,100 @@ mod tests {
             Some("/services/server/info/server-info")
         );
         assert_eq!(SavedSearch::from_entry(&found[1]), None);
+    }
+
+    fn body_of(text: &str) -> Body {
+        parse(text.as_bytes())
+    }
+
+    #[test]
+    fn a_body_that_is_not_json_is_one_error_message_holding_its_text() {
+        let plain = body_of("boom: no JSON here");
+        assert_eq!(messages(&plain, &["ERROR"]), "boom: no JSON here");
+        assert_eq!(messages(&plain, &["WARN", "FATAL"]), "");
+        assert_eq!(all_messages(&plain), "boom: no JSON here");
+        assert_eq!(
+            messages(&body_of("bad \u{fffd}\u{e9} {"), &["ERROR"]),
+            "bad \u{fffd}\u{e9} {"
+        );
+        assert_eq!(
+            messages(&parse(b"bad \xff byte"), &["ERROR"]),
+            "bad \u{fffd} byte"
+        );
+        for text in [
+            "",
+            "{}",
+            "[]",
+            "null",
+            "7",
+            r#""x""#,
+            "true",
+            r#"[{"messages":[]}]"#,
+        ] {
+            let body = body_of(text);
+            assert_eq!(messages(&body, &["ERROR"]), "", "{text}");
+            assert_eq!(all_messages(&body), "", "{text}");
+        }
+    }
+
+    #[test]
+    fn the_messages_are_the_objects_of_a_list_read_by_their_kind() {
+        let body = body_of(
+            r#"{"messages":[
+                {"type":"ERROR","text":"e1"}, {"type":"error","text":"e2"}, {"type":"FATAL","text":"f"},
+                {"type":"WARN","text":"w"}, {"type":"INFO","text":"i"}, {"type":null,"text":"n"},
+                {"text":"no kind"}, {"type":["ERROR"],"text":"list kind"}, {"type":"ERROR"},
+                {"type":"ERROR","text":""}, {"type":"ERROR","text":null}, {"type":"ERROR","text":7},
+                {"type":"ERROR","text":["a",1]}, "ERROR", 3, null, ["ERROR"]
+            ]}"#,
+        );
+        assert_eq!(
+            messages(&body, &["ERROR", "FATAL"]),
+            r#"e1; e2; f; null; 7; ["a",1]"#
+        );
+        assert_eq!(messages(&body, &["WARN"]), "w");
+        assert_eq!(messages(&body, &["NULL"]), "n");
+        assert_eq!(
+            all_messages(&body),
+            r#"e1; e2; f; w; i; n; no kind; list kind; null; 7; ["a",1]"#
+        );
+        for messages_member in ["{}", r#"{"a":1}"#, r#""x""#, "null", "7", "true"] {
+            let body = body_of(&format!(r#"{{"messages":{messages_member}}}"#));
+            assert_eq!(messages(&body, &["ERROR"]), "", "{messages_member}");
+            assert_eq!(all_messages(&body), "", "{messages_member}");
+        }
+    }
+
+    #[test]
+    fn the_results_are_the_objects_of_a_list_and_the_fields_the_names_that_are_text() {
+        let rows = |body: &str| {
+            let (rows, names) = results(&body_of(body));
+            (
+                rows.iter()
+                    .map(|row| Json::Object(row.clone()).to_compact())
+                    .collect::<Vec<_>>(),
+                names,
+            )
+        };
+        assert_eq!(
+            rows(
+                r#"{"results":[{"b":1,"a":{"c":[2]}},3,null,"x",[1],{}],
+                    "fields":[{"name":"b"},{"name":7},{"name":null},{"x":1},"a",null,{"name":"é"},[1],{"name":""}]}"#
+            ),
+            (
+                vec![r#"{"b":1,"a":{"c":[2]}}"#.to_owned(), "{}".to_owned()],
+                vec!["b".to_owned(), "é".to_owned(), String::new()]
+            )
+        );
+        for member in ["{}", r#"{"a":1}"#, r#""x""#, "null", "7", "true"] {
+            assert_eq!(
+                rows(&format!(r#"{{"results":{member},"fields":{member}}}"#)),
+                (Vec::new(), Vec::new()),
+                "{member}"
+            );
+        }
+        assert_eq!(rows("[1]"), (Vec::new(), Vec::new()));
+        assert_eq!(rows("<html>").0, Vec::<String>::new());
     }
 
     #[test]

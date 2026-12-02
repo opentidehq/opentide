@@ -227,7 +227,7 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   query fields; `analyze_injections` in `mod.rs`, which runs the language's registry engine on each
   injected query with its block or hunt context as a `Setting`, and adds what only Tide knows;
   `hunt_query_language` in `injection.rs` for a hunt's
-  `system`; the docs table there), `crates/opentide-highlight`'s `EMBEDDED_QUERIES` (the TextMate
+  `system`; the docs table there), `crates/opentide-highlight`'s `EMBEDDED_QUERIES` (or `EMBEDDED_LIST_QUERIES`, for a list item's query; the TextMate
   grammar's injections), the injection table in
   [`docs/engine/ARCHITECTURE.md`](../../../docs/engine/ARCHITECTURE.md), and tokens remapped onto
   YAML coordinates after the block-scalar indent is stripped.
