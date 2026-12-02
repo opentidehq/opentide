@@ -34,3 +34,30 @@ fn the_tree_accepts_what_libsinsp_accepts() {
         "tree errors on libsinsp-accepted inputs"
     );
 }
+
+/// A modifier is `oneof`, `anyof` or `allof`, a blank before and after it, and
+/// a list or a list's name that is no boolean keyword after that. Any other
+/// word after a value is a stray token, as libsinsp reads it (#1612).
+#[test]
+fn a_modifier_is_one_libsinsp_reads() {
+    for (text, refused) in [
+        ("proc.name = anyof (a, b)", false),
+        ("proc.name = allof names", false),
+        ("proc.name contains oneof (a)", false),
+        ("proc.name = v alue", true),
+        ("proc.name = oneo (a)", true),
+        ("proc.name = anyofs (a)", true),
+        ("proc.name = anyof(a)", true),
+        ("proc.name =anyof (a)", true),
+        ("proc.name = anyof not", true),
+        ("proc.name = anyof or_list", true),
+        ("proc.name = anyof and b", false),
+    ] {
+        assert_eq!(
+            opentide_falco::parser::parse(text).is_err(),
+            refused,
+            "libsinsp: {text:?}"
+        );
+        assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
+    }
+}

@@ -1,10 +1,10 @@
 //! Google Security Operations' sender: the [`Sender`]
 //! methods that deploy the rules of `--platform google_secops`.
 
-use opentide_compile::compiler::{Compiler, GoogleSecops};
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer,
+    DeployError, DeployFailure, DeployOutcome, DeployScope, Deployer,
 };
+use opentide_connectors::deploy::BuildError;
 use opentide_connectors::google_secops::auth::{CREDENTIALS_MISSING, TENANT_UNAUTHORIZED};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
@@ -153,32 +153,34 @@ impl Sender<'_, '_> {
         // The plan's payload: the text, and the run state, run
         // frequency and sections the deploy reads beside it. The dry run's
         // compile ([`Compiler`]), so it shows this payload.
-        let payload = match GoogleSecops::compile(self.compile, rule, ()) {
-            Ok(compiled) => GoogleSecops::body(&compiled),
+        let mut request = match opentide_connectors::deploy::google_secops_request(
+            self.compile,
+            rule,
+            action,
+            strategy,
+        ) {
+            Ok(request) => request,
             Err(error) => {
-                tracing::error!(
-                    uuid = rule.uuid.as_str(),
-                    tenant = tenant.as_str(),
-                    name = rule.name.as_str(),
-                    error = error.reason.as_str(),
-                    "compile_failed"
-                );
-                self.rule_error(&mut result, &format!("compile_failed: {}", error.reason));
+                let reason = match &error {
+                    BuildError::Compile(error) => {
+                        tracing::error!(
+                            uuid = rule.uuid.as_str(),
+                            tenant = tenant.as_str(),
+                            name = rule.name.as_str(),
+                            error = error.reason.as_str(),
+                            "compile_failed"
+                        );
+                        error.reason.clone()
+                    }
+                    other => other.to_string(),
+                };
+                self.rule_error(&mut result, &format!("compile_failed: {reason}"));
                 log.finished(result);
                 return Ok(false);
             }
         };
         let recreate_refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
-        let (operation, stored) = operation_of(action, strategy);
-        let body = match serde_json::to_vec(&payload) {
-            Ok(body) => body,
-            Err(error) => {
-                self.rule_error(&mut result, &format!("compile_failed: {error}"));
-                log.finished(result);
-                return Ok(false);
-            }
-        };
-        let mut request = DeployRequest::new(stored.unwrap_or_default(), operation, body);
+        let (_, stored) = operation_of(action, strategy);
         if let Some(refusal) = &recreate_refusal {
             request = request
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));

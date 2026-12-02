@@ -23,10 +23,11 @@
 
 use std::path::{Path, PathBuf};
 
-use opentide_workspace::state::migrate::{self, Binding, RuleIds, migrated_platform};
+use opentide_workspace::state::migrate::run::RuleOutcome;
+use opentide_workspace::state::migrate::{self, Binding};
 use opentide_workspace::{OsFs, root};
 
-use super::deploy_state::{self, Shard};
+use super::deploy_state;
 use super::result::{ExitCode, Status};
 use super::{Report, counted, placement};
 use crate::env::Env;
@@ -39,43 +40,6 @@ pub const COMMAND: &str = "deploy migrate-state";
 pub const COMMIT_ADVICE: &str = "Commit the edited rules together with every new or changed file \
 under .opentide/states/deployment/. A deploy from a checkout that has the stripped rules but not \
 the shards creates a second remote rule.";
-
-/// The rule files under `rules_dir`, `*.yaml` and `*.yml` at any depth, in
-/// path order; a linked folder is not entered.
-fn rule_files(rules_dir: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = walkdir::WalkDir::new(rules_dir)
-        .min_depth(1)
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            let name = entry.file_name().to_string_lossy();
-            name.ends_with(".yaml") || name.ends_with(".yml")
-        })
-        .map(walkdir::DirEntry::into_path)
-        .filter(|path| path.is_file())
-        .collect();
-    found.sort();
-    found
-}
-
-/// Loads the shard and refuses ids that disagree with it.
-fn check_shard(rule: &mut RuleIds, workspace: &Path) -> Option<Shard> {
-    migrate::check_shard(rule, &OsFs, workspace)
-}
-
-/// `path` relative to `workspace`, with `/`.
-fn display(path: &Path, workspace: &Path) -> String {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let base = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    match resolved.strip_prefix(&base) {
-        Ok(relative) => relative
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("/"),
-        Err(_) => path.display().to_string(),
-    }
-}
 
 fn optional(text: Option<&String>) -> Json {
     text.map_or(Json::Null, Json::str)
@@ -102,8 +66,29 @@ pub fn run(repo: Option<&str>, env: &Env, cwd: &Path) -> Report {
     migrate(&workspace, &rules, &env.os_lookup())
 }
 
-/// Moves every vendor id under `rules_dir` into shards.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
+/// What a removed id of a platform that keeps none is, in the result and as
+/// the warning that names it.
+fn unused_entry(binding: &Binding, relative: &str, uuid: Option<&String>) -> (Json, String) {
+    let mut members = Object::from([
+        ("file".to_owned(), Json::str(relative)),
+        ("uuid".to_owned(), optional(uuid)),
+    ]);
+    if let Json::Object(binding) = binding.json() {
+        members.extend(binding);
+    }
+    (
+        Json::Object(members),
+        format!(
+            "external_id_unused: {} tenant {} id {} removed from {relative} (never read by its \
+             deployer; not stored)",
+            binding.platform, binding.tenant, binding.stored
+        ),
+    )
+}
+
+/// Moves every vendor id under `rules_dir` into shards. The run is the
+/// workspace's ([`migrate::run::migrate`]); this logs what it did, in file
+/// order, and reports it.
 pub fn migrate(
     workspace: &Path,
     rules_dir: &Path,
@@ -112,137 +97,91 @@ pub fn migrate(
     if let Some(rule) = opentide_compile::git::state_ignore(workspace, git_env) {
         return refused(&rule);
     }
+    let done = migrate::run::migrate(&OsFs, workspace, rules_dir);
     let mut migrated: Vec<Json> = Vec::new();
     let mut unused: Vec<(Json, String)> = Vec::new();
     let mut errors: Vec<(String, String, Option<String>, String)> = Vec::new();
-    let mut shards_written = 0usize;
-    let mut ids = 0usize;
-
-    for path in rule_files(rules_dir) {
-        let (mut rule, edited) = migrate::plan_file(&OsFs, &path);
-        let shard = if edited.is_some() {
-            check_shard(&mut rule, workspace)
-        } else {
-            None
-        };
-        let relative = display(&path, workspace);
-        if !rule.errors.is_empty() {
-            for (code, message) in &rule.errors {
-                tracing::error!(
-                    detail = message.as_str(),
-                    file = relative.as_str(),
-                    uuid = shown(rule.object_uuid.as_ref()).as_str(),
-                    "{code}"
-                );
-                errors.push((
-                    (*code).to_owned(),
-                    relative.clone(),
-                    rule.object_uuid.clone(),
-                    message.clone(),
-                ));
-            }
-            continue;
-        }
-        let Some(edited) = edited else {
-            continue;
-        };
-        for binding in &rule.bindings {
-            if migrated_platform(&binding.platform) {
+    for rule in &done.rules {
+        let relative = rule.file.as_str();
+        let (unused_ids, written) = match &rule.outcome {
+            RuleOutcome::Failed(failures) => {
+                for (code, message) in failures {
+                    tracing::error!(
+                        detail = message.as_str(),
+                        file = relative,
+                        uuid = shown(rule.uuid.as_ref()).as_str(),
+                        "{code}"
+                    );
+                    errors.push((
+                        (*code).to_owned(),
+                        relative.to_owned(),
+                        rule.uuid.clone(),
+                        message.clone(),
+                    ));
+                }
                 continue;
             }
+            RuleOutcome::Migrated { unused, .. } | RuleOutcome::WriteFailed { unused, .. } => {
+                (unused, &rule.outcome)
+            }
+            _ => continue,
+        };
+        for binding in unused_ids {
             tracing::warn!(
                 platform = binding.platform.as_str(),
                 tenant = binding.tenant.as_str(),
                 value = binding.stored.as_str(),
-                file = relative.as_str(),
+                file = relative,
                 "external_id_unused"
             );
-            let mut members = Object::from([
-                ("file".to_owned(), Json::str(&relative)),
-                ("uuid".to_owned(), optional(rule.object_uuid.as_ref())),
-            ]);
-            if let Json::Object(binding) = binding.json() {
-                members.extend(binding);
-            }
-            unused.push((
-                Json::Object(members),
-                format!(
-                    "external_id_unused: {} tenant {} id {} removed from {relative} (never read \
-                     by its deployer; not stored)",
-                    binding.platform, binding.tenant, binding.stored
-                ),
-            ));
+            unused.push(unused_entry(binding, relative, rule.uuid.as_ref()));
         }
-        let shard_bindings: Vec<&Binding> = rule.shard_bindings().collect();
-        let written = write(shard, &shard_bindings, &path, &edited, workspace);
-        let shard_file = match written {
-            Ok((shard_file, changed)) => {
-                if changed {
-                    shards_written += 1;
-                }
-                shard_file
-            }
-            Err(detail) => {
-                let message = format!("could not write the migration for {relative}: {detail}");
+        match written {
+            RuleOutcome::WriteFailed { message, .. } => {
                 tracing::error!(detail = message.as_str(), "deployment_state_write_failed");
                 errors.push((
                     "deployment_state_write_failed".to_owned(),
-                    relative.clone(),
-                    rule.object_uuid.clone(),
-                    message,
+                    relative.to_owned(),
+                    rule.uuid.clone(),
+                    message.clone(),
                 ));
-                continue;
             }
-        };
-        tracing::info!(
-            file = relative.as_str(),
-            shard = shown(shard_file.as_ref()).as_str(),
-            "external_ids_migrated"
-        );
-        ids += shard_bindings.len();
-        migrated.push(Json::object([
-            ("file", Json::str(&relative)),
-            ("uuid", optional(rule.object_uuid.as_ref())),
-            ("shard", optional(shard_file.as_ref())),
-            (
-                "bindings",
-                Json::Array(
-                    shard_bindings
-                        .iter()
-                        .map(|binding| binding.json())
-                        .collect(),
-                ),
-            ),
-            (
-                "removed",
-                Json::Array(
-                    rule.removed
-                        .iter()
-                        .map(|(platform, key)| {
-                            Json::str(format!("configurations.{platform}.{key}"))
-                        })
-                        .collect(),
-                ),
-            ),
-        ]));
+            RuleOutcome::Migrated {
+                shard,
+                bindings,
+                removed,
+                ..
+            } => {
+                tracing::info!(
+                    file = relative,
+                    shard = shown(shard.as_ref()).as_str(),
+                    "external_ids_migrated"
+                );
+                migrated.push(Json::object([
+                    ("file", Json::str(relative)),
+                    ("uuid", optional(rule.uuid.as_ref())),
+                    ("shard", optional(shard.as_ref())),
+                    (
+                        "bindings",
+                        Json::Array(bindings.iter().map(Binding::json).collect()),
+                    ),
+                    (
+                        "removed",
+                        Json::Array(
+                            removed
+                                .iter()
+                                .map(|(platform, key)| {
+                                    Json::str(format!("configurations.{platform}.{key}"))
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ]));
+            }
+            _ => {}
+        }
     }
-    outcome(migrated, unused, &errors, shards_written, ids)
-}
-
-/// Writes the shard, when an id changed, then the stripped rule; the shard's
-/// path shown, and whether it was written.
-fn write(
-    shard: Option<Shard>,
-    bindings: &[&Binding],
-    path: &Path,
-    edited: &str,
-    workspace: &Path,
-) -> Result<(Option<String>, bool), String> {
-    let applied = migrate::apply(shard, bindings, path, edited)?;
-    Ok((
-        applied.shard.map(|shard| display(&shard, workspace)),
-        applied.shard_written,
-    ))
+    outcome(migrated, unused, &errors, done.shards_written, done.ids)
 }
 
 /// The run's report from what it did.
@@ -354,6 +293,7 @@ fn refused(rule: &deploy_state::IgnoreRule) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::deploy_state::Shard;
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
 

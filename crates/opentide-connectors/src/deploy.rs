@@ -6,12 +6,17 @@
 //! The builders are pure: they compile and encode, and send nothing.
 
 use opentide_compile::Json;
-use opentide_compile::compiler::{Compiler, Graylog, GraylogTarget};
+use opentide_compile::compiler::{
+    self, CarbonBlack, Compiler, Graylog, GraylogTarget, Harfanglab, MicrosoftDefender, Sentinel,
+    Splunk, SplunkTarget,
+};
 use opentide_compile::graylog::Version;
 use opentide_compile::rule::CompileError;
 use opentide_compile::state_plan::Planned;
 use opentide_compile::strategy::StatusStrategy;
 
+use crate::ConnectorError;
+use crate::Tenant;
 use crate::connector::{DeployRequest, Operation};
 
 /// The operation a planned action sends, and the remote id it names: an
@@ -61,6 +66,13 @@ pub enum BuildError {
     /// The compiled body cannot be encoded.
     #[error("the compiled definition is not JSON: {0}")]
     Encode(String),
+    /// A `$NAME` of the tenant's setup the compile reads is unset.
+    #[error("{0}")]
+    Unset(ConnectorError),
+    /// The rule cannot be sent, in words (a HarfangLab rule that is neither
+    /// sigma nor yara).
+    #[error("{0}")]
+    Refused(String),
 }
 
 /// The request a Graylog rule sends to a tenant on *version*: a delete names
@@ -171,6 +183,493 @@ pub fn crowdstrike_request(
             Operation::Create,
             serde_json::to_vec(body).unwrap_or_default(),
         ),
+    }
+}
+
+/// The tenant's table with each `setup` string that names a variable
+/// (`$NAME`, `${NAME}`) replaced by what the variable holds, for the compile
+/// crates, which are I/O-free and read the raw table: without this a
+/// CrowdStrike `customer_id` or a SentinelOne `site_id` written as `$NAME`
+/// went into the body as the text `$NAME` (#1721).
+///
+/// The values come from the connection's [`Tenant`], resolved the way the
+/// connectors resolve them. A reference whose variable is unset is the
+/// [`ConnectorError::MissingCredential`] that names the variable (never a
+/// value, never the literal); the caller fails the rule with it. The copy
+/// holds secrets: it goes to the compile and nowhere else, and everything
+/// the compile writes into a body is redacted from the log like the rest of
+/// the tenant's values.
+pub fn resolved_table(table: &Json, tenant: &Tenant) -> Result<Json, ConnectorError> {
+    let mut resolved = table.clone();
+    let Some(setup) = resolved.get_mut("setup").and_then(Json::as_object_mut) else {
+        return Ok(resolved);
+    };
+    let keys: Vec<String> = setup
+        .iter()
+        .filter(|(_, value)| matches!(value, Json::Str(text) if text.starts_with('$')))
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in keys {
+        // `ssl` is read by the connection, not here: it holds no entry.
+        if tenant.setup.contains_key(&key) {
+            let value = tenant.secret(&key)?.expose().to_owned();
+            setup.insert(key, Json::Str(value));
+        }
+    }
+    Ok(resolved)
+}
+
+fn warnings_of<'a, C: AsRef<str> + 'a>(
+    warnings: impl IntoIterator<Item = &'a (C, String)>,
+) -> Vec<BuildWarning> {
+    warnings
+        .into_iter()
+        .map(|(code, message)| BuildWarning {
+            code: code.as_ref().to_owned(),
+            message: message.clone(),
+        })
+        .collect()
+}
+
+/// The request a Sentinel rule sends: the analytic rule compiled for the
+/// tenant, with its warnings, or its deletion.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn sentinel_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    tenant: &str,
+    deletion: bool,
+) -> Result<Built, BuildError> {
+    if deletion {
+        return Ok(Built {
+            request: DeployRequest::delete(rule.uuid.clone()),
+            warnings: Vec::new(),
+        });
+    }
+    // The dry run's compile ([`Compiler`]), so it shows this body.
+    let compiled = Sentinel::compile(compile, rule, tenant).map_err(BuildError::Compile)?;
+    let body = Sentinel::body(&compiled);
+    Ok(Built {
+        warnings: warnings_of(&compiled.1),
+        request: DeployRequest::new(
+            rule.uuid.clone(),
+            Operation::Update,
+            body.to_compact().into_bytes(),
+        ),
+    })
+}
+
+/// The request a Microsoft Defender rule sends (microsoft-defender-1.0,
+/// Deploy): addressed by its Defender rule id, `opentide-` and its lowercase
+/// canonical uuid (#1886), with the compiled update body; a DELETION carries
+/// none. The warnings are the objective's techniques left out of the alert's
+/// tactics.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn microsoft_defender_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    tenant: &str,
+    strategy: StatusStrategy,
+) -> Result<Built, BuildError> {
+    let id = opentide_compile::microsoft_defender::rule_id(rule);
+    if strategy == StatusStrategy::Deletion {
+        return Ok(Built {
+            request: DeployRequest::delete(id),
+            warnings: Vec::new(),
+        });
+    }
+    // The body the dry run shows in its `PATCH` write.
+    let compiled =
+        MicrosoftDefender::compile(compile, rule, tenant).map_err(BuildError::Compile)?;
+    let body = MicrosoftDefender::body(&compiled);
+    let operation = if strategy == StatusStrategy::Disablement {
+        Operation::Disable
+    } else {
+        Operation::Update
+    };
+    Ok(Built {
+        warnings: warnings_of(&compiled.1),
+        request: DeployRequest::new(id, operation, body.to_compact().into_bytes()),
+    })
+}
+
+/// The request a Splunk rule sends: its saved search's settings under its
+/// name (` - Rule` for a correlation search), or its deletion, which names
+/// the rule too so the connector deletes the saved searches an earlier name
+/// of it left (#1657). A schedule drawn at random takes its minute and hour
+/// from the rule's UUID and *now*'s date: the same on every deploy, so a rule
+/// redeployed as it is stays unchanged on the tenant (#1711).
+///
+/// # Errors
+///
+/// The rule does not compile, or the tenant's table cannot say whether it
+/// runs Enterprise Security.
+pub fn splunk_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    platform: &str,
+    table: &Json,
+    now: jiff::Timestamp,
+    deletion: bool,
+) -> Result<Built, BuildError> {
+    let clock = opentide_compile::splunk::Clock::for_rule(&rule.uuid, now);
+    // The writes the dry run shows; the settings sent are their updates.
+    let compiled = Splunk::compile(
+        compile,
+        rule,
+        SplunkTarget {
+            tenant: table,
+            clock: Some(clock),
+        },
+    )
+    .map_err(BuildError::Compile)?;
+    let mut name = rule.name.trim().to_owned();
+    let correlation = match rule
+        .block(platform)
+        .and_then(|block| block.get("correlation_search"))
+    {
+        Some(Json::Bool(set)) => *set,
+        _ => opentide_compile::splunk::enterprise_security(table).map_err(BuildError::Compile)?,
+    };
+    if correlation {
+        name.push_str(" - Rule");
+    }
+    let (operation, body) = if deletion {
+        let mut named = opentide_compile::json::Object::new();
+        named.insert(
+            "description".into(),
+            opentide_compile::splunk::retired_description(rule).into(),
+        );
+        (
+            Operation::Delete,
+            Json::Object(named).to_compact().into_bytes(),
+        )
+    } else {
+        (
+            Operation::Update,
+            Splunk::body(&compiled).to_compact().into_bytes(),
+        )
+    };
+    Ok(Built {
+        request: DeployRequest::new(name, operation, body),
+        warnings: Vec::new(),
+    })
+}
+
+/// The request a Carbon Black Cloud rule sends: its report, retired when it
+/// is not deployed, at *now*; `None` when the rule compiles to no report.
+///
+/// # Errors
+///
+/// A variable of the tenant's setup is unset, or the rule does not compile.
+pub fn carbon_black_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    tenant: &Tenant,
+    now: jiff::Timestamp,
+) -> Result<Option<Built>, BuildError> {
+    let table = resolved_table(table, tenant).map_err(BuildError::Unset)?;
+    let compiled = CarbonBlack::compile(compile, rule, &table).map_err(BuildError::Compile)?;
+    let Some(report) = &compiled else {
+        return Ok(None);
+    };
+    // The report's fields, as the Deployer reads them; a rule that is not
+    // deployed retires its IOC.
+    let operation = if report.deployment {
+        Operation::Update
+    } else {
+        Operation::Delete
+    };
+    Ok(Some(Built {
+        request: DeployRequest::new(
+            rule.uuid.clone(),
+            operation,
+            CarbonBlack::body(&compiled).to_compact().into_bytes(),
+        )
+        .at(now),
+        warnings: Vec::new(),
+    }))
+}
+
+/// The request a HarfangLab rule sends: its own kind and the rule compiled for
+/// it; a delete names the kind.
+///
+/// # Errors
+///
+/// The rule is neither sigma nor yara, a variable of the tenant's setup is
+/// unset, it does not compile, or it compiles to no request.
+pub fn harfanglab_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    tenant: &Tenant,
+    deletion: bool,
+) -> Result<Built, BuildError> {
+    // The block's own kind picks the endpoint (platform-harfanglab 1.6).
+    if opentide_compile::harfanglab::Kind::of(rule).is_none() {
+        return Err(BuildError::Refused(format!(
+            "HarfangLab rule {} is neither a sigma nor a yara rule",
+            rule.uuid
+        )));
+    }
+    let table = resolved_table(table, tenant).map_err(BuildError::Unset)?;
+    // The write the dry run shows; the request sends its body.
+    let compiled = Harfanglab::compile(compile, rule, &table).map_err(BuildError::Compile)?;
+    if compiled.writes.is_empty() {
+        return Err(BuildError::Refused(format!(
+            "HarfangLab compiled no request for rule {}",
+            rule.uuid
+        )));
+    }
+    let body = Harfanglab::body(&compiled);
+    Ok(Built {
+        request: DeployRequest::new(
+            rule.uuid.clone(),
+            if deletion {
+                Operation::Delete
+            } else {
+                Operation::Update
+            },
+            serde_json::to_vec(&body).unwrap_or_default(),
+        ),
+        warnings: Vec::new(),
+    })
+}
+
+/// The request a Bitdefender rule sends: a delete names the recorded id
+/// alone; anything else sends the compiled rule's `params`, the body the dry
+/// run shows, and says when the tenant runs no automatic actions
+/// (*automatic*) while the rule has some.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn bitdefender_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+    automatic: bool,
+) -> Result<DeployRequest, CompileError> {
+    const PLATFORM: &str = "bitdefender";
+    if let Planned::Delete(id) = action {
+        // A delete sends the recorded id alone.
+        return Ok(DeployRequest::delete(id.clone()));
+    }
+    let (operation, stored) = operation_of(action, strategy);
+    let actions_unsupported = !automatic
+        && rule
+            .block(PLATFORM)
+            .and_then(|block| block.get("actions"))
+            .is_some_and(|actions| !actions.is_null());
+    let compiled = compiler::Bitdefender::compile(compile, rule, Some(table))?;
+    let mut body = opentide_compile::json::Object::new();
+    body.insert("params".into(), compiler::Bitdefender::body(&compiled));
+    if actions_unsupported {
+        body.insert("actions_unsupported".into(), Json::Bool(true));
+    }
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&Json::Object(body)).unwrap_or_default(),
+    ))
+}
+
+/// The request a Sysdig rule sends: the compiled rule the dry run shows, on
+/// the policies of its block, or else *tenant_policies*.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn sysdig_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+    tenant_policies: &[String],
+) -> Result<DeployRequest, CompileError> {
+    let compiled = compiler::Sysdig::compile(compile, rule, Some(table))?;
+    let body = compiler::Sysdig::body(&compiled);
+    let policies = compiled
+        .policies
+        .unwrap_or_else(|| tenant_policies.to_vec());
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    )
+    .with_policies(Some(policies)))
+}
+
+/// The request a Datadog rule sends: the compiled rule the dry run shows
+/// (a disable is compiled without the tenant there, RFC §8.2); a delete sends
+/// no body.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn datadog_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, CompileError> {
+    let body = if matches!(action, Planned::Delete(_)) {
+        Json::Null
+    } else {
+        let compiled = compiler::Datadog::compile(compile, rule, Some(table))?;
+        compiler::Datadog::body(&compiled)
+    };
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    ))
+}
+
+/// The request an Exabeam rule sends: the compiled rule the dry run shows; a
+/// delete sends no body.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn exabeam_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, CompileError> {
+    let body = if matches!(action, Planned::Delete(_)) {
+        Json::Null
+    } else {
+        let compiled = compiler::Exabeam::compile(compile, rule, Some(table))?;
+        compiler::Exabeam::body(&compiled)
+    };
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    ))
+}
+
+/// An Elastic request built, and whether the rule's techniques include one
+/// outside the enterprise matrix (the caller warns of it).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ElasticBuilt {
+    /// What the platform's deployer receives.
+    pub request: DeployRequest,
+    /// A technique of the rule is outside the enterprise ATT&CK matrix.
+    pub non_enterprise: bool,
+}
+
+/// Whether an Elastic rule's block sets `suppression`, which a tenant whose
+/// licence omits it drops (the caller warns of it).
+#[must_use]
+pub fn elastic_suppression(raw: &Json) -> bool {
+    opentide_compile::preview::config_dump(opentide_schema::platforms::PlatformId::Elastic, raw)
+        .get("suppression")
+        .is_some_and(|value| !value.is_null())
+}
+
+/// The request an Elastic rule sends, compiled for its tenant as the dry run
+/// compiles it (a deletion compiles nothing).
+///
+/// # Errors
+///
+/// The rule does not compile ([`BuildError::Compile`]), or the compiled body
+/// cannot be encoded ([`BuildError::Refused`], in words).
+pub fn elastic_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    strategy: StatusStrategy,
+) -> Result<ElasticBuilt, BuildError> {
+    if strategy == StatusStrategy::Deletion {
+        return Ok(ElasticBuilt {
+            request: DeployRequest::delete(rule.uuid.clone()),
+            non_enterprise: false,
+        });
+    }
+    let compiled =
+        compiler::Elastic::compile(compile, rule, Some(table)).map_err(BuildError::Compile)?;
+    let non_enterprise = opentide_compile::elastic::rule_techniques(compile, rule)
+        .iter()
+        .any(|id| {
+            compile
+                .attack
+                .name(id)
+                .is_some_and(opentide_compile::attack::non_enterprise)
+        });
+    // The body the dry run shows for it.
+    let body = compiler::Elastic::body(&compiled);
+    let operation = if strategy == StatusStrategy::Disablement {
+        Operation::Disable
+    } else {
+        Operation::Update
+    };
+    let body = serde_json::to_vec(&body)
+        .map_err(|error| BuildError::Refused(format!("the compiled rule is not JSON: {error}")))?;
+    Ok(ElasticBuilt {
+        request: DeployRequest::new(rule.uuid.clone(), operation, body),
+        non_enterprise,
+    })
+}
+
+/// The request a Google SecOps rule sends: the plan's payload (the text, and
+/// the run state, run frequency and sections beside it), compiled as the dry
+/// run compiles it, under the id deployment state holds.
+///
+/// # Errors
+///
+/// The rule does not compile ([`BuildError::Compile`]), or the payload cannot
+/// be encoded ([`BuildError::Encode`]).
+pub fn google_secops_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, BuildError> {
+    let compiled =
+        compiler::GoogleSecops::compile(compile, rule, ()).map_err(BuildError::Compile)?;
+    let payload = compiler::GoogleSecops::body(&compiled);
+    let (operation, stored) = operation_of(action, strategy);
+    let body =
+        serde_json::to_vec(&payload).map_err(|error| BuildError::Encode(error.to_string()))?;
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        body,
+    ))
+}
+
+/// The request a SentinelOne rule sends, from the compiled *body*: the stored
+/// id addresses an update or a delete.
+#[must_use]
+pub fn sentinel_one_request(
+    rule: &opentide_compile::Rule,
+    action: &Planned,
+    body: &Json,
+) -> DeployRequest {
+    let compiled = || body.to_compact().into_bytes();
+    match action {
+        Planned::Delete(id) => DeployRequest::delete(id.clone()),
+        Planned::Update(id) => DeployRequest::new(id.clone(), Operation::Update, compiled()),
+        Planned::Create => DeployRequest::new(rule.uuid.clone(), Operation::Create, compiled()),
     }
 }
 

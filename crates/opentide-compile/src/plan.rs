@@ -586,15 +586,23 @@ impl Tenant {
             Some(other) => other.to_compact(),
             None => String::new(),
         };
+        // The schema accepts a list or one string and refuses anything else
+        // at load; a string is that one strategy (#2517).
+        let names = |strategy: StatusStrategy, text: &str| {
+            text.trim().eq_ignore_ascii_case(strategy.name())
+        };
         let strategies = match tenant.get("strategies") {
             Some(Json::Array(items)) => crate::strategy::DEPLOYABLE
                 .into_iter()
                 .filter(|strategy| {
-                    items.iter().any(|item| {
-                        item.as_str()
-                            .is_some_and(|text| text.trim().eq_ignore_ascii_case(strategy.name()))
-                    })
+                    items
+                        .iter()
+                        .any(|item| item.as_str().is_some_and(|text| names(*strategy, text)))
                 })
+                .collect(),
+            Some(Json::Str(text)) => crate::strategy::DEPLOYABLE
+                .into_iter()
+                .filter(|strategy| names(*strategy, text))
                 .collect(),
             _ => crate::strategy::DEPLOYABLE.to_vec(),
         };
@@ -1313,6 +1321,8 @@ mod tests {
         let release = Tenant::from_json(&json("{name: r, strategies: [' RELEASE ']}"));
         let manual = Tenant::from_json(&json("{name: m, manual: true}"));
         assert_eq!(manual.strategies, vec![Preview, Release]);
+        let one = Tenant::from_json(&json("{name: o, strategies: ' preview '}"));
+        assert_eq!(one.strategies, vec![Preview]);
         let all = [preview, release, manual];
         let names = |found: Vec<&Tenant>| found.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
         let block = json("{status: X}");

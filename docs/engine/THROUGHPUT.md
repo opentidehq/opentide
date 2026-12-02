@@ -114,6 +114,22 @@ bench, the budgets or the command change, and on every push; the table goes to t
 change that raises a count on purpose records the budgets again and gives the reason in its pull
 request.
 
+### Drift
+
+The 3% the gate allows is also room for a count to creep: a few tenths of a percent a merge stays
+inside it for weeks, and the next record takes the creep in as the new budget (#2505 re-recorded 41
+counts that had risen by up to 3.0%, and none of the rises came from a recent merge: #2507 traced
+them to #2112, #2126, #2123, #2275 and the landing of the unified core). So each push to
+`development` leaves the counts it measured, each beside the budget it was held to
+(`target/throughput/counts.json`, uploaded as the `throughput-counts` artifact for 30 days), and
+the nightly's `throughput-drift` job (`scripts/ci/throughput_drift.py`) fails when an instruction
+count stayed more than 1% off its budget, on the same side, in each of the last three counted
+pushes. The nightly report then files the issue. Allocator calls are held exactly, so they are not
+read. A record between two pushes starts the drift over, since each file has its own budget. A
+rising count is traced with the Throughput job's table on each push (the count of every row, so the
+merge that moved it is the first push whose number stepped) and `cargo xtask throughput --language
+<name>`; recover it, or record the budgets again with the reason.
+
 ## The language server's cold start
 
 The time from spawning the language server to the first diagnostics of a rule it was asked to open
@@ -237,3 +253,19 @@ None of these parsers was run here.
   Whether a generated parser's fixed cost per call (building the lexer, the parser and their caches)
   outweighs opentide's per-call floor (5 to 30 µs to parse a short query) is a hypothesis each
   language's comparison tests, not a result.
+
+## What raised the counts before #2505 recorded them
+
+#2505 re-recorded 41 counts that had risen by up to 3.0% inside the gate's tolerance. #2507 traced
+each rise to a push with the Throughput job's table (every push to `development` prints every count,
+stable to about 0.01%) and reproduced the two largest on the recording host with callgrind.
+
+| Count | Rise | Push | Verdict |
+|---|---|---|---|
+| datadog `analyze_*` | +2.6% | #2112 (editor hooks on `QueryEngine`) | Not intended: no analysis code changed, the build inlined the walk differently, and `walk_once` copied every element twice. Recovered by `walk_once` (-2.3%, and esql, kql, kuery, lucene, falco -0.5% to -2.2%) |
+| kql `parse_external` | +1.56% | #2275 (reserved words as names) | A binary search per bare name. Recovered 1.1% by skipping names that cannot be reserved; the rest is the check |
+| esql `parse_*` | +1.1% | #2126 (`clippy::string_slice`) | Intended: the checked slice replaces a panic on user text (#1946) |
+| kql `parse_*` | +0.7% | #2123 (`clippy::string_slice`) | Intended, as #2126 |
+| esql `parse_*` | +0.5% | #2020 (migration scaffolding removed) | Code layout; no code on the path changed |
+| datadog `analyze_*` | +0.4% / +0.3% | #2244 (typed AST), #2484 | Intended: the accessors step instead of collecting |
+| esql `parse_corpus`, kql `parse_external` | +0.9%, +0.2% | #1868 (the unified core landed, 5,069 commits) | Within the tolerance at the landing; not bisected inside it |
