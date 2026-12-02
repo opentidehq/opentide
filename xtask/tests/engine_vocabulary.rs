@@ -6,7 +6,7 @@
 //! names) and `crates/opentide-schema/src/python/`. No other Rust source of a
 //! crate (`crates/*/src`) names Pydantic, in code or in a comment: a comment
 //! that says "as Pydantic does" says the engine copies it. Say "the retired
-//! Python models" for what the oracle tests compare with.
+//! Python models" for what the recorded comparison tables hold.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};

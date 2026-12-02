@@ -1,8 +1,7 @@
 //! Field types of the configuration models that carry a constraint or a
 //! pre-validation step, each reporting an error kind ([`ErrorKind`]) and a
-//! message, in the wording of the retired Python models, which the CLI prints
-//! as is (the SDK's `ValidationError.errors()` maps the kind in
-//! `crate::python`).
+//! message, which the CLI prints as is (the SDK's `ValidationError.errors()`
+//! maps the kind in `crate::python`).
 
 use std::borrow::Cow;
 use std::sync::OnceLock;

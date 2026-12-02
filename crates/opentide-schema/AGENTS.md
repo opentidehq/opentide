@@ -20,7 +20,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
 
 | Path | What |
 | --- | --- |
-| `src/keys.rs` | The 22 `tide.*` keys as constants, each with where the retired Python models sets it (`Origin`) |
+| `src/keys.rs` | The 22 `tide.*` keys as constants, each with where the retired Python models set it (`Origin`) |
 | `src/error.rs` | `SchemaError`, `ErrorKind` (opentide's own codes: `ExpectedType`, `ValueRule`, `name()`) and `code(Surface)` (the CLI's code) |
 | `src/pins.rs` | `Pins`: the contracts a revision pins, by field path (`contract`) and by vocabulary (`version`), garde's context; `PinTable`: every revision's, from `src/opentide/data/pins/*.toml` (`bundled`) |
 | `src/platforms.rs` | The platform registry (R0): `PLATFORMS`, one row per built-in platform (identifier, label, configuration name, model class, `ExternalId`, deploy/offline/live-check/query-runner capabilities, runner and offline languages, query-file suffixes, a rank per `Order`); `ordered(Order)` (a constant), `ids_where`, `select`, `get`. Every crate reads its platform lists from it: adding a platform is a row here plus its modules |
@@ -54,7 +54,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
 
 ## Invariants
 
-- The retired Python models in `src/opentide/models` at the frozen tag are the retired Python models. A model here is
+- The models of the retired Python SDK (`src/opentide/models` at the frozen tag) are what a model here is held to: a model here is
   the same shape: field names, serialised names, order, optional and defaulted fields, closure,
   constraints, metadata keys. A difference is deliberate, with its `CHANGELOG.md` entry, or a bug
   (the approved-diffs ledger was retired with the Python models' recordings, #1142).
@@ -69,7 +69,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
   classes they were compared with left in UC-6.2 (#841).
 - A `tide.*` key keeps its name and value: `#[schemars(extend("tide.…" = …))]`, and the key is in
   `keys::ALL`. A new key is a new row in the ADR's table and in `keys.rs` (`tests/adr.rs` checks).
-- Identifiers stay `String`, checked where the retired Python models checks them (`invalid_uuid` is a workspace
+- Identifiers stay `String`, checked where the retired Python models checked them (`invalid_uuid` is a workspace
   check, not a schema error).
 - Errors are `SchemaError`; codes are the CLI's, as constants (`error::codes`, which re-exports
   `opentide_core::codes::SCHEMA_VALIDATION`): never mint one, never a second string at a call site.
@@ -78,8 +78,8 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
   Python SDK needs spelled otherwise, `ValidationError.errors()`'s `type`, is mapped in
   `src/python.rs` (`sdk_error_type`), the one table, and nowhere else; a new code is a new arm there
   (the match is exhaustive). `xtask/tests/engine_vocabulary.rs` fails on the word "pydantic" in
-  `crates/*/src` outside `python.rs` and `python/`. The oracle comparisons (`tests/oracle/`) read the
-  types through that table. The messages are still the retired Python models' wording
+  `crates/*/src` outside `python.rs` and `python/`. The recorded comparison tables (`tests/oracle/`) are read
+  through that table. The messages are still the retired Python models' wording
   (`from_node::messages`, `configuration::types`, `objects::checks`): moving them to opentide's own
   is the open part of #2486, and a new message is written in opentide's words.
 - No `std::fs` in `src/` (`scripts/engine/check-io-free.sh`). The derives compile for wasm32.
@@ -87,7 +87,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
   one differs from the retired Python models', the difference was reviewed when `vocab diff` ran (retired, #1142).
   Accepted values and validity never differ.
 - YAML is YAML 1.2, read by the saphyr crates; never re-implement a YAML 1.1 rule to match the
-  oracle. A case where the retired Python models reads YAML differently names a `[[difference]]` in
+  oracle. A case where the retired Python models read YAML differently names a `[[difference]]` in
   `tests/oracle/yaml_cases.toml` (reason, CHANGELOG lead); `YAML.md` shows them all.
 - Configuration TOML is read by `toml_edit` (TOML 1.0), never by a hand-written parser; a case of
   `tests/oracle/config_cases.toml` where the result differs from the retired Python models names its
@@ -98,7 +98,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
 - A validator is written once (`objects::checks`) and run by both hosts: the structural
   conversion (`#[from_node(with = ...)]`, so its error sits among the others in the retired Python models' order)
   and garde (`#[garde(custom(...))]`).
-- A platform block's checks are the retired Python models', with its messages: a before-validator's codes are
+- A platform block's checks are the retired Python models', with their messages: a before-validator's codes are
   judged on the raw block in the retired Python models' terms (Python's truthiness, `isinstance(x, int)` taking
   a boolean) and reported as one `value_error` on the block (`<Model> validation failed with
   code(s): a, b`); a block without `status` is left to "Field required". A case of
@@ -143,7 +143,7 @@ cargo xtask codegen --check                                # the committed artif
 
 `tests/python.rs` embeds CPython: it links the shared libpython of `PYO3_PYTHON` (or `python3`),
 which must be 3.11 or later; put its `LIBDIR` on `LD_LIBRARY_PATH` if the loader cannot find it.
-The retired Python models tables are regenerated with the retired Python models' interpreter (opentide 0.28.1's wheel):
+The tables of the retired Python models are regenerated with their interpreter (opentide 0.28.1's wheel):
 `<oracle python> tests/oracle/yaml_table.py`, `from_node_table.py` and `objects_table.py`; after a change to what the
 loader reads, `UPDATE_YAML_TABLE=1 cargo test -p opentide-schema --test yaml_table` rewrites
 `YAML.md`. After an intended schema change, `cargo insta review`; after a compiler message change,
