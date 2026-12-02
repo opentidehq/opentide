@@ -64,7 +64,8 @@ fn compiled(status: &str, name: Option<&str>) -> (compile::FalcoRule, Vec<u8>, S
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();

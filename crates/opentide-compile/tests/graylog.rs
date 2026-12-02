@@ -46,13 +46,16 @@ fn workspace(rule: &str) -> Workspace {
 }
 
 /// The fixture tenant (`tenant.toml`), as the compiler reads a tenant.
-fn tenant() -> Json {
-    let node = opentide_schema::configuration::toml::parse(&fixture("tenant.toml")).unwrap();
-    let tenants = Json::from_node(&node);
-    match tenants.get("tenants") {
-        Some(Json::Array(tenants)) => tenants[0].clone(),
-        _ => panic!("tenant.toml has a tenant"),
-    }
+fn tenant() -> opentide_compile::config::Tenant {
+    let table: Json = {
+        let node = opentide_schema::configuration::toml::parse(&fixture("tenant.toml")).unwrap();
+        let tenants = Json::from_node(&node);
+        match tenants.get("tenants") {
+            Some(Json::Array(tenants)) => tenants[0].clone(),
+            _ => panic!("tenant.toml has a tenant"),
+        }
+    };
+    opentide_compile::config::Tenant::from_json(&table).unwrap()
 }
 
 fn uuid_of(rule: &str) -> String {
@@ -65,21 +68,20 @@ fn uuid_of(rule: &str) -> String {
 fn compiled(
     rule: &str,
     version: Version,
-    tenant: Option<&Json>,
+    tenant: Option<&opentide_compile::config::Tenant>,
 ) -> Result<CompiledDefinition, (String, String)> {
     let workspace = workspace(rule);
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", &uuid_of(rule)).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
     let setup = tenant.and_then(graylog::tenant_setup);
-    let name = tenant
-        .and_then(|tenant| tenant.get("name"))
-        .and_then(Json::as_str);
+    let name = tenant.map(|tenant| tenant.name.as_str());
     compile_definition(&cx, &rule, version, setup, name)
         .map_err(|error| (error.code.as_str().to_owned(), error.reason))
 }
@@ -377,7 +379,8 @@ fn a_duration_past_the_deployable_bound_refuses_the_rule() {
         let owned = Owned::new(
             &Vocabularies::bundled(),
             &workspace.configuration().resolved,
-        );
+        )
+        .unwrap();
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let object = index.get("rule", &uuid_of(&rule)).unwrap();
@@ -426,7 +429,8 @@ fn error_of(rule: &str) -> opentide_compile::CompileError {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", &uuid_of(rule)).unwrap();
@@ -540,9 +544,7 @@ fn a_value_the_check_refuses_compiles_and_text_is_kept() {
 #[test]
 fn tags_are_normalised_unique_and_capped() {
     let mut tenant = tenant();
-    if let Json::Object(object) = &mut tenant
-        && let Some(Json::Object(setup)) = object.get_mut("setup")
-    {
+    if let Some(setup) = tenant.setup.as_object_mut() {
         setup.insert("tags".into(), "extra".into());
     }
     let many: Vec<String> = (0..80).map(|n| format!("t{n}")).collect();
@@ -725,7 +727,8 @@ fn preview_entry(rule: &str, tenants: &[&str]) -> serde_json::Value {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", &uuid_of(rule)).unwrap();

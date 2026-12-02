@@ -194,7 +194,12 @@ impl Workspace {
         if let Some(platform) = &options.platform {
             crate::workspace::known_platform(platform)?;
         }
-        let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved);
+        let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved).map_err(
+            |error| Error::Configuration {
+                code: "configuration_invalid",
+                message: error.to_string(),
+            },
+        )?;
         let request = Request {
             strategies: options
                 .strategies

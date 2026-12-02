@@ -46,7 +46,8 @@ fn run(workspace: &Workspace, request: Request, set: &[&str]) -> Outcome {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let changed =
         |_: &std::path::Path, _: &str| -> Result<(Scope, Option<String>), dry_run::ScopeError> {
             Err("no git here".to_owned().into())
@@ -493,7 +494,7 @@ fn a_scope_failure_stops_the_run_with_its_own_exit_code() {
             &defender(""),
         ),
     )]);
-    let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved);
+    let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved).unwrap();
     let run_with = |exit_code: i32| {
         let changed = move |_: &std::path::Path,
                             _: &str|

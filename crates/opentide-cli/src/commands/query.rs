@@ -443,16 +443,16 @@ fn configured(cx: &Context<'_>, platform: &str) -> (Vec<Configured>, String) {
     let Ok(workspace) = open(options) else {
         return (Vec::new(), shown);
     };
-    let config = opentide_compile::Json::from_node(&workspace.configuration().resolved.tree);
+    // A configuration that does not load names no tenant: the command reports
+    // that none is configured, and `opentide validate` names the key.
+    let config =
+        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
+            .unwrap_or_default();
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))
-        .into_iter()
+        .iter()
         .map(|tenant| Configured {
-            name: opentide_compile::deploy::tenant_name(tenant).to_owned(),
-            setup: tenant
-                .get("setup")
-                .and_then(opentide_compile::Json::as_object)
-                .cloned()
-                .unwrap_or_default(),
+            name: tenant.name.clone(),
+            setup: tenant.setup.as_object().cloned().unwrap_or_default(),
         })
         .collect();
     crate::app::release(workspace);

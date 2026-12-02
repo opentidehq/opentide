@@ -344,7 +344,7 @@ pub(crate) struct Sent {
 #[derive(Debug)]
 pub(crate) struct Batch {
     pub(crate) tenant: Configured,
-    pub(crate) table: CJson,
+    pub(crate) table: opentide_compile::config::Tenant,
     pub(crate) rules: Vec<Sent>,
 }
 
@@ -405,7 +405,8 @@ fn promoted(
     let owned = opentide_compile::Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .map_err(|error| error.to_string())?;
     let Ok(runs) = run_strategies(args, platform, &owned) else {
         return Ok(None);
     };
@@ -458,10 +459,19 @@ fn promoted(
 /// A platform's check with a workspace: the strategies, the rules
 /// selected, their tenants, then the check and its result.
 fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Context<'_>) -> Live {
-    let owned = opentide_compile::Owned::new(
+    let owned = match opentide_compile::Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    ) {
+        Ok(owned) => owned,
+        Err(error) => {
+            return Live::of(failed(
+                Some(platform),
+                &error.to_string(),
+                ExitCode::Failure,
+            ));
+        }
+    };
     let runs = match run_strategies(args, platform, &owned) {
         Ok(runs) => runs,
         Err(result) => return Live::of(*result),
@@ -479,7 +489,10 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
     let Some(uuids) = selection.platforms.get(platform) else {
         return Live::of(nothing_selected(platform, &enabled, &runs, label));
     };
-    let tables = opentide_compile::plan::tenants(config, &PlatformKey::new(platform));
+    let tables: Vec<&opentide_compile::config::Tenant> =
+        opentide_compile::plan::tenants(config, &PlatformKey::new(platform))
+            .iter()
+            .collect();
     if tables.is_empty() {
         return Live::of(no_tenants(platform));
     }
@@ -695,16 +708,12 @@ fn no_tenants(platform: &str) -> CommandResult {
 }
 
 /// Each tenant table's name and setup.
-fn configured_tenants(tables: &[&CJson]) -> Vec<Configured> {
+fn configured_tenants(tables: &[&opentide_compile::config::Tenant]) -> Vec<Configured> {
     tables
         .iter()
         .map(|table| Configured {
-            name: opentide_compile::deploy::tenant_name(table).to_owned(),
-            setup: table
-                .get("setup")
-                .and_then(CJson::as_object)
-                .cloned()
-                .unwrap_or_default(),
+            name: table.name.clone(),
+            setup: table.setup.as_object().cloned().unwrap_or_default(),
         })
         .collect()
 }
@@ -750,14 +759,11 @@ fn no_tenant_reached(
 
 /// The platform's configured display name (`[platforms.<p>.platform] name`),
 /// or its key.
-fn system_name(config: &CJson, platform: &str) -> String {
+fn system_name(config: &opentide_compile::config::Config, platform: &str) -> String {
     config
-        .get("platforms")
-        .and_then(|platforms| platforms.get(platform))
-        .and_then(|table| table.get("platform"))
-        .and_then(|block| block.get("name"))
-        .filter(|name| name.is_filled())
-        .map_or_else(|| platform.to_owned(), Json::to_text)
+        .platform_name(platform)
+        .unwrap_or(platform)
+        .to_owned()
 }
 
 /// The strategies a run checked with and the queries it sends each tenant.
@@ -1075,7 +1081,7 @@ pub(crate) fn block_strategy(
 pub(crate) fn batches(
     platform: &str,
     uuids: &[String],
-    tables: &[&CJson],
+    tables: &[&opentide_compile::config::Tenant],
     runs: &[StatusStrategy],
     wide: bool,
     workspace: &Workspace,
@@ -1083,7 +1089,7 @@ pub(crate) fn batches(
 ) -> Result<Vec<Batch>, String> {
     let tenants: Vec<PlanTenant> = tables
         .iter()
-        .map(|table| PlanTenant::from_json(table))
+        .map(|table| PlanTenant::from_config(table))
         .collect();
     let key = PlatformKey::new(platform);
     let modifiers = opentide_compile::modifiers::of_platform(cx.config, &key);
@@ -1103,15 +1109,11 @@ pub(crate) fn batches(
                     .unwrap_or(0);
                 let table = tables
                     .get(position)
-                    .map_or(CJson::Null, |table| (*table).clone());
+                    .map_or_else(Default::default, |table| (*table).clone());
                 Batch {
                     tenant: Configured {
                         name: tenant.name.clone(),
-                        setup: table
-                            .get("setup")
-                            .and_then(CJson::as_object)
-                            .cloned()
-                            .unwrap_or_default(),
+                        setup: table.setup.as_object().cloned().unwrap_or_default(),
                     },
                     table,
                     rules: Vec::new(),
@@ -1127,7 +1129,7 @@ pub(crate) fn batches(
 fn batches_reach_any(
     platform: &str,
     uuids: &[String],
-    tables: &[&CJson],
+    tables: &[&opentide_compile::config::Tenant],
     wide: bool,
     workspace: &Workspace,
     cx: &opentide_compile::Context<'_>,

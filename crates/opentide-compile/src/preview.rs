@@ -14,6 +14,7 @@ use crate::compiler::{
     self, Bitdefender, Compiler, Datadog, Elastic, Exabeam, GoogleSecops, Graylog, GraylogTarget,
     Sentinel, Sysdig, TenantView,
 };
+use crate::config::Tenant;
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
@@ -68,7 +69,7 @@ pub fn compile_offline(
 pub(crate) fn graylog_request(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
     Graylog::compile(cx, rule, preview_target(tenant))
         .map(|compiled| graylog::create_request(&compiled))
@@ -76,7 +77,7 @@ pub(crate) fn graylog_request(
 
 /// What a Graylog preview compiles for: [`graylog::PREVIEW_VERSION`], since
 /// a preview asks no server, and `tenant` (none: aliases left out).
-fn preview_target(tenant: Option<&Json>) -> GraylogTarget<'_> {
+fn preview_target(tenant: Option<&Tenant>) -> GraylogTarget<'_> {
     GraylogTarget {
         version: graylog::PREVIEW_VERSION,
         tenant,
@@ -98,7 +99,7 @@ pub(crate) fn sentinel_body(
 pub(crate) fn bitdefender_request(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
     let compiled = Bitdefender::compile(cx, rule, tenant)?;
     Ok(bitdefender::request_body(
@@ -173,7 +174,7 @@ fn tenant_writes(
     platform: PlatformId,
     rule: &Rule,
     tenant: &str,
-    config: &Json,
+    config: &Tenant,
     inputs: &Inputs,
 ) -> Result<Json, CompileError> {
     match platform {
@@ -224,15 +225,16 @@ fn tenant_keys(platform: PlatformId) -> &'static [&'static str] {
 /// The tenant a dry run that reaches no tenant of `platform` compiles for:
 /// named [`PREVIEW_TENANT`], its `setup` holding each value the requests
 /// carry as its placeholder ([`tenant_keys`]) and nothing else.
-fn unreached_tenant(platform: PlatformId) -> Json {
+fn unreached_tenant(platform: PlatformId) -> Tenant {
     let mut setup = Object::new();
     for key in tenant_keys(platform) {
         setup.insert((*key).to_owned(), deploy::tenant_value(key).into());
     }
-    let mut tenant = Object::new();
-    tenant.insert("name".into(), PREVIEW_TENANT.into());
-    tenant.insert("setup".into(), Json::Object(setup));
-    Json::Object(tenant)
+    Tenant {
+        name: PREVIEW_TENANT.to_owned(),
+        setup: Json::Object(setup),
+        ..Tenant::default()
+    }
 }
 
 /// Whether `value` holds the placeholder of `key` anywhere.
@@ -264,7 +266,7 @@ fn requests_preview(
     tenants: &[String],
     known: &dyn Fn(&str) -> Option<String>,
 ) -> Json {
-    let reached: Vec<(&str, &Json)> = tenants
+    let reached: Vec<(&str, &Tenant)> = tenants
         .iter()
         .filter_map(|name| {
             deploy::tenant(cx, &platform.into(), name).map(|table| (name.as_str(), table))
@@ -386,10 +388,10 @@ fn unresolved_setup(platform: PlatformId, naming: &[&str], shown: Vec<Json>) -> 
 /// it changed: each `setup` string that names a variable (`$NAME`,
 /// `${NAME}`) is the placeholder `<tenant:KEY>`. A dry run resolves no
 /// variable, set or not: it needs no credential, and prints no secret.
-fn with_placeholders(table: &Json) -> (Json, Vec<String>) {
+fn with_placeholders(table: &Tenant) -> (Tenant, Vec<String>) {
     let mut shown = table.clone();
     let mut keys = Vec::new();
-    if let Some(setup) = shown.get_mut("setup").and_then(Json::as_object_mut) {
+    if let Some(setup) = shown.setup.as_object_mut() {
         for (key, value) in setup.iter_mut() {
             // A placeholder's NAME is lowercase letters, digits and `_`
             // (docs/cli/json-output.md), as every setup key is.
@@ -419,7 +421,7 @@ fn shown_keys<'k>(writes: &Json, keys: impl Iterator<Item = &'k str>) -> Vec<Jso
 pub(crate) fn bitdefender_tenant(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: &Json,
+    tenant: &Tenant,
     known: Option<&str>,
 ) -> Result<Json, CompileError> {
     let status = bitdefender::block_of(rule)?.status;
@@ -809,7 +811,7 @@ fn bitdefender_preview(
     tenants: &[String],
     known: &dyn Fn(&str) -> Option<String>,
 ) -> Json {
-    let configured: Vec<&Json> = tenants
+    let configured: Vec<&Tenant> = tenants
         .iter()
         .filter_map(|name| deploy::tenant(cx, &PlatformId::Bitdefender.into(), name))
         .collect();
@@ -873,7 +875,7 @@ fn exabeam_preview(
     tenants: &[String],
     known: &dyn Fn(&str) -> Option<String>,
 ) -> Json {
-    let reached: Vec<(&str, &Json)> = tenants
+    let reached: Vec<(&str, &Tenant)> = tenants
         .iter()
         .filter_map(|name| {
             deploy::tenant(cx, &PlatformId::Exabeam.into(), name)
@@ -919,7 +921,7 @@ fn sysdig_preview(
     tenants: &[String],
     known: &dyn Fn(&str) -> Option<String>,
 ) -> Json {
-    let reached: Vec<(&str, &Json)> = tenants
+    let reached: Vec<(&str, &Tenant)> = tenants
         .iter()
         .filter_map(|name| {
             deploy::tenant(cx, &PlatformId::Sysdig.into(), name).map(|table| (name.as_str(), table))
@@ -996,7 +998,7 @@ fn datadog_preview(
     tenants: &[String],
     known: &dyn Fn(&str) -> Option<String>,
 ) -> Json {
-    let reached: Vec<(&str, &Json)> = tenants
+    let reached: Vec<(&str, &Tenant)> = tenants
         .iter()
         .filter_map(|name| {
             deploy::tenant(cx, &PlatformId::Datadog.into(), name)
@@ -1079,7 +1081,7 @@ fn elastic_preview(
     tenants: &[String],
     known: &dyn Fn(&str) -> Option<String>,
 ) -> Json {
-    let reached: Vec<(&str, &Json)> = tenants
+    let reached: Vec<(&str, &Tenant)> = tenants
         .iter()
         .filter_map(|name| {
             deploy::tenant(cx, &PlatformId::Elastic.into(), name)
@@ -1127,7 +1129,7 @@ fn graylog_preview(
     tenants: &[String],
     known: &dyn Fn(&str) -> Option<String>,
 ) -> Json {
-    let found: Vec<&Json> = tenants
+    let found: Vec<&Tenant> = tenants
         .iter()
         .filter_map(|name| deploy::tenant(cx, &PlatformId::Graylog.into(), name))
         .collect();

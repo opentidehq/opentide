@@ -680,7 +680,9 @@ fn docs_phase(
     // What deploy would do with each rule: the statuses, the enabled
     // platforms, their tenants (never their credentials) and the state's ids.
     let config = opentide_compile::Json::from_node(&resolved.tree);
-    let enabled = opentide_compile::plan::enabled_with(&config, &crate::plugins::plugin_ids());
+    let typed =
+        opentide_compile::config::Config::from_tree(&config).map_err(|error| error.to_string())?;
+    let enabled = opentide_compile::plan::enabled_with(&typed, &crate::plugins::plugin_ids());
     let deployment = DeploymentFacts::read(
         &config,
         &enabled,

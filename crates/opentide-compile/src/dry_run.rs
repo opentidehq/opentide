@@ -12,6 +12,7 @@ use indexmap::IndexMap;
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::{FileSystem, Workspace};
 
+use crate::config::Config;
 use crate::json::{Json, Object};
 use crate::plan::{self, Change, PlanError, Scope, SelectOptions, Tenant};
 use crate::preview;
@@ -406,10 +407,7 @@ pub fn run(
         };
     // The commits changed no rule file: say so, rather than blame a status.
     let unchanged = reads_changes && scope.files.is_empty() && scope.nested.is_empty();
-    let enabled = plan::enabled_with(
-        &Json::from_node(&workspace.configuration().resolved.tree),
-        &request.plugins,
-    );
+    let enabled = plan::enabled_with(&owned.config, &request.plugins);
     let read = |path: &Path| plan::read_object_file(fs, path);
     let keep_deprecated = request.keep_deprecated.unwrap_or(!request.all);
     let selection = plan::select(
@@ -460,7 +458,7 @@ pub fn run(
             .skipped
             .retain(|entry| &entry.platform == platform);
     }
-    let config = Json::from_node(&workspace.configuration().resolved.tree);
+    let config = &owned.config;
     let index = workspace.index();
     let cx: Context<'_> = owned.context(index);
     let run_names: Vec<String> = runs.iter().map(|run| run.name().to_owned()).collect();
@@ -486,7 +484,7 @@ pub fn run(
                     &runs,
                     &owned.statuses,
                     workspace,
-                    &config,
+                    config,
                     is_set,
                     &request.cwd,
                 );
@@ -507,7 +505,7 @@ pub fn run(
             &runs,
             &owned.statuses,
             workspace,
-            &config,
+            config,
             is_set,
             &request.cwd,
         );
@@ -518,7 +516,7 @@ pub fn run(
         .collect();
     let tenantless: Vec<&String> = deployment
         .keys()
-        .filter(|platform| plan::tenants(&config, &PlatformKey::new(platform)).is_empty())
+        .filter(|platform| plan::tenants(config, &PlatformKey::new(platform)).is_empty())
         .collect();
     let missing: Object = tenantless
         .iter()
@@ -542,7 +540,7 @@ pub fn run(
     let (targets, unrouted) = route(
         workspace,
         owned,
-        &config,
+        config,
         &deployment,
         &tenantless,
         &runs,
@@ -673,7 +671,7 @@ pub fn run(
         &runs,
         &owned.statuses,
         workspace,
-        &config,
+        config,
         &targets
             .iter()
             .flat_map(|(platform, tenants)| {
@@ -912,7 +910,7 @@ type Routes = (
 fn route(
     workspace: &Workspace,
     owned: &Owned,
-    config: &Json,
+    config: &Config,
     deployment: &IndexMap<String, Vec<String>>,
     tenantless: &[&String],
     runs: &RunStrategies,
@@ -930,7 +928,7 @@ fn route(
         }
         let tenants: Vec<Tenant> = plan::tenants(config, &PlatformKey::new(platform))
             .into_iter()
-            .map(Tenant::from_json)
+            .map(Tenant::from_config)
             .collect();
         let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();
         for uuid in uuids {
@@ -1079,7 +1077,7 @@ fn nothing(
     runs: &[StatusStrategy],
     statuses: &strategy::Statuses,
     workspace: &Workspace,
-    config: &Json,
+    config: &Config,
     is_set: &dyn Fn(&str) -> bool,
     cwd: &Path,
 ) -> Outcome {
@@ -1145,7 +1143,7 @@ fn finish(
     runs: &[StatusStrategy],
     statuses: &strategy::Statuses,
     workspace: &Workspace,
-    config: &Json,
+    config: &Config,
     planned: &[(&str, &str)],
     is_set: &dyn Fn(&str) -> bool,
     cwd: &Path,

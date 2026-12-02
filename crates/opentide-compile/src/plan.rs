@@ -9,6 +9,7 @@ use opentide_schema::node::{Node, Value};
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::FileSystem;
 
+use crate::config::{Config, Strategies, Tenant as ConfigTenant};
 use crate::json::{Json, Object};
 use crate::rule::canonical_uuid;
 use crate::strategy::{RunStrategies, StatusError, StatusStrategy, Statuses, deploys};
@@ -115,22 +116,15 @@ pub fn nested_warning(nested: &[String], folder: &str) -> String {
 /// Whether the configuration enables *platform*: its
 /// `platforms.<platform>.platform.enabled` is the boolean `true`. An
 /// `enabled` anywhere else, such as directly under `platforms.<platform>`,
-/// does not count. The JSON twin of
+/// does not count. The twin of
 /// [`opentide_schema::configuration::resolve::platform_enabled`], for the
 /// configuration as the compiler holds it; a test keeps the two in step.
-pub fn platform_enabled(config: &Json, platform: &str) -> bool {
-    matches!(
-        config
-            .get("platforms")
-            .and_then(|platforms| platforms.get(platform))
-            .and_then(|table| table.get("platform"))
-            .and_then(|block| block.get("enabled")),
-        Some(Json::Bool(true))
-    )
+pub fn platform_enabled(config: &Config, platform: &str) -> bool {
+    config.platform_enabled(platform)
 }
 
 /// The platforms the configuration enables, in [`PLATFORMS`] order.
-pub fn enabled(config: &Json) -> Vec<String> {
+pub fn enabled(config: &Config) -> Vec<String> {
     PLATFORMS
         .iter()
         .filter(|platform| platform_enabled(config, platform))
@@ -141,7 +135,7 @@ pub fn enabled(config: &Json) -> Vec<String> {
 /// The platforms the configuration enables: the built-in ones
 /// ([`enabled`]), then each of *plugins* (the platform plugins the run can
 /// reach, UC-4.5b) whose `[platform] enabled` is true, in *plugins*' order.
-pub fn enabled_with(config: &Json, plugins: &[String]) -> Vec<String> {
+pub fn enabled_with(config: &Config, plugins: &[String]) -> Vec<String> {
     let mut platforms = enabled(config);
     platforms.extend(
         plugins
@@ -154,18 +148,8 @@ pub fn enabled_with(config: &Json, plugins: &[String]) -> Vec<String> {
 }
 
 /// A platform's configured tenants, as the file holds them.
-pub fn tenants<'c>(config: &'c Json, platform: &PlatformKey) -> Vec<&'c Json> {
-    match config
-        .get("platforms")
-        .and_then(|platforms| platforms.get(platform.as_str()))
-        .and_then(|table| table.get("tenants"))
-    {
-        Some(Json::Array(items)) => items
-            .iter()
-            .filter(|item| item.as_object().is_some())
-            .collect(),
-        _ => Vec::new(),
-    }
+pub fn tenants<'c>(config: &'c Config, platform: &PlatformKey) -> &'c [ConfigTenant] {
+    config.tenants(platform.as_str())
 }
 
 /// A rule block a run left out because no run strategy deploys its status.
@@ -579,30 +563,27 @@ pub struct Tenant {
 }
 
 impl Tenant {
-    /// The tenant a configuration table describes.
-    pub fn from_json(tenant: &Json) -> Self {
-        let name = match tenant.get("name") {
-            Some(Json::Str(name)) => name.clone(),
-            Some(other) => other.to_compact(),
-            None => String::new(),
-        };
-        let strategies = match tenant.get("strategies") {
-            Some(Json::Array(items)) => crate::strategy::DEPLOYABLE
+    /// The plan's view of a configured tenant.
+    ///
+    /// A list of `strategies` limits the tenant to those it names; one
+    /// strategy written as a string, as the model allows, has always left
+    /// the tenant every deployable one (#2494 keeps that).
+    pub fn from_config(tenant: &ConfigTenant) -> Self {
+        let strategies = match &tenant.strategies {
+            Strategies::List(items) => crate::strategy::DEPLOYABLE
                 .into_iter()
                 .filter(|strategy| {
-                    items.iter().any(|item| {
-                        item.as_str()
-                            .is_some_and(|text| text.trim().eq_ignore_ascii_case(strategy.name()))
-                    })
+                    items
+                        .iter()
+                        .any(|text| text.trim().eq_ignore_ascii_case(strategy.name()))
                 })
                 .collect(),
-            _ => crate::strategy::DEPLOYABLE.to_vec(),
+            Strategies::Unset | Strategies::One(_) => crate::strategy::DEPLOYABLE.to_vec(),
         };
-        let manual = matches!(tenant.get("manual"), Some(Json::Bool(true)));
         Self {
-            name,
+            name: tenant.name.clone(),
             strategies,
-            manual,
+            manual: tenant.manual,
         }
     }
 
@@ -851,14 +832,11 @@ pub const ALLOW_BULK_ENV: &str = "OPENTIDE_ALLOW_BULK";
 /// `deployment.max_changed_rules` of the configuration, or the default when it
 /// sets none (or something that is not a whole number from 0). `0` is no
 /// limit.
-pub fn max_changed_rules(config: &Json) -> usize {
+pub fn max_changed_rules(config: &Config) -> usize {
     let default = usize::try_from(DEFAULT_MAX_CHANGED_RULES).unwrap_or_default();
-    // `deployment.toml`'s `[deployment]` table: the file's key, then the table's.
     config
-        .get("deployment")
-        .and_then(|file| file.get("deployment"))
-        .and_then(|settings| settings.get("max_changed_rules"))
-        .and_then(Json::as_i64)
+        .deployment
+        .max_changed_rules
         .map_or(default, |limit| usize::try_from(limit).unwrap_or(default))
 }
 
@@ -1034,17 +1012,17 @@ pub fn env_reference(value: &str) -> Option<&str> {
 /// the plan sends nothing to (another strategy's, another platform's) needs
 /// none.
 pub fn unset_variables(
-    config: &Json,
+    config: &Config,
     planned: &[(&str, &str)],
     is_set: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for (platform, name) in planned {
         for tenant in tenants(config, &PlatformKey::new(platform)) {
-            if tenant.get("name").and_then(Json::as_str) != Some(*name) {
+            if tenant.name != *name {
                 continue;
             }
-            let Some(Json::Object(setup)) = tenant.get("setup") else {
+            let Json::Object(setup) = &tenant.setup else {
                 continue;
             };
             for value in setup.values() {
@@ -1108,33 +1086,40 @@ mod tests {
         }
     }
 
+    /// The configuration of the YAML `yaml`, as the tree resolves.
+    fn config(yaml: &str) -> Config {
+        Config::from_tree(&json(yaml)).unwrap()
+    }
+
     /// The limit is the configuration's, 50 when it names none, and an unusable
-    /// value is not read as "no limit".
+    /// value is not read as "no limit": the configuration does not load.
     #[test]
     fn the_bulk_limit_is_the_configurations_and_fifty_without_one() {
-        assert_eq!(max_changed_rules(&json("statuses: []\n")), 50);
+        assert_eq!(max_changed_rules(&config("statuses: []\n")), 50);
         assert_eq!(
-            max_changed_rules(&json("deployment: {deployment: {max_changed_rules: 7}}\n")),
+            max_changed_rules(&config(
+                "deployment: {deployment: {max_changed_rules: 7}}\n"
+            )),
             7
         );
         assert_eq!(
-            max_changed_rules(&json("deployment: {deployment: {max_changed_rules: 0}}\n")),
+            max_changed_rules(&config(
+                "deployment: {deployment: {max_changed_rules: 0}}\n"
+            )),
             0
         );
         assert_eq!(
-            max_changed_rules(&json("deployment: {deployment: {}}\n")),
+            max_changed_rules(&config("deployment: {deployment: {}}\n")),
             50
         );
-        assert_eq!(
-            max_changed_rules(&json("deployment: {deployment: {max_changed_rules: -3}}\n")),
-            50
-        );
-        assert_eq!(
-            max_changed_rules(&json(
-                "deployment: {deployment: {max_changed_rules: many}}\n"
-            )),
-            50
-        );
+        for unusable in ["-3", "many"] {
+            let error = Config::from_tree(&json(&format!(
+                "deployment: {{deployment: {{max_changed_rules: {unusable}}}}}\n"
+            )))
+            .unwrap_err();
+            assert_eq!(error.file, "deployment.toml");
+            assert_eq!(error.key, "deployment.max_changed_rules");
+        }
     }
 
     /// The count is per platform and tenant: the same tenant name on two
@@ -1309,9 +1294,11 @@ mod tests {
 
     #[test]
     fn tenants_take_the_rules_their_strategies_deploy() {
-        let preview = Tenant::from_json(&json("{name: p, strategies: [preview]}"));
-        let release = Tenant::from_json(&json("{name: r, strategies: [' RELEASE ']}"));
-        let manual = Tenant::from_json(&json("{name: m, manual: true}"));
+        let tenant =
+            |yaml: &str| Tenant::from_config(&ConfigTenant::from_json(&json(yaml)).unwrap());
+        let preview = tenant("{name: p, strategies: [preview]}");
+        let release = tenant("{name: r, strategies: [' RELEASE ']}");
+        let manual = tenant("{name: m, manual: true}");
         assert_eq!(manual.strategies, vec![Preview, Release]);
         let all = [preview, release, manual];
         let names = |found: Vec<&Tenant>| found.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
@@ -1458,7 +1445,7 @@ mod tests {
             &["platforms"],
         );
         for resolved in [by_systems, by_platforms] {
-            let config = Json::from_node(&resolved.tree);
+            let config = Config::from_tree(&Json::from_node(&resolved.tree)).unwrap();
             let model: Vec<&str> = resolved
                 .enabled_platforms()
                 .into_iter()
@@ -1476,8 +1463,11 @@ mod tests {
 
     #[test]
     fn a_plugins_platform_is_planned_when_enabled_and_its_id_read_from_state() {
-        let config: Json = serde_json::from_str(
-            r#"{"platforms": {"acme": {"platform": {"enabled": true}}, "other": {"platform": {"enabled": false}}, "sentinel": {"platform": {"enabled": true}}}}"#,
+        let config = Config::from_tree(
+            &serde_json::from_str::<Json>(
+                r#"{"platforms": {"acme": {"platform": {"enabled": true}}, "other": {"platform": {"enabled": false}}, "sentinel": {"platform": {"enabled": true}}}}"#,
+            )
+            .unwrap(),
         )
         .unwrap();
         let plugins = ["other".to_owned(), "acme".to_owned(), "sentinel".to_owned()];

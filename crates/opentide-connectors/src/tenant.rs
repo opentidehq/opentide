@@ -11,8 +11,9 @@
 
 use std::collections::BTreeMap;
 
+use opentide_compile::config::Config;
 use opentide_core::json::{Json, Object};
-use opentide_schema::platforms::{PlatformId, PlatformKey};
+use opentide_schema::platforms::PlatformId;
 
 use crate::credentials::{self, Credential, Mode, Origin};
 use crate::error::ConnectorError;
@@ -203,22 +204,16 @@ impl Tenant {
     }
 }
 
-/// The tenants *config* (a workspace's resolved configuration, as
-/// `opentide_compile::Json`) lists for *platform*, in file order: each one's
-/// `name` and its `setup` table as written, ready for [`Tenant::from_setup`].
-pub fn configured(config: &Json, platform: &str) -> Vec<(String, Object)> {
-    opentide_compile::plan::tenants(config, &PlatformKey::new(platform))
-        .into_iter()
+/// The tenants *config* (a workspace's resolved configuration) lists for
+/// *platform*, in file order: each one's `name` and its `setup` table as
+/// written, ready for [`Tenant::from_setup`].
+pub fn configured(config: &Config, platform: &str) -> Vec<(String, Object)> {
+    config
+        .tenants(platform)
+        .iter()
         .map(|tenant| {
-            let setup = tenant
-                .get("setup")
-                .and_then(Json::as_object)
-                .cloned()
-                .unwrap_or_default();
-            (
-                opentide_compile::deploy::tenant_name(tenant).to_owned(),
-                setup,
-            )
+            let setup = tenant.setup.as_object().cloned().unwrap_or_default();
+            (tenant.name.clone(), setup)
         })
         .collect()
 }

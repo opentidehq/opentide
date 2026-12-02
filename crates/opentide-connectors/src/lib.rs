@@ -380,11 +380,11 @@ mod tests {
             r#"{"platforms": {"splunk": {"tenants": [
                 {"name": "prod", "setup": {"url": "$SPLUNK_URL", "port": 8089, "ssl": false,
                  "index": ["main", 3], "nested": {"a": 1}, "none": null, "ratio": 0.5}},
-                {"name": "lab"},
-                "not a table"
+                {"name": "lab"}
             ]}}}"#,
         )
         .expect("JSON");
+        let config = opentide_compile::config::Config::from_tree(&config).unwrap();
         let tenants = super::tenant::configured(&config, "splunk");
         let names: Vec<&str> = tenants.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["prod", "lab"]);
@@ -427,6 +427,7 @@ mod tests {
             }}]}}}"#,
         )
         .expect("JSON");
+        let config = opentide_compile::config::Config::from_tree(&config).unwrap();
         let tenants = super::tenant::configured(&config, "splunk");
         let (name, setup) = &tenants[0];
         assert!(setup.contains_key("unset"), "the null is kept: {setup:?}");

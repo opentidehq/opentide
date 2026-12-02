@@ -1,0 +1,344 @@
+//! The resolved configuration as the compiler and the deploy hold it: typed,
+//! read once (#2494).
+//!
+//! `opentide-schema` resolves the workspace's configuration files into one
+//! tree (`deployment`, `platforms.<id>`, ...). [`Config::from_tree`] reads the
+//! parts a compile and a deploy use from it, each key through `Deserialize`,
+//! so a file that holds a key of the wrong type is refused when the
+//! configuration is loaded, naming the file and the key
+//! ([`ConfigError`]), not by whichever reader first trips on it.
+//!
+//! What is read is the structure the readers rely on:
+//!
+//! - `deployment.toml`: `default_responders`, `[deployment] max_changed_rules`
+//!   and `[promotion]`;
+//! - each platform file: `[platform] enabled`, the `[[tenants]]` (`name`,
+//!   `strategies`, `manual` and `setup`) and the `[[modifiers]]`.
+//!
+//! `setup` stays an open document ([`Tenant::setup`]) and a modifier stays a
+//! document applied to rule data ([`crate::modifiers`]), so a platform's own
+//! keys, a plugin's and a key added later keep working. A key this model does
+//! not name is left to `opentide validate`'s `schema` check, which holds the
+//! full models: a platform file with an unknown key loads.
+
+use indexmap::IndexMap;
+use serde::Deserialize;
+
+use crate::json::{Json, Object};
+
+/// A configuration that does not load: the file and the key that are wrong
+/// and what is wrong with the value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{file}: {key}: {message}")]
+pub struct ConfigError {
+    /// The file, as `opentide validate` names it (`deployment.toml`,
+    /// `platforms/splunk.toml`).
+    pub file: String,
+    /// The key, from the file's root (`tenants.1.setup`).
+    pub key: String,
+    /// What is wrong with the value.
+    pub message: String,
+}
+
+/// The `strategies` of a tenant, as the file holds them (`Strategies` of
+/// `opentide-schema`: a list, or one strategy).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Strategies {
+    /// The tenant sets none: it accepts every deployable strategy.
+    #[default]
+    Unset,
+    /// One strategy, as `strategies = "PREVIEW"`.
+    One(String),
+    /// A list.
+    List(Vec<String>),
+}
+
+/// One `[[tenants]]` entry of a platform file.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Tenant {
+    /// `name`: what a rule's platform block lists under `tenants`.
+    pub name: String,
+    /// `description`: what the tenant is; empty when it has none.
+    pub description: String,
+    /// `strategies`.
+    pub strategies: Strategies,
+    /// `manual`: only rules that list the tenant reach it.
+    pub manual: bool,
+    /// `setup`, as the file holds it: connection settings, open (a
+    /// platform's own keys, a plugin's); [`Json::Null`] when the tenant has
+    /// none.
+    pub setup: Json,
+}
+
+impl Tenant {
+    /// A tenant read from its table, as it is under `platforms.<id>.tenants`
+    /// (the configuration's JSON), for a caller that builds one outside a
+    /// configuration file: a `name` it leaves out is empty.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] (file `<tenant>`) when a key has the wrong type.
+    pub fn from_json(table: &Json) -> Result<Self, ConfigError> {
+        tenant("<tenant>", "", table, false)
+    }
+
+    /// A `setup` value at `key`, unless it is absent or `null`.
+    pub fn setup_value(&self, key: &str) -> Option<&Json> {
+        self.setup.get(key).filter(|value| !value.is_null())
+    }
+}
+
+/// `[promotion]` of `deployment.toml`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Promotion {
+    /// `enabled`.
+    pub enabled: bool,
+    /// `promotion_target`, as set: a status name, or whatever else the file
+    /// holds (an event reports it when the target is not a configured
+    /// status); [`Json::Null`] when unset.
+    pub target: Json,
+}
+
+/// What a compile and a deploy read of `deployment.toml`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Deployment {
+    /// `default_responders`.
+    pub default_responders: String,
+    /// `[deployment] max_changed_rules`, when the file sets it.
+    pub max_changed_rules: Option<u64>,
+    /// `[promotion]`.
+    pub promotion: Promotion,
+}
+
+/// One platform file (`platforms/<id>.toml`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Platform {
+    /// `[platform] enabled`.
+    pub enabled: bool,
+    /// `[platform] name`: the platform's display name, when the file sets
+    /// one.
+    pub name: Option<String>,
+    /// The `[[tenants]]`, in the file's order.
+    pub tenants: Vec<Tenant>,
+    /// The `[[modifiers]]`: documents applied to a rule's block
+    /// ([`crate::modifiers`]).
+    pub modifiers: Vec<Json>,
+}
+
+/// The resolved configuration, typed.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Config {
+    /// `deployment.toml`.
+    pub deployment: Deployment,
+    /// The platform files by identifier, in the tree's order.
+    pub platforms: IndexMap<String, Platform>,
+}
+
+impl Config {
+    /// The configuration of the resolved tree `tree` (its JSON).
+    ///
+    /// A key that is missing is the default; a key the model does not name
+    /// is not read.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] for the first key of the wrong type, in the order
+    /// `deployment.toml`, then the platform files.
+    pub fn from_tree(tree: &Json) -> Result<Self, ConfigError> {
+        let mut config = Self::default();
+        if let Some(file) = tree.get("deployment") {
+            config.deployment = deployment(file)?;
+        }
+        if let Some(Json::Object(platforms)) = tree.get("platforms") {
+            for (id, file) in platforms {
+                config.platforms.insert(id.clone(), platform(id, file)?);
+            }
+        }
+        Ok(config)
+    }
+
+    /// The configuration of a resolved workspace.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] as [`Config::from_tree`].
+    pub fn from_resolved(
+        resolved: &opentide_schema::configuration::resolve::Resolved,
+    ) -> Result<Self, ConfigError> {
+        Self::from_tree(&Json::from_node(&resolved.tree))
+    }
+
+    /// The platform's file, when the configuration has one.
+    pub fn platform(&self, id: &str) -> Option<&Platform> {
+        self.platforms.get(id)
+    }
+
+    /// Whether the configuration enables `id`: its
+    /// `platforms.<id>.platform.enabled` is `true`. An `enabled` anywhere
+    /// else does not count.
+    pub fn platform_enabled(&self, id: &str) -> bool {
+        self.platform(id).is_some_and(|platform| platform.enabled)
+    }
+
+    /// The platform's display name (`[platform] name`) when the file sets a
+    /// non-empty one.
+    pub fn platform_name(&self, id: &str) -> Option<&str> {
+        self.platform(id)
+            .and_then(|platform| platform.name.as_deref())
+            .filter(|name| !name.is_empty())
+    }
+
+    /// The platform's configured tenants, in their order.
+    pub fn tenants(&self, id: &str) -> &[Tenant] {
+        self.platform(id)
+            .map_or(&[][..], |platform| platform.tenants.as_slice())
+    }
+
+    /// The platform's `[[modifiers]]`.
+    pub fn modifiers(&self, id: &str) -> &[Json] {
+        self.platform(id)
+            .map_or(&[][..], |platform| platform.modifiers.as_slice())
+    }
+}
+
+/// `value` read as `T`, or the error naming `file` and `key`.
+fn read<'de, T: Deserialize<'de>>(
+    file: &str,
+    key: &str,
+    value: &'de Json,
+) -> Result<T, ConfigError> {
+    T::deserialize(value).map_err(|error| ConfigError {
+        file: file.to_owned(),
+        key: key.to_owned(),
+        message: error.to_string(),
+    })
+}
+
+/// The member `name` of `table`, unless absent or `null` (TOML has no
+/// `null`; a file read as JSON never holds one for a key it sets).
+fn member<'j>(table: &'j Object, name: &str) -> Option<&'j Json> {
+    table.get(name).filter(|value| !value.is_null())
+}
+
+/// `table` as an object, or the error naming `key`.
+fn object<'j>(file: &str, key: &str, table: &'j Json) -> Result<&'j Object, ConfigError> {
+    table.as_object().ok_or_else(|| ConfigError {
+        file: file.to_owned(),
+        key: key.to_owned(),
+        message: format!("expected a table, found {}", describe(table)),
+    })
+}
+
+/// A value's kind, as a message names it.
+fn describe(value: &Json) -> &'static str {
+    match value {
+        Json::Null => "null",
+        Json::Bool(_) => "a boolean",
+        Json::Int(_) | Json::UInt(_) => "an integer",
+        Json::Float(_) => "a float",
+        Json::Str(_) => "a string",
+        Json::Array(_) => "an array",
+        Json::Object(_) => "a table",
+    }
+}
+
+/// `prefix` and `name`, joined as a key.
+fn path(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{prefix}.{name}")
+    }
+}
+
+fn deployment(file: &Json) -> Result<Deployment, ConfigError> {
+    const FILE: &str = "deployment.toml";
+    let table = object(FILE, "", file)?;
+    let mut out = Deployment::default();
+    if let Some(value) = member(table, "default_responders") {
+        out.default_responders = read(FILE, "default_responders", value)?;
+    }
+    if let Some(value) = member(table, "deployment") {
+        let settings = object(FILE, "deployment", value)?;
+        if let Some(limit) = member(settings, "max_changed_rules") {
+            out.max_changed_rules = Some(read(FILE, "deployment.max_changed_rules", limit)?);
+        }
+    }
+    if let Some(value) = member(table, "promotion") {
+        let promotion = object(FILE, "promotion", value)?;
+        if let Some(enabled) = member(promotion, "enabled") {
+            out.promotion.enabled = read(FILE, "promotion.enabled", enabled)?;
+        }
+        if let Some(target) = member(promotion, "promotion_target") {
+            out.promotion.target = target.clone();
+        }
+    }
+    Ok(out)
+}
+
+fn platform(id: &str, file: &Json) -> Result<Platform, ConfigError> {
+    let name = format!("platforms/{id}.toml");
+    let table = object(&name, "", file)?;
+    let mut out = Platform::default();
+    if let Some(value) = member(table, "platform") {
+        let identity = object(&name, "platform", value)?;
+        if let Some(enabled) = member(identity, "enabled") {
+            out.enabled = read(&name, "platform.enabled", enabled)?;
+        }
+        if let Some(display) = member(identity, "name") {
+            out.name = Some(read(&name, "platform.name", display)?);
+        }
+    }
+    if let Some(value) = member(table, "tenants") {
+        let items: Vec<Json> = read(&name, "tenants", value)?;
+        for (position, item) in items.iter().enumerate() {
+            out.tenants
+                .push(tenant(&name, &format!("tenants.{position}"), item, true)?);
+        }
+    }
+    if let Some(value) = member(table, "modifiers") {
+        let items: Vec<Json> = read(&name, "modifiers", value)?;
+        for (position, item) in items.iter().enumerate() {
+            object(&name, &format!("modifiers.{position}"), item)?;
+        }
+        out.modifiers = items;
+    }
+    Ok(out)
+}
+
+fn tenant(file: &str, key: &str, item: &Json, named: bool) -> Result<Tenant, ConfigError> {
+    let table = object(file, key, item)?;
+    let mut out = Tenant::default();
+    match member(table, "name") {
+        Some(value) => out.name = read(file, &path(key, "name"), value)?,
+        None if !named => {}
+        None => {
+            return Err(ConfigError {
+                file: file.to_owned(),
+                key: path(key, "name"),
+                message: "missing field".to_owned(),
+            });
+        }
+    }
+    if let Some(value) = member(table, "description") {
+        out.description = read(file, &path(key, "description"), value)?;
+    }
+    if let Some(value) = member(table, "strategies") {
+        let at = path(key, "strategies");
+        out.strategies = match value {
+            Json::Str(one) => Strategies::One(one.clone()),
+            other => Strategies::List(read(file, &at, other)?),
+        };
+    }
+    if let Some(value) = member(table, "manual") {
+        out.manual = read(file, &path(key, "manual"), value)?;
+    }
+    if let Some(value) = member(table, "setup") {
+        object(file, &path(key, "setup"), value)?;
+        out.setup = value.clone();
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests;

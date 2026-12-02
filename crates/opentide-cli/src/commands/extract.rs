@@ -69,16 +69,14 @@ pub(crate) fn config_refusal(platform: &str, cx: &Context<'_>) -> Option<Report>
 fn configured(cx: &Context<'_>, platform: &str) -> Result<(Vec<Configured>, PathBuf), String> {
     let (shown, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = open(options)?;
-    let config = CJson::from_node(&workspace.configuration().resolved.tree);
+    let config =
+        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
+            .map_err(|error| error.to_string())?;
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))
-        .into_iter()
+        .iter()
         .map(|tenant| Configured {
-            name: opentide_compile::deploy::tenant_name(tenant).to_owned(),
-            setup: tenant
-                .get("setup")
-                .and_then(CJson::as_object)
-                .cloned()
-                .unwrap_or_default(),
+            name: tenant.name.clone(),
+            setup: tenant.setup.as_object().cloned().unwrap_or_default(),
         })
         .collect();
     let root = PathBuf::from(shown);

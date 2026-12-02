@@ -207,7 +207,12 @@ impl Workspace {
     /// plugin's.
     pub fn tenants(&self, platform: &str) -> Result<Vec<TenantConfig>, Error> {
         crate::workspace::known_platform(platform)?;
-        let config = opentide_compile::Json::from_node(&self.inner().configuration().resolved.tree);
+        let config =
+            opentide_compile::config::Config::from_resolved(&self.inner().configuration().resolved)
+                .map_err(|error| Error::Configuration {
+                    code: "configuration_invalid",
+                    message: error.to_string(),
+                })?;
         Ok(opentide_connectors::tenant::configured(&config, platform)
             .into_iter()
             .map(|(name, setup)| TenantConfig {

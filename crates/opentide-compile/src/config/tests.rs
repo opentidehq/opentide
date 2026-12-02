@@ -1,0 +1,205 @@
+use super::*;
+
+fn tree(text: &str) -> Json {
+    let node = opentide_schema::configuration::toml::parse(text).unwrap();
+    Json::from_node(&node)
+}
+
+fn load(text: &str) -> Result<Config, ConfigError> {
+    Config::from_tree(&tree(text))
+}
+
+fn refused(text: &str) -> (String, String) {
+    let error = load(text).unwrap_err();
+    (error.file, error.key)
+}
+
+const DEPLOYMENT: &str = r#"
+[deployment]
+default_responders = "soc"
+
+[deployment.deployment]
+max_changed_rules = 7
+
+[deployment.promotion]
+enabled = true
+promotion_target = "PRODUCTION"
+
+[platforms.splunk.platform]
+enabled = true
+name = "Splunk ES"
+
+[[platforms.splunk.tenants]]
+name = "lab"
+description = "the lab"
+strategies = ["PREVIEW", "RELEASE"]
+manual = true
+
+[platforms.splunk.tenants.setup]
+url = "https://splunk.example:8089"
+anything_else = { nested = [1, 2] }
+
+[[platforms.splunk.modifiers]]
+name = "tag"
+conditions = { default = true }
+modifications = { "alert.severity" = "5" }
+
+[platforms.elastic.platform]
+enabled = false
+"#;
+
+#[test]
+fn a_configuration_is_read_once_into_its_typed_parts() {
+    let config = load(DEPLOYMENT).unwrap();
+    assert_eq!(config.deployment.default_responders, "soc");
+    assert_eq!(config.deployment.max_changed_rules, Some(7));
+    assert!(config.deployment.promotion.enabled);
+    assert_eq!(config.deployment.promotion.target, Json::str("PRODUCTION"));
+    assert!(config.platform_enabled("splunk"));
+    assert!(!config.platform_enabled("elastic"));
+    assert!(!config.platform_enabled("sentinel"));
+    assert_eq!(config.platform_name("splunk"), Some("Splunk ES"));
+    assert_eq!(config.platform_name("elastic"), None);
+    let [tenant] = config.tenants("splunk") else {
+        panic!("one tenant");
+    };
+    assert_eq!(tenant.name, "lab");
+    assert_eq!(tenant.description, "the lab");
+    assert_eq!(
+        tenant.strategies,
+        Strategies::List(vec!["PREVIEW".into(), "RELEASE".into()])
+    );
+    assert!(tenant.manual);
+    // `setup` stays open: a key the model does not name is kept as it is.
+    assert_eq!(
+        tenant.setup_value("url").and_then(Json::as_str),
+        Some("https://splunk.example:8089")
+    );
+    assert!(tenant.setup_value("anything_else").is_some());
+    assert_eq!(config.modifiers("splunk").len(), 1);
+    assert!(config.modifiers("elastic").is_empty());
+    assert!(config.tenants("elastic").is_empty());
+}
+
+#[test]
+fn an_empty_configuration_is_the_default() {
+    assert_eq!(Config::from_tree(&Json::Null).unwrap(), Config::default());
+    assert_eq!(load("").unwrap(), Config::default());
+}
+
+#[test]
+fn one_strategy_as_a_string_is_kept_as_written() {
+    let config = load(
+        "[platforms.splunk.platform]\nenabled = true\n\
+         [[platforms.splunk.tenants]]\nname = \"a\"\nstrategies = \"PREVIEW\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        config.tenants("splunk")[0].strategies,
+        Strategies::One("PREVIEW".into())
+    );
+}
+
+#[test]
+fn a_key_of_the_wrong_type_is_refused_with_its_file_and_key() {
+    for (text, file, key) in [
+        (
+            "[deployment]\ndefault_responders = 3\n",
+            "deployment.toml",
+            "default_responders",
+        ),
+        (
+            "[deployment.deployment]\nmax_changed_rules = -1\n",
+            "deployment.toml",
+            "deployment.max_changed_rules",
+        ),
+        (
+            "[deployment.deployment]\nmax_changed_rules = \"many\"\n",
+            "deployment.toml",
+            "deployment.max_changed_rules",
+        ),
+        (
+            "[deployment.promotion]\nenabled = \"yes\"\n",
+            "deployment.toml",
+            "promotion.enabled",
+        ),
+        (
+            "[platforms.splunk.platform]\nenabled = \"true\"\n",
+            "platforms/splunk.toml",
+            "platform.enabled",
+        ),
+        (
+            "[platforms.splunk]\ntenants = \"lab\"\n",
+            "platforms/splunk.toml",
+            "tenants",
+        ),
+        (
+            "[platforms.splunk]\ntenants = [1]\n",
+            "platforms/splunk.toml",
+            "tenants.0",
+        ),
+        (
+            "[[platforms.splunk.tenants]]\nname = \"a\"\n[[platforms.splunk.tenants]]\nname = 4\n",
+            "platforms/splunk.toml",
+            "tenants.1.name",
+        ),
+        (
+            "[[platforms.splunk.tenants]]\nmanual = \"no\"\nname = \"a\"\n",
+            "platforms/splunk.toml",
+            "tenants.0.manual",
+        ),
+        (
+            "[[platforms.splunk.tenants]]\nname = \"a\"\nsetup = \"x\"\n",
+            "platforms/splunk.toml",
+            "tenants.0.setup",
+        ),
+        (
+            "[[platforms.splunk.tenants]]\nname = \"a\"\nstrategies = [1]\n",
+            "platforms/splunk.toml",
+            "tenants.0.strategies",
+        ),
+        (
+            "[platforms.splunk]\nmodifiers = [1]\n",
+            "platforms/splunk.toml",
+            "modifiers.0",
+        ),
+        ("[platforms]\nsplunk = 1\n", "platforms/splunk.toml", ""),
+        ("deployment = 1\n", "deployment.toml", ""),
+    ] {
+        assert_eq!(refused(text), (file.to_owned(), key.to_owned()), "{text}");
+    }
+}
+
+#[test]
+fn a_tenant_in_a_file_has_a_name() {
+    let (file, key) = refused("[[platforms.splunk.tenants]]\nsetup = {}\n");
+    assert_eq!(
+        (file.as_str(), key.as_str()),
+        ("platforms/splunk.toml", "tenants.0.name")
+    );
+    // Built outside a file, a tenant may leave it out.
+    let tenant = Tenant::from_json(&tree("setup = { a = 1 }\n")).unwrap();
+    assert_eq!(tenant.name, "");
+    assert!(tenant.setup_value("a").is_some());
+}
+
+#[test]
+fn the_message_names_the_file_the_key_and_the_fault() {
+    let error = load("[[platforms.splunk.tenants]]\nname = \"a\"\nmanual = \"no\"\n").unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.starts_with("platforms/splunk.toml: tenants.0.manual: invalid type: string"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_setup_value_that_is_null_is_not_set() {
+    let tenant = Tenant {
+        setup: Json::object([("a", Json::Null), ("b", Json::str("x"))]),
+        ..Tenant::default()
+    };
+    assert!(tenant.setup_value("a").is_none());
+    assert!(tenant.setup_value("c").is_none());
+    assert_eq!(tenant.setup_value("b"), Some(&Json::str("x")));
+}

@@ -63,7 +63,8 @@ fn a_dry_run_shows_the_body_a_deploy_compiles_for_the_first_tenant() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();
@@ -145,7 +146,8 @@ fn a_duration_past_the_deployable_bound_refuses_the_rule() {
         let owned = Owned::new(
             &Vocabularies::bundled(),
             &workspace.configuration().resolved,
-        );
+        )
+        .unwrap();
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let object = index.get("rule", UUID).unwrap();
@@ -175,7 +177,8 @@ fn a_duration_past_the_deployable_bound_refuses_the_rule() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();
@@ -208,7 +211,8 @@ fn tags_authors_and_techniques_are_each_sent_once_in_first_order() {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();

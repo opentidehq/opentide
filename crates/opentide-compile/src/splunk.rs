@@ -10,6 +10,7 @@
 use opentide_schema::objects::platform::splunk::{SavedSearchValue, SplunkConfig};
 
 use crate::Context;
+use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
@@ -219,7 +220,7 @@ struct Settings {
     enterprise_security: bool,
 }
 
-fn settings(tenant: &Json) -> Result<Settings, CompileError> {
+fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
     let skew = match deploy::setup(tenant, "allow_skew").filter(|value| value.is_filled()) {
         Some(value) => Json::to_text(value)
             .replace('%', "e-2")
@@ -256,7 +257,7 @@ fn settings(tenant: &Json) -> Result<Settings, CompileError> {
 /// Whether the tenant runs Splunk Enterprise Security: `enterprise_security`
 /// is `true`, or unset and off. Any other value, a `$NAME` placeholder
 /// included, is an error that names the key.
-pub fn enterprise_security(tenant: &Json) -> Result<bool, CompileError> {
+pub fn enterprise_security(tenant: &Tenant) -> Result<bool, CompileError> {
     deploy::setup_switch(tenant, "enterprise_security", false)
         .map_err(|error| invalid(&error.to_string()))
 }
@@ -733,7 +734,7 @@ fn actions_config(
 pub fn compile(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: &Json,
+    tenant: &Tenant,
     clock: Option<Clock>,
 ) -> Result<Vec<Write>, CompileError> {
     let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
@@ -752,11 +753,7 @@ pub fn compile(
     if correlation {
         name.push_str(" - Rule");
     }
-    let modifiers: Vec<Json> =
-        match deploy::platform_config(cx, PLATFORM).and_then(|config| config.get("modifiers")) {
-            Some(Json::Array(items)) => items.clone(),
-            _ => Vec::new(),
-        };
+    let modifiers: Vec<Json> = cx.config.modifiers(PLATFORM).to_vec();
     let flags = block.flags.clone().unwrap_or_default();
     let allowed = apply_modifiers(
         &modifiers,
@@ -844,7 +841,7 @@ fn segment(value: &str) -> String {
 /// The URL of `tenant`'s saved searches, as a deploy sends to it:
 /// `https://<url>:<port>/servicesNS/nobody/<app>/saved/searches/`, the port
 /// `8089` and the app `search` when the tenant names none.
-pub fn saved_searches(tenant: &Json) -> String {
+pub fn saved_searches(tenant: &Tenant) -> String {
     let host = deploy::setup_text(tenant, "url");
     let port = deploy::setup(tenant, "port").map_or_else(
         || DEFAULT_PORT.to_owned(),
@@ -872,8 +869,9 @@ mod tests {
         now: (4, 3),
     };
 
-    fn es_tenant(setup: &str) -> Json {
-        serde_json::from_str(&format!(r#"{{"setup":{{{setup}}}}}"#)).unwrap()
+    fn es_tenant(setup: &str) -> Tenant {
+        let table: Json = serde_json::from_str(&format!(r#"{{"setup":{{{setup}}}}}"#)).unwrap();
+        Tenant::from_json(&table).unwrap()
     }
 
     /// `enterprise_security` is a switch: `true` turns it on, `false` or
@@ -1014,9 +1012,7 @@ mod tests {
             "Splunk cannot compile this rule: lookback \"1.5h\" must be a whole number \
              followed by m, h or d"
         );
-        let tenant = |setup: &str| -> Json {
-            serde_json::from_str(&format!(r#"{{"setup":{{{setup}}}}}"#)).unwrap()
-        };
+        let tenant = es_tenant;
         assert_eq!(
             reason(
                 settings(&tenant(r#""schedule_offset":"soon""#))

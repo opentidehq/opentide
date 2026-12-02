@@ -247,10 +247,13 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
             return dry;
         }
     };
-    let owned = Owned::new(
+    let owned = match Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    ) {
+        Ok(owned) => owned,
+        Err(error) => return failed(error.to_string()),
+    };
     if let Some(refusal) = prune_refused(args, &owned) {
         return refusal;
     }

@@ -129,16 +129,14 @@ fn read(
             });
         }
     }
-    let config = Compiled::from_node(&workspace.configuration().resolved.tree);
+    let config =
+        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
+            .map_err(|error| error.to_string())?;
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))
-        .into_iter()
+        .iter()
         .map(|tenant| Configured {
-            name: opentide_compile::deploy::tenant_name(tenant).to_owned(),
-            setup: tenant
-                .get("setup")
-                .and_then(Compiled::as_object)
-                .cloned()
-                .unwrap_or_default(),
+            name: tenant.name.clone(),
+            setup: tenant.setup.as_object().cloned().unwrap_or_default(),
         })
         .collect();
     crate::app::release(workspace);
