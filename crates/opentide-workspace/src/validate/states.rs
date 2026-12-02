@@ -254,7 +254,6 @@ fn shown(value: &Json) -> String {
 }
 
 /// One shard file, checked.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn read_shard(fs: &dyn FileSystem, path: &Path, expected: Option<&str>) -> Result<(), StateError> {
     let name = path
         .file_name()
@@ -319,57 +318,63 @@ fn read_shard(fs: &dyn FileSystem, path: &Path, expected: Option<&str>) -> Resul
         return Err(StateError::shape(path, "has no platforms object"));
     };
     for (platform, tenants) in platforms {
-        if !crate::state::stores_ids(platform) {
-            return Err(StateError::new(
-                "deployment_state_platform",
-                format!(
-                    "{} names platform {}; only {} store external ids",
-                    path.display(),
-                    quote(platform),
-                    crate::state::state_platforms().join(", ")
-                ),
-                path,
-            ));
-        }
-        let Json::Object(tenants) = tenants else {
+        check_platform(path, platform, tenants)?;
+    }
+    Ok(())
+}
+
+/// One platform's entry of a shard: the tenants and their external ids.
+fn check_platform(path: &Path, platform: &str, tenants: &Json) -> Result<(), StateError> {
+    if !crate::state::stores_ids(platform) {
+        return Err(StateError::new(
+            "deployment_state_platform",
+            format!(
+                "{} names platform {}; only {} store external ids",
+                path.display(),
+                quote(platform),
+                crate::state::state_platforms().join(", ")
+            ),
+            path,
+        ));
+    }
+    let Json::Object(tenants) = tenants else {
+        return Err(StateError::shape(
+            path,
+            &format!("platforms.{platform} is not an object"),
+        ));
+    };
+    for (tenant, external_id) in tenants {
+        let Json::String(external_id) = external_id else {
             return Err(StateError::shape(
                 path,
-                &format!("platforms.{platform} is not an object"),
+                &format!(
+                    "platforms.{platform}.{tenant} is {}, not a string",
+                    json_kind(external_id)
+                ),
             ));
         };
-        for (tenant, external_id) in tenants {
-            let Json::String(external_id) = external_id else {
-                return Err(StateError::shape(
-                    path,
-                    &format!(
-                        "platforms.{platform}.{tenant} is {}, not a string",
-                        json_kind(external_id)
-                    ),
-                ));
-            };
-            if tenant.trim().is_empty() {
-                return Err(StateError::shape(
-                    path,
-                    &format!("platforms.{platform} has an empty tenant name"),
-                ));
-            }
-            if tenant != tenant.trim() {
-                return Err(StateError::shape(
-                    path,
-                    &format!(
-                        "platforms.{platform} tenant {} has surrounding whitespace; the key must \
-                         be the tenant name exactly ({})",
-                        quote(tenant),
-                        quote(tenant.trim())
-                    ),
-                ));
-            }
-            if let Some(problem) = external_id_problem(platform, external_id) {
-                return Err(StateError::shape(
-                    path,
-                    &format!("platforms.{platform}.{tenant}: {problem}"),
-                ));
-            }
+        if tenant.trim().is_empty() {
+            return Err(StateError::shape(
+                path,
+                &format!("platforms.{platform} has an empty tenant name"),
+            ));
+        }
+        if tenant != tenant.trim() {
+            return Err(StateError::shape(
+                path,
+                &format!(
+                    "platforms.{platform} tenant {} has surrounding whitespace; the key must \
+                     be the tenant name exactly ({})",
+                    quote(tenant),
+                    quote(tenant.trim())
+                ),
+            ));
+        }
+        if let Some(problem) = external_id_problem(platform, external_id) {
+            return Err(StateError::shape(
+                path,
+                &format!("platforms.{platform}.{tenant}: {problem}"),
+            ));
         }
     }
     Ok(())

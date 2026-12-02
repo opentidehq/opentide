@@ -319,394 +319,54 @@ impl CarbonBlack {
     }
 
     /// Writes the rule's IOC to its watchlist report, or retires it.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub async fn deploy_report(
         &self,
         cx: TenantContext<'_>,
         plan: &ReportDeploy,
     ) -> Result<ReportChange, ConnectorError> {
         let org = Org::of(cx)?;
-        let watchlists_path = format!("/threathunter/watchlistmgr/v3/orgs/{}/watchlists", org.key);
-        let reports_path = format!("/threathunter/watchlistmgr/v3/orgs/{}/reports", org.key);
-        let listed = Self::get(cx, &org, &watchlists_path).await?;
-        let mut watchlist: Option<Map<String, Value>> = None;
-        for item in listed
-            .get("results")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if item.get("name").and_then(Value::as_str) == Some(plan.watchlist.as_str())
-                && let Some(object) = item.as_object()
-            {
-                watchlist = Some(object.clone());
-            }
-        }
-        let Some(mut watchlist) = watchlist else {
-            return Err(ConnectorError::refused(
-                PLATFORM,
-                &cx.tenant.label.tenant,
-                format!(
-                    "The CBC Deployer cannot create a detection in a nonexistent Watchlist: {}. \
-                     Create it on the console before retriggering deployment.",
-                    plan.watchlist
-                ),
-                None,
-            ));
+        let run = ReportRun {
+            cx,
+            org: &org,
+            plan,
+            watchlists_path: format!("/threathunter/watchlistmgr/v3/orgs/{}/watchlists", org.key),
+            reports_path: format!("/threathunter/watchlistmgr/v3/orgs/{}/reports", org.key),
         };
-        let mut report: Option<Map<String, Value>> = None;
-        let report_ids: Vec<String> = watchlist
-            .get("report_ids")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        for id in &report_ids {
-            let found = Self::get(cx, &org, &format!("{reports_path}/{id}")).await?;
-            if found.get("title").and_then(Value::as_str) == Some(plan.report.as_str())
-                && let Some(object) = found.as_object()
-            {
-                report = Some(object.clone());
-            }
-        }
+        let (watchlist, report_ids, report) = run.lookup().await?;
         // A value, not a struct: an update adds it to the report's own list.
         let ioc = serde_json::json!({
             "id": plan.uuid,
             "match_type": "query",
             "values": [plan.query.replace('\n', " ")],
         });
-        let own_report = plan.report == plan.name;
-        let tags =
-            |tags: &[String]| Value::Array(tags.iter().cloned().map(Value::String).collect());
-        let Some(mut existing) = report else {
+        let Some(existing) = report else {
             if !plan.deployment {
                 return Ok(ReportChange::Absent);
             }
-            let body = NewReport {
-                description: &plan.description,
-                iocs_v2: [&ioc],
-                severity: plan.severity,
-                tags: plan.tags.iter().map(|tag| tag.trim()).collect(),
-                timestamp: plan.now,
-                title: &plan.report,
-            };
-            let created = match Self::json(
-                cx,
-                &org,
-                crate::transport::Method::POST,
-                &reports_path,
-                Some(&body),
-            )
-            .await?
-            {
-                Ok(value) => value.unwrap_or(Value::Null),
-                Err(error) => return Err(Self::refused(cx, &error)),
-            };
-            // A report without an id cannot be added to the watchlist, and an
-            // empty one would be (#1932): the report exists, unwatched.
-            let Some(id) = created
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.trim().is_empty())
-                .map(str::to_owned)
-            else {
-                return Err(ConnectorError::refused(
-                    PLATFORM,
-                    &cx.tenant.label.tenant,
-                    format!(
-                        "Carbon Black created the report {:?} but its answer carries no id, so \
-                         it was not added to the watchlist {}: delete the report in the console \
-                         before retriggering deployment.",
-                        plan.report, plan.watchlist
-                    ),
-                    None,
-                ));
-            };
-            let mut ids: Vec<Value> = report_ids.into_iter().map(Value::String).collect();
-            ids.push(Value::String(id));
-            watchlist.insert("report_ids".into(), Value::Array(ids));
-            let id = watchlist
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if let Err(error) = Self::json(
-                cx,
-                &org,
-                crate::transport::Method::PUT,
-                &format!("{watchlists_path}/{id}"),
-                Some(&Value::Object(watchlist)),
-            )
-            .await?
-            {
-                return Err(Self::refused(cx, &error));
-            }
-            return Ok(ReportChange::Created);
+            return run.create(watchlist, report_ids, &ioc).await;
         };
-        let report_id = existing
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let report_path = format!("{reports_path}/{report_id}");
-        let mut iocs: Vec<Value> = existing
-            .get("iocs_v2")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let before = iocs.len();
-        iocs.retain(|item| item.get("id").and_then(Value::as_str) != Some(plan.uuid.as_str()));
-        let removed = iocs.len() < before;
-        let current_severity = existing
-            .get("severity")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let update = |existing: &mut Map<String, Value>,
-                      iocs: Option<Vec<Value>>,
-                      fields: &[(&str, Value)]| {
-            for (key, value) in fields {
-                if existing.contains_key(*key) {
-                    existing.insert((*key).to_owned(), value.clone());
-                }
-            }
-            existing.insert("timestamp".into(), Value::from(plan.now));
-            if let Some(iocs) = iocs {
-                existing.insert("iocs_v2".into(), Value::Array(iocs));
-            }
-        };
-        if !plan.deployment {
-            if own_report {
-                return match Self::call(
-                    cx,
-                    &org,
-                    crate::transport::Method::DELETE,
-                    &report_path,
-                    NO_BODY,
-                )
-                .await?
-                {
-                    Ok(_) => Ok(ReportChange::Deleted),
-                    Err(error) => Err(Self::refused(cx, &error)),
-                };
-            }
-            if iocs.is_empty() {
-                return match Self::call(
-                    cx,
-                    &org,
-                    crate::transport::Method::DELETE,
-                    &report_path,
-                    NO_BODY,
-                )
-                .await?
-                {
-                    Ok(_) => Ok(ReportChange::Deleted),
-                    Err(error) => Err(Self::refused(cx, &error)),
-                };
-            }
-            update(&mut existing, removed.then_some(iocs), &[]);
-            if let Err(error) = Self::json(
-                cx,
-                &org,
-                crate::transport::Method::PUT,
-                &report_path,
-                Some(&Value::Object(existing)),
-            )
-            .await?
-            {
-                return Err(Self::refused(cx, &error));
-            }
-            return Ok(ReportChange::IocRemoved);
-        }
-        iocs.push(ioc);
-        let mut all_tags = plan.tags.clone();
-        let mut fields = vec![("description", Value::String(plan.description.clone()))];
-        let raise = if own_report {
-            plan.severity != current_severity
-        } else {
-            for tag in existing
-                .get("tags")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                if !all_tags.iter().any(|known| known == tag) {
-                    all_tags.push(tag.to_owned());
-                }
-            }
-            plan.severity > current_severity
-        };
-        fields.push(("tags", tags(&all_tags)));
-        if raise {
-            fields.push(("severity", Value::from(plan.severity)));
-        }
-        update(&mut existing, Some(iocs), &fields);
-        if let Err(error) = Self::json(
-            cx,
-            &org,
-            crate::transport::Method::PUT,
-            &report_path,
-            Some(&Value::Object(existing)),
-        )
-        .await?
-        {
-            return Err(Self::refused(cx, &error));
-        }
-        Ok(ReportChange::Updated)
+        run.change(existing, ioc).await
     }
 
     /// A process search over the request's window:
     /// validated, started, polled until it completes, read until one row
     /// more than the limit.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub async fn run(
         &self,
         cx: TenantContext<'_>,
         request: &QueryRequest,
     ) -> Result<QueryOutcome, ConnectorError> {
-        let tenant = cx.tenant.label.tenant.clone();
         let org = Org::of(cx)?;
-        let refused = |error: SdkError| match error {
-            SdkError::Unauthorized(text) => ConnectorError::Authentication {
-                platform: PLATFORM.into(),
-                tenant: tenant.clone(),
-                message: text,
-                detail: None,
-            },
-            SdkError::Api(text) => ConnectorError::refused(
-                PLATFORM,
-                &tenant,
-                format!("Carbon Black Cloud refused the query on {tenant}"),
-                Some(text),
-            ),
-        };
-        let processes = format!("/api/investigate/v2/orgs/{}/processes", org.key);
-        let start = utc_z(request.window.start);
-        let end = utc_z(request.window.end);
-        let validated: Validation = Self::read(
+        let search = Search {
             cx,
-            &org,
-            crate::transport::Method::POST,
-            &format!("{processes}/search_validation"),
-            Some(&SearchValidation {
-                query: &request.text,
-            }),
-        )
-        .await?
-        .map_err(refused)?;
-        if let Some(message) = rejection(&validated) {
-            let sent = serde_json::json!({
-                "time_range": {"start": start, "end": end},
-                "query": request.text,
-                "sort": null,
-            });
-            return Err(refused(SdkError::Api(format!(
-                "Invalid query: {sent}: {message}"
-            ))));
-        }
-        let job = SearchJob {
-            query: &request.text,
-            rows: JOB_ROWS,
-            sort: None,
-            time_range: TimeRange {
-                end: &end,
-                start: &start,
-            },
+            org: &org,
+            request,
+            tenant: cx.tenant.label.tenant.clone(),
         };
-        let started: Started = Self::read(
-            cx,
-            &org,
-            crate::transport::Method::POST,
-            &format!("{processes}/search_jobs"),
-            Some(&job),
-        )
-        .await?
-        .map_err(refused)?;
+        let results = search.start().await?;
         let submitted = Instant::now();
-        let job_id = job_id_of(&started);
-        let results = format!("{processes}/search_jobs/{job_id}/results");
-        loop {
-            let status: Progress = Self::read(
-                cx,
-                &org,
-                crate::transport::Method::GET,
-                &format!("{results}?start=0&rows=0"),
-                NO_BODY,
-            )
-            .await?
-            .map_err(refused)?;
-            let (contacted, completed, message) = progress_of(&status);
-            if message.contains("No data available") {
-                break;
-            }
-            if contacted != 0 && completed >= contacted {
-                break;
-            }
-            if submitted.elapsed() > request.timeout {
-                return Err(ConnectorError::QueryTimedOut {
-                    platform: PLATFORM.into(),
-                    tenant: tenant.clone(),
-                    message: format!(
-                        "the process search did not finish within {}s on {tenant}",
-                        request.timeout.as_secs_f64()
-                    ),
-                    detail: Some("narrow the window or raise --timeout".into()),
-                    timeout: request.timeout,
-                });
-            }
-            tokio::select! {
-                biased;
-                () = cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
-                () = tokio::time::sleep(POLL_DELAY) => {}
-            }
-        }
-        let wanted = request.limit.saturating_add(1);
-        let mut found: Vec<Row> = Vec::new();
-        let mut current: usize = 0;
-        'pages: loop {
-            let page = Self::call(
-                cx,
-                &org,
-                crate::transport::Method::GET,
-                &format!("{results}?start={current}&rows={wanted}"),
-                NO_BODY,
-            )
-            .await?
-            .map_err(refused)?;
-            // A page that is not JSON is an error, never an empty page (#1142).
-            let Some(body) = page.read::<Page>() else {
-                return Err(ConnectorError::Answer {
-                    platform: PLATFORM.into(),
-                    tenant: cx.tenant.label.tenant.clone(),
-                    address: url::Url::parse(&org.server)
-                        .map(|url| crate::error::origin(&url))
-                        .unwrap_or_else(|_| org.server.clone()),
-                    reason: format!(
-                        "reading the search's results: {}",
-                        page.not_json_page().unwrap_or_default()
-                    ),
-                });
-            };
-            let (total, items) = page_of(&body);
-            if items.is_empty() && current < total {
-                break;
-            }
-            for item in items {
-                found.push(match item {
-                    Json::Object(document) => flatten(&document),
-                    _ => Row::new(),
-                });
-                current += 1;
-                if found.len() >= wanted {
-                    break 'pages;
-                }
-            }
-            if current >= total {
-                break;
-            }
-        }
+        search.poll(&results, submitted).await?;
+        let found = search.pages(&results).await?;
         let shown: Vec<Row> = found.iter().take(request.limit).cloned().collect();
         Ok(QueryOutcome {
             columns: columns_of(&shown),
@@ -771,6 +431,414 @@ impl CarbonBlack {
             ));
         }
         Ok(LiveCheck::default())
+    }
+}
+
+/// One process search: the tenant and the request its calls share.
+struct Search<'a> {
+    cx: TenantContext<'a>,
+    org: &'a Org,
+    request: &'a QueryRequest,
+    tenant: String,
+}
+
+impl Search<'_> {
+    /// *error* as the refusal of the query.
+    fn refused(&self, error: SdkError) -> ConnectorError {
+        let tenant = &self.tenant;
+        match error {
+            SdkError::Unauthorized(text) => ConnectorError::Authentication {
+                platform: PLATFORM.into(),
+                tenant: tenant.clone(),
+                message: text,
+                detail: None,
+            },
+            SdkError::Api(text) => ConnectorError::refused(
+                PLATFORM,
+                tenant,
+                format!("Carbon Black Cloud refused the query on {tenant}"),
+                Some(text),
+            ),
+        }
+    }
+
+    /// Validates the query and starts the job: the path of the job's results.
+    async fn start(&self) -> Result<String, ConnectorError> {
+        let (cx, org, request) = (self.cx, self.org, self.request);
+        let processes = format!("/api/investigate/v2/orgs/{}/processes", org.key);
+        let start = utc_z(request.window.start);
+        let end = utc_z(request.window.end);
+        let validated: Validation = CarbonBlack::read(
+            cx,
+            org,
+            crate::transport::Method::POST,
+            &format!("{processes}/search_validation"),
+            Some(&SearchValidation {
+                query: &request.text,
+            }),
+        )
+        .await?
+        .map_err(|error| self.refused(error))?;
+        if let Some(message) = rejection(&validated) {
+            let sent = serde_json::json!({
+                "time_range": {"start": start, "end": end},
+                "query": request.text,
+                "sort": null,
+            });
+            return Err(self.refused(SdkError::Api(format!("Invalid query: {sent}: {message}"))));
+        }
+        let job = SearchJob {
+            query: &request.text,
+            rows: JOB_ROWS,
+            sort: None,
+            time_range: TimeRange {
+                end: &end,
+                start: &start,
+            },
+        };
+        let started: Started = CarbonBlack::read(
+            cx,
+            org,
+            crate::transport::Method::POST,
+            &format!("{processes}/search_jobs"),
+            Some(&job),
+        )
+        .await?
+        .map_err(|error| self.refused(error))?;
+        let job_id = job_id_of(&started);
+        Ok(format!("{processes}/search_jobs/{job_id}/results"))
+    }
+
+    /// Polls the job at *results*, submitted at *submitted*, until it
+    /// completes.
+    async fn poll(&self, results: &str, submitted: Instant) -> Result<(), ConnectorError> {
+        let (cx, org, request, tenant) = (self.cx, self.org, self.request, &self.tenant);
+        loop {
+            let status: Progress = CarbonBlack::read(
+                cx,
+                org,
+                crate::transport::Method::GET,
+                &format!("{results}?start=0&rows=0"),
+                NO_BODY,
+            )
+            .await?
+            .map_err(|error| self.refused(error))?;
+            let (contacted, completed, message) = progress_of(&status);
+            if message.contains("No data available") {
+                break;
+            }
+            if contacted != 0 && completed >= contacted {
+                break;
+            }
+            if submitted.elapsed() > request.timeout {
+                return Err(ConnectorError::QueryTimedOut {
+                    platform: PLATFORM.into(),
+                    tenant: tenant.clone(),
+                    message: format!(
+                        "the process search did not finish within {}s on {tenant}",
+                        request.timeout.as_secs_f64()
+                    ),
+                    detail: Some("narrow the window or raise --timeout".into()),
+                    timeout: request.timeout,
+                });
+            }
+            tokio::select! {
+                biased;
+                () = cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
+                () = tokio::time::sleep(POLL_DELAY) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The rows at *results*, read until one more than the limit.
+    async fn pages(&self, results: &str) -> Result<Vec<Row>, ConnectorError> {
+        let (cx, org, request) = (self.cx, self.org, self.request);
+        let wanted = request.limit.saturating_add(1);
+        let mut found: Vec<Row> = Vec::new();
+        let mut current: usize = 0;
+        'pages: loop {
+            let page = CarbonBlack::call(
+                cx,
+                org,
+                crate::transport::Method::GET,
+                &format!("{results}?start={current}&rows={wanted}"),
+                NO_BODY,
+            )
+            .await?
+            .map_err(|error| self.refused(error))?;
+            // A page that is not JSON is an error, never an empty page (#1142).
+            let Some(body) = page.read::<Page>() else {
+                return Err(ConnectorError::Answer {
+                    platform: PLATFORM.into(),
+                    tenant: cx.tenant.label.tenant.clone(),
+                    address: url::Url::parse(&org.server)
+                        .map(|url| crate::error::origin(&url))
+                        .unwrap_or_else(|_| org.server.clone()),
+                    reason: format!(
+                        "reading the search's results: {}",
+                        page.not_json_page().unwrap_or_default()
+                    ),
+                });
+            };
+            let (total, items) = page_of(&body);
+            if items.is_empty() && current < total {
+                break;
+            }
+            for item in items {
+                found.push(match item {
+                    Json::Object(document) => flatten(&document),
+                    _ => Row::new(),
+                });
+                current += 1;
+                if found.len() >= wanted {
+                    break 'pages;
+                }
+            }
+            if current >= total {
+                break;
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// One report deploy: the tenant, the plan and the paths its calls share.
+struct ReportRun<'a> {
+    cx: TenantContext<'a>,
+    org: &'a Org,
+    plan: &'a ReportDeploy,
+    watchlists_path: String,
+    reports_path: String,
+}
+
+impl ReportRun<'_> {
+    /// The plan's watchlist, the ids of its reports and the plan's report
+    /// among them, if it is.
+    async fn lookup(
+        &self,
+    ) -> Result<(Map<String, Value>, Vec<String>, Option<Map<String, Value>>), ConnectorError> {
+        let (cx, org, plan) = (self.cx, self.org, self.plan);
+        let listed = CarbonBlack::get(cx, org, &self.watchlists_path).await?;
+        let mut watchlist: Option<Map<String, Value>> = None;
+        for item in listed
+            .get("results")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if item.get("name").and_then(Value::as_str) == Some(plan.watchlist.as_str())
+                && let Some(object) = item.as_object()
+            {
+                watchlist = Some(object.clone());
+            }
+        }
+        let Some(watchlist) = watchlist else {
+            return Err(ConnectorError::refused(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                format!(
+                    "The CBC Deployer cannot create a detection in a nonexistent Watchlist: {}. \
+                     Create it on the console before retriggering deployment.",
+                    plan.watchlist
+                ),
+                None,
+            ));
+        };
+        let mut report: Option<Map<String, Value>> = None;
+        let report_ids: Vec<String> = watchlist
+            .get("report_ids")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        for id in &report_ids {
+            let found = CarbonBlack::get(cx, org, &format!("{}/{id}", self.reports_path)).await?;
+            if found.get("title").and_then(Value::as_str) == Some(plan.report.as_str())
+                && let Some(object) = found.as_object()
+            {
+                report = Some(object.clone());
+            }
+        }
+        Ok((watchlist, report_ids, report))
+    }
+
+    /// A `PUT` of *body* to *path*, the refusal raised.
+    async fn put(&self, path: &str, body: &Value) -> Result<(), ConnectorError> {
+        if let Err(error) = CarbonBlack::json(
+            self.cx,
+            self.org,
+            crate::transport::Method::PUT,
+            path,
+            Some(body),
+        )
+        .await?
+        {
+            return Err(CarbonBlack::refused(self.cx, &error));
+        }
+        Ok(())
+    }
+
+    /// The report does not exist: create it with the IOC and add it to the
+    /// watchlist.
+    async fn create(
+        &self,
+        mut watchlist: Map<String, Value>,
+        report_ids: Vec<String>,
+        ioc: &Value,
+    ) -> Result<ReportChange, ConnectorError> {
+        let (cx, plan) = (self.cx, self.plan);
+        let body = NewReport {
+            description: &plan.description,
+            iocs_v2: [ioc],
+            severity: plan.severity,
+            tags: plan.tags.iter().map(|tag| tag.trim()).collect(),
+            timestamp: plan.now,
+            title: &plan.report,
+        };
+        let created = match CarbonBlack::json(
+            cx,
+            self.org,
+            crate::transport::Method::POST,
+            &self.reports_path,
+            Some(&body),
+        )
+        .await?
+        {
+            Ok(value) => value.unwrap_or(Value::Null),
+            Err(error) => return Err(CarbonBlack::refused(cx, &error)),
+        };
+        // A report without an id cannot be added to the watchlist, and an
+        // empty one would be (#1932): the report exists, unwatched.
+        let Some(id) = created
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned)
+        else {
+            return Err(ConnectorError::refused(
+                PLATFORM,
+                &cx.tenant.label.tenant,
+                format!(
+                    "Carbon Black created the report {:?} but its answer carries no id, so \
+                     it was not added to the watchlist {}: delete the report in the console \
+                     before retriggering deployment.",
+                    plan.report, plan.watchlist
+                ),
+                None,
+            ));
+        };
+        let mut ids: Vec<Value> = report_ids.into_iter().map(Value::String).collect();
+        ids.push(Value::String(id));
+        watchlist.insert("report_ids".into(), Value::Array(ids));
+        let id = watchlist
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        self.put(
+            &format!("{}/{id}", self.watchlists_path),
+            &Value::Object(watchlist),
+        )
+        .await?;
+        Ok(ReportChange::Created)
+    }
+
+    /// Adds *fields* to the report *existing* (those it has) and its
+    /// timestamp, and *iocs* when given.
+    fn touch(
+        &self,
+        existing: &mut Map<String, Value>,
+        iocs: Option<Vec<Value>>,
+        fields: &[(&str, Value)],
+    ) {
+        for (key, value) in fields {
+            if existing.contains_key(*key) {
+                existing.insert((*key).to_owned(), value.clone());
+            }
+        }
+        existing.insert("timestamp".into(), Value::from(self.plan.now));
+        if let Some(iocs) = iocs {
+            existing.insert("iocs_v2".into(), Value::Array(iocs));
+        }
+    }
+
+    /// The report exists: retire the IOC from it, or put the IOC in it.
+    async fn change(
+        &self,
+        mut existing: Map<String, Value>,
+        ioc: Value,
+    ) -> Result<ReportChange, ConnectorError> {
+        let (cx, plan) = (self.cx, self.plan);
+        let own_report = plan.report == plan.name;
+        let report_id = existing
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let report_path = format!("{}/{report_id}", self.reports_path);
+        let mut iocs: Vec<Value> = existing
+            .get("iocs_v2")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let before = iocs.len();
+        iocs.retain(|item| item.get("id").and_then(Value::as_str) != Some(plan.uuid.as_str()));
+        let removed = iocs.len() < before;
+        let current_severity = existing
+            .get("severity")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if !plan.deployment {
+            if own_report || iocs.is_empty() {
+                return match CarbonBlack::call(
+                    cx,
+                    self.org,
+                    crate::transport::Method::DELETE,
+                    &report_path,
+                    NO_BODY,
+                )
+                .await?
+                {
+                    Ok(_) => Ok(ReportChange::Deleted),
+                    Err(error) => Err(CarbonBlack::refused(cx, &error)),
+                };
+            }
+            self.touch(&mut existing, removed.then_some(iocs), &[]);
+            self.put(&report_path, &Value::Object(existing)).await?;
+            return Ok(ReportChange::IocRemoved);
+        }
+        iocs.push(ioc);
+        let mut all_tags = plan.tags.clone();
+        let mut fields = vec![("description", Value::String(plan.description.clone()))];
+        let raise = if own_report {
+            plan.severity != current_severity
+        } else {
+            for tag in existing
+                .get("tags")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if !all_tags.iter().any(|known| known == tag) {
+                    all_tags.push(tag.to_owned());
+                }
+            }
+            plan.severity > current_severity
+        };
+        fields.push((
+            "tags",
+            Value::Array(all_tags.iter().cloned().map(Value::String).collect()),
+        ));
+        if raise {
+            fields.push(("severity", Value::from(plan.severity)));
+        }
+        self.touch(&mut existing, Some(iocs), &fields);
+        self.put(&report_path, &Value::Object(existing)).await?;
+        Ok(ReportChange::Updated)
     }
 }
 

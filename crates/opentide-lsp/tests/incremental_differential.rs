@@ -34,6 +34,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+/// What the file watcher reports about a path.
+const CREATED: u8 = 1;
+const CHANGED: u8 = 2;
+const DELETED: u8 = 3;
+
 const OBJECTIVE: &str = "00000000-0000-4000-8002-000000000001";
 
 /// The paths the operations use, below `objects/`.
@@ -548,44 +553,9 @@ impl World {
     }
 
     /// Apply `op` to the disk and the kept server. Whether it did anything.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each operation, each as the editor or the disk does it"
-    )]
     fn apply(&mut self, op: &Op) -> bool {
-        const CREATED: u8 = 1;
-        const CHANGED: u8 = 2;
-        const DELETED: u8 = 3;
         match *op {
-            Op::Edit { path, seed } => {
-                let mut rng = Rng::new(seed);
-                if let Some((_, version)) = self.open.get(&path).cloned() {
-                    let spec = self
-                        .specs
-                        .get(&path)
-                        .cloned()
-                        .unwrap_or_else(|| Spec::new(&mut rng));
-                    let next = spec.mutated(&mut rng);
-                    let text = next.text();
-                    self.specs.insert(path, next);
-                    self.open.insert(path, (text.clone(), version + 1));
-                    let p = self.path(path);
-                    self.kept.change(&p, &text, version + 1);
-                    return true;
-                }
-                if !self.exists(path) || self.is_link(path) {
-                    return false;
-                }
-                let next = self
-                    .specs
-                    .get(&path)
-                    .cloned()
-                    .unwrap_or_else(|| Spec::new(&mut rng))
-                    .mutated(&mut rng);
-                let p = self.write(path, &next);
-                self.kept.watched(&[(p, CHANGED)]);
-                true
-            }
+            Op::Edit { path, seed } => self.apply_edit(path, seed),
             Op::Save { path } => {
                 let Some((text, _)) = self.open.get(&path).cloned() else {
                     return false;
@@ -635,52 +605,9 @@ impl World {
                 self.kept.watched(&[(p, DELETED)]);
                 true
             }
-            Op::Rename { from, to } => {
-                if from == to || !self.exists(from) {
-                    return false;
-                }
-                let (a, b) = (self.path(from), self.path(to));
-                let existed = b.exists();
-                std::fs::rename(&a, &b).unwrap();
-                if let Some(spec) = self.specs.remove(&from) {
-                    self.specs.insert(to, spec);
-                }
-                self.kept
-                    .watched(&[(a, DELETED), (b, if existed { CHANGED } else { CREATED })]);
-                true
-            }
-            Op::Copy { from, to } => {
-                if from == to
-                    || self.open.contains_key(&to)
-                    || !self.exists(from)
-                    || self.is_link(from)
-                {
-                    return false;
-                }
-                let (a, b) = (self.path(from), self.path(to));
-                let existed = b.exists();
-                let _ = std::fs::remove_file(&b);
-                std::fs::copy(&a, &b).unwrap();
-                if let Some(spec) = self.specs.get(&from).cloned() {
-                    self.specs.insert(to, spec);
-                }
-                self.kept
-                    .watched(&[(b, if existed { CHANGED } else { CREATED })]);
-                true
-            }
-            Op::Link { path, to } => {
-                if path == to || !self.exists(to) || self.is_link(to) {
-                    return false;
-                }
-                let (link, target) = (self.path(path), self.path(to));
-                let existed = link.exists() || self.is_link(path);
-                let _ = std::fs::remove_file(&link);
-                std::os::unix::fs::symlink(&target, &link).unwrap();
-                self.specs.remove(&path);
-                self.kept
-                    .watched(&[(link, if existed { CHANGED } else { CREATED })]);
-                true
-            }
+            Op::Rename { from, to } => self.apply_rename(from, to),
+            Op::Copy { from, to } => self.apply_copy_file(from, to),
+            Op::Link { path, to } => self.apply_link(path, to),
             Op::WriteThrough {
                 path,
                 seed,
@@ -697,14 +624,7 @@ impl World {
                 self.kept.watched(&[(reported, CHANGED)]);
                 true
             }
-            Op::Shard { uuid, kind, nested } => {
-                let p = self.shard_path(uuid, nested);
-                let existed = p.exists();
-                std::fs::write(&p, shard_text(kind, uuid)).unwrap();
-                self.kept
-                    .watched(&[(p, if existed { CHANGED } else { CREATED })]);
-                true
-            }
+            Op::Shard { uuid, kind, nested } => self.apply_shard(uuid, kind, nested),
             Op::DeleteShard { uuid, nested } => {
                 let p = self.shard_path(uuid, nested);
                 if !p.exists() {
@@ -714,20 +634,106 @@ impl World {
                 self.kept.watched(&[(p, DELETED)]);
                 true
             }
-            Op::Visibility { declared } => {
-                let p = self.root.join(".opentide/configurations/visibility.toml");
-                let existed = p.exists();
-                let text = if declared {
-                    "[[logsources]]\nname = \"Contoso_Audit_CL\"\ndescription = \"Audit\"\nsystem = \"sentinel\"\n"
-                } else {
-                    "[[logsources]]\nname = \"Other_CL\"\ndescription = \"Other\"\nsystem = \"sentinel\"\n"
-                };
-                std::fs::write(&p, text).unwrap();
-                self.kept
-                    .watched(&[(p, if existed { CHANGED } else { CREATED })]);
-                true
-            }
+            Op::Visibility { declared } => self.apply_visibility(declared),
         }
+    }
+
+    fn apply_edit(&mut self, path: usize, seed: u64) -> bool {
+        let mut rng = Rng::new(seed);
+        if let Some((_, version)) = self.open.get(&path).cloned() {
+            let spec = self
+                .specs
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| Spec::new(&mut rng));
+            let next = spec.mutated(&mut rng);
+            let text = next.text();
+            self.specs.insert(path, next);
+            self.open.insert(path, (text.clone(), version + 1));
+            let p = self.path(path);
+            self.kept.change(&p, &text, version + 1);
+            return true;
+        }
+        if !self.exists(path) || self.is_link(path) {
+            return false;
+        }
+        let next = self
+            .specs
+            .get(&path)
+            .cloned()
+            .unwrap_or_else(|| Spec::new(&mut rng))
+            .mutated(&mut rng);
+        let p = self.write(path, &next);
+        self.kept.watched(&[(p, CHANGED)]);
+        true
+    }
+
+    fn apply_rename(&mut self, from: usize, to: usize) -> bool {
+        if from == to || !self.exists(from) {
+            return false;
+        }
+        let (a, b) = (self.path(from), self.path(to));
+        let existed = b.exists();
+        std::fs::rename(&a, &b).unwrap();
+        if let Some(spec) = self.specs.remove(&from) {
+            self.specs.insert(to, spec);
+        }
+        self.kept
+            .watched(&[(a, DELETED), (b, if existed { CHANGED } else { CREATED })]);
+        true
+    }
+
+    fn apply_copy_file(&mut self, from: usize, to: usize) -> bool {
+        if from == to || self.open.contains_key(&to) || !self.exists(from) || self.is_link(from) {
+            return false;
+        }
+        let (a, b) = (self.path(from), self.path(to));
+        let existed = b.exists();
+        let _ = std::fs::remove_file(&b);
+        std::fs::copy(&a, &b).unwrap();
+        if let Some(spec) = self.specs.get(&from).cloned() {
+            self.specs.insert(to, spec);
+        }
+        self.kept
+            .watched(&[(b, if existed { CHANGED } else { CREATED })]);
+        true
+    }
+
+    fn apply_link(&mut self, path: usize, to: usize) -> bool {
+        if path == to || !self.exists(to) || self.is_link(to) {
+            return false;
+        }
+        let (link, target) = (self.path(path), self.path(to));
+        let existed = link.exists() || self.is_link(path);
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        self.specs.remove(&path);
+        self.kept
+            .watched(&[(link, if existed { CHANGED } else { CREATED })]);
+        true
+    }
+
+    fn apply_shard(&mut self, uuid: u8, kind: u8, nested: bool) -> bool {
+        let p = self.shard_path(uuid, nested);
+        let existed = p.exists();
+        std::fs::write(&p, shard_text(kind, uuid)).unwrap();
+        self.kept
+            .watched(&[(p, if existed { CHANGED } else { CREATED })]);
+        true
+    }
+
+    fn apply_visibility(&mut self, declared: bool) -> bool {
+        let p = self.root.join(".opentide/configurations/visibility.toml");
+        let existed = p.exists();
+        let text = if declared {
+            "[[logsources]]\nname = \"Contoso_Audit_CL\"\ndescription = \"Audit\"\nsystem = \"sentinel\"\n"
+        } else {
+            "[[logsources]]\nname = \"Other_CL\"\ndescription = \"Other\"\nsystem = \"sentinel\"\n"
+        };
+        std::fs::write(&p, text).unwrap();
+        self.kept
+            .watched(&[(p, if existed { CHANGED } else { CREATED })]);
+        true
     }
 
     /// What a fresh server's client sees on the disk as it is now, with the
