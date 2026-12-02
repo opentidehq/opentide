@@ -751,6 +751,39 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_is_read_from_odd_details_as_it_always_was() {
+        let now: jiff::Timestamp = "2026-11-11T12:00:00Z".parse().unwrap_or_default();
+        let wait = |body: &str| {
+            let body: Json = serde_json::from_str(body).unwrap_or(Json::Null);
+            retry_after(None, Some(&body), now)
+        };
+        let info = r#"{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"2.5s"}"#;
+        assert_eq!(
+            wait(&format!(r#"{{"error":{{"details":[{info}]}}}}"#)),
+            Some(Duration::from_millis(2500))
+        );
+        // The first detail that names a usable wait; others are passed over.
+        assert_eq!(
+            wait(&format!(
+                r#"{{"error":{{"details":[null,7,"x",{{"@type":"other","retryDelay":"9s"}},
+                    {{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":9}},
+                    {{"@type":"type.googleapis.com/google.rpc.RetryInfo"}},{info}]}}}}"#
+            )),
+            Some(Duration::from_millis(2500))
+        );
+        for body in [
+            "[]",
+            "7",
+            r#"{"error":"x"}"#,
+            r#"{"error":{"details":{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"1s"}}}"#,
+            r#"{"error":{"details":[{"@type":5,"retryDelay":"1s"}]}}"#,
+            r#"{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"1m"}]}}"#,
+        ] {
+            assert_eq!(wait(body), None, "{body}");
+        }
+    }
+
+    #[test]
     fn api_errors_display_the_request_status_and_message() {
         let error = ApiError {
             method: "DELETE".to_owned(),

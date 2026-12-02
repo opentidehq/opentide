@@ -244,4 +244,99 @@ mod tests {
         request.limit = 50_000;
         assert_eq!(params(&request)[4].1, "10000");
     }
+
+    /// An answer as rows: the columns' names, each row's compact JSON, and
+    /// whether it is cut.
+    fn found(text: &str, limit: usize) -> (Vec<String>, Vec<String>, bool) {
+        let outcome = search_result(&json(text), limit);
+        (
+            outcome
+                .columns
+                .into_iter()
+                .map(|column| column.name)
+                .collect(),
+            outcome
+                .rows
+                .into_iter()
+                .map(|row| Json::Object(row).to_compact())
+                .collect(),
+            outcome.truncated,
+        )
+    }
+
+    #[test]
+    fn a_search_answer_reads_odd_shapes_as_it_always_did() {
+        for body in [
+            "[]",
+            "null",
+            "7",
+            r#""x""#,
+            "{}",
+            r#"{"events":5,"stats":5}"#,
+        ] {
+            assert_eq!(found(body, 10), (vec![], vec![], false), "{body}");
+        }
+        // Events: a list, or an object holding one; udm or the item itself;
+        // what is no object is skipped.
+        let (columns, rows, cut) = found(
+            r#"{"events":[{"udm":{"a":1}},{"b":{"c":2}},{"udm":5},{"udm":[1]},7,null,"x",[],{"udm":{"a":3}}],
+                "moreDataAvailable":true}"#,
+            10,
+        );
+        assert_eq!(columns, ["a", "b.c", "udm"]);
+        assert_eq!(rows.len(), 5);
+        assert!(cut);
+        assert_eq!(
+            found(r#"{"events":{"events":[{"a":1},{"a":2}]}}"#, 1),
+            (vec!["a".into()], vec![r#"{"a":1}"#.into()], true)
+        );
+        assert_eq!(
+            found(r#"{"events":{"events":{"a":1}}}"#, 5),
+            (vec![], vec![], false)
+        );
+        assert_eq!(
+            found(r#"{"events":{"other":[{"a":1}]}}"#, 5),
+            (vec![], vec![], false)
+        );
+        // `moreDataAvailable` is true only as a boolean.
+        assert!(!found(r#"{"events":[{"a":1}],"moreDataAvailable":"true"}"#, 5).2);
+        // Statistics win when their results hold something.
+        let stats =
+            |results: &str| format!(r#"{{"events":[{{"a":1}}],"stats":{{"results":{results}}}}}"#);
+        assert_eq!(found(&stats("[]"), 5).1, [r#"{"a":1}"#]);
+        assert_eq!(found(&stats("null"), 5).1, [r#"{"a":1}"#]);
+        assert_eq!(found(&stats("5"), 5), (vec![], vec![], false));
+        assert_eq!(found(&stats(r#""x""#), 5), (vec![], vec![], false));
+        assert_eq!(found(&stats("[1,null]"), 5), (vec![], vec![], false));
+        let (columns, rows, cut) = found(
+            r#"{"stats":{"results":[{"column":"a","values":[1,{"value":{"x":2}},{"list":{"values":[3]}},{"p":1,"q":2}]},
+                {"column":7,"values":"no"},{"column":"","values":[null]},"skip",{"values":[]}],"tooManyResults":true}}"#,
+            10,
+        );
+        assert_eq!(columns, ["a", "7", "column_2", "column_3"]);
+        assert_eq!(
+            rows,
+            [
+                r#"{"a":1,"7":null,"column_2":null,"column_3":null}"#,
+                r#"{"a":2,"7":null,"column_2":null,"column_3":null}"#,
+                r#"{"a":[3],"7":null,"column_2":null,"column_3":null}"#,
+                r#"{"a":{"p":1,"q":2},"7":null,"column_2":null,"column_3":null}"#,
+            ]
+        );
+        assert!(cut);
+        assert!(
+            !found(
+                r#"{"stats":{"results":[{"column":"a","values":[1]}],"tooManyResults":"true"}}"#,
+                5
+            )
+            .2
+        );
+        assert!(
+            found(
+                r#"{"stats":{"results":[{"column":"a","values":[1,2]}]}}"#,
+                1
+            )
+            .2
+        );
+    }
 }

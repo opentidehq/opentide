@@ -163,4 +163,71 @@ mod tests {
         assert!(read_verify_answer(&json(r#"{"success": true}"#)).ok());
         assert!(!read_verify_answer(&json(r#"{"success": "true"}"#)).ok());
     }
+
+    /// What `verifyRuleText` said, as a table: `(success, errors, warnings, allowed)`.
+    #[allow(clippy::type_complexity)]
+    fn said(text: &str) -> (bool, Vec<String>, Vec<String>, Vec<String>) {
+        let outcome = read_verify_answer(&json(text));
+        let line = |item: &Diagnostic| {
+            format!(
+                "{}|{}|{:?}|{:?}|{:?}",
+                item.message, item.severity, item.uri, item.line, item.column
+            )
+        };
+        (
+            outcome.success,
+            outcome.errors.iter().map(line).collect(),
+            outcome.warnings.iter().map(line).collect(),
+            outcome.allowed,
+        )
+    }
+
+    #[test]
+    fn a_verify_answer_reads_odd_shapes_as_it_always_did() {
+        for body in ["[]", "null", "7", r#""x""#, "{}"] {
+            assert_eq!(said(body), (false, vec![], vec![], vec![]), "{body}");
+        }
+        // Only the boolean `true` is success.
+        for (body, success) in [
+            (r#"{"success":true}"#, true),
+            (r#"{"success":"true"}"#, false),
+            (r#"{"success":1}"#, false),
+            (r#"{"success":null}"#, false),
+        ] {
+            assert_eq!(said(body).0, success, "{body}");
+        }
+        // Diagnostics that are not a list are none; a list's odd members are skipped.
+        assert_eq!(
+            said(r#"{"compilationDiagnostics":{"message":"x"}}"#).1,
+            Vec::<String>::new()
+        );
+        let (_, errors, warnings, _) = said(
+            r#"{"compilationDiagnostics":[null,1,"x",[],{},{"message":"m","severity":"warning"},
+                {"message":5,"severity":["x"],"uri":"","position":{"startLine":3,"startColumn":"4"}},
+                {"message":"p","position":[1]},{"message":"q","position":{"startLine":-1,"startColumn":"x4"}},
+                {"message":"r","position":{"startLine":"","startColumn":1.0}},
+                {"message":"s","position":null}]}"#,
+        );
+        assert_eq!(
+            errors,
+            [
+                "no message|ERROR|None|None|None",
+                r#"5|["X"]|None|Some(3)|Some(4)"#,
+                "p|ERROR|None|None|None",
+                "q|ERROR|None|None|None",
+                "r|ERROR|None|None|None",
+                "s|ERROR|None|None|None"
+            ]
+        );
+        assert_eq!(warnings, ["m|WARNING|None|None|None"]);
+        // Allowed frequencies are the texts of a list.
+        assert_eq!(
+            said(r#"{"allowedRunFrequencies":"LIVE"}"#).3,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            said(r#"{"allowedRunFrequencies":["A",null,1,["B"],"C"]}"#).3,
+            ["A", "C"]
+        );
+    }
 }
