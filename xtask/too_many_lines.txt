@@ -13,8 +13,6 @@ crates/opentide-cli/src/commands/deploy.rs plan_view
 crates/opentide-cli/src/commands/deploy_promote.rs plan
 crates/opentide-cli/src/commands/doctor.rs vscode
 crates/opentide-cli/src/commands/explain.rs render_markdown
-crates/opentide-cli/src/commands/extract.rs defender_run
-crates/opentide-cli/src/commands/extract.rs elastic_run
 crates/opentide-cli/src/commands/generate.rs docs_phase
 crates/opentide-cli/src/commands/info.rs run
 crates/opentide-cli/src/commands/lint.rs run
