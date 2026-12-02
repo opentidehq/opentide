@@ -12,8 +12,8 @@
 )]
 
 use opentide_analysis::{
-    AnalyzeRequest, ConfigIssue, ConfigurationSchemas, LanguageId, MemoryWorkspace, Severity,
-    analyze, configuration_completions, configuration_hover, place_configuration_issues,
+    AnalyzeRequest, ConfigIssue, ConfigurationSchemas, LanguageId, MemoryWorkspace, SchemasError,
+    Severity, analyze, configuration_completions, configuration_hover, place_configuration_issues,
 };
 use std::path::PathBuf;
 
@@ -297,12 +297,21 @@ fn files_route_through_the_router() {
 #[test]
 fn schemas_that_are_not_json_or_lack_the_router_s_files_are_refused() {
     let err = ConfigurationSchemas::parse("{", &[]).unwrap_err();
-    assert!(err.contains("configurations.router.json"), "{err}");
+    assert!(matches!(err, SchemasError::Router(_)), "{err}");
+    assert!(err.to_string().starts_with("configurations.router.json: "));
     let err = ConfigurationSchemas::parse("{}", &[]).unwrap_err();
-    assert!(err.contains("no `files`"), "{err}");
+    assert!(matches!(err, SchemasError::NoFiles), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "configurations.router.json: no `files` table"
+    );
     let err = ConfigurationSchemas::parse(r#"{"files": {}}"#, &[("a.json".into(), "[".into())])
         .unwrap_err();
-    assert!(err.starts_with("a.json"), "{err}");
+    assert!(
+        matches!(&err, SchemasError::Document { name, .. } if name == "a.json"),
+        "{err}"
+    );
+    assert!(err.to_string().starts_with("a.json: "), "{err}");
     let schemas = schemas();
     assert_eq!(labels(&schemas, SHARING, "[["), ["misp"]);
 }

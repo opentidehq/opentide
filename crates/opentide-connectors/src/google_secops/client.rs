@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 
 use opentide_compile::Json;
 use opentide_compile::google_secops::{self as compile, Request, RunState};
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{CodedError, TenantContext};
 use crate::error::ConnectorError;
+use crate::reply::{Member, object_or_none};
 use crate::retry::{MAX_BACKOFF, parse_retry_after};
 
 use super::PLATFORM;
@@ -125,10 +127,27 @@ pub fn retry_after(
         .map(|seconds| Duration::from_secs_f64(seconds.clamp(0.0, MAX_BACKOFF.as_secs_f64())))
 }
 
+/// What Google answers to a call it refuses: an `error` object.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default, deserialize_with = "object_or_none")]
+    error: Option<ErrorBody>,
+}
+
+/// The `error` of a [`Refusal`]: its `status` and its `message`, each as the
+/// JSON it is.
+#[derive(Default, Deserialize)]
+struct ErrorBody {
+    #[serde(default)]
+    status: Member,
+    #[serde(default)]
+    message: Member,
+}
+
 /// Google's `error.status` and `error.message`, or a description of the
 /// answer.
 pub fn error_of(answer: &Answer) -> (String, String) {
-    let Some(body) = answer.quotable_json() else {
+    let Some(refusal) = answer.read::<Refusal>() else {
         return (
             String::new(),
             answer
@@ -136,12 +155,17 @@ pub fn error_of(answer: &Answer) -> (String, String) {
                 .unwrap_or_else(|| format!("HTTP {}", answer.status)),
         );
     };
-    match body.get("error") {
-        Some(error @ Json::Object(_)) => (
-            error.get("status").map(text).unwrap_or_default(),
-            error.get("message").map(text).unwrap_or_default(),
-        ),
-        _ => (String::new(), format!("HTTP {}", answer.status)),
+    match refusal.error {
+        Some(error) => {
+            let said = |member: &Member| {
+                member
+                    .get()
+                    .map(|value| text(&answer.quoted(value)))
+                    .unwrap_or_default()
+            };
+            (said(&error.status), said(&error.message))
+        }
+        None => (String::new(), format!("HTTP {}", answer.status)),
     }
 }
 
@@ -558,6 +582,59 @@ mod tests {
             r#"{{"error":{{"status":"X","message":"bad {TEST_BEARER}"}}}}"#
         ));
         assert_eq!(error_of(&answer).1, "bad ***");
+    }
+
+    #[test]
+    fn an_error_is_the_status_and_message_of_its_object() {
+        use super::error_of;
+        let said = |status: u16, body: &str| {
+            error_of(&crate::answer::Answer {
+                status,
+                content_type: Some("application/json".to_owned()),
+                body: body.as_bytes().to_vec(),
+                elapsed: std::time::Duration::ZERO,
+                credentials: crate::answer::Credentials::default(),
+            })
+        };
+        let pair = |status: &str, message: &str| (status.to_owned(), message.to_owned());
+        for (body, expected) in [
+            (
+                r#"{"error":{"status":"NOT_FOUND","message":"no rule"}}"#,
+                pair("NOT_FOUND", "no rule"),
+            ),
+            (r#"{"error":{"status":"","message":"m"}}"#, pair("", "m")),
+            (r#"{"error":{"status":null,"message":null}}"#, pair("", "")),
+            (
+                r#"{"error":{"status":7,"message":["a",1]}}"#,
+                pair("7", r#"["a",1]"#),
+            ),
+            (r#"{"error":{"status":[],"message":{}}}"#, pair("", "")),
+            (r#"{"error":{"status":false}}"#, pair("false", "")),
+            (r#"{"error":{"code":404}}"#, pair("", "")),
+            (r#"{"error":{}}"#, pair("", "")),
+        ] {
+            assert_eq!(said(404, body), expected, "{body}");
+        }
+        // An error that is no object, no error at all, or a body that is no object:
+        // the status line.
+        for body in [
+            r#"{"error":"boom"}"#,
+            r#"{"error":null}"#,
+            r#"{"error":[{"status":"X"}]}"#,
+            r#"{"error":7}"#,
+            "{}",
+            "[1]",
+            "null",
+            "7",
+            r#""x""#,
+        ] {
+            assert_eq!(said(503, body), pair("", "HTTP 503"), "{body}");
+        }
+        // Not JSON: described by its page.
+        for body in ["", "<html>", r#"{"error":{}} x"#] {
+            let (status, message) = said(502, body);
+            assert!(status.is_empty() && !message.is_empty(), "{body}");
+        }
     }
 
     use std::sync::Arc;

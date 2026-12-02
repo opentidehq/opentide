@@ -21,6 +21,8 @@ use opentide_compile::deploy::{PATH_SEGMENT, texts};
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
 use percent_encoding::utf8_percent_encode;
+use serde::Deserialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -35,6 +37,7 @@ use crate::connector::{
     QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
+use crate::reply::{Lenient, Member, Obj, lenient, object_or_none};
 use crate::retry::RetryPolicy;
 use crate::{Credential, HttpSettings};
 
@@ -1765,15 +1768,25 @@ fn write_failed(
     Ok(None)
 }
 
+/// What Kibana answers to a call it refuses: a `message`.
+#[derive(Default, Deserialize)]
+struct KibanaError {
+    #[serde(default)]
+    message: Member,
+}
+
 /// Kibana's `message`, else the body's text.
 fn kibana_error(answer: &Answer) -> String {
-    match answer.quotable_json() {
-        Some(body) => match body.get("message").filter(|m| m.is_filled()) {
-            Some(message) if body.as_object().is_some() => Json::to_text(message),
-            _ => answer.text(),
-        },
-        None => answer.text(),
-    }
+    answer
+        .read::<KibanaError>()
+        .and_then(|error| {
+            error
+                .message
+                .get()
+                .filter(|message| message.is_filled())
+                .map(|message| Json::to_text(&answer.quoted(message)))
+        })
+        .unwrap_or_else(|| answer.text())
 }
 
 /// The rule lookup's answer when it fails the tenant: a 401 or 403 (the
@@ -1896,9 +1909,91 @@ pub fn esql_with_limit(query: &str, limit: usize) -> String {
     format!("{text}\n| LIMIT {}", limit.saturating_add(1))
 }
 
-/// The answer's JSON object, or the refusal it is.
-fn body(answer: &Answer, tenant: &str, what: &str) -> Result<Json, ConnectorError> {
-    let Some(body) = answer.json() else {
+/// What an answer that refuses a query says: an `error` (an object that
+/// names a `root_cause` and a `reason`, or any other value), or a `message`.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    error: Option<RefusalError>,
+    #[serde(default)]
+    message: Member,
+}
+
+/// A refusal's `error`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RefusalError {
+    /// An object.
+    Object(Obj<ErrorObject>),
+    /// Anything else, said as it is when it is filled.
+    Other(Json),
+}
+
+/// The `error` object of a [`Refusal`].
+#[derive(Default, Deserialize)]
+struct ErrorObject {
+    #[serde(default)]
+    root_cause: Option<Causes>,
+    #[serde(default)]
+    reason: Member,
+}
+
+/// An error's `root_cause`: one cause, or a list of them (the first is read).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Causes {
+    One(Obj<Cause>),
+    Many(Vec<Lenient<Option<Obj<Cause>>>>),
+    Other(IgnoredAny),
+}
+
+/// A root cause: its `reason`.
+#[derive(Default, Deserialize)]
+struct Cause {
+    #[serde(default)]
+    reason: Member,
+}
+
+impl Causes {
+    /// The cause that is read: the only one, or the first of the list when it
+    /// is an object.
+    fn first(&self) -> Option<&Cause> {
+        match self {
+            Self::One(Obj(cause)) => Some(cause),
+            Self::Many(causes) => causes.first()?.0.as_ref().map(|Obj(cause)| cause),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+impl Refusal {
+    /// What the answer says of why it refused, masked.
+    fn reason(&self, answer: &Answer) -> Option<String> {
+        let said = |value: &Json| Json::to_text(&answer.quoted(value));
+        let filled = |member: &Member| member.get().filter(|value| value.is_filled()).map(said);
+        let mut reason = match &self.error {
+            Some(RefusalError::Object(Obj(error))) => error
+                .root_cause
+                .as_ref()
+                .and_then(Causes::first)
+                .and_then(|cause| filled(&cause.reason))
+                .or_else(|| filled(&error.reason)),
+            Some(RefusalError::Other(error)) if error.is_filled() => Some(said(error)),
+            _ => None,
+        };
+        if reason.is_none() {
+            reason = filled(&self.message);
+        }
+        reason
+    }
+}
+
+/// The answer read as the object type `T` it is, or the refusal it is.
+fn body<T>(answer: &Answer, tenant: &str, what: &str) -> Result<T, ConnectorError>
+where
+    T: DeserializeOwned + Default,
+{
+    let Some(read) = answer.read::<T>() else {
         return Err(ConnectorError::refused(
             PLATFORM,
             tenant,
@@ -1907,39 +2002,9 @@ fn body(answer: &Answer, tenant: &str, what: &str) -> Result<Json, ConnectorErro
         ));
     };
     if answer.status != 200 {
-        let body = answer.quotable_json().unwrap_or(body);
-        let mut reason: Option<String> = None;
-        if body.as_object().is_some() {
-            match body.get("error") {
-                Some(error @ Json::Object(_)) => {
-                    let root = match error.get("root_cause").filter(|r| r.is_filled()) {
-                        Some(Json::Array(items)) => items.first().cloned(),
-                        Some(other) => Some(other.clone()),
-                        None => None,
-                    };
-                    reason = root
-                        .as_ref()
-                        .filter(|root| root.as_object().is_some())
-                        .and_then(|root| root.get("reason"))
-                        .filter(|r| r.is_filled())
-                        .map(Json::to_text);
-                    if reason.is_none() {
-                        reason = error
-                            .get("reason")
-                            .filter(|r| r.is_filled())
-                            .map(Json::to_text);
-                    }
-                }
-                Some(error) if error.is_filled() => reason = Some(Json::to_text(error)),
-                _ => {}
-            }
-            if reason.is_none() {
-                reason = body
-                    .get("message")
-                    .filter(|m| m.is_filled())
-                    .map(Json::to_text);
-            }
-        }
+        let reason = answer
+            .read::<Refusal>()
+            .and_then(|refusal| refusal.reason(answer));
         let detail = reason.unwrap_or_else(|| answer.text().chars().take(500).collect());
         return Err(ConnectorError::refused(
             PLATFORM,
@@ -1951,16 +2016,123 @@ fn body(answer: &Answer, tenant: &str, what: &str) -> Result<Json, ConnectorErro
             (!detail.is_empty()).then_some(detail),
         ));
     }
-    Ok(match body {
-        Json::Object(_) => body,
-        _ => Json::Object(Object::new()),
-    })
+    Ok(read)
 }
 
-fn hits(body: &Json) -> Json {
-    match body.get("hits") {
-        Some(hits @ Json::Object(_)) => hits.clone(),
-        _ => Json::Object(Object::new()),
+/// What a search answer holds: its `hits`, and whether it `timed_out`.
+#[derive(Default, Deserialize)]
+struct SearchAnswer {
+    #[serde(default, deserialize_with = "crate::reply::object")]
+    hits: Hits,
+    #[serde(default)]
+    timed_out: Member,
+}
+
+/// The `hits` of a [`SearchAnswer`]: an EQL search's `events` and
+/// `sequences`, and a search's `hits` and `total`.
+#[derive(Default, Deserialize)]
+struct Hits {
+    #[serde(default, deserialize_with = "lenient")]
+    events: Vec<Json>,
+    #[serde(default, deserialize_with = "lenient")]
+    sequences: Vec<Lenient<Obj<Sequence>>>,
+    #[serde(default, rename = "hits", deserialize_with = "lenient")]
+    found: Vec<Json>,
+    #[serde(default)]
+    total: Member,
+}
+
+/// One sequence of an EQL answer: its `events`.
+#[derive(Default, Deserialize)]
+struct Sequence {
+    #[serde(default, deserialize_with = "lenient")]
+    events: Vec<Json>,
+}
+
+/// What an ES|QL answer holds: its `columns` that are objects, the lists of
+/// `values` (anything else is no row), and whether it `is_partial`.
+#[derive(Default, Deserialize)]
+struct EsqlAnswer {
+    #[serde(default, deserialize_with = "lenient")]
+    columns: Vec<Lenient<Option<Obj<EsqlColumn>>>>,
+    #[serde(default, deserialize_with = "lenient")]
+    values: Vec<Lenient<Option<Vec<Json>>>>,
+    #[serde(default)]
+    is_partial: Member,
+}
+
+/// One column of an ES|QL answer.
+#[derive(Default, Deserialize)]
+struct EsqlColumn {
+    #[serde(default)]
+    name: Member,
+    #[serde(default, rename = "type")]
+    kind: Member,
+}
+
+/// What a rule preview answers: the `errors` of its `logs`, its `previewId`,
+/// and whether it `isAborted`.
+#[derive(Default, Deserialize)]
+struct Preview {
+    #[serde(default, deserialize_with = "lenient")]
+    logs: Vec<Lenient<Option<Obj<PreviewLog>>>>,
+    #[serde(default, rename = "previewId")]
+    id: Member,
+    #[serde(default, rename = "isAborted")]
+    is_aborted: Member,
+}
+
+/// One entry of a [`Preview`]'s `logs`.
+#[derive(Default, Deserialize)]
+struct PreviewLog {
+    #[serde(default, deserialize_with = "lenient")]
+    errors: Vec<Json>,
+}
+
+/// The `total` of a search's `hits`: an integer, or the `value` of an object.
+fn total(hits: &Hits) -> i64 {
+    let total = match hits.total.get() {
+        Some(Json::Object(members)) => members.get("value"),
+        other => other,
+    };
+    match total {
+        Some(Json::Int(value)) => *value,
+        _ => 0,
+    }
+}
+
+/// What Elasticsearch answers to a call that names a missing index: an
+/// `error`, and the `root_cause` it may wrap.
+#[derive(Default, Deserialize)]
+struct NotFound {
+    #[serde(default, deserialize_with = "object_or_none")]
+    error: Option<MissingIndex>,
+}
+
+/// The `error` of a [`NotFound`], or one of its `root_cause`: a `type`, and the
+/// `index` and `resource.id` it names (those that are text).
+#[derive(Default, Deserialize)]
+struct MissingIndex {
+    #[serde(default, rename = "type", deserialize_with = "lenient")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    index: Option<String>,
+    #[serde(default, rename = "resource.id", deserialize_with = "lenient")]
+    resource: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    root_cause: Vec<Lenient<Obj<MissingIndex>>>,
+}
+
+impl MissingIndex {
+    /// Whether it is the `index_not_found_exception` of `index`: of no other
+    /// index it names.
+    fn is_missing(&self, index: &str) -> bool {
+        self.kind.as_deref() == Some("index_not_found_exception")
+            && self
+                .index
+                .iter()
+                .chain(&self.resource)
+                .all(|name| name == index)
     }
 }
 
@@ -1973,41 +2145,14 @@ fn is_index_not_found(answer: &Answer, index: &str) -> bool {
     if answer.status != 404 {
         return false;
     }
-    let Some(body) = answer.json() else {
+    let Some(NotFound { error: Some(error) }) = answer.read::<NotFound>() else {
         return false;
     };
-    let Some(error) = body.get("error") else {
-        return false;
-    };
-    let is_missing = |value: &Json| {
-        let missing = matches!(
-            value.get("type"),
-            Some(Json::Str(kind)) if kind == "index_not_found_exception"
-        );
-        let names = |key: &str| match value.get(key) {
-            Some(Json::Str(name)) => Some(name.clone()),
-            _ => None,
-        };
-        missing
-            && names("index")
-                .into_iter()
-                .chain(names("resource.id"))
-                .all(|name| name == index)
-    };
-    is_missing(error) || list(error.get("root_cause")).iter().any(is_missing)
-}
-
-/// `hits.total` (or its `value`) when it is an integer.
-fn total(hits: &Json) -> i64 {
-    let total = hits.get("total");
-    let total = match total {
-        Some(Json::Object(_)) => total.and_then(|t| t.get("value")),
-        other => other,
-    };
-    match total {
-        Some(Json::Int(value)) => *value,
-        _ => 0,
-    }
+    error.is_missing(index)
+        || error
+            .root_cause
+            .iter()
+            .any(|Lenient(Obj(cause))| cause.is_missing(index))
 }
 
 fn exceeds(total: i64, limit: usize) -> bool {
@@ -2035,11 +2180,14 @@ fn event_row(hit: &Json) -> Json {
     Json::Object(row)
 }
 
-fn list(value: Option<&Json>) -> Vec<Json> {
-    match value {
-        Some(Json::Array(items)) => items.clone(),
-        _ => Vec::new(),
-    }
+/// The rows of a search answer's `hits`: each hit that is an object,
+/// flattened.
+fn hit_rows(hits: &Hits) -> Vec<Json> {
+    hits.found
+        .iter()
+        .filter(|hit| hit.as_object().is_some())
+        .map(event_row)
+        .collect()
 }
 
 /// The first *limit* rows, each an object.
@@ -2049,6 +2197,42 @@ fn objects(rows: &[Json], limit: usize) -> Vec<Row> {
         .filter_map(Json::as_object)
         .cloned()
         .collect()
+}
+
+/// An ES|QL answer's columns (the entries of `columns` that are objects) and
+/// its rows: each list of `values`, as an object by the columns' names.
+fn esql_answer(answer: &EsqlAnswer) -> (Vec<QueryColumn>, Vec<Json>) {
+    let columns: Vec<QueryColumn> = answer
+        .columns
+        .iter()
+        .filter_map(|column| column.0.as_ref())
+        .map(|Obj(column)| QueryColumn {
+            name: column
+                .name
+                .get()
+                .map_or_else(|| "null".into(), Json::to_text),
+            kind: column
+                .kind
+                .get()
+                .filter(|kind| !kind.is_null())
+                .map(Json::to_text),
+        })
+        .collect();
+    let rows: Vec<Json> = answer
+        .values
+        .iter()
+        .filter_map(|values| values.0.as_ref())
+        .map(|values| {
+            Json::Object(
+                columns
+                    .iter()
+                    .map(|column| column.name.clone())
+                    .zip(values.iter().cloned())
+                    .collect(),
+            )
+        })
+        .collect();
+    (columns, rows)
 }
 
 async fn esql(
@@ -2071,39 +2255,14 @@ async fn esql(
             false,
         )
         .await?;
-    let body = body(&answer, tenant, "ES|QL")?;
-    let columns: Vec<QueryColumn> = list(body.get("columns"))
-        .iter()
-        .filter(|column| column.as_object().is_some())
-        .map(|column| QueryColumn {
-            name: column
-                .get("name")
-                .map_or_else(|| "null".into(), Json::to_text),
-            kind: column
-                .get("type")
-                .filter(|t| !t.is_null())
-                .map(Json::to_text),
-        })
-        .collect();
-    let rows: Vec<Json> = list(body.get("values"))
-        .into_iter()
-        .filter_map(|values| match values {
-            Json::Array(values) => Some(Json::Object(
-                columns
-                    .iter()
-                    .map(|column| column.name.clone())
-                    .zip(values)
-                    .collect(),
-            )),
-            _ => None,
-        })
-        .collect();
+    let body: EsqlAnswer = body(&answer, tenant, "ES|QL")?;
+    let (columns, rows) = esql_answer(&body);
     let truncated = rows.len() > request.limit;
     Ok(QueryOutcome {
         columns,
         rows: objects(&rows, request.limit),
         truncated,
-        partial: body.get("is_partial").is_some_and(Json::is_true),
+        partial: body.is_partial.get().is_some_and(Json::is_true),
         warnings: Vec::new(),
         vendor_query_id: None,
         sent: (sent != request.text.trim()).then_some(sent),
@@ -2136,11 +2295,27 @@ async fn eql(
             false,
         )
         .await?;
-    let body = body(&answer, tenant, "EQL")?;
-    let hits = hits(&body);
-    let mut events = list(hits.get("events"));
-    for (number, sequence) in list(hits.get("sequences")).iter().enumerate() {
-        for event in list(sequence.get("events")) {
+    let SearchAnswer { hits, timed_out } = body(&answer, tenant, "EQL")?;
+    let rows = eql_rows(&hits);
+    let kept = objects(&rows, request.limit);
+    Ok(QueryOutcome {
+        columns: columns_of(&kept),
+        truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
+        rows: kept,
+        partial: timed_out.get().is_some_and(Json::is_true),
+        warnings: Vec::new(),
+        vendor_query_id: None,
+        sent: None,
+        language: Some("eql".into()),
+    })
+}
+
+/// An EQL answer's rows: its `events`, then the events of each sequence
+/// (numbered from 1 in `_sequence`), each flattened.
+fn eql_rows(hits: &Hits) -> Vec<Json> {
+    let mut events = hits.events.clone();
+    for (number, Lenient(Obj(sequence))) in hits.sequences.iter().enumerate() {
+        for event in sequence.events.iter().cloned() {
             if let Json::Object(mut event) = event {
                 event.insert("_sequence".into(), int(number + 1));
                 events.push(Json::Object(event));
@@ -2149,22 +2324,11 @@ async fn eql(
             }
         }
     }
-    let rows: Vec<Json> = events
+    events
         .iter()
         .filter(|event| event.as_object().is_some())
         .map(event_row)
-        .collect();
-    let kept = objects(&rows, request.limit);
-    Ok(QueryOutcome {
-        columns: columns_of(&kept),
-        truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
-        rows: kept,
-        partial: body.get("timed_out").is_some_and(Json::is_true),
-        warnings: Vec::new(),
-        vendor_query_id: None,
-        sent: None,
-        language: Some("eql".into()),
-    })
+        .collect()
 }
 
 async fn lucene(
@@ -2205,24 +2369,38 @@ async fn lucene(
             false,
         )
         .await?;
-    let body = body(&answer, tenant, "Lucene")?;
-    let hits = hits(&body);
-    let rows: Vec<Json> = list(hits.get("hits"))
-        .iter()
-        .filter(|hit| hit.as_object().is_some())
-        .map(event_row)
-        .collect();
+    let SearchAnswer { hits, timed_out } = body(&answer, tenant, "Lucene")?;
+    let rows = hit_rows(&hits);
     let kept = objects(&rows, request.limit);
     Ok(QueryOutcome {
         columns: columns_of(&kept),
         truncated: rows.len() > request.limit || exceeds(total(&hits), request.limit),
         rows: kept,
-        partial: body.get("timed_out").is_some_and(Json::is_true),
+        partial: timed_out.get().is_some_and(Json::is_true),
         warnings: Vec::new(),
         vendor_query_id: None,
         sent: None,
         language: Some("lucene".into()),
     })
+}
+
+/// What a rule preview answers: the errors of its `logs` (each as text), and
+/// its `previewId` as text (empty when it has none).
+fn preview_answer(preview: &Preview) -> (Vec<String>, String) {
+    let errors: Vec<String> = preview
+        .logs
+        .iter()
+        .filter_map(|entry| entry.0.as_ref())
+        .flat_map(|Obj(entry)| entry.errors.iter())
+        .map(Json::to_text)
+        .collect();
+    let preview_id = preview
+        .id
+        .get()
+        .filter(|id| id.is_filled())
+        .map(Json::to_text)
+        .unwrap_or_default();
+    (errors, preview_id)
 }
 
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
@@ -2268,13 +2446,8 @@ async fn kuery_preview(
     let answer = client
         .preview_rule(cx, &Json::Object(payload), 1, &utc_z(request.window.end))
         .await?;
-    let preview = body(&answer, tenant, "KQL preview")?;
-    let errors: Vec<String> = list(preview.get("logs"))
-        .iter()
-        .filter(|entry| entry.as_object().is_some())
-        .flat_map(|entry| list(entry.get("errors")))
-        .map(|error| Json::to_text(&error))
-        .collect();
+    let preview: Preview = body(&answer, tenant, "KQL preview")?;
+    let (errors, preview_id) = preview_answer(&preview);
     if !errors.is_empty() {
         return Err(ConnectorError::refused(
             PLATFORM,
@@ -2283,11 +2456,6 @@ async fn kuery_preview(
             Some(errors.join("; ")),
         ));
     }
-    let preview_id = preview
-        .get("previewId")
-        .filter(|id| id.is_filled())
-        .map(Json::to_text)
-        .unwrap_or_default();
     if preview_id.is_empty() {
         return Err(ConnectorError::refused(
             PLATFORM,
@@ -2330,15 +2498,14 @@ async fn kuery_preview(
     // that points at another cluster never holds the index: it reads as 0 rows
     // too.
     let alerts_index = format!(".preview.alerts-security.alerts-{}", client.space);
-    let body = if is_index_not_found(&found, &alerts_index) {
-        Json::Object(Object::new())
+    let raised = if is_index_not_found(&found, &alerts_index) {
+        Hits::default()
     } else {
-        body(&found, tenant, "preview alerts")?
+        body::<SearchAnswer>(&found, tenant, "preview alerts")?.hits
     };
-    let rows: Vec<Json> = list(hits(&body).get("hits"))
-        .iter()
-        .filter(|hit| hit.as_object().is_some())
-        .map(|hit| match event_row(hit) {
+    let rows: Vec<Json> = hit_rows(&raised)
+        .into_iter()
+        .map(|row| match row {
             Json::Object(row) => Json::Object(
                 row.into_iter()
                     .filter(|(key, _)| !key.starts_with("kibana.") && !key.starts_with("signal."))
@@ -2356,7 +2523,7 @@ async fn kuery_preview(
             "a preview raises at most {MAX_PREVIEW_ALERTS} alerts"
         ));
     }
-    let aborted = preview.get("isAborted").is_some_and(Json::is_true);
+    let aborted = preview.is_aborted.get().is_some_and(Json::is_true);
     if aborted {
         warnings.push("Kibana aborted the preview before it finished".into());
     }
@@ -2879,6 +3046,39 @@ mod tests {
         ));
     }
 
+    /// A repeated key is its last value, and a body `Json` refuses is not an
+    /// answer: the typed reads see what the `Json` chains saw (#2448).
+    #[test]
+    fn a_missing_index_is_read_as_json_reads_it() {
+        let answer = |status: u16, body: &str| crate::answer::Answer {
+            status,
+            content_type: None,
+            body: body.as_bytes().to_vec(),
+            elapsed: std::time::Duration::ZERO,
+            credentials: crate::answer::Credentials::default(),
+        };
+        let found = |body: &str| is_index_not_found(&answer(404, body), "idx");
+        assert!(found(
+            r#"{"error":{"type":"x","type":"index_not_found_exception"}}"#
+        ));
+        assert!(found(
+            r#"{"error":{"type":"index_not_found_exception","index":"a","index":"idx"}}"#
+        ));
+        assert!(found(
+            r#"{"error":null,"error":{"type":"index_not_found_exception"}}"#
+        ));
+        assert!(!found(
+            r#"{"error":{"type":"index_not_found_exception"},"error":null}"#
+        ));
+        for body in [
+            r#"{"error":{"type":"index_not_found_exception"},"x":1e999}"#,
+            r#"{"error":{"type":"index_not_found_exception"},"x":"\ud800"}"#,
+        ] {
+            assert!(!found(body), "{body}");
+        }
+        assert!(kibana_error(&answer(400, r#"{"message":"m","message":"n"}"#)).contains('n'));
+    }
+
     /// RC2-3: only Elasticsearch's own 404 for the index read is no data.
     #[test]
     fn only_a_missing_index_answer_is_index_not_found() {
@@ -2923,6 +3123,280 @@ mod tests {
         ));
     }
 
+    /// A body read as the object type `T`, as a query run reads an answer.
+    fn read<T: DeserializeOwned + Default>(text: &str) -> T {
+        crate::reply::read(text.as_bytes()).unwrap()
+    }
+
+    /// An answer's rows as compact JSON.
+    fn compact(rows: Vec<Json>) -> Vec<String> {
+        rows.iter().map(Json::to_compact).collect()
+    }
+
+    #[test]
+    fn an_esql_answer_is_its_columns_and_the_rows_of_its_values() {
+        let (columns, rows) = esql_answer(&read(
+            r#"{"columns":[{"name":"a","type":"keyword"},{"name":7,"type":null},{"type":"long"},
+                           3,null,"x",[1],{"name":null},{"name":["n"],"type":5}],
+                "values":[["x",1,2,3,4,5,6,7,8],[],"y",null,{"a":1},["z"]],"is_partial":true}"#,
+        ));
+        let described: Vec<(String, Option<String>)> = columns
+            .iter()
+            .map(|column| (column.name.clone(), column.kind.clone()))
+            .collect();
+        assert_eq!(
+            described,
+            [
+                ("a".to_owned(), Some("keyword".to_owned())),
+                ("7".to_owned(), None),
+                ("null".to_owned(), Some("long".to_owned())),
+                ("null".to_owned(), None),
+                (r#"["n"]"#.to_owned(), Some("5".to_owned())),
+            ]
+        );
+        // A later column of the same name takes the value; a row has as many cells as columns.
+        assert_eq!(
+            compact(rows),
+            [
+                r#"{"a":"x","7":1,"null":3,"[\"n\"]":4}"#,
+                "{}",
+                r#"{"a":"z"}"#
+            ]
+        );
+        for answer in [
+            r#"{"columns":{},"values":{}}"#,
+            r#"{"columns":"x","values":"y"}"#,
+            r#"{"columns":null,"values":null}"#,
+            "[]",
+            "null",
+            "7",
+        ] {
+            let (columns, rows) = esql_answer(&read(answer));
+            assert!(columns.is_empty() && rows.is_empty(), "{answer}");
+        }
+        // Values without columns are rows of nothing.
+        assert_eq!(
+            compact(esql_answer(&read(r#"{"values":[[1],[2]]}"#)).1),
+            ["{}", "{}"]
+        );
+    }
+
+    #[test]
+    fn eql_events_and_sequences_are_rows_in_order() {
+        let hits: Hits = read(
+            r#"{"events":[{"_index":"i1","_source":{"a":{"b":1}}},3,{"_source":5},{"_index":null}],
+                "sequences":[
+                  {"events":[{"_index":"i2","_source":{"c":2}},"x"]},
+                  "not a sequence",
+                  {"events":{"a":1}},
+                  {"events":[{"_source":{"d":4}}]}
+                ]}"#,
+        );
+        assert_eq!(
+            compact(eql_rows(&hits)),
+            [
+                r#"{"_index":"i1","a.b":1}"#,
+                "{}",
+                "{}",
+                r#"{"_sequence":1,"_index":"i2","c":2}"#,
+                r#"{"_sequence":4,"d":4}"#,
+            ]
+        );
+        for hits in [
+            "{}",
+            r#"{"events":"x","sequences":{}}"#,
+            r#"{"events":null,"sequences":null}"#,
+            "[]",
+            "null",
+        ] {
+            assert!(eql_rows(&read(hits)).is_empty(), "{hits}");
+        }
+    }
+
+    #[test]
+    fn the_hits_of_a_search_are_the_objects_of_its_list_and_the_total_an_integer() {
+        let found: Hits = read(
+            r#"{"total":{"value":12,"relation":"eq"},"hits":[
+                {"_index":"i","_sequence":null,"_source":{"x":[1]}},7,"y",null,[{"_source":{}}],{}]}"#,
+        );
+        assert_eq!(
+            compact(hit_rows(&found)),
+            [r#"{"_sequence":null,"_index":"i","x":[1]}"#, "{}"]
+        );
+        assert_eq!(total(&found), 12);
+        for (total_member, expected) in [
+            ("5", 5),
+            (r#"{"value":3}"#, 3),
+            (r#"{"value":"3"}"#, 0),
+            (r#"{"value":null}"#, 0),
+            (r#"{"relation":"eq"}"#, 0),
+            ("1.5", 0),
+            (r#""5""#, 0),
+            ("null", 0),
+            ("[5]", 0),
+            ("18446744073709551615", 0),
+        ] {
+            assert_eq!(
+                total(&read(&format!(r#"{{"total":{total_member}}}"#))),
+                expected,
+                "{total_member}"
+            );
+        }
+        assert_eq!(total(&read("{}")), 0);
+        for hits_member in ["{}", r#""x""#, "null", "7", "[1]"] {
+            let body: SearchAnswer = read(&format!(r#"{{"hits":{hits_member}}}"#));
+            assert!(hit_rows(&body.hits).is_empty(), "{hits_member}");
+            assert_eq!(total(&body.hits), 0, "{hits_member}");
+        }
+    }
+
+    #[test]
+    fn a_preview_answer_is_its_log_errors_and_its_preview_id() {
+        let preview = |text: &str| preview_answer(&read(text));
+        assert_eq!(
+            preview(
+                r#"{"logs":[{"errors":["e1",2,null,["x"]]},{"errors":"not a list"},3,null,
+                            {"warnings":["w"]},{"errors":[{"a":"b"}]}],"previewId":"p-1"}"#
+            ),
+            (
+                vec![
+                    "e1".to_owned(),
+                    "2".to_owned(),
+                    "null".to_owned(),
+                    r#"["x"]"#.to_owned(),
+                    r#"{"a":"b"}"#.to_owned()
+                ],
+                "p-1".to_owned()
+            )
+        );
+        for (id, expected) in [
+            (r#""p""#, "p"),
+            ("7", "7"),
+            (r#""""#, ""),
+            ("null", ""),
+            ("[]", ""),
+            ("{}", ""),
+            ("false", "false"),
+            (r#"["p"]"#, r#"["p"]"#),
+        ] {
+            assert_eq!(
+                preview(&format!(r#"{{"previewId":{id}}}"#)),
+                (Vec::new(), expected.to_owned()),
+                "{id}"
+            );
+        }
+        for logs in ["{}", r#""x""#, "null", "7"] {
+            assert!(
+                preview(&format!(r#"{{"logs":{logs}}}"#)).0.is_empty(),
+                "{logs}"
+            );
+        }
+    }
+
+    /// What a refused query's answer says, or `Ok` for one that is read.
+    fn refused_with(status: u16, text: &str) -> Result<String, String> {
+        let mut answer = crate::answer::answer_to_bearer(text);
+        answer.status = status;
+        match body::<Object>(&answer, "t", "ES|QL") {
+            Ok(body) => Ok(Json::Object(body).to_compact()),
+            Err(ConnectorError::Refused {
+                message, detail, ..
+            }) => Err(format!("{message} | {}", detail.unwrap_or_default())),
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_query_answer_that_is_not_an_object_is_an_empty_one() {
+        assert_eq!(
+            refused_with(200, r#"{"a":[1,{"b":2}]}"#),
+            Ok(r#"{"a":[1,{"b":2}]}"#.to_owned())
+        );
+        for text in ["[1]", "null", "7", r#""x""#, "true"] {
+            assert_eq!(refused_with(200, text), Ok("{}".to_owned()), "{text}");
+        }
+        for text in ["", "<html>", r#"{"a":1} x"#] {
+            let refused = refused_with(200, text).unwrap_err();
+            assert!(
+                refused.starts_with("Elastic did not answer the ES|QL query on t with JSON"),
+                "{text}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_query_says_its_root_cause_then_its_reason_then_its_message() {
+        for (text, expected) in [
+            (
+                r#"{"error":{"root_cause":[{"reason":"r"}],"reason":"e"}}"#,
+                "r",
+            ),
+            (
+                r#"{"error":{"root_cause":{"reason":"r"},"reason":"e"}}"#,
+                "r",
+            ),
+            (
+                r#"{"error":{"root_cause":[{"reason":""}],"reason":"e"}}"#,
+                "e",
+            ),
+            (
+                r#"{"error":{"root_cause":[{"type":"t"}],"reason":"e"}}"#,
+                "e",
+            ),
+            (r#"{"error":{"root_cause":["x"],"reason":"e"}}"#, "e"),
+            (r#"{"error":{"root_cause":[],"reason":"e"}}"#, "e"),
+            (r#"{"error":{"root_cause":"x","reason":"e"}}"#, "e"),
+            (r#"{"error":{"root_cause":[{"reason":7}]}}"#, "7"),
+            (r#"{"error":{"root_cause":[{"reason":["a"]}]}}"#, r#"["a"]"#),
+            (r#"{"error":{"reason":7},"message":"m"}"#, "7"),
+            (r#"{"error":{"reason":""},"message":"m"}"#, "m"),
+            (r#"{"error":{},"message":"m"}"#, "m"),
+            (r#"{"error":"plain","message":"m"}"#, "plain"),
+            (r#"{"error":7}"#, "7"),
+            (r#"{"error":["a"]}"#, r#"["a"]"#),
+            (r#"{"error":"","message":"m"}"#, "m"),
+            (r#"{"error":null,"message":"m"}"#, "m"),
+            (r#"{"message":"m"}"#, "m"),
+            (r#"{"message":7}"#, "7"),
+            (r#"{"message":["a"]}"#, r#"["a"]"#),
+        ] {
+            assert_eq!(
+                refused_with(400, text),
+                Err(format!(
+                    "Elastic refused the ES|QL query on t (HTTP 400) | {expected}"
+                )),
+                "{text}"
+            );
+        }
+        // Nothing to say: the body's own text, at most 500 characters.
+        for text in [
+            r#"{"error":{}}"#,
+            r#"{"message":""}"#,
+            "{}",
+            "[1]",
+            "null",
+            "7",
+            r#""x""#,
+        ] {
+            assert_eq!(
+                refused_with(500, text),
+                Err(format!(
+                    "Elastic refused the ES|QL query on t (HTTP 500) | {text}"
+                )),
+                "{text}"
+            );
+        }
+        let long = format!(r#"{{"x":"{}"}}"#, "é".repeat(600));
+        let refused = refused_with(500, &long).unwrap_err();
+        assert_eq!(
+            refused.chars().count(),
+            "Elastic refused the ES|QL query on t (HTTP 500) | "
+                .chars()
+                .count()
+                + 500
+        );
+    }
+
     #[test]
     fn an_error_payload_does_not_quote_the_bearer() {
         use crate::answer::{TEST_BEARER, answer_to_bearer};
@@ -2941,7 +3415,7 @@ mod tests {
             ConnectorError::Refused { detail, .. } => detail.unwrap(),
             other => panic!("{other:?}"),
         };
-        fn body_of(text: &str) -> Result<Json, ConnectorError> {
+        fn body_of(text: &str) -> Result<Object, ConnectorError> {
             body(&answer_to_bearer(text), "t", "ES|QL")
         }
         for (body, reason) in [
@@ -2954,6 +3428,94 @@ mod tests {
             (r#"{"message":"m TOKEN"}"#, "m ***"),
         ] {
             assert_eq!(refused(&body.replace("TOKEN", TEST_BEARER)), reason);
+        }
+    }
+
+    #[test]
+    fn kibana_says_its_message_when_it_is_filled_else_the_body() {
+        let said = |text: &str| kibana_error(&crate::answer::answer_to_bearer(text));
+        for (body, expected) in [
+            (r#"{"message":"m"}"#, "m"),
+            (r#"{"message":7}"#, "7"),
+            (r#"{"message":["a",1]}"#, r#"["a",1]"#),
+            (r#"{"message":{"k":"v"}}"#, r#"{"k":"v"}"#),
+            (r#"{"message":false}"#, "false"),
+        ] {
+            assert_eq!(said(body), expected, "{body}");
+        }
+        for body in [
+            r#"{"message":""}"#,
+            r#"{"message":null}"#,
+            r#"{"message":[]}"#,
+            r#"{"message":{}}"#,
+            "{}",
+            "[1]",
+            r#"[{"message":"m"}]"#,
+            "null",
+            "7",
+            r#""x""#,
+            "<html>",
+            "",
+        ] {
+            assert_eq!(said(body), body, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_missing_index_is_told_by_the_types_it_names_and_the_names_that_are_text() {
+        let found = |body: &str| {
+            let mut answer = crate::answer::answer_to_bearer(body);
+            answer.status = 404;
+            is_index_not_found(&answer, "idx")
+        };
+        for (body, expected) in [
+            (
+                r#"{"error":{"type":"index_not_found_exception","index":7}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"type":"index_not_found_exception","index":null,"resource.id":["idx"]}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"type":"index_not_found_exception","index":"idx","resource.id":"idx"}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"type":"index_not_found_exception","index":"idx","resource.id":"other"}}"#,
+                false,
+            ),
+            (r#"{"error":{"type":["index_not_found_exception"]}}"#, false),
+            (
+                r#"{"error":{"type":null,"root_cause":[{"type":"index_not_found_exception"}]}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"root_cause":[1,"x",null,{"type":"index_not_found_exception","index":"other"},{"type":"index_not_found_exception","index":"idx"}]}}"#,
+                true,
+            ),
+            (
+                r#"{"error":{"root_cause":{"type":"index_not_found_exception"}}}"#,
+                false,
+            ),
+            (
+                r#"{"error":{"root_cause":[[{"type":"index_not_found_exception"}]]}}"#,
+                false,
+            ),
+            (
+                r#"{"error":{"root_cause":"index_not_found_exception"}}"#,
+                false,
+            ),
+            (r#"{"error":[{"type":"index_not_found_exception"}]}"#, false),
+            (
+                r#"{"error":{"root_cause":[{"root_cause":[{"type":"index_not_found_exception"}]}]}}"#,
+                false,
+            ),
+            (r#"{"error":null}"#, false),
+            ("[1]", false),
+            ("null", false),
+        ] {
+            assert_eq!(found(body), expected, "{body}");
         }
     }
 

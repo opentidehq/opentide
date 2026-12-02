@@ -30,8 +30,9 @@ pub mod tide;
 mod yara;
 pub use crate::tide::{DocumentSymbol, ElasticTenant, IndexEntry, IndexedObject};
 pub use config::{
-    CONFIGURATIONS_DIRECTORY, ConfigIssue, ConfigurationSchemas, configuration_completions,
-    configuration_hover, configuration_path, is_configuration_path, place_configuration_issues,
+    CONFIGURATIONS_DIRECTORY, ConfigIssue, ConfigurationSchemas, SchemasError,
+    configuration_completions, configuration_hover, configuration_path, is_configuration_path,
+    place_configuration_issues,
 };
 pub use opentide_core::{
     CompletionItem, Diagnostic, LanguageId, Position, Range, Severity, SignatureHelp, codes,
@@ -892,7 +893,7 @@ fn query_completions(
     items
 }
 
-pub use yara::{definition, folding, format, references, rename};
+pub use yara::{RenameRefused, definition, folding, format, references, rename};
 
 pub fn compiled_kql(text: &str, tenant: &str) -> String {
     opentide_kql::compile_kql_query(text, &[], tenant)
