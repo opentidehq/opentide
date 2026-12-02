@@ -23,6 +23,7 @@ mod highlight;
 mod lexer;
 mod parser;
 mod syntax;
+pub mod template;
 
 /// The typed AST of `datadog.ungram`, written by `cargo xtask codegen`.
 #[path = "generated/ast.rs"]

@@ -27,16 +27,26 @@ pub trait AstNode: Sized {
 }
 
 /// The children of a node that are of one [`AstNode`] type, in source order.
+///
+/// Walks the siblings one at a time: rowan's `children()` makes the next
+/// sibling's node before it hands out the one before it (a node is an
+/// allocation), so a read that stops at the first match made one node more
+/// than it looked at. Every accessor of the generated wrappers stops early.
 #[derive(Debug, Clone)]
 pub struct AstChildren<N: AstNode> {
-    inner: rowan::SyntaxNodeChildren<N::Language>,
+    parent: SyntaxNode<N::Language>,
+    /// The last child looked at; `None` before the first and after the last.
+    last: Option<SyntaxNode<N::Language>>,
+    started: bool,
     ty: PhantomData<fn() -> N>,
 }
 
 impl<N: AstNode> AstChildren<N> {
     fn new(parent: &SyntaxNode<N::Language>) -> Self {
         Self {
-            inner: parent.children(),
+            parent: parent.clone(),
+            last: None,
+            started: false,
             ty: PhantomData,
         }
     }
@@ -46,7 +56,18 @@ impl<N: AstNode> Iterator for AstChildren<N> {
     type Item = N;
 
     fn next(&mut self) -> Option<N> {
-        self.inner.find_map(N::cast)
+        loop {
+            let node = if self.started {
+                self.last.as_ref()?.next_sibling()
+            } else {
+                self.started = true;
+                self.parent.first_child()
+            };
+            self.last.clone_from(&node);
+            if let Some(typed) = N::cast(node?) {
+                return Some(typed);
+            }
+        }
     }
 }
 
@@ -56,12 +77,12 @@ pub mod support {
 
     /// The first child of `parent` that is an `N`.
     pub fn child<N: AstNode>(parent: &SyntaxNode<N::Language>) -> Option<N> {
-        parent.children().find_map(N::cast)
+        nth_child(parent, 0)
     }
 
     /// The `n`th (from 0) child of `parent` that is an `N`.
     pub fn nth_child<N: AstNode>(parent: &SyntaxNode<N::Language>, n: usize) -> Option<N> {
-        parent.children().filter_map(N::cast).nth(n)
+        AstChildren::new(parent).nth(n)
     }
 
     /// Every child of `parent` that is an `N`.
@@ -92,9 +113,17 @@ pub mod support {
         parent: &SyntaxNode<L>,
         kinds: &[L::Kind],
     ) -> Option<SyntaxToken<L>> {
-        parent
-            .children_with_tokens()
-            .filter_map(rowan::NodeOrToken::into_token)
-            .find(|token| kinds.contains(&token.kind()))
+        // Element by element: `children_with_tokens()` makes the next
+        // element before it hands out this one (see [`AstChildren`]).
+        let mut at = parent.first_child_or_token();
+        while let Some(element) = at {
+            if let rowan::NodeOrToken::Token(token) = &element
+                && kinds.contains(&token.kind())
+            {
+                return Some(token.clone());
+            }
+            at = element.next_sibling_or_token();
+        }
+        None
     }
 }

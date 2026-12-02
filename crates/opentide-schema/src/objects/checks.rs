@@ -329,7 +329,7 @@ fn instant(field: &str, node: &Node, cx: &mut Context) -> Option<String> {
 
 /// `metadata.reviewed`: `null` is `None`; a string is trimmed, and an empty
 /// one is `None`; what is left must be a date or a datetime. Any other value
-/// (a number, a list, a mapping) is a `invalid_value` with the shape message,
+/// (a number, a list, a mapping) is an `invalid_value` with the shape message,
 /// [`REVIEWED_SHAPE`].
 pub fn reviewed(node: &Node, cx: &mut Context) -> Option<Option<String>> {
     let text = match &node.value {

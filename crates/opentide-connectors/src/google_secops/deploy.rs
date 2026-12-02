@@ -21,7 +21,7 @@ use crate::error::ConnectorError;
 
 use super::auth::Authorizer;
 use super::client::{ApiError, Client, Failure};
-use super::diagnostics::{VerifyOutcome, describe_diagnostic, read_verify_answer};
+use super::diagnostics::{VerifyOutcome, describe_diagnostic};
 
 /// What a deploy does to the rule on the tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,7 +251,7 @@ async fn verify(
     outcome: &mut RuleOutcome,
 ) -> Result<Option<VerifyOutcome>, CodedError> {
     let verified = match client.verify(&assembled.text).await {
-        Ok(answer) => read_verify_answer(&answer),
+        Ok(outcome) => outcome,
         Err(failure) => {
             outcome.request_failed(&api(failure)?);
             return Ok(None);

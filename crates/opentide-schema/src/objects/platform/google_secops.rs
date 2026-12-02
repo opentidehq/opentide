@@ -260,7 +260,7 @@ fn report_at(cx: &mut Context, path: &[String], f: impl FnOnce(&mut Context)) {
     }
 }
 
-/// The block's fields, in declaration order (`model_fields`).
+/// The block's fields, in declaration order.
 const FIELDS: [&str; 20] = [
     "enabled",
     "name",

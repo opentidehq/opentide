@@ -3628,6 +3628,7 @@ dependencies = [
  "insta",
  "jiff 0.2.41",
  "opentide-core",
+ "opentide-datadog",
  "opentide-dataset",
  "opentide-schema-derive",
  "proptest",

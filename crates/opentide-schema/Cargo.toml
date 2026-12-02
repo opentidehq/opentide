@@ -35,6 +35,8 @@ assets = ["src/opentide/data/vocabulary"]
 
 [dependencies]
 opentide-dataset.workspace = true
+# A Datadog message is read by the template lexer of the Datadog crate (`datadog_message_template`).
+opentide-datadog.workspace = true
 opentide-core = { workspace = true, features = ["markdown"] }
 serde.workspace = true
 schemars.workspace = true
