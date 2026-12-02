@@ -276,28 +276,53 @@ fn field(p: &mut Parser<'_>) {
     m.complete(p, K::Field.raw());
 }
 
+/// `[` and an argument, a quoted string or a bare string, and `]`, with no
+/// blank between them: libsinsp's `parse_optional_field_arg` lexes each
+/// where the last ended.
 fn field_argument(p: &mut Parser<'_>) {
     let m = p.start();
+    let mut end = end_of_current(p);
     p.bump();
-    if !p.eat(K::QuotedString.raw()) {
+    if touches(p, end) && at(p, K::QuotedString) {
+        end = end_of_current(p);
+        p.bump();
+    } else {
         let value = p.start();
-        if glue(p, ARGUMENT_STOP) {
-            value.complete(p, K::ArgumentValue.raw());
-        } else {
-            value.abandon(p);
-            p.error("expected a field argument");
+        match touches(p, end).then(|| glue_to(p, ARGUMENT_STOP)).flatten() {
+            Some(after) => {
+                end = after;
+                value.complete(p, K::ArgumentValue.raw());
+            }
+            None => {
+                value.abandon(p);
+                p.error("expected a field argument");
+            }
         }
     }
-    p.expect(K::RBracket.raw(), "missing `]`");
+    if touches(p, end) {
+        p.expect(K::RBracket.raw(), "missing `]`");
+    } else {
+        p.error("missing `]`");
+    }
     m.complete(p, K::FieldArgument.raw());
+}
+
+/// Whether the current token starts at `end`.
+fn touches(p: &Parser<'_>, end: TextSize) -> bool {
+    p.current_range().is_some_and(|r| r.start() == end)
 }
 
 /// A run of tokens that touch, none of them in `stop`: what libsinsp reads as
 /// one bare string. `false` when there is none.
 fn glue(p: &mut Parser<'_>, stop: TokenSet) -> bool {
+    glue_to(p, stop).is_some()
+}
+
+/// [`glue`], and where the string ends.
+fn glue_to(p: &mut Parser<'_>, stop: TokenSet) -> Option<TextSize> {
     let mut end = match p.current_range() {
         Some(r) if !stop.contains(p.nth(0)) => r.start(),
-        _ => return false,
+        _ => return None,
     };
     while let Some(r) = p.current_range() {
         if r.start() != end || stop.contains(p.nth(0)) {
@@ -306,7 +331,7 @@ fn glue(p: &mut Parser<'_>, stop: TokenSet) -> bool {
         end = r.end();
         p.bump();
     }
-    true
+    Some(end)
 }
 
 enum Operator {

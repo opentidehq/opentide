@@ -11,8 +11,7 @@
 //! - a backspace, vertical tab or form feed (libsinsp's blanks and its POSIX
 //!   spaces are not the tree's whitespace);
 //! - a word operator with no blank after it;
-//! - a field argument with blanks inside its brackets, or longer than
-//!   libsinsp lexes it;
+//! - a field argument longer than libsinsp lexes it;
 //! - `or(` before an `and`, which libsinsp's `or` loop does not read;
 //! - a number operator's value that is not one number;
 //! - a quoted string libsinsp refuses to unescape;
@@ -356,12 +355,6 @@ impl Lower<'_> {
     /// `parse_optional_field_arg`: nothing between its brackets but the
     /// argument.
     fn field_argument(&mut self, a: &ast::FieldArgument) -> Option<String> {
-        if a.syntax()
-            .children_with_tokens()
-            .any(|e| e.kind() == K::Whitespace)
-        {
-            return None;
-        }
         self.token(a.l_brack_token())?;
         let arg = match (a.quoted_string_token(), a.argument_value()) {
             (Some(quoted), None) => {

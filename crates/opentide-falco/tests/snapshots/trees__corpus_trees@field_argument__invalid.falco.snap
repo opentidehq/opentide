@@ -18,4 +18,4 @@ source_file@0..19
     bare_string@15..19
       identifier@15..19 "sshd"
 errors:
-12..13: missing `]` (expected ])
+12..13: missing `]`

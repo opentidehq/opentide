@@ -61,3 +61,27 @@ fn a_modifier_is_one_libsinsp_reads() {
         assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
     }
 }
+
+/// A field's argument is lexed where the last token ended: a blank after `[`
+/// or before `]` is libsinsp's error (#1612).
+#[test]
+fn a_field_argument_has_no_blank_inside_its_brackets() {
+    for (text, refused) in [
+        ("evt.arg[0] = a", false),
+        (r#"evt.arg["a b"] = a"#, false),
+        ("evt.arg [0] = a", true),
+        ("evt.arg[ 0] = a", true),
+        ("evt.arg[0 ] = a", true),
+        (r#"evt.arg[ "a"] = a"#, true),
+        (r#"evt.arg["a" ] = a"#, true),
+        ("evt.arg[ ] = a", true),
+        ("getopt(proc.args, \"nt:\")[t ] = value", true),
+    ] {
+        assert_eq!(
+            opentide_falco::parser::parse(text).is_err(),
+            refused,
+            "libsinsp: {text:?}"
+        );
+        assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
+    }
+}
