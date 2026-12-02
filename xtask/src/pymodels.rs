@@ -601,8 +601,13 @@ mod tests {
     fn every_registered_revision_has_a_class_with_its_identifier() {
         let models = models();
         for revision in opentide_schema::revisions::REVISIONS {
-            // The sharing integration's model was never a class of the SDK.
-            if revision.model == "MispIntegration" {
+            // The configuration and sharing models are not Tide objects: the SDK
+            // never had classes for them.
+            if !matches!(
+                revision.kind,
+                opentide_schema::revisions::Kind::Object
+                    | opentide_schema::revisions::Kind::Platform
+            ) {
                 continue;
             }
             let Some(model) = models.iter().find(|model| model.class == revision.model) else {
