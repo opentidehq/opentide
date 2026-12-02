@@ -334,24 +334,13 @@ impl Sender<'_, '_> {
         &mut self,
         at: &At<'_>,
         mut result: RuleResult,
-        ended: Result<DeployOutcome, DeployError>,
-        plan: &Plan<'_>,
+        driven: Driven,
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
         let platform = at.platform;
         // Settled, and its change to deployment state written, by the
         // library: what is left here is saying it.
-        let Driven { outcome, effect } = drive(
-            ended,
-            plan,
-            &StateTarget {
-                fs: &OsFs,
-                root: self.workspace.root(),
-                uuid: &at.rule.uuid,
-                platform,
-                tenant: at.tenant,
-            },
-        );
+        let Driven { outcome, effect } = driven;
         let no_id = || (rendering_of(platform).no_id)(at);
         match outcome {
             RuleOutcome::Done { done, applied, .. } => {

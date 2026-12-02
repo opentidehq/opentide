@@ -6,8 +6,8 @@ use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
-    operation_of, raised,
+    Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    operation_of,
 };
 
 impl Sender<'_, '_> {
@@ -73,27 +73,29 @@ impl Sender<'_, '_> {
             return Ok(());
         }
         connection.mark_opened();
-        for (rule, action) in planned {
-            connection.rule_begins();
-            if self.datadog_rule(&connection, batch, rule, &action, datadog, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            platform,
+            &tenant,
+            &connection,
+            datadog,
+            planned,
+            log,
+            false,
+            &mut |sender, _, log, (rule, action)| {
+                sender.datadog_prepare(batch, rule, action, log)
+            },
+        )
     }
 
-    /// One Datadog rule: compiled for the tenant, sent, and its result
-    /// logged. `true` when the tenant failed and the rest of its rules are
-    /// left out.
-    fn datadog_rule(
+    /// One Datadog rule's request: compiled for the tenant. The rule is
+    /// reported when it has none.
+    fn datadog_prepare(
         &mut self,
-        connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        datadog: &dyn Deployer,
         log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
+    ) -> Result<Prep, Raised> {
         let platform = opentide_compile::datadog::PLATFORM;
         let tenant = batch.tenant.name.clone();
         let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
@@ -101,7 +103,7 @@ impl Sender<'_, '_> {
             Ok(strategy) => strategy,
             Err(raised) => {
                 self.close(log, result, Err(raised))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
         // The dry run's compile ([`Compiler`]), so it shows this body. A
@@ -117,38 +119,24 @@ impl Sender<'_, '_> {
             Err(error) => {
                 let raised = Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name));
                 self.close(log, result, Err(raised))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
-        let recreate_refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
+        let refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
         let (_, stored) = operation_of(action, strategy);
-        let mut request = request;
-        if let Some(refusal) = &recreate_refusal {
-            request = request
-                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
-        }
-        let context = self.context(connection);
-        let deployed = self
-            .block(async { Ok(datadog.deploy(context, &request).await) })
-            .map_err(|error| raised(&error))?;
-        let refusal = recreate_refusal
-            .as_ref()
-            .map(|refusal| DeployFailure::new(refusal.code, refusal.message.clone()));
-        let plan = Plan {
-            stored,
-            keeps: keeps(PlatformId::Datadog),
-            refusal: refusal.as_ref(),
+        let request = match &refusal {
+            Some(refusal) => request
+                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone())),
+            None => request,
+        };
+        Ok(Prep::Send(Box::new(Outgoing {
+            result,
+            request,
+            stored: stored.map(str::to_owned),
+            refusal,
             absent_on_not_found: false,
-        };
-        let at = At {
-            platform: PlatformId::Datadog.as_str(),
-            verb: "",
-            rule,
-            tenant: &tenant,
-            connection,
-            refusal: recreate_refusal.as_ref(),
             names_rule: false,
-        };
-        self.finish_rule(&at, result, deployed, &plan, log)
+            verb: "",
+        })))
     }
 }

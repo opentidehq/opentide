@@ -68,6 +68,7 @@ mod results;
 mod retire;
 mod routing;
 mod sending;
+mod tenant;
 mod sysdig;
 
 use ending::{Ran, ending, stopped_by};
@@ -79,6 +80,7 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
+use tenant::{Outgoing, Prep, Prepare2, Ruled};
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
 
