@@ -584,4 +584,36 @@ mod tests {
         assert_eq!(stem_of("é😀.json"), "é😀");
         assert_eq!(stem_of("é😀.JSON"), "é😀");
     }
+
+    /// A directory named like a shard is no shard: `check_shard` passes it
+    /// over, as it does a missing one, rather than reading it as a file.
+    #[test]
+    fn a_folder_named_like_a_shard_is_not_read_as_one() {
+        let fs = MemoryFs::new();
+        fs.create_dir(deployment_state_dir(Path::new("/w")).join(format!("{UUID}.json")));
+        assert_eq!(check_shard(&fs, Path::new("/w"), UUID), Ok(()));
+    }
+
+    /// `scan` does not enter a linked folder: a shard behind a link is not
+    /// reported as stray, since the link's target is not the state folder.
+    #[cfg(unix)]
+    #[test]
+    fn scan_does_not_enter_a_linked_folder() {
+        use crate::fs::OsFs;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let states = deployment_state_dir(root);
+        std::fs::create_dir_all(&states).unwrap();
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("x.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, states.join("linked")).unwrap();
+        assert!(scan(&OsFs, root).is_empty());
+        // The same file in a real subfolder is entered, and is stray.
+        std::fs::create_dir_all(states.join("real")).unwrap();
+        std::fs::write(states.join("real/x.json"), "{}").unwrap();
+        let errors = scan(&OsFs, root);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].message.contains("is not directly in"));
+    }
 }
