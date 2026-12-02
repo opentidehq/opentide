@@ -1349,14 +1349,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          labels='[]'
+          names='[]'
           if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
-            labels="${LABELS}"
+            names="${LABELS}"
           elif [[ "${GITHUB_EVENT_NAME}" == push ]]; then
-            labels="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            names="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
               --jq '[.[].labels[].name]' || echo '[]')"
           fi
-          if jq -e 'index("semver-breaking")' <<<"${labels}" >/dev/null; then
+          if jq -e 'index("semver-breaking")' <<<"${names}" >/dev/null; then
             echo "SEMVER_BREAKING=true" >> "${GITHUB_ENV}"
           fi
 
@@ -1482,14 +1482,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          labels='[]'
+          names='[]'
           if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
-            labels="${LABELS}"
+            names="${LABELS}"
           elif [[ "${GITHUB_EVENT_NAME}" == push ]]; then
-            labels="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            names="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
               --jq '[.[].labels[].name]' || echo '[]')"
           fi
-          if jq -e 'index("semver-breaking")' <<<"${labels}" >/dev/null; then
+          if jq -e 'index("semver-breaking")' <<<"${names}" >/dev/null; then
             echo "SEMVER_BREAKING=true" >> "${GITHUB_ENV}"
           fi
 
