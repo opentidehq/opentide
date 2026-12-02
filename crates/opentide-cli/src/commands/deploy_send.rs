@@ -809,12 +809,7 @@ impl StatePlatform {
     }
 }
 
-/// What screening planned for one rule on a tenant that records ids.
-enum Planned {
-    Create,
-    Update(String),
-    Delete(String),
-}
+use opentide_compile::state_plan::Planned;
 
 impl<'c> Sender<'_, 'c> {
     /// Runs *work* on the process's runtime, with Ctrl-C watched.
@@ -1244,58 +1239,32 @@ impl<'c> Sender<'_, 'c> {
         );
     }
 
-    /// Why a rule whose remote copy is gone must not be created again: the
-    /// deployment state is ignored by git, or this run does not persist it.
-    fn recreate_refusal(&self, uuid: &str, platform: &str, tenant: &str) -> Option<StateError> {
-        match opentide_compile::git::state_ignore(self.workspace.root(), &self.cx.env.os_lookup()) {
-            Some(ignore) => Some(StateError {
-                code: "deployment_state_ignored",
-                message: deploy_state::ignored_message(&ignore),
-            }),
-            None => self.unpersisted(uuid, platform, tenant),
-        }
-    }
-
-    /// A create in CI whose id nobody would commit.
-    fn unpersisted(&self, uuid: &str, platform: &str, tenant: &str) -> Option<StateError> {
-        if self.persist {
-            return None;
-        }
-        let lookup = |name: &str| self.cx.env.get(name).map(str::to_owned);
-        let ci = opentide_compile::git::ci(&lookup);
-        if ci == opentide_compile::git::Ci::Local {
-            return None;
-        }
-        let change_request = opentide_compile::git::is_change_request(ci, &lookup);
-        if self.runs.contains(&StatusStrategy::Release) && !change_request {
-            return None;
-        }
-        let place = if change_request {
-            "pull or merge request"
-        } else {
-            "push"
-        };
-        let names: Vec<&str> = self.runs.iter().map(|run| run.name()).collect();
-        let names = if names.is_empty() {
-            "no strategy".to_owned()
-        } else {
-            names.join(" ")
-        };
-        Some(StateError {
-            code: "deployment_state_unpersisted",
-            message: format!(
-                "rule {uuid} has no {platform} id for tenant {:?}, and this {place} run ({names}) \
-                 in CI cannot keep the id a create would return: only the generated production \
-                 job (--strategy RELEASE on the default branch) commits \
-                 .opentide/states/deployment/. The create was refused before any vendor call. \
-                 Deploy the rule from the production job, or pass --persist-state-externally if \
-                 this pipeline commits .opentide/states/deployment/ itself.",
-                tenant.trim()
-            ),
+    /// *then* on what planning reads of the run
+    /// ([`opentide_compile::state_plan`]): the workspace, the strategies, and
+    /// the environment as text and as git reads it.
+    fn with_planning<R>(
+        &self,
+        then: impl FnOnce(&opentide_compile::state_plan::Settings<'_>) -> R,
+    ) -> R {
+        let text = |name: &str| self.cx.env.get(name).map(str::to_owned);
+        let os = self.cx.env.os_lookup();
+        then(&opentide_compile::state_plan::Settings {
+            root: self.workspace.root(),
+            runs: self.runs,
+            persist: self.persist,
+            env: &text,
+            os_env: &os,
         })
     }
 
-    /// `plan_external_id`: create, update or delete from the shard alone.
+    /// Why a rule whose remote copy is gone must not be created again: the
+    /// deployment state is ignored by git, or this run does not persist it.
+    fn recreate_refusal(&self, uuid: &str, platform: &str, tenant: &str) -> Option<StateError> {
+        self.with_planning(|planning| planning.recreate_refusal(uuid, platform, tenant))
+    }
+
+    /// `plan_external_id`: create, update or delete from the shard alone, a
+    /// shard git ignores warned about.
     fn plan_external_id(
         &mut self,
         uuid: &str,
@@ -1303,53 +1272,20 @@ impl<'c> Sender<'_, 'c> {
         tenant: &str,
         strategy: StatusStrategy,
     ) -> Result<Planned, StateError> {
-        let root = self.workspace.root().to_path_buf();
-        let shard = deploy_state::Shard::load(&OsFs, &root, uuid)?;
-        if let Some(id) = shard.get(platform, tenant) {
-            if let Some(rule) = opentide_compile::git::state_ignore(&root, &self.cx.env.os_lookup())
-            {
-                self.warned = true;
-                tracing::warn!(
-                    detail = deploy_state::ignored_message(&rule).as_str(),
-                    code = "deployment_state_ignored",
-                    object_uuid = uuid,
-                    platform,
-                    tenant,
-                    "deployment_state_ignored"
-                );
-            }
-            return Ok(if strategy == StatusStrategy::Deletion {
-                Planned::Delete(id.to_owned())
-            } else {
-                Planned::Update(id.to_owned())
-            });
+        let planning =
+            self.with_planning(|planning| planning.plan(&OsFs, uuid, platform, tenant, strategy))?;
+        if let Some(rule) = &planning.ignored {
+            self.warned = true;
+            tracing::warn!(
+                detail = deploy_state::ignored_message(rule).as_str(),
+                code = "deployment_state_ignored",
+                object_uuid = uuid,
+                platform,
+                tenant,
+                "deployment_state_ignored"
+            );
         }
-        if matches!(
-            strategy,
-            StatusStrategy::Deletion | StatusStrategy::Disablement
-        ) {
-            return Err(StateError {
-                code: "external_id_missing",
-                message: format!(
-                    "rule {uuid} has no {platform} id for tenant {:?} in {}, so nothing is known \
-                     to exist on that tenant and there is nothing to {}. If a remote copy \
-                     exists, it must be removed by hand.",
-                    tenant.trim(),
-                    shard.path.display(),
-                    strategy.name().to_lowercase()
-                ),
-            });
-        }
-        if let Some(rule) = opentide_compile::git::state_ignore(&root, &self.cx.env.os_lookup()) {
-            return Err(StateError {
-                code: "deployment_state_ignored",
-                message: deploy_state::ignored_message(&rule),
-            });
-        }
-        if let Some(error) = self.unpersisted(uuid, platform, tenant) {
-            return Err(error);
-        }
-        Ok(Planned::Create)
+        Ok(planning.action)
     }
 
     /// Every rule planned, checked before the client is built.
