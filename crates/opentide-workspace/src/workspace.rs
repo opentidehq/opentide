@@ -449,11 +449,13 @@ impl Workspace {
     /// Reads the configuration folders only: an
     /// [`invalidate`](Self::invalidate) of them lists and indexes every
     /// object again (#2458), which a host that cannot be told what changed
-    /// asks this before it names them.
+    /// asks this before it names them. The trees are compared, not their
+    /// JSON: a JSON object has no key order, but `[metaschemas]`' order is
+    /// the order of the families.
     #[must_use]
     pub fn configuration_changed(&self) -> bool {
         !config::resolve_only(self.fs.as_ref(), &self.roots)
-            .is_ok_and(|now| now.to_json() == self.config.resolved.to_json())
+            .is_ok_and(|now| now.tree == self.config.resolved.tree)
     }
 
     /// The objects loaded from the object folders, and the files that did

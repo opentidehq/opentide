@@ -66,7 +66,7 @@ checked in their languages. `tests/snapshots.rs` holds insta snapshots (`tests/s
 ## Do not
 
 - Read a file or an environment variable in `src/`.
-- Add a check Pydantic does not make without the decision recorded (plan §3, invariant 3).
+- Add a check the retired Python models did not make without the decision recorded (plan §3, invariant 3).
 - Hand-edit `data/catalogs/tide/`.
 - Edit a snapshot or a golden by hand: rerun with `INSTA_UPDATE=always` or `UPDATE_GOLDENS=1` and review the diff.
 

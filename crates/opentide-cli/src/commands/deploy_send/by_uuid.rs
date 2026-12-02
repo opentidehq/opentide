@@ -2,16 +2,16 @@
 //! Cloud, HarfangLab): the [`Sender`] methods that send a tenant's rules
 //! addressed by their UUID, and the requests each platform's rule sends.
 
-use opentide_compile::Json as CJson;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, Operation, TenantContext,
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext,
 };
+use opentide_connectors::deploy::{self, BuildError};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
     Batch, Connection, DeployLog, Raised, RuleResult, Sender, TENANTS_AT_ONCE, UNCHANGED,
-    coded_failure, raised, resolved_table, unset_variable,
+    coded_failure, raised, unset_variable,
 };
 
 impl Sender<'_, '_> {
@@ -108,38 +108,20 @@ impl Sender<'_, '_> {
         rule: &opentide_compile::Rule,
         deletion: bool,
     ) -> Result<DeployRequest, Raised> {
-        let tenant = batch.tenant.name.as_str();
-        let compile_error = |error: opentide_compile::rule::CompileError| {
-            Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
-        };
         // The engine is found before the rule compiles, as before.
         self.deployer(platform)?;
-        Ok(if deletion {
+        if deletion {
             tracing::warn!(
                 arg0 = rule.name.as_str(),
                 "the_rule_will_be_removed_from_the_sentinel_workspace"
             );
-            DeployRequest::delete(rule.uuid.clone())
-        } else {
-            use opentide_compile::compiler::{Compiler, Sentinel};
-            // The dry run's compile ([`Compiler`]), so it shows this body.
-            let compiled = Sentinel::compile(self.compile, rule, tenant).map_err(compile_error)?;
-            let body = Sentinel::body(&compiled);
-            let warnings = compiled.1;
-            // Once per rule, not once per tenant: the body, and so the
-            // warning, is the same on each.
-            if !warnings.is_empty() && self.warn_once(rule.uuid.clone()) {
-                self.warned = true;
-                for (code, message) in warnings {
-                    tracing::warn!(detail = message.as_str(), "{code}");
-                }
-            }
-            DeployRequest::new(
-                rule.uuid.clone(),
-                Operation::Update,
-                body.to_compact().into_bytes(),
-            )
-        })
+        }
+        let built = deploy::sentinel_request(self.compile, rule, &batch.tenant.name, deletion)
+            .map_err(|error| build_failed(rule, error))?;
+        // Once per rule, not once per tenant: the body, and so the warning,
+        // is the same on each.
+        self.log_warnings_once(rule.uuid.clone(), &built.warnings);
+        Ok(built.request)
     }
 
     /// The request a Microsoft Defender rule sends (microsoft-defender-1.0,
@@ -154,35 +136,12 @@ impl Sender<'_, '_> {
         rule: &opentide_compile::Rule,
         strategy: StatusStrategy,
     ) -> Result<DeployRequest, Raised> {
-        use opentide_compile::compiler::{Compiler, MicrosoftDefender};
-        use opentide_compile::microsoft_defender::rule_id;
-        let tenant = batch.tenant.name.as_str();
         self.deployer(platform)?;
-        let id = rule_id(rule);
-        if strategy == StatusStrategy::Deletion {
-            return Ok(DeployRequest::delete(id));
-        }
-        // The body the dry run shows in its `PATCH` write.
-        let compiled = MicrosoftDefender::compile(self.compile, rule, tenant)
-            .map_err(|error| Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name)))?;
-        let body = MicrosoftDefender::body(&compiled);
-        let warnings = compiled.1;
-        if !warnings.is_empty() && self.warn_once(format!("{platform}:{}", rule.uuid)) {
-            self.warned = true;
-            for (code, message) in warnings {
-                tracing::warn!(detail = message.as_str(), "{code}");
-            }
-        }
-        let operation = if strategy == StatusStrategy::Disablement {
-            Operation::Disable
-        } else {
-            Operation::Update
-        };
-        Ok(DeployRequest::new(
-            id,
-            operation,
-            body.to_compact().into_bytes(),
-        ))
+        let built =
+            deploy::microsoft_defender_request(self.compile, rule, &batch.tenant.name, strategy)
+                .map_err(|error| build_failed(rule, error))?;
+        self.log_warnings_once(format!("{platform}:{}", rule.uuid), &built.warnings);
+        Ok(built.request)
     }
 
     /// The request a Splunk rule sends: its saved search's settings under its
@@ -194,57 +153,16 @@ impl Sender<'_, '_> {
         rule: &opentide_compile::Rule,
         deletion: bool,
     ) -> Result<DeployRequest, Raised> {
-        use opentide_compile::compiler::{Compiler, Splunk, SplunkTarget};
-        let compile_error = |error: opentide_compile::rule::CompileError| {
-            Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
-        };
-        // A schedule drawn at random takes its minute and hour from the
-        // rule's UUID: the same on every deploy, so a rule redeployed as it
-        // is stays unchanged on the tenant (#1711), and rules still spread
-        // over the day.
-        let clock = opentide_compile::splunk::Clock::for_rule(&rule.uuid, self.cx.now);
-        // The writes the dry run shows; the settings sent are their updates.
-        let compiled = Splunk::compile(
+        deploy::splunk_request(
             self.compile,
             rule,
-            SplunkTarget {
-                tenant: &batch.table,
-                clock: Some(clock),
-            },
+            platform,
+            &batch.table,
+            self.cx.now,
+            deletion,
         )
-        .map_err(compile_error)?;
-        let mut name = rule.name.trim().to_owned();
-        let correlation = match rule
-            .block(platform)
-            .and_then(|block| block.get("correlation_search"))
-        {
-            Some(CJson::Bool(set)) => *set,
-            _ => opentide_compile::splunk::enterprise_security(&batch.table)
-                .map_err(compile_error)?,
-        };
-        if correlation {
-            name.push_str(" - Rule");
-        }
-        Ok(DeployRequest::new(
-            name,
-            if deletion {
-                Operation::Delete
-            } else {
-                Operation::Update
-            },
-            if deletion {
-                // A retirement names the rule too, so the connector deletes
-                // the saved searches an earlier name of it left (#1657).
-                let mut named = opentide_compile::json::Object::new();
-                named.insert(
-                    "description".into(),
-                    opentide_compile::splunk::retired_description(rule).into(),
-                );
-                CJson::Object(named).to_compact().into_bytes()
-            } else {
-                Splunk::body(&compiled).to_compact().into_bytes()
-            },
-        ))
+        .map(|built| built.request)
+        .map_err(|error| build_failed(rule, error))
     }
 
     /// The request a Carbon Black Cloud rule sends: its report, retired when
@@ -255,31 +173,15 @@ impl Sender<'_, '_> {
         batch: &Batch,
         rule: &opentide_compile::Rule,
     ) -> Result<Option<DeployRequest>, Raised> {
-        use opentide_compile::compiler::{CarbonBlack, Compiler};
-        let compile_error = |error: opentide_compile::rule::CompileError| {
-            Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
-        };
-        let table =
-            resolved_table(&batch.table, &connection.tenant).map_err(|e| unset_variable(&e))?;
-        let compiled = CarbonBlack::compile(self.compile, rule, &table).map_err(compile_error)?;
-        let Some(report) = &compiled else {
-            return Ok(None);
-        };
-        // The report's fields, as the Deployer reads them; a rule that
-        // is not deployed retires its IOC.
-        let operation = if report.deployment {
-            Operation::Update
-        } else {
-            Operation::Delete
-        };
-        Ok(Some(
-            DeployRequest::new(
-                rule.uuid.clone(),
-                operation,
-                CarbonBlack::body(&compiled).to_compact().into_bytes(),
-            )
-            .at(self.cx.now),
-        ))
+        deploy::carbon_black_request(
+            self.compile,
+            rule,
+            &batch.table,
+            &connection.tenant,
+            self.cx.now,
+        )
+        .map(|built| built.map(|built| built.request))
+        .map_err(|error| build_failed(rule, error))
     }
 
     /// The request a HarfangLab rule sends: its own kind and the rule
@@ -291,37 +193,25 @@ impl Sender<'_, '_> {
         rule: &opentide_compile::Rule,
         deletion: bool,
     ) -> Result<DeployRequest, Raised> {
-        use opentide_compile::compiler::{Compiler, Harfanglab};
-        let compile_error = |error: opentide_compile::rule::CompileError| {
-            Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
-        };
-        // The block's own kind picks the endpoint (platform-harfanglab 1.6).
-        if opentide_compile::harfanglab::Kind::of(rule).is_none() {
-            return Err(Raised::new(format!(
-                "HarfangLab rule {} is neither a sigma nor a yara rule",
-                rule.uuid
-            )));
+        deploy::harfanglab_request(
+            self.compile,
+            rule,
+            &batch.table,
+            &connection.tenant,
+            deletion,
+        )
+        .map(|built| built.request)
+        .map_err(|error| build_failed(rule, error))
+    }
+
+    /// The warnings a request raised, logged and raised once per *key*.
+    fn log_warnings_once(&mut self, key: String, warnings: &[deploy::BuildWarning]) {
+        if !warnings.is_empty() && self.warn_once(key) {
+            self.warned = true;
+            for warning in warnings {
+                tracing::warn!(detail = warning.message.as_str(), "{}", warning.code);
+            }
         }
-        let table =
-            resolved_table(&batch.table, &connection.tenant).map_err(|e| unset_variable(&e))?;
-        // The write the dry run shows; the request sends its body.
-        let compiled = Harfanglab::compile(self.compile, rule, &table).map_err(compile_error)?;
-        if compiled.writes.is_empty() {
-            return Err(Raised::new(format!(
-                "HarfangLab compiled no request for rule {}",
-                rule.uuid
-            )));
-        }
-        let body = Harfanglab::body(&compiled);
-        Ok(DeployRequest::new(
-            rule.uuid.clone(),
-            if deletion {
-                Operation::Delete
-            } else {
-                Operation::Update
-            },
-            serde_json::to_vec(&body).unwrap_or_default(),
-        ))
     }
 
     fn by_uuid_rule(
@@ -451,6 +341,17 @@ impl Sender<'_, '_> {
             }
         }
         failed.map_or(Ok(()), |failed| Err(coded_failure(failed)))
+    }
+}
+
+/// A request that could not be built, as the failure of the rule.
+fn build_failed(rule: &opentide_compile::Rule, error: BuildError) -> Raised {
+    match error {
+        BuildError::Compile(error) => {
+            Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
+        }
+        BuildError::Unset(error) => unset_variable(&error),
+        other => Raised::new(other.to_string()),
     }
 }
 

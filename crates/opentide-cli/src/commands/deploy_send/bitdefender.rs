@@ -1,8 +1,6 @@
 //! Bitdefender GravityZone's sender: the [`Sender`]
 //! methods that deploy the rules of `--platform bitdefender`.
 
-use opentide_compile::Json as CJson;
-use opentide_compile::compiler::{self, Compiler};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
@@ -66,28 +64,14 @@ impl Sender<'_, '_> {
         strategy: StatusStrategy,
         automatic: bool,
     ) -> Result<DeployRequest, opentide_compile::rule::CompileError> {
-        const PLATFORM: &str = PlatformId::Bitdefender.as_str();
-        if let Planned::Delete(id) = action {
-            // A delete sends the recorded id alone.
-            return Ok(DeployRequest::delete(id.clone()));
-        }
-        let (operation, stored) = operation_of(action, strategy);
-        let actions_unsupported = !automatic
-            && rule
-                .block(PLATFORM)
-                .and_then(|block| block.get("actions"))
-                .is_some_and(|actions| !actions.is_null());
-        let compiled = compiler::Bitdefender::compile(self.compile, rule, Some(&batch.table))?;
-        let mut body = opentide_compile::json::Object::new();
-        body.insert("params".into(), compiler::Bitdefender::body(&compiled));
-        if actions_unsupported {
-            body.insert("actions_unsupported".into(), CJson::Bool(true));
-        }
-        Ok(DeployRequest::new(
-            stored.unwrap_or_default(),
-            operation,
-            serde_json::to_vec(&CJson::Object(body)).unwrap_or_default(),
-        ))
+        opentide_connectors::deploy::bitdefender_request(
+            self.compile,
+            rule,
+            &batch.table,
+            action,
+            strategy,
+            automatic,
+        )
     }
 
     /// One Bitdefender rule: compiled, sent, and its result logged. `true` when

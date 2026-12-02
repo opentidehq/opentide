@@ -51,7 +51,7 @@ fn errors(block: &Json) -> Vec<(String, Vec<String>)> {
         .into_iter()
         .map(|error| {
             (
-                error.kind.pydantic_type().unwrap_or_default().to_owned(),
+                error.kind.name().unwrap_or_default().to_owned(),
                 error.field_path(),
             )
         })
@@ -136,7 +136,7 @@ fn fixture_codes(text: &str) -> BTreeSet<String> {
     let _ = BitdefenderConfig::from_node(&fixture_block(text), &mut cx);
     cx.into_errors()
         .into_iter()
-        .map(|error| error.kind.pydantic_type().unwrap_or_default().to_owned())
+        .map(|error| error.kind.name().unwrap_or_default().to_owned())
         .collect()
 }
 
@@ -174,7 +174,7 @@ fn a_minimal_block_validates() {
 #[test]
 fn omitted_status_is_the_missing_field_not_a_code() {
     let found = errors(&json!({"detection": process()}));
-    assert_eq!(found, [("missing".to_owned(), path(&["status"]))]);
+    assert_eq!(found, [("missing_field".to_owned(), path(&["status"]))]);
 }
 
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
@@ -408,14 +408,14 @@ fn unknown_keys_fail() {
     let found = errors(&block(&json!({"detection": extra})));
     assert_eq!(
         found,
-        [("extra_forbidden".to_owned(), path(&["detection", "mode"]))]
+        [("unknown_key".to_owned(), path(&["detection", "mode"]))]
     );
     let found = errors(&block(
         &json!({"yara": {"signature": YARA, "imports": ["pe"]}}),
     ));
     assert_eq!(
         found,
-        [("extra_forbidden".to_owned(), path(&["yara", "imports"]))]
+        [("unknown_key".to_owned(), path(&["yara", "imports"]))]
     );
 }
 
@@ -808,7 +808,7 @@ fn literal_true_actions_refuse_false() {
     ));
     assert_eq!(
         found,
-        [("literal_error".to_owned(), path(&["actions", "isolate"]))]
+        [("not_a_literal".to_owned(), path(&["actions", "isolate"]))]
     );
     let (_, refused) = read(&block(
         &json!({"detection": process(), "actions": {"isolate": false}}),
@@ -826,11 +826,11 @@ fn literal_true_actions_refuse_false() {
         found,
         [
             (
-                "literal_error".to_owned(),
+                "not_a_literal".to_owned(),
                 path(&["actions", "quarantine", "literal[True]"])
             ),
             (
-                "model_type".to_owned(),
+                "expected_model".to_owned(),
                 path(&["actions", "quarantine", "BitdefenderProcessScope"])
             ),
         ]
@@ -843,7 +843,7 @@ fn a_block_without_status_is_left_to_the_field() {
     let mut raw = block(&json!({}));
     raw["status"] = Json::Null;
     let found = errors(&raw);
-    assert_eq!(found, [("string_type".to_owned(), path(&["status"]))]);
+    assert_eq!(found, [("expected_string".to_owned(), path(&["status"]))]);
 }
 
 #[test]

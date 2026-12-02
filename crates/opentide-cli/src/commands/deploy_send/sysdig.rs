@@ -2,10 +2,7 @@
 //! deploy the rules of `--platform sysdig`.
 
 use opentide_compile::Json as CJson;
-use opentide_compile::compiler::{self, Compiler};
-use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-};
+use opentide_connectors::connector::{DeployError, DeployFailure, DeployOutcome, DeployScope};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
@@ -68,30 +65,27 @@ impl Sender<'_, '_> {
         let strategy = self.strategy_of(rule, PLATFORM);
         // The dry run's compile ([`Compiler`]), so it shows this body and
         // the block's policies.
-        let compiled = strategy.clone().and_then(|_| {
-            compiler::Sysdig::compile(self.compile, rule, Some(&batch.table)).map_err(|error| {
-                Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
-            })
+        let built = strategy.clone().and_then(|strategy| {
+            opentide_connectors::deploy::sysdig_request(
+                self.compile,
+                rule,
+                &batch.table,
+                action,
+                strategy,
+                tenant_policies,
+            )
+            .map_err(|error| Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name)))
         });
-        let (strategy, compiled) = match (strategy, compiled) {
-            (Ok(strategy), Ok(compiled)) => (strategy, compiled),
+        let (strategy, request) = match (strategy, built) {
+            (Ok(strategy), Ok(request)) => (strategy, request),
             (Err(raised), _) | (_, Err(raised)) => {
                 self.close(log, result, Err(raised.clone()))?;
                 return Ok(false);
             }
         };
-        let body = compiler::Sysdig::body(&compiled);
-        let policies = compiled
-            .policies
-            .unwrap_or_else(|| tenant_policies.to_vec());
         let recreate_refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
-        let (operation, stored) = operation_of(action, strategy);
-        let mut request = DeployRequest::new(
-            stored.unwrap_or_default(),
-            operation,
-            serde_json::to_vec(&body).unwrap_or_default(),
-        )
-        .with_policies(Some(policies));
+        let (_, stored) = operation_of(action, strategy);
+        let mut request = request;
         if let Some(refusal) = &recreate_refusal {
             request = request
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));

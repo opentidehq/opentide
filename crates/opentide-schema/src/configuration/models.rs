@@ -1,5 +1,5 @@
 //! One model per configuration file: names, order, defaults, closure (a
-//! model with `deny_unknown_fields` refuses unknown keys (`extra_forbidden`);
+//! model with `deny_unknown_fields` refuses unknown keys (`unknown_key`);
 //! one without it takes them), unions
 //! and constraints ([`super::types`]).
 //!
@@ -21,7 +21,7 @@ use super::types::{
     SslWordPattern, StatusStrategyName, TargetAliasPattern,
 };
 use crate::FromNode;
-use crate::error::{ErrorKind, PathSegment, PydanticType};
+use crate::error::{ErrorKind, ExpectedType, PathSegment, ValueRule};
 use crate::from_node::{Context, Fields, Missing, Shape, model_entries};
 use crate::node::{Node, Value};
 
@@ -194,7 +194,7 @@ impl FromNode for Flavor {
         }
         let expected = "'github', 'gitlab', 'azure_devops' or 'generic'";
         cx.error_with(
-            ErrorKind::InvalidValue("enum"),
+            ErrorKind::InvalidValue(ValueRule::NotMember),
             format!("Input should be {expected}"),
             node,
             &[("expected", expected.to_owned())],
@@ -2026,7 +2026,7 @@ pub struct VisibilityLogSource {
 }
 
 fn value_error(cx: &mut Context, message: impl Into<String>, node: &Node) {
-    cx.error(ErrorKind::InvalidValue("value_error"), message, node);
+    cx.error(ErrorKind::InvalidValue(ValueRule::Invalid), message, node);
 }
 
 /// Every 0.20.0 dataset key fails on its key; `false`
@@ -2144,7 +2144,7 @@ fn source_name(node: &Node, cx: &mut Context) -> Option<String> {
 fn columns(node: &Node, cx: &mut Context) -> Option<Vec<(String, VisibilityColumn)>> {
     let Value::Map(entries) = &node.value else {
         cx.error(
-            ErrorKind::InvalidType(PydanticType::DictType),
+            ErrorKind::InvalidType(ExpectedType::Mapping),
             crate::from_node::messages::DICT_TYPE,
             node,
         );

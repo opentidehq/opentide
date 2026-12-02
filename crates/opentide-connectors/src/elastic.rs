@@ -37,7 +37,7 @@ use crate::connector::{
     QueryColumn, QueryOutcome, QueryRequest, Row, TimeWindow, columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
-use crate::reply::{Lenient, Member, Obj, lenient, object_or_none};
+use crate::reply::{Lenient, Member, Obj, lenient, object_or_none, read_json};
 use crate::retry::RetryPolicy;
 use crate::{Credential, HttpSettings};
 
@@ -618,8 +618,120 @@ fn error_payload(answer: &Answer) -> (String, String, String) {
 
 /// The fields' capabilities, or the warning that the sources hold nothing.
 enum Caps {
-    Fields(Json),
+    Fields(Fields),
     NotOnboarded,
+}
+
+/// What the ES|QL pre-flight answers: its `columns`, as the JSON they are
+/// (the checks read their `name`).
+#[derive(Default, Deserialize)]
+struct PreflightAnswer {
+    #[serde(default, deserialize_with = "lenient")]
+    columns: Vec<Json>,
+}
+
+/// What `_resolve/index` answers: what the sources match.
+#[derive(Default, Deserialize)]
+struct ResolvedAnswer {
+    #[serde(default)]
+    indices: Member,
+    #[serde(default)]
+    aliases: Member,
+    #[serde(default)]
+    data_streams: Member,
+}
+
+impl ResolvedAnswer {
+    /// Whether the sources match an index, an alias or a data stream.
+    fn holds_any(&self) -> bool {
+        [&self.indices, &self.aliases, &self.data_streams]
+            .into_iter()
+            .any(|found| found.get().is_some_and(Json::is_filled))
+    }
+}
+
+/// What `_field_caps` answers: the `indices` it covers and the `fields` it
+/// found.
+#[derive(Default, Deserialize)]
+struct FieldCapsAnswer {
+    /// A list of indices, empty when the sources hold none.
+    #[serde(default, deserialize_with = "lenient")]
+    indices: Option<Vec<IgnoredAny>>,
+    #[serde(default, deserialize_with = "crate::reply::object")]
+    fields: Fields,
+}
+
+/// The capabilities of each field, by field name.
+type Fields = std::collections::BTreeMap<String, TypeCaps>;
+
+/// One field's capabilities, by the type it has (`keyword`, `date`).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TypeCaps {
+    /// An object: a capability object for each type.
+    Kinds(std::collections::BTreeMap<String, Lenient<Obj<Capability>>>),
+    /// Anything else: the field is found, with no type.
+    Other(IgnoredAny),
+}
+
+/// What a field can do as one type.
+#[derive(Default, Deserialize)]
+struct Capability {
+    #[serde(default, rename = "type", deserialize_with = "lenient")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    searchable: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    aggregatable: bool,
+}
+
+impl TypeCaps {
+    /// Whether the field is `searchable` as any type.
+    fn searchable(&self) -> bool {
+        self.any(|cap| cap.searchable)
+    }
+
+    /// Whether the field is `aggregatable` as any type.
+    fn aggregatable(&self) -> bool {
+        self.any(|cap| cap.aggregatable)
+    }
+
+    /// Whether the field is a date: a type named `date` or `date_nanos`, or a
+    /// capability whose `type` is one.
+    fn is_date(&self) -> bool {
+        const DATES: [&str; 2] = ["date", "date_nanos"];
+        match self {
+            Self::Kinds(kinds) => kinds.iter().any(|(kind, cap)| {
+                DATES.contains(&kind.as_str())
+                    || cap
+                        .0
+                        .0
+                        .kind
+                        .as_deref()
+                        .is_some_and(|kind| DATES.contains(&kind))
+            }),
+            Self::Other(_) => false,
+        }
+    }
+
+    /// The types it has, in order of their names; `unknown` when it has none.
+    fn found(&self) -> String {
+        match self {
+            Self::Kinds(kinds) if !kinds.is_empty() => kinds
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => "unknown".to_owned(),
+        }
+    }
+
+    fn any(&self, flag: impl Fn(&Capability) -> bool) -> bool {
+        match self {
+            Self::Kinds(kinds) => kinds.values().any(|cap| flag(&cap.0.0)),
+            Self::Other(_) => false,
+        }
+    }
 }
 
 async fn read_caps(
@@ -636,22 +748,21 @@ async fn read_caps(
     if answer.status != 200 {
         return Err(ElasticError::Rule(failed(answer.status, answer.text())));
     }
-    let data = json_answer(&answer, cx, "_field_caps")?;
-    if matches!(data.get("indices"), Some(Json::Array(items)) if items.is_empty()) {
+    let data: FieldCapsAnswer = read_answer(&answer, cx, "_field_caps")?;
+    if matches!(data.indices, Some(indices) if indices.is_empty()) {
         return Ok(Caps::NotOnboarded);
     }
-    Ok(Caps::Fields(
-        data.get("fields")
-            .cloned()
-            .unwrap_or(Json::Object(Object::new())),
-    ))
+    Ok(Caps::Fields(data.fields))
 }
 
-/// The JSON of a 200 answer to *what*; a body that is not JSON (a proxy's
-/// page, a truncated answer) is the tenant's refusal, never an empty answer
-/// (#1936).
-fn json_answer(answer: &Answer, cx: TenantContext<'_>, what: &str) -> Result<Json, ConnectorError> {
-    answer.json().ok_or_else(|| {
+/// The answer of a 200 to *what* read as the object type `T`; a body that is
+/// not JSON (a proxy's page, a truncated answer) is the tenant's refusal,
+/// never an empty answer (#1936).
+fn read_answer<T>(answer: &Answer, cx: TenantContext<'_>, what: &str) -> Result<T, ConnectorError>
+where
+    T: DeserializeOwned + Default,
+{
+    answer.read::<T>().ok_or_else(|| {
         let tenant = &cx.tenant.label.tenant;
         ConnectorError::refused(
             PLATFORM,
@@ -659,14 +770,6 @@ fn json_answer(answer: &Answer, cx: TenantContext<'_>, what: &str) -> Result<Jso
             format!("Elastic answered {what} on {tenant} with a body that is not JSON"),
             answer.not_json_detail(),
         )
-    })
-}
-
-/// Whether any capability object in *caps* has *flag* set to `true`.
-fn any_cap(caps: &Json, flag: &str) -> bool {
-    caps.as_object().is_some_and(|caps| {
-        caps.values()
-            .any(|cap| matches!(cap.get(flag), Some(Json::Bool(true))))
     })
 }
 
@@ -709,9 +812,8 @@ impl Elastic {
                     answer.status
                 )));
             }
-            let data = json_answer(&answer, cx, "the data view lookup")?;
-            let title = data_view_title(&data);
-            return Ok((title, true));
+            let data: DataViewAnswer = read_answer(&answer, cx, "the data view lookup")?;
+            return Ok((data.title(), true));
         }
         if block.get("index").is_some_and(Json::is_filled) {
             return Ok((Some(texts(block.get("index")).join(",")), true));
@@ -735,11 +837,8 @@ impl Elastic {
             return Err(tenant_error("_query", answer.status));
         }
         if answer.status == 200 {
-            let data = json_answer(&answer, cx, "the ES|QL pre-flight")?;
-            return Ok(match data.get("columns") {
-                Some(Json::Array(columns)) => columns.clone(),
-                _ => Vec::new(),
-            });
+            let data: PreflightAnswer = read_answer(&answer, cx, "the ES|QL pre-flight")?;
+            return Ok(data.columns);
         }
         let (kind, reason, blob) = error_payload(&answer);
         if kind == "parsing_exception" || blob.contains("parsing_exception") {
@@ -755,9 +854,8 @@ impl Elastic {
                     return Err(tenant_error("_resolve/index", resolved.status));
                 }
                 if resolved.status == 200 {
-                    let data = json_answer(&resolved, cx, "_resolve/index")?;
-                    let empty = |key: &str| !data.get(key).is_some_and(Json::is_filled);
-                    if empty("indices") && empty("aliases") && empty("data_streams") {
+                    let data: ResolvedAnswer = read_answer(&resolved, cx, "_resolve/index")?;
+                    if !data.holds_any() {
                         warnings.push(format!("ES|QL sources not onboarded yet: {sources}"));
                         return Ok(Vec::new());
                     }
@@ -887,7 +985,7 @@ impl Elastic {
                     "Field '{field}' not found in mappings for sources: {sources}"
                 )));
             };
-            if !any_cap(type_caps, "aggregatable") {
+            if !type_caps.aggregatable() {
                 return Err(ElasticError::Rule(format!(
                     "Field '{field}' is not aggregatable in sources: {sources}"
                 )));
@@ -936,25 +1034,8 @@ impl Elastic {
                 ));
                 continue;
             };
-            let dates = ["date", "date_nanos"];
-            let is_date = type_caps.as_object().is_some_and(|caps| {
-                caps.iter().any(|(kind, cap)| {
-                    dates.contains(&kind.as_str())
-                        || cap
-                            .get("type")
-                            .and_then(Json::as_str)
-                            .is_some_and(|kind| dates.contains(&kind))
-                })
-            });
-            if !is_date {
-                let found = match type_caps.as_object() {
-                    Some(caps) if !caps.is_empty() => {
-                        let mut kinds: Vec<&str> = caps.keys().map(String::as_str).collect();
-                        kinds.sort_unstable();
-                        kinds.join(", ")
-                    }
-                    _ => "unknown".to_owned(),
-                };
+            if !type_caps.is_date() {
+                let found = type_caps.found();
                 return Err(ElasticError::Rule(format!(
                     "Timestamp field '{field}' is not a date/date_nanos field (found: {found}) in sources: {sources}"
                 )));
@@ -987,7 +1068,7 @@ impl Elastic {
                 ));
                 continue;
             };
-            if !any_cap(type_caps, "searchable") {
+            if !type_caps.searchable() {
                 return Err(ElasticError::Rule(format!(
                     "{label} field '{field}' is not searchable in sources: {sources}"
                 )));
@@ -1251,7 +1332,7 @@ impl Elastic {
         cx: TenantContext<'_>,
         payload: &Json,
         end: jiff::Timestamp,
-    ) -> Result<Json, ConnectorError> {
+    ) -> Result<Preview, ConnectorError> {
         let client = client(cx)?;
         let tenant = &cx.tenant.label.tenant;
         let answer = client.preview_rule(cx, payload, 1, &utc_ms(end)).await?;
@@ -1285,16 +1366,14 @@ impl Elastic {
                 ));
             }
         }
-        match answer.json() {
-            Some(body @ Json::Object(_)) => Ok(body),
-            Some(_) => Ok(Json::Object(Object::new())),
-            None => Err(ConnectorError::refused(
+        answer.read::<Preview>().ok_or_else(|| {
+            ConnectorError::refused(
                 PLATFORM,
                 tenant,
                 format!("Kibana answered the preview on {tenant} with a body that is not JSON"),
                 answer.not_json_detail(),
-            )),
-        }
+            )
+        })
     }
 
     /// `validate query --live`'s check of one rule (`ElasticValidator.
@@ -1319,25 +1398,19 @@ impl Elastic {
             ) => return Err(ElasticError::Rule(refused.text())),
             Err(error) => return Err(error.into()),
         };
-        if matches!(preview.get("isAborted"), Some(Json::Bool(true))) {
+        if preview.is_aborted() {
             warnings.push("Kibana aborted the preview before it finished".into());
         }
         let mut errors: Vec<String> = Vec::new();
-        if let Some(Json::Array(logs)) = preview.get("logs") {
-            for entry in logs.iter().filter(|entry| entry.as_object().is_some()) {
-                if let Some(Json::Array(items)) = entry.get("warnings") {
-                    warnings.extend(items.iter().map(Json::to_text));
+        for log in preview.logs() {
+            warnings.extend(log.warnings());
+            for error in log.errors() {
+                if error.contains("preview-index") || error.contains("preview.alerts") {
+                    return Err(ElasticError::Tenant(format!(
+                        "Tenant configuration error: missing preview-index privilege ({error})"
+                    )));
                 }
-                if let Some(Json::Array(items)) = entry.get("errors") {
-                    for error in items.iter().map(Json::to_text) {
-                        if error.contains("preview-index") || error.contains("preview.alerts") {
-                            return Err(ElasticError::Tenant(format!(
-                                "Tenant configuration error: missing preview-index privilege ({error})"
-                            )));
-                        }
-                        errors.push(error);
-                    }
-                }
+                errors.push(error);
             }
         }
         if !errors.is_empty() {
@@ -1820,29 +1893,61 @@ fn gateway(cx: TenantContext<'_>, answer: &Answer, status: u16, step: &str) -> E
     })
 }
 
+/// What marks a rule as one of Elastic's own.
+#[derive(Default, Deserialize)]
+struct Provenance {
+    #[serde(default, deserialize_with = "lenient")]
+    immutable: bool,
+    #[serde(default, deserialize_with = "object_or_none")]
+    rule_source: Option<RuleSource>,
+}
+
+/// A rule's `rule_source`.
+#[derive(Default, Deserialize)]
+struct RuleSource {
+    #[serde(default, rename = "type", deserialize_with = "lenient")]
+    kind: Option<String>,
+}
+
 /// Whether *remote* is an Elastic prebuilt rule: `immutable`, or a
 /// `rule_source.type` of `external`.
 fn is_prebuilt_rule(remote: &Json) -> bool {
-    if matches!(remote.get("immutable"), Some(Json::Bool(true))) {
-        return true;
-    }
-    remote
-        .get("rule_source")
-        .and_then(|source| source.get("type"))
-        .and_then(Json::as_str)
-        == Some("external")
+    let provenance: Provenance = read_json(remote);
+    provenance.immutable
+        || provenance
+            .rule_source
+            .is_some_and(|source| source.kind.as_deref() == Some("external"))
 }
 
-/// A data view's title: the `title` of the answer's `data_view`, else of the
-/// answer itself.
-fn data_view_title(body: &Json) -> Option<String> {
-    let view = body
-        .get("data_view")
-        .filter(|view| view.is_filled())
-        .unwrap_or(body);
-    view.get("title")
-        .filter(|t| t.is_filled())
-        .map(Json::to_text)
+/// What Kibana answers to a data view lookup.
+#[derive(Default, Deserialize)]
+struct DataViewAnswer {
+    #[serde(default)]
+    data_view: Member,
+    #[serde(default)]
+    title: Member,
+}
+
+/// A data view, as far as its title.
+#[derive(Default, Deserialize)]
+struct Titled {
+    #[serde(default)]
+    title: Member,
+}
+
+impl DataViewAnswer {
+    /// The data view's title: the `title` of the answer's `data_view`, else of
+    /// the answer itself.
+    fn title(&self) -> Option<String> {
+        let title = match self.data_view.get().filter(|view| view.is_filled()) {
+            Some(view) => read_json::<Titled>(view).title,
+            None => self.title.clone(),
+        };
+        title
+            .get()
+            .filter(|title| title.is_filled())
+            .map(Json::to_text)
+    }
 }
 
 /// UTC to the second, `.000Z`.
@@ -2070,10 +2175,10 @@ struct EsqlColumn {
     kind: Member,
 }
 
-/// What a rule preview answers: the `errors` of its `logs`, its `previewId`,
-/// and whether it `isAborted`.
-#[derive(Default, Deserialize)]
-struct Preview {
+/// What a rule preview answers: the `warnings` and `errors` of its `logs`,
+/// its `previewId`, and whether it `isAborted`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Preview {
     #[serde(default, deserialize_with = "lenient")]
     logs: Vec<Lenient<Option<Obj<PreviewLog>>>>,
     #[serde(default, rename = "previewId")]
@@ -2083,10 +2188,39 @@ struct Preview {
 }
 
 /// One entry of a [`Preview`]'s `logs`.
-#[derive(Default, Deserialize)]
-struct PreviewLog {
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PreviewLog {
     #[serde(default, deserialize_with = "lenient")]
     errors: Vec<Json>,
+    #[serde(default, deserialize_with = "lenient")]
+    warnings: Vec<Json>,
+}
+
+impl Preview {
+    /// Whether Kibana aborted the preview before it finished.
+    pub fn is_aborted(&self) -> bool {
+        self.is_aborted.get().is_some_and(Json::is_true)
+    }
+
+    /// The entries of the log that are objects, in order.
+    pub fn logs(&self) -> impl Iterator<Item = &PreviewLog> {
+        self.logs
+            .iter()
+            .filter_map(|log| log.0.as_ref())
+            .map(|Obj(log)| log)
+    }
+}
+
+impl PreviewLog {
+    /// What Kibana warned of, as text.
+    pub fn warnings(&self) -> impl Iterator<Item = String> {
+        self.warnings.iter().map(Json::to_text)
+    }
+
+    /// What Kibana refused, as text.
+    pub fn errors(&self) -> impl Iterator<Item = String> {
+        self.errors.iter().map(Json::to_text)
+    }
 }
 
 /// The `total` of a search's `hits`: an integer, or the `value` of an object.
@@ -2564,7 +2698,7 @@ async fn indices(
                 answer.not_json_detail(),
             ));
         }
-        let Some(body) = answer.json() else {
+        let Some(body) = answer.read::<DataViewAnswer>() else {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
@@ -2572,7 +2706,7 @@ async fn indices(
                 answer.not_json_detail(),
             ));
         };
-        if let Some(title) = data_view_title(&body) {
+        if let Some(title) = body.title() {
             return Ok(title);
         }
     }
@@ -3662,5 +3796,229 @@ mod tests {
         ));
         assert_eq!(metadata_at("é😀 metadata"), Some(7));
         assert_eq!(esql_sources("FROM é😀-* METADATA _id"), "é😀-*");
+    }
+
+    // ---- the reads of the answers, against what they were ----
+
+    /// The reads these answers had as `.get` chains over `Json`, kept as the
+    /// oracle the typed reads are compared with.
+    mod before {
+        use super::*;
+
+        /// A log entry's warnings and errors.
+        pub(in super::super) type Logged = (Vec<String>, Vec<String>);
+
+        pub(super) fn is_prebuilt_rule(remote: &Json) -> bool {
+            if matches!(remote.get("immutable"), Some(Json::Bool(true))) {
+                return true;
+            }
+            remote
+                .get("rule_source")
+                .and_then(|source| source.get("type"))
+                .and_then(Json::as_str)
+                == Some("external")
+        }
+
+        pub(super) fn data_view_title(body: &Json) -> Option<String> {
+            let view = body
+                .get("data_view")
+                .filter(|view| view.is_filled())
+                .unwrap_or(body);
+            view.get("title")
+                .filter(|t| t.is_filled())
+                .map(Json::to_text)
+        }
+
+        pub(super) fn any_cap(caps: &Json, flag: &str) -> bool {
+            caps.as_object().is_some_and(|caps| {
+                caps.values()
+                    .any(|cap| matches!(cap.get(flag), Some(Json::Bool(true))))
+            })
+        }
+
+        pub(super) fn is_date(type_caps: &Json) -> bool {
+            let dates = ["date", "date_nanos"];
+            type_caps.as_object().is_some_and(|caps| {
+                caps.iter().any(|(kind, cap)| {
+                    dates.contains(&kind.as_str())
+                        || cap
+                            .get("type")
+                            .and_then(Json::as_str)
+                            .is_some_and(|kind| dates.contains(&kind))
+                })
+            })
+        }
+
+        pub(super) fn found(type_caps: &Json) -> String {
+            match type_caps.as_object() {
+                Some(caps) if !caps.is_empty() => {
+                    let mut kinds: Vec<&str> = caps.keys().map(String::as_str).collect();
+                    kinds.sort_unstable();
+                    kinds.join(", ")
+                }
+                _ => "unknown".to_owned(),
+            }
+        }
+
+        /// `(aborted, [(warnings, errors)])` of a preview.
+        pub(super) fn preview(preview: &Json) -> (bool, Vec<Logged>) {
+            let mut logs = Vec::new();
+            if let Some(Json::Array(entries)) = preview.get("logs") {
+                for entry in entries.iter().filter(|entry| entry.as_object().is_some()) {
+                    let texts = |key: &str| match entry.get(key) {
+                        Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
+                        _ => Vec::new(),
+                    };
+                    logs.push((texts("warnings"), texts("errors")));
+                }
+            }
+            (
+                matches!(preview.get("isAborted"), Some(Json::Bool(true))),
+                logs,
+            )
+        }
+    }
+
+    const ODD: &[&str] = &[
+        "null",
+        "true",
+        "false",
+        "0",
+        "1",
+        "1.5",
+        r#""""#,
+        r#""x""#,
+        r#""external""#,
+        r#""date""#,
+        r#""keyword""#,
+        r#""date_nanos""#,
+        "[]",
+        "{}",
+        r#"[1,"a"]"#,
+        r#"{"a":1}"#,
+        r#"{"type":"external"}"#,
+        r#"{"title":"T"}"#,
+        r#"{"title":""}"#,
+        r#"{"title":5}"#,
+        r#"{"title":null}"#,
+    ];
+
+    /// A seeded stream of odd answers: members at the keys the reads use,
+    /// each a well-formed value or one of the odd ones.
+    fn answers() -> impl Iterator<Item = String> {
+        let mut state = 0x00C0_FFEE_u64;
+        let mut next = move |limit: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(state >> 33).unwrap_or(0) % limit
+        };
+        let value = move |good: &str, next: &mut dyn FnMut(usize) -> usize| {
+            if next(4) == 0 {
+                ODD[next(ODD.len())].to_owned()
+            } else {
+                good.to_owned()
+            }
+        };
+        (0..20_000).map(move |_| {
+            let mut members: Vec<String> = Vec::new();
+            for (key, good) in [
+                ("immutable", "true"),
+                ("rule_source", r#"{"type":"external"}"#),
+                ("data_view", r#"{"title":"logs-*"}"#),
+                ("title", r#""logs-*""#),
+                ("isAborted", "true"),
+                (
+                    "logs",
+                    r#"[{"warnings":["w"],"errors":["e",1]},"x",{"warnings":"w"}]"#,
+                ),
+                ("searchable", "true"),
+                ("aggregatable", "true"),
+                ("type", r#""date""#),
+                ("date", r#"{"type":"date","searchable":true}"#),
+                ("keyword", r#"{"type":"keyword","aggregatable":false}"#),
+            ] {
+                if next(3) != 0 {
+                    members.push(format!("\"{key}\":{}", value(good, &mut next)));
+                }
+            }
+            format!("{{{}}}", members.join(","))
+        })
+    }
+
+    #[test]
+    fn the_typed_reads_of_answers_read_what_the_chains_read() {
+        let mut checked = 0;
+        for text in answers() {
+            let json = Json::parse(&text).unwrap();
+            assert_eq!(
+                is_prebuilt_rule(&json),
+                before::is_prebuilt_rule(&json),
+                "{text}"
+            );
+            let view: DataViewAnswer = read_json(&json);
+            assert_eq!(view.title(), before::data_view_title(&json), "{text}");
+            // The same value as one field's capabilities.
+            let caps: TypeCaps = json.deserialize_as().unwrap();
+            assert_eq!(
+                caps.searchable(),
+                before::any_cap(&json, "searchable"),
+                "{text}"
+            );
+            assert_eq!(
+                caps.aggregatable(),
+                before::any_cap(&json, "aggregatable"),
+                "{text}"
+            );
+            assert_eq!(caps.is_date(), before::is_date(&json), "{text}");
+            assert_eq!(caps.found(), before::found(&json), "{text}");
+            let preview: Preview = read_json(&json);
+            let (aborted, logs) = before::preview(&json);
+            assert_eq!(preview.is_aborted(), aborted, "{text}");
+            let typed: Vec<before::Logged> = preview
+                .logs()
+                .map(|log| (log.warnings().collect(), log.errors().collect()))
+                .collect();
+            assert_eq!(typed, logs, "{text}");
+            checked += 1;
+        }
+        assert_eq!(checked, 20_000);
+    }
+
+    /// `_field_caps`: no indices is "not onboarded", and the fields are read
+    /// as they were, whatever a field's value is.
+    #[test]
+    fn field_caps_read_odd_shapes() {
+        let read = |text: &str| -> FieldCapsAnswer { read_json(&Json::parse(text).unwrap()) };
+        assert!(matches!(read(r#"{"indices":[]}"#).indices, Some(indices) if indices.is_empty()));
+        assert!(
+            read(r#"{"indices":["a"]}"#)
+                .indices
+                .is_some_and(|i| i.len() == 1)
+        );
+        for text in [
+            r#"{}"#,
+            r#"{"indices":null}"#,
+            r#"{"indices":"a"}"#,
+            "[]",
+            "7",
+        ] {
+            assert!(read(text).indices.is_none(), "{text}");
+        }
+        let answer = read(
+            r#"{"fields":{"a":{"keyword":{"type":"keyword","searchable":true,"aggregatable":"yes"}},
+                "b":5,"c":[1],"d":{"date":7,"text":{"type":["date"]}}}}"#,
+        );
+        let (a, b, c, d) = (
+            &answer.fields["a"],
+            &answer.fields["b"],
+            &answer.fields["c"],
+            &answer.fields["d"],
+        );
+        assert!(a.searchable() && !a.aggregatable() && !a.is_date());
+        assert_eq!((b.found(), c.found()), ("unknown".into(), "unknown".into()));
+        assert!(d.is_date() && !d.searchable());
+        assert_eq!(d.found(), "date, text");
+        assert!(read(r#"{"fields":[1]}"#).fields.is_empty());
     }
 }

@@ -22,7 +22,7 @@ use std::path::Path;
 use opentide_schema::from_node::{self, Context};
 use opentide_schema::node::{self, Node};
 use opentide_schema::sample::SampleV1_1;
-use opentide_schema::{ErrorKind, FromNode, SchemaError};
+use opentide_schema::{ErrorKind, FromNode, SchemaError, ValueRule};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 
@@ -122,7 +122,7 @@ struct Probe {
 fn no_legacy(node: &Node, cx: &mut Context) -> bool {
     if node.get("legacy").is_some() {
         cx.error_with(
-            ErrorKind::InvalidValue("value_error"),
+            ErrorKind::InvalidValue(ValueRule::Invalid),
             "legacy is not supported",
             node,
             &[("error", "legacy is not supported".to_owned())],
@@ -188,7 +188,7 @@ fn convert(model: &str, document: &node::Document) -> Result<Json, Vec<SchemaErr
 
 fn error_json(error: &SchemaError) -> Json {
     json!({
-        "type": error.kind.pydantic_type(),
+        "type": opentide_schema::python::sdk_error_type(error.kind),
         "field_path": error.field_path(),
         "msg": error.message,
         "input": error.input,

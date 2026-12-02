@@ -86,7 +86,7 @@ fn convert(block: &Node) -> (Option<GoogleSecopsConfig>, Vec<(String, String)>) 
         .map(|error| {
             let path: Vec<String> = error.path.iter().map(ToString::to_string).collect();
             (
-                error.kind.pydantic_type().unwrap_or_default().to_owned(),
+                error.kind.name().unwrap_or_default().to_owned(),
                 path.join("."),
             )
         })
@@ -185,7 +185,7 @@ fn a_block_without_status_is_left_to_its_fields() {
     let document = node::load("events: |\n  events:\ncondition: x\n").unwrap();
     let (value, errors) = convert(document.root().unwrap());
     assert!(value.is_none());
-    assert_eq!(errors, [("missing".to_owned(), "status".to_owned())]);
+    assert_eq!(errors, [("missing_field".to_owned(), "status".to_owned())]);
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn query_is_refused_as_an_extra_key() {
     let document =
         node::load("status: S\nquery: x\nevents: |\n  $e\ncondition: |\n  $e\n").unwrap();
     let (_, errors) = convert(document.root().unwrap());
-    assert_eq!(errors, [("extra_forbidden".to_owned(), "query".to_owned())]);
+    assert_eq!(errors, [("unknown_key".to_owned(), "query".to_owned())]);
 }
 
 #[test]

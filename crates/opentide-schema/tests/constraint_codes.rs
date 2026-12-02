@@ -40,6 +40,7 @@ fn constraint_codes_read_every_model_that_reports_one() {
         .into_iter()
         .filter(|(name, text)| {
             name != "error.rs"
+                && name != "python.rs"
                 && !name.ends_with("tests.rs")
                 && text.contains("ErrorKind::Constraint(")
         })
@@ -75,5 +76,5 @@ fn constraint_codes_read_every_model_that_reports_one() {
     {
         assert!(unique.contains(code), "{code}");
     }
-    assert!(!unique.contains("extra_forbidden"));
+    assert!(!unique.contains("unknown_key"));
 }

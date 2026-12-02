@@ -113,7 +113,7 @@ fn each_invalid_fixture_fails_with_its_code() {
         let found: BTreeSet<String> = cx
             .into_errors()
             .iter()
-            .map(|error| error.kind.pydantic_type().unwrap_or_default().to_owned())
+            .map(|error| error.kind.name().unwrap_or_default().to_owned())
             .collect();
         assert_eq!(found, BTreeSet::from([code.to_owned()]), "{name}");
     }
@@ -133,7 +133,7 @@ fn each_finding_is_its_own_error_at_its_path() {
         .iter()
         .map(|error| {
             (
-                error.kind.pydantic_type().unwrap_or_default().to_owned(),
+                error.kind.name().unwrap_or_default().to_owned(),
                 error.field_path(),
             )
         })
@@ -487,6 +487,66 @@ fn the_mixed_condition_is_a_warning() {
         found[0].field_path,
         at(&["configurations", "datadog", "cases", "0", "condition"])
     );
+}
+
+#[test]
+fn an_unlisted_conditional_or_helper_in_the_message_is_an_advisory() {
+    let message = "Hi {{@usr.id}} {{service.name}} {{env}} {{#is_match \"@a\" \"b\"}}x{{/is_match}} \
+                   {{#is_mtach \"a\" \"b\"}}y{{/is_mtach}} {{evl \"1+1\"}} {{evl \"2\"}} {{ item }}";
+    let rule = json!({"configurations": {"datadog": block(&json!({"message": message}))}});
+    let found = advisories(&json_node(&rule));
+    let words: Vec<&str> = found
+        .iter()
+        .map(|a| a.message.split('`').nth(1).unwrap_or(""))
+        .collect();
+    assert_eq!(words, ["{{#is_mtach}}", "{{/is_mtach}}", "{{evl}}"]);
+    assert!(found.iter().all(|a| a.code == MESSAGE_TEMPLATE));
+    assert_eq!(
+        found[0].field_path,
+        at(&["configurations", "datadog", "message"])
+    );
+    // Datadog's own default rules (measured, not vendored): tags, a conditional, closers.
+    let clean = json!({"configurations": {"datadog": block(&json!({
+        "message": "{{@userIdentity.arn}} {{#is_exact_match \"@evt.name\" \"x\"}}a{{/is_exact_match}} {{TeamName}} {{ var.split(\",\") }}"
+    }))}});
+    assert!(advisories(&json_node(&clean)).is_empty());
+}
+
+/// Every conditional and helper the security and the monitors notification pages document, and
+/// the forms around them (`else`, triple braces, comments, an escaped tag), earn no advisory.
+#[test]
+fn nothing_the_notification_pages_document_is_an_advisory() {
+    let mut message = String::from("{{else}} {{{x}}} {{!-- a comment --}} \\{{#nonsense \"a\"}} ");
+    for name in [
+        "is_match",
+        "is_exact_match",
+        "if",
+        "is_alert",
+        "is_warning",
+        "is_recovery",
+        "is_warning_recovery",
+        "is_alert_recovery",
+        "is_alert_to_warning",
+        "is_no_data",
+        "is_no_data_recovery",
+        "is_priority",
+        "is_unknown",
+        "is_renotify",
+    ] {
+        message.push_str(&format!(
+            "{{{{#{name} 'P1' \"a\"}}}}x{{{{else}}}}{{{{/{name}}}}}"
+        ));
+        message.push_str(&format!("{{{{^{name} \"a\"}}}}y{{{{/{name}}}}} "));
+    }
+    for helper in ["eval", "local_time", "urlencode"] {
+        message.push_str(&format!("{{{{{helper} \"x\" \"y\"}}}} "));
+    }
+    message.push_str(
+        "{{{{raw}}}}{{ .x }}{{{{/raw}}}} {{{{is_match \"a\" \"b\"}}}}{{ .m }}{{{{/is_match}}}}",
+    );
+    let rule = json!({"configurations": {"datadog": block(&json!({"message": message}))}});
+    let found = advisories(&json_node(&rule));
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

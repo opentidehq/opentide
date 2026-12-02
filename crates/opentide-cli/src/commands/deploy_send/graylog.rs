@@ -182,10 +182,9 @@ impl Sender<'_, '_> {
         self.rule_error(result, &text);
     }
 
-    /// The request a Graylog rule sends: a delete names the recorded id
-    /// alone (no compile); anything else sends the definition compiled for
-    /// the tenant's version, after logging that version's warnings. `Err` is
-    /// the reason the rule fails, a compile failure logged with its code.
+    /// The request a Graylog rule sends ([`opentide_connectors::deploy::graylog_request`]),
+    /// its compile failure logged with its code and the version's warnings
+    /// logged as they come. `Err` is the reason the rule fails.
     fn graylog_request(
         &mut self,
         batch: &Batch,
@@ -195,48 +194,45 @@ impl Sender<'_, '_> {
         operation: Operation,
         stored: Option<&str>,
     ) -> Result<DeployRequest, String> {
-        use opentide_compile::compiler::{Compiler, Graylog, GraylogTarget};
-        if let Planned::Delete(id) = action {
-            // A delete sends the recorded id alone: no rule compile.
-            return Ok(DeployRequest::delete(id.clone()));
-        }
+        use opentide_connectors::deploy::{BuildError, graylog_request};
         let tenant = batch.tenant.name.as_str();
-        // The dry run's compile ([`Compiler`]): the tenant's `setup` table,
-        // whose `stream_ids` and `notification_ids` resolve the block's
-        // aliases, and its name.
-        let target = GraylogTarget {
+        let built = graylog_request(
+            self.compile,
+            rule,
+            &batch.table,
             version,
-            tenant: Some(&batch.table),
-        };
-        let compiled = Graylog::compile(self.compile, rule, target).map_err(|error| {
+            action,
+            operation,
+            stored,
+        )
+        .map_err(|error| {
             // An alias the tenant does not define (or any other compile
             // failure) fails the rule with its own code, and the reason keeps the
             // hint the dry run shows (what to add to which table).
-            tracing::error!(
-                uuid = rule.uuid.as_str(),
-                tenant,
-                name = rule.name.as_str(),
-                code = error.code.as_str(),
-                error = error.reason.as_str(),
-                "{}",
-                error.code
-            );
+            if let BuildError::Compile(error) = &error {
+                tracing::error!(
+                    uuid = rule.uuid.as_str(),
+                    tenant,
+                    name = rule.name.as_str(),
+                    code = error.code.as_str(),
+                    error = error.reason.as_str(),
+                    "{}",
+                    error.code
+                );
+            }
             error.to_string()
         })?;
-        // The version's own warnings (a field it cannot take, a priority it
-        // collapses).
-        for (code, message) in &compiled.warnings {
+        for warning in &built.warnings {
             self.warned = true;
             tracing::warn!(
                 uuid = rule.uuid.as_str(),
                 tenant,
-                detail = message.as_str(),
-                "{code}"
+                detail = warning.message.as_str(),
+                "{}",
+                warning.code
             );
         }
-        serde_json::to_vec(&Graylog::body(&compiled))
-            .map(|body| DeployRequest::new(stored.unwrap_or(&rule.uuid), operation, body))
-            .map_err(|error| format!("the compiled definition is not JSON: {error}"))
+        Ok(built.request)
     }
 
     /// One Graylog rule: compiled for the tenant's version, sent, and its
