@@ -101,7 +101,10 @@ mod tests {
             assert!(in_expressions(word), "{word}");
             assert!(word.len() <= MAX_RESERVED, "{word}");
         }
-        assert!(IN_EXPRESSIONS.iter().map(|w| w.len()).max() == Some(MAX_RESERVED));
+        assert_eq!(
+            IN_EXPRESSIONS.iter().map(|w| w.len()).max(),
+            Some(MAX_RESERVED)
+        );
         assert!(!in_expressions("") && !in_expressions("l") && !in_expressions("Long"));
     }
 
