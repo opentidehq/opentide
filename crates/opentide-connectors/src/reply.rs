@@ -50,7 +50,7 @@ impl<T: Default> Reading<T> {
 
 /// `T` read from a JSON object, and from nothing else: a struct's own
 /// `Deserialize` also takes a list, member by member.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Obj<T>(pub(crate) T);
 
 impl<'de, T: DeserializeOwned> Deserialize<'de> for Obj<T> {
@@ -75,7 +75,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Obj<T> {
 
 /// A `T`, or `T::default()` where the value is not one: the element of a
 /// list whose odd members the client ignores.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Lenient<T>(pub(crate) T);
 
 impl<'de, T: DeserializeOwned + Default> Deserialize<'de> for Lenient<T> {
