@@ -105,6 +105,11 @@ A change is breaking when something that worked stops working the way it did:
 - validation rejects a file that used to pass;
 - a default changes what a run does.
 
+A change that breaks the facade's public Rust API is also labelled `semver-breaking` on its pull
+request: the semver jobs then check against a major release (`.github/AGENTS.md`), and the pull
+request adds a `changelog.d/<issue>-<slug>.breaking.md` fragment. The label waives the check, not
+the entry.
+
 Each entry says what replaces the old behaviour, and **Upgrade** has the step. Before 1.0 a minor
 version may break things. A patch breaks only to correct a defect the previous release shipped,
 and its headline says so.
