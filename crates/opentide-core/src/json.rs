@@ -21,7 +21,7 @@ use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Une
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::ser::PrettyFormatter;
 
-use crate::node::{Node, Value as NodeValue};
+use crate::tree::{Node, Value as NodeValue};
 
 mod de;
 
@@ -255,20 +255,18 @@ impl Json {
 
     /// The value of a YAML node, keys in the document's order. A key that is
     /// not a string is written as JSON writes a dict key of that type.
-    pub fn from_node(node: &Node) -> Json {
-        match &node.value {
+    pub fn from_node(node: Node<'_>) -> Json {
+        match node.value() {
             NodeValue::Null => Json::Null,
-            NodeValue::Bool(flag) => Json::Bool(*flag),
-            NodeValue::Int(integer) => Json::Int(*integer),
-            NodeValue::Float(float) => Json::Float(*float),
-            NodeValue::Str(text) | NodeValue::Datetime(text) => Json::Str(text.to_string()),
-            NodeValue::Seq(items) => {
-                Json::Array(items.iter().map(|item| Json::from_node(item)).collect())
-            }
+            NodeValue::Bool(flag) => Json::Bool(flag),
+            NodeValue::Int(integer) => Json::Int(integer),
+            NodeValue::Float(float) => Json::Float(float),
+            NodeValue::Str(text) | NodeValue::Datetime(text) => Json::Str(text.to_owned()),
+            NodeValue::Seq(items) => Json::Array(items.iter().map(Json::from_node).collect()),
             NodeValue::Map(entries) => Json::Object(
                 entries
                     .iter()
-                    .map(|entry| (key_text(&entry.key), Json::from_node(&entry.value)))
+                    .map(|entry| (key_text(entry.key), Json::from_node(entry.value)))
                     .collect(),
             ),
         }
@@ -338,12 +336,12 @@ impl Json {
 
 /// A mapping key as JSON writes a dict key: a string as is, a number or a
 /// boolean as its text.
-fn key_text(node: &Node) -> String {
-    match &node.value {
-        NodeValue::Str(text) | NodeValue::Datetime(text) => text.to_string(),
+fn key_text(node: Node<'_>) -> String {
+    match node.value() {
+        NodeValue::Str(text) | NodeValue::Datetime(text) => text.to_owned(),
         NodeValue::Int(integer) => integer.to_string(),
-        NodeValue::Float(float) => float_key(*float),
-        NodeValue::Bool(flag) => if *flag { "true" } else { "false" }.to_owned(),
+        NodeValue::Float(float) => float_key(float),
+        NodeValue::Bool(flag) => if flag { "true" } else { "false" }.to_owned(),
         NodeValue::Null => "null".to_owned(),
         // No JSON key is a collection: its compact JSON text stands in.
         NodeValue::Seq(_) | NodeValue::Map(_) => Json::from_node(node).to_compact(),
@@ -913,7 +911,7 @@ mod tests {
     #[test]
     fn a_node_becomes_its_json() {
         let document = crate::node::load("b: 1\na: [x, 2.5, true, ~]\n1: k\n").unwrap();
-        let json = Json::from_node(document.root().unwrap());
+        let json = Json::from_node(document.root_node().unwrap());
         assert_eq!(
             json.to_compact(),
             r#"{"b":1,"a":["x",2.5,true,null],"1":"k"}"#
