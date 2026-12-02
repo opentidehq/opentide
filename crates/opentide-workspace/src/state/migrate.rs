@@ -8,10 +8,11 @@
 //! whitespace survive. The edited text is parsed again and must equal the
 //! original document minus those keys, or the rule is left alone. Every other
 //! platform addresses its rules without a vendor id, so its keys are removed
-//! and reported, not copied into a shard. Reading a rule file ([`plan_file`])
-//! and writing what changed, the shard and then the stripped rule
-//! ([`apply`]), are here; finding the files, the log and the report are the
-//! command line's.
+//! and reported, not copied into a shard. [`plan_file`] reads one rule file;
+//! [`run`] finds the rule files, plans each, and writes what changed, the
+//! shard and then the stripped rule ([`run::apply`]), and answers with what
+//! it did ([`run::Migration`]); the log and the report are the command
+//! line's.
 
 use std::path::Path;
 
@@ -19,8 +20,10 @@ use opentide_core::json::Json;
 use opentide_schema::configuration::merge::to_json;
 use opentide_schema::node::{self, Node, Value};
 
-use super::shard::{ExternalId, Shard};
+use super::shard::Shard;
 use crate::fs::FileSystem;
+
+pub mod run;
 
 /// Platforms whose ids move into shards (`MIGRATED_PLATFORMS`).
 pub const MIGRATED_PLATFORMS: [&str; 2] = ["crowdstrike", "sentinel_one"];
@@ -441,74 +444,28 @@ pub fn plan(path: &Path, text: &str) -> (RuleIds, Option<String>) {
 /// ([`plan`]). A file that cannot be read, or is not UTF-8, is a `yaml_parse`
 /// failure of its own.
 pub fn plan_file(fs: &dyn FileSystem, path: &Path) -> (RuleIds, Option<String>) {
-    let read = fs
-        .read(path)
-        .map_err(|error| error.to_string())
-        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
-    match read {
+    match read_text(fs, path) {
         Ok(text) => plan(path, &text),
-        Err(error) => {
-            let mut rule = RuleIds::default();
-            rule.fail(
-                "yaml_parse",
-                format!("cannot read {}: {error}", path.display()),
-            );
-            (rule, None)
-        }
+        Err(failure) => (unreadable(path, &failure), None),
     }
 }
 
-/// What [`apply`] wrote.
-#[derive(Debug)]
-pub struct Applied {
-    /// The shard the rule's ids are in, when it has ids to keep.
-    pub shard: Option<std::path::PathBuf>,
-    /// Whether the shard was written: an id it did not hold was set.
-    pub shard_written: bool,
+/// The text of the rule file `path` read through `fs`, or why it cannot be
+/// (not readable, not UTF-8).
+pub(crate) fn read_text(fs: &dyn FileSystem, path: &Path) -> Result<String, String> {
+    fs.read(path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
 }
 
-/// Writes the shard, when an id changed, then the stripped rule *edited* to
-/// `path`, each durably, the shard first: a crash between the two leaves both
-/// copies, which agree, so the next run strips the rule and succeeds.
-///
-/// # Errors
-///
-/// The reason a write failed, naming the file, or an id the shard refuses.
-pub fn apply(
-    shard: Option<Shard>,
-    bindings: &[&Binding],
-    path: &Path,
-    edited: &str,
-) -> Result<Applied, String> {
-    let mut applied = Applied {
-        shard: None,
-        shard_written: false,
-    };
-    if let Some(mut shard) = shard
-        && !bindings.is_empty()
-    {
-        for binding in bindings {
-            if shard.get(&binding.platform, &binding.tenant) != Some(binding.stored.as_str()) {
-                shard
-                    .set(
-                        &binding.platform,
-                        &binding.tenant,
-                        &ExternalId::Text(binding.stored.clone()),
-                    )
-                    .map_err(|error| error.to_string())?;
-                applied.shard_written = true;
-            }
-        }
-        if applied.shard_written {
-            shard
-                .save()
-                .map_err(|error| format!("{}: {error}", shard.path.display()))?;
-        }
-        applied.shard = Some(shard.path);
-    }
-    crate::fs::write_durable(path, edited)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(applied)
+/// The failure of a rule file [`read_text`] could not read: `yaml_parse`.
+pub(crate) fn unreadable(path: &Path, reason: &str) -> RuleIds {
+    let mut rule = RuleIds::default();
+    rule.fail(
+        "yaml_parse",
+        format!("cannot read {}: {reason}", path.display()),
+    );
+    rule
 }
 
 /// Loads the shard through `fs` and refuses ids that disagree with it.
@@ -574,77 +531,6 @@ mod tests {
             r#"[1,null,1.5,"x",{"k":false}]"#
         );
         assert_eq!(node_repr(root.get("b").unwrap()), r#""2024-01-01""#);
-    }
-
-    const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
-
-    fn rule_text() -> String {
-        format!(
-            "name: Rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.1\nconfigurations:\n  \
-             sentinel_one:\n    rule_id::prod: 12345\n    query: q\ndetection_model: x\n"
-        )
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_read_is_a_yaml_parse_failure_naming_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("gone.yaml");
-        let (rule, edited) = plan_file(&crate::OsFs, &missing);
-        assert!(edited.is_none());
-        assert_eq!(rule.errors.len(), 1);
-        assert_eq!(rule.errors[0].0, "yaml_parse");
-        assert!(rule.errors[0].1.starts_with("cannot read "), "{rule:?}");
-        assert!(rule.errors[0].1.contains("gone.yaml"), "{rule:?}");
-        let binary = dir.path().join("binary.yaml");
-        std::fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
-        let (rule, edited) = plan_file(&crate::OsFs, &binary);
-        assert!(edited.is_none());
-        assert_eq!(rule.errors[0].0, "yaml_parse");
-    }
-
-    #[test]
-    fn apply_writes_the_shard_before_the_stripped_rule_and_only_when_an_id_is_new() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".opentide")).unwrap();
-        let path = dir.path().join("rule.yaml");
-        let text = rule_text();
-        std::fs::write(&path, &text).unwrap();
-        let (mut rule, edited) = plan_file(&crate::OsFs, &path);
-        let edited = edited.expect("an edit");
-        let shard = check_shard(&mut rule, &crate::OsFs, dir.path());
-        assert!(rule.errors.is_empty(), "{rule:?}");
-        let bindings: Vec<&Binding> = rule.shard_bindings().collect();
-        let applied = apply(shard, &bindings, &path, &edited).unwrap();
-        assert!(applied.shard_written);
-        let shard_path = applied.shard.expect("the shard's path");
-        assert!(shard_path.is_file());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
-        assert!(!edited.contains("rule_id"));
-        let kept = Shard::load(&crate::OsFs, dir.path(), UUID).unwrap();
-        assert_eq!(kept.get("sentinel_one", "prod"), Some("12345"));
-        // The same ids again: the shard holds them, so it is not written.
-        let again = apply(Some(kept), &bindings, &path, &edited).unwrap();
-        assert!(!again.shard_written);
-        assert_eq!(again.shard.as_deref(), Some(shard_path.as_path()));
-    }
-
-    #[test]
-    fn apply_leaves_the_rule_alone_when_the_shard_cannot_be_written() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".opentide")).unwrap();
-        let path = dir.path().join("rule.yaml");
-        let text = rule_text();
-        std::fs::write(&path, &text).unwrap();
-        let (mut rule, edited) = plan_file(&crate::OsFs, &path);
-        let shard = check_shard(&mut rule, &crate::OsFs, dir.path());
-        // A file where the shard folder must go: the save fails.
-        let states = dir.path().join(".opentide/states");
-        std::fs::create_dir_all(&states).unwrap();
-        std::fs::write(states.join("deployment"), "in the way").unwrap();
-        let bindings: Vec<&Binding> = rule.shard_bindings().collect();
-        let error = apply(shard, &bindings, &path, &edited.unwrap()).unwrap_err();
-        assert!(error.contains("deployment"), "{error}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
