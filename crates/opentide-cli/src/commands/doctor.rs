@@ -24,9 +24,9 @@ use std::process::Command;
 
 use opentide_compile::Json as CJson;
 use opentide_compile::generate::Output;
+use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{CREDENTIALS_UNAVAILABLE, DeployError, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
-use opentide_connectors::{ConnectorError, HttpClient, Tenant};
 use opentide_schema::configuration::lint::parse_lint_config;
 use opentide_schema::generate::catalog::CATALOG_DIR;
 use opentide_schema::generate::router::{schema_artifact_name, template_artifact_name};
@@ -1311,24 +1311,14 @@ impl Doctor<'_> {
             .and_then(CJson::as_object)
             .cloned()
             .unwrap_or_default();
-        let settings = opentide_connectors::deploy_http_settings(platform);
-        Tenant::from_setup(
+        opentide_connectors::deploy_connection(
             platform,
             &tenant.name,
             &setup,
             environment,
             Resolve::Required,
-            &settings,
+            self.cx.proxy,
         )
-        .and_then(|connected| {
-            HttpClient::new(
-                &connected.label,
-                &connected.http,
-                environment,
-                self.cx.proxy,
-            )
-            .map(|http| (connected, http))
-        })
         .map_err(DeployError::from)
         .and_then(|(connected, http)| {
             let cancel = CancellationToken::new();
