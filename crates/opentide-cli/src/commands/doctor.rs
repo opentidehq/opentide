@@ -304,12 +304,9 @@ pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
     checks.extend(doctor.git());
     let configuration = doctor.configuration(loaded.as_ref().map(|_| ()).map_err(|_| ()));
     let configuration_failed = configuration.status == "fail";
-    checks.push(configuration);
-    if let Ok(configuration) = loaded {
-        doctor.typed =
-            opentide_compile::config::Config::from_resolved(&configuration.resolved).ok();
-        doctor.config = Some(configuration.resolved.tree);
-    }
+    let unread = loaded.ok().and_then(|loaded| doctor.read(loaded));
+    let platforms_skipped = configuration_failed || unread.is_some();
+    checks.push(unread.unwrap_or(configuration));
     let skipped = |code: &'static str| {
         Check::new(code, "skip", "Not checked: the configuration does not load")
     };
@@ -335,7 +332,7 @@ pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
     }
     let catalog_at = checks.len();
     checks.push(doctor.lsp_catalog());
-    if configuration_failed {
+    if platforms_skipped {
         checks.push(skipped("platforms_enabled"));
     } else {
         checks.push(doctor.platforms());
@@ -348,7 +345,7 @@ pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
             opentide_analysis::VERSION
         ),
     ));
-    if configuration_failed {
+    if platforms_skipped {
         checks.push(skipped("credentials"));
         checks.push(skipped("connectivity"));
     } else {
@@ -750,6 +747,29 @@ impl Doctor<'_> {
             files.extend(found);
         }
         files
+    }
+
+    /// Keeps the loaded configuration and its typed reading. A key the
+    /// deploy cannot read (a tenant without its `name`, a value of the wrong
+    /// type) fails the `configuration` check, named as `opentide deploy`
+    /// names it, and the checks that read the platforms are skipped.
+    fn read(&mut self, loaded: config::Configuration) -> Option<Check> {
+        let typed = opentide_compile::config::Config::from_resolved(&loaded.resolved);
+        self.config = Some(loaded.resolved.tree);
+        match typed {
+            Ok(typed) => {
+                self.typed = Some(typed);
+                None
+            }
+            Err(error) => Some(
+                Check::new(
+                    "configuration",
+                    "fail",
+                    format!("The configuration does not read: {error}"),
+                )
+                .fix("fix that key; the checks that read the platforms are skipped until then"),
+            ),
+        }
     }
 
     fn configuration(&self, loaded: Result<(), ()>) -> Check {
