@@ -98,8 +98,7 @@ fn request(status: &str) -> Result<(String, Operation, Object), Failed> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    )
-    .unwrap();
+    )?;
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index

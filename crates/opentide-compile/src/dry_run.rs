@@ -927,7 +927,7 @@ fn route(
             continue;
         }
         let tenants: Vec<Tenant> = plan::tenants(config, &PlatformKey::new(platform))
-            .into_iter()
+            .iter()
             .map(Tenant::from_config)
             .collect();
         let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();

@@ -30,7 +30,7 @@ impl Sender<'_, '_> {
             }
         }
         let tables: Vec<opentide_compile::config::Tenant> =
-            plan::tenants(&self.compile.config, &PlatformKey::new(platform)).to_vec();
+            plan::tenants(self.compile.config, &PlatformKey::new(platform)).to_vec();
         for tenant in tenants {
             // A tenant the platform's own rules stopped: its retirements
             // are not attempted ([`DeployLog::settle`]).

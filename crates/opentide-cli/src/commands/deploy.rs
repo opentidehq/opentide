@@ -231,6 +231,16 @@ pub fn refusal(args: &Args) -> Option<DryRun> {
     None
 }
 
+/// The compile context's owner, or the run `failed` on a configuration that
+/// does not load, naming the file and the key.
+fn owned_of(workspace: &opentide_workspace::Workspace) -> Result<Owned, Box<DryRun>> {
+    Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .map_err(|error| Box::new(failed(error.to_string())))
+}
+
 /// Runs `deploy --dry-run`.
 pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     if let Some(refused) = refusal(args) {
@@ -247,12 +257,9 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
             return dry;
         }
     };
-    let owned = match Owned::new(
-        &Vocabularies::bundled(),
-        &workspace.configuration().resolved,
-    ) {
+    let owned = match owned_of(&workspace) {
         Ok(owned) => owned,
-        Err(error) => return failed(error.to_string()),
+        Err(refused) => return *refused,
     };
     if let Some(refusal) = prune_refused(args, &owned) {
         return refusal;

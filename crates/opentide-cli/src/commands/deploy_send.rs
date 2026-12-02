@@ -880,7 +880,7 @@ impl<'c> Sender<'_, 'c> {
     /// The tenants' batches of *uuids*.
     fn batches(&self, platform: &str, uuids: &[String]) -> Result<Vec<Batch>, Raised> {
         let refs: Vec<&opentide_compile::config::Tenant> =
-            plan::tenants(&self.compile.config, &PlatformKey::new(platform))
+            plan::tenants(self.compile.config, &PlatformKey::new(platform))
                 .iter()
                 .collect();
         batches(

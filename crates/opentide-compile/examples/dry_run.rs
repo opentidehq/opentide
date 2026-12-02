@@ -33,8 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    )
-    .unwrap();
+    )?;
     let request = Request {
         strategies: vec![strategy],
         all: true,

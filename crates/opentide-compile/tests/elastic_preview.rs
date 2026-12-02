@@ -77,7 +77,7 @@ fn a_dry_run_shows_the_body_a_deploy_compiles_for_the_first_tenant() {
     // with `basic`'s modifiers, compiled with its setup.
     let table = deploy::tenant(&cx, &PlatformKey::new("elastic"), "basic").unwrap();
     let modified = modifiers::rule_for_tenant(
-        &modifiers::of_platform(cx.config, &PlatformKey::new("elastic")),
+        modifiers::of_platform(cx.config, &PlatformKey::new("elastic")),
         &PlatformKey::new("elastic"),
         &rule,
         "basic",

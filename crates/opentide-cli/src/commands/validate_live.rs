@@ -456,21 +456,31 @@ fn promoted(
     }
 }
 
+/// The compile context's owner, or the failed check of a configuration that
+/// does not load, naming the file and the key.
+fn owned_of(
+    platform: &str,
+    workspace: &Workspace,
+) -> Result<opentide_compile::Owned, Box<CommandResult>> {
+    opentide_compile::Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .map_err(|error| {
+        Box::new(failed(
+            Some(platform),
+            &error.to_string(),
+            ExitCode::Failure,
+        ))
+    })
+}
+
 /// A platform's check with a workspace: the strategies, the rules
 /// selected, their tenants, then the check and its result.
 fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Context<'_>) -> Live {
-    let owned = match opentide_compile::Owned::new(
-        &Vocabularies::bundled(),
-        &workspace.configuration().resolved,
-    ) {
+    let owned = match owned_of(platform, workspace) {
         Ok(owned) => owned,
-        Err(error) => {
-            return Live::of(failed(
-                Some(platform),
-                &error.to_string(),
-                ExitCode::Failure,
-            ));
-        }
+        Err(result) => return Live::of(*result),
     };
     let runs = match run_strategies(args, platform, &owned) {
         Ok(runs) => runs,
@@ -1101,7 +1111,7 @@ pub(crate) fn batches(
         let (block, strategy) = block_strategy(&rule, platform, cx)?;
         for tenant in opentide_compile::plan::rule_tenants(&tenants, &block, strategy, runs, wide) {
             let sent =
-                opentide_compile::modifiers::rule_for_tenant(&modifiers, &key, &rule, &tenant.name);
+                opentide_compile::modifiers::rule_for_tenant(modifiers, &key, &rule, &tenant.name);
             let entry = out.entry(tenant.name.clone()).or_insert_with(|| {
                 let position = tenants
                     .iter()

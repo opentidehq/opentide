@@ -583,7 +583,7 @@ pub fn preview_planned(
 fn sent_to(cx: &Context<'_>, platform: PlatformId, rule: &Rule, tenant: &str) -> Rule {
     let key = PlatformKey::from(platform);
     crate::modifiers::rule_for_tenant(
-        &crate::modifiers::of_platform(cx.config, &key),
+        crate::modifiers::of_platform(cx.config, &key),
         &key,
         rule,
         tenant,
