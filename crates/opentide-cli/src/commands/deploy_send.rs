@@ -28,7 +28,7 @@ use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
-use opentide_connectors::deploy::outcome::StateChange;
+use opentide_connectors::deploy::outcome::{RemoteId, StateChange};
 use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
@@ -1323,9 +1323,9 @@ impl<'c> Sender<'_, 'c> {
         }
     }
 
-    /// A deployed rule's [`StateChange`], applied to deployment state: its id
-    /// is a text (the platforms that give one), each refusal reported on the
-    /// rule.
+    /// A deployed rule's [`StateChange`], applied to deployment state, each
+    /// refusal reported on the rule. The only place a sender records or
+    /// forgets an id.
     fn apply_state(
         &mut self,
         result: &mut RuleResult,
@@ -1334,11 +1334,25 @@ impl<'c> Sender<'_, 'c> {
         change: StateChange,
     ) {
         match change {
+            StateChange::None | StateChange::Keep => {}
             StateChange::Forget => self.record_deleted(result, platform, tenant),
             StateChange::Record(id) => {
-                self.record_created(result, platform, tenant, &ExternalId::Text(id));
+                let id = match id {
+                    RemoteId::Text(text) => ExternalId::Text(text),
+                    RemoteId::Int(number) => ExternalId::Int(number),
+                };
+                self.record_created(result, platform, tenant, &id);
             }
-            StateChange::Keep => {}
+            // A create must give its id: without it the rule cannot be
+            // updated or deleted later.
+            StateChange::NoId => self.rule_error(
+                result,
+                &format!("{platform} created the rule without an id to record"),
+            ),
+            StateChange::NotANumber(id) => self.rule_error(
+                result,
+                &format!("{platform} created the rule with an id that is not a number: {id}"),
+            ),
         }
     }
 
