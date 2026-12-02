@@ -415,4 +415,33 @@ mod tests {
         assert!(!uuid.includes_object(&fs, "u", "threat", Path::new("/w/a.yaml")));
         assert_eq!(uuid.targets(), vec!["u".to_owned()]);
     }
+
+    #[test]
+    fn the_filter_questions_tell_a_full_scope_from_each_narrowing() {
+        let full = Scope::full();
+        assert!(full.is_full());
+        assert!(!full.has_filter());
+        assert!(!full.has_file_targets());
+        assert!(!full.has_targets());
+        let by_file = scope(&["a.yaml"], &[], &[]);
+        assert!(by_file.has_filter() && by_file.has_file_targets() && by_file.has_targets());
+        let by_uuid = scope(&[], &["u"], &[]);
+        assert!(by_uuid.has_filter() && by_uuid.has_targets());
+        assert!(!by_uuid.has_file_targets());
+        let by_type = scope(&[], &[], &["rule"]);
+        assert!(by_type.has_filter());
+        assert!(!by_type.has_targets() && !by_type.has_file_targets());
+        assert_eq!(by_type.object_types(), vec!["rule".to_owned()]);
+    }
+
+    #[test]
+    fn a_bare_name_selects_only_files_of_that_name() {
+        let fs = MemoryFs::new();
+        let bare = scope(&["x.yaml"], &[], &[]);
+        assert!(!bare.includes_object(&fs, "u", "rule", Path::new("/w/rules/y.yaml")));
+        assert!(!bare.matches_file(&fs, Path::new("/w/rules/y.yaml")));
+        assert!(bare.matches_file(&fs, Path::new("/w/rules/x.yaml")));
+        // A path with no file name (a root) is selected by no bare name.
+        assert!(!bare.matches_file(&fs, Path::new("/")));
+    }
 }
