@@ -219,7 +219,6 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 /// The text of `attrs`' doc comments, a line each, as rustdoc reads them.
 fn docs(attrs: &[Attribute]) -> String {
     attrs
@@ -240,6 +239,7 @@ fn docs(attrs: &[Attribute]) -> String {
         .join("\n")
 }
 
+#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn expand_struct(
     input: &DeriveInput,
     data: &syn::DataStruct,
