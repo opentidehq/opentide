@@ -43,7 +43,7 @@ pub struct Violation {
     pub message: String,
     /// The error `ctx`, each value as text.
     pub context: Vec<(&'static str, String)>,
-    /// The codes a coded before-validator found ([`SchemaError::codes`]),
+    /// The codes a coded before-validator found ([`crate::SchemaError::codes`]),
     /// sorted; empty for every other refusal.
     pub codes: Vec<&'static str>,
 }
