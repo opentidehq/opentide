@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::fs::{EntryKind, FileSystem};
 
+pub mod migrate;
 pub mod shard;
 mod write;
 
