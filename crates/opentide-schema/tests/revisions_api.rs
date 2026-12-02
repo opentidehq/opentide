@@ -65,7 +65,7 @@ fn a_splunk_lookback_too_long_for_deploy_fails_the_rule() {
         .iter()
         .map(|error| {
             (
-                error.kind.pydantic_type(),
+                opentide_schema::python::sdk_error_type(error.kind),
                 error.field_path().join("."),
                 error.message.as_str(),
             )

@@ -120,7 +120,7 @@ Pydantic's three cases, and their exact Rust equivalents (counts over the 785 fi
 
 ### Errors
 
-Every error is an `opentide_schema::SchemaError`: an `ErrorKind`, the path (`PathSegment::Key` or `Index`, Pydantic's `loc`) and the message in Pydantic's wording. `ErrorKind::pydantic_type()` is Pydantic's error type (`missing`, `extra_forbidden`, `string_type`, `value_error`, …), which the differential runner compares, and `SchemaError::code(surface)` is the code the CLI prints, the same codes as today, none new. They are constants (`opentide_schema::error::codes`): `schema_validation` is `opentide_core::codes::SCHEMA_VALIDATION`, and the four codes no engine crate emits yet move into `opentide_core::codes` with the port that emits them (UC-2.2):
+Every error is an `opentide_schema::SchemaError`: an `ErrorKind`, the path (`PathSegment::Key` or `Index`, Pydantic's `loc`) and the message in Pydantic's wording. `ErrorKind::name()` is opentide's own code for the error (`missing_field`, `unknown_key`, `expected_string`, `invalid_value`, …; [#2486](https://github.com/opentidehq/opentide/issues/2486) replaced Pydantic's error types, which only the Python SDK's `ValidationError.errors()` reports now, from one table in `python.rs`), and `SchemaError::code(surface)` is the code the CLI prints, the same codes as today, none new. They are constants (`opentide_schema::error::codes`): `schema_validation` is `opentide_core::codes::SCHEMA_VALIDATION`, and the four codes no engine crate emits yet move into `opentide_core::codes` with the port that emits them (UC-2.2):
 
 | Kind | Object file | Configuration file |
 |------|-------------|--------------------|

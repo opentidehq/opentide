@@ -2,10 +2,9 @@
 //! (ADR 0014 §5a). rowan allocates a cursor for each node and token a walk
 //! visits; an analysis whose checks walk the tree and whose highlight walks
 //! it again pays for every element twice. [`walk_once`] visits each element
-//! once, in preorder (tokens in document order), from one stack and one
-//! scratch vector, and hands each to the caller with its depth, so the
-//! caller can run its checks on the nodes and gather its highlight from the
-//! tokens in the same pass.
+//! once, in preorder (tokens in document order), from one stack, and hands
+//! each to the caller with its depth, so the caller can run its checks on the
+//! nodes and gather its highlight from the tokens in the same pass.
 
 use rowan::{Language, NodeOrToken, SyntaxElement, SyntaxNode};
 
@@ -20,11 +19,16 @@ pub fn walk_once<L: Language>(
     mut visit: impl FnMut(SyntaxElement<L>, usize),
 ) {
     let mut stack: Vec<(SyntaxElement<L>, usize)> = vec![(NodeOrToken::Node(root.clone()), 0)];
-    let mut children: Vec<SyntaxElement<L>> = Vec::new();
     while let Some((element, depth)) = stack.pop() {
         if let NodeOrToken::Node(node) = &element {
-            children.extend(node.children_with_tokens());
-            stack.extend(children.drain(..).rev().map(|c| (c, depth + 1)));
+            // The children go on the stack in order and are reversed in
+            // place, so the first pops first: no scratch vector to fill and
+            // drain (a second copy of every element, #2507).
+            let start = stack.len();
+            stack.extend(node.children_with_tokens().map(|c| (c, depth + 1)));
+            if let Some(pushed) = stack.get_mut(start..) {
+                pushed.reverse();
+            }
         }
         visit(element, depth);
     }

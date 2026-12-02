@@ -483,6 +483,7 @@ fn garde_saved_search_table(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::ValueRule;
 
     /// A lookback whose minutes fit an `i64` passes; one more, or a count
     /// too long for any integer, is refused, as deploy refuses it (#1928).
@@ -511,7 +512,7 @@ mod tests {
             "99999999999999999999999999999999999999999d",
         ] {
             let violation = check_lookback(text).unwrap_err();
-            assert_eq!(violation.kind, "value_error", "{text:?}");
+            assert_eq!(violation.kind, ValueRule::Invalid, "{text:?}");
             assert!(violation.message.contains("too long"), "{text:?}");
         }
         assert_eq!(

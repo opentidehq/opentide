@@ -498,13 +498,13 @@ fn model_findings(errors: &[crate::SchemaError], merged: &Merged) -> Vec<Found> 
         let Some(crate::PathSegment::Key(field)) = error.path.first() else {
             continue;
         };
-        let kind = error.kind.pydantic_type().unwrap_or("");
+        let kind = error.kind;
         let empty = merged
             .get(field)
             .is_some_and(|value| value.value.as_str() == Some(""));
-        let code = if kind == "extra_forbidden" {
+        let code = if kind == crate::ErrorKind::UnknownKey {
             codes::UNKNOWN_KEY
-        } else if kind == "missing" || (empty && field != "name") {
+        } else if kind == crate::ErrorKind::Missing || (empty && field != "name") {
             codes::MISSING_FIELD
         } else {
             spec_code(field)

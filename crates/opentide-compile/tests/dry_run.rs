@@ -513,3 +513,66 @@ fn a_scope_failure_stops_the_run_with_its_own_exit_code() {
     assert_eq!(run_with(2), 2);
     assert_eq!(run_with(1), 1);
 }
+
+/// A Defender platform file with one tenant whose `strategies` line is `line`
+/// (#2517).
+fn one_tenant(line: &str, status: &str) -> Vec<(&'static str, String)> {
+    let config = format!(
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"solo\"\ndescription = \"d\"\n{line}\n\
+         [tenants.setup]\nssl = true\n"
+    );
+    vec![
+        (
+            ".opentide/configurations/platforms/microsoft_defender.toml",
+            config,
+        ),
+        (
+            "objects/rules/a.yaml",
+            rule(
+                "00000000-0000-4000-8000-00000000000a",
+                "microsoft_defender",
+                status,
+                &defender(""),
+            ),
+        ),
+    ]
+}
+
+/// Whether the tenant `solo` receives the rule under a run of `strategy`.
+fn solo_reached(line: &str, strategy: &str) -> bool {
+    // STAGING maps to PREVIEW and PRODUCTION to RELEASE: a run deploys its own.
+    let status = if strategy == "preview" {
+        "STAGING"
+    } else {
+        "PRODUCTION"
+    };
+    let files = one_tenant(line, status);
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let outcome = run(&workspace(&refs), all(&[strategy]), &[]);
+    text(&outcome, "tenants").contains("solo")
+}
+
+#[test]
+fn a_tenant_whose_strategies_is_one_string_takes_that_strategy_only() {
+    // The docs read `strategies = "PREVIEW"` as the one strategy (#2517).
+    assert!(solo_reached(r#"strategies = "PREVIEW""#, "preview"));
+    assert!(!solo_reached(r#"strategies = "PREVIEW""#, "release"));
+    assert!(solo_reached(r#"strategies = " release ""#, "release"));
+    assert!(!solo_reached(r#"strategies = " release ""#, "preview"));
+}
+
+#[test]
+fn a_tenant_whose_strategies_is_a_list_takes_those_strategies() {
+    assert!(solo_reached(r#"strategies = ["PREVIEW"]"#, "preview"));
+    assert!(!solo_reached(r#"strategies = ["PREVIEW"]"#, "release"));
+    assert!(solo_reached(
+        r#"strategies = ["PREVIEW", "RELEASE"]"#,
+        "release"
+    ));
+}
+
+#[test]
+fn a_tenant_without_strategies_takes_both() {
+    assert!(solo_reached("", "preview"));
+    assert!(solo_reached("", "release"));
+}

@@ -45,4 +45,8 @@ pub struct TemplateVariable {
     /// else empty.
     #[serde(default)]
     pub parameter: String,
+    /// The notification pages that document it: `security` (a Cloud SIEM rule's message),
+    /// `monitors` (a monitor's, the same template language with more conditionals).
+    #[serde(default)]
+    pub pages: Vec<String>,
 }

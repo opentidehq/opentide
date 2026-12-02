@@ -1,0 +1,3 @@
+#### `opentide-connectors`
+- **Elastic reads the answers of its checks through `Deserialize` types** ([opentide#1951](https://github.com/opentidehq/opentide/issues/1951)). `elastic::Elastic::preview_rule` returns a `Preview` (`is_aborted`, `logs`, each log's `warnings` and `errors`) where it returned the answer's `Json`; the preview, `_field_caps`, `_resolve/index`, the ES|QL pre-flight, the data view lookup and the stored rule's `immutable` and `rule_source` are read as types. The rule documents that are compared and sent back stay `Json`. What `validate query --live` and `deploy` report is unchanged.
+  - the crate is internal (the supported API is `opentide`)
