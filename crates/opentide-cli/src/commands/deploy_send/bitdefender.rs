@@ -3,7 +3,7 @@
 
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, DeployFailure, DeployRequest};
-use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
+use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::OsFs;
 
@@ -141,7 +141,7 @@ impl Sender<'_, '_> {
             refusal: recreate_refusal.as_ref(),
             names_rule: false,
         };
-        self.finish_rule(&at, result, settle(deployed, &plan), log)
+        self.finish_rule(&at, result, deployed, &plan, log)
     }
 
     /// GravityZone's cap on YARA rules per company: when the YARA rules

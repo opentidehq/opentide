@@ -283,6 +283,20 @@ pub enum RuleOutcome {
     Interrupted(DeployError),
 }
 
+impl RuleOutcome {
+    /// The change this outcome makes to deployment state.
+    #[must_use]
+    pub const fn state(&self) -> &StateChange {
+        const NONE: StateChange = StateChange::None;
+        match self {
+            Self::Done { state, .. }
+            | Self::Refused { state, .. }
+            | Self::RuleFailed { state, .. } => state,
+            Self::Absent(_) | Self::TenantFailed(_) | Self::Interrupted(_) => &NONE,
+        }
+    }
+}
+
 /// A rule's failures in order: the first, then its further ones.
 pub fn failures(error: &DeployError) -> impl Iterator<Item = &DeployFailure> {
     std::iter::once(&error.failure).chain(&error.more)

@@ -2,7 +2,7 @@
 //! rules of `--platform datadog`.
 
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer, TenantContext};
-use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
+use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
@@ -149,6 +149,6 @@ impl Sender<'_, '_> {
             refusal: recreate_refusal.as_ref(),
             names_rule: false,
         };
-        self.finish_rule(&at, result, settle(deployed, &plan), log)
+        self.finish_rule(&at, result, deployed, &plan, log)
     }
 }

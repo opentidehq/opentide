@@ -5,7 +5,7 @@
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{DeployError, DeployOutcome, Deployer, Operation};
-use opentide_connectors::deploy::outcome::{IdKind, Keeps, Plan, settle};
+use opentide_connectors::deploy::outcome::{IdKind, Keeps, Plan};
 
 use super::{
     At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, action_verb,
@@ -90,7 +90,7 @@ impl Sender<'_, '_> {
                 refusal: None,
                 names_rule: false,
             };
-            if self.finish_rule(&at, result, settle(ended, &plan), log)? {
+            if self.finish_rule(&at, result, ended, &plan, log)? {
                 break;
             }
         }

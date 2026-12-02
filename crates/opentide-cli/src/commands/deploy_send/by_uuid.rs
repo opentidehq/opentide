@@ -6,7 +6,7 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext,
 };
-use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
+use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_connectors::deploy::{self, BuildError};
 use opentide_schema::platforms::PlatformId;
 
@@ -122,7 +122,7 @@ impl Sender<'_, '_> {
                 refusal: None,
                 names_rule: false,
             };
-            if self.finish_rule(&at, result, settle(ended, &plan), log)? {
+            if self.finish_rule(&at, result, ended, &plan, log)? {
                 break;
             }
         }

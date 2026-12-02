@@ -27,8 +27,9 @@ use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, DeployOutcome, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
-use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
-use opentide_connectors::deploy::outcome::{RemoteId, StateChange};
+use opentide_connectors::deploy::driver::{StateEffect, StateTarget, apply_state};
+use opentide_connectors::deploy::outcome::StateChange;
+use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
@@ -36,7 +37,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::Report;
 use super::deploy_retire;
-use super::deploy_state::{self, ExternalId, StateError};
+use super::deploy_state::{self, StateError};
 use super::query::Configured;
 use super::result::{CommandResult, ExitCode};
 use super::validate_live::{Batch, batches};
@@ -1254,54 +1255,33 @@ impl<'c> Sender<'_, 'c> {
         planned
     }
 
-    /// `record_created`, its refusal reported on the rule.
-    fn record_created(
+    /// What writing a rule's deployment state came to, rendered on the rule:
+    /// the id recorded is said, a refusal fails the rule. `no_id` is the
+    /// platform's words for a create that gave none.
+    fn render_effect(
         &mut self,
         result: &mut RuleResult,
-        platform: &str,
-        tenant: &str,
-        id: &ExternalId,
+        (platform, tenant): (&str, &str),
+        effect: Option<StateEffect>,
+        no_id: &dyn Fn() -> String,
     ) {
-        let root = self.workspace.root().to_path_buf();
-        match deploy_state::record_created(&root, &result.id.clone(), platform, tenant, id) {
-            Ok(stored) => {
-                tracing::warn!(
-                    uuid = result.id.as_str(),
-                    platform,
-                    tenant = tenant.trim(),
-                    external_id = stored.as_str(),
-                    "external_id_recorded"
-                );
-            }
-            Err(error) => {
+        match effect {
+            None | Some(StateEffect::Forgotten) => {}
+            Some(StateEffect::Recorded(stored)) => tracing::warn!(
+                uuid = result.id.as_str(),
+                platform,
+                tenant = tenant.trim(),
+                external_id = stored.as_str(),
+                "external_id_recorded"
+            ),
+            Some(StateEffect::Refused(error)) => {
                 self.report_failure(&error, &result.id.clone(), platform, tenant);
                 result.fail(&error.message);
             }
-        }
-    }
-
-    /// A deployed rule's [`StateChange`], applied to deployment state, each
-    /// refusal reported on the rule. The only place a sender records or
-    /// forgets an id.
-    fn apply_state(&mut self, result: &mut RuleResult, at: &At<'_>, change: StateChange) {
-        let (platform, tenant) = (at.platform, at.tenant);
-        match change {
-            StateChange::None | StateChange::Keep => {}
-            StateChange::Forget => self.record_deleted(result, platform, tenant),
-            StateChange::Record(id) => {
-                let id = match id {
-                    RemoteId::Text(text) => ExternalId::Text(text),
-                    RemoteId::Int(number) => ExternalId::Int(number),
-                };
-                self.record_created(result, platform, tenant, &id);
-            }
             // A create must give its id: without it the rule cannot be
             // updated or deleted later.
-            StateChange::NoId => {
-                let text = (render::rendering_of(platform).no_id)(at);
-                self.rule_error(result, &text);
-            }
-            StateChange::NotANumber(id) => self.rule_error(
+            Some(StateEffect::NoId) => self.rule_error(result, &no_id()),
+            Some(StateEffect::NotANumber(id)) => self.rule_error(
                 result,
                 &format!(
                     "{} created the rule with an id that is not a number: {id}",
@@ -1311,15 +1291,18 @@ impl<'c> Sender<'_, 'c> {
         }
     }
 
-    /// `record_deleted`, its refusal reported on the rule.
-    fn record_deleted(&mut self, result: &mut RuleResult, platform: &str, tenant: &str) {
-        let root = self.workspace.root().to_path_buf();
-        if let Err(error) =
-            deploy_state::record_deleted(&root, &result.id.clone(), platform, tenant)
-        {
-            self.report_failure(&error, &result.id.clone(), platform, tenant);
-            result.fail(&error.message);
-        }
+    /// The rule's id removed from deployment state (a retired rule), its
+    /// refusal reported on the rule.
+    fn forget(&mut self, result: &mut RuleResult, platform: &str, tenant: &str) {
+        let target = StateTarget {
+            fs: &OsFs,
+            root: self.workspace.root(),
+            uuid: &result.id,
+            platform,
+            tenant,
+        };
+        let effect = apply_state(&target, &StateChange::Forget);
+        self.render_effect(result, (platform, tenant), effect, &String::new);
     }
 
     /// SentinelOne and CrowdStrike: each rule planned
@@ -1400,7 +1383,7 @@ impl<'c> Sender<'_, 'c> {
                 refusal: None,
                 names_rule: false,
             };
-            if self.finish_rule(&at, result, settle(ended, &plan), log)? {
+            if self.finish_rule(&at, result, ended, &plan, log)? {
                 break;
             }
         }

@@ -3,7 +3,7 @@
 
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer};
 use opentide_connectors::deploy::BuildError;
-use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
+use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_connectors::google_secops::auth::{CREDENTIALS_MISSING, TENANT_UNAUTHORIZED};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
@@ -159,7 +159,7 @@ impl Sender<'_, '_> {
             refusal: recreate_refusal.as_ref(),
             names_rule: true,
         };
-        self.finish_rule(&at, result, settle(sent, &plan), log)
+        self.finish_rule(&at, result, sent, &plan, log)
     }
 
     /// A Google SecOps tenant no rule can deploy to: its

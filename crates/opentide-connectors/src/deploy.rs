@@ -5,6 +5,7 @@
 //!
 //! The builders are pure: they compile and encode, and send nothing.
 
+pub mod driver;
 pub mod outcome;
 
 use opentide_compile::Json;

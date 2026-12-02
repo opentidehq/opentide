@@ -6,7 +6,7 @@ use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployRequest, Deployer, Operation, TenantState,
 };
-use opentide_connectors::deploy::outcome::{Plan, keeps, settle};
+use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
@@ -255,6 +255,6 @@ impl Sender<'_, '_> {
             refusal: recreate_refusal.as_ref(),
             names_rule: false,
         };
-        self.finish_rule(&at, result, settle(sent, &plan), log)
+        self.finish_rule(&at, result, sent, &plan, log)
     }
 }

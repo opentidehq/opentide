@@ -10,9 +10,11 @@
 
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{DeployError, DeployOutcome, DeployScope, DeployWarning};
-use opentide_connectors::deploy::outcome::{Applied, RuleOutcome, created_or_updated};
+use opentide_connectors::deploy::driver::{Driven, StateTarget, drive};
+use opentide_connectors::deploy::outcome::{Applied, Plan, RuleOutcome, created_or_updated};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
+use opentide_workspace::OsFs;
 
 use super::{
     Connection, DeployLog, Raised, RuleResult, Sender, Stops, UNCHANGED, coded_failure,
@@ -332,16 +334,27 @@ impl Sender<'_, '_> {
         &mut self,
         at: &At<'_>,
         mut result: RuleResult,
-        outcome: RuleOutcome,
+        ended: Result<DeployOutcome, DeployError>,
+        plan: &Plan<'_>,
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
         let platform = at.platform;
+        // Settled, and its change to deployment state written, by the
+        // library: what is left here is saying it.
+        let Driven { outcome, effect } = drive(
+            ended,
+            plan,
+            &StateTarget {
+                fs: &OsFs,
+                root: self.workspace.root(),
+                uuid: &at.rule.uuid,
+                platform,
+                tenant: at.tenant,
+            },
+        );
+        let no_id = || (rendering_of(platform).no_id)(at);
         match outcome {
-            RuleOutcome::Done {
-                done,
-                applied,
-                state,
-            } => {
+            RuleOutcome::Done { done, applied, .. } => {
                 self.log_done(at, &mut result, &done);
                 // The tenant already held the rule as requested: nothing
                 // was written (#1711); an `upsert` reads as what the tenant
@@ -361,7 +374,7 @@ impl Sender<'_, '_> {
                     }
                     _ => {}
                 }
-                self.apply_state(&mut result, at, state);
+                self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 log.finished(result);
                 Ok(false)
             }
@@ -371,14 +384,14 @@ impl Sender<'_, '_> {
                 log.finished(result);
                 Ok(false)
             }
-            RuleOutcome::RuleFailed { error, state } => {
-                self.apply_state(&mut result, at, state);
+            RuleOutcome::RuleFailed { error, .. } => {
+                self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 self.rule_failed(at, &mut result, error, false);
                 log.finished(result);
                 Ok(false)
             }
-            RuleOutcome::Refused { error, state } => {
-                self.apply_state(&mut result, at, state);
+            RuleOutcome::Refused { error, .. } => {
+                self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 self.rule_failed(at, &mut result, error, true);
                 log.finished(result);
                 Ok(false)

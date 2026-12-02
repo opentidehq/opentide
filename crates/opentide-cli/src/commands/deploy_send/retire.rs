@@ -165,7 +165,7 @@ impl Sender<'_, '_> {
             Err(failed) => return Err(coded_failure(failed)),
         }
         if state {
-            self.record_deleted(result, platform, tenant);
+            self.forget(result, platform, tenant);
         }
         Ok(())
     }
