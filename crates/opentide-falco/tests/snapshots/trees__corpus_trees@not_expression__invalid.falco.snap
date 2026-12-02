@@ -17,7 +17,5 @@ source_file@0..24
     whitespace@16..17 " "
     and@17..20 "and"
     whitespace@20..21 " "
-    not_expression@21..24
-      not@21..24 "not"
-errors:
-24..24: expected a condition
+    macro_reference@21..24
+      identifier@21..24 "not"

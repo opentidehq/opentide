@@ -200,14 +200,27 @@ fn chain(p: &mut Parser<'_>, text: &str, kw: K, node: K, operand: fn(&mut Parser
     m.complete(p, node.raw());
 }
 
+/// Whether the current token is the keyword `not`: libsinsp reads it with a
+/// blank or a `(` right after it, and as a macro's name otherwise (`a and
+/// not` is `a and <the macro not>`).
+fn not_keyword(p: &Parser<'_>) -> bool {
+    word(p, "not")
+        && (blank_follows(p)
+            || p.current_range()
+                .zip(p.nth_range(1))
+                .is_some_and(|(this, next)| {
+                    p.nth(1) == K::LParen.raw() && next.start() == this.end()
+                }))
+}
+
 /// `not` (any number) then a check, as one node.
 fn unary(p: &mut Parser<'_>) {
-    if !word(p, "not") {
+    if !not_keyword(p) {
         check(p);
         return;
     }
     let m = p.start();
-    while word(p, "not") {
+    while not_keyword(p) {
         p.bump_as(K::NotKw.raw());
     }
     check(p);

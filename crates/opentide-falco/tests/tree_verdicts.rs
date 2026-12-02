@@ -19,7 +19,6 @@ const TREE_ACCEPTS: &[&str] = &[];
 
 /// libsinsp accepts, the tree refuses.
 const TREE_REFUSES: &[&str] = &[
-    "a trailing `not`",
     "an operator libsinsp lexes as a prefix of a longer word",
     "other",
 ];
@@ -43,10 +42,6 @@ fn message_class(message: &str) -> String {
 }
 
 fn refuses_class(text: &str) -> &'static str {
-    let trimmed = text.trim_end();
-    if trimmed == "not" || trimmed.ends_with(" not") || trimmed.ends_with("\nnot") {
-        return "a trailing `not`";
-    }
     let prefixed = text.split_ascii_whitespace().any(|w| {
         ["exists", "intersects", "pmatch", "in"]
             .iter()
