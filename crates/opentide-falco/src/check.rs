@@ -9,8 +9,8 @@ use crate::catalog::Lookup;
 use crate::event_types::EventCodes;
 use crate::highlight::{self, Element};
 use crate::loader::{
-    TUNED, collect_identifiers, collect_list_identifiers, expand_lists, leading_bool_op,
-    misplaced_lists,
+    TUNED, collect_identifiers, collect_list_identifiers, expand_in_ast, expand_lists,
+    leading_bool_op, misplaced_lists,
 };
 use crate::{AnalyzeResult, Catalog, Context, compile, cst, cut, lower, parser};
 use opentide_core::{ByteSpan, Diagnostic, Range, Severity, codes, span_to_range};
@@ -151,9 +151,34 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     }
 
     let expanded = expand_lists(&full, ctx);
-    // Falco parses the text after expansion; when no list expanded, that is
-    // the text already read. libsinsp's parser reads this second text.
-    let after = (expanded.text != full).then(|| parser::parse(&expanded.text));
+    // Falco parses the text after expansion. When no list expanded, that is
+    // the text already read; where the lists' items only stand in for their
+    // names among a list's items, the AST already read takes them
+    // (`expand_in_ast`, its spans in the text before expansion). Otherwise
+    // the tree reads the expanded text, a second text as in Falco.
+    let rewritten = expanded.text != full;
+    let mut in_place = false;
+    let after = rewritten.then(|| {
+        match original
+            .as_ref()
+            .ok()
+            .and_then(|ast| expand_in_ast(ast, &full, &expanded, ctx))
+        {
+            Some(ast) => {
+                in_place = true;
+                Ok(ast)
+            }
+            None => lower::parse_plain(&expanded.text),
+        }
+    });
+    // Where a span of the AST stands in the text before expansion.
+    let place = |span: parser::Span| {
+        if in_place {
+            (span.start, span.end)
+        } else {
+            expanded.original(span)
+        }
+    };
     let ast = match after.as_ref().unwrap_or(&original) {
         Ok(ast) => ast,
         Err(e) => {
@@ -184,7 +209,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             compile::Level::Error => Diagnostic::error(f.code, f.message, Range::point(0, 0)),
             compile::Level::Warning => Diagnostic::warning(f.code, f.message, Range::point(0, 0)),
         };
-        d.range = range(text, to_text(expanded.original(f.span)));
+        d.range = range(text, to_text(place(f.span)));
         if let Some(s) = f.suggestion {
             d = d.with_suggestion(s);
         }
@@ -203,7 +228,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
                 format!(
                     "`{name}` is not a macro of this block or of the Falco default rules; the tenant must define it"
                 ),
-                range(text, to_text(expanded.original(span))),
+                range(text, to_text(place(span))),
             );
             let names = ctx
                 .macros
@@ -241,7 +266,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         out.push(Diagnostic::warning(
             codes::FALCO_NEWER_SYNTAX,
             message,
-            range(text, to_text(expanded.original(span))),
+            range(text, to_text(place(span))),
         ));
     }
 
@@ -251,7 +276,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
         out.push(Diagnostic::warning(
             codes::FALCO_UNSAFE_NA_CHECK,
             "comparing a `ka.` or `jevt.` field with `<NA>`: such a field may hold the string `<NA>`, so the check does not tell a missing value apart",
-            range(text, to_text(expanded.original(span))),
+            range(text, to_text(place(span))),
         ));
     }
 

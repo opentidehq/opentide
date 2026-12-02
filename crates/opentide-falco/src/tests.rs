@@ -818,10 +818,9 @@ mod event_code_tests {
     /// the checks, holds libsinsp's refusal of a text (its message and
     /// cursor), and reads a tuning's fragment after the tuned rule's
     /// condition. Before #1612 the parser read each condition three times,
-    /// and the tree a fourth. A text list expansion rewrote is a second text,
-    /// which Falco parses too: libsinsp's parser reads it. The macros
-    /// resolved to event codes are counted on their own
-    /// (`each_macro_is_parsed_once`).
+    /// and the tree a fourth. A text list expansion rewrote is read off the
+    /// first tree too (`loader::expand_in_ast`). The macros resolved to event
+    /// codes are counted on their own (`each_macro_is_parsed_once`).
     #[test]
     fn one_parse_per_analysis() {
         let count = |text: &str, ctx: &Context| {
@@ -847,7 +846,7 @@ mod event_code_tests {
                 "spawned_process and not proc.name in (shell_binaries)",
                 &plain
             ),
-            (1, 1)
+            (1, 0)
         );
         assert_eq!(count("spawned_process and proc.name = (", &plain), (1, 0));
         let tuning = Context {

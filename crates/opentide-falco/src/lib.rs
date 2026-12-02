@@ -291,6 +291,40 @@ pub fn debug_lower(source: &str, plain: bool) -> Result<parser::Expr, (String, u
     .map_err(|r| (r.message, r.offset))
 }
 
+/// Falco's list expansion of `source` under the block lists `lists`, read
+/// off the AST of `source` (`loader::expand_in_ast`), and the AST of the
+/// expanded text parsed, its spans in `source`: what `tests/list_expansion.rs`
+/// holds equal. `None` where no list expands or `source` does not parse;
+/// the first `None` where the expansion is not read off the AST. Not part of
+/// the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_expansion(
+    source: &str,
+    lists: &[(String, Vec<String>)],
+) -> Option<(Option<parser::Expr>, Result<parser::Expr, String>)> {
+    let ctx = Context {
+        lists: lists.iter().cloned().collect(),
+        list_order: lists.iter().map(|(n, _)| n.clone()).collect(),
+        ..Context::default()
+    };
+    let ast = lower::parse_plain(source).ok()?;
+    let expanded = loader::expand_lists(source, &ctx);
+    if expanded.text == source {
+        return None;
+    }
+    let in_place = loader::expand_in_ast(&ast, source, &expanded, &ctx);
+    let parsed = lower::parse_plain(&expanded.text)
+        .map(|e| {
+            e.map_spans(&|s| {
+                let (start, end) = expanded.original(s);
+                parser::Span { start, end }
+            })
+        })
+        .map_err(|e| e.message);
+    Some((in_place, parsed))
+}
+
 /// libsinsp's refusal of `source`, read off its parse: its message and its
 /// cursor, or `None` where libsinsp accepts the text. A tuning's fragment is
 /// judged after the tuned rule's condition, its offset in `source`. What

@@ -84,6 +84,70 @@ impl Expr {
         }
     }
 
+    /// `self` with every span passed through `f`.
+    #[must_use]
+    pub fn map_spans(&self, f: &dyn Fn(Span) -> Span) -> Expr {
+        let all = |c: &[Expr]| c.iter().map(|e| e.map_spans(f)).collect();
+        match self {
+            Expr::And(c, s) => Expr::And(all(c), f(*s)),
+            Expr::Or(c, s) => Expr::Or(all(c), f(*s)),
+            Expr::Not(c, s) => Expr::Not(Box::new(c.map_spans(f)), f(*s)),
+            Expr::Identifier(n, s) => Expr::Identifier(n.clone(), f(*s)),
+            Expr::Value(v, s) => Expr::Value(v.clone(), f(*s)),
+            Expr::List(values, s) => Expr::List(
+                values.iter().map(|(v, s)| (v.clone(), f(*s))).collect(),
+                f(*s),
+            ),
+            Expr::TransformerList(c, s) => Expr::TransformerList(all(c), f(*s)),
+            Expr::Field {
+                name,
+                arg,
+                span,
+                name_span,
+            } => Expr::Field {
+                name: name.clone(),
+                arg: arg.clone(),
+                span: f(*span),
+                name_span: f(*name_span),
+            },
+            Expr::Transformer {
+                name,
+                values,
+                arg,
+                span,
+            } => Expr::Transformer {
+                name: name.clone(),
+                values: all(values),
+                arg: arg.clone(),
+                span: f(*span),
+            },
+            Expr::Unary {
+                left,
+                op,
+                op_span,
+                span,
+            } => Expr::Unary {
+                left: Box::new(left.map_spans(f)),
+                op: op.clone(),
+                op_span: f(*op_span),
+                span: f(*span),
+            },
+            Expr::Binary {
+                left,
+                op,
+                op_span,
+                right,
+                span,
+            } => Expr::Binary {
+                left: Box::new(left.map_spans(f)),
+                op: op.clone(),
+                op_span: f(*op_span),
+                right: Box::new(right.map_spans(f)),
+                span: f(*span),
+            },
+        }
+    }
+
     /// libsinsp's `ast::as_string`.
     pub fn as_string(&self) -> String {
         let mut out = String::new();
