@@ -244,16 +244,7 @@ fn operator(p: &mut P<'_>) {
             list(p, assignment_or_expr);
             K::PROJECT_OPERATOR
         }
-        K::PROJECT_AWAY_KW | K::PROJECT_KEEP_KW => {
-            let kind = if p.current() == K::PROJECT_AWAY_KW {
-                K::PROJECT_AWAY_OPERATOR
-            } else {
-                K::PROJECT_KEEP_OPERATOR
-            };
-            p.bump();
-            list(p, column_ref);
-            kind
-        }
+        K::PROJECT_AWAY_KW | K::PROJECT_KEEP_KW => project_away_keep(p),
         K::PROJECT_REORDER_KW => {
             p.bump();
             list(p, reorder_item);
@@ -275,199 +266,261 @@ fn operator(p: &mut P<'_>) {
         // `parse-kv Message as (Level: string, Host: string)
         // with (pair_delimiter = " ", kv_delimiter = "=")`
         // (https://learn.microsoft.com/kusto/query/parse-kv-operator).
-        K::PARSE_KV_KW => {
-            p.bump();
-            if expr::at_expr_start(p) {
-                expr::expr(p);
-            }
-            if p.eat(K::AS_KW) {
-                typed_columns(p);
-            }
-            with_options(p);
-            K::PARSE_KV_OPERATOR
-        }
-        K::TAKE_KW | K::LIMIT_KW => {
-            let kind = if p.current() == K::TAKE_KW {
-                K::TAKE_OPERATOR
-            } else {
-                K::LIMIT_OPERATOR
-            };
-            p.bump();
-            // `take -1`, `take 1 + 1`, `take toint(n)`: the count is an
-            // expression to Kusto.
-            expr::expr(p);
-            kind
-        }
-        K::TOP_KW => {
-            p.bump();
-            // `top by x`: the count is missing, not a column named `by`.
-            if p.at(K::BY_KW) {
-                p.expected("an expression");
-            } else {
-                expr::expr(p);
-            }
-            // Kusto requires the `by`: `top 10` alone is an error.
-            if p.expect(K::BY_KW) {
-                list(p, sort_item);
-            }
-            K::TOP_OPERATOR
-        }
+        K::PARSE_KV_KW => parse_kv(p),
+        K::TAKE_KW | K::LIMIT_KW => take_limit(p),
+        K::TOP_KW => top_operator(p),
         K::COUNT_KW => {
             p.bump();
             K::COUNT_OPERATOR
         }
-        K::SORT_KW | K::ORDER_KW => {
-            p.bump();
-            p.eat(K::BY_KW);
-            list(p, sort_item);
-            K::SORT_OPERATOR
-        }
+        K::SORT_KW | K::ORDER_KW => sort_operator(p),
         K::MV_EXPAND_KW | K::MVEXPAND_KW => mv_expand(p),
         K::MV_APPLY_KW => mv_apply(p),
         K::MAKE_SERIES_KW => make_series(p),
-        K::EVALUATE_KW => {
-            p.bump();
-            hint_options(p);
-            if p.name_at(0) && p.nth(1) == K::L_PAREN {
-                expr::function_call(p);
-            } else {
-                p.expected("a plugin call");
-            }
-            K::EVALUATE_OPERATOR
-        }
-        K::DISTINCT_KW => {
-            p.bump();
-            hint_options(p);
-            if p.at(K::STAR) {
-                let star = p.start();
-                p.bump();
-                p.done(star, K::STAR_ARG);
-            } else if expr::at_expr_start(p) {
-                list(p, assignment_or_expr);
-            }
-            K::DISTINCT_OPERATOR
-        }
-        K::RENDER_KW => {
-            p.bump();
-            p.expect_name();
-            // The legacy properties before `with`: `render barchart kind=stacked`.
-            // Kusto reads `kind` and `accumulate` as an option value,
-            // `title` as a primary expression with no operator after it.
-            loop {
-                if at_named_option(p, &["kind", "accumulate"]) {
-                    option_after_name(p, K::OPERATOR_OPTION);
-                } else if at_named_option(p, &["title"]) {
-                    let property = p.start();
-                    p.bump_as(K::IDENT);
-                    p.bump();
-                    expr::postfix(p);
-                    p.done(property, K::NAMED_ARGUMENT);
-                } else {
-                    break;
-                }
-            }
-            if p.at(K::WITH_KW) {
-                render_with(p);
-            }
-            K::RENDER_OPERATOR
-        }
-        K::SERIALIZE_KW => {
-            p.bump();
-            if expr::at_expr_start(p) {
-                list(p, assignment_or_expr);
-            }
-            K::SERIALIZE_OPERATOR
-        }
-        K::AS_KW => {
-            p.bump();
-            // `hint.materialized` is the one hint `as` takes.
-            while p.at(K::HINT_NAME) && p.nth_text(0) == "hint.materialized" && p.nth(1) == K::EQ {
-                option_after_name(p, K::HINT_OPTION);
-            }
-            p.expect_name();
-            K::AS_OPERATOR
-        }
-        K::TOP_HITTERS_KW => {
-            p.bump();
-            expr::expr(p);
-            p.expect(K::OF_KW);
-            expr::expr(p);
-            if p.at(K::BY_KW) {
-                let by = p.start();
-                p.bump();
-                expr::expr(p);
-                p.done(by, K::TOP_HITTERS_BY);
-            }
-            K::TOP_HITTERS_OPERATOR
-        }
+        K::EVALUATE_KW => evaluate_operator(p),
+        K::DISTINCT_KW => distinct_operator(p),
+        K::RENDER_KW => render_operator(p),
+        K::SERIALIZE_KW => serialize_operator(p),
+        K::AS_KW => as_operator(p),
+        K::TOP_HITTERS_KW => top_hitters_operator(p),
         K::REDUCE_KW => reduce(p),
         K::TOP_NESTED_KW => {
             list(p, top_nested_clause);
             K::TOP_NESTED_OPERATOR
         }
-        K::SAMPLE_DISTINCT_KW => {
-            p.bump();
-            hint_options(p);
-            expr::expr(p);
-            p.expect(K::OF_KW);
-            expr::expr(p);
-            K::SAMPLE_DISTINCT_OPERATOR
-        }
-        K::FORK_KW => {
-            p.bump();
-            fork_branch(p);
-            while p.at(K::L_PAREN) || (p.name_at(0) && p.nth(1) == K::EQ) {
-                fork_branch(p);
-            }
-            K::FORK_OPERATOR
-        }
+        K::SAMPLE_DISTINCT_KW => sample_distinct_operator(p),
+        K::FORK_KW => fork_operator(p),
         K::FACET_KW => facet(p),
         K::PARTITION_KW => partition(p),
         K::SCAN_KW => scan(p),
-        K::SEARCH_KW => {
-            // `T | search kind=case_sensitive in (U) "x"`: a source's grammar.
-            p.bump();
-            search_options(p);
-            search_body(p, Find::No);
-            K::SEARCH_OPERATOR
-        }
+        K::SEARCH_KW => search_operator(p),
         K::MAKE_GRAPH_KW => make_graph(p),
         K::GRAPH_MATCH_KW => graph_match(p, K::GRAPH_MATCH_OPERATOR, &["cycles"]),
         K::GRAPH_SHORTEST_PATHS_KW => {
             graph_match(p, K::GRAPH_SHORTEST_PATHS_OPERATOR, &["output", "cycles"])
         }
         K::GRAPH_TO_TABLE_KW => graph_to_table(p),
-        K::GRAPH_MARK_COMPONENTS_KW => {
-            p.bump();
-            while at_named_option(p, &["kind", "with_component_id"]) {
-                option_after_name(p, K::OPERATOR_OPTION);
-            }
-            K::GRAPH_MARK_COMPONENTS_OPERATOR
-        }
+        K::GRAPH_MARK_COMPONENTS_KW => graph_mark_components(p),
         K::FIND_KW => {
             find_rest(p);
             K::FIND_OPERATOR
         }
         K::INVOKE_KW | K::GETSCHEMA_KW | K::SAMPLE_KW | K::EXTERNALDATA_KW | K::CONSUME_KW => {
-            p.bump();
-            if expr::at_expr_start(p) {
-                expr::expr(p);
-            }
-            K::KEYWORD_OPERATOR
+            keyword_operator(p)
         }
-        _ => {
-            if p.name_at(0) {
-                p.bump_as(K::IDENT);
-            } else {
-                p.expected("an operator");
-            }
-            if expr::at_expr_start(p) {
-                expr::expr(p);
-            }
-            K::UNKNOWN_OPERATOR
-        }
+        _ => unknown_operator(p),
     };
     p.done(m, kind);
+}
+
+/// `parse-kv`: the expression, the typed columns and the options.
+fn parse_kv(p: &mut P<'_>) -> K {
+    p.bump();
+    if expr::at_expr_start(p) {
+        expr::expr(p);
+    }
+    if p.eat(K::AS_KW) {
+        typed_columns(p);
+    }
+    with_options(p);
+    K::PARSE_KV_OPERATOR
+}
+
+/// `top n by x`.
+fn top_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    // `top by x`: the count is missing, not a column named `by`.
+    if p.at(K::BY_KW) {
+        p.expected("an expression");
+    } else {
+        expr::expr(p);
+    }
+    // Kusto requires the `by`: `top 10` alone is an error.
+    if p.expect(K::BY_KW) {
+        list(p, sort_item);
+    }
+    K::TOP_OPERATOR
+}
+
+/// `evaluate` and its plugin call.
+fn evaluate_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    hint_options(p);
+    if p.name_at(0) && p.nth(1) == K::L_PAREN {
+        expr::function_call(p);
+    } else {
+        p.expected("a plugin call");
+    }
+    K::EVALUATE_OPERATOR
+}
+
+/// `distinct` and its columns or `*`.
+fn distinct_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    hint_options(p);
+    if p.at(K::STAR) {
+        let star = p.start();
+        p.bump();
+        p.done(star, K::STAR_ARG);
+    } else if expr::at_expr_start(p) {
+        list(p, assignment_or_expr);
+    }
+    K::DISTINCT_OPERATOR
+}
+
+/// `render` and its legacy properties.
+fn render_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    p.expect_name();
+    // The legacy properties before `with`: `render barchart kind=stacked`.
+    // Kusto reads `kind` and `accumulate` as an option value,
+    // `title` as a primary expression with no operator after it.
+    loop {
+        if at_named_option(p, &["kind", "accumulate"]) {
+            option_after_name(p, K::OPERATOR_OPTION);
+        } else if at_named_option(p, &["title"]) {
+            let property = p.start();
+            p.bump_as(K::IDENT);
+            p.bump();
+            expr::postfix(p);
+            p.done(property, K::NAMED_ARGUMENT);
+        } else {
+            break;
+        }
+    }
+    if p.at(K::WITH_KW) {
+        render_with(p);
+    }
+    K::RENDER_OPERATOR
+}
+
+/// `as` and its hint and name.
+fn as_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    // `hint.materialized` is the one hint `as` takes.
+    while p.at(K::HINT_NAME) && p.nth_text(0) == "hint.materialized" && p.nth(1) == K::EQ {
+        option_after_name(p, K::HINT_OPTION);
+    }
+    p.expect_name();
+    K::AS_OPERATOR
+}
+
+/// `top-hitters n of x by y`.
+fn top_hitters_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    expr::expr(p);
+    p.expect(K::OF_KW);
+    expr::expr(p);
+    if p.at(K::BY_KW) {
+        let by = p.start();
+        p.bump();
+        expr::expr(p);
+        p.done(by, K::TOP_HITTERS_BY);
+    }
+    K::TOP_HITTERS_OPERATOR
+}
+
+/// `sample-distinct n of x`.
+fn sample_distinct_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    hint_options(p);
+    expr::expr(p);
+    p.expect(K::OF_KW);
+    expr::expr(p);
+    K::SAMPLE_DISTINCT_OPERATOR
+}
+
+/// `fork` and its branches.
+fn fork_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    fork_branch(p);
+    while p.at(K::L_PAREN) || (p.name_at(0) && p.nth(1) == K::EQ) {
+        fork_branch(p);
+    }
+    K::FORK_OPERATOR
+}
+
+/// An operator keyword the grammar does not know: a name and an optional expression.
+fn unknown_operator(p: &mut P<'_>) -> K {
+    if p.name_at(0) {
+        p.bump_as(K::IDENT);
+    } else {
+        p.expected("an operator");
+    }
+    if expr::at_expr_start(p) {
+        expr::expr(p);
+    }
+    K::UNKNOWN_OPERATOR
+}
+
+/// `project-away` and `project-keep`.
+fn project_away_keep(p: &mut P<'_>) -> K {
+    let kind = if p.current() == K::PROJECT_AWAY_KW {
+        K::PROJECT_AWAY_OPERATOR
+    } else {
+        K::PROJECT_KEEP_OPERATOR
+    };
+    p.bump();
+    list(p, column_ref);
+    kind
+}
+
+/// `take n` and `limit n`.
+fn take_limit(p: &mut P<'_>) -> K {
+    let kind = if p.current() == K::TAKE_KW {
+        K::TAKE_OPERATOR
+    } else {
+        K::LIMIT_OPERATOR
+    };
+    p.bump();
+    // `take -1`, `take 1 + 1`, `take toint(n)`: the count is an
+    // expression to Kusto.
+    expr::expr(p);
+    kind
+}
+
+/// `serialize` and its optional columns.
+fn serialize_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    if expr::at_expr_start(p) {
+        list(p, assignment_or_expr);
+    }
+    K::SERIALIZE_OPERATOR
+}
+
+/// `search` as an operator.
+fn search_operator(p: &mut P<'_>) -> K {
+    // `T | search kind=case_sensitive in (U) "x"`: a source's grammar.
+    p.bump();
+    search_options(p);
+    search_body(p, Find::No);
+    K::SEARCH_OPERATOR
+}
+
+/// `graph-mark-components` and its options.
+fn graph_mark_components(p: &mut P<'_>) -> K {
+    p.bump();
+    while at_named_option(p, &["kind", "with_component_id"]) {
+        option_after_name(p, K::OPERATOR_OPTION);
+    }
+    K::GRAPH_MARK_COMPONENTS_OPERATOR
+}
+
+/// An operator that is a keyword and an optional expression.
+fn keyword_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    if expr::at_expr_start(p) {
+        expr::expr(p);
+    }
+    K::KEYWORD_OPERATOR
+}
+
+/// `sort by` and `order by`.
+fn sort_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    p.eat(K::BY_KW);
+    list(p, sort_item);
+    K::SORT_OPERATOR
 }
 
 /// `where predicate`

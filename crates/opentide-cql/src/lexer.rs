@@ -434,20 +434,34 @@ thread_local! {
     static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The shape of the word `scan` reads: an identifier, `ident:ident`, or anything else.
+#[derive(PartialEq, Clone, Copy)]
+enum Shape {
+    Ident1,
+    Colon,
+    Ident2,
+    Other,
+}
+
+/// What `scan_word` read: the run of scan characters and what it looked like.
+struct ScanRun {
+    shape: Shape,
+    has_pattern_char: bool,
+    before_assign: bool,
+    length: usize,
+    /// The first three characters, lowercased (for the keyword check).
+    word: [u8; 3],
+    last: char,
+    before_last: char,
+    /// Where the scan stopped.
+    i: usize,
+    /// The end of the word.
+    end: usize,
+}
+
 /// `scanner.c`: the tokens a regular expression cannot read because they depend on what
 /// follows. Returns the token (`WORD` is the field of an assignment) and its end.
-#[expect(
-    clippy::too_many_lines,
-    reason = "a port of one C function, kept in the shape of the original"
-)]
 fn scan(s: &str, start: usize, flags: Flags) -> Option<(K, usize)> {
-    #[derive(PartialEq, Clone, Copy)]
-    enum Shape {
-        Ident1,
-        Colon,
-        Ident2,
-        Other,
-    }
     let want_pattern = flags.free || flags.value;
     let want_function = flags.function || flags.free;
     let want_assign = flags.assign;
@@ -462,6 +476,58 @@ fn scan(s: &str, start: usize, flags: Flags) -> Option<(K, usize)> {
     } else if !(is_alpha(first) || want_assign && first != '#' && is_scan_char(first)) {
         return None;
     }
+    let ScanRun {
+        shape,
+        has_pattern_char,
+        mut before_assign,
+        length,
+        word,
+        last,
+        before_last,
+        i,
+        end,
+    } = scan_word(s, start, first, flags);
+    if length == 0 {
+        return None;
+    }
+    // What directly follows the word, before any look past blanks below.
+    let after_word = char_at(s, i);
+    if want_assign && !has_pattern_char {
+        // `name :=`: blanks may stand between the name and `:=`.
+        if !before_assign {
+            let j = skip_while(s, i, is_space);
+            if char_at(s, j) == Some(':') {
+                before_assign = char_at(s, j + 1) == Some('=');
+            }
+        }
+        if before_assign {
+            return Some((K::ASSIGN_FIELD_TOKEN, end));
+        }
+    }
+    if want_function
+        && !before_assign
+        && matches!(shape, Shape::Ident1 | Shape::Ident2)
+        && after_word == Some('(')
+    {
+        let keyword = (length == 3 && (&word == b"and" || &word == b"not"))
+            || (length == 2 && &word[..2] == b"or");
+        if !keyword {
+            return Some((K::FUNCTION_NAME_TOKEN, end));
+        }
+    }
+    if !want_pattern {
+        return None;
+    }
+    if last == '/' && before_last == '/' {
+        return Some((K::PATTERN_ERROR, end));
+    }
+    has_pattern_char.then_some((K::PATTERN, end))
+}
+
+/// Reads the run of scan characters `scan` classifies, from `start`.
+fn scan_word(s: &str, start: usize, first: char, flags: Flags) -> ScanRun {
+    let want_pattern = flags.free || flags.value;
+    let want_assign = flags.assign;
     let mut shape = if is_alpha(first) {
         Shape::Ident1
     } else {
@@ -524,41 +590,17 @@ fn scan(s: &str, start: usize, flags: Flags) -> Option<(K, usize)> {
         last = c;
         end = i;
     }
-    if length == 0 {
-        return None;
+    ScanRun {
+        shape,
+        has_pattern_char,
+        before_assign,
+        length,
+        word,
+        last,
+        before_last,
+        i,
+        end,
     }
-    // What directly follows the word, before any look past blanks below.
-    let after_word = char_at(s, i);
-    if want_assign && !has_pattern_char {
-        // `name :=`: blanks may stand between the name and `:=`.
-        if !before_assign {
-            let j = skip_while(s, i, is_space);
-            if char_at(s, j) == Some(':') {
-                before_assign = char_at(s, j + 1) == Some('=');
-            }
-        }
-        if before_assign {
-            return Some((K::ASSIGN_FIELD_TOKEN, end));
-        }
-    }
-    if want_function
-        && !before_assign
-        && matches!(shape, Shape::Ident1 | Shape::Ident2)
-        && after_word == Some('(')
-    {
-        let keyword = (length == 3 && (&word == b"and" || &word == b"not"))
-            || (length == 2 && &word[..2] == b"or");
-        if !keyword {
-            return Some((K::FUNCTION_NAME_TOKEN, end));
-        }
-    }
-    if !want_pattern {
-        return None;
-    }
-    if last == '/' && before_last == '/' {
-        return Some((K::PATTERN_ERROR, end));
-    }
-    has_pattern_char.then_some((K::PATTERN, end))
 }
 
 // ---- The driver ----------------------------------------------------------------------------
@@ -892,10 +934,6 @@ impl Driver<'_> {
     }
 
     /// A fixed token, and what it does to the mode and the brackets.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per token: the transition table"
-    )]
     fn punct(&mut self, kind: K, end: usize) {
         let start = self.pos;
         let prev = self.prev;
@@ -907,10 +945,20 @@ impl Driver<'_> {
         let value_ret = self.after_atom_mode();
         self.push(kind, end);
         match kind {
+            K::L_PAREN | K::L_BRACK | K::L_BRACE | K::QUESTION_L_BRACE => {
+                self.punct_open(kind, prev, start == prev.end, mode, value_ret);
+            }
+            _ => self.punct_other(kind, mode),
+        }
+    }
+
+    /// An opening bracket: which frame it opens, and the mode inside and after it.
+    fn punct_open(&mut self, kind: K, prev: Prev, adjacent: bool, mode: Mode, value_ret: Mode) {
+        match kind {
             K::L_PAREN => {
-                if prev.saved_name && prev.end == start {
+                if prev.saved_name && adjacent {
                     self.open(Frame::Saved, Mode::Step, Mode::ArgName);
-                } else if prev.kind == K::FUNCTION_NAME_TOKEN && prev.end == start {
+                } else if prev.kind == K::FUNCTION_NAME_TOKEN && adjacent {
                     self.open(Frame::Func, self.call_ret, Mode::Operand { elem: false });
                 } else if matches!(mode, Mode::Operand { .. }) {
                     self.open(Frame::ParenExpr, Mode::After, Mode::Operand { elem: false });
@@ -933,7 +981,13 @@ impl Driver<'_> {
                 _ if prev.is_match => self.open(Frame::Match, Mode::Step, Mode::Guard),
                 _ => self.open(Frame::Case, Mode::Step, Mode::Step),
             },
-            K::QUESTION_L_BRACE => self.open(Frame::Param, value_ret, Mode::PName),
+            _ => self.open(Frame::Param, value_ret, Mode::PName),
+        }
+    }
+
+    /// Every other fixed token: separators, closers and operators.
+    fn punct_other(&mut self, kind: K, mode: Mode) {
+        match kind {
             K::QUESTION => self.parameter(),
             K::DOLLAR if mode == Mode::Step => self.saved_query(),
             K::R_PAREN | K::R_BRACK | K::R_BRACE => self.close(kind),

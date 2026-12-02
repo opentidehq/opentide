@@ -16,10 +16,6 @@
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
 )]
-#![expect(
-    clippy::too_many_lines,
-    reason = "engine dispatchers match every node kind in one function"
-)]
 mod assist;
 /// The typed AST `cargo xtask codegen` writes from `eql.ungram`. Public but hidden, as SPL's
 /// and KQL's, so that the accessors no check reads yet are not dead code.

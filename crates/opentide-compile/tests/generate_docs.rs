@@ -84,10 +84,10 @@ fn render(workspace: &Workspace, flavor: Option<&str>) -> Result<BTreeMap<String
 
 /// The deployment facts of a workspace, as the command line reads them.
 fn deployment_facts(workspace: &Workspace, catalog: &Catalog<'_>) -> DeploymentFacts {
-    let config = opentide_compile::Json::from_node(&workspace.configuration().resolved.tree);
-    let enabled = opentide_compile::plan::enabled(
-        &opentide_compile::config::Config::from_tree(&config).unwrap(),
-    );
+    let config =
+        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
+            .unwrap();
+    let enabled = opentide_compile::plan::enabled(&config);
     DeploymentFacts::read(
         &config,
         &enabled,
@@ -361,7 +361,6 @@ fn an_invalid_documentation_toml_names_the_file() {
 /// then GitHub, then GitLab), then the host of the `origin` remote, then
 /// `documentation.toml`; `--flavor` before all of them.
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn the_flavour_comes_from_ci_then_origin_then_the_configuration() {
     use opentide_compile::generate::docs::flavor::Flavor;
     let (_dir, workspace) = open_edited("tide-corpus", |ws| {
@@ -383,72 +382,85 @@ fn the_flavour_comes_from_ci_then_origin_then_the_configuration() {
             .unwrap()
             .flavor
     };
-    assert_eq!(flavor(None, &[], None), Flavor::Gitlab);
-    assert_eq!(
-        flavor(None, &[("GITHUB_ACTIONS", "true")], None),
-        Flavor::Github
+    type Case<'a> = (
+        Option<&'a str>,
+        &'a [(&'a str, &'a str)],
+        Option<&'a str>,
+        Flavor,
     );
-    assert_eq!(
-        flavor(
+    let cases: [Case<'_>; 10] = [
+        (None, &[], None, Flavor::Gitlab),
+        (None, &[("GITHUB_ACTIONS", "true")], None, Flavor::Github),
+        (
             None,
             &[
                 ("GITHUB_ACTIONS", "true"),
                 ("GITLAB_CI", "true"),
-                ("TF_BUILD", "True")
+                ("TF_BUILD", "True"),
             ],
-            None
+            None,
+            Flavor::AzureDevops,
         ),
-        Flavor::AzureDevops
-    );
-    assert_eq!(
-        flavor(
+        (
             None,
             &[("GITHUB_ACTIONS", "true"), ("GITLAB_CI", "true")],
-            None
+            None,
+            Flavor::Github,
         ),
-        Flavor::Github
-    );
-    // An empty variable is unset; `CI` alone names no forge.
-    assert_eq!(
-        flavor(
+        // An empty variable is unset; `CI` alone names no forge.
+        (
             None,
             &[("GITHUB_ACTIONS", ""), ("CI", "true")],
-            Some("https://github.com/o/r.git")
+            Some("https://github.com/o/r.git"),
+            Flavor::Github,
         ),
-        Flavor::Github
-    );
-    assert_eq!(
-        flavor(
+        (
             None,
             &[("GITLAB_CI", "true")],
-            Some("https://github.com/o/r.git")
+            Some("https://github.com/o/r.git"),
+            Flavor::Gitlab,
         ),
-        Flavor::Gitlab
-    );
-    assert_eq!(
-        flavor(None, &[], Some("git@ssh.dev.azure.com:v3/org/project/repo")),
-        Flavor::AzureDevops
-    );
-    assert_eq!(
-        flavor(None, &[], Some("https://github.example.com/o/r.git")),
-        Flavor::Github
-    );
-    // A host that names no forge leaves the configured flavour.
-    assert_eq!(
-        flavor(None, &[], Some("https://git.example.org/o/r.git")),
-        Flavor::Gitlab
-    );
-    assert_eq!(
-        flavor(
+        (
+            None,
+            &[],
+            Some("git@ssh.dev.azure.com:v3/org/project/repo"),
+            Flavor::AzureDevops,
+        ),
+        (
+            None,
+            &[],
+            Some("https://github.example.com/o/r.git"),
+            Flavor::Github,
+        ),
+        // A host that names no forge leaves the configured flavour.
+        (
+            None,
+            &[],
+            Some("https://git.example.org/o/r.git"),
+            Flavor::Gitlab,
+        ),
+        (
             Some("generic"),
             &[("TF_BUILD", "True")],
-            Some("https://github.com/o/r")
+            Some("https://github.com/o/r"),
+            Flavor::Generic,
         ),
-        Flavor::Generic
-    );
-    // A flavour that is none of them is refused, naming the choices.
+    ];
+    for (named, env, origin, expected) in cases {
+        assert_eq!(
+            flavor(named, env, origin),
+            expected,
+            "{named:?} {env:?} {origin:?}"
+        );
+    }
+    an_unknown_flavour_is_refused(&workspace);
+    without_documentation_the_default_is_commonmark();
+}
+
+/// A flavour that is none of them is refused, naming the choices.
+fn an_unknown_flavour_is_refused(workspace: &Workspace) {
     let unknown = Settings::resolve(
-        resolved,
+        &workspace.configuration().resolved,
         workspace.root(),
         None,
         Some("wiki"),
@@ -460,7 +472,11 @@ fn the_flavour_comes_from_ci_then_origin_then_the_configuration() {
         unknown.detail,
         "unknown docs flavor `wiki` (expected generic, github, gitlab or azure_devops)"
     );
-    // Without documentation.toml the default is CommonMark.
+}
+
+/// Without documentation.toml the default is CommonMark.
+fn without_documentation_the_default_is_commonmark() {
+    use opentide_compile::generate::docs::flavor::Flavor;
     let (_dir, plain) = open("tide-corpus");
     let settings = Settings::resolve(
         &plain.configuration().resolved,

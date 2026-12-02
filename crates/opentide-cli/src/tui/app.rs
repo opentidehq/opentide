@@ -497,7 +497,6 @@ impl App {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     fn fill_tree(&mut self) {
         let Some(catalogue) = self.catalogue.clone() else {
             return;
@@ -516,44 +515,12 @@ impl App {
             at == top
         };
         for threat in &threats {
-            let objectives = catalogue.children(&threat.uuid);
-            let rules: std::collections::BTreeSet<&str> = objectives
-                .iter()
-                .flat_map(|objective| catalogue.children(&objective.uuid))
-                .map(|rule| rule.uuid.as_str())
-                .collect();
-            let facts = format!(
-                "{} · {}",
-                crate::commands::counted(objectives.len(), "objective"),
-                crate::commands::counted(rules.len(), "rule")
-            );
-            let last = vec![next_last()];
-            let row = self.entry_row(threat, &facts, 0, last.clone(), !objectives.is_empty());
-            let open = !self.collapsed.contains(&row.node);
-            rows.push(row);
-            if !open {
-                continue;
-            }
-            for (index, objective) in objectives.iter().enumerate() {
-                let mut below = last.clone();
-                below.push(index + 1 == objectives.len());
-                self.objective_rows(&catalogue, objective, 1, &below, &mut rows);
-            }
+            self.threat_rows(&catalogue, threat, next_last(), &mut rows);
         }
-        let group = |label: String, style: Style, name: &'static str, last: bool| {
-            let node = Node::Group(name);
-            TreeRow {
-                depth: 0,
-                last: vec![last],
-                label: Line::from(vec![self.mark(&node), Span::styled(label, style)]),
-                tail: 0,
-                node,
-            }
-        };
         let italic = Style::new().add_modifier(Modifier::ITALIC);
         if !orphans.is_empty() {
             let last = next_last();
-            rows.push(group(
+            rows.push(self.group_row(
                 format!("Objectives without a threat ({})", orphans.len()),
                 italic,
                 "objective",
@@ -573,7 +540,7 @@ impl App {
         }
         if !loose.is_empty() {
             let last = next_last();
-            rows.push(group(
+            rows.push(self.group_row(
                 format!("Rules without an objective ({})", loose.len()),
                 italic,
                 "rule",
@@ -593,30 +560,7 @@ impl App {
         }
         if !catalogue.load_errors.is_empty() {
             let last = next_last();
-            let red = Style::new().fg(Color::Red).add_modifier(Modifier::BOLD);
-            rows.push(group(
-                format!(
-                    "Files that failed to load ({})",
-                    catalogue.load_errors.len()
-                ),
-                red,
-                "load_error",
-                last,
-            ));
-            let open = !self.collapsed.contains(&Node::Group("load_error"));
-            for (number, error) in catalogue.load_errors.iter().enumerate().filter(|_| open) {
-                let name = error.path.as_deref().and_then(Path::file_name).map_or_else(
-                    || "unknown file".to_owned(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
-                rows.push(TreeRow {
-                    depth: 1,
-                    last: vec![last, number + 1 == catalogue.load_errors.len()],
-                    label: Line::raw(name),
-                    tail: 0,
-                    node: Node::LoadError(number),
-                });
-            }
+            self.load_error_rows(&catalogue, last, &mut rows);
         }
         if catalogue.entries.is_empty() && catalogue.load_errors.is_empty() {
             rows.push(TreeRow {
@@ -631,6 +575,83 @@ impl App {
             });
         }
         self.rows = rows;
+        self.restore_tree_cursor();
+    }
+
+    /// One threat's row, and below it, when it is open, its objectives.
+    fn threat_rows(
+        &self,
+        catalogue: &Catalogue,
+        threat: &Entry,
+        is_last: bool,
+        rows: &mut Vec<TreeRow>,
+    ) {
+        let objectives = catalogue.children(&threat.uuid);
+        let rules: std::collections::BTreeSet<&str> = objectives
+            .iter()
+            .flat_map(|objective| catalogue.children(&objective.uuid))
+            .map(|rule| rule.uuid.as_str())
+            .collect();
+        let facts = format!(
+            "{} · {}",
+            crate::commands::counted(objectives.len(), "objective"),
+            crate::commands::counted(rules.len(), "rule")
+        );
+        let last = vec![is_last];
+        let row = self.entry_row(threat, &facts, 0, last.clone(), !objectives.is_empty());
+        let open = !self.collapsed.contains(&row.node);
+        rows.push(row);
+        if !open {
+            return;
+        }
+        for (index, objective) in objectives.iter().enumerate() {
+            let mut below = last.clone();
+            below.push(index + 1 == objectives.len());
+            self.objective_rows(catalogue, objective, 1, &below, rows);
+        }
+    }
+
+    /// The header row of a top-level group.
+    fn group_row(&self, label: String, style: Style, name: &'static str, last: bool) -> TreeRow {
+        let node = Node::Group(name);
+        TreeRow {
+            depth: 0,
+            last: vec![last],
+            label: Line::from(vec![self.mark(&node), Span::styled(label, style)]),
+            tail: 0,
+            node,
+        }
+    }
+
+    /// The "Files that failed to load" group and, when open, its files.
+    fn load_error_rows(&self, catalogue: &Catalogue, last: bool, rows: &mut Vec<TreeRow>) {
+        let red = Style::new().fg(Color::Red).add_modifier(Modifier::BOLD);
+        rows.push(self.group_row(
+            format!(
+                "Files that failed to load ({})",
+                catalogue.load_errors.len()
+            ),
+            red,
+            "load_error",
+            last,
+        ));
+        let open = !self.collapsed.contains(&Node::Group("load_error"));
+        for (number, error) in catalogue.load_errors.iter().enumerate().filter(|_| open) {
+            let name = error.path.as_deref().and_then(Path::file_name).map_or_else(
+                || "unknown file".to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            rows.push(TreeRow {
+                depth: 1,
+                last: vec![last, number + 1 == catalogue.load_errors.len()],
+                label: Line::raw(name),
+                tail: 0,
+                node: Node::LoadError(number),
+            });
+        }
+    }
+
+    fn restore_tree_cursor(&mut self) {
         // Keep the cursor on the object it was on; on the first load, on the
         // first object.
         let found = self

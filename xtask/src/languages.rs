@@ -861,18 +861,60 @@ impl Files {
         })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per artefact, each naming the file it reads: read top to bottom"
-    )]
     fn has(&self, language: &Language, registry: &Registry, artefact: Artefact) -> bool {
-        let id = language.id;
-        let variant = &language.variant;
-        let krate = format!("opentide-{id}");
-        let prefix = format!("{id}_");
         if let Some(slot) = artefact.slot() {
             return self.has_slot(language, slot);
         }
+        match artefact {
+            // Read through LAYOUT above.
+            Artefact::AgentsMd
+            | Artefact::Ungram
+            | Artefact::GeneratedAst
+            | Artefact::Layout(_) => false,
+            Artefact::Crate
+            | Artefact::CrateReadme
+            | Artefact::Workspace
+            | Artefact::LayerTable
+            | Artefact::LayerTest
+            | Artefact::ParserCrates
+            | Artefact::IoFree
+            | Artefact::AstUsed
+            | Artefact::AstConformance
+            | Artefact::SmallStack => self.has_crate(language, artefact),
+            Artefact::Codes
+            | Artefact::EngineReferences
+            | Artefact::EngineRegistry
+            | Artefact::Keywords
+            | Artefact::TextMate
+            | Artefact::OfflineLanguages
+            | Artefact::QueryFileSuffixes
+            | Artefact::OutputSchema
+            | Artefact::CorpusGate
+            | Artefact::DepthFloors
+            | Artefact::ParserBaseline => self.has_registry(language, registry, artefact),
+            Artefact::PythonStub
+            | Artefact::LspClient
+            | Artefact::WasmSmoke
+            | Artefact::Helix
+            | Artefact::Nvim
+            | Artefact::Zed => self.has_hosts(language, artefact),
+            Artefact::Corpus
+            | Artefact::LanguageDoc
+            | Artefact::Differential
+            | Artefact::ThroughputBench
+            | Artefact::ThroughputDoc
+            | Artefact::Budgets
+            | Artefact::FuzzTarget
+            | Artefact::FuzzMatrix
+            | Artefact::FuzzScript
+            | Artefact::FuzzSeeds => self.has_docs(language, artefact),
+        }
+    }
+
+    /// The crate's own files and its workspace, layer and CI wiring.
+    fn has_crate(&self, language: &Language, artefact: Artefact) -> bool {
+        let id = language.id;
+        let krate = format!("opentide-{id}");
         match artefact {
             Artefact::Crate => self
                 .text(&format!("crates/{krate}/Cargo.toml"))
@@ -903,11 +945,6 @@ impl Files {
                 .text("scripts/engine/check-io-free.sh")
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
                 .any(|word| word == krate),
-            // Read through LAYOUT above.
-            Artefact::AgentsMd
-            | Artefact::Ungram
-            | Artefact::GeneratedAst
-            | Artefact::Layout(_) => false,
             Artefact::AstUsed => {
                 let own = krate.replace('-', "_");
                 self.rust_files(
@@ -921,6 +958,20 @@ impl Files {
                 .rust_files(&format!("crates/{krate}/tests"), None)
                 .iter()
                 .any(|text| text.contains("opentide_parse::conformance")),
+            Artefact::SmallStack => self
+                .rust_files(&format!("crates/{krate}/tests"), None)
+                .iter()
+                .any(|text| text.contains(".stack_size(")),
+            _ => unreachable!("`has` sends only this group's artefacts here"),
+        }
+    }
+
+    /// The registries, catalogs and tests that name the language.
+    fn has_registry(&self, language: &Language, registry: &Registry, artefact: Artefact) -> bool {
+        let id = language.id;
+        let variant = &language.variant;
+        let prefix = format!("{id}_");
+        match artefact {
             Artefact::Codes => registry.codes.iter().any(|code| code.starts_with(&prefix)),
             Artefact::EngineReferences => registry.engine_references.contains(&prefix.as_str()),
             Artefact::EngineRegistry => contains_path(
@@ -950,6 +1001,26 @@ impl Files {
                     .map(|values| values.iter().any(|value| value.as_str() == Some(id)))
             })
             .unwrap_or(false),
+            Artefact::CorpusGate => self
+                .text("crates/opentide-analysis/tests/corpus_gate.rs")
+                .contains(&format!("LanguageId::{variant} =>")),
+            Artefact::DepthFloors => {
+                let deep = self.text("crates/opentide-analysis/tests/deep_queries.rs");
+                let upper = id.to_ascii_uppercase();
+                deep.contains(&format!("const {upper}_NEST_FLOOR:"))
+                    && deep.contains(&format!("const {upper}_CHAIN_FLOOR:"))
+            }
+            Artefact::ParserBaseline => self
+                .text("crates/opentide-analysis/tests/parser_baseline.rs")
+                .contains(&format!("{id} => LanguageId::{variant},")),
+            _ => unreachable!("`has` sends only this group's artefacts here"),
+        }
+    }
+
+    /// The hosts and editors that carry the language.
+    fn has_hosts(&self, language: &Language, artefact: Artefact) -> bool {
+        let id = language.id;
+        match artefact {
             Artefact::PythonStub => between(
                 &self.text("src/opentide/_native/__init__.pyi"),
                 "Language = Literal[",
@@ -974,24 +1045,17 @@ impl Files {
             Artefact::Zed => self
                 .text("editors/zed/opentide.json")
                 .contains(&format!("\"{id}\": {{")),
+            _ => unreachable!("`has` sends only this group's artefacts here"),
+        }
+    }
+
+    /// The corpus, the docs, the budgets and the fuzzing.
+    fn has_docs(&self, language: &Language, artefact: Artefact) -> bool {
+        let id = language.id;
+        let variant = &language.variant;
+        match artefact {
             Artefact::Corpus => self.root.join("crates/testdata/corpus").join(id).is_dir(),
             Artefact::LanguageDoc => self.names("docs/engine/LANGUAGE.md", id),
-            Artefact::CorpusGate => self
-                .text("crates/opentide-analysis/tests/corpus_gate.rs")
-                .contains(&format!("LanguageId::{variant} =>")),
-            Artefact::DepthFloors => {
-                let deep = self.text("crates/opentide-analysis/tests/deep_queries.rs");
-                let upper = id.to_ascii_uppercase();
-                deep.contains(&format!("const {upper}_NEST_FLOOR:"))
-                    && deep.contains(&format!("const {upper}_CHAIN_FLOOR:"))
-            }
-            Artefact::SmallStack => self
-                .rust_files(&format!("crates/{krate}/tests"), None)
-                .iter()
-                .any(|text| text.contains(".stack_size(")),
-            Artefact::ParserBaseline => self
-                .text("crates/opentide-analysis/tests/parser_baseline.rs")
-                .contains(&format!("{id} => LanguageId::{variant},")),
             Artefact::Differential => {
                 self.is_file(&format!("crates/opentide-analysis/tests/external_{id}.rs"))
                     || self.names("scripts/engine/oracles/README.md", id)
@@ -1034,6 +1098,7 @@ impl Files {
                 })
                 .any(|arm| arm.split('|').any(|word| word == id)),
             Artefact::FuzzSeeds => self.text("fuzz/README.md").contains(&format!("`{id}`")),
+            _ => unreachable!("`has` sends only this group's artefacts here"),
         }
     }
 }

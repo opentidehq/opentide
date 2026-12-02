@@ -122,22 +122,71 @@ enum Part {
     Code(Vec<String>),
 }
 
-/// The page's Markdown as styled, wrapped lines for a terminal.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-pub fn render_markdown(markdown: &str, terminal: &Terminal) -> String {
-    let mut parts: Vec<Part> = Vec::new();
-    let mut current = Text::default();
-    let mut styles: Vec<Style> = Vec::new();
-    let mut code: Option<Vec<String>> = None;
-    let mut lists: Vec<Option<u64>> = Vec::new();
-    let mut bullet = String::new();
-    let mut target: Option<String> = None;
-    let style = |styles: &[Style]| {
-        styles
+/// The Markdown events' running state while the page is collected into parts.
+#[derive(Default)]
+struct Collector {
+    parts: Vec<Part>,
+    current: Text,
+    styles: Vec<Style>,
+    code: Option<Vec<String>>,
+    lists: Vec<Option<u64>>,
+    bullet: String,
+    target: Option<String>,
+}
+
+impl Collector {
+    /// The style the open spans layer to.
+    fn style(&self) -> Style {
+        self.styles
             .iter()
             .fold(Style::new(), |acc, style| layer(acc, *style))
-    };
-    for event in Parser::new(markdown) {
+    }
+
+    /// Starts a list item: its indent and bullet or number.
+    fn start_item(&mut self) {
+        let depth = self.lists.len().saturating_sub(1);
+        let mark = match self.lists.last_mut() {
+            Some(Some(number)) => {
+                let mark = format!("{number}.");
+                *number += 1;
+                mark
+            }
+            _ => "•".to_owned(),
+        };
+        self.bullet = format!("{}{mark} ", "  ".repeat(depth));
+    }
+
+    /// Ends an item or a paragraph: its text becomes a part when it has any.
+    fn end_para(&mut self) {
+        if !self.current.as_plain().is_empty() {
+            self.parts.push(Part::Para(
+                std::mem::take(&mut self.current),
+                std::mem::take(&mut self.bullet),
+            ));
+        }
+    }
+
+    /// Ends a link: the style closes and its target follows the text.
+    fn end_link(&mut self) {
+        self.styles.pop();
+        if let Some(url) = self.target.take() {
+            self.current
+                .append(&format!(" ({url})"), &Style::new().dimmed());
+        }
+    }
+
+    /// Plain text: a code block's lines, or styled text of the paragraph.
+    fn text(&mut self, text: &str) {
+        if let Some(lines) = self.code.as_mut() {
+            lines.extend(text.lines().map(str::to_owned));
+        } else {
+            let style = self.style();
+            self.current.append(text, &style);
+        }
+    }
+
+    /// Takes one Markdown event.
+    fn event(&mut self, event: Event<'_>) {
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
                 let bold = if level == HeadingLevel::H1 {
@@ -145,84 +194,64 @@ pub fn render_markdown(markdown: &str, terminal: &Terminal) -> String {
                 } else {
                     Style::new().bold()
                 };
-                styles.push(bold);
+                self.styles.push(bold);
             }
             Event::End(TagEnd::Heading(_)) => {
-                styles.pop();
-                parts.push(Part::Heading(std::mem::take(&mut current)));
+                self.styles.pop();
+                self.parts
+                    .push(Part::Heading(std::mem::take(&mut self.current)));
             }
-            Event::Start(Tag::List(start)) => lists.push(start),
+            Event::Start(Tag::List(start)) => self.lists.push(start),
             Event::End(TagEnd::List(_)) => {
-                lists.pop();
+                self.lists.pop();
             }
-            Event::Start(Tag::Item) => {
-                let depth = lists.len().saturating_sub(1);
-                let mark = match lists.last_mut() {
-                    Some(Some(number)) => {
-                        let mark = format!("{number}.");
-                        *number += 1;
-                        mark
-                    }
-                    _ => "•".to_owned(),
-                };
-                bullet = format!("{}{mark} ", "  ".repeat(depth));
-            }
-            Event::End(TagEnd::Item | TagEnd::Paragraph) => {
-                if !current.as_plain().is_empty() {
-                    parts.push(Part::Para(
-                        std::mem::take(&mut current),
-                        std::mem::take(&mut bullet),
-                    ));
-                }
-            }
-            Event::Start(Tag::Emphasis) => styles.push(Style::new().italic()),
-            Event::Start(Tag::Strong) => styles.push(Style::new().bold()),
+            Event::Start(Tag::Item) => self.start_item(),
+            Event::End(TagEnd::Item | TagEnd::Paragraph) => self.end_para(),
+            Event::Start(Tag::Emphasis) => self.styles.push(Style::new().italic()),
+            Event::Start(Tag::Strong) => self.styles.push(Style::new().bold()),
             Event::End(TagEnd::Emphasis | TagEnd::Strong) => {
-                styles.pop();
+                self.styles.pop();
             }
             Event::Start(Tag::Link { dest_url, .. }) => {
-                styles.push(Style::new().underline());
-                target = Some(dest_url.to_string());
+                self.styles.push(Style::new().underline());
+                self.target = Some(dest_url.to_string());
             }
-            Event::End(TagEnd::Link) => {
-                styles.pop();
-                if let Some(url) = target.take() {
-                    current.append(&format!(" ({url})"), &Style::new().dimmed());
-                }
-            }
+            Event::End(TagEnd::Link) => self.end_link(),
             Event::Start(Tag::CodeBlock(_)) => {
-                code = Some(Vec::new());
+                self.code = Some(Vec::new());
             }
             Event::End(TagEnd::CodeBlock) => {
-                if let Some(lines) = code.take() {
-                    parts.push(Part::Code(lines));
+                if let Some(lines) = self.code.take() {
+                    self.parts.push(Part::Code(lines));
                 }
             }
-            Event::Text(text) => {
-                if let Some(lines) = code.as_mut() {
-                    lines.extend(text.lines().map(str::to_owned));
-                } else {
-                    current.append(&text, &style(&styles));
-                }
-            }
+            Event::Text(text) => self.text(&text),
             Event::Code(text) => {
-                current.append(
-                    &text,
-                    &layer(style(&styles), AnsiColor::Cyan.on_default().bold()),
-                );
+                let style = layer(self.style(), AnsiColor::Cyan.on_default().bold());
+                self.current.append(&text, &style);
             }
             Event::SoftBreak => {
-                current.append(" ", &style(&styles));
+                let style = self.style();
+                self.current.append(" ", &style);
             }
             Event::HardBreak => {
-                current.append("\n", &style(&styles));
+                let style = self.style();
+                self.current.append("\n", &style);
             }
             _ => {}
         }
     }
+}
+
+/// The page's Markdown as styled, wrapped lines for a terminal.
+pub fn render_markdown(markdown: &str, terminal: &Terminal) -> String {
+    let mut collector = Collector::default();
+    for event in Parser::new(markdown) {
+        collector.event(event);
+    }
     let console = terminal.stdout;
     let mut out = String::new();
-    for (index, part) in parts.iter().enumerate() {
+    for (index, part) in collector.parts.iter().enumerate() {
         if index > 0 {
             out.push('\n');
         }

@@ -768,7 +768,6 @@ impl RecordCache {
 const LOAD_CHUNK: usize = 64;
 
 /// [`lint`], reading the files `parses` holds from there.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn lint_with(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
@@ -794,14 +793,7 @@ fn lint_with(
         .unwrap_or_else(|| narrow(fs, &target, &candidates, options))
     {
         Ok(scope) => scope,
-        Err(mut refused) => {
-            refused.checks = selected;
-            // What lint.toml asks without refusing it is said on a refusal too.
-            refused
-                .warnings
-                .splice(0..0, config.warnings.iter().cloned());
-            return *refused;
-        }
+        Err(refused) => return refused_with_warnings(*refused, selected, config),
     };
     let reported = scope.as_ref().map(|scope| &scope.files);
     let reported_paths = reported.map(crate::paths::needles);
@@ -813,78 +805,28 @@ fn lint_with(
     let nested: Vec<PathBuf> = nested.into_iter().filter(|p| in_scope(p)).collect();
     let every = reported.is_none() || selected.contains(&LintCheck::Filenames);
     let recommended = selected.contains(&LintCheck::Recommended);
-    let mut recommended_fields = RecommendedFields::default();
-    let mut missing: Vec<Draft> = Vec::new();
     let query_check = options
         .query_check
         .filter(|_| selected.contains(&LintCheck::Queries));
-    // The stems kept from the last run stand for the files this run does not
-    // report on, if they hold every file it does.
-    let kept_stems = cache
-        .filter(|_| reported.is_some() && selected.contains(&LintCheck::Filenames))
-        .and_then(RecordCache::kept_stems)
-        .filter(|stems| {
-            object_files
-                .iter()
-                .filter(|path| in_scope(path))
-                .all(|path| stems.contains_key(path))
-        });
+    let kept_stems = usable_stems(
+        cache.filter(|_| reported.is_some() && selected.contains(&LintCheck::Filenames)),
+        object_files,
+        &in_scope,
+    );
     let candidates: Vec<&PathBuf> = object_files
         .iter()
         .filter(|path| (every && kept_stems.is_none()) || in_scope(path))
         .collect();
-    let mut records: Vec<Record> = Vec::with_capacity(candidates.len());
-    // The queries check's results, in the order of the files it checked.
-    let mut checked: Vec<Result<Vec<LintFinding>, LintCheckError>> = Vec::new();
-    // A chunk of files is parsed on every core, read in order, and checked
-    // on every core; then its trees are freed (#1233). The queries check
-    // reads the tree lint parsed instead of parsing the file again, and only
-    // one chunk's trees are alive at a time, as before only one file's was.
-    for chunk in candidates.chunks(LOAD_CHUNK) {
-        let loaded: Vec<Record> = chunk
-            .par_iter()
-            .map(|path| {
-                let light = !in_scope(path);
-                match (cache.filter(|_| light), parses.get(path)) {
-                    (Some(cache), Some(document)) => cache.record(path, document, || {
-                        load_record(fs, &target, path, Some(document), true)
-                    }),
-                    (_, tree) => load_record(fs, &target, path, tree, light),
-                }
-            })
-            .collect();
-        let first = records.len();
-        for mut record in loaded {
-            if let Some(root) = record.root.take()
-                && recommended
-                && in_scope(&record.path)
-            {
-                missing.extend(recommended_fields.findings(&record, &root));
-            }
-            records.push(record);
-        }
-        if let Some(check) = query_check {
-            checked.par_extend(records[first..].par_iter().filter_map(|record| {
-                let (true, None, Some(text)) =
-                    (in_scope(&record.path), &record.parse_error, &record.text)
-                else {
-                    return None;
-                };
-                let uuid = record.uuid.as_deref();
-                Some(match &record.document {
-                    Some(document) => {
-                        check.check_parsed(&record.path, &record.relative, uuid, text, document)
-                    }
-                    None => check.check(&record.path, &record.relative, uuid, text),
-                })
-            }));
-        }
-        // A tree lint parsed itself is freed here (one from the workspace's
-        // index is the index's to free).
-        for record in &mut records[first..] {
-            record.document = None;
-        }
-    }
+    let loading = Loading {
+        fs,
+        target: &target,
+        parses,
+        cache,
+        query_check,
+        recommended,
+        in_scope: &in_scope,
+    };
+    let (mut records, checked, missing) = loading.load(&candidates);
     // A run that read every object file forgets the ones that are gone. One
     // that read only the files it reports on keeps the others: a kept record
     // stands only for the document it was made from, so one of a file gone
@@ -897,33 +839,11 @@ fn lint_with(
     let shown: Vec<usize> = (0..records.len())
         .filter(|&index| in_scope(&records[index].path))
         .collect();
-    let mut findings: Vec<Draft> = Vec::new();
-    if selected.contains(&LintCheck::Metadata) {
-        findings.extend(metadata_findings(
-            shown.iter().map(|&i| &records[i]),
-            &config.required_metadata,
-        ));
-        findings.extend(reviewed_findings(shown.iter().map(|&i| &records[i])));
-    }
-    findings.extend(missing);
-    if selected.contains(&LintCheck::Placeholders) {
-        findings.extend(placeholder_findings(shown.iter().map(|&i| &records[i])));
-    }
-    let mut engine: Vec<LintFinding> = Vec::new();
-    // The first file the engine refuses decides the report.
-    for one in checked {
-        match one {
-            Ok(found) => engine.extend(found),
-            Err(error) => {
-                let mut report = LintReport::refused(&target, selected, error.to_string(), 2);
-                report.failure_code = Some(error.code());
-                report
-                    .warnings
-                    .splice(0..0, config.warnings.iter().cloned());
-                return report;
-            }
-        }
-    }
+    let mut findings = record_findings(&selected, config, &records, &shown, missing);
+    let mut engine = match engine_findings(checked, &target, &selected, config) {
+        Ok(engine) => engine,
+        Err(report) => return *report,
+    };
     let engine_at = findings.len();
     if selected.contains(&LintCheck::Filenames) {
         let reported_set = reported.cloned();
@@ -953,9 +873,195 @@ fn lint_with(
         rewrite_renamed_paths(&mut findings);
         findings.extend(nested.iter().map(|path| nested_finding(&target, path)));
     }
+    let engine_at = apply_severities(config, &mut findings, &mut engine, engine_at);
+    let all = finish_findings(fs, &target, findings, engine, engine_at);
+    let mut result = report(fs, &target, selected, all, scope, shown.len(), options);
+    // What lint.toml asks without refusing it comes first, before the scope's.
+    result
+        .warnings
+        .splice(0..0, config.warnings.iter().cloned());
+    result
+}
+
+/// The metadata, recommended-field and placeholder findings of the records
+/// `shown` (indexes into `records`).
+fn record_findings(
+    selected: &[LintCheck],
+    config: &LintConfig,
+    records: &[Record],
+    shown: &[usize],
+    missing: Vec<Draft>,
+) -> Vec<Draft> {
+    let mut findings: Vec<Draft> = Vec::new();
+    if selected.contains(&LintCheck::Metadata) {
+        findings.extend(metadata_findings(
+            shown.iter().map(|&i| &records[i]),
+            &config.required_metadata,
+        ));
+        findings.extend(reviewed_findings(shown.iter().map(|&i| &records[i])));
+    }
+    findings.extend(missing);
+    if selected.contains(&LintCheck::Placeholders) {
+        findings.extend(placeholder_findings(shown.iter().map(|&i| &records[i])));
+    }
+    findings
+}
+
+/// A refused report, with the checks it would have run and what `lint.toml`
+/// asks without refusing it.
+fn refused_with_warnings(
+    mut refused: LintReport,
+    selected: Vec<LintCheck>,
+    config: &LintConfig,
+) -> LintReport {
+    refused.checks = selected;
+    // What lint.toml asks without refusing it is said on a refusal too.
+    refused
+        .warnings
+        .splice(0..0, config.warnings.iter().cloned());
+    refused
+}
+
+/// The stems kept from the last run stand for the files this run does not
+/// report on, if they hold every file it does.
+fn usable_stems(
+    cache: Option<&RecordCache>,
+    object_files: &[PathBuf],
+    in_scope: &dyn Fn(&Path) -> bool,
+) -> Option<std::sync::Arc<StemMap>> {
+    cache.and_then(RecordCache::kept_stems).filter(|stems| {
+        object_files
+            .iter()
+            .filter(|path| in_scope(path))
+            .all(|path| stems.contains_key(path))
+    })
+}
+
+/// What [`lint_with`] loads the object files with.
+struct Loading<'a, 'p, F> {
+    fs: &'a dyn FileSystem,
+    target: &'a Path,
+    parses: &'a Parses<'p>,
+    cache: Option<&'a RecordCache>,
+    query_check: Option<&'a dyn LintQueryCheck>,
+    recommended: bool,
+    in_scope: &'a F,
+}
+
+/// What one pass over the candidate files makes.
+type Loaded = (
+    Vec<Record>,
+    Vec<Result<Vec<LintFinding>, LintCheckError>>,
+    Vec<Draft>,
+);
+
+impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
+    /// The records of `candidates`, the queries check's results in the order
+    /// of the files it checked, and the recommended-field findings.
+    fn load(&self, candidates: &[&PathBuf]) -> Loaded {
+        let (fs, target, parses, cache, query_check, recommended, in_scope) = (
+            self.fs,
+            self.target,
+            self.parses,
+            self.cache,
+            self.query_check,
+            self.recommended,
+            self.in_scope,
+        );
+        let mut recommended_fields = RecommendedFields::default();
+        let mut missing: Vec<Draft> = Vec::new();
+        let mut records: Vec<Record> = Vec::with_capacity(candidates.len());
+        // The queries check's results, in the order of the files it checked.
+        let mut checked: Vec<Result<Vec<LintFinding>, LintCheckError>> = Vec::new();
+        // A chunk of files is parsed on every core, read in order, and checked
+        // on every core; then its trees are freed (#1233). The queries check
+        // reads the tree lint parsed instead of parsing the file again, and only
+        // one chunk's trees are alive at a time, as before only one file's was.
+        for chunk in candidates.chunks(LOAD_CHUNK) {
+            let loaded: Vec<Record> = chunk
+                .par_iter()
+                .map(|path| {
+                    let light = !in_scope(path);
+                    match (cache.filter(|_| light), parses.get(path)) {
+                        (Some(cache), Some(document)) => cache.record(path, document, || {
+                            load_record(fs, target, path, Some(document), true)
+                        }),
+                        (_, tree) => load_record(fs, target, path, tree, light),
+                    }
+                })
+                .collect();
+            let first = records.len();
+            for mut record in loaded {
+                if let Some(root) = record.root.take()
+                    && recommended
+                    && in_scope(&record.path)
+                {
+                    missing.extend(recommended_fields.findings(&record, &root));
+                }
+                records.push(record);
+            }
+            if let Some(check) = query_check {
+                checked.par_extend(records[first..].par_iter().filter_map(|record| {
+                    let (true, None, Some(text)) =
+                        (in_scope(&record.path), &record.parse_error, &record.text)
+                    else {
+                        return None;
+                    };
+                    let uuid = record.uuid.as_deref();
+                    Some(match &record.document {
+                        Some(document) => {
+                            check.check_parsed(&record.path, &record.relative, uuid, text, document)
+                        }
+                        None => check.check(&record.path, &record.relative, uuid, text),
+                    })
+                }));
+            }
+            // A tree lint parsed itself is freed here (one from the workspace's
+            // index is the index's to free).
+            for record in &mut records[first..] {
+                record.document = None;
+            }
+        }
+        (records, checked, missing)
+    }
+}
+
+/// The findings of the queries check, in file order; the first file the
+/// engine refuses decides the report.
+fn engine_findings(
+    checked: Vec<Result<Vec<LintFinding>, LintCheckError>>,
+    target: &Path,
+    selected: &[LintCheck],
+    config: &LintConfig,
+) -> Result<Vec<LintFinding>, Box<LintReport>> {
+    let mut engine: Vec<LintFinding> = Vec::new();
+    for one in checked {
+        match one {
+            Ok(found) => engine.extend(found),
+            Err(error) => {
+                let mut report =
+                    LintReport::refused(target, selected.to_vec(), error.to_string(), 2);
+                report.failure_code = Some(error.code());
+                report
+                    .warnings
+                    .splice(0..0, config.warnings.iter().cloned());
+                return Err(Box::new(report));
+            }
+        }
+    }
+    Ok(engine)
+}
+
+/// Sets each finding's severity from `lint.toml` and drops the ones it turns
+/// off; returns where `engine_at` stands among the kept drafts.
+fn apply_severities(
+    config: &LintConfig,
+    findings: &mut Vec<Draft>,
+    engine: &mut Vec<LintFinding>,
+    engine_at: usize,
+) -> usize {
     // Severity from `lint.toml`, for each check that sets one; a code's own
     // setting wins over its check's, and `off` drops the finding.
-    let mut engine_at = engine_at;
     let mut kept = 0;
     let mut position = 0;
     findings.retain_mut(|draft| {
@@ -979,7 +1085,6 @@ fn lint_with(
         }
         keep
     });
-    engine_at = kept;
     engine.retain_mut(
         |finding| match code_level(config, finding.check, &finding.entry.code) {
             Some(CODE_OFF) => false,
@@ -998,22 +1103,28 @@ fn lint_with(
             }
         },
     );
+    kept
+}
+
+/// The drafts made into findings, the engine's after the first `engine_at`.
+fn finish_findings(
+    fs: &dyn FileSystem,
+    target: &Path,
+    findings: Vec<Draft>,
+    engine: Vec<LintFinding>,
+    engine_at: usize,
+) -> Vec<LintFinding> {
     let mut sources = Sources::files(fs);
     let mut all: Vec<LintFinding> = Vec::with_capacity(findings.len() + engine.len());
     let mut drafts = findings.into_iter();
     for draft in drafts.by_ref().take(engine_at) {
-        all.push(draft.finish(&target, &mut sources));
+        all.push(draft.finish(target, &mut sources));
     }
     all.extend(engine);
     for draft in drafts {
-        all.push(draft.finish(&target, &mut sources));
+        all.push(draft.finish(target, &mut sources));
     }
-    let mut result = report(fs, &target, selected, all, scope, shown.len(), options);
-    // What lint.toml asks without refusing it comes first, before the scope's.
-    result
-        .warnings
-        .splice(0..0, config.warnings.iter().cloned());
-    result
+    all
 }
 
 /// Lint's file name, metadata and recommended findings on one object file:
@@ -2019,7 +2130,6 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn filename_findings(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
@@ -2029,7 +2139,6 @@ fn filename_findings(
     reported: Option<&Vec<PathBuf>>,
     assigned: bool,
 ) -> Vec<Draft> {
-    use opentide_schema::vocab::quote;
     let mut findings = Vec::new();
     if !assigned {
         assign_expected_stems(records, filenames);
@@ -2044,20 +2153,7 @@ fn filename_findings(
         }
         let config = stems::for_kind(filenames, record.kind.as_deref());
         if let Some(error) = &record.parse_error {
-            let mut draft = Draft::new(
-                LintCheck::Filenames,
-                "error",
-                record,
-                format!("Could not parse object YAML: {error}"),
-                codes::PARSE,
-                None,
-                None,
-            );
-            if let Some((line, column)) = record.parse_position {
-                draft.line = Some(line);
-                draft.column = Some(column);
-            }
-            findings.push(draft);
+            findings.push(parse_error_draft(record, error));
             continue;
         }
         let mut current = record.path.clone();
@@ -2075,73 +2171,119 @@ fn filename_findings(
         } else if let Some(expected) = &record.expected_stem
             && *expected != object_stem(&record.path)
         {
-            // The suffix stays whole: `x.debug.yaml` becomes `B.debug.yaml`.
-            let dest = with_object_stem(&record.path, expected);
-            let message = if config.style == "slug" {
-                format!(
-                    "Filename {} does not match slugify(name)={}",
-                    quote(&file_name(&record.path)),
-                    quote(expected)
-                )
-            } else {
-                format!(
-                    "Filename {} does not match name: expected {}",
-                    quote(&file_name(&record.path)),
-                    quote(expected)
-                )
-            };
-            let dest_relative = relative(root, &dest);
-            let mut draft = Draft::new(
-                LintCheck::Filenames,
-                "warning",
-                record,
-                message,
-                codes::FILENAME,
-                None,
-                None,
-            );
-            if let Some(writer) = writer {
-                if fs.kind(&dest).is_ok() && !case_only_rename(writer, &record.path, &dest) {
-                    draft.fixed = Some(false);
-                    draft.message = format!(
-                        "{}; --fix skipped because {dest_relative} exists",
-                        draft.message
-                    );
-                } else if writer.rename_file(&record.path, &dest).is_ok() {
-                    draft.fixed = Some(true);
-                    draft.from = Some(record.relative.clone());
-                    draft.path.clone_from(&dest_relative);
-                    current = dest;
-                } else {
-                    draft.fixed = Some(false);
-                }
+            let (draft, renamed) = mismatch_draft(fs, writer, root, record, config, expected);
+            if let Some(renamed) = renamed {
+                current = renamed;
             }
-            draft.expected = Some(dest_relative);
             findings.push(draft);
         }
-        if let Some(pattern) = &config.regex
-            && !pattern.is_match(&object_stem(&current))
-        {
-            let mut draft = Draft::new(
-                LintCheck::Filenames,
-                "warning",
-                record,
-                format!(
-                    "Filename {} does not match the configured filename pattern",
-                    quote(&file_name(&current))
-                ),
-                codes::FILENAME_PATTERN,
-                None,
-                None,
-            );
-            draft.help = Some(format!(
-                "rename the file so its name matches the pattern {}",
-                config.pattern.as_deref().unwrap_or_default()
-            ));
+        if let Some(draft) = pattern_draft(record, config, &current) {
             findings.push(draft);
         }
     }
     findings
+}
+
+/// The finding for an object file that did not parse.
+fn parse_error_draft(record: &Record, error: &str) -> Draft {
+    let mut draft = Draft::new(
+        LintCheck::Filenames,
+        "error",
+        record,
+        format!("Could not parse object YAML: {error}"),
+        codes::PARSE,
+        None,
+        None,
+    );
+    if let Some((line, column)) = record.parse_position {
+        draft.line = Some(line);
+        draft.column = Some(column);
+    }
+    draft
+}
+
+/// The finding for a file whose name is not the one expected (`expected`),
+/// and the path `--fix` renamed it to, when it did.
+fn mismatch_draft(
+    fs: &dyn FileSystem,
+    writer: Option<&dyn WriteFs>,
+    root: &Path,
+    record: &Record,
+    config: &FilenameConfig,
+    expected: &str,
+) -> (Draft, Option<PathBuf>) {
+    use opentide_schema::vocab::quote;
+    // The suffix stays whole: `x.debug.yaml` becomes `B.debug.yaml`.
+    let dest = with_object_stem(&record.path, expected);
+    let message = if config.style == "slug" {
+        format!(
+            "Filename {} does not match slugify(name)={}",
+            quote(&file_name(&record.path)),
+            quote(expected)
+        )
+    } else {
+        format!(
+            "Filename {} does not match name: expected {}",
+            quote(&file_name(&record.path)),
+            quote(expected)
+        )
+    };
+    let dest_relative = relative(root, &dest);
+    let mut draft = Draft::new(
+        LintCheck::Filenames,
+        "warning",
+        record,
+        message,
+        codes::FILENAME,
+        None,
+        None,
+    );
+    let mut renamed = None;
+    if let Some(writer) = writer {
+        if fs.kind(&dest).is_ok() && !case_only_rename(writer, &record.path, &dest) {
+            draft.fixed = Some(false);
+            draft.message = format!(
+                "{}; --fix skipped because {dest_relative} exists",
+                draft.message
+            );
+        } else if writer.rename_file(&record.path, &dest).is_ok() {
+            draft.fixed = Some(true);
+            draft.from = Some(record.relative.clone());
+            draft.path.clone_from(&dest_relative);
+            renamed = Some(dest);
+        } else {
+            draft.fixed = Some(false);
+        }
+    }
+    draft.expected = Some(dest_relative);
+    (draft, renamed)
+}
+
+/// The finding for a file name (`current`) that the configured pattern does
+/// not match.
+fn pattern_draft(record: &Record, config: &FilenameConfig, current: &Path) -> Option<Draft> {
+    use opentide_schema::vocab::quote;
+    let pattern = config.regex.as_ref()?;
+    if pattern.is_match(&object_stem(current)) {
+        return None;
+    }
+    let mut draft = Draft::new(
+        LintCheck::Filenames,
+        "warning",
+        record,
+        format!(
+            "Filename {} does not match the configured filename pattern",
+            quote(&file_name(current))
+        ),
+        codes::FILENAME_PATTERN,
+        None,
+        None,
+    );
+    draft.help = Some(format!(
+        "rename the file so its name matches the pattern {}",
+        config.pattern.as_deref().unwrap_or_default()
+    ));
+    Some(draft)
 }
 
 /// Points earlier findings at the path `--fix` just renamed their file to.

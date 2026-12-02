@@ -7,12 +7,8 @@
     missing_docs,
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
 )]
-#![expect(
-    clippy::too_many_lines,
-    reason = "engine dispatchers match every node kind in one function"
-)]
 
-use opentide_core::datasets::{Declaration, DeclaredSource};
+use opentide_core::datasets::{Declaration, DeclaredColumn, DeclaredSource};
 use opentide_core::{ByteSpan, Diagnostic, Range, codes, suggest};
 mod assist;
 pub mod catalog;
@@ -857,71 +853,82 @@ impl Catalog {
                 let _ = self.reference_columns(i);
             }
             for column in sources.iter().flat_map(|s| s.columns.iter()) {
-                let own = |this: &Self, wanted_declared: bool| -> Option<usize> {
-                    this.column_index.get(&lower).and_then(|ids| {
-                        ids.iter().copied().find(|&i| {
-                            (i >= this.hand_len) == wanted_declared
-                                && *this.columns[i].table == *table
-                                && *this.columns[i].name == *column.name
-                        })
-                    })
+                self.apply_declared_column(table, &lower, profile_name, column);
+            }
+        }
+    }
+
+    /// One declared column of `table` (`lower` is its lower-cased name): an
+    /// earlier log source's declaration stands, an existing column takes the
+    /// declared type and description, a new one is added.
+    fn apply_declared_column(
+        &mut self,
+        table: &str,
+        lower: &str,
+        profile_name: &str,
+        column: &DeclaredColumn,
+    ) {
+        let own = |this: &Self, wanted_declared: bool| -> Option<usize> {
+            this.column_index.get(lower).and_then(|ids| {
+                ids.iter().copied().find(|&i| {
+                    (i >= this.hand_len) == wanted_declared
+                        && *this.columns[i].table == *table
+                        && *this.columns[i].name == *column.name
+                })
+            })
+        };
+        let in_reference = self.table_index.get(table).copied().and_then(|i| {
+            let rows = self.lazy.get(i)?.rows.get()?;
+            rows.iter()
+                .position(|row| *row.name == *column.name)
+                .map(|position| (i, position))
+        });
+        let existing = own(self, false)
+            .map(|i| (None, i))
+            .or_else(|| in_reference.map(|(t, p)| (Some(t), p)))
+            .or_else(|| own(self, true).map(|i| (None, i)));
+        let declared_before = match existing {
+            Some((None, i)) => self.columns[i].declared,
+            Some((Some(t), p)) => self
+                .lazy
+                .get(t)
+                .and_then(|lazy| lazy.rows.get())
+                .is_some_and(|rows| rows[p].declared),
+            None => false,
+        };
+        match existing {
+            // An earlier log source declared it already.
+            Some(_) if declared_before => {}
+            Some((place, i)) => {
+                let row = match place {
+                    None => &mut self.columns[i],
+                    Some(t) => match self.lazy.get_mut(t).and_then(|lazy| lazy.rows.get_mut()) {
+                        Some(rows) => &mut rows[i],
+                        None => return,
+                    },
                 };
-                let in_reference = self.table_index.get(table).copied().and_then(|i| {
-                    let rows = self.lazy.get(i)?.rows.get()?;
-                    rows.iter()
-                        .position(|row| *row.name == *column.name)
-                        .map(|position| (i, position))
-                });
-                let existing = own(self, false)
-                    .map(|i| (None, i))
-                    .or_else(|| in_reference.map(|(t, p)| (Some(t), p)))
-                    .or_else(|| own(self, true).map(|i| (None, i)));
-                let declared_before = match existing {
-                    Some((None, i)) => self.columns[i].declared,
-                    Some((Some(t), p)) => self
-                        .lazy
-                        .get(t)
-                        .and_then(|lazy| lazy.rows.get())
-                        .is_some_and(|rows| rows[p].declared),
-                    None => false,
-                };
-                match existing {
-                    // An earlier log source declared it already.
-                    Some(_) if declared_before => {}
-                    Some((place, i)) => {
-                        let row = match place {
-                            None => &mut self.columns[i],
-                            Some(t) => {
-                                match self.lazy.get_mut(t).and_then(|lazy| lazy.rows.get_mut()) {
-                                    Some(rows) => &mut rows[i],
-                                    None => continue,
-                                }
-                            }
-                        };
-                        row.type_name = column.type_name.as_deref().map(catalog::kusto_type);
-                        if let Some(description) = &column.description {
-                            row.docs = Some(Arc::from(description.as_str()));
-                            row.citation = None;
-                        }
-                        row.declared = true;
-                    }
-                    None => {
-                        self.column_index
-                            .entry(lower.clone())
-                            .or_default()
-                            .push(self.columns.len());
-                        self.columns.push(ColumnRow {
-                            table: Arc::from(table),
-                            profile: Some(Arc::from(profile_name)),
-                            name: Arc::from(column.name.as_str()),
-                            type_name: column.type_name.as_deref().map(catalog::kusto_type),
-                            docs: column.description.as_deref().map(Arc::from),
-                            citation: None,
-                            from_reference: false,
-                            declared: true,
-                        });
-                    }
+                row.type_name = column.type_name.as_deref().map(catalog::kusto_type);
+                if let Some(description) = &column.description {
+                    row.docs = Some(Arc::from(description.as_str()));
+                    row.citation = None;
                 }
+                row.declared = true;
+            }
+            None => {
+                self.column_index
+                    .entry(lower.to_string())
+                    .or_default()
+                    .push(self.columns.len());
+                self.columns.push(ColumnRow {
+                    table: Arc::from(table),
+                    profile: Some(Arc::from(profile_name)),
+                    name: Arc::from(column.name.as_str()),
+                    type_name: column.type_name.as_deref().map(catalog::kusto_type),
+                    docs: column.description.as_deref().map(Arc::from),
+                    citation: None,
+                    from_reference: false,
+                    declared: true,
+                });
             }
         }
     }
@@ -1329,19 +1336,7 @@ fn check_table_named(
     binds: impl Fn(&str) -> bool,
     out: &mut Vec<Diagnostic>,
 ) {
-    // `let` bindings, tabular parameters, functions the engine knows
-    // (`_GetWatchlist`) and ASIM parsers are not tables.
-    if table.starts_with('$')
-        || binds(table)
-        || catalog.asim_parser(table).is_some()
-        || (catalog.profile == Dialect::Sentinel && asim_shaped(table))
-        || catalog.operator(table).is_some()
-        // A function of exactly this name: the first of any case, else a scan
-        // for one of another case (the catalog has none).
-        || catalog.function(table).is_some_and(|f| {
-            f.name == table || catalog.functions.iter().any(|f| f.name == table)
-        })
-    {
+    if is_bound_or_known_function(table, catalog, &binds) {
         return;
     }
     let known = catalog.table(table).is_some();
@@ -1465,6 +1460,25 @@ fn check_table_named(
         d = d.with_suggestion(s);
     }
     out.push(d);
+}
+
+/// Whether `table` is a `let` binding, a tabular parameter, a function the
+/// engine knows (`_GetWatchlist`) or an ASIM parser: not a table.
+fn is_bound_or_known_function(
+    table: &str,
+    catalog: &Catalog,
+    binds: &impl Fn(&str) -> bool,
+) -> bool {
+    table.starts_with('$')
+        || binds(table)
+        || catalog.asim_parser(table).is_some()
+        || (catalog.profile == Dialect::Sentinel && asim_shaped(table))
+        || catalog.operator(table).is_some()
+        // A function of exactly this name: the first of any case, else a scan
+        // for one of another case (the catalog has none).
+        || catalog.function(table).is_some_and(|f| {
+            f.name == table || catalog.functions.iter().any(|f| f.name == table)
+        })
 }
 
 /// The edits within which an unknown Sentinel table is a typo of a known one
@@ -1753,17 +1767,41 @@ mod tests {
                 }
             }
         }
-        let profile_name = match profile {
-            Dialect::Defender => "defender",
-            _ => "sentinel",
-        };
-        let profile_shared: Arc<str> = Arc::from(profile_name);
         let mut hand: HashMap<(Arc<str>, Arc<str>), usize> = columns
             .iter()
             .enumerate()
             .map(|(i, c)| ((Arc::clone(&c.table), Arc::clone(&c.name)), i))
             .collect();
-        for row in &mut tables {
+        eager_reference_columns(profile, &mut tables, &mut columns, &mut hand, reference);
+        eager_timestamps(&tables, &mut columns, &mut hand);
+        catalog.lazy = tables
+            .iter()
+            .map(|_| Lazy {
+                at: None,
+                rows: OnceLock::from(Vec::new()),
+            })
+            .collect();
+        catalog.tables = tables;
+        catalog.hand_len = columns.len();
+        catalog.columns = columns;
+        catalog.reindex();
+        catalog
+    }
+
+    /// The reference's columns of each table, after the hand-written ones.
+    fn eager_reference_columns(
+        profile: Dialect,
+        tables: &mut [TableRow],
+        columns: &mut Vec<ColumnRow>,
+        hand: &mut HashMap<(Arc<str>, Arc<str>), usize>,
+        reference: &BTreeMap<String, catalog::AzureMonitorTable>,
+    ) {
+        let profile_name = match profile {
+            Dialect::Defender => "defender",
+            _ => "sentinel",
+        };
+        let profile_shared: Arc<str> = Arc::from(profile_name);
+        for row in tables.iter_mut() {
             let Some(reference) = reference.get(&row.name) else {
                 continue;
             };
@@ -1803,7 +1841,15 @@ mod tests {
                 });
             }
         }
-        for row in &tables {
+    }
+
+    /// Advanced hunting's `Timestamp` on each Defender table that has none.
+    fn eager_timestamps(
+        tables: &[TableRow],
+        columns: &mut Vec<ColumnRow>,
+        hand: &mut HashMap<(Arc<str>, Arc<str>), usize>,
+    ) {
+        for row in tables {
             if row.profile.as_deref() == Some("defender")
                 && !hand.contains_key(&(Arc::from(row.name.as_str()), Arc::from("Timestamp")))
             {
@@ -1821,18 +1867,6 @@ mod tests {
                 });
             }
         }
-        catalog.lazy = tables
-            .iter()
-            .map(|_| Lazy {
-                at: None,
-                rows: OnceLock::from(Vec::new()),
-            })
-            .collect();
-        catalog.tables = tables;
-        catalog.hand_len = columns.len();
-        catalog.columns = columns;
-        catalog.reindex();
-        catalog
     }
 
     /// `apply_declared` as it was before the reference's columns were read on demand: a declared
@@ -2147,6 +2181,13 @@ mod tests {
             );
         }
         assert_eq!(Profile::default(), Profile::Search);
+        sentinel_rule_length_limit();
+    }
+
+    /// The length half of `sentinel_rule_profile_limits`.
+    fn sentinel_rule_length_limit() {
+        let rule = Profile::Rule;
+        let sentinel = Dialect::Sentinel;
         // The length: at most 10,000 characters (not bytes), around blanks.
         let at = |n: usize| format!("SecurityEvent | where Account == \"{}\"", "é".repeat(n));
         let base = at(0).chars().count();
@@ -2335,6 +2376,12 @@ mod tests {
                  Microsoft Sentinel workspace does not have"
             )
         );
+        defender_function_assistance(invoked);
+    }
+
+    /// The assistance half of `defender_functions_by_dialect`: signature help, hover and
+    /// completion for `invoked` under Defender.
+    fn defender_function_assistance(invoked: &str) {
         // Signature help and hover under Defender.
         let at = invoked.find("SHA1, 500").unwrap() + "SHA1, ".len();
         let help = signature_help(invoked, at, Dialect::Defender).unwrap();

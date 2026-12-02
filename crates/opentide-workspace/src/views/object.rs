@@ -351,6 +351,66 @@ impl Builder<'_> {
         self.fields.and_then(|fields| fields.get(path))
     }
 
+    /// The `metadata` section: the entries that are not header keys, if any.
+    fn metadata_section(&mut self, metadata: Option<&Node>) -> Option<Section> {
+        let Some(Value::Map(entries)) = metadata.map(|metadata| &metadata.value) else {
+            return None;
+        };
+        let rows: Vec<FieldRow> = entries
+            .iter()
+            .filter(|entry| !HEADER_KEYS.contains(&key_text(&entry.key).as_str()))
+            .flat_map(|entry| {
+                let key = key_text(&entry.key);
+                self.rows(&format!("metadata.{key}"), &key, &entry.value, 0)
+            })
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let node = self.node("metadata");
+        Some(Section {
+            title: title(node, "metadata"),
+            path: "metadata".into(),
+            description: description(node),
+            rows,
+        })
+    }
+
+    /// The rows of the top-level values (description, status, severity, …),
+    /// which read as one section, and each block (objective, threat,
+    /// response, configurations) as a section of its own.
+    fn body_sections(&mut self, root: &Node) -> (Vec<FieldRow>, Vec<Section>) {
+        let mut overview = Vec::new();
+        let mut blocks = Vec::new();
+        if let Value::Map(entries) = &root.value {
+            for entry in entries {
+                let key = key_text(&entry.key);
+                if key == "name" || key == "metadata" {
+                    continue;
+                }
+                if let Value::Map(children) = &entry.value.value {
+                    let rows: Vec<FieldRow> = children
+                        .iter()
+                        .flat_map(|child| {
+                            let name = key_text(&child.key);
+                            self.rows(&format!("{key}.{name}"), &name, &child.value, 0)
+                        })
+                        .collect();
+                    let node = self.node(&key);
+                    blocks.push(Section {
+                        title: title(node, &key),
+                        description: description(node),
+                        path: key,
+                        rows,
+                    });
+                } else {
+                    overview.extend(self.rows(&key, &key, &entry.value, 0));
+                }
+            }
+        }
+        (overview, blocks)
+    }
+
     fn rows(&mut self, path: &str, key: &str, value: &Node, depth: usize) -> Vec<FieldRow> {
         let schema_path = strip_indexes(path);
         let node = self.node(&schema_path).cloned();
@@ -508,7 +568,6 @@ fn unset(root: &Node, fields: &BTreeMap<String, FieldNode>) -> Vec<UnsetField> {
 
 /// The [`ObjectView`] of `root`, an object of `kind`. `links` maps each
 /// UUID of the catalogue (objects and signals) to what it names.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn build_object_view(
     root: &Node,
     kind: &str,
@@ -539,56 +598,8 @@ pub fn build_object_view(
         found: Vec::new(),
     };
     let mut sections = Vec::new();
-    if let Some(Value::Map(entries)) = metadata.map(|metadata| &metadata.value) {
-        let rows: Vec<FieldRow> = entries
-            .iter()
-            .filter(|entry| !HEADER_KEYS.contains(&key_text(&entry.key).as_str()))
-            .flat_map(|entry| {
-                let key = key_text(&entry.key);
-                builder.rows(&format!("metadata.{key}"), &key, &entry.value, 0)
-            })
-            .collect();
-        if !rows.is_empty() {
-            let node = builder.node("metadata");
-            sections.push(Section {
-                title: title(node, "metadata"),
-                path: "metadata".into(),
-                description: description(node),
-                rows,
-            });
-        }
-    }
-    // Top-level values (description, status, severity, …) read as one
-    // section; each block (objective, threat, response, configurations) is
-    // its own.
-    let mut overview = Vec::new();
-    let mut blocks = Vec::new();
-    if let Value::Map(entries) = &root.value {
-        for entry in entries {
-            let key = key_text(&entry.key);
-            if key == "name" || key == "metadata" {
-                continue;
-            }
-            if let Value::Map(children) = &entry.value.value {
-                let rows: Vec<FieldRow> = children
-                    .iter()
-                    .flat_map(|child| {
-                        let name = key_text(&child.key);
-                        builder.rows(&format!("{key}.{name}"), &name, &child.value, 0)
-                    })
-                    .collect();
-                let node = builder.node(&key);
-                blocks.push(Section {
-                    title: title(node, &key),
-                    description: description(node),
-                    path: key,
-                    rows,
-                });
-            } else {
-                overview.extend(builder.rows(&key, &key, &entry.value, 0));
-            }
-        }
-    }
+    sections.extend(builder.metadata_section(metadata.map(AsRef::as_ref)));
+    let (overview, blocks) = builder.body_sections(root);
     if !overview.is_empty() {
         sections.insert(
             0,

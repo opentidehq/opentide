@@ -506,269 +506,271 @@ mod tests {
         same(r#"{"wide":18446744073709551615,"wide_signed":-9223372036854775808}"#);
     }
 
+    /// The bodies the two reads must agree on.
+    const BODIES: &[&str] = &[
+        r#"{}"#,
+        r#"{"flag":true,"small":-128,"count":4294967295,"signed":-9223372036854775808,"unsigned":18446744073709551615}"#,
+        r#"{"small":128}"#,
+        r#"{"small":-129,"flag":false}"#,
+        r#"{"count":4294967296}"#,
+        r#"{"signed":9223372036854775808}"#,
+        r#"{"unsigned":-1}"#,
+        r#"{"signed":1.0}"#,
+        r#"{"signed":1e2}"#,
+        r#"{"signed":-0}"#,
+        r#"{"ratio":1.50,"single":1.50}"#,
+        r#"{"ratio":-0.0,"single":-0.0}"#,
+        r#"{"ratio":1e300,"single":1e300}"#,
+        r#"{"ratio":5e-324,"single":1e-50}"#,
+        r#"{"ratio":123456789.12345679}"#,
+        r#"{"ratio":7,"single":7}"#,
+        r#"{"ratio":-7}"#,
+        r#"{"ratio":"7"}"#,
+        r#"{"ratio":18446744073709551615}"#,
+        r#"{"ratio":123456789012345678901234567890}"#,
+        r#"{"ratio":1E+2,"raw":1E-2}"#,
+        r#"{"text":"éé\n\"\\\/\b\f\r\t\u0001","letter":"x"}"#,
+        r#"{"text":"😀  "}"#,
+        r#"{"letter":"xy"}"#,
+        r#"{"letter":""}"#,
+        r#"{"text":5}"#,
+        r#"{"text":null,"flag":null,"list":null,"record":null}"#,
+        r#"{"list":[1,2,3],"pair":[5,"x"]}"#,
+        r#"{"list":[1,"x"]}"#,
+        r#"{"pair":[5]}"#,
+        r#"{"pair":[5,"x",6]}"#,
+        r#"{"list":{"a":1}}"#,
+        r#"{"by_number":{"1":2,"30":4},"by_signed":{"-1":"a","2":null}}"#,
+        r#"{"by_number":{"a":2}}"#,
+        r#"{"by_number":{"+1":2}}"#,
+        r#"{"by_number":{" 1":2}}"#,
+        r#"{"by_number":{"1 ":2}}"#,
+        r#"{"by_number":{"01":2}}"#,
+        r#"{"by_number":{"-1":2}}"#,
+        r#"{"by_number":{"1.5":2}}"#,
+        r#"{"by_number":{"1e2":2}}"#,
+        r#"{"by_number":{"":2}}"#,
+        r#"{"by_signed":{"-0":"a"}}"#,
+        r#"{"by_flag":{"true":1,"false":2}}"#,
+        r#"{"by_flag":{"True":1}}"#,
+        r#"{"by_text":{"z":1,"a":[1,{"b":null}],"m":"é"}}"#,
+        r#"{"by_text":{"z":1,"a":2,"z":3}}"#,
+        r#"{"kind":"plain"}"#,
+        r#"{"kind":"other"}"#,
+        r#"{"kind":{"plain":null}}"#,
+        r#"{"kind":{"plain":1}}"#,
+        r#"{"kind":{"counted":5}}"#,
+        r#"{"kind":{"counted":"5"}}"#,
+        r#"{"kind":"counted"}"#,
+        r#"{"kind":{"pair":[1,2]}}"#,
+        r#"{"kind":{"pair":[1,2,3]}}"#,
+        r#"{"kind":{"pair":{"a":1}}}"#,
+        r#"{"kind":{"named":{"id":1,"label":"x"}}}"#,
+        r#"{"kind":{"named":[1,"x"]}}"#,
+        r#"{"kind":{"named":{"id":1},"plain":null}}"#,
+        r#"{"kind":{}}"#,
+        r#"{"kind":5}"#,
+        r#"{"either":5}"#,
+        r#"{"either":"x"}"#,
+        r#"{"either":[1,"a",[2],{"k":3}]}"#,
+        r#"{"either":{"k":{"j":[1,2.5]}}}"#,
+        r#"{"either":true}"#,
+        r#"{"either":null}"#,
+        r#"{"unit":null}"#,
+        r#"{"unit":0}"#,
+        r#"{"newtype":"x"}"#,
+        r#"{"newtype":1}"#,
+        r#"{"record":{"id":1,"name":"n","more":[1]}}"#,
+        r#"{"record":[1,"n"]}"#,
+        r#"{"record":[1]}"#,
+        r#"{"record":[1,"n",2]}"#,
+        r#"{"record":"x"}"#,
+        r#"{"strict":{"id":1}}"#,
+        r#"{"strict":{"id":1,"extra":2}}"#,
+        r#"{"strict":[1]}"#,
+        r#"{"internal":{"t":"A","x":1}}"#,
+        r#"{"internal":{"t":"B","y":"s"}}"#,
+        r#"{"internal":{"t":"C"}}"#,
+        r#"{"internal":{"t":1}}"#,
+        r#"{"internal":{"t":0,"x":1}}"#,
+        r#"{"internal":{"t":[0,0]}}"#,
+        r#"{"internal":{"t":[1,"n"]}}"#,
+        r#"{"internal":{"t":null}}"#,
+        r#"{"internal":{"t":true,"y":"s"}}"#,
+        r#"{"internal":{"t":1.5}}"#,
+        r#"{"internal":{"x":1}}"#,
+        r#"{"adjacent":{"t":"A","c":5}}"#,
+        r#"{"adjacent":{"t":"B","c":{"y":"s"}}}"#,
+        r#"{"adjacent":{"c":5,"t":"A"}}"#,
+        r#"{"adjacent":{"t":"C"}}"#,
+        r#"{"adjacent":{"t":1,"c":{"y":"s"}}}"#,
+        r#"{"adjacent":{"t":0,"c":5}}"#,
+        r#"{"adjacent":{"t":[1,"n"],"c":{}}}"#,
+        r#"{"adjacent":{"t":"A"}}"#,
+        r#"{"adjacent":{"c":5}}"#,
+        r#"{"adjacent":["A",5]}"#,
+        r#"{"kind":{"0":5}}"#,
+        r#"{"kind":{"1":[1,2]}}"#,
+        r#"{"strict":{"1":1}}"#,
+        r#"{"bytes":{"a":[1,2,{"b":null}]}}"#,
+        r#"{"raw":null}"#,
+        r#"{"raw":[1.50,-0.0,1e300,18446744073709551615,{"z":1,"a":2}]}"#,
+        r#"{"soft":[1,2],"inner":{"name":"n"},"maybe":{"name":"m"}}"#,
+        r#"{"soft":"x","inner":[1],"maybe":5}"#,
+        r#"{"soft":[1,"x"],"inner":{"name":5},"maybe":null}"#,
+        r#"{"extra":1,"other":[1,2],"zz":{"b":1,"a":2},"flag":true}"#,
+        r#"{"a":1,"flag":true,"a":2,"flag":false}"#,
+        r#"{"é":1,"é":2,"😀":3}"#,
+        r#"[1]"#,
+        r#"null"#,
+        r#"7"#,
+        r#""x""#,
+        r#"{"flag":true} trailing"#,
+        r#"<html>"#,
+        r#""#,
+    ];
+
     /// The two reads agree on every body: the cases above, and the
     /// numbers, strings, shapes and keys a platform's answer holds.
     #[test]
-    #[expect(clippy::too_many_lines, reason = "a table of bodies")]
     fn the_direct_read_is_the_read_of_the_text() {
-        let bodies = [
-            r#"{}"#,
-            r#"{"flag":true,"small":-128,"count":4294967295,"signed":-9223372036854775808,"unsigned":18446744073709551615}"#,
-            r#"{"small":128}"#,
-            r#"{"small":-129,"flag":false}"#,
-            r#"{"count":4294967296}"#,
-            r#"{"signed":9223372036854775808}"#,
-            r#"{"unsigned":-1}"#,
-            r#"{"signed":1.0}"#,
-            r#"{"signed":1e2}"#,
-            r#"{"signed":-0}"#,
-            r#"{"ratio":1.50,"single":1.50}"#,
-            r#"{"ratio":-0.0,"single":-0.0}"#,
-            r#"{"ratio":1e300,"single":1e300}"#,
-            r#"{"ratio":5e-324,"single":1e-50}"#,
-            r#"{"ratio":123456789.12345679}"#,
-            r#"{"ratio":7,"single":7}"#,
-            r#"{"ratio":-7}"#,
-            r#"{"ratio":"7"}"#,
-            r#"{"ratio":18446744073709551615}"#,
-            r#"{"ratio":123456789012345678901234567890}"#,
-            r#"{"ratio":1E+2,"raw":1E-2}"#,
-            r#"{"text":"éé\n\"\\\/\b\f\r\t\u0001","letter":"x"}"#,
-            r#"{"text":"😀  "}"#,
-            r#"{"letter":"xy"}"#,
-            r#"{"letter":""}"#,
-            r#"{"text":5}"#,
-            r#"{"text":null,"flag":null,"list":null,"record":null}"#,
-            r#"{"list":[1,2,3],"pair":[5,"x"]}"#,
-            r#"{"list":[1,"x"]}"#,
-            r#"{"pair":[5]}"#,
-            r#"{"pair":[5,"x",6]}"#,
-            r#"{"list":{"a":1}}"#,
-            r#"{"by_number":{"1":2,"30":4},"by_signed":{"-1":"a","2":null}}"#,
-            r#"{"by_number":{"a":2}}"#,
-            r#"{"by_number":{"+1":2}}"#,
-            r#"{"by_number":{" 1":2}}"#,
-            r#"{"by_number":{"1 ":2}}"#,
-            r#"{"by_number":{"01":2}}"#,
-            r#"{"by_number":{"-1":2}}"#,
-            r#"{"by_number":{"1.5":2}}"#,
-            r#"{"by_number":{"1e2":2}}"#,
-            r#"{"by_number":{"":2}}"#,
-            r#"{"by_signed":{"-0":"a"}}"#,
-            r#"{"by_flag":{"true":1,"false":2}}"#,
-            r#"{"by_flag":{"True":1}}"#,
-            r#"{"by_text":{"z":1,"a":[1,{"b":null}],"m":"é"}}"#,
-            r#"{"by_text":{"z":1,"a":2,"z":3}}"#,
-            r#"{"kind":"plain"}"#,
-            r#"{"kind":"other"}"#,
-            r#"{"kind":{"plain":null}}"#,
-            r#"{"kind":{"plain":1}}"#,
-            r#"{"kind":{"counted":5}}"#,
-            r#"{"kind":{"counted":"5"}}"#,
-            r#"{"kind":"counted"}"#,
-            r#"{"kind":{"pair":[1,2]}}"#,
-            r#"{"kind":{"pair":[1,2,3]}}"#,
-            r#"{"kind":{"pair":{"a":1}}}"#,
-            r#"{"kind":{"named":{"id":1,"label":"x"}}}"#,
-            r#"{"kind":{"named":[1,"x"]}}"#,
-            r#"{"kind":{"named":{"id":1},"plain":null}}"#,
-            r#"{"kind":{}}"#,
-            r#"{"kind":5}"#,
-            r#"{"either":5}"#,
-            r#"{"either":"x"}"#,
-            r#"{"either":[1,"a",[2],{"k":3}]}"#,
-            r#"{"either":{"k":{"j":[1,2.5]}}}"#,
-            r#"{"either":true}"#,
-            r#"{"either":null}"#,
-            r#"{"unit":null}"#,
-            r#"{"unit":0}"#,
-            r#"{"newtype":"x"}"#,
-            r#"{"newtype":1}"#,
-            r#"{"record":{"id":1,"name":"n","more":[1]}}"#,
-            r#"{"record":[1,"n"]}"#,
-            r#"{"record":[1]}"#,
-            r#"{"record":[1,"n",2]}"#,
-            r#"{"record":"x"}"#,
-            r#"{"strict":{"id":1}}"#,
-            r#"{"strict":{"id":1,"extra":2}}"#,
-            r#"{"strict":[1]}"#,
-            r#"{"internal":{"t":"A","x":1}}"#,
-            r#"{"internal":{"t":"B","y":"s"}}"#,
-            r#"{"internal":{"t":"C"}}"#,
-            r#"{"internal":{"t":1}}"#,
-            r#"{"internal":{"t":0,"x":1}}"#,
-            r#"{"internal":{"t":[0,0]}}"#,
-            r#"{"internal":{"t":[1,"n"]}}"#,
-            r#"{"internal":{"t":null}}"#,
-            r#"{"internal":{"t":true,"y":"s"}}"#,
-            r#"{"internal":{"t":1.5}}"#,
-            r#"{"internal":{"x":1}}"#,
-            r#"{"adjacent":{"t":"A","c":5}}"#,
-            r#"{"adjacent":{"t":"B","c":{"y":"s"}}}"#,
-            r#"{"adjacent":{"c":5,"t":"A"}}"#,
-            r#"{"adjacent":{"t":"C"}}"#,
-            r#"{"adjacent":{"t":1,"c":{"y":"s"}}}"#,
-            r#"{"adjacent":{"t":0,"c":5}}"#,
-            r#"{"adjacent":{"t":[1,"n"],"c":{}}}"#,
-            r#"{"adjacent":{"t":"A"}}"#,
-            r#"{"adjacent":{"c":5}}"#,
-            r#"{"adjacent":["A",5]}"#,
-            r#"{"kind":{"0":5}}"#,
-            r#"{"kind":{"1":[1,2]}}"#,
-            r#"{"strict":{"1":1}}"#,
-            r#"{"bytes":{"a":[1,2,{"b":null}]}}"#,
-            r#"{"raw":null}"#,
-            r#"{"raw":[1.50,-0.0,1e300,18446744073709551615,{"z":1,"a":2}]}"#,
-            r#"{"soft":[1,2],"inner":{"name":"n"},"maybe":{"name":"m"}}"#,
-            r#"{"soft":"x","inner":[1],"maybe":5}"#,
-            r#"{"soft":[1,"x"],"inner":{"name":5},"maybe":null}"#,
-            r#"{"extra":1,"other":[1,2],"zz":{"b":1,"a":2},"flag":true}"#,
-            r#"{"a":1,"flag":true,"a":2,"flag":false}"#,
-            r#"{"é":1,"é":2,"😀":3}"#,
-            r#"[1]"#,
-            r#"null"#,
-            r#"7"#,
-            r#""x""#,
-            r#"{"flag":true} trailing"#,
-            r#"<html>"#,
-            r#""#,
-        ];
-        for body in bodies {
+        for body in BODIES {
             same(body);
         }
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self, below: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(self.0 >> 33).unwrap_or(0) % below
+        }
+    }
+    const KEYS: &[&str] = &[
+        "internal",
+        "adjacent",
+        "t",
+        "c",
+        "y",
+        "flag",
+        "small",
+        "count",
+        "signed",
+        "unsigned",
+        "wide",
+        "wide_signed",
+        "ratio",
+        "single",
+        "text",
+        "letter",
+        "list",
+        "pair",
+        "by_number",
+        "by_signed",
+        "by_flag",
+        "by_text",
+        "kind",
+        "either",
+        "unit",
+        "newtype",
+        "record",
+        "strict",
+        "bytes",
+        "raw",
+        "soft",
+        "inner",
+        "maybe",
+        "name",
+        "id",
+        "label",
+        "plain",
+        "counted",
+        "named",
+        "x",
+    ];
+    const NUMBERS: &[&str] = &[
+        "0",
+        "-0",
+        "1",
+        "-1",
+        "127",
+        "128",
+        "-129",
+        "4294967295",
+        "4294967296",
+        "9223372036854775807",
+        "9223372036854775808",
+        "-9223372036854775808",
+        "-9223372036854775809",
+        "18446744073709551615",
+        "18446744073709551616",
+        "340282366920938463463374607431768211456",
+        "1.0",
+        "1.50",
+        "-0.0",
+        "0.1",
+        "1e300",
+        "1E-300",
+        "2.5e3",
+        "123456789.12345679",
+        "5e-324",
+        "1e308",
+    ];
+    const STRINGS: &[&str] = &[
+        r#""""#,
+        r#""x""#,
+        r#""é""#,
+        r#""é\n\"""#,
+        r#""😀""#,
+        r#""1""#,
+        r#""-1""#,
+        r#""true""#,
+        r#""plain""#,
+        r#""counted""#,
+        r#""named""#,
+        r#""a b""#,
+    ];
+    fn generated_value(rng: &mut Rng, depth: usize) -> String {
+        let top = if depth >= 4 { 5 } else { 8 };
+        match rng.next(top) {
+            0 => "null".into(),
+            1 => ["true", "false"][rng.next(2)].into(),
+            2 | 3 => NUMBERS[rng.next(NUMBERS.len())].into(),
+            4 | 5 => STRINGS[rng.next(STRINGS.len())].into(),
+            6 => {
+                let items: Vec<String> = (0..rng.next(4))
+                    .map(|_| generated_value(rng, depth + 1))
+                    .collect();
+                format!("[{}]", items.join(","))
+            }
+            _ => generated_object(rng, depth + 1),
+        }
+    }
+    fn generated_object(rng: &mut Rng, depth: usize) -> String {
+        let members: Vec<String> = (0..rng.next(6))
+            .map(|_| {
+                let key = if rng.next(5) == 0 {
+                    NUMBERS[rng.next(NUMBERS.len())].to_owned()
+                } else {
+                    KEYS[rng.next(KEYS.len())].to_owned()
+                };
+                format!("\"{key}\":{}", generated_value(rng, depth))
+            })
+            .collect();
+        format!("{{{}}}", members.join(","))
     }
 
     /// A seeded stream of bodies built from the pieces above, which the two
     /// reads must also agree on.
     #[test]
-    #[expect(clippy::too_many_lines, reason = "a generator and its pieces")]
     fn the_direct_read_is_the_read_of_the_text_on_generated_bodies() {
-        struct Rng(u64);
-        impl Rng {
-            fn next(&mut self, below: usize) -> usize {
-                self.0 = self
-                    .0
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                usize::try_from(self.0 >> 33).unwrap_or(0) % below
-            }
-        }
-        const KEYS: &[&str] = &[
-            "internal",
-            "adjacent",
-            "t",
-            "c",
-            "y",
-            "flag",
-            "small",
-            "count",
-            "signed",
-            "unsigned",
-            "wide",
-            "wide_signed",
-            "ratio",
-            "single",
-            "text",
-            "letter",
-            "list",
-            "pair",
-            "by_number",
-            "by_signed",
-            "by_flag",
-            "by_text",
-            "kind",
-            "either",
-            "unit",
-            "newtype",
-            "record",
-            "strict",
-            "bytes",
-            "raw",
-            "soft",
-            "inner",
-            "maybe",
-            "name",
-            "id",
-            "label",
-            "plain",
-            "counted",
-            "named",
-            "x",
-        ];
-        const NUMBERS: &[&str] = &[
-            "0",
-            "-0",
-            "1",
-            "-1",
-            "127",
-            "128",
-            "-129",
-            "4294967295",
-            "4294967296",
-            "9223372036854775807",
-            "9223372036854775808",
-            "-9223372036854775808",
-            "-9223372036854775809",
-            "18446744073709551615",
-            "18446744073709551616",
-            "340282366920938463463374607431768211456",
-            "1.0",
-            "1.50",
-            "-0.0",
-            "0.1",
-            "1e300",
-            "1E-300",
-            "2.5e3",
-            "123456789.12345679",
-            "5e-324",
-            "1e308",
-        ];
-        const STRINGS: &[&str] = &[
-            r#""""#,
-            r#""x""#,
-            r#""é""#,
-            r#""é\n\"""#,
-            r#""😀""#,
-            r#""1""#,
-            r#""-1""#,
-            r#""true""#,
-            r#""plain""#,
-            r#""counted""#,
-            r#""named""#,
-            r#""a b""#,
-        ];
-        fn value(rng: &mut Rng, depth: usize) -> String {
-            let top = if depth >= 4 { 5 } else { 8 };
-            match rng.next(top) {
-                0 => "null".into(),
-                1 => ["true", "false"][rng.next(2)].into(),
-                2 | 3 => NUMBERS[rng.next(NUMBERS.len())].into(),
-                4 | 5 => STRINGS[rng.next(STRINGS.len())].into(),
-                6 => {
-                    let items: Vec<String> =
-                        (0..rng.next(4)).map(|_| value(rng, depth + 1)).collect();
-                    format!("[{}]", items.join(","))
-                }
-                _ => object(rng, depth + 1),
-            }
-        }
-        fn object(rng: &mut Rng, depth: usize) -> String {
-            let members: Vec<String> = (0..rng.next(6))
-                .map(|_| {
-                    let key = if rng.next(5) == 0 {
-                        NUMBERS[rng.next(NUMBERS.len())].to_owned()
-                    } else {
-                        KEYS[rng.next(KEYS.len())].to_owned()
-                    };
-                    format!("\"{key}\":{}", value(rng, depth))
-                })
-                .collect();
-            format!("{{{}}}", members.join(","))
-        }
         let mut rng = Rng(0x00C0_FFEE);
         let mut read_some = 0;
         for _ in 0..20_000 {
-            let body = object(&mut rng, 0);
+            let body = generated_object(&mut rng, 0);
             same(&body);
             if read::<Kitchen>(body.as_bytes()).is_some_and(|k| k != Kitchen::default()) {
                 read_some += 1;

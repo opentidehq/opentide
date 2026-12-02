@@ -1583,52 +1583,55 @@ pub(crate) mod tests {
         assert_eq!(names(&batch), names(&one));
     }
 
+    /// The union as one pass per conflict merged it: the reference result of
+    /// `union_conflicts_as_one_at_a_time`.
+    fn one_at_a_time(legs: &[Schema]) -> Schema {
+        use foldhash::HashMap;
+        use std::collections::BTreeSet;
+        let mut out = Schema::closed(Vec::new(), Source::Union);
+        let mut types: HashMap<String, Option<String>> = HashMap::default();
+        let mut conflicts = BTreeSet::new();
+        for leg in legs {
+            for column in leg.columns.iter() {
+                match types.get(&column.name) {
+                    None => {
+                        types.insert(column.name.clone(), column.type_name.clone());
+                        Arc::make_mut(&mut out.columns).push(column.clone());
+                    }
+                    Some(t) if *t != column.type_name => {
+                        conflicts.insert(column.name.clone());
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        for name in conflicts {
+            let mut kinds: Vec<Option<String>> = legs
+                .iter()
+                .filter_map(|leg| leg.column(&name).map(|c| c.type_name.clone()))
+                .collect();
+            kinds.dedup();
+            Arc::make_mut(&mut out.columns).retain(|c| c.name != name);
+            if kinds.iter().any(Option::is_none) {
+                out.make_open();
+                continue;
+            }
+            for kind in kinds.into_iter().flatten() {
+                let renamed = format!("{name}_{kind}");
+                if !out.has(&renamed) {
+                    Arc::make_mut(&mut out.columns)
+                        .push(Arc::new(Column::new(renamed, Some(kind))));
+                }
+            }
+        }
+        out
+    }
+
     /// A union's conflicts name their columns as one pass per conflict did
     /// (`one_at_a_time`, the code before), a renamed column that is a later
     /// conflict's name, a leg with a name twice and an untyped leg included.
     #[test]
     fn union_conflicts_as_one_at_a_time() {
-        use foldhash::HashMap;
-        use std::collections::BTreeSet;
-        fn one_at_a_time(legs: &[Schema]) -> Schema {
-            let mut out = Schema::closed(Vec::new(), Source::Union);
-            let mut types: HashMap<String, Option<String>> = HashMap::default();
-            let mut conflicts = BTreeSet::new();
-            for leg in legs {
-                for column in leg.columns.iter() {
-                    match types.get(&column.name) {
-                        None => {
-                            types.insert(column.name.clone(), column.type_name.clone());
-                            Arc::make_mut(&mut out.columns).push(column.clone());
-                        }
-                        Some(t) if *t != column.type_name => {
-                            conflicts.insert(column.name.clone());
-                        }
-                        Some(_) => {}
-                    }
-                }
-            }
-            for name in conflicts {
-                let mut kinds: Vec<Option<String>> = legs
-                    .iter()
-                    .filter_map(|leg| leg.column(&name).map(|c| c.type_name.clone()))
-                    .collect();
-                kinds.dedup();
-                Arc::make_mut(&mut out.columns).retain(|c| c.name != name);
-                if kinds.iter().any(Option::is_none) {
-                    out.make_open();
-                    continue;
-                }
-                for kind in kinds.into_iter().flatten() {
-                    let renamed = format!("{name}_{kind}");
-                    if !out.has(&renamed) {
-                        Arc::make_mut(&mut out.columns)
-                            .push(Arc::new(Column::new(renamed, Some(kind))));
-                    }
-                }
-            }
-            out
-        }
         let leg = |cols: &[(&str, Option<&str>)]| {
             Schema::closed(
                 cols.iter()

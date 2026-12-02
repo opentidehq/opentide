@@ -187,139 +187,153 @@ fn elastic<'a>(words: &[&'a str]) -> Vec<&'a str> {
     argv
 }
 
+/// A call that cannot run: its argv, then the failure's code, argument and message.
+type Refusal = (
+    &'static [&'static str],
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
+/// The refusals of the query, limit and timeout.
+const REFUSALS_OF_THE_QUERY: &[Refusal] = &[
+    (
+        &["--json", "query", "--platform", "elastic"],
+        "usage_invalid_value",
+        "QUERY",
+        "give exactly one query: QUERY (or - for stdin), --query-file, --rule or --file",
+    ),
+    (
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--rule",
+            "r",
+            "FROM x",
+        ],
+        "usage_invalid_value",
+        "--rule",
+        "QUERY and --rule cannot be combined: give one query",
+    ),
+    (
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--file",
+            "r.yaml",
+        ],
+        "usage_invalid_value",
+        "--file",
+        "no rule file at r.yaml",
+    ),
+    (
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--limit",
+            "5001",
+            "FROM x",
+        ],
+        "usage_invalid_value",
+        "--limit",
+        "--limit must be between 1 and 5000",
+    ),
+    (
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--timeout",
+            "0",
+            "FROM x",
+        ],
+        "usage_invalid_value",
+        "--timeout",
+        "--timeout must be positive",
+    ),
+];
+
+/// The refusals of the time window, the query text and the tenants.
+const REFUSALS_OF_THE_WINDOW: &[Refusal] = &[
+    (
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--since",
+            "1h",
+            "--from",
+            "2026-01-01",
+            "FROM x",
+        ],
+        "usage_invalid_value",
+        "--since",
+        "--since cannot be combined with --from",
+    ),
+    (
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--to",
+            "soon",
+            "FROM x",
+        ],
+        "usage_invalid_value",
+        "--to",
+        "--to \"soon\" is not an ISO-8601 time, such as 2026-10-27T08:00:00Z",
+    ),
+    (
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--since",
+            "1 fortnight",
+            "FROM x",
+        ],
+        "usage_invalid_value",
+        "--since",
+        "--since \"1 fortnight\" is not a duration, such as 15m, 24h, 7d or PT1H",
+    ),
+    (
+        &["--json", "query", "--platform", "elastic", "  \n "],
+        "usage_invalid_value",
+        "QUERY",
+        "the query is empty",
+    ),
+    (
+        &[
+            "--json",
+            "query",
+            "--platform",
+            "elastic",
+            "--tenant",
+            "soc",
+            "--tenant",
+            "all",
+            "FROM x",
+        ],
+        "usage_invalid_value",
+        "--tenant",
+        "--tenant all already selects every tenant; drop the other names",
+    ),
+];
+
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn calls_that_cannot_run_are_refused_with_the_value_at_fault() {
     let (_scratch, ws) = workspace(&tenant("soc", "http://127.0.0.1:9"));
-    let cases: &[(&[&str], &str, &str, &str)] = &[
-        (
-            &["--json", "query", "--platform", "elastic"],
-            "usage_invalid_value",
-            "QUERY",
-            "give exactly one query: QUERY (or - for stdin), --query-file, --rule or --file",
-        ),
-        (
-            &[
-                "--json",
-                "query",
-                "--platform",
-                "elastic",
-                "--rule",
-                "r",
-                "FROM x",
-            ],
-            "usage_invalid_value",
-            "--rule",
-            "QUERY and --rule cannot be combined: give one query",
-        ),
-        (
-            &[
-                "--json",
-                "query",
-                "--platform",
-                "elastic",
-                "--file",
-                "r.yaml",
-            ],
-            "usage_invalid_value",
-            "--file",
-            "no rule file at r.yaml",
-        ),
-        (
-            &[
-                "--json",
-                "query",
-                "--platform",
-                "elastic",
-                "--limit",
-                "5001",
-                "FROM x",
-            ],
-            "usage_invalid_value",
-            "--limit",
-            "--limit must be between 1 and 5000",
-        ),
-        (
-            &[
-                "--json",
-                "query",
-                "--platform",
-                "elastic",
-                "--timeout",
-                "0",
-                "FROM x",
-            ],
-            "usage_invalid_value",
-            "--timeout",
-            "--timeout must be positive",
-        ),
-        (
-            &[
-                "--json",
-                "query",
-                "--platform",
-                "elastic",
-                "--since",
-                "1h",
-                "--from",
-                "2026-01-01",
-                "FROM x",
-            ],
-            "usage_invalid_value",
-            "--since",
-            "--since cannot be combined with --from",
-        ),
-        (
-            &[
-                "--json",
-                "query",
-                "--platform",
-                "elastic",
-                "--to",
-                "soon",
-                "FROM x",
-            ],
-            "usage_invalid_value",
-            "--to",
-            "--to \"soon\" is not an ISO-8601 time, such as 2026-10-27T08:00:00Z",
-        ),
-        (
-            &[
-                "--json",
-                "query",
-                "--platform",
-                "elastic",
-                "--since",
-                "1 fortnight",
-                "FROM x",
-            ],
-            "usage_invalid_value",
-            "--since",
-            "--since \"1 fortnight\" is not a duration, such as 15m, 24h, 7d or PT1H",
-        ),
-        (
-            &["--json", "query", "--platform", "elastic", "  \n "],
-            "usage_invalid_value",
-            "QUERY",
-            "the query is empty",
-        ),
-        (
-            &[
-                "--json",
-                "query",
-                "--platform",
-                "elastic",
-                "--tenant",
-                "soc",
-                "--tenant",
-                "all",
-                "FROM x",
-            ],
-            "usage_invalid_value",
-            "--tenant",
-            "--tenant all already selects every tenant; drop the other names",
-        ),
-    ];
+    let cases = REFUSALS_OF_THE_QUERY.iter().chain(REFUSALS_OF_THE_WINDOW);
     for (argv, code, argument, message) in cases {
         let ran = run_at(&ws, argv, &[]);
         assert_eq!(ran.code, 2, "{argv:?}: {}", ran.stdout);

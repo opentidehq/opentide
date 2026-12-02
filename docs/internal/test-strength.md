@@ -145,6 +145,41 @@ killed here nor held elsewhere are followed by file in
 [#1614](https://github.com/opentidehq/opentide/issues/1614), `validate/` and the platform models
 first.
 
+### Re-run for #1614 (2026-12-02)
+
+The code moved a lot after #844, so [#1614](https://github.com/opentidehq/opentide/issues/1614)
+started again from `development` (`fcd706c`, cargo-mutants 27.1.0, `--in-place --cap-lints false
+--timeout 90`, `opentide-workspace`'s own tests, 4 cores, about 30 s a mutant). A whole crate does not fit
+that budget, so it ran what the issue puts first, `opentide-workspace`'s `validate/`:
+
+| Run | Mutants tested | Caught | Missed | Unviable | Score |
+|---|---:|---:|---:|---:|---:|
+| `validate/scope.rs`, `states.rs`, `names.rs`, whole (160) | 160 | 143 | 10 | 7 | 93.5% |
+| The functions of `validate/mod.rs`, `objects.rs` and `annotate.rs` that survived in #844 (stopped after 109 of 401: the first third of the filter's order) | 109 | 102 | 6 | 1 | 94.4% |
+| **Both** | **269** | **245** | **16** | **8** | **93.9%** |
+| Check run, the functions the new tests touch (after them) | 63 | 60 | 3 | 0 | 95.2% |
+
+Of the 16 survivors, **11 are killed** by tests that fail with the mutant, and **5 are equivalent**, each with
+its reason in [`mutants-844.txt`](mutants-844.txt). A second run over the functions the tests touched (63
+mutants: 60 caught, 3 missed) found nothing else to kill: its three survivors are equivalent too.
+
+- Killed: `Scope::has_filter`, `has_file_targets` and `object_types`, a bare `--file` name selecting only
+  files of that name, the `.`/empty target, a folder named like a shard, a linked folder under the state
+  folder, and `plugin_blocks`'s ownership and replacement tests: unit and integration tests in
+  `validate/scope.rs`, `validate/states.rs` and `tests/validate.rs`. `workers` (a core count the runner's
+  machine decides) is now `workers_on(cores, items)`, which a test gives each case.
+- Equivalent: `Scope::full` (it is `default()`), `Scope::has_filter`'s `&&` (a narrowed scope always holds
+  a target or a type), `Scope::names_path`'s `<=` (both branches are the set's membership),
+  `id_uniqueness`'s second `||` (the row and the row it repeats share a UUID), `plugin_blocks`'s code test
+  (no other issue code is reported at a plugin platform's block), and, from the second run, `validate`'s
+  `memo: None` and `stop: None` (each does nothing without the other).
+
+The old list reproduced: every #844 survivor of these functions that the re-run reached survived again,
+with one exception (`scan`'s `>` to `<`, since held by another test), so the list's per-file counts in
+[#1614](https://github.com/opentidehq/opentide/issues/1614) still stand for the files **not** re-run:
+`validate/mod.rs`, `objects.rs` and `annotate.rs` beyond the part above, and the platform models,
+the rest of `opentide-workspace`, and `opentide-schema`.
+
 ### Running it again
 
 By hand, for a crate or for what a change touches (settings in `.cargo/mutants.toml`):

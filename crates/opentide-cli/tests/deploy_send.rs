@@ -5136,30 +5136,38 @@ type Case = (&'static str, Setup, Vec<(String, String)>);
 
 /// Each platform's tenant setup and one rule it deploys, for
 /// `a_tenant_failing_before_any_rule_leaves_each_of_its_rules_not_attempted`.
-#[expect(clippy::too_many_lines, reason = "one row per platform, as a table")]
 fn first_request_cases() -> Vec<Case> {
-    let fixture = |file: &str| {
-        let text = std::fs::read_to_string(repo().join(format!(
-            "tests/golden/fixtures/deploy-tenants/objects/rules/{file}"
-        )))
-        .unwrap();
-        vec![(file.to_owned(), text)]
-    };
-    let own = |platform: &str, block: &str| {
-        vec![(
-            format!("{platform}.yaml"),
-            rule(
-                &format!("{platform} rule"),
-                "00000000-0000-4000-8099-000000000901",
-                "A rule.",
-                block,
-            ),
-        )]
-    };
-    let secops = std::fs::read_to_string(
-        repo().join("tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml"),
-    )
+    let mut cases = first_request_cases_of_the_first_platforms();
+    cases.extend(first_request_cases_of_the_middle_platforms());
+    cases.extend(first_request_cases_of_the_last_platforms());
+    cases
+}
+
+/// The rule file `file` of the `deploy-tenants` fixture.
+fn deploy_tenants_rule(file: &str) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(repo().join(format!(
+        "tests/golden/fixtures/deploy-tenants/objects/rules/{file}"
+    )))
     .unwrap();
+    vec![(file.to_owned(), text)]
+}
+
+/// A rule of `platform` with the configuration `block`.
+fn own_platform_rule(platform: &str, block: &str) -> Vec<(String, String)> {
+    vec![(
+        format!("{platform}.yaml"),
+        rule(
+            &format!("{platform} rule"),
+            "00000000-0000-4000-8099-000000000901",
+            "A rule.",
+            block,
+        ),
+    )]
+}
+
+/// Sentinel to HarfangLab.
+fn first_request_cases_of_the_first_platforms() -> Vec<Case> {
+    let fixture = deploy_tenants_rule;
     vec![
         (
             "sentinel",
@@ -5199,6 +5207,14 @@ fn first_request_cases() -> Vec<Case> {
             },
             fixture("harfanglab-a-sigma.yaml"),
         ),
+    ]
+}
+
+/// Carbon Black Cloud to Sysdig.
+fn first_request_cases_of_the_middle_platforms() -> Vec<Case> {
+    let fixture = deploy_tenants_rule;
+    let own = own_platform_rule;
+    vec![
         (
             "carbon_black_cloud",
             |credential, address| {
@@ -5229,6 +5245,17 @@ fn first_request_cases() -> Vec<Case> {
             },
             fixture("sysdig-a-create.yaml"),
         ),
+    ]
+}
+
+/// Bitdefender to Google SecOps.
+fn first_request_cases_of_the_last_platforms() -> Vec<Case> {
+    let own = own_platform_rule;
+    let secops = std::fs::read_to_string(
+        repo().join("tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml"),
+    )
+    .unwrap();
+    vec![
         (
             "bitdefender",
             |credential, address| format!("url = \"{address}\"\napi_key = \"{credential}\"\n"),

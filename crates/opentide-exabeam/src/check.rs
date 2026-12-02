@@ -539,6 +539,10 @@ impl std::fmt::Display for Re2Refusal {
 /// - `\Q…\E` quotes its text in RE2;
 /// - RE2 refuses a repetition of a repetition (`a**`, `a{2}{3}`), a count
 ///   above 1000, and a flag other than `i`, `m`, `s`, `U`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
+)]
 fn re2_rewrite(pattern: &str) -> Result<String, Re2Refusal> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len() + 8);
@@ -1301,6 +1305,10 @@ impl<'a> Walk<'a> {
         end + rest.len() - rest.trim_start_matches(char::is_whitespace).len()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
+    )]
     fn enter(&mut self, node: &SyntaxNode, depth: usize) {
         let kind = node.kind();
         let (start, end) = node_span(node);
@@ -1660,6 +1668,10 @@ impl<'a> Walk<'a> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
+    )]
     fn token(&mut self, token: &SyntaxToken) {
         let kind = token.kind();
         let range = token.text_range();
@@ -2052,6 +2064,10 @@ impl<'a> Walk<'a> {
         note_value(&mut self.values, field, word, s, e);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "kept whole while #1612 moves the Exabeam checks onto the tree; split there"
+    )]
     fn leave(&mut self, frame: Frame<'a>) {
         if frame.kind == K::ForeachStatement {
             self.in_foreach = self.in_foreach.saturating_sub(1);

@@ -2537,16 +2537,9 @@ fn preview_answer(preview: &Preview) -> (Vec<String>, String) {
     (errors, preview_id)
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-async fn kuery_preview(
-    client: &Client,
-    cx: TenantContext<'_>,
-    request: &QueryRequest,
-    indices: &str,
-    tenant: &str,
-) -> Result<QueryOutcome, ConnectorError> {
-    let alerts = (request.limit.saturating_add(1)).min(MAX_PREVIEW_ALERTS);
-    let seconds = request.window.seconds();
+/// The rule a KQL preview runs: *request*'s query over *indices* (or its
+/// data view), for the *seconds* of its window, raising at most *alerts*.
+fn preview_payload(request: &QueryRequest, indices: &str, alerts: usize, seconds: i64) -> Object {
     let mut payload = Object::new();
     payload.insert("type".into(), "query".into());
     payload.insert("language".into(), "kuery".into());
@@ -2577,6 +2570,35 @@ async fn kuery_preview(
             );
         }
     }
+    payload
+}
+
+/// The rows of the alerts a preview raised: each without its `kibana.` and
+/// `signal.` fields.
+fn preview_rows(raised: &Hits) -> Vec<Json> {
+    hit_rows(raised)
+        .into_iter()
+        .map(|row| match row {
+            Json::Object(row) => Json::Object(
+                row.into_iter()
+                    .filter(|(key, _)| !key.starts_with("kibana.") && !key.starts_with("signal."))
+                    .collect(),
+            ),
+            other => other,
+        })
+        .collect()
+}
+
+async fn kuery_preview(
+    client: &Client,
+    cx: TenantContext<'_>,
+    request: &QueryRequest,
+    indices: &str,
+    tenant: &str,
+) -> Result<QueryOutcome, ConnectorError> {
+    let alerts = (request.limit.saturating_add(1)).min(MAX_PREVIEW_ALERTS);
+    let seconds = request.window.seconds();
+    let payload = preview_payload(request, indices, alerts, seconds);
     let answer = client
         .preview_rule(cx, &Json::Object(payload), 1, &utc_z(request.window.end))
         .await?;
@@ -2637,17 +2659,7 @@ async fn kuery_preview(
     } else {
         body::<SearchAnswer>(&found, tenant, "preview alerts")?.hits
     };
-    let rows: Vec<Json> = hit_rows(&raised)
-        .into_iter()
-        .map(|row| match row {
-            Json::Object(row) => Json::Object(
-                row.into_iter()
-                    .filter(|(key, _)| !key.starts_with("kibana.") && !key.starts_with("signal."))
-                    .collect(),
-            ),
-            other => other,
-        })
-        .collect();
+    let rows = preview_rows(&raised);
     let mut warnings = vec![
         "KQL runs only inside Kibana rules: the rows are the alerts a rule preview raised"
             .to_owned(),

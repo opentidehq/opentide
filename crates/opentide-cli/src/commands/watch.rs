@@ -125,12 +125,98 @@ pub fn live_lines(
     out
 }
 
+/// The watcher over the workspace's object folders, and how to name them.
+fn build_watcher<'a>(
+    workspace: opentide_workspace::Workspace,
+    args: &Args,
+    cx: &Context<'_>,
+) -> (Watcher<'a, WorkspaceValidate<'a>>, String) {
+    let mut validate = WorkspaceValidate::new(workspace, args.selection.clone());
+    validate.check = args.check;
+    validate.strict = args.strict;
+    validate.queries = args.queries.unwrap_or_default();
+    validate.query_check = Some(&EngineQueries);
+    validate.platform_configurations = crate::plugins::configurations();
+    validate.compile_check = Some(&opentide_compile::validate::Compilers);
+    let roots: Vec<PathBuf> = validate
+        .roots()
+        .into_iter()
+        .filter(|root| root.is_dir())
+        .collect();
+    let watching = shown(&roots, cx.cwd);
+    let watcher = Watcher::new(
+        &OsFs,
+        roots,
+        validate,
+        args.strict,
+        args.selection.is_empty(),
+        STRICT_EXEMPT_WARNINGS,
+    )
+    // `--strict` fails a full run that finds no object, as one run does.
+    .requiring_objects(
+        args.strict && !args.allow_empty && args.selection.is_empty() && args.check.is_none(),
+    );
+    (watcher, watching)
+}
+
+/// What one pass writes: the redrawn live view (`human`) or its frames and
+/// outcome line, and in the live view the rows drawn so far.
+fn pass_text(
+    pass: &WatchRun,
+    watching: &str,
+    terminal: &super::Terminal,
+    frames: &crate::render::codeframe::Frames,
+    drawn: &mut usize,
+) -> String {
+    let human = terminal.mode == Mode::Human;
+    let shown: Vec<Diagnostic> = if human {
+        &pass.diagnostics
+    } else {
+        &pass.found
+    }
+    .iter()
+    .map(diagnostic)
+    .filter(|item| !terminal.quiet || item.severity == crate::render::diagnostic::Severity::Error)
+    .collect();
+    let outcome = outcome_text(kind(pass), &describe(pass));
+    if human {
+        let mut sources = SourceFiles::default();
+        let mut lines = Vec::new();
+        for item in crate::render::diagnostic::sort_diagnostics(&shown) {
+            lines.extend(frames.diagnostic_lines(item, &mut sources, None));
+            lines.push(Text::default());
+        }
+        let (width, height) = terminal_size::terminal_size()
+            .map_or((terminal.width.unwrap_or(80), 24), |(w, h)| {
+                (usize::from(w.0), usize::from(h.0))
+            });
+        let clock = jiff::Zoned::now().strftime("%H:%M:%S").to_string();
+        let footer = Text::styled(&footer(watching, pass, &clock), &Style::new().dimmed());
+        let lines = live_lines(&lines, outcome, footer, width, height);
+        let mut text = String::new();
+        if *drawn > 0 {
+            text.push_str(&format!("\x1b[{drawn}A\r\x1b[J"));
+        }
+        *drawn = 0;
+        for mut line in lines {
+            line.expand_tabs();
+            *drawn += line.cell_len().div_ceil(width.max(1)).max(1);
+            text.push_str(&line.render(terminal.stdout.colour, frames.links));
+            text.push('\n');
+        }
+        text
+    } else {
+        let mut text = frames.render(&shown, &mut SourceFiles::default(), false);
+        text.push_str(&terminal.stdout.line(&outcome));
+        text
+    }
+}
+
 /// Runs the watch until `stop` says so; the exit code.
 ///
 /// # Errors
 ///
 /// stdout cannot be written.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn run(
     args: &Args,
     cx: &Context<'_>,
@@ -154,31 +240,7 @@ pub fn run(
             return Ok(1);
         }
     };
-    let mut validate = WorkspaceValidate::new(workspace, args.selection.clone());
-    validate.check = args.check;
-    validate.strict = args.strict;
-    validate.queries = args.queries.unwrap_or_default();
-    validate.query_check = Some(&EngineQueries);
-    validate.platform_configurations = crate::plugins::configurations();
-    validate.compile_check = Some(&opentide_compile::validate::Compilers);
-    let roots: Vec<PathBuf> = validate
-        .roots()
-        .into_iter()
-        .filter(|root| root.is_dir())
-        .collect();
-    let watching = shown(&roots, cx.cwd);
-    let mut watcher = Watcher::new(
-        &OsFs,
-        roots,
-        validate,
-        args.strict,
-        args.selection.is_empty(),
-        STRICT_EXEMPT_WARNINGS,
-    )
-    // `--strict` fails a full run that finds no object, as one run does.
-    .requiring_objects(
-        args.strict && !args.allow_empty && args.selection.is_empty() && args.check.is_none(),
-    );
+    let (mut watcher, watching) = build_watcher(workspace, args, cx);
     let frames = terminal.frames(cx.cwd, cx.env);
     let human = terminal.mode == Mode::Human;
     let mut drawn = 0usize;
@@ -191,49 +253,7 @@ pub fn run(
             if failure.borrow().is_some() {
                 return;
             }
-            let shown: Vec<Diagnostic> = if human {
-                &pass.diagnostics
-            } else {
-                &pass.found
-            }
-            .iter()
-            .map(diagnostic)
-            .filter(|item| {
-                !terminal.quiet || item.severity == crate::render::diagnostic::Severity::Error
-            })
-            .collect();
-            let outcome = outcome_text(kind(pass), &describe(pass));
-            let text = if human {
-                let mut sources = SourceFiles::default();
-                let mut lines = Vec::new();
-                for item in crate::render::diagnostic::sort_diagnostics(&shown) {
-                    lines.extend(frames.diagnostic_lines(item, &mut sources, None));
-                    lines.push(Text::default());
-                }
-                let (width, height) = terminal_size::terminal_size()
-                    .map_or((terminal.width.unwrap_or(80), 24), |(w, h)| {
-                        (usize::from(w.0), usize::from(h.0))
-                    });
-                let clock = jiff::Zoned::now().strftime("%H:%M:%S").to_string();
-                let footer = Text::styled(&footer(&watching, pass, &clock), &Style::new().dimmed());
-                let lines = live_lines(&lines, outcome, footer, width, height);
-                let mut text = String::new();
-                if drawn > 0 {
-                    text.push_str(&format!("\x1b[{drawn}A\r\x1b[J"));
-                }
-                drawn = 0;
-                for mut line in lines {
-                    line.expand_tabs();
-                    drawn += line.cell_len().div_ceil(width.max(1)).max(1);
-                    text.push_str(&line.render(terminal.stdout.colour, frames.links));
-                    text.push('\n');
-                }
-                text
-            } else {
-                let mut text = frames.render(&shown, &mut SourceFiles::default(), false);
-                text.push_str(&terminal.stdout.line(&outcome));
-                text
-            };
+            let text = pass_text(pass, &watching, terminal, &frames, &mut drawn);
             if let Err(error) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
                 *failure.borrow_mut() = Some(error);
             }

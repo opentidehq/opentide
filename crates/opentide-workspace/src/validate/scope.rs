@@ -415,4 +415,51 @@ mod tests {
         assert!(!uuid.includes_object(&fs, "u", "threat", Path::new("/w/a.yaml")));
         assert_eq!(uuid.targets(), vec!["u".to_owned()]);
     }
+
+    #[test]
+    fn the_filter_questions_tell_a_full_scope_from_each_narrowing() {
+        let full = Scope::full();
+        assert!(full.is_full());
+        assert!(!full.has_filter());
+        assert!(!full.has_file_targets());
+        assert!(!full.has_targets());
+        let by_file = scope(&["a.yaml"], &[], &[]);
+        assert!(by_file.has_filter() && by_file.has_file_targets() && by_file.has_targets());
+        let by_uuid = scope(&[], &["u"], &[]);
+        assert!(by_uuid.has_filter() && by_uuid.has_targets());
+        assert!(!by_uuid.has_file_targets());
+        let by_type = scope(&[], &[], &["rule"]);
+        assert!(by_type.has_filter());
+        assert!(!by_type.has_targets() && !by_type.has_file_targets());
+        assert_eq!(by_type.object_types(), vec!["rule".to_owned()]);
+    }
+
+    #[test]
+    fn a_bare_name_selects_only_files_of_that_name() {
+        let fs = MemoryFs::new();
+        let bare = scope(&["x.yaml"], &[], &[]);
+        assert!(!bare.includes_object(&fs, "u", "rule", Path::new("/w/rules/y.yaml")));
+        assert!(!bare.matches_file(&fs, Path::new("/w/rules/y.yaml")));
+        assert!(bare.matches_file(&fs, Path::new("/w/rules/x.yaml")));
+        // A path with no file name (a root) is selected by no bare name.
+        assert!(!bare.matches_file(&fs, Path::new("/")));
+    }
+
+    /// `.` and an empty target name no path: they select nothing, and they
+    /// are not reported as a path that is missing on disk.
+    #[test]
+    fn a_dot_or_an_empty_target_is_no_path() {
+        let fs = MemoryFs::new();
+        for target in [".", "", "  "] {
+            let dot = scope(&[target], &[], &[]);
+            assert!(dot.missing_file_targets(&fs).is_empty(), "{target:?}");
+            assert!(!dot.matches_file(&fs, Path::new("/w")), "{target:?}");
+        }
+        // A path that is not there is missing, and a bare name is not.
+        let gone = scope(&["rules/x.yaml", "x.yaml"], &[], &[]);
+        assert_eq!(
+            gone.missing_file_targets(&fs),
+            vec!["rules/x.yaml".to_owned()]
+        );
+    }
 }

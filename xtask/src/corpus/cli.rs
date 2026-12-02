@@ -577,7 +577,6 @@ fn run_rust(root: &Path, args: &[String]) -> Result<serde_json::Value> {
     })
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn faults_command(args: &FaultsArgs) -> Result<u8> {
     let parsed = args.resolve();
     let catalogue = load_catalogue(&parsed.catalogue)?;
@@ -617,26 +616,7 @@ fn faults_command(args: &FaultsArgs) -> Result<u8> {
         .collect();
     let base_dir = scratch.join("_base");
     write_workspace(&base, &base_dir)?;
-    for (command, env) in &commands {
-        let mut env = env.clone();
-        env.entry("XDG_STATE_HOME".to_string())
-            .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
-        let document = run_oracle(&bin, &base_dir, command, &env)?;
-        require_run(
-            &document,
-            command,
-            object_files(&base),
-            &format!("the clean base under {command:?}"),
-        )?;
-        let found = faults::findings(&document, &base_dir.to_string_lossy())?;
-        if !found.is_empty() {
-            bail!(
-                "the clean base workspace has {} finding(s) under {command:?}, first: {:?}",
-                found.len(),
-                found[0]
-            );
-        }
-    }
+    check_clean_base(&bin, &base, &base_dir, &scratch, &commands)?;
     let mut verdicts: Vec<(Verdict, Vec<String>)> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     for outcome in crate::parallel::in_order_on(parsed.jobs, &kinds, |kind| {
@@ -660,7 +640,59 @@ fn faults_command(args: &FaultsArgs) -> Result<u8> {
         .iter()
         .filter(|(v, _)| !v.problems.is_empty())
         .collect();
-    for (verdict, _) in &verdicts {
+    print_verdicts(&verdicts, &errors);
+    if let Some(report) = &parsed.report {
+        write_verdicts_report(report, &verdicts)?;
+    }
+    println!(
+        "corpus faults: {} kinds, {} passed, {} failed, {} could not run, in {:.1} s against {}",
+        kinds.len(),
+        verdicts.len() - failed.len(),
+        failed.len(),
+        errors.len(),
+        started.elapsed().as_secs_f64(),
+        catalogue.oracle
+    );
+    if !errors.is_empty() {
+        return Ok(2);
+    }
+    Ok(u8::from(!failed.is_empty()))
+}
+
+/// The clean base must be clean under every command the kinds use.
+fn check_clean_base(
+    bin: &Path,
+    base: &Workspace,
+    base_dir: &Path,
+    scratch: &Path,
+    commands: &BTreeSet<(Vec<String>, BTreeMap<String, String>)>,
+) -> Result<()> {
+    for (command, env) in commands {
+        let mut env = env.clone();
+        env.entry("XDG_STATE_HOME".to_string())
+            .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
+        let document = run_oracle(bin, base_dir, command, &env)?;
+        require_run(
+            &document,
+            command,
+            object_files(base),
+            &format!("the clean base under {command:?}"),
+        )?;
+        let found = faults::findings(&document, &base_dir.to_string_lossy())?;
+        if !found.is_empty() {
+            bail!(
+                "the clean base workspace has {} finding(s) under {command:?}, first: {:?}",
+                found.len(),
+                found[0]
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Prints one line per verdict (its problems under it) and per error.
+fn print_verdicts(verdicts: &[(Verdict, Vec<String>)], errors: &[String]) {
+    for (verdict, _) in verdicts {
         let status = if verdict.problems.is_empty() {
             "ok  "
         } else {
@@ -676,38 +708,27 @@ fn faults_command(args: &FaultsArgs) -> Result<u8> {
             println!("       - {problem}");
         }
     }
-    for error in &errors {
+    for error in errors {
         println!("ERR  {error}");
     }
-    if let Some(report) = &parsed.report {
-        let json: Vec<serde_json::Value> = verdicts
-            .iter()
-            .map(|(v, targets)| {
-                serde_json::json!({
-                    "id": v.id,
-                    "ok": v.problems.is_empty(),
-                    "problems": v.problems,
-                    "reported": v.reported,
-                    "targets": targets,
-                })
+}
+
+/// Writes the verdicts as JSON to `report`.
+fn write_verdicts_report(report: &Path, verdicts: &[(Verdict, Vec<String>)]) -> Result<()> {
+    let json: Vec<serde_json::Value> = verdicts
+        .iter()
+        .map(|(v, targets)| {
+            serde_json::json!({
+                "id": v.id,
+                "ok": v.problems.is_empty(),
+                "problems": v.problems,
+                "reported": v.reported,
+                "targets": targets,
             })
-            .collect();
-        std::fs::write(report, serde_json::to_string_pretty(&json)? + "\n")
-            .with_context(|| format!("cannot write {}", report.display()))?;
-    }
-    println!(
-        "corpus faults: {} kinds, {} passed, {} failed, {} could not run, in {:.1} s against {}",
-        kinds.len(),
-        verdicts.len() - failed.len(),
-        failed.len(),
-        errors.len(),
-        started.elapsed().as_secs_f64(),
-        catalogue.oracle
-    );
-    if !errors.is_empty() {
-        return Ok(2);
-    }
-    Ok(u8::from(!failed.is_empty()))
+        })
+        .collect();
+    std::fs::write(report, serde_json::to_string_pretty(&json)? + "\n")
+        .with_context(|| format!("cannot write {}", report.display()))
 }
 
 fn run_kind(
@@ -784,7 +805,6 @@ fn rust_check(parsed: &FaultArgs, catalogue: &Catalogue) -> Result<u8> {
 /// reports query findings for, the Rust `validate` with the query engines
 /// against the oracle, and the kinds lint's queries check reports, the Rust
 /// `lint` against the oracle's, finding for finding ([`queries`]).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn queries_check(parsed: &FaultArgs, catalogue: &Catalogue, ids: &BTreeSet<String>) -> Result<u8> {
     let bin = oracle_bin(parsed.oracle.as_deref());
     check_oracle_version(&bin, &catalogue.oracle)?;
@@ -799,93 +819,7 @@ fn queries_check(parsed: &FaultArgs, catalogue: &Catalogue, ids: &BTreeSet<Strin
         let kind = catalogue
             .kind(id)
             .with_context(|| format!("no fault kind `{id}` in the catalogue"))?;
-        let mut workspace = base.clone();
-        let targets = faults::select(&workspace, kind, &BTreeSet::new())?;
-        faults::apply(&mut workspace, kind, &targets)?;
-        let dir = scratch.join(&kind.id);
-        write_workspace(&workspace, &dir)?;
-        let dir = std::fs::canonicalize(&dir)
-            .with_context(|| format!("cannot resolve {}", dir.display()))?;
-        let mut env = kind.env.clone();
-        env.entry("XDG_STATE_HOME".to_string())
-            .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
-        let document = run_oracle(&bin, &dir, &kind.command, &env)?;
-        let lint = queries::is_lint_kind(kind);
-        let (oracle, oracle_count, rust, rust_count, crowdstrike, yara) = if lint {
-            // lint counts no queries: its findings are compared, every key.
-            let oracle = queries::lint_findings(&document);
-            let rust = queries::rust_lint(&dir, &kind.command)?;
-            (oracle, json!(null), rust, json!(null), 0, 0)
-        } else {
-            let (oracle, oracle_count) = queries::engine_findings(&document["report"]);
-            let (rust_report, crowdstrike, yara) = queries::rust_report(&dir, &kind.command)?;
-            let (rust, rust_count) = queries::engine_findings(&rust_report);
-            (oracle, oracle_count, rust, rust_count, crowdstrike, yara)
-        };
-        let mut problems = Vec::new();
-        let mut approved = 0usize;
-        for difference in queries::differences(&oracle, &rust) {
-            let (oracle, rust) = (&difference["oracle"], &difference["rust"]);
-            let (oracle, rust) = (
-                (!oracle.is_null()).then_some(oracle),
-                (!rust.is_null()).then_some(rust),
-            );
-            if let Some(rule) = queries::approved(oracle, rust) {
-                used.insert(rule);
-                approved += 1;
-                continue;
-            }
-            problems.push(format!(
-                "finding differs:\n         oracle: {}\n         rust:   {}",
-                difference["oracle"], difference["rust"]
-            ));
-        }
-        if oracle_count != rust_count {
-            let (oracle, rust) =
-                super::approved::queries_checked(&oracle_count, &rust_count, crowdstrike, yara, 0);
-            let counted = super::approved::crowdstrike_cql(Some(&oracle), Some(&rust), &[]);
-            if counted {
-                approved += 1;
-            } else {
-                problems.push(format!(
-                    "queries checked: oracle {oracle_count}, rust {rust_count} \
-                     ({crowdstrike} CrowdStrike, {yara} YARA)"
-                ));
-            }
-        }
-        // Not vacuous: the kind's codes are among the findings compared.
-        for code in kind.codes.iter().filter(|code| {
-            if lint {
-                queries::is_lint_query_code(code)
-            } else {
-                queries::is_engine_code(code)
-            }
-        }) {
-            if !oracle.iter().any(|item| item["code"] == code.as_str()) {
-                problems.push(format!(
-                    "the oracle reports no `{code}` from the queries check"
-                ));
-            }
-        }
-        let status = if problems.is_empty() { "ok  " } else { "FAIL" };
-        let compared = if lint {
-            "lint".to_owned()
-        } else {
-            format!("{oracle_count} queries")
-        };
-        println!(
-            "{status} {id:<48} {} finding(s), {compared} compared{}",
-            oracle.len(),
-            if approved > 0 {
-                format!(", {approved} approved difference(s)")
-            } else {
-                String::new()
-            }
-        );
-        for problem in &problems {
-            println!("       - {problem}");
-        }
-        if !problems.is_empty() {
+        if !check_query_kind(&bin, &base, &scratch, id, kind, &mut used)? {
             failed += 1;
         }
     }
@@ -912,6 +846,105 @@ fn queries_check(parsed: &FaultArgs, catalogue: &Catalogue, ids: &BTreeSet<Strin
         catalogue.oracle
     );
     Ok(u8::from(failed > 0 || stale > 0))
+}
+
+/// One query kind against the oracle: prints its line and problems; true
+/// when it passed. The approved rules it used are added to `used`.
+fn check_query_kind(
+    bin: &Path,
+    base: &Workspace,
+    scratch: &Path,
+    id: &str,
+    kind: &Kind,
+    used: &mut BTreeSet<&'static str>,
+) -> Result<bool> {
+    let mut workspace = base.clone();
+    let targets = faults::select(&workspace, kind, &BTreeSet::new())?;
+    faults::apply(&mut workspace, kind, &targets)?;
+    let dir = scratch.join(&kind.id);
+    write_workspace(&workspace, &dir)?;
+    let dir =
+        std::fs::canonicalize(&dir).with_context(|| format!("cannot resolve {}", dir.display()))?;
+    let mut env = kind.env.clone();
+    env.entry("XDG_STATE_HOME".to_string())
+        .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
+    let document = run_oracle(bin, &dir, &kind.command, &env)?;
+    let lint = queries::is_lint_kind(kind);
+    let (oracle, oracle_count, rust, rust_count, crowdstrike, yara) = if lint {
+        // lint counts no queries: its findings are compared, every key.
+        let oracle = queries::lint_findings(&document);
+        let rust = queries::rust_lint(&dir, &kind.command)?;
+        (oracle, json!(null), rust, json!(null), 0, 0)
+    } else {
+        let (oracle, oracle_count) = queries::engine_findings(&document["report"]);
+        let (rust_report, crowdstrike, yara) = queries::rust_report(&dir, &kind.command)?;
+        let (rust, rust_count) = queries::engine_findings(&rust_report);
+        (oracle, oracle_count, rust, rust_count, crowdstrike, yara)
+    };
+    let mut problems = Vec::new();
+    let mut approved = 0usize;
+    for difference in queries::differences(&oracle, &rust) {
+        let (oracle, rust) = (&difference["oracle"], &difference["rust"]);
+        let (oracle, rust) = (
+            (!oracle.is_null()).then_some(oracle),
+            (!rust.is_null()).then_some(rust),
+        );
+        if let Some(rule) = queries::approved(oracle, rust) {
+            used.insert(rule);
+            approved += 1;
+            continue;
+        }
+        problems.push(format!(
+            "finding differs:\n         oracle: {}\n         rust:   {}",
+            difference["oracle"], difference["rust"]
+        ));
+    }
+    if oracle_count != rust_count {
+        let (oracle, rust) =
+            super::approved::queries_checked(&oracle_count, &rust_count, crowdstrike, yara, 0);
+        let counted = super::approved::crowdstrike_cql(Some(&oracle), Some(&rust), &[]);
+        if counted {
+            approved += 1;
+        } else {
+            problems.push(format!(
+                "queries checked: oracle {oracle_count}, rust {rust_count} \
+                 ({crowdstrike} CrowdStrike, {yara} YARA)"
+            ));
+        }
+    }
+    // Not vacuous: the kind's codes are among the findings compared.
+    for code in kind.codes.iter().filter(|code| {
+        if lint {
+            queries::is_lint_query_code(code)
+        } else {
+            queries::is_engine_code(code)
+        }
+    }) {
+        if !oracle.iter().any(|item| item["code"] == code.as_str()) {
+            problems.push(format!(
+                "the oracle reports no `{code}` from the queries check"
+            ));
+        }
+    }
+    let status = if problems.is_empty() { "ok  " } else { "FAIL" };
+    let compared = if lint {
+        "lint".to_owned()
+    } else {
+        format!("{oracle_count} queries")
+    };
+    println!(
+        "{status} {id:<48} {} finding(s), {compared} compared{}",
+        oracle.len(),
+        if approved > 0 {
+            format!(", {approved} approved difference(s)")
+        } else {
+            String::new()
+        }
+    );
+    for problem in &problems {
+        println!("       - {problem}");
+    }
+    Ok(problems.is_empty())
 }
 
 /// A configuration folder as [`configuration::rust_findings`] reads it:
@@ -1107,8 +1140,40 @@ fn configuration_check(
 
 /// `faults --check --engine rust`: the object kinds, the Rust object models
 /// against the oracle, finding for finding ([`structural`]).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn structural_check(parsed: &FaultArgs, catalogue: &Catalogue) -> Result<u8> {
+    let ids = structural_ids(parsed, catalogue)?;
+    let bin = oracle_bin(parsed.oracle.as_deref());
+    check_oracle_version(&bin, &catalogue.oracle)?;
+    let base = generate::generate(&catalogue.base.options()?);
+    let guard = Scratch::new("opentide-corpus-structural-", parsed.keep.as_deref())?;
+    let scratch = guard.path.clone();
+    let changelog = std::fs::read_to_string(repo_root().join("CHANGELOG.md"))
+        .context("reading CHANGELOG.md for the approved differences")?;
+    let started = Instant::now();
+    let mut failed = 0usize;
+    check_clean_objects(&base)?;
+    for id in &ids {
+        let kind = catalogue
+            .kind(id)
+            .with_context(|| format!("no fault kind `{id}` in the catalogue"))?;
+        if !check_structural_kind(&bin, &base, &scratch, &changelog, id, kind)? {
+            failed += 1;
+        }
+    }
+    drop(guard);
+    println!(
+        "corpus faults --engine rust: {} object kinds, {} passed, {failed} failed, in {:.1} s \
+         against {}",
+        ids.len(),
+        ids.len() - failed,
+        started.elapsed().as_secs_f64(),
+        catalogue.oracle
+    );
+    Ok(u8::from(failed > 0))
+}
+
+/// The object kinds `--only` names (all of them without it).
+fn structural_ids(parsed: &FaultArgs, catalogue: &Catalogue) -> Result<BTreeSet<String>> {
     let objects: BTreeSet<&str> = structural::kinds().into_iter().collect();
     let mut ids: BTreeSet<String> = BTreeSet::new();
     match &parsed.only {
@@ -1132,16 +1197,11 @@ fn structural_check(parsed: &FaultArgs, catalogue: &Catalogue) -> Result<u8> {
             }
         }
     }
-    let bin = oracle_bin(parsed.oracle.as_deref());
-    check_oracle_version(&bin, &catalogue.oracle)?;
-    let base = generate::generate(&catalogue.base.options()?);
-    let guard = Scratch::new("opentide-corpus-structural-", parsed.keep.as_deref())?;
-    let scratch = guard.path.clone();
-    let changelog = std::fs::read_to_string(repo_root().join("CHANGELOG.md"))
-        .context("reading CHANGELOG.md for the approved differences")?;
-    let started = Instant::now();
-    let mut failed = 0usize;
-    // The clean base: the object models report nothing on any object.
+    Ok(ids)
+}
+
+/// The clean base: the object models report nothing on any object.
+fn check_clean_objects(base: &Workspace) -> Result<()> {
     let mut checked = 0usize;
     for file in &base.files {
         if let Some(found) = structural::check_object(&file.path, file.render().as_bytes()) {
@@ -1160,119 +1220,115 @@ fn structural_check(parsed: &FaultArgs, catalogue: &Catalogue) -> Result<u8> {
         "ok   {:<48} {checked} rules, threats and objectives, no finding",
         "(clean base)"
     );
-    for id in &ids {
-        let kind = catalogue
-            .kind(id)
-            .with_context(|| format!("no fault kind `{id}` in the catalogue"))?;
-        let mut workspace = base.clone();
-        let targets = faults::select(&workspace, kind, &BTreeSet::new())?;
-        let target_paths = faults::apply(&mut workspace, kind, &targets)?;
-        let dir = scratch.join(&kind.id);
-        write_workspace(&workspace, &dir)?;
-        let mut env = kind.env.clone();
-        env.entry("XDG_STATE_HOME".to_string())
-            .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
-        let document = run_oracle(&bin, &dir, &kind.command, &env)?;
-        let mut problems = Vec::new();
-        let mut compared = 0usize;
-        let approved = structural::approved(id);
-        let mut applied = 0usize;
-        let mut quoted = 0usize;
-        for file in &workspace.files {
-            let Some(rust) = structural::check_object(&file.path, file.render().as_bytes()) else {
-                continue;
-            };
-            let rust = structural::comparable(&rust);
-            let oracle = structural::oracle_findings(&document, &file.path);
-            compared += rust.len();
-            if rust != oracle
-                && let Some(approved) = approved
-                && approved.applies(&oracle, &rust)
-            {
-                applied += 1;
-                continue;
-            }
-            // `messages-quote-values`: Rust quotes a value as `"x"`, where
-            // the oracle printed Python's repr, `'x'`; nothing else differs.
-            if configuration::quoting_only(&oracle, &rust) {
-                quoted += 1;
-                continue;
-            }
-            if rust != oracle {
-                problems.push(format!(
-                    "{}:\n         oracle: {}\n         rust:   {}",
-                    file.path,
-                    serde_json::to_string(&oracle)?,
-                    serde_json::to_string(&rust)?
-                ));
-            }
+    Ok(())
+}
+
+/// One object kind against the oracle: prints its line and problems; true
+/// when it passed.
+fn check_structural_kind(
+    bin: &Path,
+    base: &Workspace,
+    scratch: &Path,
+    changelog: &str,
+    id: &str,
+    kind: &Kind,
+) -> Result<bool> {
+    let mut workspace = base.clone();
+    let targets = faults::select(&workspace, kind, &BTreeSet::new())?;
+    let target_paths = faults::apply(&mut workspace, kind, &targets)?;
+    let dir = scratch.join(&kind.id);
+    write_workspace(&workspace, &dir)?;
+    let mut env = kind.env.clone();
+    env.entry("XDG_STATE_HOME".to_string())
+        .or_insert_with(|| scratch.join("_state").to_string_lossy().into_owned());
+    let document = run_oracle(bin, &dir, &kind.command, &env)?;
+    let mut problems = Vec::new();
+    let mut compared = 0usize;
+    let approved = structural::approved(id);
+    let mut applied = 0usize;
+    let mut quoted = 0usize;
+    for file in &workspace.files {
+        let Some(rust) = structural::check_object(&file.path, file.render().as_bytes()) else {
+            continue;
+        };
+        let rust = structural::comparable(&rust);
+        let oracle = structural::oracle_findings(&document, &file.path);
+        compared += rust.len();
+        if rust != oracle
+            && let Some(approved) = approved
+            && approved.applies(&oracle, &rust)
+        {
+            applied += 1;
+            continue;
         }
-        if let Some(approved) = approved {
-            if applied == 0 {
-                problems.push(format!(
-                    "the approved difference applied to no file: it is stale ({})",
-                    approved.reason
-                ));
-            }
-            if !changelog.contains(approved.changelog) {
-                problems.push(format!("CHANGELOG.md has no {:?}", approved.changelog));
-            }
+        // `messages-quote-values`: Rust quotes a value as `"x"`, where
+        // the oracle printed Python's repr, `'x'`; nothing else differs.
+        if configuration::quoting_only(&oracle, &rust) {
+            quoted += 1;
+            continue;
         }
-        if quoted > 0 && !changelog.contains(configuration::QUOTING_CHANGELOG) {
+        if rust != oracle {
             problems.push(format!(
-                "CHANGELOG.md has no {:?}",
-                configuration::QUOTING_CHANGELOG
+                "{}:\n         oracle: {}\n         rust:   {}",
+                file.path,
+                serde_json::to_string(&oracle)?,
+                serde_json::to_string(&rust)?
             ));
         }
-        // Not vacuous: each target carries a finding the two agree on, or the
-        // approved difference; a kind the oracle reports nothing for
-        // (`codes = []`) is checked on targets the model read.
-        for path in target_paths.iter().filter(|_| approved.is_none()) {
-            let file = workspace
-                .files
-                .iter()
-                .find(|file| &file.path == path)
-                .with_context(|| format!("{id}: no target {path}"))?;
-            let Some(rust) = structural::check_object(&file.path, file.render().as_bytes()) else {
-                problems.push(format!("{path}: a target no object model reads"));
-                continue;
-            };
-            if rust.is_empty() && !kind.codes.is_empty() {
-                problems.push(format!("{path}: no finding on a target"));
-            }
+    }
+    if let Some(approved) = approved {
+        if applied == 0 {
+            problems.push(format!(
+                "the approved difference applied to no file: it is stale ({})",
+                approved.reason
+            ));
         }
-        let status = if problems.is_empty() { "ok  " } else { "FAIL" };
-        println!(
-            "{status} {id:<48} {} target(s), {compared} finding(s) compared{}{}",
-            target_paths.len(),
-            if applied > 0 {
-                format!(", {applied} file(s) differ as approved")
-            } else {
-                String::new()
-            },
-            if quoted > 0 {
-                format!(", {quoted} file(s) differ only in quoting")
-            } else {
-                String::new()
-            }
-        );
-        for problem in &problems {
-            println!("       - {problem}");
-        }
-        if !problems.is_empty() {
-            failed += 1;
+        if !changelog.contains(approved.changelog) {
+            problems.push(format!("CHANGELOG.md has no {:?}", approved.changelog));
         }
     }
-    drop(guard);
+    if quoted > 0 && !changelog.contains(configuration::QUOTING_CHANGELOG) {
+        problems.push(format!(
+            "CHANGELOG.md has no {:?}",
+            configuration::QUOTING_CHANGELOG
+        ));
+    }
+    // Not vacuous: each target carries a finding the two agree on, or the
+    // approved difference; a kind the oracle reports nothing for
+    // (`codes = []`) is checked on targets the model read.
+    for path in target_paths.iter().filter(|_| approved.is_none()) {
+        let file = workspace
+            .files
+            .iter()
+            .find(|file| &file.path == path)
+            .with_context(|| format!("{id}: no target {path}"))?;
+        let Some(rust) = structural::check_object(&file.path, file.render().as_bytes()) else {
+            problems.push(format!("{path}: a target no object model reads"));
+            continue;
+        };
+        if rust.is_empty() && !kind.codes.is_empty() {
+            problems.push(format!("{path}: no finding on a target"));
+        }
+    }
+    let status = if problems.is_empty() { "ok  " } else { "FAIL" };
     println!(
-        "corpus faults --engine rust: {} object kinds, {} passed, {failed} failed, in {:.1} s \
-         against {}",
-        ids.len(),
-        ids.len() - failed,
-        started.elapsed().as_secs_f64(),
-        catalogue.oracle
+        "{status} {id:<48} {} target(s), {compared} finding(s) compared{}{}",
+        target_paths.len(),
+        if applied > 0 {
+            format!(", {applied} file(s) differ as approved")
+        } else {
+            String::new()
+        },
+        if quoted > 0 {
+            format!(", {quoted} file(s) differ only in quoting")
+        } else {
+            String::new()
+        }
     );
-    Ok(u8::from(failed > 0))
+    for problem in &problems {
+        println!("       - {problem}");
+    }
+    Ok(problems.is_empty())
 }
 
 /// `DIR.faults.json` beside `DIR` (also for `DIR/`), never inside it.

@@ -17,7 +17,6 @@ use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn initialize_and_analyze_kql() {
     let mut lsp = Lsp::spawn();
     let init = lsp.request(
@@ -112,6 +111,10 @@ fn initialize_and_analyze_kql() {
         "signature must be an object, got {ago}"
     );
 
+    kql_tokens_completion_and_highlight(&mut lsp, kql);
+}
+
+fn kql_tokens_completion_and_highlight(lsp: &mut Lsp, kql: &str) {
     let tokens = lsp.request(
         "textDocument/semanticTokens/full",
         json!({ "textDocument": { "uri": "file:///tmp/sample.kql" } }),
@@ -229,7 +232,6 @@ fn a_cursor_inside_an_escape_in_a_quoted_query_is_answered() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn tide_yaml_pull_diagnostics_and_symbols() {
     let mut lsp = Lsp::spawn();
     let root = repo_root().join("crates/testdata/workspaces/tide_corpus");
@@ -274,6 +276,10 @@ fn tide_yaml_pull_diagnostics_and_symbols() {
         "{symbols}"
     );
 
+    tide_yaml_hover_completion_and_resolve(&mut lsp, &uri, &text);
+}
+
+fn tide_yaml_hover_completion_and_resolve(lsp: &mut Lsp, uri: &str, text: &str) {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "positions in a test document of a few lines"
@@ -288,7 +294,7 @@ fn tide_yaml_pull_diagnostics_and_symbols() {
         (line, col)
     }
 
-    let (dline, dcol) = pos(&text, "description:");
+    let (dline, dcol) = pos(text, "description:");
     let hover = lsp.request(
         "textDocument/hover",
         json!({
@@ -302,7 +308,7 @@ fn tide_yaml_pull_diagnostics_and_symbols() {
         "field hover, got {hover}"
     );
 
-    let (mline, mcol) = pos(&text, "  tlp:");
+    let (mline, mcol) = pos(text, "  tlp:");
     let completion = lsp.request(
         "textDocument/completion",
         json!({
@@ -360,6 +366,10 @@ fn tide_yaml_pull_diagnostics_and_symbols() {
         "a bare item is documented by its label: {bare}"
     );
 
+    tide_yaml_inlay_hints_and_compiled_spl(lsp, uri);
+}
+
+fn tide_yaml_inlay_hints_and_compiled_spl(lsp: &mut Lsp, uri: &str) {
     let inlays = lsp.request(
         "textDocument/inlayHint",
         json!({
@@ -865,7 +875,6 @@ fn yara_rename_across_decomposed_fragments_over_stdio() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn cql_over_stdio() {
     let mut lsp = Lsp::spawn();
     lsp.request("initialize", json!({ "capabilities": {} }));
@@ -930,10 +939,14 @@ fn cql_over_stdio() {
         .unwrap_or_default();
     assert!(data.len() >= 20, "semantic tokens for .cql: {tokens}");
 
+    cql_completion_and_crowdstrike_block(&mut lsp);
+}
+
+fn cql_completion_and_crowdstrike_block(lsp: &mut Lsp) {
     // Completion: Falcon events after `#event_simpleName=`, replacing the
     // prefix typed; the parameters not given yet inside a call.
     let text = "#event_simpleName=Process";
-    published_codes(&mut lsp, "file:///tmp/c1.cql", "cql", text);
+    published_codes(lsp, "file:///tmp/c1.cql", "cql", text);
     let items = lsp.request(
         "textDocument/completion",
         json!({
@@ -952,7 +965,7 @@ fn cql_over_stdio() {
         "{item}"
     );
     let text = "groupBy([aid], ";
-    published_codes(&mut lsp, "file:///tmp/c2.cql", "cql", text);
+    published_codes(lsp, "file:///tmp/c2.cql", "cql", text);
     let items = lsp.request(
         "textDocument/completion",
         json!({
@@ -981,7 +994,7 @@ configurations:
       | groupBi([aid], function=count())
 ";
     let codes = published_codes(
-        &mut lsp,
+        lsp,
         "file:///tmp/objects/rules/crowdstrike-whoami.yaml",
         "yaml",
         rule,
@@ -1032,7 +1045,6 @@ fn labels(items: &[Value]) -> Vec<String> {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn falco_completion_follows_the_cursor_over_stdio() {
     let mut lsp = Lsp::spawn();
     lsp.request("initialize", json!({ "capabilities": {} }));
@@ -1112,9 +1124,13 @@ fn falco_completion_follows_the_cursor_over_stdio() {
         "{l:?}"
     );
 
+    falco_completion_after_an_operator_and_in_the_output(&mut lsp);
+}
+
+fn falco_completion_after_an_operator_and_in_the_output(lsp: &mut Lsp) {
     // After an operator: the field's enumerated values, or nothing.
     let l = labels(&complete_at(
-        &mut lsp,
+        lsp,
         "file:///tmp/objects/rules/c5.yaml",
         "fd.type = ",
         "x",
@@ -1125,7 +1141,7 @@ fn falco_completion_follows_the_cursor_over_stdio() {
         "{l:?}"
     );
     let l = labels(&complete_at(
-        &mut lsp,
+        lsp,
         "file:///tmp/objects/rules/c6.yaml",
         "evt.type = exec",
         "x",
@@ -1136,7 +1152,7 @@ fn falco_completion_follows_the_cursor_over_stdio() {
         "{l:?}"
     );
     let l = labels(&complete_at(
-        &mut lsp,
+        lsp,
         "file:///tmp/objects/rules/c7.yaml",
         "proc.name startswith ",
         "x",
@@ -1146,7 +1162,7 @@ fn falco_completion_follows_the_cursor_over_stdio() {
 
     // Inside a value list: the block's lists first, then the defaults.
     let l = labels(&complete_at(
-        &mut lsp,
+        lsp,
         "file:///tmp/objects/rules/c8.yaml",
         "proc.name in (",
         "x",
@@ -1155,7 +1171,7 @@ fn falco_completion_follows_the_cursor_over_stdio() {
     assert_eq!(l.first().map(String::as_str), Some("my_shells"), "{l:?}");
     assert!(l.contains(&"shell_binaries".to_string()));
     let l = labels(&complete_at(
-        &mut lsp,
+        lsp,
         "file:///tmp/objects/rules/c9.yaml",
         "fd.name startswith anyof (",
         "x",
@@ -1165,7 +1181,7 @@ fn falco_completion_follows_the_cursor_over_stdio() {
 
     // In the output: fields after `%`.
     let items = complete_at(
-        &mut lsp,
+        lsp,
         "file:///tmp/objects/rules/c10.yaml",
         "spawned_process",
         "shell %proc.na",
@@ -1177,7 +1193,7 @@ fn falco_completion_follows_the_cursor_over_stdio() {
         "{l:?}"
     );
     let l = labels(&complete_at(
-        &mut lsp,
+        lsp,
         "file:///tmp/objects/rules/c11.yaml",
         "spawned_process",
         "shell ",
@@ -2715,10 +2731,6 @@ fn token_texts(lsp: &mut Lsp, init: &Value, uri: &str, rule: &str) -> Vec<(Strin
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one rule after another over one server"
-)]
 fn conditions_and_message_templates_have_semantic_tokens_over_stdio() {
     // #1919: a Datadog case condition and `message`, and a Graylog aggregation condition are
     // no query language, so no engine coloured them; the platform model's field syntax does.
@@ -2768,6 +2780,10 @@ configurations:
     // The query is still the Datadog engine's.
     assert!(has("@evt.outcome", "property"), "{found:?}");
 
+    datadog_unicode_and_quoted_messages_have_tokens(&mut lsp, &init);
+}
+
+fn datadog_unicode_and_quoted_messages_have_tokens(lsp: &mut Lsp, init: &Value) {
     // UTF-16 columns after a non-BMP and an accented character, with CRLF line ends.
     let rule = "\
 name: Datadog unicode
@@ -2784,8 +2800,8 @@ configurations:
 ";
     let rule = rule.replace('\n', "\r\n");
     let found = token_texts(
-        &mut lsp,
-        &init,
+        lsp,
+        init,
         "file:///tmp/objects/rules/datadog-unicode.yaml",
         &rule,
     );
@@ -2801,6 +2817,10 @@ configurations:
         "{found:?}"
     );
 
+    datadog_quoted_message_and_graylog_condition_have_tokens(lsp, init);
+}
+
+fn datadog_quoted_message_and_graylog_condition_have_tokens(lsp: &mut Lsp, init: &Value) {
     // A double-quoted message: the escaped quotes of its arguments are one token each.
     let rule = "\
 name: Datadog quoted
@@ -2813,8 +2833,8 @@ configurations:
     message: \"Hi {{@usr.id}} {{#is_match \\\"@a\\\" \\\"b\\\"}}t{{/is_match}}\"
 ";
     let found = token_texts(
-        &mut lsp,
-        &init,
+        lsp,
+        init,
         "file:///tmp/objects/rules/datadog-quoted.yaml",
         rule,
     );
@@ -2839,8 +2859,8 @@ configurations:
       condition: avg(took_ms) > 5 AND NOT count() < 2
 ";
     let found = token_texts(
-        &mut lsp,
-        &init,
+        lsp,
+        init,
         "file:///tmp/objects/rules/graylog-condition.yaml",
         rule,
     );
@@ -2854,7 +2874,6 @@ configurations:
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn cql_in_a_crowdstrike_block_and_hunt_over_stdio() {
     // 0.24.0's "CQL in the editor": the CrowdStrike block's query and a
     // `system: crowdstrike` hunt get CQL's hover, completion, highlighting
@@ -2913,6 +2932,10 @@ configurations:
         "the event filter is highlighted: {decoded:?}"
     );
 
+    crowdstrike_block_completion_and_hunt(&mut lsp);
+}
+
+fn crowdstrike_block_completion_and_hunt(lsp: &mut Lsp) {
     // Completion of a Falcon event inside the block.
     let uri = "file:///tmp/objects/rules/crowdstrike-complete.yaml";
     let rule = "\
@@ -2926,7 +2949,7 @@ configurations:
     query: |
       #event_simpleName=Process
 ";
-    published_codes(&mut lsp, uri, "yaml", rule);
+    published_codes(lsp, uri, "yaml", rule);
     let items = lsp.request(
         "textDocument/completion",
         json!({
@@ -2953,7 +2976,7 @@ response:
       - system: crowdstrike
         query: '#event_simpleName=DnsRequest | groupBi([aid])'
 ";
-    let codes = published_codes(&mut lsp, uri, "yaml", rule);
+    let codes = published_codes(lsp, uri, "yaml", rule);
     assert!(
         codes.iter().any(|c| c == "cql_unknown_function"),
         "the hunt's query is analysed: {codes:?}"

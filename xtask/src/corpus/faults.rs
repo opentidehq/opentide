@@ -654,136 +654,24 @@ fn set_value(file: &mut File, path: &str, node: Yaml) -> Result<()> {
 /// Applies `kind` to the files at `targets` (indexes into `workspace`).
 /// Returns the targets' paths after the kind (a renamed target under its
 /// new path; a deleted one left out).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn apply(workspace: &mut Workspace, kind: &Kind, targets: &[usize]) -> Result<Vec<String>> {
     // `copy_from_partner` reads the targets as they were before the kind.
     let before: Vec<File> = targets
         .iter()
         .map(|&i| workspace.files[i].clone())
         .collect();
-    let mut added = Vec::new();
-    let mut replaced = BTreeSet::new();
-    let mut deleted = BTreeSet::new();
+    let mut extras = Extras::default();
     for (position, &index) in targets.iter().enumerate() {
         for op in &kind.ops {
             let file = &mut workspace.files[index];
-            match op {
-                Op::Set { path, value, raw } => {
-                    let path = expand(path, file, position);
-                    let node = match (value, raw) {
-                        (Some(value), None) => to_yaml(&expand_value(value, file, position)),
-                        (None, Some(raw)) => Yaml::Raw(expand(raw, file, position)),
-                        _ => bail!("fault kind `{}`: set needs value or raw", kind.id),
-                    };
-                    set_value(file, &path, node)?;
-                }
-                Op::Delete { path } => {
-                    let path = expand(path, file, position);
-                    match &mut file.body {
-                        Body::Yaml(doc) => {
-                            if !doc.remove(&path) {
-                                bail!("fault kind `{}`: {} has no `{path}`", kind.id, file.path);
-                            }
-                        }
-                        Body::Text(_) => edit_toml(file, &path, |parent, last| match parent {
-                            toml::Value::Table(t) => t.remove(last).is_some(),
-                            _ => false,
-                        })?,
-                    }
-                }
-                Op::Append { path, value } => {
-                    let path = expand(path, file, position);
-                    let item = to_yaml(&expand_value(value, file, position));
-                    let name = file.path.clone();
-                    let Body::Yaml(doc) = &mut file.body else {
-                        bail!("fault kind `{}`: append needs a YAML file", kind.id);
-                    };
-                    match doc.at_mut(&path, false) {
-                        Some(Yaml::Seq(items)) => items.push(item),
-                        _ => bail!("fault kind `{}`: {name} has no list `{path}`", kind.id),
-                    }
-                }
-                Op::CopyFromPartner { path, from_path } => {
-                    if !before.len().is_multiple_of(2) {
-                        bail!(
-                            "fault kind `{}`: copy_from_partner needs an even count",
-                            kind.id
-                        );
-                    }
-                    if position % 2 == 1 {
-                        continue;
-                    }
-                    let partner = &before[position + 1];
-                    let node = read_path(partner, from_path).with_context(|| {
-                        format!(
-                            "fault kind `{}`: {} has no `{from_path}`",
-                            kind.id, partner.path
-                        )
-                    })?;
-                    let path = expand(path, file, position);
-                    set_value(file, &path, node)?;
-                }
-                Op::Replace { find, with, all } => {
-                    let text = file.render();
-                    let find = expand(find, file, position);
-                    if !text.contains(&find) {
-                        bail!("fault kind `{}`: `{find}` is not in {}", kind.id, file.path);
-                    }
-                    let with = expand(with, file, position);
-                    let replaced = if *all {
-                        text.replace(&find, &with)
-                    } else {
-                        text.replacen(&find, &with, 1)
-                    };
-                    file.body = Body::Text(replaced);
-                }
-                Op::AppendText { text } => {
-                    let mut rendered = file.render();
-                    rendered.push_str(&expand(text, file, position));
-                    file.body = Body::Text(rendered);
-                }
-                Op::Write { text } => file.body = Body::Text(expand(text, file, position)),
-                Op::Rename { to } => file.path = expand(to, file, position),
-                Op::Copy { to } => {
-                    let mut copy = file.clone();
-                    copy.path = expand(to, file, position);
-                    added.push(copy);
-                }
-                Op::DeleteFile => {
-                    deleted.insert(index);
-                }
-                Op::CopyPath { path, from_path } => {
-                    let node = read_path(file, from_path).with_context(|| {
-                        format!(
-                            "fault kind `{}`: {} has no `{from_path}`",
-                            kind.id, file.path
-                        )
-                    })?;
-                    let path = expand(path, file, position);
-                    set_value(file, &path, node)?;
-                }
-                Op::AddFile {
-                    path,
-                    text,
-                    replace,
-                } => {
-                    let path = expand(path, file, position);
-                    if *replace {
-                        replaced.insert(path.clone());
-                    }
-                    if !added.iter().any(|f: &File| f.path == path) {
-                        added.push(File {
-                            path,
-                            family: Family::Other,
-                            platforms: Vec::new(),
-                            tags: vec![format!("fault:{}", kind.id)],
-                            body: Body::Text(expand(text, file, position)),
-                        });
-                    }
-                }
-            }
+            apply_op(op, file, position, index, kind, &before, &mut extras)?;
         }
     }
+    let Extras {
+        added,
+        replaced,
+        deleted,
+    } = extras;
     let target_paths: Vec<String> = targets
         .iter()
         .filter(|i| !deleted.contains(*i))
@@ -813,6 +701,168 @@ pub fn apply(workspace: &mut Workspace, kind: &Kind, targets: &[usize]) -> Resul
         }
     }
     Ok(target_paths)
+}
+
+/// What the ops of a kind add, replace and delete beyond the target files.
+#[derive(Default)]
+struct Extras {
+    added: Vec<File>,
+    replaced: BTreeSet<String>,
+    deleted: BTreeSet<usize>,
+}
+
+/// Applies one op of `kind` to the target `file` (the `position`th target,
+/// at `index` in the workspace).
+fn apply_op(
+    op: &Op,
+    file: &mut File,
+    position: usize,
+    index: usize,
+    kind: &Kind,
+    before: &[File],
+    extras: &mut Extras,
+) -> Result<()> {
+    match op {
+        Op::Set { path, value, raw } => {
+            let path = expand(path, file, position);
+            let node = match (value, raw) {
+                (Some(value), None) => to_yaml(&expand_value(value, file, position)),
+                (None, Some(raw)) => Yaml::Raw(expand(raw, file, position)),
+                _ => bail!("fault kind `{}`: set needs value or raw", kind.id),
+            };
+            set_value(file, &path, node)?;
+        }
+        Op::Delete { path } => {
+            let path = expand(path, file, position);
+            match &mut file.body {
+                Body::Yaml(doc) => {
+                    if !doc.remove(&path) {
+                        bail!("fault kind `{}`: {} has no `{path}`", kind.id, file.path);
+                    }
+                }
+                Body::Text(_) => edit_toml(file, &path, |parent, last| match parent {
+                    toml::Value::Table(t) => t.remove(last).is_some(),
+                    _ => false,
+                })?,
+            }
+        }
+        Op::Append { path, value } => {
+            let path = expand(path, file, position);
+            let item = to_yaml(&expand_value(value, file, position));
+            let name = file.path.clone();
+            let Body::Yaml(doc) = &mut file.body else {
+                bail!("fault kind `{}`: append needs a YAML file", kind.id);
+            };
+            match doc.at_mut(&path, false) {
+                Some(Yaml::Seq(items)) => items.push(item),
+                _ => bail!("fault kind `{}`: {name} has no list `{path}`", kind.id),
+            }
+        }
+        Op::CopyFromPartner { path, from_path } => {
+            copy_from_partner(file, position, kind, before, path, from_path)?;
+        }
+        Op::Replace { find, with, all } => {
+            let text = file.render();
+            let find = expand(find, file, position);
+            if !text.contains(&find) {
+                bail!("fault kind `{}`: `{find}` is not in {}", kind.id, file.path);
+            }
+            let with = expand(with, file, position);
+            let replaced = if *all {
+                text.replace(&find, &with)
+            } else {
+                text.replacen(&find, &with, 1)
+            };
+            file.body = Body::Text(replaced);
+        }
+        Op::AppendText { text } => {
+            let mut rendered = file.render();
+            rendered.push_str(&expand(text, file, position));
+            file.body = Body::Text(rendered);
+        }
+        Op::Write { text } => file.body = Body::Text(expand(text, file, position)),
+        Op::Rename { to } => file.path = expand(to, file, position),
+        Op::Copy { to } => {
+            let mut copy = file.clone();
+            copy.path = expand(to, file, position);
+            extras.added.push(copy);
+        }
+        Op::DeleteFile => {
+            extras.deleted.insert(index);
+        }
+        Op::CopyPath { path, from_path } => {
+            let node = read_path(file, from_path).with_context(|| {
+                format!(
+                    "fault kind `{}`: {} has no `{from_path}`",
+                    kind.id, file.path
+                )
+            })?;
+            let path = expand(path, file, position);
+            set_value(file, &path, node)?;
+        }
+        Op::AddFile {
+            path,
+            text,
+            replace,
+        } => add_file(file, position, kind, path, text, *replace, extras),
+    }
+    Ok(())
+}
+
+/// `copy_from_partner`: the value at `from_path` of the target's partner (the
+/// next target, for every even `position`) at `path` of `file`.
+fn copy_from_partner(
+    file: &mut File,
+    position: usize,
+    kind: &Kind,
+    before: &[File],
+    path: &str,
+    from_path: &str,
+) -> Result<()> {
+    if !before.len().is_multiple_of(2) {
+        bail!(
+            "fault kind `{}`: copy_from_partner needs an even count",
+            kind.id
+        );
+    }
+    if position % 2 == 1 {
+        return Ok(());
+    }
+    let partner = &before[position + 1];
+    let node = read_path(partner, from_path).with_context(|| {
+        format!(
+            "fault kind `{}`: {} has no `{from_path}`",
+            kind.id, partner.path
+        )
+    })?;
+    let path = expand(path, file, position);
+    set_value(file, &path, node)
+}
+
+/// `add_file`: a new file beside the targets (once per path), optionally
+/// replacing a file of that path.
+fn add_file(
+    file: &File,
+    position: usize,
+    kind: &Kind,
+    path: &str,
+    text: &str,
+    replace: bool,
+    extras: &mut Extras,
+) {
+    let path = expand(path, file, position);
+    if replace {
+        extras.replaced.insert(path.clone());
+    }
+    if !extras.added.iter().any(|f: &File| f.path == path) {
+        extras.added.push(File {
+            path,
+            family: Family::Other,
+            platforms: Vec::new(),
+            tags: vec![format!("fault:{}", kind.id)],
+            body: Body::Text(expand(text, file, position)),
+        });
+    }
 }
 
 /// Whether `path` is relative, `/`-separated, and stays inside the root:

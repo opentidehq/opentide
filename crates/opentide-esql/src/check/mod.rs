@@ -40,107 +40,19 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
     if let Some(d) = parse_problem(&tree, source) {
         diagnostics.push(d);
     }
-    let to_range = |span: ByteSpan| range(source, span);
     // One walk for the checks and the highlight (ADR 0014 §5a).
     let walked = walk(&tree.syntax);
     for node in walked.named {
-        for gate in gates::syntax_gates(&node, source) {
-            diagnostics.extend(gate.diagnostic(target, to_range));
-        }
-        if let Some((spacing, span)) = gates::command_spacing(&node, source) {
-            let word = gates::tree_children(&node)
-                .next()
-                .map(|k| element_text(&k, source))
-                .unwrap_or_default();
-            match gates::spacing_gate(word, spacing, span, to_range(span)) {
-                Ok(gate) => diagnostics.extend(gate.diagnostic(target, to_range)),
-                Err(d) => diagnostics.push(*d),
-            }
-        }
-        let kind = node.kind();
-        if kind == K::UNKNOWN_COMMAND {
-            diagnostics.push(unknown_command(&node, source, &mut suggestions));
-        } else if let Some(name) = command_name(&node, source) {
-            if let Some(row) = catalog.command(&name)
-                && let Some(d) = availability(
-                    target,
-                    &display_name(&name),
-                    "command",
-                    row.snapshot_only,
-                    &row.lifecycle(),
-                    row.availability(),
-                    keyword_span(&node),
-                    &to_range,
-                )
-            {
-                diagnostics.push(d);
-            }
-        } else if kind == K::FUNCTION_CALL {
-            if let Some(d) = function_diagnostic(target, &node, source, catalog, &mut suggestions) {
-                diagnostics.push(d);
-            }
-        } else if kind == K::INLINE_CAST {
-            if let Some(d) = cast_diagnostic(target, &node, source, catalog, &mut suggestions) {
-                diagnostics.push(d);
-            }
-        } else if kind == K::QUALIFIED_NAME {
-            if let Some(d) = reserved_name(&node, source) {
-                diagnostics.push(d);
-            }
-        } else if kind == K::STRING {
-            if let Some(d) = string_escape(&node, source) {
-                diagnostics.push(d);
-            }
-        } else if kind == K::LIKE_EXPRESSION {
-            diagnostics.extend(pattern_problems(&node, source));
-        } else if kind == K::SELECTOR {
-            let name = text_of(&node, source);
-            if !matches!(name.to_ascii_lowercase().as_str(), "data" | "failures") {
-                diagnostics.push(Diagnostic::error(
-                    codes::ESQL_PARSE_ERROR,
-                    format!("unknown index selector `::{name}`; Elasticsearch knows `::data` and `::failures`"),
-                    range(source, span_of(&node)),
-                ));
-            }
-        } else if kind == K::QUALIFIED_INTERVAL {
-            // The number; the unit after it.
-            let value = node
-                .children()
-                .find(|v| v.kind() == K::NUMBER)
-                .map(|v| text_of(&v, source));
-            if value.is_some_and(|v| !v.bytes().all(|b| b.is_ascii_digit())) {
-                diagnostics.push(Diagnostic::error(
-                    codes::ESQL_PARSE_ERROR,
-                    "a time span needs a whole number (`90 minutes`, not `1.5 hours`)",
-                    range(source, span_of(&node)),
-                ));
-            }
-        }
+        node_diagnostics(
+            &node,
+            source,
+            target,
+            catalog,
+            &mut suggestions,
+            &mut diagnostics,
+        );
     }
-    // Elasticsearch caps expression depth: 400 until 8.19.16, 9.0-9.2,
-    // 9.3.4, and 9.4.2; 300 from 8.19.17, 9.3.5, 9.4.3, and 9.5.
-    let (depth, deepest) = expression_depth(&tree.syntax);
-    if depth > 300 {
-        let span = deepest.unwrap_or_else(|| span_of(&tree.syntax));
-        let (severity, message) = if depth > 400 {
-            (
-                Severity::Error,
-                format!(
-                    "expressions nest {depth} deep; every Elasticsearch release rejects more than 400 (300 on recent patches). Split the condition"
-                ),
-            )
-        } else {
-            (
-                Severity::Warning,
-                format!(
-                    "expressions nest {depth} deep; Elasticsearch 8.19.17+, 9.3.5+, 9.4.3+, and 9.5 reject more than 300 (earlier releases allow 400)"
-                ),
-            )
-        };
-        let mut d = Diagnostic::error(codes::ESQL_EXPRESSION_DEPTH, message, range(source, span));
-        d.severity = severity;
-        diagnostics.push(d);
-    }
+    diagnostics.extend(depth_diagnostic(&tree.syntax, source));
     // Kibana 9.4 and later add `METADATA _id` themselves (elastic-1.0
     // Advisories), so a declared 9.4+ or Serverless target skips the advisory.
     if !target.is_some_and(|t| t.at_least(StackVersion::new(9, 4)))
@@ -156,6 +68,119 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
     AnalyzeResult {
         diagnostics,
         tokens,
+    }
+}
+
+/// Elasticsearch caps expression depth: 400 until 8.19.16, 9.0-9.2,
+/// 9.3.4, and 9.4.2; 300 from 8.19.17, 9.3.5, 9.4.3, and 9.5.
+fn depth_diagnostic(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
+    let (depth, deepest) = expression_depth(root);
+    if depth <= 300 {
+        return None;
+    }
+    let span = deepest.unwrap_or_else(|| span_of(root));
+    let (severity, message) = if depth > 400 {
+        (
+            Severity::Error,
+            format!(
+                "expressions nest {depth} deep; every Elasticsearch release rejects more than 400 (300 on recent patches). Split the condition"
+            ),
+        )
+    } else {
+        (
+            Severity::Warning,
+            format!(
+                "expressions nest {depth} deep; Elasticsearch 8.19.17+, 9.3.5+, 9.4.3+, and 9.5 reject more than 300 (earlier releases allow 400)"
+            ),
+        )
+    };
+    let mut d = Diagnostic::error(codes::ESQL_EXPRESSION_DEPTH, message, range(source, span));
+    d.severity = severity;
+    Some(d)
+}
+
+/// The checks of one named node of the walk: the version gates, then the
+/// ones its kind has.
+fn node_diagnostics(
+    node: &SyntaxNode,
+    source: &str,
+    target: Option<StackTarget>,
+    catalog: &Catalog,
+    suggestions: &mut Suggestions,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let to_range = |span: ByteSpan| range(source, span);
+    for gate in gates::syntax_gates(node, source) {
+        diagnostics.extend(gate.diagnostic(target, to_range));
+    }
+    if let Some((spacing, span)) = gates::command_spacing(node, source) {
+        let word = gates::tree_children(node)
+            .next()
+            .map(|k| element_text(&k, source))
+            .unwrap_or_default();
+        match gates::spacing_gate(word, spacing, span, to_range(span)) {
+            Ok(gate) => diagnostics.extend(gate.diagnostic(target, to_range)),
+            Err(d) => diagnostics.push(*d),
+        }
+    }
+    let kind = node.kind();
+    if kind == K::UNKNOWN_COMMAND {
+        diagnostics.push(unknown_command(node, source, suggestions));
+    } else if let Some(name) = command_name(node, source) {
+        if let Some(row) = catalog.command(&name)
+            && let Some(d) = availability(
+                target,
+                &display_name(&name),
+                "command",
+                row.snapshot_only,
+                &row.lifecycle(),
+                row.availability(),
+                keyword_span(node),
+                &to_range,
+            )
+        {
+            diagnostics.push(d);
+        }
+    } else if kind == K::FUNCTION_CALL {
+        if let Some(d) = function_diagnostic(target, node, source, catalog, suggestions) {
+            diagnostics.push(d);
+        }
+    } else if kind == K::INLINE_CAST {
+        if let Some(d) = cast_diagnostic(target, node, source, catalog, suggestions) {
+            diagnostics.push(d);
+        }
+    } else if kind == K::QUALIFIED_NAME {
+        if let Some(d) = reserved_name(node, source) {
+            diagnostics.push(d);
+        }
+    } else if kind == K::STRING {
+        if let Some(d) = string_escape(node, source) {
+            diagnostics.push(d);
+        }
+    } else if kind == K::LIKE_EXPRESSION {
+        diagnostics.extend(pattern_problems(node, source));
+    } else if kind == K::SELECTOR {
+        let name = text_of(node, source);
+        if !matches!(name.to_ascii_lowercase().as_str(), "data" | "failures") {
+            diagnostics.push(Diagnostic::error(
+                codes::ESQL_PARSE_ERROR,
+                format!("unknown index selector `::{name}`; Elasticsearch knows `::data` and `::failures`"),
+                range(source, span_of(node)),
+            ));
+        }
+    } else if kind == K::QUALIFIED_INTERVAL {
+        // The number; the unit after it.
+        let value = node
+            .children()
+            .find(|v| v.kind() == K::NUMBER)
+            .map(|v| text_of(&v, source));
+        if value.is_some_and(|v| !v.bytes().all(|b| b.is_ascii_digit())) {
+            diagnostics.push(Diagnostic::error(
+                codes::ESQL_PARSE_ERROR,
+                "a time span needs a whole number (`90 minutes`, not `1.5 hours`)",
+                range(source, span_of(node)),
+            ));
+        }
     }
 }
 
