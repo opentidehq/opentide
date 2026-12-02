@@ -37,7 +37,7 @@ pub const STRUCTURAL: &[(&str, &str)] = &[
     ),
     (
         "schema-validation-reviewed-on-1-0",
-        "a key the revision does not declare (extra_forbidden)",
+        "a key the revision does not declare (`unknown_key`)",
     ),
     (
         "combo-uuid-and-schema",

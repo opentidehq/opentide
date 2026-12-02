@@ -40,14 +40,13 @@ pub mod node;
 pub mod objects;
 pub mod pins;
 pub mod platforms;
-#[cfg(feature = "python")]
 pub mod python;
 mod revision;
 pub mod revisions;
 pub mod sample;
 pub mod vocab;
 
-pub use error::{ErrorKind, PathSegment, PydanticType, SchemaError, Surface};
+pub use error::{ErrorKind, ExpectedType, PathSegment, SchemaError, Surface, ValueRule};
 pub use from_node::FromNode;
 pub use opentide_schema_derive::FromNode;
 pub use pins::{PinTable, Pins};

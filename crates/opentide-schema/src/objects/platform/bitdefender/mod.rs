@@ -20,7 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
-use crate::error::{ErrorKind, PydanticType};
+use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::from_node::Context;
 use crate::node::{Node, Value};
 use crate::objects::platform::{literal_enum, platform_block};
@@ -119,7 +119,7 @@ fn criteria_list(node: &Node, cx: &mut Context) -> Option<Vec<BitdefenderCriteri
     let list = Vec::<BitdefenderCriterion>::from_node(node, cx)?;
     if list.is_empty() {
         cx.error_with(
-            ErrorKind::InvalidValue("too_short"),
+            ErrorKind::InvalidValue(ValueRule::TooFewItems),
             "List should have at least 1 item after validation, not 0",
             node,
             &[
@@ -332,10 +332,10 @@ impl JsonSchema for ProcessAction {
     }
 }
 
-/// The error for a value other than `true`, at the node (`literal_error`).
+/// The error for a value other than `true`, at the node (`not_a_literal`).
 fn not_true(node: &Node, cx: &mut Context) {
     cx.error_with(
-        ErrorKind::InvalidValue("literal_error"),
+        ErrorKind::InvalidValue(ValueRule::NotLiteral),
         "Input should be true",
         node,
         &[("expected", "true".to_owned())],
@@ -374,7 +374,7 @@ pub fn process_action(node: &Node, cx: &mut Context) -> Option<Option<ProcessAct
             cx.at_key("literal[True]", |cx| not_true(node, cx));
             cx.at_key("BitdefenderProcessScope", |cx| {
                 cx.error_with(
-                    ErrorKind::InvalidType(PydanticType::ModelType),
+                    ErrorKind::InvalidType(ExpectedType::Model),
                     crate::from_node::messages::model_type("BitdefenderProcessScope"),
                     node,
                     &[("class_name", "BitdefenderProcessScope".to_owned())],

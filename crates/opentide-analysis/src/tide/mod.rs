@@ -17,6 +17,7 @@ mod bitdefender;
 mod elastic;
 pub mod engines;
 mod falco;
+mod field_tokens;
 mod folded;
 mod google_secops;
 mod injection;
@@ -53,6 +54,7 @@ use yaml::YamlNode;
 
 pub use elastic::{ElasticTenant, duration_millis, elastic_query_language, elastic_tenants};
 pub use falco::falco_context;
+pub use field_tokens::{FieldSyntax, platform_field_syntax};
 pub use injection::hunt_query_language;
 pub use intel::{
     TideInlay, completions_tide, field_markdown, hover_tide, inlay_hints, resolve_completion,
@@ -724,11 +726,20 @@ fn analyze_lines(input: AnalyzeInput<'_>, root: Option<Arc<Node>>) -> TideAnalyz
 
     // Injected query analysis
     let injections = extract_injections(input.source);
-    let skip: Vec<ByteSpan> = injections
+    let mut skip: Vec<ByteSpan> = injections
         .iter()
         .flat_map(InjectedQuery::host_spans)
         .collect();
+    // The fields with a syntax of their own (a condition, a message template, #1919) are
+    // coloured by their lexer, not as one string.
+    let fields = field_tokens::field_spans(input.source);
+    skip.extend(fields.iter().map(|field| field.host));
     let mut tokens = highlight_tide(spec, input.source, &skip);
+    let field_spans: Vec<(ByteSpan, &str)> = fields
+        .iter()
+        .flat_map(|field| field.spans.iter().copied())
+        .collect();
+    tokens.extend(tokens_from_spans(spec, input.source, &field_spans).unwrap_or_default());
     let mut queries = analyze_injections(
         input.source,
         object.configurations.as_ref(),
