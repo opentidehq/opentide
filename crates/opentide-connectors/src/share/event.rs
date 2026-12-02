@@ -7,10 +7,10 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use opentide_compile::json::{Json, Object};
-use opentide_connectors::misp::{
+use crate::misp::{
     GALAXY_ACTOR, GALAXY_ATTACK, GalaxyCluster, Kind, Misp, MispCallError, OPENTIDE_TEMPLATE_UUID,
 };
+use opentide_compile::json::{Json, Object};
 use opentide_schema::node::Value;
 
 use super::document::TideDocument;
@@ -539,7 +539,7 @@ pub fn is_ours(object: &Object, tide_uuid: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::share::document::load;
+    use crate::share::document::load;
 
     const RULE: &str = "name: Suspicious\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  schema: rule::1.0\n  version: 2\n  created: 2026-01-02\n  tlp: green\n  pap: amber\nseverity: high\ntechniques: [' T1059 ', T1059]\ndetection_model: 22222222-2222-4222-8222-222222222222\n";
 

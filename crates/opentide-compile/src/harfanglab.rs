@@ -15,7 +15,7 @@ use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
-use crate::typed;
+use crate::typed::{self, set};
 // A string inside a YARA `meta` value.
 use opentide_core::yara::escape_string as escape;
 
@@ -81,11 +81,6 @@ fn filled(items: Option<&Vec<String>>) -> Option<Json> {
     items
         .filter(|items| !items.is_empty())
         .map(|items| Json::Array(items.iter().map(|item| item.as_str().into()).collect()))
-}
-
-/// A string the block sets, not empty.
-fn set(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// A Sigma rule as YAML: four-space indents, lists indented under their key,

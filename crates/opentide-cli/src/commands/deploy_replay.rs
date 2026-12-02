@@ -23,6 +23,7 @@ use std::path::Path;
 
 use indexmap::IndexMap;
 use opentide_compile::git::GitError;
+use opentide_workspace::OsFs;
 
 use super::deploy_state::{Shard, StateError};
 use super::result::{ExitCode, Status};
@@ -79,7 +80,7 @@ fn state_at(bytes: Option<&[u8]>, path: &str, scratch: &Path) -> Result<Shard, R
         Some(bytes) => {
             std::fs::create_dir_all(scratch).map_err(ReplayError::Io)?;
             std::fs::write(&target, bytes).map_err(ReplayError::Io)?;
-            Shard::from_file(&target, None).map_err(ReplayError::State)
+            Shard::from_file(&OsFs, &target, None).map_err(ReplayError::State)
         }
         None => Ok(empty(target, stem)),
     }
@@ -180,7 +181,7 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
         let mut tip = if tip_path.is_file() {
-            Shard::from_file(&tip_path, None).map_err(ReplayError::State)?
+            Shard::from_file(&OsFs, &tip_path, None).map_err(ReplayError::State)?
         } else {
             empty(tip_path.clone(), stem)
         };

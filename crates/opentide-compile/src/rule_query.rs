@@ -127,8 +127,8 @@ impl RuleQuery {
     }
 }
 
-/// A block's value at `key`, unless absent or `null`.
-fn field<'j>(block: &'j Json, key: &str) -> Option<&'j Json> {
+/// A block's value at `key`, unless absent or `null`: an explicit `null` reads as unset.
+pub(crate) fn field<'j>(block: &'j Json, key: &str) -> Option<&'j Json> {
     block.get(key).filter(|value| !value.is_null())
 }
 

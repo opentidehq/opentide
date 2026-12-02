@@ -28,7 +28,7 @@ use crate::error::{ErrorKind, PathSegment};
 use crate::from_node::Context;
 use crate::node::{Node, Value};
 use crate::objects::checks::check_at_least_one;
-use crate::objects::platform::{literal_enum, platform_block};
+use crate::objects::platform::{field, keys, literal_enum, platform_block, text};
 use crate::pins::Pins;
 
 /// The schema identifier.
@@ -596,33 +596,6 @@ fn path(parts: &[PathSegment], last: &str) -> Vec<PathSegment> {
     let mut out = parts.to_vec();
     out.push(key(last));
     out
-}
-
-/// A mapping's value at `name`, a null left out: a key whose value
-/// is null is the key not written.
-fn field<'n>(node: &'n Node, name: &str) -> Option<&'n Node> {
-    node.get(name)
-        .map(AsRef::as_ref)
-        .filter(|value| !matches!(value.value, Value::Null))
-}
-
-/// The mapping's keys whose values are set.
-fn keys(node: &Node) -> Vec<&str> {
-    match &node.value {
-        Value::Map(entries) => entries
-            .iter()
-            .filter(|entry| !matches!(entry.value.value, Value::Null))
-            .filter_map(|entry| entry.key.value.as_str())
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn text(node: Option<&Node>) -> Option<&str> {
-    match node.map(|node| &node.value) {
-        Some(Value::Str(text)) => Some(text),
-        _ => None,
-    }
 }
 
 /// A string with something besides whitespace.
