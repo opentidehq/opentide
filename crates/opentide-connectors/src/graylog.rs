@@ -1086,30 +1086,18 @@ fn refused(cx: TenantContext<'_>, error: &ApiError) -> ConnectorError {
 
 /// The platform: a deployer, a live validator and a query runner.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Graylog {
-    /// The tenant's version, when the caller has read it.
-    version: Option<Version>,
-}
+pub struct Graylog;
 
 impl Graylog {
     /// The platform; its deployer reads the tenant's version before each
-    /// rule.
+    /// rule, unless the request carries it ([`Deployer::begin`]).
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The platform for a tenant whose version the caller has read
-    /// ([`Client::version`]), as `opentide deploy` reads it once per tenant:
-    /// its deployer sends no `GET /api/system`.
-    pub fn on_version(version: Version) -> Self {
-        Self {
-            version: Some(version),
-        }
+        Self
     }
 
     /// The tenant's version (`GET /api/system`), read as [`Deployer::deploy`]
     /// reads it before a rule, for a caller that reads it once per tenant and
-    /// then deploys on it ([`Graylog::on_version`]), as `opentide deploy`
+    /// then deploys on it ([`Deployer::begin`]), as `opentide deploy`
     /// does: the rules it compiles depend on it.
     ///
     /// # Errors
@@ -1208,8 +1196,7 @@ impl Deployer for Graylog {
     /// the definition is read back from it (flat, or wrapped in `entity`),
     /// then the tenant's version is read, as `opentide deploy` reads it
     /// before any write, unless the request carries the version
-    /// [`Deployer::begin`] read ([`DeployRequest::state`]) or the platform was
-    /// made for it ([`Graylog::on_version`]). A body that carries fields the version
+    /// [`Deployer::begin`] read ([`DeployRequest::state`]). A body that carries fields the version
     /// does not take ([`graylog::unsupported_fields`]: `deploy_plan`
     /// compiles for 7.2) fails the rule before any write
     /// ([`FIELD_UNSUPPORTED`]), since Graylog would drop them; one that fits
@@ -1242,7 +1229,7 @@ impl Deployer for Graylog {
                     .with_field("tenant", tenant)
             };
             let definition = definition_of(request).map_err(|error| error.refusal(tenant))?;
-            let version = match request.state.get::<Version>().copied().or(self.version) {
+            let version = match request.state.get::<Version>().copied() {
                 Some(version) => version,
                 None => Self::read_version(cx).await?,
             };
