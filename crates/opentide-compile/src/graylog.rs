@@ -620,7 +620,6 @@ fn json<T: serde::Serialize>(value: &T) -> Json {
 /// preview), stream and notification aliases are left out and listed in
 /// [`CompiledDefinition::unresolved`]. An alias the tenant does not define is
 /// `graylog_alias_unknown`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn compile_definition(
     cx: &Context<'_>,
     rule: &Rule,
@@ -631,6 +630,64 @@ pub fn compile_definition(
     let block = &block_of(rule)?;
     let ids = attack_ids(cx, rule);
     let mut warnings: Vec<(&'static str, String)> = Vec::new();
+    let mut definition = Object::new();
+    let title = leading_fields(
+        &mut definition,
+        &mut warnings,
+        (rule, block, &ids),
+        version,
+        setup,
+    );
+    let (config, mut unresolved) = derive_config(block, setup, tenant)?;
+    definition.insert("config".into(), Json::Object(config));
+    definition.insert(
+        "field_spec".into(),
+        Json::Object(derive_field_spec(block, &ids, version)),
+    );
+    definition.insert("key_spec".into(), strings(list(block.event_key.as_ref())));
+    let grace_period_ms = match set(block.grace_period.as_ref()) {
+        Some(grace) => duration_ms(grace, true, "grace_period")?,
+        None => 0,
+    };
+    let backlog = block.backlog.unwrap_or(0);
+    let mut settings = Object::new();
+    settings.insert("grace_period_ms".into(), Json::Int(grace_period_ms));
+    settings.insert("backlog_size".into(), Json::Int(backlog));
+    definition.insert("notification_settings".into(), Json::Object(settings));
+    let notification_ids = notification_ids(block, setup, tenant, &mut unresolved)?;
+    definition.insert(
+        "notifications".into(),
+        Json::Array(
+            notification_ids
+                .into_iter()
+                .map(|id| {
+                    let mut entry = Object::new();
+                    entry.insert("notification_id".into(), id.into());
+                    Json::Object(entry)
+                })
+                .collect(),
+        ),
+    );
+    Ok(CompiledDefinition {
+        uuid: rule.uuid.clone(),
+        title,
+        version,
+        definition,
+        warnings,
+        unresolved,
+    })
+}
+
+/// The definition's keys up to its `config`, in the order it is written:
+/// the scope, title, description, priority, alert, remediation, summary and
+/// tags. Returns the title.
+fn leading_fields(
+    definition: &mut Object,
+    warnings: &mut Vec<(&'static str, String)>,
+    (rule, block, ids): (&Rule, &GraylogConfig, &[String]),
+    version: Version,
+    setup: Option<&Json>,
+) -> String {
     let label = priority_label(rule, block);
     let priority = derive_priority(label.as_deref(), version);
     if label
@@ -644,12 +701,11 @@ pub fn compile_definition(
         ));
     }
     let title = derive_title(rule, block);
-    let mut definition = Object::new();
     definition.insert("_scope".into(), "DEFAULT".into());
     definition.insert("title".into(), title.clone().into());
     definition.insert(
         "description".into(),
-        derive_description(rule, &ids, version).into(),
+        derive_description(rule, ids, version).into(),
     );
     definition.insert("priority".into(), Json::Int(priority));
     definition.insert("alert".into(), Json::Bool(block.alert));
@@ -675,36 +731,31 @@ pub fn compile_definition(
             "tags".into(),
             strings(derive_tags(rule, block, &tenant_tags)),
         );
-        definition.insert("tactics_techniques".into(), strings(ids.clone()));
+        definition.insert("tactics_techniques".into(), strings(ids.to_vec()));
     } else if filled(block.tags.as_ref()) {
         warnings.push((
             "graylog_field_unsupported_version",
             format!("tags are left out: Graylog {version} has no definition tags (7.2 and later)"),
         ));
     }
-    let (config, mut unresolved) = derive_config(block, setup, tenant)?;
-    definition.insert("config".into(), Json::Object(config));
-    definition.insert(
-        "field_spec".into(),
-        Json::Object(derive_field_spec(block, &ids, version)),
-    );
-    definition.insert("key_spec".into(), strings(list(block.event_key.as_ref())));
-    let grace_period_ms = match set(block.grace_period.as_ref()) {
-        Some(grace) => duration_ms(grace, true, "grace_period")?,
-        None => 0,
-    };
-    let backlog = block.backlog.unwrap_or(0);
-    let mut settings = Object::new();
-    settings.insert("grace_period_ms".into(), Json::Int(grace_period_ms));
-    settings.insert("backlog_size".into(), Json::Int(backlog));
-    definition.insert("notification_settings".into(), Json::Object(settings));
+    title
+}
+
+/// The ids of the notifications the block names; without a `setup`, the
+/// aliases are listed in `unresolved`.
+fn notification_ids(
+    block: &GraylogConfig,
+    setup: Option<&Json>,
+    tenant: Option<&str>,
+    unresolved: &mut Unresolved,
+) -> Result<Vec<String>, CompileError> {
     let notifications = list(block.notifications.as_ref());
-    let notification_ids = match setup {
+    match setup {
         None => {
             if !notifications.is_empty() {
                 unresolved.push(("notifications", notifications));
             }
-            Vec::new()
+            Ok(Vec::new())
         }
         Some(setup) => resolve(
             &notifications,
@@ -712,29 +763,8 @@ pub fn compile_definition(
             "notification_ids",
             "notification",
             tenant,
-        )?,
-    };
-    definition.insert(
-        "notifications".into(),
-        Json::Array(
-            notification_ids
-                .into_iter()
-                .map(|id| {
-                    let mut entry = Object::new();
-                    entry.insert("notification_id".into(), id.into());
-                    Json::Object(entry)
-                })
-                .collect(),
         ),
-    );
-    Ok(CompiledDefinition {
-        uuid: rule.uuid.clone(),
-        title,
-        version,
-        definition,
-        warnings,
-        unresolved,
-    })
+    }
 }
 
 // --- requests -------------------------------------------------------------------

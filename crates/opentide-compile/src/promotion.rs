@@ -260,7 +260,6 @@ fn scalar_end(source: &str, start: usize, end: usize) -> usize {
 /// [`Error::Unreadable`] for a target or a promoted text that does not
 /// read as YAML, and [`Error::NonStringKey`] for a promoted block whose key
 /// is not a string: the target first, then the keys, then the promoted text.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn promote_block_statuses(
     document: &Document,
     statuses: &[String],
@@ -268,9 +267,7 @@ pub fn promote_block_statuses(
 ) -> Result<Option<String>, Error> {
     let source = document.source();
     let offsets = char_offsets(source);
-    // Each status to rewrite: its bytes, its platform's name as written, and
-    // whether that key is a string.
-    let mut spans: Vec<(usize, usize, String, bool)> = Vec::new();
+    let mut spans: Vec<StatusSpan> = Vec::new();
     let mut seen: HashSet<*const Node> = HashSet::new();
     if let Some(Value::Map(entries)) = document.root().map(|root| &root.value) {
         for entry in entries {
@@ -281,62 +278,17 @@ pub fn promote_block_statuses(
                 continue;
             }
             for platform in platforms {
-                if is_merge(&platform.key, source, &offsets) {
-                    return Err(Error::Refused(
-                        "configurations uses a merge key (<<)".to_owned(),
-                    ));
-                }
-                let Value::Map(fields) = &platform.value.value else {
-                    continue;
+                let scan = Scan {
+                    source,
+                    offsets: &offsets,
+                    statuses,
                 };
-                // A plain key that YAML 1.1 reads as another type (`yes`,
-                // `1_0`) is not a string key: promoting a status under it is
-                // `Error::NonStringKey`.
-                let plain = !span(source, &offsets, &platform.key)
-                    .trim_start()
-                    .starts_with(['"', '\'', '!']);
-                let (name, string_key) = match &platform.key.value {
-                    Value::Str(name) if !(plain && yaml11_non_string(name)) => {
-                        (name.to_string(), true)
-                    }
-                    _ => (
-                        span(source, &offsets, &platform.key).trim().to_owned(),
-                        false,
-                    ),
-                };
-                if fields
-                    .iter()
-                    .any(|field| is_merge(&field.key, source, &offsets))
-                {
-                    return Err(Error::Refused(format!(
-                        "configurations.{name} uses a merge key (<<)"
-                    )));
-                }
-                for field in fields {
-                    let value = &field.value;
-                    let promoted = field.key.value.as_str() == Some("status")
-                        && value
-                            .value
-                            .as_str()
-                            .is_some_and(|status| statuses.iter().any(|s| s == status));
-                    if !promoted {
-                        continue;
-                    }
-                    // An alias is its anchor's node, and an anchored scalar
-                    // starts at its `&name`: rewriting either changes another
-                    // value or breaks the alias.
-                    let first = source
-                        .get(byte(&offsets, value.start.index())..)
-                        .and_then(|rest| rest.chars().next());
-                    if !seen.insert(Arc::as_ptr(value)) || matches!(first, Some('&' | '*')) {
-                        return Err(Error::Refused(format!(
-                            "configurations.{name}.status is an anchor or an alias"
-                        )));
-                    }
-                    let start = byte(&offsets, value.start.index());
-                    let end = scalar_end(source, start, byte(&offsets, value.end.index()));
-                    spans.push((start, end, name.clone(), string_key));
-                }
+                platform_status_spans(
+                    &scan,
+                    (&platform.key, &platform.value),
+                    &mut seen,
+                    &mut spans,
+                )?;
             }
         }
     }
@@ -350,10 +302,108 @@ pub fn promote_block_statuses(
     for (start, end, _, _) in &ordered {
         promoted.replace_range(*start..*end, &replacement);
     }
+    let expected = expected_after(document, &spans, target)?;
+    let after = node::load(&promoted).map_err(|error| Error::Unreadable(placed(&error)))?;
+    let actual = after
+        .root()
+        .map_or(serde_json::Value::Null, |root| to_json(root));
+    if actual != expected {
+        return Err(Error::Refused(
+            "promotion would change more than the platform statuses".to_owned(),
+        ));
+    }
+    Ok((promoted != source).then_some(promoted))
+}
+
+/// Each status to rewrite: its bytes, its platform's name as written, and
+/// whether that key is a string.
+type StatusSpan = (usize, usize, String, bool);
+
+/// What a scan of the document's platform blocks reads.
+struct Scan<'a> {
+    source: &'a str,
+    offsets: &'a [usize],
+    statuses: &'a [String],
+}
+
+/// The statuses of one platform block (`key`, `value`) that are to be
+/// rewritten, pushed onto `spans`.
+fn platform_status_spans(
+    scan: &Scan<'_>,
+    (key, value): (&Node, &Node),
+    seen: &mut HashSet<*const Node>,
+    spans: &mut Vec<StatusSpan>,
+) -> Result<(), Error> {
+    let Scan {
+        source,
+        offsets,
+        statuses,
+    } = *scan;
+    if is_merge(key, source, offsets) {
+        return Err(Error::Refused(
+            "configurations uses a merge key (<<)".to_owned(),
+        ));
+    }
+    let Value::Map(fields) = &value.value else {
+        return Ok(());
+    };
+    // A plain key that YAML 1.1 reads as another type (`yes`,
+    // `1_0`) is not a string key: promoting a status under it is
+    // `Error::NonStringKey`.
+    let plain = !span(source, offsets, key)
+        .trim_start()
+        .starts_with(['"', '\'', '!']);
+    let (name, string_key) = match &key.value {
+        Value::Str(name) if !(plain && yaml11_non_string(name)) => (name.to_string(), true),
+        _ => (span(source, offsets, key).trim().to_owned(), false),
+    };
+    if fields
+        .iter()
+        .any(|field| is_merge(&field.key, source, offsets))
+    {
+        return Err(Error::Refused(format!(
+            "configurations.{name} uses a merge key (<<)"
+        )));
+    }
+    for field in fields {
+        let value = &field.value;
+        let promoted = field.key.value.as_str() == Some("status")
+            && value
+                .value
+                .as_str()
+                .is_some_and(|status| statuses.iter().any(|s| s == status));
+        if !promoted {
+            continue;
+        }
+        // An alias is its anchor's node, and an anchored scalar
+        // starts at its `&name`: rewriting either changes another
+        // value or breaks the alias.
+        let first = source
+            .get(byte(offsets, value.start.index())..)
+            .and_then(|rest| rest.chars().next());
+        if !seen.insert(Arc::as_ptr(value)) || matches!(first, Some('&' | '*')) {
+            return Err(Error::Refused(format!(
+                "configurations.{name}.status is an anchor or an alias"
+            )));
+        }
+        let start = byte(offsets, value.start.index());
+        let end = scalar_end(source, start, byte(offsets, value.end.index()));
+        spans.push((start, end, name.clone(), string_key));
+    }
+    Ok(())
+}
+
+/// The document as JSON with each promoted block's status set to `target`;
+/// [`Error::NonStringKey`] for a promoted block whose key is not a string.
+fn expected_after(
+    document: &Document,
+    spans: &[StatusSpan],
+    target: &str,
+) -> Result<serde_json::Value, Error> {
     let mut expected = document
         .root()
         .map_or(serde_json::Value::Null, |root| to_json(root));
-    for (_, _, platform, string_key) in &spans {
+    for (_, _, platform, string_key) in spans {
         if !string_key {
             return Err(Error::NonStringKey(platform.clone()));
         }
@@ -368,16 +418,7 @@ pub fn promote_block_statuses(
             );
         }
     }
-    let after = node::load(&promoted).map_err(|error| Error::Unreadable(placed(&error)))?;
-    let actual = after
-        .root()
-        .map_or(serde_json::Value::Null, |root| to_json(root));
-    if actual != expected {
-        return Err(Error::Refused(
-            "promotion would change more than the platform statuses".to_owned(),
-        ));
-    }
-    Ok((promoted != source).then_some(promoted))
+    Ok(expected)
 }
 
 /// The text a status becomes: `target` as it is when YAML (1.2, and the
