@@ -433,32 +433,90 @@ pub fn references(source: &str, offset: usize, with_definition: bool) -> Vec<Spa
     out
 }
 
+/// Why a rename is refused ([`rename`]). The `Display` text is the message
+/// an editor shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenameError {
+    /// The offset is not on a string identifier (`$name`).
+    NotAString,
+    /// The new name has characters a string identifier cannot hold.
+    NotAnIdentifier {
+        /// The new name, without its sigil.
+        name: String,
+    },
+    /// The rule already defines a string of that name.
+    AlreadyDefined {
+        /// The new name, without its sigil.
+        name: String,
+    },
+    /// A wildcard (`$a*`) matches the string now and would not match it
+    /// under its new name.
+    LeavesWildcard {
+        /// The wildcard's prefix.
+        wildcard: String,
+        /// The string's current name.
+        name: String,
+        /// The new name.
+        new: String,
+    },
+}
+
+impl std::fmt::Display for RenameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAString => f.write_str("only a string identifier (`$name`) can be renamed"),
+            Self::NotAnIdentifier { name } => write!(
+                f,
+                "`${name}` is not a string identifier: use letters, digits and `_`"
+            ),
+            Self::AlreadyDefined { name } => write!(f, "the rule already has a string `${name}`"),
+            Self::LeavesWildcard {
+                wildcard,
+                name,
+                new,
+            } => write!(
+                f,
+                "`${wildcard}*` matches `${name}` and would not match `${new}`"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RenameError {}
+
 /// The edits that rename the string at `offset` to `new_name` (with or
-/// without its `$`): each identifier keeps its sigil. An error explains a
-/// rename that is refused.
-pub fn rename(source: &str, offset: usize, new_name: &str) -> Result<Vec<(Span, String)>, String> {
+/// without its `$`): each identifier keeps its sigil. A [`RenameError`]
+/// explains a rename that is refused.
+pub fn rename(
+    source: &str,
+    offset: usize,
+    new_name: &str,
+) -> Result<Vec<(Span, String)>, RenameError> {
     let rules = rules(source);
     let Some(Target::String { rule, name }) = target(&rules, offset) else {
-        return Err("only a string identifier (`$name`) can be renamed".into());
+        return Err(RenameError::NotAString);
     };
     let new = new_name.trim_start_matches(['$', '#', '@', '!']);
     if new.is_empty() || !new.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(format!(
-            "`${new}` is not a string identifier: use letters, digits and `_`"
-        ));
+        return Err(RenameError::NotAnIdentifier {
+            name: new.to_owned(),
+        });
     }
     let rule = &rules[rule];
     if rule.strings.iter().any(|s| s.definition && s.name == new) {
-        return Err(format!("the rule already has a string `${new}`"));
+        return Err(RenameError::AlreadyDefined {
+            name: new.to_owned(),
+        });
     }
     let mut edits = Vec::new();
     for s in &rule.strings {
         if s.wildcard {
             if name.starts_with(&s.name) && !new.starts_with(&s.name) {
-                return Err(format!(
-                    "`${}*` matches `${name}` and would not match `${new}`",
-                    s.name
-                ));
+                return Err(RenameError::LeavesWildcard {
+                    wildcard: s.name.clone(),
+                    name: name.clone(),
+                    new: new.to_owned(),
+                });
             }
             continue;
         }
@@ -1178,8 +1236,19 @@ mod tests {
 
     #[test]
     fn rename_keeps_sigils_and_guards_wildcards() {
-        let edits = rename(SIG, at("$cfg2"), "$config2").unwrap_err();
-        assert!(edits.contains("$cfg*"), "{edits}");
+        let refused = rename(SIG, at("$cfg2"), "$config2").unwrap_err();
+        assert_eq!(
+            refused,
+            RenameError::LeavesWildcard {
+                wildcard: "cfg".into(),
+                name: "cfg2".into(),
+                new: "config2".into(),
+            }
+        );
+        assert_eq!(
+            refused.to_string(),
+            "`$cfg*` matches `$cfg2` and would not match `$config2`"
+        );
         let edits = rename(SIG, at("$cfg2"), "cfg_extra").unwrap();
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].1, "cfg_extra");
@@ -1189,8 +1258,21 @@ mod tests {
             out.replace_range(*s..*e, t);
         }
         assert!(out.contains("$cfgx = ") && out.contains("#cfgx > 1") && out.contains("@cfgx[1]"));
-        assert!(rename(SIG, at("$cfg2"), "cfg").is_err());
-        assert!(rename(SIG, at("mz {"), "x").is_err());
+        let taken = rename(SIG, at("$cfg2"), "cfg").unwrap_err();
+        assert_eq!(taken, RenameError::AlreadyDefined { name: "cfg".into() });
+        assert_eq!(taken.to_string(), "the rule already has a string `$cfg`");
+        let nothing = rename(SIG, at("mz {"), "x").unwrap_err();
+        assert_eq!(nothing, RenameError::NotAString);
+        assert_eq!(
+            nothing.to_string(),
+            "only a string identifier (`$name`) can be renamed"
+        );
+        let bad = rename(SIG, at("$cfg2"), "a-b").unwrap_err();
+        assert_eq!(bad, RenameError::NotAnIdentifier { name: "a-b".into() });
+        assert_eq!(
+            bad.to_string(),
+            "`$a-b` is not a string identifier: use letters, digits and `_`"
+        );
     }
 
     #[test]

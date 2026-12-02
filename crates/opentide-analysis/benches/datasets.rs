@@ -201,6 +201,19 @@ const CASES: &[Case] = &[
             ));
         },
     },
+    // The source-pipeline catalogue (#1919): the first completion of a `source:` value.
+    Case {
+        name: "datadog-sources",
+        run: || {
+            let host = MemoryWorkspace::default();
+            std::hint::black_box(opentide_analysis::completions(
+                &host,
+                LanguageId::Datadog,
+                "source:",
+                7,
+            ));
+        },
+    },
     Case {
         name: "yara",
         run: || query(LanguageId::Yara, None, "rule a { condition: true }"),

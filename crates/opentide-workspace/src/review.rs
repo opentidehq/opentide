@@ -127,32 +127,48 @@ pub struct Findings {
     pub any_rule_files: bool,
 }
 
+/// Why a review instant could not be read or compared. The `Display` text is
+/// the message the command prints.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum ReviewError {
+    /// [`check_reviewed`] refused the value: it is neither form
+    /// ([`REVIEWED_SHAPE`]) or names a date or time that does not exist
+    /// (the reason it gives).
+    #[error("{0}")]
+    Rejected(String),
+    /// The value passed the check but is not the shape the reader parses
+    /// ([`REVIEWED_SHAPE`]).
+    #[error("{}", REVIEWED_SHAPE)]
+    Shape,
+    /// The date or time does not make an instant, or the window cannot be
+    /// taken from it (jiff's reason).
+    #[error("{0}")]
+    Instant(#[from] jiff::Error),
+}
+
 /// A review instant: a date is midnight UTC.
 ///
 /// # Errors
 ///
-/// [`REVIEWED_SHAPE`] for a value that is neither form, or the reason
-/// [`check_reviewed`] gives for one that does not exist (jiff's).
-pub fn review_instant(text: &str) -> Result<Timestamp, String> {
+/// [`ReviewError::Rejected`] for a value that is neither form, or the reason
+/// [`check_reviewed`] gives for one that does not exist; jiff's
+/// ([`ReviewError::Instant`]) for one that is not an instant.
+pub fn review_instant(text: &str) -> Result<Timestamp, ReviewError> {
     let text = text.trim();
     check_reviewed(text).map_err(|violation| {
-        violation
-            .context
-            .iter()
-            .find(|(key, _)| *key == "error")
-            .map_or(violation.message, |(_, text)| text.clone())
+        ReviewError::Rejected(
+            violation
+                .context
+                .iter()
+                .find(|(key, _)| *key == "error")
+                .map_or(violation.message, |(_, text)| text.clone()),
+        )
     })?;
-    let shaped = |_| REVIEWED_SHAPE.to_owned();
     if text.len() == 10 {
-        let date: jiff::civil::Date = text.parse().map_err(shaped)?;
-        return date
-            .to_zoned(jiff::tz::TimeZone::UTC)
-            .map(|zoned| zoned.timestamp())
-            .map_err(|error| error.to_string());
+        let date: jiff::civil::Date = text.parse().map_err(|_| ReviewError::Shape)?;
+        return Ok(date.to_zoned(jiff::tz::TimeZone::UTC)?.timestamp());
     }
-    text.replacen(' ', "T", 1)
-        .parse::<Timestamp>()
-        .map_err(|error| error.to_string())
+    Ok(text.replacen(' ', "T", 1).parse::<Timestamp>()?)
 }
 
 /// `metadata.reviewed` as the predicate reads it: text, trimmed, `None` when
@@ -197,7 +213,7 @@ pub fn unreviewed(
     repo: &Path,
     window: SignedDuration,
     now: Timestamp,
-) -> Result<Findings, String> {
+) -> Result<Findings, ReviewError> {
     let dir = repo.join("objects").join("rules");
     let files = rule_files(fs, &dir);
     let mut findings = Findings {
@@ -242,7 +258,7 @@ pub fn unreviewed(
                 None => Some("absent"),
                 Some(text) => {
                     let instant = review_instant(text)?;
-                    let cutoff = now.checked_sub(window).map_err(|e| e.to_string())?;
+                    let cutoff = now.checked_sub(window)?;
                     (instant < cutoff).then_some("stale")
                 }
             },
@@ -311,8 +327,25 @@ mod tests {
             at("2026-01-02T10:00:00.5Z").unwrap(),
             "2026-01-02T10:00:00.5Z"
         );
-        assert_eq!(at("yesterday").unwrap_err(), REVIEWED_SHAPE);
-        assert!(at("2026-02-30").is_err());
+        let shape = review_instant("yesterday").unwrap_err();
+        assert!(matches!(&shape, ReviewError::Rejected(reason) if reason == REVIEWED_SHAPE));
+        assert_eq!(shape.to_string(), REVIEWED_SHAPE);
+        let missing = review_instant("2026-02-30").unwrap_err();
+        assert!(matches!(missing, ReviewError::Rejected(_)), "{missing}");
+        assert!(
+            missing
+                .to_string()
+                .starts_with("metadata.reviewed is not a valid date or time: "),
+            "{missing}"
+        );
+        assert_eq!(ReviewError::Shape.to_string(), REVIEWED_SHAPE);
+        // An instant jiff cannot make is jiff's own error, text unchanged.
+        let late = Timestamp::MIN;
+        let error = late.checked_sub(SignedDuration::from_hours(1)).unwrap_err();
+        assert_eq!(
+            ReviewError::from(error.clone()).to_string(),
+            error.to_string()
+        );
     }
 
     #[test]
@@ -372,7 +405,9 @@ mod tests {
             rule("rule::1.1", "  reviewed: soon\n"),
         );
         assert_eq!(
-            unreviewed(&fs, Path::new("/ws"), SignedDuration::from_hours(1), now).unwrap_err(),
+            unreviewed(&fs, Path::new("/ws"), SignedDuration::from_hours(1), now)
+                .unwrap_err()
+                .to_string(),
             REVIEWED_SHAPE
         );
         assert!(

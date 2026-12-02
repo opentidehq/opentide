@@ -480,7 +480,7 @@ pub enum SetupError {
     Proxy {
         /// Why, in words that never repeat any part of the URL
         /// ([`crate::proxy::parse`]).
-        reason: String,
+        reason: crate::proxy::ProxyError,
     },
     /// The HTTP client cannot be built: the error's text without the
     /// request's URL ([`crate::error::describe`]).

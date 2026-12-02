@@ -25,6 +25,10 @@ The release's notes pull request folds them into `## [Unreleased]` and deletes t
   - `datadog_duration`: a duration Datadog refuses
 ```
 
+A `breaking` fragment on a change to the facade's public API goes with the `semver-breaking`
+label on the pull request (`.github/AGENTS.md`): the label lets the semver jobs pass, the fragment
+tells users.
+
 The language server's notes (`crates/CHANGELOG.md`) take theirs in
 [`crates/changelog.d/`](../crates/changelog.d/README.md).
 

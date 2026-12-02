@@ -241,7 +241,7 @@ fn write_snippets(stage: &mut Stage, root: &Path, workspace: &Workspace) -> Opti
             Some(snippet.path)
         }
         Err(detail) => {
-            tracing::warn!(detail = detail.as_str(), "vscode_snippets_skipped");
+            tracing::warn!(detail = %detail, "vscode_snippets_skipped");
             None
         }
     }

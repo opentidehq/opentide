@@ -893,7 +893,7 @@ fn query_completions(
     items
 }
 
-pub use yara::{definition, folding, format, references, rename};
+pub use yara::{RenameRefused, definition, folding, format, references, rename};
 
 pub fn compiled_kql(text: &str, tenant: &str) -> String {
     opentide_kql::compile_kql_query(text, &[], tenant)

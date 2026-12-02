@@ -76,6 +76,9 @@ impl Rng {
 struct Spec {
     /// Which of the UUIDs (`None`: the file has no UUID).
     uuid: Option<u8>,
+    /// A top-level `uuid` too (`None`: none): the object is the one it names
+    /// and `metadata.uuid` is what the duplicate-id check lists.
+    top: Option<u8>,
     /// Which of the names, which the cross-rule checks compare.
     name: u8,
     /// The table the Sentinel query reads: 0 a known one, 1 an undeclared.
@@ -93,6 +96,7 @@ impl Spec {
     fn new(rng: &mut Rng) -> Self {
         Self {
             uuid: Some(u8::try_from(rng.below(4)).unwrap()),
+            top: (rng.below(4) == 0).then(|| u8::try_from(rng.below(4)).unwrap()),
             name: u8::try_from(rng.below(3)).unwrap(),
             table: 0,
             blocks: u8::try_from(rng.below(3)).unwrap(),
@@ -109,6 +113,10 @@ impl Spec {
             .uuid
             .map(|n| format!("  uuid: 00000000-0000-4000-8003-{n:012}\n"))
             .unwrap_or_default();
+        let top = self
+            .top
+            .map(|n| format!("uuid: 00000000-0000-4000-8003-{n:012}\n"))
+            .unwrap_or_default();
         let table = ["SecurityEvent", "Contoso_Audit_CL"][usize::from(self.table)];
         let blocks = match self.blocks {
             1 => "  graylog:\n    enabled: true\n  google_secops:\n    enabled: true\n",
@@ -116,7 +124,7 @@ impl Spec {
             _ => "",
         };
         format!(
-            "name: Rule {}\nmetadata:\n{uuid}  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  \
+            "name: Rule {}\n{top}metadata:\n{uuid}  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  \
              modified: 2026-01-02\n  tlp: clear\ndescription: typed {}\nstatus: STAGING\n\
              detection_model: {OBJECTIVE}\nconfigurations:\n  sentinel:\n    enabled: true\n    \
              query: |\n      {table}\n      | where EventID == 4688\n{blocks}",
@@ -127,7 +135,8 @@ impl Spec {
     /// One field changed: what an edit does.
     fn mutated(&self, rng: &mut Rng) -> Self {
         let mut next = self.clone();
-        match rng.below(8) {
+        match rng.below(9) {
+            8 => next.top = (rng.below(2) == 0).then(|| u8::try_from(rng.below(4)).unwrap()),
             0 | 1 => next.typed += 1,
             2 => next.name = u8::try_from(rng.below(3)).unwrap(),
             3 => next.uuid = Some(u8::try_from(rng.below(4)).unwrap()),
@@ -934,6 +943,7 @@ fn the_harness_sees_a_known_fault() {
         // A closed file that is a rule whose platform is not enabled.
         let rule = Spec {
             uuid: Some(1),
+            top: None,
             name: 0,
             table: 0,
             blocks: 0,
