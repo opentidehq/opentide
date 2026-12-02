@@ -633,11 +633,12 @@ impl<'a> Parses<'a> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 < Self::LOOKED_UP_ONE_BY_ONE
         {
+            let wanted = crate::paths::Needle::new(path);
             return self
                 .sources
                 .iter()
                 .rev()
-                .find(|source| source.path == path)
+                .find(|source| wanted.is(&source.path))
                 .map(|source| &source.document);
         }
         self.table
@@ -803,7 +804,12 @@ fn lint_with(
         }
     };
     let reported = scope.as_ref().map(|scope| &scope.files);
-    let in_scope = |path: &Path| reported.is_none_or(|files| files.iter().any(|file| file == path));
+    let reported_paths = reported.map(crate::paths::needles);
+    let in_scope = |path: &Path| {
+        reported_paths
+            .as_deref()
+            .is_none_or(|files| crate::paths::any_is(files, path))
+    };
     let nested: Vec<PathBuf> = nested.into_iter().filter(|p| in_scope(p)).collect();
     let every = reported.is_none() || selected.contains(&LintCheck::Filenames);
     let recommended = selected.contains(&LintCheck::Recommended);
@@ -2028,8 +2034,12 @@ fn filename_findings(
     if !assigned {
         assign_expected_stems(records, filenames);
     }
+    let reported_paths = reported.map(crate::paths::needles);
     for record in records.iter() {
-        if reported.is_some_and(|files| !files.contains(&record.path)) {
+        if reported_paths
+            .as_deref()
+            .is_some_and(|files| !crate::paths::any_is(files, &record.path))
+        {
             continue;
         }
         let config = stems::for_kind(filenames, record.kind.as_deref());
@@ -2355,10 +2365,15 @@ impl crate::Workspace {
                 // The file's own name before a link's: the findings are the
                 // file's once (#2315).
                 let sources = &self.index().sources;
+                let wanted = crate::paths::Needle::new(file);
                 let found = sources
                     .iter()
-                    .find(|source| source.path == *file)
+                    .find(|source| wanted.is(&source.path))
                     .or_else(|| {
+                        // No link, no file named by one.
+                        if self.links().is_empty() {
+                            return None;
+                        }
                         sources
                             .iter()
                             .find(|source| self.links().get(&source.path) == Some(file))

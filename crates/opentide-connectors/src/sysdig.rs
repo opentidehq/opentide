@@ -18,6 +18,8 @@
 
 use opentide_compile::Json;
 use opentide_compile::json::Object;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -26,6 +28,7 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
+use crate::reply::{Lenient, Member, Obj};
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
@@ -91,19 +94,102 @@ impl From<ApiError> for Failure {
     }
 }
 
+/// What Sysdig answers to a call it refuses: a `message`, an `error` or
+/// `errors`, as the JSON each is.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    message: Member,
+    #[serde(default)]
+    error: Member,
+    #[serde(default)]
+    errors: Member,
+}
+
 /// Sysdig's error message from a body, else the raw text (`api_error`).
 /// A message that is not a string is written as JSON.
 fn api_error(answer: &Answer) -> String {
-    if let Some(Json::Object(body)) = answer.quotable_json() {
-        for key in ["message", "error", "errors"] {
-            match body.get(key) {
-                Some(Json::Str(text)) if !text.is_empty() => return text.clone(),
+    if let Some(refusal) = answer.read::<Refusal>() {
+        for member in [&refusal.message, &refusal.error, &refusal.errors] {
+            match member.get().map(|value| answer.quoted(value)) {
+                Some(Json::Str(text)) if !text.is_empty() => return text,
                 Some(value) if value.is_filled() => return value.to_compact(),
                 _ => {}
             }
         }
     }
     answer.text()
+}
+
+/// What a policies listing answers: a list of policies, or an object that
+/// holds the list at `policies` or `data`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Listing {
+    /// A list.
+    List(Vec<Lenient<Option<Obj<Object>>>>),
+    /// An object.
+    Wrapped(Obj<Wrapper>),
+    /// Anything else: not a list of policies.
+    Other(IgnoredAny),
+}
+
+/// A policies listing read from a body: it must be JSON as `Json` reads it
+/// (so a lone surrogate, a number out of range or nesting past the depth is
+/// not JSON, and the last of a repeated key wins), then the listing is read
+/// from that value, re-encoded, as `read` does for an object.
+fn listing_of(body: &[u8]) -> Option<Listing> {
+    let json: Json = serde_json::from_slice(body).ok()?;
+    serde_json::from_slice(&serde_json::to_vec(&json).ok()?).ok()
+}
+
+/// The members of a [`Listing`] object that may hold the list.
+#[derive(Default, Deserialize)]
+struct Wrapper {
+    #[serde(default)]
+    policies: Member<Items>,
+    #[serde(default)]
+    data: Member<Items>,
+}
+
+/// A member that holds the list of policies, or anything else.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Items {
+    /// A list: the entries that are objects are policies.
+    List(Vec<Lenient<Option<Obj<Object>>>>),
+    /// Anything else, `null` included: not a list.
+    Other(IgnoredAny),
+}
+
+impl Default for Items {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+/// The policies a listing answers: the list itself, or the list at `policies`
+/// (else `data`) of an object, whose entries that are no objects are left out.
+fn policies_in(listing: Listing, action: &str) -> Result<Vec<Object>, ApiError> {
+    let items = match listing {
+        Listing::List(items) => Items::List(items),
+        Listing::Wrapped(Obj(wrapper)) => match (wrapper.policies, wrapper.data) {
+            (Member::Present(items), _) | (Member::Absent, Member::Present(items)) => items,
+            (Member::Absent, Member::Absent) => Items::List(Vec::new()),
+        },
+        Listing::Other(_) => Items::Other(IgnoredAny),
+    };
+    match items {
+        Items::List(items) => Ok(items
+            .into_iter()
+            .filter_map(|item| item.0)
+            .map(|Obj(policy)| policy)
+            .collect()),
+        Items::Other(_) => Err(ApiError {
+            status: None,
+            message: format!("{action}: the response is not a list of policies"),
+        }),
+    }
 }
 
 fn http_failure(action: &str, answer: &Answer) -> ApiError {
@@ -282,31 +368,13 @@ impl<'a> Client<'a> {
         let answer = self
             .send(crate::transport::Method::GET, POLICIES, None)
             .await?;
-        let body = match Self::json(&answer, action) {
-            Ok(body) => body,
-            Err(error) => return Ok(Err(error)),
+        if answer.status >= 300 {
+            return Ok(Err(http_failure(action, &answer)));
+        }
+        let Some(listing) = listing_of(&answer.body) else {
+            return Ok(Err(http_failure(action, &answer)));
         };
-        let list = match body {
-            Json::Object(wrapper) => wrapper
-                .get("policies")
-                .or_else(|| wrapper.get("data"))
-                .cloned()
-                .unwrap_or(Json::Array(Vec::new())),
-            other => other,
-        };
-        let Json::Array(items) = list else {
-            return Ok(Err(ApiError {
-                status: None,
-                message: format!("{action}: the response is not a list of policies"),
-            }));
-        };
-        Ok(Ok(items
-            .into_iter()
-            .filter_map(|item| match item {
-                Json::Object(policy) => Some(policy),
-                _ => None,
-            })
-            .collect()))
+        Ok(policies_in(listing, action))
     }
 
     /// Replaces a policy (`update_policy`).
@@ -847,6 +915,149 @@ impl Platform for Sysdig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn answer(status: u16, body: &str) -> Answer {
+        Answer {
+            status,
+            content_type: Some("application/json".to_owned()),
+            body: body.as_bytes().to_vec(),
+            elapsed: std::time::Duration::from_millis(5),
+            credentials: crate::answer::Credentials::default(),
+        }
+    }
+
+    #[test]
+    fn an_error_says_its_message_then_its_error_then_its_errors() {
+        for (body, expected) in [
+            (r#"{"message":"m","error":"e","errors":["x"]}"#, "m"),
+            (r#"{"message":"","error":"e"}"#, "e"),
+            (r#"{"message":null,"error":"e"}"#, "e"),
+            (r#"{"message":[],"error":"e"}"#, "e"),
+            (r#"{"message":{},"errors":"x"}"#, "x"),
+            (r#"{"message":7}"#, "7"),
+            (r#"{"message":["a",1]}"#, r#"["a",1]"#),
+            (r#"{"message":false}"#, "false"),
+            (r#"{"error":{"a":1}}"#, r#"{"a":1}"#),
+            (r#"{"error":"","errors":["x"]}"#, r#"["x"]"#),
+            (r#"{"errors":{"a":["b"]}}"#, r#"{"a":["b"]}"#),
+            (r#"{"errors":"plain"}"#, "plain"),
+        ] {
+            assert_eq!(api_error(&answer(400, body)), expected, "{body}");
+        }
+        // Nothing to say, or no object: the body's own text.
+        for body in [
+            r#"{"message":""}"#,
+            "{}",
+            r#"{"other":"x"}"#,
+            "[1]",
+            "null",
+            "7",
+            r#""x""#,
+            "<html>",
+            "",
+        ] {
+            assert_eq!(api_error(&answer(500, body)), body, "{body}");
+        }
+    }
+
+    #[test]
+    fn policies_are_the_objects_of_a_list_or_of_its_wrapper() {
+        let policies = |body: &str| {
+            policies_in(listing_of(body.as_bytes()).unwrap(), "list policies")
+                .map(|list| {
+                    list.iter()
+                        .map(|policy| Json::Object(policy.clone()).to_compact())
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| error.message)
+        };
+        let one = Ok(vec![r#"{"id":1,"name":"a"}"#.to_owned()]);
+        for body in [
+            r#"[{"id":1,"name":"a"},3,null,"x",[1]]"#,
+            r#"{"policies":[{"id":1,"name":"a"},3],"data":[{"id":2}]}"#,
+            r#"{"data":[{"id":1,"name":"a"},"x"]}"#,
+            r#"{"other":1,"data":[{"id":1,"name":"a"}]}"#,
+        ] {
+            assert_eq!(policies(body), one, "{body}");
+        }
+        for body in [
+            "{}",
+            "[]",
+            r#"{"policies":[]}"#,
+            r#"{"data":[3]}"#,
+            r#"{"other":[{"id":1}]}"#,
+        ] {
+            assert_eq!(policies(body), Ok(Vec::new()), "{body}");
+        }
+        let refused = Err("list policies: the response is not a list of policies".to_owned());
+        for body in [
+            r#"{"policies":null,"data":[{"id":1}]}"#,
+            r#"{"policies":{"a":1}}"#,
+            r#"{"policies":"x"}"#,
+            r#"{"data":null}"#,
+            r#"{"data":{"a":[1]}}"#,
+            "null",
+            "7",
+            r#""x""#,
+            "true",
+        ] {
+            assert_eq!(policies(body), refused, "{body}");
+        }
+    }
+
+    /// What `Json` refuses is not JSON to the listing, and a key given twice
+    /// is its last value, as the chains over `Json` read it.
+    #[test]
+    fn a_listing_is_read_as_json_reads_it() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for body in [
+            r#"{"policies":[{"id":1}],"x":1e999}"#,
+            r#"{"policies":[{"id":"\ud800"}]}"#,
+            r#"[{"id":1e999}]"#,
+            deep.as_str(),
+            "",
+            "<html>",
+        ] {
+            assert!(serde_json::from_str::<Json>(body).is_err(), "{body}");
+            assert!(listing_of(body.as_bytes()).is_none(), "{body}");
+        }
+        let ids = |body: &str| {
+            policies_in(listing_of(body.as_bytes()).unwrap(), "list policies").map(|list| {
+                list.iter()
+                    .map(|policy| Json::Object(policy.clone()).to_compact())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let two = Ok(vec![r#"{"id":2}"#.to_owned()]);
+        for body in [
+            r#"{"policies":[{"id":1}],"policies":[{"id":2}]}"#,
+            r#"{"data":[{"id":1}],"data":[{"id":2}]}"#,
+            r#"{"policies":null,"policies":[{"id":2}]}"#,
+            r#"{"data":[{"id":1}],"policies":[{"id":2}],"policies":[{"id":2}]}"#,
+        ] {
+            assert_eq!(ids(body).map_err(|error| error.message), two, "{body}");
+        }
+        // The last `policies` is not a list: the listing is refused, though an
+        // earlier one was.
+        assert!(ids(r#"{"policies":[{"id":1}],"policies":null}"#).is_err());
+    }
+
+    #[test]
+    fn a_refusal_is_read_as_json_reads_it() {
+        for (body, expected) in [
+            (r#"{"message":"a","message":"b"}"#, "b"),
+            (r#"{"message":"","message":"b"}"#, "b"),
+            (r#"{"message":"a","error":"x","error":"y"}"#, "a"),
+        ] {
+            assert_eq!(api_error(&answer(400, body)), expected, "{body}");
+        }
+        for body in [
+            r#"{"x":"\ud800","message":"m"}"#,
+            r#"{"x":1e999,"message":"m"}"#,
+        ] {
+            assert_eq!(api_error(&answer(400, body)), body, "{body}");
+        }
+    }
 
     #[test]
     fn an_api_error_does_not_quote_the_bearer() {

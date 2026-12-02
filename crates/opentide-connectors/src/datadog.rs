@@ -44,6 +44,7 @@ use std::time::Duration;
 use opentide_compile::Json;
 use opentide_compile::datadog::{LOGS_SEARCH_PATH, RULES_PATH, VALIDATION_PATH, search_body};
 use opentide_compile::json::Object;
+use serde::Deserialize;
 
 use crate::Secret;
 use crate::answer::Answer;
@@ -55,6 +56,7 @@ use crate::connector::{
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
+use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::{Outcome, RetryPolicy};
 
 /// The platform's identifier.
@@ -203,17 +205,16 @@ impl From<ConnectorError> for Failure {
 /// (strings, or objects with a `detail` or `title`).
 pub fn api_error(action: &str, answer: &Answer) -> ApiError {
     let mut error = ApiError::new(action, answer.status, "");
-    if let Some(Json::Object(payload)) = answer.quotable_json()
-        && let Some(Json::Array(entries)) = payload.get("errors")
-    {
-        error.errors = entries
+    if let Some(refusal) = answer.read::<Refusal>() {
+        error.errors = refusal
+            .errors
             .iter()
-            .map(|entry| match entry {
+            .map(|entry| match answer.quoted(entry) {
                 Json::Object(fields) => ["detail", "title", "message"]
                     .iter()
                     .find_map(|key| fields.get(*key).filter(|value| value.is_filled()))
-                    .map_or_else(|| entry.to_compact(), Json::to_text),
-                other => Json::to_text(other),
+                    .map_or_else(|| Json::Object(fields.clone()).to_compact(), Json::to_text),
+                other => Json::to_text(&other),
             })
             .filter(|text| !text.trim().is_empty())
             .collect();
@@ -228,6 +229,14 @@ pub fn api_error(action: &str, answer: &Answer) -> ApiError {
         error.errors.join("; ")
     };
     error
+}
+
+/// What Datadog answers to a request it refuses: its `errors`, each an object
+/// or a text.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default, deserialize_with = "lenient")]
+    errors: Vec<Json>,
 }
 
 /// The status's reason phrase.
@@ -1213,53 +1222,84 @@ fn connector_error(failure: Failure, tenant: &str, what: &str) -> ConnectorError
 // Logs Search: the query runner and the live check of a search.
 // ---------------------------------------------------------------------------
 
+/// A Logs Search page: its events, and the cursor of the next page.
+#[derive(Default, Deserialize)]
+struct Page {
+    /// Each event that is an object (the rest hold no row).
+    #[serde(default, deserialize_with = "lenient")]
+    data: Vec<Lenient<Option<Obj<LogEvent>>>>,
+    #[serde(default, deserialize_with = "object")]
+    meta: Meta,
+}
+
+/// One event of a [`Page`].
+#[derive(Default, Deserialize)]
+struct LogEvent {
+    #[serde(default)]
+    id: Member,
+    #[serde(default, deserialize_with = "object_or_none")]
+    attributes: Option<Object>,
+}
+
+/// The `meta` of a [`Page`].
+#[derive(Default, Deserialize)]
+struct Meta {
+    #[serde(default, deserialize_with = "object")]
+    page: Cursor,
+}
+
+/// The `meta.page` of a [`Page`].
+#[derive(Default, Deserialize)]
+struct Cursor {
+    #[serde(default, deserialize_with = "lenient")]
+    after: Option<String>,
+}
+
 /// The rows of a Logs Search page: each event's attributes, flattened, its
 /// nested `attributes` (the log's own) under their names; and the cursor of
 /// the next page.
-fn page_rows(payload: &Json) -> (Vec<Row>, Option<String>) {
-    let rows = match payload.get("data") {
-        Some(Json::Array(events)) => events
-            .iter()
-            .filter_map(|event| {
-                let attributes = event.get("attributes")?.as_object()?;
-                let mut row = Row::new();
-                if let Some(id) = event.get("id") {
-                    row.insert("id".into(), id.clone());
-                }
-                for (key, value) in attributes {
-                    match (key.as_str(), value) {
-                        ("attributes", Json::Object(inner)) => {
-                            for (name, value) in flatten(inner) {
-                                row.insert(format!("@{name}"), value);
-                            }
-                        }
-                        _ => {
-                            row.insert(key.clone(), value.clone());
+fn page_rows(page: &Page) -> (Vec<Row>, Option<String>) {
+    let rows = page
+        .data
+        .iter()
+        .filter_map(|event| event.0.as_ref())
+        .filter_map(|Obj(event)| {
+            let attributes = event.attributes.as_ref()?;
+            let mut row = Row::new();
+            if let Some(id) = event.id.get() {
+                row.insert("id".into(), id.clone());
+            }
+            for (key, value) in attributes {
+                match (key.as_str(), value) {
+                    ("attributes", Json::Object(inner)) => {
+                        for (name, value) in flatten(inner) {
+                            row.insert(format!("@{name}"), value);
                         }
                     }
+                    _ => {
+                        row.insert(key.clone(), value.clone());
+                    }
                 }
-                Some(row)
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let cursor = payload
-        .get("meta")
-        .and_then(|meta| meta.get("page"))
-        .and_then(|page| page.get("after"))
-        .and_then(Json::as_str)
-        .filter(|cursor| !cursor.is_empty())
-        .map(str::to_owned);
+            }
+            Some(row)
+        })
+        .collect();
+    let cursor = page
+        .meta
+        .page
+        .after
+        .clone()
+        .filter(|cursor| !cursor.is_empty());
     (rows, cursor)
 }
 
-/// One Logs Search page: its JSON, or why it has none. A `400` refuses the
+/// One Logs Search page, or why it has none. A `400` refuses the
 /// query with Datadog's message.
 async fn search(
     session: &Session<'_>,
     body: &Json,
     timeout: Duration,
-) -> Result<Json, ConnectorError> {
+) -> Result<Page, ConnectorError> {
     let tenant = session.tenant().to_owned();
     let refused = |message: String, detail: Option<String>| {
         ConnectorError::refused(PLATFORM, &tenant, message, detail)
@@ -1270,7 +1310,7 @@ async fn search(
     };
     let action = format!("POST {LOGS_SEARCH_PATH}");
     match reply.answer.status {
-        200 => reply.answer.json().ok_or_else(|| {
+        200 => reply.answer.read::<Page>().ok_or_else(|| {
             refused(
                 format!("Datadog did not answer the search with JSON on {tenant}"),
                 None,
@@ -1622,6 +1662,159 @@ mod tests {
         match json(text) {
             Json::Object(fields) => fields,
             _ => Object::new(),
+        }
+    }
+
+    fn answer(status: u16, body: &str) -> Answer {
+        Answer {
+            status,
+            content_type: Some("application/json".to_owned()),
+            body: body.as_bytes().to_vec(),
+            elapsed: Duration::from_millis(5),
+            credentials: crate::answer::Credentials::default(),
+        }
+    }
+
+    /// What `api_error` makes of a body: its entries, and its detail.
+    fn refusal(body: &str) -> (Vec<String>, String) {
+        let error = api_error("a", &answer(400, body));
+        (error.errors, error.detail)
+    }
+
+    #[test]
+    fn an_errors_entry_is_its_detail_title_or_message_else_its_json() {
+        let entries = |errors: &str| refusal(&format!(r#"{{"errors":{errors}}}"#)).0;
+        assert_eq!(
+            entries(r#"["a","b"]"#),
+            ["a", "b"],
+            "strings are the entries"
+        );
+        for (entry, expected) in [
+            (r#"{"detail":"d","title":"t","message":"m"}"#, "d"),
+            (r#"{"detail":"","title":"t","message":"m"}"#, "t"),
+            (r#"{"detail":null,"title":[],"message":"m"}"#, "m"),
+            (r#"{"detail":7}"#, "7"),
+            (r#"{"detail":["a",1]}"#, r#"["a",1]"#),
+            (r#"{"detail":{"a":1},"title":"t"}"#, r#"{"a":1}"#),
+            (r#"{"code":5}"#, r#"{"code":5}"#),
+            (
+                r#"{"detail":"","title":null}"#,
+                r#"{"detail":"","title":null}"#,
+            ),
+            ("7", "7"),
+            ("true", "true"),
+            ("[1,2]", "[1,2]"),
+        ] {
+            assert_eq!(entries(&format!("[{entry}]")), [expected], "{entry}");
+        }
+        // An entry with no text is no entry.
+        assert_eq!(entries(r#"["", "  ", "a", {}]"#), ["a", "{}"]);
+        assert_eq!(entries(r#"[null]"#), ["null"]);
+    }
+
+    #[test]
+    fn a_refusal_without_entries_says_the_body() {
+        for body in [
+            r#"{"errors":"x"}"#,
+            r#"{"errors":{}}"#,
+            r#"{"errors":null}"#,
+            r#"{"errors":[]}"#,
+            r#"{"errors":["",""]}"#,
+            r#"{"message":"m"}"#,
+            "[1]",
+            "null",
+            "7",
+            r#""x""#,
+        ] {
+            assert_eq!(refusal(body), (Vec::new(), body.to_owned()), "{body}");
+        }
+        let (entries, detail) = refusal(r#"{"errors":["a",{"title":"t"}]}"#);
+        assert_eq!((entries.len(), detail.as_str()), (2, "a; t"));
+        let empty = api_error("a", &answer(503, "")).detail;
+        assert!(empty.starts_with("HTTP 503 with an empty body"), "{empty}");
+    }
+
+    #[test]
+    fn the_bearer_is_masked_in_every_entry_an_error_copies() {
+        use crate::answer::{TEST_BEARER, answer_to_bearer};
+        for body in [
+            format!(r#"{{"errors":["for {TEST_BEARER}"]}}"#),
+            format!(r#"{{"errors":[{{"detail":"for {TEST_BEARER}"}}]}}"#),
+            format!(r#"{{"errors":[{{"code":"{TEST_BEARER}"}}]}}"#),
+        ] {
+            let error = api_error("a", &answer_to_bearer(&body));
+            let shown = format!("{error} {:?}", error.errors);
+            assert!(!shown.contains(TEST_BEARER), "{body}: {shown}");
+            assert!(shown.contains("***"), "{body}: {shown}");
+        }
+    }
+
+    /// What a Logs Search page makes of a body: its rows, as compact JSON, and its cursor.
+    fn page_in(body: &str) -> (Vec<String>, Option<String>) {
+        let (rows, cursor) = page_rows(&crate::reply::read::<Page>(body.as_bytes()).unwrap());
+        (
+            rows.iter()
+                .map(|row| Json::Object(row.clone()).to_compact())
+                .collect(),
+            cursor,
+        )
+    }
+
+    #[test]
+    fn a_page_is_the_events_that_have_attributes() {
+        assert_eq!(
+            page_in(
+                r#"{"data":[
+                    {"id":"e1","type":"log","attributes":{"host":"h","attributes":{"user":{"id":3},"ok":true},"tags":["a"]}},
+                    {"id":"e2"},
+                    {"id":"e3","attributes":null},
+                    {"id":"e4","attributes":[1]},
+                    {"id":"e5","attributes":"x"},
+                    3, null, "x", [1],
+                    {"id":null,"attributes":{}},
+                    {"id":7,"attributes":{"attributes":5}},
+                    {"attributes":{"b":1,"a":2}}
+                ]}"#
+            ).0,
+            [
+                r#"{"id":"e1","host":"h","@user.id":3,"@ok":true,"tags":["a"]}"#,
+                r#"{"id":null}"#,
+                r#"{"id":7,"attributes":5}"#,
+                r#"{"b":1,"a":2}"#,
+            ]
+        );
+        for data in ["{}", r#""x""#, "null", "7", "true"] {
+            assert_eq!(
+                page_in(&format!(r#"{{"data":{data}}}"#)).0,
+                Vec::<String>::new(),
+                "{data}"
+            );
+        }
+        for body in ["[]", "null", "7", r#""x""#, r#"[{"data":[]}]"#] {
+            assert_eq!(page_in(body), (Vec::new(), None), "{body}");
+        }
+    }
+
+    #[test]
+    fn the_cursor_is_a_text_that_is_not_empty() {
+        for (meta, expected) in [
+            (r#"{"page":{"after":"c1"}}"#, Some("c1")),
+            (r#"{"page":{"after":""}}"#, None),
+            (r#"{"page":{"after":null}}"#, None),
+            (r#"{"page":{"after":7}}"#, None),
+            (r#"{"page":{"after":["c"]}}"#, None),
+            (r#"{"page":{}}"#, None),
+            (r#"{"page":"x"}"#, None),
+            (r#"{"page":[{"after":"c"}]}"#, None),
+            ("[1]", None),
+            (r#""x""#, None),
+            ("null", None),
+        ] {
+            assert_eq!(
+                page_in(&format!(r#"{{"meta":{meta}}}"#)).1.as_deref(),
+                expected,
+                "{meta}"
+            );
         }
     }
 

@@ -149,16 +149,29 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Member<T> {
 
 /// Reads `body` as the object type `T`; `T::default()` for JSON of another
 /// shape, and `None` when it is not JSON.
+///
+/// "Is JSON" and "a key given twice" are [`Json`]'s, exactly as
+/// [`Answer::json`](crate::answer::Answer::json) has them: a body it refuses
+/// (a lone surrogate, a number out of range, nesting past serde_json's
+/// depth) is not JSON here either, never an empty answer (#1142), and the
+/// last of a repeated key wins, where a derived struct would fail on a
+/// duplicate. The typed read is then of that value, re-encoded.
 pub(crate) fn read<T>(body: &[u8]) -> Option<T>
 where
     T: DeserializeOwned + Default,
 {
-    match serde_json::from_slice::<Obj<T>>(body) {
-        Ok(Obj(value)) => Some(value),
-        Err(_) => serde_json::from_slice::<IgnoredAny>(body)
-            .ok()
-            .map(|_| T::default()),
+    let json: Json = serde_json::from_slice(body).ok()?;
+    if !matches!(json, Json::Object(_)) {
+        return Some(T::default());
     }
+    // An object `Json` serialises is JSON the typed read accepts; should the
+    // type refuse the members, the answer is the default, as before.
+    let text = serde_json::to_vec(&json).ok()?;
+    Some(
+        serde_json::from_slice::<Obj<T>>(&text)
+            .map(|Obj(value)| value)
+            .unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]
@@ -240,6 +253,37 @@ mod tests {
             Json::Array(buffered.value).to_compact(),
             Json::Array(items).to_compact()
         );
+    }
+
+    /// A body `Json` refuses is not JSON to `read`, as to `Answer::json`.
+    #[test]
+    fn what_json_refuses_is_not_json() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for body in [
+            r#"{"raw":"\ud800"}"#.to_owned(),
+            r#"{"value":[1e999]}"#.to_owned(),
+            r#"{"value":[1e400]}"#.to_owned(),
+            format!(r#"{{"value":{deep}}}"#),
+            format!(r#"{{"raw":{deep}}}"#),
+            deep,
+        ] {
+            assert!(serde_json::from_str::<Json>(&body).is_err(), "{body}");
+            assert_eq!(page(&body), None, "{body}");
+        }
+    }
+
+    /// A key given twice reads as `Json` reads it: the last value.
+    #[test]
+    fn a_repeated_key_is_the_last_value() {
+        #[derive(Debug, Default, PartialEq, Deserialize)]
+        struct A {
+            #[serde(default)]
+            a: i64,
+        }
+        assert_eq!(read::<A>(br#"{"a":1,"a":2}"#), Some(A { a: 2 }));
+        let page = page(r#"{"value":[1],"value":[2,3],"inner":{"name":"x","name":"y"}}"#).unwrap();
+        assert_eq!(page.value, vec![2, 3]);
+        assert_eq!(page.inner.name.as_deref(), Some("y"));
     }
 
     #[test]
