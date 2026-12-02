@@ -744,18 +744,33 @@ fn id_rows_named(n: usize) {
     ID_ROWS_NAMED.set(ID_ROWS_NAMED.get() + n);
 }
 
+/// The node `id_rows` lists for an object file: its `metadata.uuid`, when that
+/// holds a name. (The object's identity is `index::identifier`, which prefers
+/// a top-level `uuid`; the two differ in a file that has both.)
+fn metadata_uuid_node(root: &Node) -> Option<&std::sync::Arc<Node>> {
+    root.get("metadata")
+        .filter(|m| matches!(m.value, Value::Map(_)))
+        .and_then(|m| m.get("uuid"))
+        .filter(|uuid| crate::index::holds_name(uuid))
+}
+
+/// The UUID text `id_rows` lists for a document's own row, if any: what an
+/// edit that leaves the object's identity alone can still change of the rows.
+pub(crate) fn metadata_uuid_text(parsed: &crate::load::Parsed) -> Option<String> {
+    let crate::load::Parsed::Document(document) = parsed else {
+        return None;
+    };
+    let uuid = metadata_uuid_node(document.root()?)?;
+    Some(scalar_text(&uuid.value).into_owned())
+}
+
 fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
     let mut rows = Vec::new();
     for source in &index.sources {
         let Some(root) = source.document.root() else {
             continue;
         };
-        let uuid = root
-            .get("metadata")
-            .filter(|m| matches!(m.value, Value::Map(_)))
-            .and_then(|m| m.get("uuid"))
-            .filter(|uuid| crate::index::holds_name(uuid));
-        if let Some(uuid) = uuid {
+        if let Some(uuid) = metadata_uuid_node(root) {
             rows.push(IdRow {
                 path: &source.path,
                 family: &source.family,
@@ -938,9 +953,22 @@ fn name_duplicates(index: &Index, groups: &NameGroups, work: &[Subject<'_>]) -> 
         .collect()
 }
 
+/// Whether any UUID is written twice: some row of [`id_rows`] has the UUID of
+/// an earlier one, which is when [`id_uniqueness`] reports a `duplicate_id`.
+pub(crate) fn has_duplicate_ids(index: &Index) -> bool {
+    let rows = id_rows(index);
+    let mut seen: HashSet<&str> = HashSet::with_capacity(rows.len());
+    rows.iter().any(|row| !seen.insert(row.uuid.as_ref()))
+}
+
 /// `duplicate_id`: one per UUID written again, on the later file, naming
 /// the first (`_merge_id_duplicates`).
 fn id_uniqueness(index: &Index, scope: &Scope, ws: &Workspace) -> Vec<Diagnostic> {
+    // Nothing is reported when no UUID is written twice, as the workspace
+    // knows from the last run that listed them.
+    if !ws.has_duplicate_ids() {
+        return Vec::new();
+    }
     let fs = ws.fs().as_ref();
     let rows = id_rows(index);
     let mut first: IndexMap<&str, &IdRow<'_>> = IndexMap::new();
@@ -1953,9 +1981,9 @@ fn is_yara_code(code: &str) -> bool {
 }
 
 /// The codes a coded model validator's finding carries (`_model_codes`):
-/// HarfangLab names them in a `schema_validation` message (`HarfangLabConfig
-/// validation failed with code(s): yara_include`); Bitdefender reports each
-/// as its own finding, under its code (bitdefender-1.0).
+/// HarfangLab's `schema_validation` finding holds them as data
+/// ([`Diagnostic::codes`], from `SchemaError::codes`); Bitdefender reports
+/// each as its own finding, under its code (bitdefender-1.0).
 fn model_codes(issue: &Diagnostic) -> Vec<&str> {
     if is_yara_code(&issue.code) {
         return vec![issue.code.as_str()];
@@ -1963,25 +1991,7 @@ fn model_codes(issue: &Diagnostic) -> Vec<&str> {
     if issue.code != "schema_validation" {
         return Vec::new();
     }
-    let Some((_, codes)) = issue.message.split_once("validation failed with code(s): ") else {
-        return Vec::new();
-    };
-    let codes = codes
-        .split(|c: char| {
-            !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == ',' || c == ' ')
-        })
-        .next()
-        .unwrap_or_default();
-    codes
-        .split(", ")
-        .map(str::trim)
-        .filter(|code| {
-            !code.is_empty()
-                && code
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        })
-        .collect()
+    issue.codes.iter().map(String::as_str).collect()
 }
 
 /// `(file, configurations block, code)`: where a YARA code is about.
@@ -2219,40 +2229,28 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    /// #1950: `model_codes` reads a coded model's codes back out of the
-    /// `schema_validation` message the schema writes with
-    /// `platform::codes_message`, so the two must agree: what the schema
-    /// writes (the codes sorted and joined, with the detail the model adds
-    /// after them) is what is read back, and a message that is not one gives
-    /// none. The codes stay in the message, not in a field of the finding:
-    /// `Diagnostic` is the facade's exhaustive struct and its `context` is
-    /// the JSON output, so a new field or key would change the API or the
-    /// output.
+    /// #1950: `model_codes` reads a coded model's codes from the finding's
+    /// data (`SchemaError::codes`), never from its message: a message that
+    /// names codes gives none without them, and codes give them whatever the
+    /// message says.
     #[test]
-    fn the_codes_a_model_writes_are_the_ones_read_back() {
-        use opentide_schema::objects::platform::codes_message;
-        let cases: [(&[&str], &str); 5] = [
-            (&["yara_include"], ""),
-            (&["harfanglab_sigma_level", "yara_include"], ""),
-            (&["a", "b2", "c_d"], " (rule 'x': the name is a keyword)"),
-            (&["elastic_x"], " (`14d` is not a duration)"),
-            (&["yara_include", "yara_import"], ": details after a colon"),
-        ];
-        for (codes, detail) in cases {
-            let set: BTreeSet<&str> = codes.iter().copied().collect();
-            let message = format!("{}{detail}", codes_message("HarfangLabConfig", &set));
-            let issue = Diagnostic::error("schema_validation", message.as_str());
-            let mut sorted = codes.to_vec();
-            sorted.sort_unstable();
-            assert_eq!(model_codes(&issue), sorted, "{message}");
-        }
-        // Not a model's message, or not a schema_validation finding.
-        let other = Diagnostic::error("schema_validation", "Field required");
-        assert!(model_codes(&other).is_empty());
-        let other = Diagnostic::error(
-            "invalid_ref",
+    fn model_codes_are_read_from_the_finding_not_its_message() {
+        let mut issue = Diagnostic::error("schema_validation", "HarfangLabConfig failed");
+        assert!(model_codes(&issue).is_empty());
+        issue.codes = vec!["harfanglab_sigma_level".into(), "yara_include".into()];
+        assert_eq!(
+            model_codes(&issue),
+            ["harfanglab_sigma_level", "yara_include"]
+        );
+        // Text that looks like a model's message is not read.
+        let text = Diagnostic::error(
+            "schema_validation",
             "HarfangLabConfig validation failed with code(s): yara_include",
         );
+        assert!(model_codes(&text).is_empty());
+        // Only a schema_validation finding carries a model's codes.
+        let mut other = Diagnostic::error("invalid_ref", "m");
+        other.codes = vec!["yara_include".into()];
         assert!(model_codes(&other).is_empty());
         // Bitdefender reports each YARA code as its own finding.
         let own = Diagnostic::error("bitdefender_yara_include", "included");

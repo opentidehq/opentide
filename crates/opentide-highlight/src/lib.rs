@@ -60,7 +60,9 @@ pub enum HighlightError {
     #[error("unknown capture '{0}' (not in highlights/spec.toml)")]
     UnknownCapture(String),
     #[error("tide field catalog: {0}")]
-    Catalog(String),
+    Catalog(serde_json::Error),
+    #[error("tide field catalog: fields.json lists no fields")]
+    EmptyCatalog,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -182,8 +184,8 @@ fn revision_key(schema_id: &str) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-fn build_tide_catalog(json: &str) -> Result<TideCatalog, String> {
-    let file: TideFieldsFile = serde_json::from_str(json).map_err(|err| err.to_string())?;
+fn build_tide_catalog(json: &str) -> Result<TideCatalog, serde_json::Error> {
+    let file: TideFieldsFile = serde_json::from_str(json)?;
     Ok(catalog_of(file))
 }
 
@@ -450,9 +452,7 @@ fn built_tide_catalog(json: &str) -> Result<&'static TideCatalog, HighlightError
     }
     let catalog = build_tide_catalog(json).map_err(HighlightError::Catalog)?;
     if catalog.fields.is_empty() {
-        return Err(HighlightError::Catalog(
-            "fields.json lists no fields".into(),
-        ));
+        return Err(HighlightError::EmptyCatalog);
     }
     let catalog: &'static TideCatalog = Box::leak(Box::new(catalog));
     built.push((hash, catalog));
@@ -1533,28 +1533,50 @@ pub fn generate_helix(spec: &HighlightSpec) -> String {
     out
 }
 
+/// Why the generated highlight artifacts are not what the spec generates
+/// ([`generated_artifacts_stale_for`]).
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum StaleArtifacts {
+    /// The expected artifact could not be serialised.
+    #[error("{0}")]
+    Serialize(serde_json::Error),
+    /// The language's tmLanguage grammar differs.
+    #[error("generated {0} tmLanguage is stale; run opentide-lsp generate-highlights")]
+    TmLanguage(LanguageId),
+    /// The Monaco map differs.
+    #[error("generated monaco map is stale; run opentide-lsp generate-highlights")]
+    Monaco,
+    /// The Helix map differs.
+    #[error("generated helix map is stale; run opentide-lsp generate-highlights")]
+    Helix,
+}
+
+/// Whether the generated artifacts are what `spec` generates for `language`.
+///
+/// # Errors
+///
+/// The [`StaleArtifacts`] naming the first that differs.
 pub fn generated_artifacts_stale_for(
     spec: &HighlightSpec,
     language: LanguageId,
     tm: &str,
     monaco: &str,
     helix: &str,
-) -> Result<(), String> {
+) -> Result<(), StaleArtifacts> {
     let expected_tm = serde_json::to_string_pretty(&generate_tm_language(language, spec))
-        .map_err(|e| e.to_string())?;
+        .map_err(StaleArtifacts::Serialize)?;
     let expected_monaco =
-        serde_json::to_string_pretty(&generate_monaco(spec)).map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&generate_monaco(spec)).map_err(StaleArtifacts::Serialize)?;
     let expected_helix = generate_helix(spec);
     if tm.trim() != expected_tm.trim() {
-        return Err(format!(
-            "generated {language} tmLanguage is stale; run opentide-lsp generate-highlights"
-        ));
+        return Err(StaleArtifacts::TmLanguage(language));
     }
     if monaco.trim() != expected_monaco.trim() {
-        return Err("generated monaco map is stale; run opentide-lsp generate-highlights".into());
+        return Err(StaleArtifacts::Monaco);
     }
     if helix.trim() != expected_helix.trim() {
-        return Err("generated helix map is stale; run opentide-lsp generate-highlights".into());
+        return Err(StaleArtifacts::Helix);
     }
     Ok(())
 }
@@ -1693,6 +1715,46 @@ mod tests {
             assert_eq!(tokens_from_spans(&spec, source, &spans).unwrap(), own);
             assert_eq!(built() - before, 0);
         });
+    }
+
+    /// #1950: the generated-artifact check and the catalog build fail with
+    /// typed errors, each with the words it always had.
+    #[test]
+    fn stale_artifacts_and_a_bad_catalog_are_typed() {
+        let spec = HighlightSpec::load().unwrap();
+        let language = LanguageId::Kql;
+        let tm = serde_json::to_string_pretty(&generate_tm_language(language, &spec)).unwrap();
+        let monaco = serde_json::to_string_pretty(&generate_monaco(&spec)).unwrap();
+        let helix = generate_helix(&spec);
+        assert!(generated_artifacts_stale_for(&spec, language, &tm, &monaco, &helix).is_ok());
+        let stale =
+            generated_artifacts_stale_for(&spec, language, "", &monaco, &helix).unwrap_err();
+        assert!(matches!(stale, StaleArtifacts::TmLanguage(LanguageId::Kql)));
+        assert_eq!(
+            stale.to_string(),
+            "generated kql tmLanguage is stale; run opentide-lsp generate-highlights"
+        );
+        let stale = generated_artifacts_stale_for(&spec, language, &tm, "", &helix).unwrap_err();
+        assert!(matches!(stale, StaleArtifacts::Monaco));
+        assert_eq!(
+            stale.to_string(),
+            "generated monaco map is stale; run opentide-lsp generate-highlights"
+        );
+        let stale = generated_artifacts_stale_for(&spec, language, &tm, &monaco, "").unwrap_err();
+        assert!(matches!(stale, StaleArtifacts::Helix));
+        assert_eq!(
+            stale.to_string(),
+            "generated helix map is stale; run opentide-lsp generate-highlights"
+        );
+        let Err(bad) = built_tide_catalog("{") else {
+            panic!("a broken catalog builds");
+        };
+        assert!(matches!(bad, HighlightError::Catalog(_)));
+        assert!(bad.to_string().starts_with("tide field catalog: "), "{bad}");
+        assert_eq!(
+            HighlightError::EmptyCatalog.to_string(),
+            "tide field catalog: fields.json lists no fields"
+        );
     }
 
     #[test]

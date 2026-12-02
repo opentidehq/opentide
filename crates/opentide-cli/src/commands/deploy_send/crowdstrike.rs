@@ -9,12 +9,13 @@ use super::{Planned, Raised, Sender, action_verb, raised, scoped};
 use crate::json::Json;
 
 impl Sender<'_, '_> {
-    /// One rule sent to CrowdStrike through a signed-in session: the id the
-    /// tenant gave it. The tenant's refusal is raised with its answer.
+    /// One rule sent to CrowdStrike through its deployer, on the token the
+    /// tenant's opening took: the id the tenant gave it. The tenant's refusal
+    /// is raised with its answer.
     pub(super) fn crowdstrike_deploy(
         &mut self,
         context: TenantContext<'_>,
-        session: &opentide_connectors::crowdstrike::Crowdstrike,
+        deployer: &dyn Deployer,
         rule: &opentide_compile::Rule,
         action: &Planned,
         body: &CJson,
@@ -60,7 +61,7 @@ impl Sender<'_, '_> {
             ),
         };
         let outcome = self
-            .block(async { Ok(session.deploy(context, &request).await) })
+            .block(async { Ok(deployer.deploy(context, &request).await) })
             .map_err(|error| refused(error, action))?
             .map_err(|failed| scoped(failed, |error| refused(error, action)))?;
         Ok(outcome.remote_id)
