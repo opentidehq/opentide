@@ -18,7 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, PydanticType};
 use crate::from_node::Context;
 use crate::node::{Node, Value};
 use crate::objects::platform::{get, is_map, platform_block, present};
@@ -183,7 +183,7 @@ pub fn minimum_engine_version(node: &Node, cx: &mut Context) -> Option<Option<i6
         }
         _ => {
             cx.error(
-                ErrorKind::InvalidType("int_type"),
+                ErrorKind::InvalidType(PydanticType::IntType),
                 crate::from_node::messages::INT_TYPE,
                 node,
             );

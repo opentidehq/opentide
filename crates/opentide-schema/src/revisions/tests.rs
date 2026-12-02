@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use serde_json::Value as Json;
 
 use super::*;
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, PydanticType};
 use crate::node;
 use crate::objects::checks;
 
@@ -380,7 +380,7 @@ fn the_loader_refuses_what_is_not_a_revision_of_the_family() {
         else {
             panic!("{text:?} is not a mapping")
         };
-        assert_eq!(error.kind, ErrorKind::InvalidType("dict_type"));
+        assert_eq!(error.kind, ErrorKind::InvalidType(PydanticType::DictType));
         assert_eq!(error.field_path(), ["metadata"]);
         assert!(error.span.is_some());
     }

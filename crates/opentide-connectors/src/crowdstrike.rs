@@ -736,13 +736,18 @@ impl Prober for Crowdstrike {
 }
 
 impl Deployer for Crowdstrike {
-    /// The tenant's cloud and client id and secret: nothing is sent; the
-    /// first rule signs in.
+    /// The tenant's cloud and client id and secret, resolved, then the
+    /// sign-in, once, unless a token is kept ([`Crowdstrike::sign_in`]): a
+    /// tenant that refuses the credentials fails before any rule is sent, and
+    /// the rules' requests reuse the token.
     fn open<'a>(
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<(), crate::connector::DeployError>> {
-        crate::connector::opening(async move { Self::resolve(cx) })
+        crate::connector::opening(async move {
+            Self::resolve(cx)?;
+            self.sign_in(cx).await
+        })
     }
 
     /// Creates (`POST`), updates or disables (`PATCH` of the compiled
