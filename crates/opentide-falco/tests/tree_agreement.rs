@@ -85,3 +85,30 @@ fn a_field_argument_has_no_blank_inside_its_brackets() {
         assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
     }
 }
+
+/// A quoted string whose escapes libsinsp's `unescape_str` cannot read is an
+/// error, wherever a quoted string stands (#1612).
+#[test]
+fn a_quoted_string_with_an_escape_libsinsp_refuses_is_an_error() {
+    for (text, refused) in [
+        (r#"test.str = "a\"b""#, false),
+        (r"test.str = 'a\'b'", false),
+        (r#"test.str = "a\n\x41\\ ""#, false),
+        (r#"test.str = 'mixed \"'"#, true),
+        (r#"test.str = "mixed \'""#, true),
+        (r#"test.str = "bad \(""#, true),
+        (r#"test.str = "bad \x4""#, true),
+        (r#"test.str = "bad \xzz""#, true),
+        (r#"test.str["a\q"] = b"#, true),
+        (r#"test.str in ("a", "b\q")"#, true),
+        (r#"tolower("a\q") = b"#, true),
+        (r#"test.str = tolower(("a\q"))"#, true),
+    ] {
+        assert_eq!(
+            opentide_falco::parser::parse(text).is_err(),
+            refused,
+            "libsinsp: {text:?}"
+        );
+        assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
+    }
+}

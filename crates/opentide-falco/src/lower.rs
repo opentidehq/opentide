@@ -14,7 +14,6 @@
 //! - a field argument longer than libsinsp lexes it;
 //! - `or(` before an `and`, which libsinsp's `or` loop does not read;
 //! - a number operator's value that is not one number;
-//! - a quoted string libsinsp refuses to unescape;
 //! - a tuning's fragment, and nesting past [`MAX_NESTING`].
 //!
 //! Each step stands for the function of `parser.rs` it names and moves the
