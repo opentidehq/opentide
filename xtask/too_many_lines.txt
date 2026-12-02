@@ -3,12 +3,6 @@
 # (#1959), one `path function` per line, 121 at the start, checked by
 # xtask/tests/lint_policy.rs. The list only shrinks: split a function, or give
 # it a reason of its own, and take it off. No new entry.
-crates/opentide-analysis/src/config.rs configuration_completions
-crates/opentide-analysis/tests/elastic_detection_rules.rs every_public_elastic_rule_is_free_of_engine_errors
-crates/opentide-analysis/tests/kql_declared_tables.rs declared_tables_are_known_and_undeclared_ones_warn_once_a_workspace_declares_any
-crates/opentide-cassette/src/proxy.rs handle
-crates/opentide-cassette/tests/cassette.rs identity_headers_are_ignored_and_meaningful_ones_compared
-crates/opentide-cassette/tests/cassette.rs replay_serves_in_order_checks_bodies_and_repeats_whole_passes
 crates/opentide-cli/src/commands/deploy.rs plan_view
 crates/opentide-cli/src/commands/deploy_promote.rs plan
 crates/opentide-cli/src/commands/doctor.rs vscode
@@ -66,23 +60,12 @@ crates/opentide-connectors/src/entra.rs sign_in_at
 crates/opentide-connectors/tests/crowdstrike.rs crowdstrike_query_jobs_run_and_stop_with_the_documented_requests
 crates/opentide-connectors/tests/framework.rs framework_proxy_per_tenant_no_proxy_and_explicit_proxy
 crates/opentide-connectors/tests/harfanglab.rs harfanglab_telemetry_search_sends_the_documented_requests
-crates/opentide-core/src/node.rs run
-crates/opentide-highlight/src/lib.rs generate_tm_language_from
 crates/opentide-lsp/src/handlers.rs initialize
 crates/opentide-lsp/tests/e2e_stdio.rs cql_in_a_crowdstrike_block_and_hunt_over_stdio
 crates/opentide-lsp/tests/e2e_stdio.rs cql_over_stdio
 crates/opentide-lsp/tests/e2e_stdio.rs falco_completion_follows_the_cursor_over_stdio
 crates/opentide-lsp/tests/e2e_stdio.rs initialize_and_analyze_kql
 crates/opentide-lsp/tests/e2e_stdio.rs tide_yaml_pull_diagnostics_and_symbols
-crates/opentide-schema-derive/src/lib.rs expand_struct
-crates/opentide-schema/src/generate/models.rs models
-crates/opentide-schema/src/objects/platform/bitdefender/tests.rs each_constraint_case
-crates/opentide-schema/src/objects/platform/bitdefender/tests.rs the_specification_1_1_rules
-crates/opentide-schema/src/objects/platform/exabeam_tests.rs block_codes_table
-crates/opentide-schema/src/objects/platform/google_secops/yaral.rs match_findings
-crates/opentide-schema/src/objects/platform/tests.rs sysdig_each_constraint_reports_its_code
-crates/opentide-schema/tests/yaml_table.rs every_case_is_compared_with_the_models_and_every_difference_is_explained
-crates/opentide-analysis/tests/query_extraction.rs expected
 crates/opentide-workspace/src/catalogue.rs build_from
 crates/opentide-workspace/src/lint/mod.rs filename_findings
 crates/opentide-workspace/src/lint/mod.rs lint_with
@@ -93,10 +76,3 @@ crates/opentide-workspace/src/validate/states.rs read_shard
 crates/opentide-workspace/src/views/object.rs build_object_view
 crates/opentide-workspace/src/vocabularies.rs object_vocabularies
 crates/opentide-workspace/src/workspace.rs invalidate
-crates/opentide/src/connectors.rs every_connector_error_has_its_code_and_keeps_its_tenant
-xtask/src/bench/mod.rs run_in
-xtask/src/conformance/cli.rs run
-xtask/src/corpus/cli.rs faults_command
-xtask/src/corpus/cli.rs queries_check
-xtask/src/corpus/cli.rs structural_check
-xtask/src/corpus/faults.rs apply
