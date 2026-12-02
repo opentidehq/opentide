@@ -1,22 +1,22 @@
 //! The Python binding layer of the model crate (UC-1.9, #815; ADR 0011).
 //!
-//! [`classes`] (feature `python`) is the PyO3 surface: every model as a
-//! frozen Python class with the SDK's methods. This file holds the one thing
-//! that is Python's vocabulary and not the engine's: the mapping from the
+//! `classes` (feature `python`) is the PyO3 surface: every model as a frozen
+//! Python class with the SDK's methods. This file holds the one thing that
+//! belongs to the SDK's vocabulary and not the engine's: the table from the
 //! engine's error codes ([`ErrorKind::name`], [`ExpectedType`],
 //! [`ValueRule`]) to the `type` that the SDK's `ValidationError.errors()`
-//! reports, which is pydantic-core's name for the same error. The SDK kept
+//! reports, which is pydantic-core's name for the same error. The SDK keeps
 //! those names so that code written against Pydantic's `ValidationError`
 //! keeps working; the engine, the CLI, the language server and MCP report the
-//! engine's codes. [`sdk_error_type`] is the only table; nothing else in the
-//! workspace spells a pydantic-core error type.
+//! engine's codes. [`sdk_error_type`] is the only such table; nothing else in
+//! the workspace spells a pydantic-core error type.
 //!
 //! The messages are mapped the same way: [`sdk_message`] gives the text
 //! pydantic-core writes for the errors whose engine message is one of
 //! [`crate::from_node::messages`], and the engine's own message for the rest.
 //!
-//! The mapping is pure Rust, so the tests that compare the conversion with
-//! the retired Python models' recordings (`tests/oracle/`) read it without
+//! The table is pure Rust, so the tests that hold the conversion to the
+//! recorded results of the earlier models (`tests/oracle/`) read it without
 //! the `python` feature.
 
 use crate::error::{ErrorKind, ExpectedType, SchemaError, ValueRule};
