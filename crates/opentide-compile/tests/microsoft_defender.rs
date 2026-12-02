@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use opentide_compile::microsoft_defender::{self, ENDPOINT, create_body, rule_id, rule_url};
 use opentide_compile::{Json, Owned, Rule};
+use opentide_schema::objects::platform::microsoft_defender::{ACTIONS, ENTITY_KINDS, Kind};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
@@ -159,7 +160,7 @@ fn minimal(model: &str, alert: &str) -> String {
 }
 
 #[test]
-fn unset_keys_are_left_out_but_for_the_two_graph_defaults() {
+fn an_update_sends_every_unset_key_as_its_default_and_a_create_omits_it() {
     // Written upper case, the id is `opentide-` and the lowercase canonical
     // uuid (#1886).
     let upper = minimal("", "").replace("0000000000e9\n  schema", "0000000000E9\n  schema");
@@ -168,7 +169,159 @@ fn unset_keys_are_left_out_but_for_the_two_graph_defaults() {
     assert_eq!(id, "opentide-00000000-0000-4000-8003-0000000000e9");
     assert_eq!(
         body.to_compact(),
-        r#"{"displayName":"Minimal","description":"A rule.","status":"enabled","queryCondition":{"queryText":"DeviceProcessEvents | take 1"},"schedule":{"frequency":"PT0S"},"detectionAction":{"alertTemplate":{"title":"Minimal","description":"A rule.","severity":"medium","eventGroupingKind":"alertPerEvent"},"incidentConfiguration":{"isExcludedFromIncidentCorrelation":false}}}"#
+        r#"{"displayName":"Minimal","description":"A rule.","status":"enabled","queryCondition":{"queryText":"DeviceProcessEvents | take 1"},"schedule":{"frequency":"PT0S"},"detectionAction":{"alertTemplate":{"title":"Minimal","description":"A rule.","severity":"medium","entityMappings":EMPTY_KINDS,"customDetails":{},"eventGroupingKind":"alertPerEvent"},"automatedActions":EMPTY_ACTIONS,"organizationalScope":{"deviceGroups":[]},"incidentConfiguration":{"isExcludedFromIncidentCorrelation":false}}}"#
+        .replace("EMPTY_KINDS", &empty_kinds(&ENTITY_KINDS))
+        .replace("EMPTY_ACTIONS", &empty_kinds(&ACTIONS))
+    );
+    // The create omits all of them, as before.
+    assert_eq!(
+        create_body(&id, &body).to_compact(),
+        r#"{"id":"opentide-00000000-0000-4000-8003-0000000000e9","displayName":"Minimal","description":"A rule.","status":"enabled","queryCondition":{"queryText":"DeviceProcessEvents | take 1"},"schedule":{"frequency":"PT0S"},"detectionAction":{"alertTemplate":{"title":"Minimal","description":"A rule.","severity":"medium","eventGroupingKind":"alertPerEvent"},"incidentConfiguration":{"isExcludedFromIncidentCorrelation":false}}}"#
+    );
+}
+
+/// `{"kind":[],...}` for every kind of `table`, in its order.
+fn empty_kinds(table: &[Kind]) -> String {
+    let kinds: Vec<String> = table
+        .iter()
+        .map(|kind| format!("\"{}\":[]", kind.graph))
+        .collect();
+    format!("{{{}}}", kinds.join(","))
+}
+
+/// The update body and the create body of `text`'s rule for `contoso`.
+fn both(text: &str) -> (Json, Json) {
+    let (body, warnings, id) = compiled(text, &[], "contoso");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let create = create_body(&id, &body);
+    (body, create)
+}
+
+/// The compact JSON at `path` of `body`, `None` when a key is missing.
+fn at(body: &Json, path: &[&str]) -> Option<String> {
+    let mut value = body;
+    for key in path {
+        value = value.get(key)?;
+    }
+    Some(value.to_compact())
+}
+
+/// #1891, `schedule.lookback`: unset, an update sends the lookback Defender
+/// applies to the frequency; a create omits it; one the block sets goes to both.
+#[test]
+fn a_removed_lookback_is_sent_as_the_one_defender_applies_on_update_only() {
+    for (frequency, lookback) in [
+        ("1H", "PT4H"),
+        ("3H", "PT12H"),
+        ("12H", "PT48H"),
+        ("24H", "PT720H"),
+        ("1D", "PT720H"),
+    ] {
+        let text = minimal("", "").replace("frequency: NRT", &format!("frequency: {frequency}"));
+        let (update, create) = both(&text);
+        assert_eq!(
+            at(&update, &["schedule", "lookback"]),
+            Some(format!("\"{lookback}\"")),
+            "{frequency}"
+        );
+        assert_eq!(at(&create, &["schedule", "lookback"]), None, "{frequency}");
+    }
+    // No lookback is documented for NRT (it takes none) or a custom frequency.
+    for frequency in ["NRT", "5H"] {
+        let text = minimal("", "").replace("frequency: NRT", &format!("frequency: {frequency}"));
+        let (update, create) = both(&text);
+        assert_eq!(at(&update, &["schedule", "lookback"]), None, "{frequency}");
+        assert_eq!(at(&create, &["schedule", "lookback"]), None, "{frequency}");
+    }
+    // A lookback the block sets is sent on both.
+    let text = minimal("", "").replace("frequency: NRT", "frequency: 1H\n      lookback: 8H");
+    let (update, create) = both(&text);
+    assert_eq!(
+        at(&update, &["schedule", "lookback"]),
+        Some(r#""PT8H""#.into())
+    );
+    assert_eq!(
+        at(&create, &["schedule", "lookback"]),
+        Some(r#""PT8H""#.into())
+    );
+}
+
+/// #1891, `alert.custom_details`: unset, an update sends `{}`.
+#[test]
+fn removed_custom_details_are_sent_empty_on_update_only() {
+    let (update, create) = both(&minimal("", ""));
+    let path = ["detectionAction", "alertTemplate", "customDetails"];
+    assert_eq!(at(&update, &path), Some("{}".into()));
+    assert_eq!(at(&create, &path), None);
+    let set = minimal(
+        "",
+        "    alert:\n      custom_details:\n        Name: DeviceName\n",
+    );
+    let (update, create) = both(&set);
+    assert_eq!(at(&update, &path), Some(r#"{"Name":"DeviceName"}"#.into()));
+    assert_eq!(at(&create, &path), Some(r#"{"Name":"DeviceName"}"#.into()));
+}
+
+/// #1891, entity mappings: an update clears every kind the block does not
+/// set; a create has only the kinds it sets.
+#[test]
+fn removed_entity_mappings_are_sent_empty_on_update_only() {
+    let path = ["detectionAction", "alertTemplate", "entityMappings"];
+    let (update, create) = both(&minimal("", ""));
+    assert_eq!(at(&update, &path), Some(empty_kinds(&ENTITY_KINDS)));
+    assert_eq!(at(&create, &path), None);
+    let set = minimal("", "    entities:\n      files:\n        - sha1: SHA1\n");
+    let (update, create) = both(&set);
+    let files =
+        empty_kinds(&ENTITY_KINDS).replace(r#""files":[]"#, r#""files":[{"sha1Column":"SHA1"}]"#);
+    assert_eq!(at(&update, &path), Some(files));
+    assert_eq!(
+        at(&create, &path),
+        Some(r#"{"files":[{"sha1Column":"SHA1"}]}"#.into())
+    );
+}
+
+/// #1891, automated actions: the same as the entity mappings.
+#[test]
+fn removed_automated_actions_are_sent_empty_on_update_only() {
+    let path = ["detectionAction", "automatedActions"];
+    let (update, create) = both(&minimal("", ""));
+    assert_eq!(at(&update, &path), Some(empty_kinds(&ACTIONS)));
+    assert_eq!(at(&create, &path), None);
+    let set = minimal(
+        "",
+        "    actions:\n      run_antivirus_scans:\n        - device_id: DeviceId\n",
+    );
+    let (update, create) = both(&set);
+    let update = at(&update, &path).unwrap();
+    assert!(
+        update.contains(r#""runAntivirusScans":[{"deviceIdColumn":"DeviceId"}]"#),
+        "{update}"
+    );
+    assert!(update.contains(r#""isolateDevices":[]"#), "{update}");
+    assert_eq!(
+        at(&create, &path),
+        Some(r#"{"runAntivirusScans":[{"deviceIdColumn":"DeviceId"}]}"#.into())
+    );
+}
+
+/// #1891, `scope.device_groups`: unset, an update sends an empty
+/// `deviceGroups`, which Graph reads as every device.
+#[test]
+fn removed_device_groups_are_sent_empty_on_update_only() {
+    let path = ["detectionAction", "organizationalScope"];
+    let (update, create) = both(&minimal("", ""));
+    assert_eq!(at(&update, &path), Some(r#"{"deviceGroups":[]}"#.into()));
+    assert_eq!(at(&create, &path), None);
+    let set = minimal("", "    scope:\n      device_groups: [Servers]\n");
+    let (update, create) = both(&set);
+    assert_eq!(
+        at(&update, &path),
+        Some(r#"{"deviceGroups":["Servers"]}"#.into())
+    );
+    assert_eq!(
+        at(&create, &path),
+        Some(r#"{"deviceGroups":["Servers"]}"#.into())
     );
 }
 
