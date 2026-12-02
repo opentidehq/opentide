@@ -305,17 +305,17 @@ target_s = 0.05
 label = "language server, the longest completion after a keystroke and its pulls (5,000 rules)"
 # lsp_editor_typing_latency on ten times the heavy workspace (5,000 rules, about 11,000 files,
 # generated for the command whatever --scale says): the scale where a keystroke's
-# bookkeeping around the one object it checks showed (#2122: 47.8 ms of one keystroke at
-# 5,000 rules before its slices, 4 to 5 ms of server CPU after them, with #2134, #2160,
-# #2245, #2263, #2277, #2428, #2438 and #2452). The longest completion of the ten also
-# waits for the workspace pull in flight, which at 5,000 rules reports 5,000 files (an
-# unchanged pull 0.15 to 0.2 s here): the runs come in two groups, 0.03 to 0.05 s (no pull
-# in flight) and 0.16 to 0.26 s (one is), 21 runs on the 4 vCPU Xeon 2.10GHz at a load of
-# 18 to 27, median 0.177 s, 0.262 s the slowest. The target is twice the median, 0.4 s,
-# which the slowest recorded CPU class (1.8 times slower) stays under on a quiet runner.
-# It holds the whole of what the editor waits for after typing at that scale, as
-# lsp_editor_typing_latency does at 500 rules. The oracle (0.23.0) is not measured.
-target_s = 0.4
+# bookkeeping around the one object it checks showed (#2122). The longest of ten completions
+# is what the editor waits for after typing. It used to wait for the workspace pull in flight
+# (an unchanged pull of 5,000 files, 0.15 to 0.2 s: runs of 0.16 to 0.26 s with a pull in
+# flight, 0.03 to 0.05 s without). Since #2502 an unchanged pull visits no file and a pull
+# that begins with a message waiting stands aside for it: median 0.027 to 0.030 s over
+# 15 runs, twice on the 4 vCPU Xeon 2.10GHz (0.156 s before, with the client sending no
+# previous result ids; 0.088 s with them). The target is twice that, 0.06 s: it guards the
+# keystroke (the 48 ms keystroke of #2122 would fail it) and the pull's yielding, which
+# the 0.4 s it had while the pull dominated did not. Not guarded here: a regression of the
+# pull's own cost that leaves the completion first. The oracle (0.23.0) is not measured.
+target_s = 0.06
 
 [commands.lsp_tokens_during_first_pull]
 label = "language server, a rule's semantic tokens asked while the first workspace pull runs"
