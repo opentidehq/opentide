@@ -3,8 +3,10 @@
 
 use opentide_compile::Json as CJson;
 use opentide_connectors::connector::{
-    DeployError, DeployRequest, DeployScope, Deployer, Operation, TenantContext,
+    DeployError, DeployRequest, DeployScope, Operation, TenantContext,
 };
+
+use opentide_schema::platforms::PlatformId;
 
 use super::{Planned, Raised, Sender, Stops, action_verb, raised};
 
@@ -19,7 +21,6 @@ impl Sender<'_, '_> {
         action: &Planned,
         body: &CJson,
     ) -> Result<Option<String>, Raised> {
-        use opentide_connectors::sentinel_one::SentinelOne;
         // The console's refusal, by its code: each kind's event.
         let refused = |error: DeployError, action: &Planned| {
             let failure = &error.failure;
@@ -82,8 +83,9 @@ impl Sender<'_, '_> {
             Planned::Update(id) => DeployRequest::new(id.clone(), Operation::Update, compiled()),
             Planned::Create => DeployRequest::new(rule.uuid.clone(), Operation::Create, compiled()),
         };
+        let deployer = self.deployer(PlatformId::SentinelOne.as_str())?;
         let outcome = self
-            .block(async { Ok(SentinelOne.deploy(context, &request).await) })
+            .block(async { Ok(deployer.deploy(context, &request).await) })
             .map_err(|error| raised(&error))?
             .map_err(|error| refused(error, action))?;
         Ok(outcome.remote_id)

@@ -4,7 +4,7 @@
 use opentide_compile::Json as CJson;
 use opentide_compile::compiler::{self, Compiler};
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer,
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
 };
 use opentide_schema::platforms::PlatformId;
 
@@ -33,8 +33,8 @@ impl Sender<'_, '_> {
         if planned.is_empty() {
             return Ok(());
         }
-        let opener = opentide_connectors::sysdig::Sysdig;
-        let Some(connection) = self.open_or_fail(PLATFORM, batch, log, &opener)? else {
+        let deployer = self.deployer(PLATFORM)?;
+        let Some(connection) = self.open_or_fail(PLATFORM, batch, log, deployer)? else {
             return Ok(());
         };
         let tenant_policies: Vec<String> =
@@ -63,7 +63,6 @@ impl Sender<'_, '_> {
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
         const PLATFORM: &str = PlatformId::Sysdig.as_str();
-        use opentide_connectors::sysdig::Sysdig;
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
         let strategy = self.strategy_of(rule, PLATFORM);
@@ -98,8 +97,9 @@ impl Sender<'_, '_> {
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
         }
         let context = self.context(connection);
+        let engine = self.deployer(PLATFORM)?;
         let deployed = self
-            .block(async { Ok(Sysdig.deploy(context, &request).await) })
+            .block(async { Ok(engine.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
         match deployed {
             Ok(done) => {
