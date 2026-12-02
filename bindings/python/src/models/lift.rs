@@ -34,6 +34,8 @@ use super::generated::{
     GraylogEventTemplate,
 };
 use super::read::{node_to_py, serde_to_py};
+#[cfg(feature = "stubs")]
+use pyo3::type_hint_union;
 
 /// A model-crate type as the value a getter returns.
 pub trait Lift {
@@ -212,7 +214,7 @@ impl<'py> IntoPyObject<'py> for SeverityOut {
     type Error = PyErr;
 
     #[cfg(feature = "stubs")]
-    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = pyo3::type_hint_union!(
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
         hint::STR,
         <ElasticSeverity as pyo3::PyTypeInfo>::TYPE_HINT
     );
@@ -251,7 +253,7 @@ impl<'py> IntoPyObject<'py> for RiskOut {
 
     #[cfg(feature = "stubs")]
     const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
-        pyo3::type_hint_union!(hint::INT, <ElasticRisk as pyo3::PyTypeInfo>::TYPE_HINT);
+        type_hint_union!(hint::INT, <ElasticRisk as pyo3::PyTypeInfo>::TYPE_HINT);
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         match self {
@@ -286,7 +288,7 @@ impl<'py> IntoPyObject<'py> for IntegrationOut {
     type Error = PyErr;
 
     #[cfg(feature = "stubs")]
-    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = pyo3::type_hint_union!(
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
         hint::STR,
         <ElasticIntegration as pyo3::PyTypeInfo>::TYPE_HINT
     );
@@ -325,7 +327,7 @@ impl<'py> IntoPyObject<'py> for ProcessActionOut {
     type Error = PyErr;
 
     #[cfg(feature = "stubs")]
-    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = pyo3::type_hint_union!(
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
         hint::BOOL,
         <BitdefenderProcessScope as pyo3::PyTypeInfo>::TYPE_HINT
     );
@@ -367,7 +369,7 @@ impl<'py> IntoPyObject<'py> for EventFieldOut {
     type Error = PyErr;
 
     #[cfg(feature = "stubs")]
-    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = pyo3::type_hint_union!(
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
         hint::STR,
         <GraylogEventTemplate as pyo3::PyTypeInfo>::TYPE_HINT,
         <GraylogEventLookup as pyo3::PyTypeInfo>::TYPE_HINT

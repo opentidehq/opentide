@@ -389,7 +389,9 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
     for (name, package) in &members {
         for dependency in &package.dependencies {
             if let Some(patterns) = forbidden.get(name)
-                && patterns.iter().any(|pattern| matches_name(pattern, &dependency.name))
+                && patterns
+                    .iter()
+                    .any(|pattern| matches_name(pattern, &dependency.name))
                 && let Some(from_place) = places.get(name)
             {
                 report.violations.push(Violation::Forbidden {

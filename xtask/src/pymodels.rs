@@ -76,7 +76,7 @@ fn models() -> Vec<Described> {
         ($($ty:path $([$($flag:ident),+])?),+ $(,)?) => {
             vec![$(
                 {
-                    #[allow(unused_mut)]
+                    #[allow(unused_mut, unused_assignments, reason = "a row's flags overwrite the defaults")]
                     let (mut identifier, mut rule) = (No, false);
                     $($(models!(@flag identifier rule $flag);)+)?
                     row::<$ty>(identifier, rule)
@@ -389,7 +389,9 @@ fn resolve(
                 continue;
             }
             let Some(candidates) = known.get(name.as_str()) else {
-                bail!("{what}: the type `{name}` is in neither MODELS nor LEAVES (xtask/src/pymodels.rs)");
+                bail!(
+                    "{what}: the type `{name}` is in neither MODELS nor LEAVES (xtask/src/pymodels.rs)"
+                );
             };
             let path = match candidates.as_slice() {
                 [only] => *only,
@@ -397,7 +399,9 @@ fn resolve(
                     .iter()
                     .find(|path| module_of(path) == module)
                     .with_context(|| {
-                        format!("{what}: `{name}` is defined in several modules and none is {module}")
+                        format!(
+                            "{what}: `{name}` is defined in several modules and none is {module}"
+                        )
                     })?,
             };
             out.push_str(&short(path));
@@ -421,7 +425,10 @@ pub fn generate() -> Result<String> {
     let leaves = leaves();
     let mut known: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for model in &models {
-        known.entry(last(&model.path)).or_default().push(&model.path);
+        known
+            .entry(last(&model.path))
+            .or_default()
+            .push(&model.path);
     }
     for leaf in &leaves {
         known.entry(last(&leaf.path)).or_default().push(&leaf.path);
@@ -479,9 +486,18 @@ pub fn generate() -> Result<String> {
         writeln!(out, "}}\n")?;
     }
     names.sort();
-    writeln!(out, "/// `opentide._native.models`: every class, under its Pydantic name, and")?;
-    writeln!(out, "/// [`ValidationError`](super::ValidationError). `_native` exports it as a submodule.")?;
-    writeln!(out, "#[rustfmt::skip]\n#[pymodule(submodule)]\npub mod models {{")?;
+    writeln!(
+        out,
+        "/// `opentide._native.models`: every class, under its Pydantic name, and"
+    )?;
+    writeln!(
+        out,
+        "/// [`ValidationError`](super::ValidationError). `_native` exports it as a submodule."
+    )?;
+    writeln!(
+        out,
+        "#[rustfmt::skip]\n#[pymodule(submodule)]\npub mod models {{"
+    )?;
     for name in &names {
         writeln!(out, "    #[pymodule_export]\n    use super::{name};")?;
     }
