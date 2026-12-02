@@ -26,7 +26,7 @@ use indexmap::IndexMap;
 use opentide_compile::Json as CJson;
 use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{DeployError, Deployer, Operation, TenantContext};
+use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
