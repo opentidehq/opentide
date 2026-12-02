@@ -1,10 +1,10 @@
 //! Datadog Cloud SIEM's sender: the [`Sender`] methods that deploy the
 //! rules of `--platform datadog`.
 
-use opentide_compile::Json as CJson;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, TenantContext,
+    DeployError, DeployFailure, DeployOutcome, DeployScope, Deployer, TenantContext,
 };
+use opentide_connectors::deploy::BuildError;
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
@@ -106,33 +106,28 @@ impl Sender<'_, '_> {
                 return Ok(false);
             }
         };
-        let compiled = if matches!(action, Planned::Delete(_)) {
-            Ok(None)
-        } else {
-            use opentide_compile::compiler::{Compiler, Datadog};
-            // The dry run's compile ([`Compiler`]), so it shows this body. A
-            // disable is compiled without the tenant there (RFC §8.2).
-            Datadog::compile(self.compile, rule, Some(&batch.table))
-                .map(|compiled| Some(Datadog::body(&compiled)))
-                .map_err(|error| {
-                    Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
-                })
-        };
-        let compiled = match compiled {
-            Ok(compiled) => compiled,
-            Err(raised) => {
+        let built = match opentide_connectors::deploy::datadog_request(
+            self.compile,
+            rule,
+            &batch.table,
+            action,
+            strategy,
+        ) {
+            Ok(request) => request,
+            Err(error) => {
+                let raised = match error {
+                    BuildError::Compile(error) => {
+                        Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
+                    }
+                    other => Raised::new(other.to_string()),
+                };
                 self.close(log, result, Err(raised))?;
                 return Ok(false);
             }
         };
         let recreate_refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
-        let (operation, stored) = operation_of(action, strategy);
-        let body = compiled.unwrap_or(CJson::Null);
-        let mut request = DeployRequest::new(
-            stored.unwrap_or_default(),
-            operation,
-            serde_json::to_vec(&body).unwrap_or_default(),
-        );
+        let (_, stored) = operation_of(action, strategy);
+        let mut request = built;
         if let Some(refusal) = &recreate_refusal {
             request = request
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));

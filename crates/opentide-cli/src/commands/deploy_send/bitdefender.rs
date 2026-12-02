@@ -1,12 +1,10 @@
 //! Bitdefender GravityZone's sender: the [`Sender`]
 //! methods that deploy the rules of `--platform bitdefender`.
 
-use opentide_compile::Json as CJson;
-use opentide_compile::compiler::{self, Compiler};
-use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
 };
+use opentide_connectors::deploy::{BuildError, bitdefender_request};
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::OsFs;
 
@@ -43,8 +41,7 @@ impl Sender<'_, '_> {
         };
         // A value that is not a boolean fails each rule `compile_rule` compiles,
         // naming the key; a deletion compiles nothing and sends no actions.
-        let automatic =
-            opentide_compile::bitdefender::automatic_actions_on(&batch.table).unwrap_or(true);
+        let automatic = opentide_connectors::deploy::bitdefender_automatic(&batch.table);
         for (rule, action) in planned {
             connection.rule_begins();
             if self.bitdefender_rule(&connection, batch, rule, &action, automatic, log)? {
@@ -54,40 +51,41 @@ impl Sender<'_, '_> {
         Ok(())
     }
 
-    /// The request a Bitdefender rule sends: a delete names the recorded id
-    /// alone; anything else sends the compiled rule's `params`, the body the
-    /// dry run shows ([`Compiler`]), and says when the tenant runs no
-    /// automatic actions while the rule has some.
+    /// The request a Bitdefender rule sends
+    /// ([`opentide_connectors::deploy::bitdefender_request`]), its compile
+    /// failure logged with its code. `Err` is the reason the rule fails.
     fn bitdefender_request(
         &self,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        strategy: StatusStrategy,
+        strategy: opentide_compile::strategy::StatusStrategy,
         automatic: bool,
-    ) -> Result<DeployRequest, opentide_compile::rule::CompileError> {
-        const PLATFORM: &str = PlatformId::Bitdefender.as_str();
-        if let Planned::Delete(id) = action {
-            // A delete sends the recorded id alone.
-            return Ok(DeployRequest::delete(id.clone()));
-        }
-        let (operation, stored) = operation_of(action, strategy);
-        let actions_unsupported = !automatic
-            && rule
-                .block(PLATFORM)
-                .and_then(|block| block.get("actions"))
-                .is_some_and(|actions| !actions.is_null());
-        let compiled = compiler::Bitdefender::compile(self.compile, rule, Some(&batch.table))?;
-        let mut body = opentide_compile::json::Object::new();
-        body.insert("params".into(), compiler::Bitdefender::body(&compiled));
-        if actions_unsupported {
-            body.insert("actions_unsupported".into(), CJson::Bool(true));
-        }
-        Ok(DeployRequest::new(
-            stored.unwrap_or_default(),
-            operation,
-            serde_json::to_vec(&CJson::Object(body)).unwrap_or_default(),
-        ))
+    ) -> Result<DeployRequest, String> {
+        bitdefender_request(
+            self.compile,
+            rule,
+            &batch.table,
+            action,
+            strategy,
+            automatic,
+        )
+        .map_err(|error| match error {
+            BuildError::Compile(error) => {
+                let message = format!("{}: {}", error.code, error.reason);
+                tracing::error!(
+                    code = error.code.as_str(),
+                    uuid = rule.uuid.as_str(),
+                    tenant = batch.tenant.name.as_str(),
+                    name = rule.name.as_str(),
+                    error = message.as_str(),
+                    "{}",
+                    error.code
+                );
+                message
+            }
+            other => other.to_string(),
+        })
     }
 
     /// One Bitdefender rule: compiled, sent, and its result logged. `true` when
@@ -114,17 +112,7 @@ impl Sender<'_, '_> {
         let (_, stored) = operation_of(action, strategy);
         let mut request = match self.bitdefender_request(batch, rule, action, strategy, automatic) {
             Ok(request) => request,
-            Err(error) => {
-                let message = format!("{}: {}", error.code, error.reason);
-                tracing::error!(
-                    code = error.code.as_str(),
-                    uuid = rule.uuid.as_str(),
-                    tenant = tenant.as_str(),
-                    name = rule.name.as_str(),
-                    error = message.as_str(),
-                    "{}",
-                    error.code
-                );
+            Err(message) => {
                 self.rule_error(&mut result, &message);
                 log.finished(result);
                 return Ok(false);

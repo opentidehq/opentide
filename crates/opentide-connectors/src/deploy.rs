@@ -7,13 +7,14 @@
 
 use opentide_compile::Json;
 use opentide_compile::compiler::{
-    CarbonBlack, Compiler, Graylog, GraylogTarget, Harfanglab, MicrosoftDefender, Sentinel, Splunk,
-    SplunkTarget,
+    Bitdefender, CarbonBlack, Compiler, Datadog, Elastic, Graylog, GraylogTarget, Harfanglab,
+    MicrosoftDefender, Sentinel, Splunk, SplunkTarget, Sysdig,
 };
 use opentide_compile::graylog::Version;
 use opentide_compile::rule::CompileError;
 use opentide_compile::state_plan::Planned;
 use opentide_compile::strategy::StatusStrategy;
+use opentide_schema::platforms::PlatformId;
 
 use crate::ConnectorError;
 use crate::Tenant;
@@ -443,6 +444,199 @@ pub fn harfanglab_request(
     })
 }
 
+/// The event an Elastic deploy logs for a rule whose `suppression` the
+/// tenant's licence omits: see [`elastic_suppression_omitted`].
+pub const SUPPRESSION_OMITTED: &str = "suppression_omitted_basic_license";
+
+/// The code of the [`BuildWarning`] an Elastic request carries when one of
+/// the rule's techniques is outside the enterprise matrix.
+pub const NON_ENTERPRISE_TECHNIQUE: &str = "non_enterprise_technique";
+
+/// Whether an Elastic rule's `suppression` is left out by the tenant: the
+/// tenant sets `suppression: false` (a Basic licence), the rule is not a
+/// deletion and its block carries a suppression. The caller warns, once per
+/// rule, before it builds the request (the warning stands when the build
+/// fails).
+#[must_use]
+pub fn elastic_suppression_omitted(
+    raw: &Json,
+    strategy: StatusStrategy,
+    suppression_off: bool,
+) -> bool {
+    if strategy == StatusStrategy::Deletion || !suppression_off {
+        return false;
+    }
+    opentide_compile::preview::config_dump(PlatformId::Elastic, raw)
+        .get("suppression")
+        .is_some_and(|value| !value.is_null())
+}
+
+/// Whether the tenant sets Elastic's `suppression` off (a value of `false`).
+#[must_use]
+pub fn elastic_suppression_off(table: &Json) -> bool {
+    matches!(
+        opentide_compile::deploy::setup(table, "suppression"),
+        Some(Json::Bool(false))
+    )
+}
+
+/// The request an Elastic rule sends, compiled for its tenant as the dry run
+/// compiles it (a deletion compiles nothing): the rule's UUID, an update or a
+/// disable and the body. A technique outside the enterprise matrix is the
+/// warning [`NON_ENTERPRISE_TECHNIQUE`].
+///
+/// # Errors
+///
+/// The rule does not compile (the failure names the rule), or the compiled
+/// rule cannot be encoded.
+pub fn elastic_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    strategy: StatusStrategy,
+    table: &Json,
+) -> Result<Built, BuildError> {
+    if strategy == StatusStrategy::Deletion {
+        return Ok(Built {
+            request: DeployRequest::delete(rule.uuid.clone()),
+            warnings: Vec::new(),
+        });
+    }
+    let compiled = Elastic::compile(compile, rule, Some(table)).map_err(BuildError::Compile)?;
+    let warnings = if opentide_compile::elastic::rule_techniques(compile, rule)
+        .iter()
+        .any(|id| {
+            compile
+                .attack
+                .name(id)
+                .is_some_and(opentide_compile::attack::non_enterprise)
+        }) {
+        vec![BuildWarning {
+            code: NON_ENTERPRISE_TECHNIQUE.to_owned(),
+            message: "a technique outside the enterprise matrix".to_owned(),
+        }]
+    } else {
+        Vec::new()
+    };
+    // The body the dry run shows for it.
+    let body = serde_json::to_vec(&Elastic::body(&compiled))
+        .map_err(|error| BuildError::Refused(format!("the compiled rule is not JSON: {error}")))?;
+    let operation = if strategy == StatusStrategy::Disablement {
+        Operation::Disable
+    } else {
+        Operation::Update
+    };
+    Ok(Built {
+        request: DeployRequest::new(rule.uuid.clone(), operation, body),
+        warnings,
+    })
+}
+
+/// Whether the tenant runs automatic actions ([`bitdefender_request`] marks a
+/// rule whose actions it cannot take); a value that is not a boolean reads as
+/// they do, and fails each rule's compile naming the key.
+#[must_use]
+pub fn bitdefender_automatic(table: &Json) -> bool {
+    opentide_compile::bitdefender::automatic_actions_on(table).unwrap_or(true)
+}
+
+/// The request a Bitdefender rule sends: a delete names the recorded id
+/// alone; anything else sends the compiled rule's `params`, the body the dry
+/// run shows, and says when the tenant runs no *automatic* actions while the
+/// rule has some.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn bitdefender_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+    automatic: bool,
+) -> Result<DeployRequest, BuildError> {
+    if let Planned::Delete(id) = action {
+        // A delete sends the recorded id alone.
+        return Ok(DeployRequest::delete(id.clone()));
+    }
+    let (operation, stored) = operation_of(action, strategy);
+    let actions_unsupported = !automatic
+        && rule
+            .block(PlatformId::Bitdefender.as_str())
+            .and_then(|block| block.get("actions"))
+            .is_some_and(|actions| !actions.is_null());
+    let compiled = Bitdefender::compile(compile, rule, Some(table)).map_err(BuildError::Compile)?;
+    let mut body = opentide_compile::json::Object::new();
+    body.insert("params".into(), Bitdefender::body(&compiled));
+    if actions_unsupported {
+        body.insert("actions_unsupported".into(), Json::Bool(true));
+    }
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&Json::Object(body)).unwrap_or_default(),
+    ))
+}
+
+/// The request a Sysdig rule sends: its compiled body, and the runtime
+/// policies it joins (the block's own, else the tenant's `policies`).
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn sysdig_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, BuildError> {
+    // The dry run's compile, so it shows this body and the block's policies.
+    let compiled = Sysdig::compile(compile, rule, Some(table)).map_err(BuildError::Compile)?;
+    let body = Sysdig::body(&compiled);
+    let policies = compiled.policies.unwrap_or_else(|| {
+        match opentide_compile::deploy::setup(table, "policies") {
+            Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
+            _ => Vec::new(),
+        }
+    });
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    )
+    .with_policies(Some(policies)))
+}
+
+/// The request a Datadog rule sends: a delete names the stored id and
+/// carries no body (JSON `null`); anything else is the rule compiled for the
+/// tenant as the dry run compiles it.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn datadog_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, BuildError> {
+    let body = if matches!(action, Planned::Delete(_)) {
+        Json::Null
+    } else {
+        // A disable is compiled without the tenant there (RFC §8.2).
+        Datadog::body(&Datadog::compile(compile, rule, Some(table)).map_err(BuildError::Compile)?)
+    };
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,5 +718,46 @@ mod tests {
             (Operation::Delete, "id1")
         );
         assert!(delete.body.is_empty());
+    }
+
+    #[test]
+    fn elastic_omits_suppression_only_where_the_tenant_turns_it_off() {
+        let block = Json::object([("suppression", Json::object([("group_by", "host".into())]))]);
+        let plain = Json::object([("name", "r".into())]);
+        let off = Json::object([("setup", Json::object([("suppression", Json::Bool(false))]))]);
+        assert!(elastic_suppression_off(&off));
+        assert!(!elastic_suppression_off(&plain));
+        assert!(elastic_suppression_omitted(
+            &block,
+            StatusStrategy::Release,
+            true
+        ));
+        // A tenant that keeps suppression, a rule without one and a deletion
+        // omit nothing.
+        assert!(!elastic_suppression_omitted(
+            &block,
+            StatusStrategy::Release,
+            false
+        ));
+        assert!(!elastic_suppression_omitted(
+            &plain,
+            StatusStrategy::Release,
+            true
+        ));
+        assert!(!elastic_suppression_omitted(
+            &block,
+            StatusStrategy::Deletion,
+            true
+        ));
+    }
+
+    #[test]
+    fn bitdefender_reads_automatic_actions_as_on_unless_the_tenant_says_off() {
+        assert!(bitdefender_automatic(&Json::object([("name", "t".into())])));
+        let off = Json::object([(
+            "setup",
+            Json::object([("automatic_actions", Json::Bool(false))]),
+        )]);
+        assert!(!bitdefender_automatic(&off));
     }
 }
