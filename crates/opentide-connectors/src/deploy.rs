@@ -7,8 +7,8 @@
 
 use opentide_compile::Json;
 use opentide_compile::compiler::{
-    CarbonBlack, Compiler, Graylog, GraylogTarget, Harfanglab, MicrosoftDefender, Sentinel, Splunk,
-    SplunkTarget,
+    self, CarbonBlack, Compiler, Graylog, GraylogTarget, Harfanglab, MicrosoftDefender, Sentinel,
+    Splunk, SplunkTarget,
 };
 use opentide_compile::graylog::Version;
 use opentide_compile::rule::CompileError;
@@ -441,6 +441,129 @@ pub fn harfanglab_request(
         ),
         warnings: Vec::new(),
     })
+}
+
+/// The request a Bitdefender rule sends: a delete names the recorded id
+/// alone; anything else sends the compiled rule's `params`, the body the dry
+/// run shows, and says when the tenant runs no automatic actions
+/// (*automatic*) while the rule has some.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn bitdefender_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+    automatic: bool,
+) -> Result<DeployRequest, CompileError> {
+    const PLATFORM: &str = "bitdefender";
+    if let Planned::Delete(id) = action {
+        // A delete sends the recorded id alone.
+        return Ok(DeployRequest::delete(id.clone()));
+    }
+    let (operation, stored) = operation_of(action, strategy);
+    let actions_unsupported = !automatic
+        && rule
+            .block(PLATFORM)
+            .and_then(|block| block.get("actions"))
+            .is_some_and(|actions| !actions.is_null());
+    let compiled = compiler::Bitdefender::compile(compile, rule, Some(table))?;
+    let mut body = opentide_compile::json::Object::new();
+    body.insert("params".into(), compiler::Bitdefender::body(&compiled));
+    if actions_unsupported {
+        body.insert("actions_unsupported".into(), Json::Bool(true));
+    }
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&Json::Object(body)).unwrap_or_default(),
+    ))
+}
+
+/// The request a Sysdig rule sends: the compiled rule the dry run shows, on
+/// the policies of its block, or else *tenant_policies*.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn sysdig_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+    tenant_policies: &[String],
+) -> Result<DeployRequest, CompileError> {
+    let compiled = compiler::Sysdig::compile(compile, rule, Some(table))?;
+    let body = compiler::Sysdig::body(&compiled);
+    let policies = compiled
+        .policies
+        .unwrap_or_else(|| tenant_policies.to_vec());
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    )
+    .with_policies(Some(policies)))
+}
+
+/// The request a Datadog rule sends: the compiled rule the dry run shows
+/// (a disable is compiled without the tenant there, RFC §8.2); a delete sends
+/// no body.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn datadog_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, CompileError> {
+    let body = if matches!(action, Planned::Delete(_)) {
+        Json::Null
+    } else {
+        let compiled = compiler::Datadog::compile(compile, rule, Some(table))?;
+        compiler::Datadog::body(&compiled)
+    };
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    ))
+}
+
+/// The request an Exabeam rule sends: the compiled rule the dry run shows; a
+/// delete sends no body.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn exabeam_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, CompileError> {
+    let body = if matches!(action, Planned::Delete(_)) {
+        Json::Null
+    } else {
+        let compiled = compiler::Exabeam::compile(compile, rule, Some(table))?;
+        compiler::Exabeam::body(&compiled)
+    };
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    ))
 }
 
 #[cfg(test)]
