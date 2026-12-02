@@ -126,6 +126,65 @@ fn assembled(stem: &str) -> AssembledRule {
     }
 }
 
+/// Opening a tenant, which `opentide deploy` does before any rule (#1954),
+/// signs in on the tenant's credentials: a tenant that has none fails with
+/// Google SecOps's own code, the tenant's scope and nothing sent; one that
+/// has them is opened once and its rules then reuse the token.
+#[test]
+fn opening_the_tenant_signs_in_and_names_a_missing_credential() {
+    use opentide_connectors::connector::{DeployScope, Deployer};
+    let runtime = runtime();
+    let server = runtime.block_on(MockServer::start());
+    runtime.block_on(mount_token(&server));
+    let (tenant, http, env, _directory) = tenant(&server);
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let platform = GoogleSecops::new(env);
+    runtime.block_on(platform.open(cx)).unwrap();
+    runtime.block_on(platform.open(cx)).unwrap();
+    let tokens = runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/token")
+        .count();
+    assert_eq!(tokens, 1, "the second open reuses the token");
+
+    // No credentials anywhere: the code names it, the tenant fails.
+    let bare = GoogleSecops::new(Environment::from_pairs([("HOME", "/nonexistent")]));
+    let mut setup = opentide_core::json::Object::new();
+    setup.insert("project".into(), PROJECT.into());
+    setup.insert("location".into(), LOCATION.into());
+    setup.insert("instance".into(), INSTANCE_ID.into());
+    setup.insert("endpoint".into(), server.uri().into());
+    let missing = Tenant::from_setup(
+        "google_secops",
+        "secops-eu",
+        &setup,
+        &Environment::from_pairs([("HOME", "/nonexistent")]),
+        Mode::Required,
+        &HttpSettings::default(),
+    )
+    .unwrap();
+    let error = runtime
+        .block_on(bare.open(TenantContext {
+            tenant: &missing,
+            http: &http,
+            cancel: &cancel,
+        }))
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant, "{error:?}");
+    assert_eq!(
+        error.failure.code,
+        opentide_connectors::google_secops::auth::CREDENTIALS_MISSING,
+        "{error:?}"
+    );
+}
+
 #[test]
 fn a_create_verifies_then_creates_then_sets_the_run_state() {
     let runtime = runtime();

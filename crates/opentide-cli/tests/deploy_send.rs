@@ -3376,7 +3376,9 @@ fn a_google_secops_deploy_sends_the_body_its_dry_run_shows() {
         ws.path(),
         "google_secops",
         &env,
-        &opentide_connectors::builtin(),
+        &opentide_connectors::builtin_with(&opentide_connectors::Environment::from_pairs(
+            env.iter(),
+        )),
         0,
     );
     rt.block_on(server.verify());
@@ -6872,7 +6874,9 @@ fn a_secops_tenant_signed_in_but_unreachable_fails_before_any_rule() {
         ws.path(),
         "google_secops",
         &env,
-        &opentide_connectors::builtin(),
+        &opentide_connectors::builtin_with(&opentide_connectors::Environment::from_pairs(
+            env.iter(),
+        )),
         0,
     );
     rt.block_on(server.verify());
