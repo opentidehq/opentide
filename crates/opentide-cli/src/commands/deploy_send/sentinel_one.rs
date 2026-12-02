@@ -2,9 +2,7 @@
 //! `--platform sentinel_one`.
 
 use opentide_compile::Json as CJson;
-use opentide_connectors::connector::{
-    DeployError, DeployRequest, DeployScope, Operation, TenantContext,
-};
+use opentide_connectors::connector::{DeployError, DeployScope, TenantContext};
 
 use opentide_schema::platforms::PlatformId;
 
@@ -77,12 +75,7 @@ impl Sender<'_, '_> {
         };
         // The Deployer's request: the stored id addresses an update
         // or a delete; the body is the compiled rule.
-        let compiled = || body.to_compact().into_bytes();
-        let request = match action {
-            Planned::Delete(id) => DeployRequest::delete(id.clone()),
-            Planned::Update(id) => DeployRequest::new(id.clone(), Operation::Update, compiled()),
-            Planned::Create => DeployRequest::new(rule.uuid.clone(), Operation::Create, compiled()),
-        };
+        let request = opentide_connectors::deploy::sentinel_one_request(rule, action, body);
         let deployer = self.deployer(PlatformId::SentinelOne.as_str())?;
         let outcome = self
             .block(async { Ok(deployer.deploy(context, &request).await) })
