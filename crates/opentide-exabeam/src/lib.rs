@@ -50,8 +50,7 @@ pub use highlight::{debug_read_captures, highlight_captures};
 pub use parser::{debug_parse, tree_has_error};
 
 pub(crate) use opentide_core::codes;
-use opentide_core::{ByteSpan, Diagnostic, LineIndex};
-use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
+use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
 
 /// Where the query runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -145,33 +144,9 @@ impl opentide_highlight::QueryEngine for Engine {
     }
 }
 
-/// Analyze a query where `ctx` says it runs.
-#[expect(
-    clippy::expect_used,
-    reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
-)]
+/// Analyze a query where `ctx` says it runs: one parse, one walk.
 pub fn analyze_with(source: &str, ctx: &Context) -> AnalyzeResult {
-    let spec = HighlightSpec::shared().expect("highlight spec");
-    let checked = check(source, ctx.profile);
-    let lines = LineIndex::new(source);
-    let diagnostics = checked
-        .findings
-        .into_iter()
-        .map(|f| {
-            let start = f.start.min(source.len());
-            let end = f.end.min(source.len()).max(start);
-            let range = lines.range(ByteSpan::new(start, end));
-            if is_warning(f.code) {
-                Diagnostic::warning(f.code, f.message, range)
-            } else {
-                Diagnostic::error(f.code, f.message, range)
-            }
-        })
-        .collect();
-    AnalyzeResult {
-        diagnostics,
-        tokens: tokens_in(spec, &lines, &highlight_captures(source)).unwrap_or_default(),
-    }
+    check::analyze(source, *ctx)
 }
 
 /// Highlight tokens from the parser's tree.

@@ -102,8 +102,22 @@ pub(crate) fn parse_memo(source: &str) -> Rc<Parsed> {
     LAST.with(|last| last.get(source, parse))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The parses on this thread: [`parses`].
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many texts were parsed on this thread (a work count, ADR 0014 §7).
+#[cfg(test)]
+pub(crate) fn parses() -> usize {
+    PARSES.get()
+}
+
 /// Parses `source`.
 pub(crate) fn parse(source: &str) -> Parsed {
+    #[cfg(test)]
+    PARSES.set(PARSES.get() + 1);
     let mut r = Reader::new(source);
     r.start(Some(K::SourceFile));
     let error = r.top().err();

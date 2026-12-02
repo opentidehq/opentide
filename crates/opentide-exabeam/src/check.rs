@@ -1,16 +1,33 @@
-//! The checks of the Exabeam Query Language as exabeam-1.0 defines them: the
-//! profiles, the findings and the tokens, the language codes, and the helpers
-//! that read values (numbers, datetimes, IP addresses, RE2 patterns) and the
-//! catalogue. The verdict parser that reads the text and reports them is
-//! [`crate::verdict`] (#1612 moves the checks onto the tree), held to the
-//! reference checker of opentidehq/specifications (`docs/engine/EXABEAM.md`).
+//! The checks: every language code of exabeam-1.0, read off the one parse of
+//! a query in one walk of its tree, which also hands each token to the
+//! highlighting (#1612, ADR 0014 §5a, ADR 0017 §3.3).
+//!
+//! The tree reads a query as the specification's reference checker does
+//! (`parser.rs`), and the checks report what that checker reports, in
+//! its order, where it reports it: each node's checks as the walk enters it
+//! or leaves it, each token's as the walk meets it, as the checker reported
+//! them while reading. They stop at the first error, as it does. Then the
+//! codes it reports once the query is read: the parse error, the context
+//! lookups' limit, and the catalogue codes the reference checker cannot
+//! report (`exabeam_unknown_field`, `exabeam_string_field_number`,
+//! `exabeam_unknown_value`).
 //!
 //! Offsets are bytes into the query. The reference checker counts characters;
 //! the two agree on every ASCII query, and here a range never splits a
 //! character.
 
-use crate::catalog::{Catalog, ValueField};
-use crate::codes;
+use crate::catalog::{Catalog, FieldKind, ValueField};
+use crate::lexer::{cidr_at, is_number, span, tail};
+use crate::parser::parse_memo;
+use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::{AnalyzeResult, Context, ast, codes, highlight, is_warning};
+use opentide_core::{ByteSpan, Diagnostic, LineIndex};
+use opentide_highlight::{HighlightSpec, tokens_in};
+use opentide_parse::ast::AstNode;
+use opentide_parse::walk_once;
+use rowan::NodeOrToken;
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Which use the query is checked for (exabeam-1.0, "Profiles").
@@ -907,16 +924,1169 @@ pub(crate) fn unknown_value_message(catalog: &Catalog, field: ValueField, value:
     format!("{head}; {which} are {listed}. A tenant's parsers may still emit it")
 }
 
-/// Check `text` under `profile`: every finding and the highlight tokens.
+// ---------------------------------------------------------------------------
+// The one walk: the checks and the highlight of the one parse.
+
+/// Findings in the order the reference checker reports them.
+struct Findings<'a> {
+    text: &'a str,
+    out: Vec<Finding>,
+}
+
+impl Findings<'_> {
+    /// The end of a range that starts at `start`: at least one character.
+    fn at_least_one(&self, start: usize, end: usize) -> usize {
+        if end > start {
+            return end;
+        }
+        let next = tail(self.text, start.min(self.text.len()))
+            .chars()
+            .next()
+            .map_or(1, char::len_utf8);
+        start + next
+    }
+
+    fn diag(&mut self, code: &'static str, message: impl Into<String>, start: usize, end: usize) {
+        let end = self.at_least_one(start, end);
+        self.out.push(Finding {
+            code,
+            message: message.into(),
+            start,
+            end,
+        });
+    }
+
+    /// `exabeam_legacy_regex` and `exabeam_wildcard_in_phrase` on a quoted
+    /// value whose body (between its quotes, escapes kept) is `body`.
+    fn phrase(&mut self, body: &str, s: usize, e: usize) {
+        let value = unescape(body);
+        if value.chars().count() > 2 && value.starts_with('/') && value.ends_with('/') {
+            self.diag(
+                codes::EXABEAM_LEGACY_REGEX,
+                "a value between slashes may be read as a regular expression: write RGX(\"…\") for a pattern, or drop the slashes for a path",
+                s,
+                e,
+            );
+            return;
+        }
+        let inner = value.trim_matches('`');
+        if unescaped(inner, |c| c == '*' || c == '?') && unescaped(body.trim(), char::is_whitespace)
+        {
+            self.diag(
+                codes::EXABEAM_WILDCARD_IN_PHRASE,
+                "wildcards do not work inside a quoted phrase",
+                s,
+                e,
+            );
+        }
+    }
+
+    /// A range's bounds, `lo` and `hi` (a quoted bound unescaped), over `s..e`.
+    fn range(&mut self, lo: &str, hi: &str, s: usize, e: usize, time_field: bool) {
+        let mut kinds: Vec<Bound> = Vec::new();
+        for b in [lo, hi] {
+            let kind = if b == "*" {
+                Bound::Open
+            } else if time_field && is_epoch_ms(b) {
+                Bound::Datetime(epoch_ms(b))
+            } else if is_number(b) {
+                Bound::Number(b.parse::<f64>().unwrap_or(f64::NAN))
+            } else if let Some(ms) = datetime_ms(b) {
+                Bound::Datetime(ms)
+            } else if let Some(ip) = parse_ip(b) {
+                Bound::Ip(ip)
+            } else {
+                self.diag(
+                    codes::EXABEAM_RANGE,
+                    format!("`{b}` is not a number, IPv4 address, datetime, or *"),
+                    s,
+                    e,
+                );
+                return;
+            };
+            kinds.push(kind);
+        }
+        let closed: Vec<&Bound> = kinds.iter().filter(|k| !matches!(k, Bound::Open)).collect();
+        let Some(first) = closed.first() else {
+            self.diag(
+                codes::EXABEAM_RANGE,
+                "a range needs at least one bound",
+                s,
+                e,
+            );
+            return;
+        };
+        let first = std::mem::discriminant(*first);
+        if closed.iter().any(|k| std::mem::discriminant(*k) != first) {
+            self.diag(
+                codes::EXABEAM_RANGE,
+                "the bounds are of different kinds: both numbers, IPv4 addresses, or datetimes",
+                s,
+                e,
+            );
+            return;
+        }
+        if closed.iter().any(|k| matches!(k, Bound::Ip(IpAddr::V6(_)))) {
+            self.diag(
+                codes::EXABEAM_IPV6_RANGE,
+                "IP ranges are IPv4 only in Exabeam Search",
+                s,
+                e,
+            );
+            return;
+        }
+        if let [low, high] = closed.as_slice() {
+            let greater = match (low, high) {
+                (Bound::Number(a), Bound::Number(b)) => a > b,
+                (Bound::Datetime(a), Bound::Datetime(b)) => a > b,
+                (Bound::Ip(a), Bound::Ip(b)) => a > b,
+                _ => false,
+            };
+            if greater {
+                self.diag(
+                    codes::EXABEAM_RANGE,
+                    "the low bound is greater than the high bound",
+                    s,
+                    e,
+                );
+            }
+        }
+    }
+}
+
+/// A plain value of `field` (`raw` as written between its quotes, or a bare
+/// word), for `exabeam_unknown_value`. Only `activity_type`, `subject` and
+/// `outcome` have catalogue values; a wildcard, a value between slashes (a
+/// legacy regular expression), `null` and an empty value are never checked.
+fn note_value(values: &mut Vec<ValueUse>, field: &str, raw: &str, start: usize, end: usize) {
+    let Some(value_field) = ValueField::of(field) else {
+        return;
+    };
+    if unescaped(raw, |c| c == '*' || c == '?') {
+        return;
+    }
+    let value = unescape(raw);
+    if value.is_empty()
+        || value.eq_ignore_ascii_case("null")
+        || (value.chars().count() > 2 && value.starts_with('/') && value.ends_with('/'))
+    {
+        return;
+    }
+    values.push(ValueUse {
+        field: value_field,
+        name: field.to_string(),
+        value,
+        start,
+        end,
+    });
+}
+
+/// What the walk keeps of a node until it leaves it. Names and values are
+/// slices of the query: the walk allocates for none of them.
+enum Data<'a> {
+    None,
+    /// The context lookups under an `OR`, for `exabeam_context_table_or`.
+    Filter(Vec<(usize, usize)>),
+    FieldTerm {
+        field: &'a str,
+        time: bool,
+        comparison: bool,
+    },
+    Call {
+        name: &'a str,
+        function: Option<bool>,
+        named: bool,
+        /// Each argument: its body (a string's, between its quotes), its span.
+        args: Vec<(&'a str, usize, usize)>,
+    },
+    Range {
+        time: bool,
+        cidr: bool,
+        /// Each bound: its value (a string's unescaped), its span.
+        bounds: Vec<(Cow<'a, str>, usize, usize)>,
+        close: Option<char>,
+    },
+    /// A group: right after `NOT`, and the kind of what it holds
+    /// (`exabeam_single_group`).
+    Group {
+        negated: bool,
+        inner: Option<K>,
+    },
+    /// An `OR` chain: whether a branch is an `AND` chain
+    /// (`exabeam_mixed_boolean`), and where the checker's cursor stood when
+    /// it began reading it.
+    Or {
+        mixed: bool,
+        start: usize,
+    },
+    /// An `AND` chain: its items so far, whether the last token was `AND`,
+    /// and whether the last item was free text.
+    And {
+        items: usize,
+        after_and: bool,
+        last_text: bool,
+    },
+}
+
+/// A node the walk is in.
+struct Frame<'a> {
+    kind: K,
+    depth: usize,
+    start: usize,
+    end: usize,
+    /// An `AND` chain's item with no `AND` before it, not a `NOT`: where it
+    /// starts, and whether the item before it is free text.
+    implicit: Option<(usize, bool)>,
+    /// Free text other than a lone `*`.
+    text: bool,
+    data: Data<'a>,
+}
+
+/// How the walk reads the query: the reference checker reads none of a query
+/// that starts with `/`, and none of an advanced one under the `rule` profile.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Empty,
+    Slash,
+    Filter,
+    Advanced,
+}
+
+/// The walk's state: what the checks gather and the highlight spans.
+struct Walk<'a> {
+    text: &'a str,
+    /// Whether the checks run (not for a highlight alone, nor for an
+    /// advanced query under the `rule` profile).
+    checks: bool,
+    findings: Findings<'a>,
+    /// Every highlight span, and those of the tokens the checker read.
+    spans: Vec<(ByteSpan, &'static str)>,
+    read: Vec<Token>,
+    frames: Vec<Frame<'a>>,
+    error_seen: bool,
+    in_foreach: usize,
+    fields: Vec<FieldUse>,
+    values: Vec<ValueUse>,
+    aliases: Vec<(String, usize)>,
+    context_tables: Vec<(usize, usize)>,
+}
+
+fn node_span(node: &SyntaxNode) -> (usize, usize) {
+    let range = node.text_range();
+    (usize::from(range.start()), usize::from(range.end()))
+}
+
+impl<'a> Walk<'a> {
+    fn new(text: &'a str, checks: bool) -> Self {
+        Walk {
+            text,
+            checks,
+            findings: Findings {
+                text,
+                out: Vec::new(),
+            },
+            spans: Vec::new(),
+            read: Vec::new(),
+            frames: Vec::new(),
+            error_seen: false,
+            in_foreach: 0,
+            fields: Vec::new(),
+            values: Vec::new(),
+            aliases: Vec::new(),
+            context_tables: Vec::new(),
+        }
+    }
+
+    /// Walks `root` once: each node's checks as the walk enters and leaves
+    /// it, each token's capture and checks.
+    fn walk(&mut self, root: &SyntaxNode) {
+        walk_once(root, |element, depth| {
+            count_visit();
+            while self.frames.last().is_some_and(|f| f.depth >= depth) {
+                if let Some(frame) = self.frames.pop() {
+                    self.leave(frame);
+                }
+            }
+            match element {
+                NodeOrToken::Node(node) => self.enter(&node, depth),
+                NodeOrToken::Token(token) => self.token(&token),
+            }
+        });
+        while let Some(frame) = self.frames.pop() {
+            self.leave(frame);
+        }
+    }
+
+    fn checking(&self) -> bool {
+        self.checks && !self.error_seen
+    }
+
+    /// The field of the innermost field term, and whether it is a time field.
+    fn field(&self) -> (&'a str, bool) {
+        self.frames
+            .iter()
+            .rev()
+            .find_map(|f| match f.data {
+                Data::FieldTerm { field, time, .. } => Some((field, time)),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The text from `end` past the blanks after it: where the reference
+    /// checker's cursor stops after a node it read to its end.
+    fn past_blanks(&self, end: usize) -> usize {
+        let rest = tail(self.text, end);
+        end + rest.len() - rest.trim_start_matches(char::is_whitespace).len()
+    }
+
+    fn enter(&mut self, node: &SyntaxNode, depth: usize) {
+        let kind = node.kind();
+        let (start, end) = node_span(node);
+        let parent = self.frames.last().map(|f| f.kind);
+        let mut frame = Frame {
+            kind,
+            depth,
+            start,
+            end,
+            implicit: None,
+            text: kind == K::FreeText,
+            data: Data::None,
+        };
+        if kind == K::Error {
+            self.error_seen = true;
+        }
+        // What the highlight needs of a node too: a call's name, and a field
+        // term's field and operator.
+        match kind {
+            K::ForeachStatement => self.in_foreach += 1,
+            K::Call => {
+                frame.data = Data::Call {
+                    name: "",
+                    function: None,
+                    named: false,
+                    args: Vec::new(),
+                };
+            }
+            K::FieldTerm => {
+                frame.data = Data::FieldTerm {
+                    field: "",
+                    time: false,
+                    comparison: false,
+                };
+            }
+            _ => {}
+        }
+        if !self.checking() {
+            self.frames.push(frame);
+            return;
+        }
+        // An item of an AND chain with no AND before it.
+        if let Some(Frame {
+            data: Data::And {
+                items, after_and, ..
+            },
+            ..
+        }) = self.frames.last_mut()
+        {
+            let implicit = *items > 0 && !*after_and;
+            *items += 1;
+            *after_and = false;
+            if implicit {
+                if kind == K::NotExpression {
+                    self.findings.diag(
+                        codes::EXABEAM_IMPLICIT_OPERATOR,
+                        "NOT without AND or OR: Exabeam calls it invalid; write AND NOT or OR NOT",
+                        start,
+                        start + 3,
+                    );
+                } else if let Some(Frame {
+                    data: Data::And { last_text, .. },
+                    ..
+                }) = self.frames.last()
+                {
+                    frame.implicit = Some((start, *last_text));
+                }
+            }
+        }
+        // What a group holds, and whether an OR chain holds an AND chain.
+        match self.frames.last_mut().map(|f| &mut f.data) {
+            Some(Data::Group { inner, .. }) if inner.is_none() => *inner = Some(kind),
+            Some(Data::Or { mixed, .. }) if kind == K::AndExpression => *mixed = true,
+            _ => {}
+        }
+        match kind {
+            K::Filter => frame.data = Data::Filter(Vec::new()),
+            K::ContextTerm => {
+                let under_or = self
+                    .frames
+                    .iter()
+                    .rev()
+                    .take_while(|f| f.kind != K::Filter)
+                    .any(|f| f.kind == K::OrExpression);
+                if under_or
+                    && let Some(Frame {
+                        data: Data::Filter(lookups),
+                        ..
+                    }) = self.frames.iter_mut().rev().find(|f| f.kind == K::Filter)
+                {
+                    lookups.push((start, end));
+                }
+            }
+            K::Range => {
+                frame.data = Data::Range {
+                    time: self.field().1,
+                    cidr: tail(self.text, start).starts_with('[')
+                        && cidr_at(self.text, start + 1).is_some(),
+                    bounds: Vec::new(),
+                    close: None,
+                };
+            }
+            K::Group => {
+                frame.data = Data::Group {
+                    negated: parent == Some(K::NotExpression),
+                    inner: None,
+                };
+            }
+            K::OrExpression => {
+                // After `(` or `WHERE`, the checker's cursor stands right after
+                // it, before the blanks; elsewhere at the chain's first token.
+                let n = self.frames.len();
+                let begin = match (parent, n.checked_sub(2).and_then(|i| self.frames.get(i))) {
+                    (Some(K::Group), _) => self.frames.last().map_or(start, |f| f.start + 1),
+                    (Some(K::Filter), Some(clause)) if clause.kind == K::WhereClause => {
+                        clause.start + "WHERE".len()
+                    }
+                    _ => start,
+                };
+                frame.data = Data::Or {
+                    mixed: false,
+                    start: begin,
+                };
+            }
+            K::AndExpression => {
+                frame.data = Data::And {
+                    items: 0,
+                    after_and: false,
+                    last_text: false,
+                };
+            }
+            _ => {}
+        }
+        self.frames.push(frame);
+    }
+
+    /// A field's name, `name` over `s..e`: the catalogue's field, and a field
+    /// term's.
+    fn field_name(&mut self, name: &'a str, s: usize, e: usize) {
+        let n = self.frames.len();
+        if let Some(Frame {
+            data: Data::FieldTerm { field, time, .. },
+            ..
+        }) = n.checked_sub(2).and_then(|i| self.frames.get_mut(i))
+        {
+            *field = name;
+            *time = is_time_field(name);
+        }
+        if self.checking() {
+            self.fields.push(FieldUse {
+                name: name.to_string(),
+                start: s,
+                end: e,
+            });
+        }
+    }
+
+    /// A call's name, `name` over `s..e`: an unknown function.
+    fn call_name(&mut self, name: &'a str, s: usize, e: usize) {
+        let upper = name.to_uppercase();
+        let known = filter_function(&upper);
+        if let Some(Frame {
+            data: Data::Call {
+                name: n, function, ..
+            },
+            ..
+        }) = self.frames.last_mut()
+        {
+            *n = name;
+            *function = known;
+        }
+        if self.checking() && known.is_none() {
+            let message = match foreign_hint(&upper) {
+                Some(hint) => format!("{name}() is not an Exabeam filter function: {hint}"),
+                None => {
+                    format!("{name}() is not an Exabeam filter function (RGX, RGXi, WLD, WLDi)")
+                }
+            };
+            self.findings
+                .diag(codes::EXABEAM_UNKNOWN_FUNCTION, message, s, e);
+        }
+    }
+
+    fn token(&mut self, token: &SyntaxToken) {
+        let kind = token.kind();
+        let range = token.text_range();
+        let (s, e) = (usize::from(range.start()), usize::from(range.end()));
+        let text = span(self.text, s, e);
+        let parent = self.frames.last().map_or(K::Error, |f| f.kind);
+        let mut name = false;
+        let mut comparison = false;
+        let mut time_field = false;
+        match self.frames.last_mut() {
+            Some(Frame {
+                data: Data::Call { named, .. },
+                ..
+            }) if kind == K::Word => {
+                name = !*named;
+                *named = true;
+            }
+            Some(Frame {
+                data:
+                    Data::FieldTerm {
+                        comparison: c,
+                        time,
+                        ..
+                    },
+                ..
+            }) => {
+                if matches!(kind, K::Lt | K::Gt | K::LtEq | K::GtEq) {
+                    *c = true;
+                }
+                comparison = *c;
+                time_field = *time && !*c;
+            }
+            Some(frame) if kind == K::Star && frame.kind == K::FreeText => frame.text = false,
+            _ => {}
+        }
+        if kind == K::Word {
+            if parent == K::FieldName {
+                self.field_name(text, s, e);
+            } else if name {
+                self.call_name(text, s, e);
+            }
+        }
+        if let Some(capture) = highlight::capture(kind, text, parent, name, time_field) {
+            self.spans.push((ByteSpan::new(s, e), capture));
+            if self.checking() {
+                self.read.push(Token {
+                    start: s,
+                    end: e,
+                    capture,
+                });
+            }
+        }
+        if !self.checking() {
+            return;
+        }
+        match (kind, parent) {
+            (K::Keyword, _) => {
+                if let Some(Frame {
+                    data: Data::And { after_and, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    *after_and = true;
+                }
+                if !["AND", "OR", "NOT", "IN", "TO"]
+                    .iter()
+                    .any(|k| text.eq_ignore_ascii_case(k))
+                    && !one_case(text)
+                {
+                    self.findings.diag(
+                        codes::EXABEAM_KEYWORD_CASE,
+                        format!("`{text}`: clause keywords are all upper or all lower case"),
+                        s,
+                        e,
+                    );
+                }
+            }
+            (K::NotEqual, _) => {
+                let field = self.field().0;
+                self.findings.diag(
+                    codes::EXABEAM_NOT_EQUAL,
+                    format!("there is no `!=` in a filter: write NOT {field}:value"),
+                    s,
+                    e,
+                );
+            }
+            (K::Star, K::FreeText) => {
+                self.findings.diag(
+                    codes::EXABEAM_BARE_WILDCARD,
+                    "`*` alone is not a query",
+                    s,
+                    s + 1,
+                );
+            }
+            (K::String, _) => self.string(text, parent, s, e, comparison),
+            (K::Word, _) => self.word(text, parent, s, e, comparison, time_field, name),
+            (K::RBracket | K::RBrace, K::Range) => {
+                if let Some(Frame {
+                    data: Data::Range { close, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    *close = text.chars().next();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A quoted string's checks.
+    fn string(&mut self, text: &'a str, parent: K, s: usize, e: usize, comparison: bool) {
+        let body = text
+            .get(1..text.len().saturating_sub(1))
+            .unwrap_or_default();
+        match parent {
+            K::FreeText => self.findings.phrase(body, s, e),
+            K::FieldTerm if comparison => {
+                if !is_number(&unescape(body)) {
+                    self.findings.diag(
+                        codes::EXABEAM_PARSE_ERROR,
+                        "a comparison takes a number",
+                        s,
+                        e,
+                    );
+                }
+            }
+            K::FieldTerm | K::List => {
+                let (field, time) = self.field();
+                if parent == K::FieldTerm && time {
+                    self.findings.diag(
+                        codes::EXABEAM_TIME_EXACT,
+                        format!(
+                            "{field} takes a range, not an exact value: write {field}:[low TO high]"
+                        ),
+                        s,
+                        e,
+                    );
+                }
+                self.findings.phrase(body, s, e);
+                note_value(&mut self.values, field, body, s, e);
+            }
+            K::Call => {
+                if let Some(Frame {
+                    data: Data::Call { args, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    args.push((body, s, e));
+                }
+            }
+            K::Range => {
+                if let Some(Frame {
+                    data: Data::Range { bounds, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    bounds.push((Cow::Owned(unescape(body)), s, e));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A word's checks.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the word, its node and its context, as the checker reads it"
+    )]
+    fn word(
+        &mut self,
+        text: &'a str,
+        parent: K,
+        s: usize,
+        e: usize,
+        comparison: bool,
+        time_field: bool,
+        name: bool,
+    ) {
+        match parent {
+            K::FreeText => {
+                if !text
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '*' | '?'))
+                {
+                    self.findings.diag(
+                        codes::EXABEAM_FREE_TEXT_SPECIAL,
+                        format!(
+                            "free text `{text}` has special characters: put it in double quotes"
+                        ),
+                        s,
+                        e,
+                    );
+                }
+            }
+            K::FieldTerm if time_field && !text.eq_ignore_ascii_case("null") => {
+                let field = self.field().0;
+                self.findings.diag(
+                    codes::EXABEAM_TIME_EXACT,
+                    format!(
+                        "{field} takes a range, not an exact value: write {field}:[low TO high]"
+                    ),
+                    s,
+                    e,
+                );
+            }
+            K::FieldTerm | K::List => {
+                let field = self.field().0;
+                self.bare(text, field, s, e, comparison && parent == K::FieldTerm);
+            }
+            K::Call if !name => {
+                if let Some(Frame {
+                    data:
+                        Data::Call {
+                            name: function_name,
+                            function,
+                            args,
+                            ..
+                        },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    args.push((text, s, e));
+                    if function.is_some() {
+                        let message = format!("{function_name}() takes one double-quoted pattern");
+                        self.findings
+                            .diag(codes::EXABEAM_FUNCTION_ARITY, message, s, e);
+                    }
+                }
+            }
+            K::Range => {
+                if let Some(Frame {
+                    data: Data::Range { cidr, bounds, .. },
+                    ..
+                }) = self.frames.last_mut()
+                {
+                    if *cidr {
+                        match cidr_version(text) {
+                            None => self.findings.diag(
+                                codes::EXABEAM_RANGE,
+                                format!("`{text}` is not a CIDR network"),
+                                s,
+                                e,
+                            ),
+                            Some(6) => self.findings.diag(
+                                codes::EXABEAM_IPV6_RANGE,
+                                "CIDR is IPv4 only in Exabeam Search",
+                                s,
+                                e,
+                            ),
+                            Some(_) => {}
+                        }
+                    } else {
+                        bounds.push((Cow::Borrowed(text), s, e));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A bare value of `field`.
+    fn bare(&mut self, word: &str, field: &str, s: usize, e: usize, comparison: bool) {
+        if word.starts_with('@') {
+            if self.in_foreach == 0 {
+                self.findings.diag(
+                    codes::EXABEAM_FOREACH_REFERENCE,
+                    format!("{word} refers to a FOREACH value outside FOREACH"),
+                    s,
+                    e,
+                );
+            }
+            return;
+        }
+        if is_number(word) {
+            if !comparison
+                && Catalog::cached()
+                    .field(field)
+                    .is_some_and(|f| f.kind() == FieldKind::String)
+            {
+                self.findings.diag(
+                    codes::EXABEAM_STRING_FIELD_NUMBER,
+                    format!(
+                        "{field} is a string field: Exabeam matches it with a quoted value, \"{word}\""
+                    ),
+                    s,
+                    e,
+                );
+            }
+            return;
+        }
+        let lower = word.to_lowercase();
+        if lower == "true" || lower == "false" {
+            note_value(&mut self.values, field, word, s, e);
+            return;
+        }
+        if lower == "null" || parse_ip(word).is_some() {
+            return;
+        }
+        self.findings.diag(
+            codes::EXABEAM_UNQUOTED_VALUE,
+            format!("`{word}` is not quoted: Exabeam documents string values in double quotes"),
+            s,
+            e,
+        );
+        note_value(&mut self.values, field, word, s, e);
+    }
+
+    fn leave(&mut self, frame: Frame<'a>) {
+        if frame.kind == K::ForeachStatement {
+            self.in_foreach = self.in_foreach.saturating_sub(1);
+        }
+        if !self.checking() {
+            return;
+        }
+        let (start, end) = (frame.start, frame.end);
+        match frame.data {
+            Data::Filter(lookups) => {
+                for (s, e) in lookups {
+                    self.findings.diag(
+                        codes::EXABEAM_CONTEXT_TABLE_OR,
+                        "a context table lookup is combined with AND or AND NOT only",
+                        s,
+                        e,
+                    );
+                }
+            }
+            Data::Call {
+                name,
+                function,
+                args,
+                ..
+            } => {
+                if function.is_some() && args.len() != 1 {
+                    self.findings.diag(
+                        codes::EXABEAM_FUNCTION_ARITY,
+                        format!("{name}() takes exactly one pattern"),
+                        start,
+                        end,
+                    );
+                }
+                if function == Some(true)
+                    && let [(body, s, e)] = args.as_slice()
+                    && let Some(why) = re2_refusal(&unescape(body))
+                {
+                    self.findings.diag(
+                        codes::EXABEAM_REGEX,
+                        format!("invalid RE2 pattern: {why}"),
+                        *s,
+                        *e,
+                    );
+                }
+            }
+            Data::Range {
+                time,
+                cidr: false,
+                bounds,
+                close,
+            } => {
+                let open = tail(self.text, start).chars().next();
+                if (open == Some('[')) != (close == Some(']')) {
+                    self.findings.diag(
+                        codes::EXABEAM_RANGE,
+                        "a range opens and closes with the same kind of bracket",
+                        start,
+                        end,
+                    );
+                }
+                if let [(lo, lo_s, _), (hi, _, hi_e)] = bounds.as_slice() {
+                    self.findings.range(lo, hi, *lo_s, *hi_e, time);
+                }
+            }
+            Data::Group { negated, inner }
+                if !negated && !matches!(inner, Some(K::OrExpression | K::AndExpression)) =>
+            {
+                self.findings.diag(
+                    codes::EXABEAM_SINGLE_GROUP,
+                    "parentheses around a single expression: Exabeam's guide calls it an error; drop them",
+                    start,
+                    end,
+                );
+            }
+            Data::Or {
+                mixed: true,
+                start: begin,
+            } => {
+                let stop = self.past_blanks(end);
+                self.findings.diag(
+                    codes::EXABEAM_MIXED_BOOLEAN,
+                    "AND and OR at one level: AND binds tighter, but Exabeam does not document it; add parentheses",
+                    begin,
+                    stop,
+                );
+            }
+            _ => {}
+        }
+        if frame.kind == K::ContextTerm {
+            self.context_tables.push((start, end));
+        }
+        if let Some((here, after_text)) = frame.implicit
+            && !(after_text && frame.text)
+        {
+            self.findings.diag(
+                codes::EXABEAM_IMPLICIT_AND,
+                "two terms with no operator are read as AND: write AND",
+                here,
+                end,
+            );
+        }
+        if let Some(Frame {
+            data: Data::And { last_text, .. },
+            ..
+        }) = self.frames.last_mut()
+        {
+            *last_text = frame.text;
+        }
+    }
+}
+
+/// The form of the query in `root`'s tree.
+fn form(root: &SyntaxNode, error: bool) -> Form {
+    let Some(file) = ast::SourceFile::cast(root.clone()) else {
+        return Form::Empty;
+    };
+    if file.filter().is_some() {
+        Form::Filter
+    } else if file.queries().next().is_some() {
+        Form::Advanced
+    } else if !error && root.first_child().is_some() {
+        // A query that starts with `/`: an error node, no error.
+        Form::Slash
+    } else {
+        Form::Empty
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The elements the walk visited on this thread: [`visits`].
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one element visit, in tests (ADR 0014 §7).
+#[inline]
+fn count_visit() {
+    #[cfg(test)]
+    VISITS.set(VISITS.get() + 1);
+}
+
+/// How many elements the walk visited on this thread.
+#[cfg(test)]
+pub(crate) fn visits() -> usize {
+    VISITS.get()
+}
+
+/// The checks of `text` under `profile`, and every highlight span of its
+/// tree: one parse, one walk.
+fn run(text: &str, profile: Profile, checks: bool) -> (Checked, Vec<(ByteSpan, &'static str)>) {
+    let parsed = parse_memo(text);
+    let form = form(&parsed.root, parsed.error.is_some());
+    let rule_advanced = profile == Profile::Rule && form == Form::Advanced;
+    // The statements of the advanced form are still the verdict parser's to
+    // check (#1612 moves them next); the walk only highlights them.
+    let search_advanced = profile == Profile::Search && form == Form::Advanced;
+    let mut walk = Walk::new(
+        text,
+        checks && !rule_advanced && !search_advanced && form != Form::Slash,
+    );
+    walk.walk(&parsed.root);
+    let Walk {
+        findings: mut f,
+        spans,
+        read,
+        mut fields,
+        values,
+        aliases,
+        context_tables,
+        ..
+    } = walk;
+    let mut out = Checked {
+        advanced: form == Form::Advanced,
+        ..Checked::default()
+    };
+    if !checks {
+        return (out, spans);
+    }
+    if search_advanced {
+        return (crate::verdict::check(text, profile), spans);
+    }
+    let first = text.len() - text.trim_start_matches(char::is_whitespace).len();
+    if rule_advanced {
+        f.diag(
+            codes::EXABEAM_ADVANCED_IN_RULE,
+            "a correlation rule sequence query is a filter: SELECT, WHERE, pipes, and the other advanced operators are Search only",
+            first,
+            text.len(),
+        );
+        out.findings = f.out;
+        return (out, spans);
+    }
+    if form == Form::Slash {
+        f.diag(
+            codes::EXABEAM_LEADING_SLASH,
+            "a query cannot start with `/`",
+            first,
+            first + 1,
+        );
+        fields.clear();
+    }
+    let error = match (&parsed.error, form) {
+        (Some(err), _) => Some((err.message.clone(), err.pos)),
+        (None, Form::Empty) if profile == Profile::Rule => {
+            Some(("a sequence query cannot be empty".to_owned(), 0))
+        }
+        _ => None,
+    };
+    if let Some((message, pos)) = error {
+        // At the end of the text: the empty span right after its last
+        // character, not past the blanks after it (#1431 follow-up). (An
+        // empty query has no last character: it keeps its one.)
+        if !text.trim().is_empty() && text.get(pos..).is_some_and(|rest| rest.trim().is_empty()) {
+            let pos = pos.min(text.trim_end().len());
+            f.out.push(Finding {
+                code: codes::EXABEAM_PARSE_ERROR,
+                message,
+                start: pos,
+                end: pos,
+            });
+        } else {
+            // One character from the error, never part of one.
+            f.diag(codes::EXABEAM_PARSE_ERROR, message, pos, pos);
+        }
+    }
+    if let Some(&(s, e)) = context_tables.get(MAX_CONTEXT_TABLES) {
+        f.diag(
+            codes::EXABEAM_CONTEXT_TABLE_LIMIT,
+            format!("at most {MAX_CONTEXT_TABLES} context table lookups per query"),
+            s,
+            e,
+        );
+    }
+    let first_alias = first_aliases(&aliases);
+    check_fields(&mut f, fields, &first_alias);
+    check_values(&mut f, values, &first_alias);
+    out.findings = f.out;
+    out.tokens = read;
+    out.context_tables = context_tables;
+    (out, spans)
+}
+
+/// Where each `AS` name is first defined, by its lower-case name.
+fn first_aliases(aliases: &[(String, usize)]) -> HashMap<String, usize> {
+    let mut first_alias: HashMap<String, usize> = HashMap::new();
+    for (alias, at) in aliases {
+        let at_min = first_alias.entry(alias.to_lowercase()).or_insert(*at);
+        *at_min = (*at_min).min(*at);
+    }
+    first_alias
+}
+
+/// `exabeam_unknown_field`: every field the query names, once the whole
+/// query is read. `c_` and `m_` fields, and `AS` names defined earlier, are
+/// known.
+fn check_fields(f: &mut Findings<'_>, uses: Vec<FieldUse>, first_alias: &HashMap<String, usize>) {
+    let catalog = Catalog::cached();
+    // Each unknown name's suggestion, computed once per name: a long query
+    // repeats them.
+    let mut verdicts: HashMap<String, Option<Option<String>>> = HashMap::new();
+    for u in uses {
+        let lower = u.name.to_lowercase();
+        if first_alias.get(&lower).is_some_and(|at| *at < u.start) {
+            continue;
+        }
+        let verdict = verdicts.entry(lower).or_insert_with(|| {
+            (!catalog.knows(&u.name)).then(|| catalog.suggest(&u.name).map(str::to_string))
+        });
+        let Some(suggestion) = verdict.clone() else {
+            continue;
+        };
+        let message = match suggestion {
+            Some(near) => format!(
+                "`{}` is not a field of Exabeam's Common Information Model; did you mean `{near}`? A tenant's parsers may still define it",
+                u.name
+            ),
+            None => format!(
+                "`{}` is not a field of Exabeam's Common Information Model; a tenant's parsers or custom fields (`c_`) may still define it",
+                u.name
+            ),
+        };
+        f.diag(codes::EXABEAM_UNKNOWN_FIELD, message, u.start, u.end);
+    }
+}
+
+/// `exabeam_unknown_value`: an `activity_type`, `subject` or `outcome` value
+/// the CIM does not list, compared without regard to case. A field that is an
+/// `AS` name defined earlier is not the CIM's.
+fn check_values(f: &mut Findings<'_>, uses: Vec<ValueUse>, first_alias: &HashMap<String, usize>) {
+    let catalog = Catalog::cached();
+    let mut messages: HashMap<(ValueField, String), Option<String>> = HashMap::new();
+    for v in uses {
+        if first_alias
+            .get(&v.name.to_lowercase())
+            .is_some_and(|at| *at < v.start)
+        {
+            continue;
+        }
+        let message = messages
+            .entry((v.field, v.value.clone()))
+            .or_insert_with(|| {
+                (!catalog.knows_value(v.field, &v.value))
+                    .then(|| unknown_value_message(catalog, v.field, &v.value))
+            })
+            .clone();
+        if let Some(message) = message {
+            f.diag(codes::EXABEAM_UNKNOWN_VALUE, message, v.start, v.end);
+        }
+    }
+}
+
+/// Check `text` under `profile`: every finding, and the highlight tokens of
+/// what the reference checker reads of it.
 pub fn check(text: &str, profile: Profile) -> Checked {
-    crate::verdict::check(text, profile)
+    run(text, profile, true).0
+}
+
+/// The diagnostics and the highlight of `text` where `ctx` says it runs:
+/// one parse, one walk of it (#1612, ADR 0014 §5a).
+#[expect(
+    clippy::expect_used,
+    reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
+)]
+pub(crate) fn analyze(text: &str, ctx: Context) -> AnalyzeResult {
+    let spec = HighlightSpec::shared().expect("highlight spec");
+    let (checked, spans) = run(text, ctx.profile, true);
+    let lines = LineIndex::new(text);
+    let diagnostics = checked
+        .findings
+        .into_iter()
+        .map(|f| {
+            let start = f.start.min(text.len());
+            let end = f.end.min(text.len()).max(start);
+            let range = lines.range(ByteSpan::new(start, end));
+            if is_warning(f.code) {
+                Diagnostic::warning(f.code, f.message, range)
+            } else {
+                Diagnostic::error(f.code, f.message, range)
+            }
+        })
+        .collect();
+    AnalyzeResult {
+        diagnostics,
+        tokens: tokens_in(spec, &lines, &spans).unwrap_or_default(),
+    }
+}
+
+/// The highlight spans of `text`'s tree, with no check run.
+pub(crate) fn highlight_spans(text: &str) -> Vec<(ByteSpan, &'static str)> {
+    run(text, Profile::Search, false).1
 }
 
 #[cfg(test)]
 mod unit {
     use super::*;
     use crate::lexer::{
-        bare_end, cidr_at, first_char, hyphen_word_end, is_number, starts_with_in, statement_alias,
+        bare_end, first_char, hyphen_word_end, starts_with_in, statement_alias,
         strip_prefix_ignore_case, trailing_limit,
     };
 

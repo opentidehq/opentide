@@ -1,9 +1,9 @@
-//! The verdict parser: a recursive-descent parser over the text that follows
-//! the reference checker of opentidehq/specifications step for step,
-//! reporting every code as it reads. [`crate::check`](mod@crate::check) holds the codes, the
-//! value helpers and the findings' types; this module, the parser, moved out
-//! of it unchanged so the checks can move onto the tree (#1612), and stays as
-//! their oracle until it goes. Not part of the API.
+//! The verdict parser this crate checked with until #1612: a recursive-descent
+//! parser over the text that follows the reference checker of
+//! opentidehq/specifications step for step, reporting every code as it reads.
+//! The checks now read the tree ([`crate::check`](mod@crate::check)); this parser stays, as it
+//! was, as the reference of `tests/one_walk.rs`, which holds the walk's findings
+//! and tokens to its own, until it goes. Not part of the API.
 
 use crate::catalog::{Catalog, FieldKind, ValueField};
 use crate::check::{
@@ -20,6 +20,18 @@ use crate::lexer::{
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
+
+#[cfg(test)]
+thread_local! {
+    /// The texts this parser read on this thread: [`reads`].
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many texts this parser read on this thread: none in an analysis.
+#[cfg(test)]
+pub(crate) fn reads() -> usize {
+    READS.get()
+}
 
 /// Nested groups and `NOT`s deeper than this are a parse error, so a query
 /// cannot exhaust the stack. The reference checker's own recursion limit
@@ -1662,6 +1674,8 @@ impl<'a> Parser<'a> {
 
 /// Check `text` under `profile`: every finding and the highlight tokens.
 pub fn check(text: &str, profile: Profile) -> Checked {
+    #[cfg(test)]
+    READS.set(READS.get() + 1);
     Parser::new(text, profile).parse()
 }
 
