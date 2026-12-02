@@ -247,6 +247,50 @@ description: where
   assert.ok(!filtered.some(([, s]) => s.some((x) => x.startsWith('meta.embedded'))));
 });
 
+test('YAML keys after the Elastic query are YAML, for every selector (#1809)', () => {
+  const heads = [
+    ['    type: esql', 'esql'],
+    ['    type: eql', 'eql'],
+    ['    type: query', 'kuery'],
+    ['    type: query\n    language: kuery', 'kuery'],
+    ['    type: query\n    language: lucene', 'lucene'],
+  ];
+  const queries = [
+    '    query: |\n      process.name:cmd.exe',
+    '    query: process.name:cmd.exe',
+    "    query: 'process.name:cmd.exe'",
+  ];
+  for (const [head, language] of heads) {
+    for (const query of queries) {
+      const all = tokens(elasticRule(`${head}\n${query}\n    risk_score: 5\n    index:\n      - logs-*`));
+      const region = `meta.embedded.block.${language}`;
+      assert.ok(inRegion(all, region).includes('process.name'), `${head} ${query}`);
+      for (const text of ['risk_score', 'index', '5', 'logs-*']) {
+        for (const scopes of scopesOf(all, text)) {
+          assert.ok(!scopes.some((s) => s.startsWith('meta.embedded')), `${head} / ${query} / ${text}: ${scopes.join(' ')}`);
+        }
+      }
+    }
+  }
+});
+
+test('an Elastic language the server reads no query from embeds nothing', () => {
+  for (const body of [
+    '    type: query\n    language: eql\n    query: process.name:cmd.exe',
+    '    type: query\n    language: "eql"\n    query: process.name:cmd.exe',
+  ]) {
+    const all = tokens(elasticRule(body));
+    assert.ok(!all.some(([, s]) => s.some((x) => x.startsWith('meta.embedded'))), body);
+  }
+});
+
+test('a line that keeps its carriage return still opens the Elastic region', () => {
+  const all = tokens(elasticRule('    type: esql\r\n    query: |\r\n      FROM logs-*\r\n    risk_score: 5'));
+  assert.ok(inRegion(all, 'meta.embedded.block.esql').includes('FROM'));
+  const risk = scopesOf(all, 'risk_score')[0];
+  assert.ok(!risk.some((s) => s.startsWith('meta.embedded')), risk.join(' '));
+});
+
 test('a comment after the Elastic type does not hide the query language', () => {
   const all = tokens(elasticRule('    type: esql  # ES|QL\n    query: |\n      FROM logs-*'));
   assert.ok(inRegion(all, 'meta.embedded.block.esql').includes('FROM'));

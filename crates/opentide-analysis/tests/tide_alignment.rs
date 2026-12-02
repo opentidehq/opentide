@@ -101,3 +101,34 @@ fn the_grammar_embeds_the_language_the_server_reads_an_elastic_query_as() {
         }
     }
 }
+
+/// And the other way: every `type` and `language` the server reads a query
+/// language from is in the table, with the same language (a new one fails
+/// here until the grammar learns it).
+#[test]
+fn the_table_has_every_language_the_server_reads_an_elastic_query_as() {
+    use opentide_highlight::ELASTIC_QUERY_LANGUAGES as TABLE;
+    let of = |selector: &str, value: &str| {
+        TABLE
+            .iter()
+            .find(|(s, values, _)| *s == selector && values.split('|').any(|v| v == value))
+            .map(|(_, _, language)| *language)
+    };
+    let types = opentide_highlight::load_tide_fields()
+        .into_iter()
+        .find(|f| f.path == "configurations.elastic.type")
+        .expect("elastic type");
+    let languages = opentide_highlight::load_tide_fields()
+        .into_iter()
+        .find(|f| f.path == "configurations.elastic.language")
+        .expect("elastic language");
+    assert!(!types.enum_values.is_empty() && !languages.enum_values.is_empty());
+    for value in types.enum_values.iter() {
+        let server = opentide_analysis::tide::elastic_query_language(Some(value), None);
+        assert_eq!(of("type", value), server, "type: {value}");
+    }
+    for value in languages.enum_values.iter() {
+        let server = opentide_analysis::tide::elastic_query_language(Some("query"), Some(value));
+        assert_eq!(of("language", value), server, "language: {value}");
+    }
+}

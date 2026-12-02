@@ -1248,7 +1248,12 @@ fn query_patterns(
 /// values that select it (`elastic_query_language` in opentide-analysis): a
 /// `type` of `esql` or `eql`, and `language: kuery|lucene`. The event query
 /// types (`query`, `threshold`, `new_terms`, `threat_match`) read Kibana KQL
-/// until a `language` says otherwise.
+/// until a `language` says otherwise (any other `language` there selects
+/// none, as in the server). Invalid input the grammar cannot see: a `language`
+/// written above an `esql`/`eql` `type` wins over it, and a `language` with
+/// no `type` embeds, where the server analyses nothing. The selectors are
+/// matched at any indentation (a child rule cannot refer to its parent's), so
+/// a nested `type: esql` under another key of the block opens a region too.
 pub const ELASTIC_QUERY_LANGUAGES: &[(&str, &str, LanguageId)] = &[
     ("type", "esql", LanguageId::Esql),
     ("type", "eql", LanguageId::Eql),
@@ -1280,23 +1285,31 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
         .map_or("comment", |m| m.tm.as_str())
         .to_string();
     let plain = tide_grammar::plain_value_scope();
-    // A line less indented than the `type` key ends its region.
+    // A line less indented than the `type` key ends its region; the `query`
+    // block scalar ends at a line no more indented than the `query` key.
     let until_dedent = "^(?!\\1|\\s*$)";
+    let until_block = "^(?!\\1\\s+\\S|\\s*$)";
     let region = |selector: &str,
                   values: &str,
-                  language: LanguageId,
+                  language: Option<LanguageId>,
                   inner: Vec<serde_json::Value>| {
         let mut patterns = inner;
-        patterns.extend(query_patterns(
-            &key,
-            &comment,
-            "query",
-            language,
-            until_dedent,
-        ));
+        match language {
+            Some(language) => {
+                patterns.extend(query_patterns(
+                    &key,
+                    &comment,
+                    "query",
+                    language,
+                    until_block,
+                ));
+            }
+            None => patterns.push(serde_json::json!({ "include": "$self" })),
+        }
+        let language_name = language.map_or("none", LanguageId::as_str);
         serde_json::json!({
-            "comment": format!("configurations.elastic.{selector}: {values}: the query is {} (#1809)", language.as_str()),
-            "begin": format!("^(\\s+)({selector})(\\s*)(:)(\\s+)(['\"]?)({values})(\\6)[ \\t]*(?:#.*)?$"),
+            "comment": format!("configurations.elastic.{selector}: {values}: the query is {language_name} (#1809)"),
+            "begin": format!("^(\\s+)({selector})(\\s*)(:)(\\s+)(['\"]?)({values})(\\6)\\s*(?:#.*)?$"),
             "beginCaptures": {
                 "2": { "name": key },
                 "4": { "name": tide_grammar::KEY_VALUE_SCOPE },
@@ -1311,18 +1324,27 @@ fn tide_elastic_queries(spec: &HighlightSpec) -> serde_json::Value {
     let languages: Vec<serde_json::Value> = ELASTIC_QUERY_LANGUAGES
         .iter()
         .filter(|(selector, _, _)| *selector == "language")
-        .map(|(selector, values, language)| region(selector, values, *language, Vec::new()))
+        .map(|(selector, values, language)| region(selector, values, Some(*language), Vec::new()))
         .collect();
+    // `language: <anything else>` after an event `type`: no language, as the server.
+    let other_language = region(
+        "language",
+        r##"(?!(?:kuery|lucene)['"]?\s*(?:#.*)?$)[^\s'"#]+"##,
+        None,
+        Vec::new(),
+    );
     let mut patterns: Vec<serde_json::Value> = ELASTIC_QUERY_LANGUAGES
         .iter()
         .filter(|(selector, _, _)| *selector == "type")
         .map(|(selector, values, language)| {
             let inner = if *language == LanguageId::Kuery {
-                languages.clone()
+                let mut inner = languages.clone();
+                inner.insert(0, other_language.clone());
+                inner
             } else {
                 Vec::new()
             };
-            region(selector, values, *language, inner)
+            region(selector, values, Some(*language), inner)
         })
         .collect();
     patterns.extend(languages);

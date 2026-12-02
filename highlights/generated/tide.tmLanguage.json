@@ -473,7 +473,7 @@
           "end": "^(?!\\1\\s+\\S|\\s*$)",
           "patterns": [
             {
-              "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(esql)(\\6)[ \\t]*(?:#.*)?$",
+              "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(esql)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
                   "name": "variable.other.property.tide"
@@ -505,7 +505,7 @@
                     }
                   },
                   "contentName": "meta.embedded.block.esql",
-                  "end": "^(?!\\1|\\s*$)",
+                  "end": "^(?!\\1\\s+\\S|\\s*$)",
                   "patterns": [
                     {
                       "include": "source.opentide.esql"
@@ -556,7 +556,7 @@
               ]
             },
             {
-              "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(eql)(\\6)[ \\t]*(?:#.*)?$",
+              "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(eql)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
                   "name": "variable.other.property.tide"
@@ -588,7 +588,7 @@
                     }
                   },
                   "contentName": "meta.embedded.block.eql",
-                  "end": "^(?!\\1|\\s*$)",
+                  "end": "^(?!\\1\\s+\\S|\\s*$)",
                   "patterns": [
                     {
                       "include": "source.eql"
@@ -639,7 +639,7 @@
               ]
             },
             {
-              "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(query|threshold|new_terms|threat_match)(\\6)[ \\t]*(?:#.*)?$",
+              "begin": "^(\\s+)(type)(\\s*)(:)(\\s+)(['\"]?)(query|threshold|new_terms|threat_match)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
                   "name": "variable.other.property.tide"
@@ -661,7 +661,34 @@
               "end": "^(?!\\1|\\s*$)",
               "patterns": [
                 {
-                  "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(kuery)(\\6)[ \\t]*(?:#.*)?$",
+                  "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)((?!(?:kuery|lucene)['\"]?\\s*(?:#.*)?$)[^\\s'\"#]+)(\\6)\\s*(?:#.*)?$",
+                  "beginCaptures": {
+                    "2": {
+                      "name": "variable.other.property.tide"
+                    },
+                    "4": {
+                      "name": "punctuation.separator.key-value.tide"
+                    },
+                    "6": {
+                      "name": "string.quoted.yaml punctuation.definition.string.begin.yaml"
+                    },
+                    "7": {
+                      "name": "string.unquoted.plain.tide"
+                    },
+                    "8": {
+                      "name": "string.quoted.yaml punctuation.definition.string.end.yaml"
+                    }
+                  },
+                  "comment": "configurations.elastic.language: (?!(?:kuery|lucene)['\"]?\\s*(?:#.*)?$)[^\\s'\"#]+: the query is none (#1809)",
+                  "end": "^(?!\\1|\\s*$)",
+                  "patterns": [
+                    {
+                      "include": "$self"
+                    }
+                  ]
+                },
+                {
+                  "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(kuery)(\\6)\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
                       "name": "variable.other.property.tide"
@@ -693,7 +720,7 @@
                         }
                       },
                       "contentName": "meta.embedded.block.kuery",
-                      "end": "^(?!\\1|\\s*$)",
+                      "end": "^(?!\\1\\s+\\S|\\s*$)",
                       "patterns": [
                         {
                           "include": "source.kuery"
@@ -744,7 +771,7 @@
                   ]
                 },
                 {
-                  "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(lucene)(\\6)[ \\t]*(?:#.*)?$",
+                  "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(lucene)(\\6)\\s*(?:#.*)?$",
                   "beginCaptures": {
                     "2": {
                       "name": "variable.other.property.tide"
@@ -776,7 +803,7 @@
                         }
                       },
                       "contentName": "meta.embedded.block.lucene",
-                      "end": "^(?!\\1|\\s*$)",
+                      "end": "^(?!\\1\\s+\\S|\\s*$)",
                       "patterns": [
                         {
                           "include": "source.lucene"
@@ -837,7 +864,7 @@
                     }
                   },
                   "contentName": "meta.embedded.block.kuery",
-                  "end": "^(?!\\1|\\s*$)",
+                  "end": "^(?!\\1\\s+\\S|\\s*$)",
                   "patterns": [
                     {
                       "include": "source.kuery"
@@ -888,7 +915,7 @@
               ]
             },
             {
-              "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(kuery)(\\6)[ \\t]*(?:#.*)?$",
+              "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(kuery)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
                   "name": "variable.other.property.tide"
@@ -920,7 +947,7 @@
                     }
                   },
                   "contentName": "meta.embedded.block.kuery",
-                  "end": "^(?!\\1|\\s*$)",
+                  "end": "^(?!\\1\\s+\\S|\\s*$)",
                   "patterns": [
                     {
                       "include": "source.kuery"
@@ -971,7 +998,7 @@
               ]
             },
             {
-              "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(lucene)(\\6)[ \\t]*(?:#.*)?$",
+              "begin": "^(\\s+)(language)(\\s*)(:)(\\s+)(['\"]?)(lucene)(\\6)\\s*(?:#.*)?$",
               "beginCaptures": {
                 "2": {
                   "name": "variable.other.property.tide"
@@ -1003,7 +1030,7 @@
                     }
                   },
                   "contentName": "meta.embedded.block.lucene",
-                  "end": "^(?!\\1|\\s*$)",
+                  "end": "^(?!\\1\\s+\\S|\\s*$)",
                   "patterns": [
                     {
                       "include": "source.lucene"
