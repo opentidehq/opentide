@@ -17,7 +17,9 @@ use std::time::Duration;
 
 use super::interrupt::watched;
 use opentide_compile::Json as Compiled;
-use opentide_connectors::connector::{LiveCheck, QueryRequest, TenantContext, TimeWindow};
+use opentide_connectors::connector::{
+    LiveCheck, LiveValidator, QueryRequest, TenantContext, TimeWindow,
+};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
 use opentide_schema::platforms::PlatformKey;
@@ -228,9 +230,131 @@ fn queries(count: usize) -> String {
     format!("{count} quer{}", if count == 1 { "y" } else { "ies" })
 }
 
+/// The refusal for a configuration that does not load, if there is one.
+fn configuration_refusal(cx: &Context<'_>) -> Option<Report> {
+    const COMMAND: &str = "validate query";
+    // A configuration file that does not parse is `config_parse`, its place
+    // and its diagnostic (#1659).
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    match super::open_for(COMMAND, options) {
+        Ok(workspace) => {
+            let typed = opentide_compile::config::Config::from_resolved(
+                &workspace.configuration().resolved,
+            );
+            crate::app::release(workspace);
+            if let Err(error) = typed {
+                return Some(super::config_invalid(COMMAND, &error));
+            }
+        }
+        Err(refused) => return Some(*refused),
+    }
+    None
+}
+
+/// What the live checks of every rule on every tenant found.
+struct LiveRun {
+    /// One entry per check, as the envelope reports it.
+    results: Vec<Json>,
+    /// One line per check that failed.
+    failures: Vec<String>,
+    /// How many checks ran.
+    checked: usize,
+}
+
+/// One rule's query checked on one tenant: its errors and warnings.
+fn check_one(
+    validator: &dyn LiveValidator,
+    connected: &Result<(Tenant, HttpClient), ConnectorError>,
+    request: &QueryRequest,
+    cx: &Context<'_>,
+) -> (Vec<String>, Vec<String>) {
+    let verdict: Result<LiveCheck, String> = match connected {
+        Err(error) => Err(error.to_string()),
+        Ok((tenant, http)) => {
+            let cancel = CancellationToken::new();
+            let context = TenantContext {
+                tenant,
+                http,
+                cancel: &cancel,
+            };
+            on_tenant(
+                tenant,
+                &cancel,
+                cx.interrupted,
+                validator.validate(context, request),
+            )
+            .map_err(|error| failure_text(&error))
+        }
+    };
+    match verdict {
+        Ok(check) => (check.errors, check.warnings),
+        Err(message) => (vec![message], Vec::new()),
+    }
+}
+
+/// Each rule's query checked on each tenant.
+fn check_tenants(
+    platform: &str,
+    validator: &dyn LiveValidator,
+    rules: &[Rule],
+    tenants: &[Configured],
+    timeout: Duration,
+    cx: &Context<'_>,
+) -> LiveRun {
+    let environment = Environment::from_pairs(cx.env.iter());
+    let mut results = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    let mut checked = 0;
+    for configured in tenants {
+        let connected = connect(platform, configured, &environment, cx.proxy);
+        for rule in rules {
+            let Some(query) = rule.block.get("query").and_then(Compiled::as_str) else {
+                continue;
+            };
+            if (cx.interrupted)() {
+                break;
+            }
+            checked += 1;
+            let language = rule
+                .block
+                .get("language")
+                .and_then(Compiled::as_str)
+                .unwrap_or_default();
+            let mut request = QueryRequest::new(query, language, TimeWindow::check(cx.now));
+            request.timeout = timeout;
+            let request = request.for_check();
+            let (errors, warnings) = check_one(validator, &connected, &request, cx);
+            if let Some(first) = errors.first() {
+                failures.push(format!(
+                    "{} on tenant {}: {first}",
+                    rule.name, configured.name
+                ));
+            }
+            results.push(Json::object([
+                ("uuid", Json::str(&rule.uuid)),
+                ("name", Json::str(&rule.name)),
+                ("tenant", Json::str(&configured.name)),
+                ("valid", Json::Bool(errors.is_empty())),
+                (
+                    "errors",
+                    Json::Array(errors.iter().map(Json::str).collect()),
+                ),
+                (
+                    "warnings",
+                    Json::Array(warnings.iter().map(Json::str).collect()),
+                ),
+            ]));
+        }
+    }
+    LiveRun {
+        results,
+        failures,
+        checked,
+    }
+}
+
 /// `opentide validate query --live --platform <plugin>`: each selected
 /// rule's `configurations.<platform>.query` checked on each tenant.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn validate_live(
     platform: &str,
     selection: &Selection,
@@ -263,91 +387,18 @@ pub fn validate_live(
         all: selection.is_empty(),
         ..selection.clone()
     };
-    // A configuration file that does not parse is `config_parse`, its place
-    // and its diagnostic (#1659).
-    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    match super::open_for(COMMAND, options) {
-        Ok(workspace) => {
-            let typed = opentide_compile::config::Config::from_resolved(
-                &workspace.configuration().resolved,
-            );
-            crate::app::release(workspace);
-            if let Err(error) = typed {
-                return super::config_invalid(COMMAND, &error);
-            }
-        }
-        Err(refused) => return *refused,
+    if let Some(refused) = configuration_refusal(cx) {
+        return refused;
     }
     let (rules, tenants) = match read(platform, &all, cx) {
         Ok(read) => read,
         Err(message) => return Report::error(COMMAND, message),
     };
-    let environment = Environment::from_pairs(cx.env.iter());
-    let mut results = Vec::new();
-    let mut failures: Vec<String> = Vec::new();
-    let mut checked = 0;
-    for configured in &tenants {
-        let connected = connect(platform, configured, &environment, cx.proxy);
-        for rule in &rules {
-            let Some(query) = rule.block.get("query").and_then(Compiled::as_str) else {
-                continue;
-            };
-            if (cx.interrupted)() {
-                break;
-            }
-            checked += 1;
-            let language = rule
-                .block
-                .get("language")
-                .and_then(Compiled::as_str)
-                .unwrap_or_default();
-            let mut request = QueryRequest::new(query, language, TimeWindow::check(cx.now));
-            request.timeout = timeout;
-            let request = request.for_check();
-            let verdict: Result<LiveCheck, String> = match &connected {
-                Err(error) => Err(error.to_string()),
-                Ok((tenant, http)) => {
-                    let cancel = CancellationToken::new();
-                    let context = TenantContext {
-                        tenant,
-                        http,
-                        cancel: &cancel,
-                    };
-                    on_tenant(
-                        tenant,
-                        &cancel,
-                        cx.interrupted,
-                        validator.validate(context, &request),
-                    )
-                    .map_err(|error| failure_text(&error))
-                }
-            };
-            let (errors, warnings) = match verdict {
-                Ok(check) => (check.errors, check.warnings),
-                Err(message) => (vec![message], Vec::new()),
-            };
-            if let Some(first) = errors.first() {
-                failures.push(format!(
-                    "{} on tenant {}: {first}",
-                    rule.name, configured.name
-                ));
-            }
-            results.push(Json::object([
-                ("uuid", Json::str(&rule.uuid)),
-                ("name", Json::str(&rule.name)),
-                ("tenant", Json::str(&configured.name)),
-                ("valid", Json::Bool(errors.is_empty())),
-                (
-                    "errors",
-                    Json::Array(errors.iter().map(Json::str).collect()),
-                ),
-                (
-                    "warnings",
-                    Json::Array(warnings.iter().map(Json::str).collect()),
-                ),
-            ]));
-        }
-    }
+    let LiveRun {
+        results,
+        failures,
+        checked,
+    } = check_tenants(platform, validator, &rules, &tenants, timeout, cx);
     let data = Object::from([
         ("platform".to_owned(), Json::str(platform)),
         ("supported".to_owned(), Json::Bool(true)),

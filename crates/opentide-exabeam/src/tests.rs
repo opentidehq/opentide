@@ -1,5 +1,5 @@
 use super::*;
-use opentide_core::Severity;
+use opentide_core::{Diagnostic, Severity};
 
 fn codes_of(text: &str, profile: Profile) -> Vec<&'static str> {
     check(text, profile)
@@ -290,6 +290,13 @@ fn deep_nesting_is_a_parse_error_not_a_crash() {
     assert!(found.contains(&codes::EXABEAM_PARSE_ERROR), "{found:?}");
     let nots = format!("{}a:\"b\"", "NOT ".repeat(5000));
     assert!(codes_of(&nots, Profile::Rule).contains(&codes::EXABEAM_PARSE_ERROR));
+    // FOREACH in a FOREACH's body, which overflowed the stack.
+    let foreach = format!("a:b | {}", "FOREACH a [".repeat(50_000));
+    let found = codes_of(&foreach, Profile::Search);
+    assert!(found.contains(&codes::EXABEAM_PARSE_ERROR), "{found:?}");
+    assert!(!crate::analyze(&foreach).diagnostics.is_empty());
+    let within = format!("a:b | {}c{}", "FOREACH a [".repeat(150), "]".repeat(150));
+    assert!(!codes_of(&within, Profile::Search).contains(&codes::EXABEAM_PARSE_ERROR));
     // A long flat query is fine.
     let wide = vec![r#"process_name:"a.exe""#; 3000].join(" OR ");
     assert!(codes_of(&wide, Profile::Rule).is_empty());
@@ -456,4 +463,36 @@ fn multi_byte_text_is_read_whole_everywhere() {
     let query = r#"é activity_type:"process-create""#;
     assert!(hover(query, query.find("process").unwrap() + 2).is_some());
     assert_eq!(hover("é😀 x", 2), None);
+}
+
+/// One parse per analysis, one walk of it (#1612, ADR 0014 §5a): the checks,
+/// the highlight and a second request on the same text share the parse, and
+/// the walk visits each element of the tree once.
+#[test]
+fn one_parse_and_one_walk_per_analysis() {
+    for text in [
+        r#"vendor:"Microsoft" AND (a:1 OR b IN "T"."C") NOT c:RGX("x") time:[1 TO 5}"#,
+        "SELECT count(*) AS n, user WHERE a:b GROUP-BY user | FOREACH user [c:@user] LIMIT 2",
+        "a AND (b OR c:(\"x\", 1)",
+        "/admin",
+        "",
+    ] {
+        let fresh = format!("{text} ");
+        let (parses, visits) = (crate::parser::parses(), crate::check::visits());
+        let result = analyze_with(&fresh, &Context::RULE);
+        assert_eq!(crate::parser::parses() - parses, 1, "{fresh:?}");
+        let elements = crate::parser::parse_memo(&fresh)
+            .root
+            .descendants_with_tokens()
+            .count();
+        assert_eq!(crate::check::visits() - visits, elements, "{fresh:?}");
+        let _ = analyze_with(&fresh, &Context::SEARCH);
+        let _ = check(&fresh, Profile::Search);
+        assert_eq!(
+            crate::parser::parses() - parses,
+            1,
+            "{fresh:?}: the memo serves the rest"
+        );
+        let _ = result;
+    }
 }

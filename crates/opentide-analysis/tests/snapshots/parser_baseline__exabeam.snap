@@ -107,7 +107,7 @@ expression: baseline(language)
 73..77 property
 == conformance/exabeam/invalid/exabeam_bare_wildcard.rule.exabeam
 exabeam_bare_wildcard error 0:0-0:1 `*` alone is not a query
-0..1 string
+0..1 error
 == conformance/exabeam/invalid/exabeam_clause_order.search.exabeam
 exabeam_clause_order error 0:26-0:31 WHERE comes before GROUP-BY: [SELECT] [FROM] [WHERE] [AS] [GROUP-BY] [ORDER-BY] [LIMIT]
 0..6 keyword
@@ -257,9 +257,6 @@ exabeam_keyword_case error 0:0-0:6 `Select`: clause keywords are all upper or al
 32..43 string
 == conformance/exabeam/invalid/exabeam_leading_slash.rule.exabeam
 exabeam_leading_slash error 0:0-0:1 a query cannot start with `/`
-0..6 string
-7..10 keyword
-11..17 property
 17..18 operator
 18..29 string
 == conformance/exabeam/invalid/exabeam_legacy_regex.rule.exabeam
@@ -293,7 +290,7 @@ exabeam_not_equal error 0:40-0:42 there is no `!=` in a filter: write NOT user:v
 exabeam_parse_error error 0:13-0:14 unterminated string
 0..12 property
 12..13 operator
-14..21 string
+17..18 punctuation.delimiter
 == conformance/exabeam/invalid/exabeam_pipe_limit.search.exabeam
 exabeam_pipe_limit error 0:190-0:191 at most 5 pipes
 0..6 keyword
@@ -1060,7 +1057,7 @@ exabeam_bare_wildcard error 1:4-1:5 `*` alone is not a query
 45..46 operator
 46..55 string
 56..59 keyword
-60..61 string
+60..61 error
 62..65 keyword
 66..67 punctuation.bracket
 67..76 property
@@ -1117,8 +1114,6 @@ exabeam_parse_error error 2:0-2:1 expected `)`
 84..98 string
 98..99 punctuation.delimiter
 100..113 string
-114..117 keyword
-118..130 property
 130..131 operator
 131..132 punctuation.bracket
 132..141 string
@@ -1294,17 +1289,12 @@ exabeam_parse_error error 2:47-2:48 expected a function argument
 50..54 function.builtin
 54..55 punctuation.bracket
 55..138 string
-138..140 string
-140..141 operator
-141..152 string
+138..152 error
 153..158 error
 158..159 punctuation.bracket
-160..162 error
 162..163 punctuation.bracket
-163..168 string
 168..169 punctuation.bracket
 169..170 punctuation.bracket
-170..175 string
 176..177 punctuation.bracket
 == conformance/external/exabeam/run-key-written.rule.exabeam
 0..13 property
@@ -1586,10 +1576,6 @@ exabeam_parse_error error 0:15-0:16 expected `)`
 7..12 function.builtin
 12..13 punctuation.bracket
 13..14 operator
-15..17 keyword
-18..19 variable
-20..25 keyword
-26..32 property
 32..33 operator
 33..44 string
 == corpus/exabeam/aggregate__valid.exabeam
@@ -1682,9 +1668,6 @@ exabeam_parse_error error 0:15-0:16 expected a name
 7..11 property
 12..14 keyword
 15..16 punctuation.delimiter
-17..18 operator
-19..24 keyword
-25..31 property
 31..32 operator
 32..43 string
 == corpus/exabeam/column__valid.exabeam
@@ -1702,7 +1685,6 @@ exabeam_parse_error error 0:15-0:16 expected a name
 exabeam_parse_error error 0:8-0:9 IN takes a context table name in double quotes
 0..4 property
 5..7 keyword
-8..18 string
 == corpus/exabeam/context_term__valid.exabeam
 0..4 property
 5..7 keyword
@@ -1718,8 +1700,6 @@ exabeam_parse_error error 0:8-0:9 IN takes a context table name in double quotes
 exabeam_parse_error error 0:11-0:12 a comparison takes a number
 0..8 property
 9..10 operator
-11..14 string
-15..19 property
 19..20 operator
 == corpus/exabeam/field_term__valid.exabeam
 exabeam_not_equal error 0:110-0:112 there is no `!=` in a filter: write NOT user:value
@@ -1756,8 +1736,6 @@ exabeam_parse_error error 0:29-0:30 FOREACH names a field
 19..20 operator.pipe
 21..28 keyword
 29..30 punctuation.bracket
-31..37 keyword
-38..46 property
 47..48 punctuation.bracket
 == corpus/exabeam/foreach_statement__valid.exabeam
 0..6 property
@@ -1778,8 +1756,6 @@ exabeam_parse_error error 0:29-0:30 FOREACH names a field
 92..94 number
 == corpus/exabeam/free_text__invalid.exabeam
 exabeam_parse_error error 0:0-0:1 unterminated string
-1..6 string
-7..12 string
 == corpus/exabeam/free_text__valid.exabeam
 0..13 string
 14..18 string
@@ -1948,7 +1924,6 @@ exabeam_parse_error error 0:21-0:22 expected a column
 7..11 property
 12..20 keyword
 21..22 punctuation.delimiter
-23..27 property
 == corpus/exabeam/order_by_clause__valid.exabeam
 0..6 keyword
 7..11 property
@@ -2009,9 +1984,6 @@ exabeam_parse_error error 0:13-0:13 a range closes with ] or }
 exabeam_parse_error error 0:7-0:8 expected a column
 0..6 keyword
 7..8 punctuation.delimiter
-9..13 property
-14..19 keyword
-20..26 property
 26..27 operator
 27..38 string
 == corpus/exabeam/select_clause__valid.exabeam
@@ -2025,11 +1997,11 @@ exabeam_parse_error error 0:7-0:8 expected a column
 41..42 operator
 42..53 string
 == corpus/exabeam/statement__invalid.exabeam
-exabeam_parse_error error 0:26-0:27 unexpected `)`
+exabeam_parse_error error 0:27-0:27 an empty statement: a pipe joins two statements
 0..13 property
 13..14 operator
 14..25 string
-26..27 punctuation.bracket
+26..27 operator.pipe
 == corpus/exabeam/statement__valid.exabeam
 0..13 property
 13..14 operator
@@ -2038,6 +2010,8 @@ exabeam_parse_error error 0:26-0:27 unexpected `)`
 30..37 property
 37..38 operator
 38..44 string
+45..50 keyword
+51..53 number
 == corpus/exabeam/where_clause__invalid.exabeam
 exabeam_parse_error error 0:17-0:17 expected a term
 0..6 keyword

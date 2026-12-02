@@ -1,0 +1,5 @@
+---
+source: crates/opentide-falco/tests/tree_verdicts.rs
+expression: "digest(refusals.iter().map(|r| format!(\"{r:?}\")))"
+---
+4440 texts, FNV-1a b94689d0cdfd14bd

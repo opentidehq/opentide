@@ -19,7 +19,7 @@
 
 use crate::compile::{Compiler, Level};
 use crate::loader::expand_lists;
-use crate::{Catalog, Context, parser};
+use crate::{Catalog, Context, expr};
 use opentide_core::codes;
 
 /// A YAML string or list of strings (`fields`, `comps`).
@@ -58,7 +58,7 @@ pub struct ExceptionFinding {
 }
 
 fn is_operator(op: &str) -> bool {
-    parser::OPERATORS.contains(&op)
+    expr::OPERATORS.contains(&op)
 }
 
 /// `is_str_operator_with_modifier`.
@@ -66,7 +66,7 @@ fn is_modifier_op(op: &str) -> bool {
     let Some((base, modifier)) = op.split_once(' ') else {
         return false;
     };
-    parser::MODIFIERS.contains(&modifier)
+    expr::MODIFIERS.contains(&modifier)
         && matches!(
             base,
             "=" | "=="
@@ -84,7 +84,7 @@ fn is_modifier_op(op: &str) -> bool {
 }
 
 fn is_list_op(op: &str) -> bool {
-    parser::LIST_OPERATORS.contains(&op) || is_modifier_op(op)
+    expr::LIST_OPERATORS.contains(&op) || is_modifier_op(op)
 }
 
 /// Falco's `normalize_comp`.
@@ -127,8 +127,8 @@ impl LhsError {
 fn valid_lhs(field: &str, source: &str) -> Result<(), LhsError> {
     let catalog = Catalog::cached();
     if field.contains('(') {
-        let ast =
-            parser::parse(&format!("{field} exists")).map_err(|e| LhsError::Invalid(e.message))?;
+        let ast = crate::lower::parse_plain(&format!("{field} exists"))
+            .map_err(|e| LhsError::Invalid(e.message))?;
         let mut compiler = Compiler::new(catalog, source);
         compiler.condition(&ast);
         return match compiler.findings.iter().find(|f| f.level == Level::Error) {
@@ -348,7 +348,7 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
         };
         // Compile the exception's text as Falco does, inside the rule.
         let expanded = expand_lists(&icond, ctx);
-        match parser::parse(&expanded.text) {
+        match crate::lower::parse_plain(&expanded.text) {
             Err(e) => push(
                 "values",
                 codes::FALCO_EXCEPTION,
