@@ -6,8 +6,8 @@
 //! The binding's `py_model!` macro writes the class from one row of the file
 //! (the methods are written once, in the binding); a field's type is lifted
 //! to its Python-facing one by the binding's `Lift`. This module lists the
-//! types the binding wraps ([`MODELS`]), the types that are values and not
-//! classes ([`LEAVES`]: the literal enums and the unions, each with the
+//! types the binding wraps (`models()`), the types that are values and not
+//! classes (`leaves()`: the literal enums and the unions, each with the
 //! stub's type for it) and resolves each field type's names to paths.
 //! `cargo xtask codegen --check` holds the file current; a type a model uses
 //! and neither list names fails the generation with the model and field.
@@ -40,6 +40,8 @@ struct Described {
     class: &'static str,
     fields: &'static [(&'static str, &'static str)],
     types: &'static [&'static str],
+    doc: &'static str,
+    field_docs: &'static [&'static str],
     identifier: Identifier,
     rule: bool,
 }
@@ -50,6 +52,8 @@ fn row<T: Model>(identifier: Identifier, rule: bool) -> Described {
         class: T::CLASS,
         fields: T::FIELDS,
         types: T::FIELD_TYPES,
+        doc: T::DOC,
+        field_docs: T::FIELD_DOCS,
         identifier,
         rule,
     }
@@ -451,9 +455,10 @@ pub fn generate() -> Result<String> {
         writeln!(out, "py_model! {{")?;
         writeln!(
             out,
-            "    {wrapper} = {}, {:?};",
+            "    {wrapper} = {}, {:?}, {:?};",
             short(&model.path),
-            model.class
+            model.class,
+            model.doc
         )?;
         match model.identifier {
             Identifier::No => writeln!(out, "    identifier = ;")?,
@@ -474,15 +479,24 @@ pub fn generate() -> Result<String> {
         if model.fields.len() != model.types.len() {
             bail!("{what}: FIELDS and FIELD_TYPES differ in length");
         }
-        for ((attribute, serialised), ty) in model.fields.iter().zip(model.types) {
+        if model.fields.len() != model.field_docs.len() {
+            bail!("{what}: FIELDS and FIELD_DOCS differ in length");
+        }
+        for (((attribute, serialised), ty), doc) in
+            model.fields.iter().zip(model.types).zip(model.field_docs)
+        {
             let ty = resolve(ty, module, &known, &format!("{what}.{attribute}"))?;
             if *serialised == "schema" && attribute != serialised {
                 alias = format!("{}: {ty}", ident(attribute));
             }
-            writeln!(fields, "        {}: {ty},", ident(attribute))?;
+            writeln!(fields, "        {}: {ty} = {doc:?},", ident(attribute))?;
         }
         writeln!(out, "    schema_alias = {alias};")?;
-        writeln!(out, "    rule = {};", if model.rule { "rule" } else { "" })?;
+        writeln!(
+            out,
+            "    rule = {};",
+            if model.rule { "RuleConfigurations" } else { "" }
+        )?;
         writeln!(out, "    fields {{\n{fields}    }}")?;
         writeln!(out, "}}\n")?;
     }
@@ -493,7 +507,7 @@ pub fn generate() -> Result<String> {
     )?;
     writeln!(
         out,
-        "/// [`ValidationError`](super::ValidationError). `_native` exports it as a submodule."
+        "/// [`ValidationError`]. The binding exports it as a submodule."
     )?;
     writeln!(
         out,
@@ -581,6 +595,21 @@ mod tests {
         classes.dedup();
         assert_eq!(before, classes.len(), "a class name is listed twice");
         generate().expect("every field type of every model resolves");
+    }
+
+    #[test]
+    fn every_registered_revision_has_a_class_with_its_identifier() {
+        let models = models();
+        for revision in opentide_schema::revisions::REVISIONS {
+            let Some(model) = models.iter().find(|model| model.class == revision.model) else {
+                panic!("{} ({}) has no class", revision.model, revision.identifier);
+            };
+            assert!(
+                model.identifier != Identifier::No,
+                "{} is a revision and its class has no __schema_identifier__",
+                revision.model
+            );
+        }
     }
 
     #[test]

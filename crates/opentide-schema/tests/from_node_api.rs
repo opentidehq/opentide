@@ -8,6 +8,7 @@
     reason = "a test helper: a panic is how the test fails"
 )]
 
+#[path = "../../../bindings/python/src/models/error_types.rs"]
 mod support;
 
 use opentide_schema::FromNode;

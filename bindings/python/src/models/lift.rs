@@ -20,8 +20,9 @@
 use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
+use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
-use pyo3::types::PyBool;
+use pyo3::types::{PyBool, PyDict, PyList};
 use serde::Serialize;
 
 use opentide_schema::objects::Any;
@@ -98,6 +99,106 @@ impl<T: Lift> Lift for IndexMap<String, T> {
     }
 }
 
+/// A model-crate value as the plain Python data `model_dump` returns, walked
+/// straight from the Rust value: no clone, no wrapper object, no `getattr`.
+pub trait Dump {
+    /// The value as `dict`, `list`, `str`, `int`, `float`, `bool` or `None`,
+    /// the keys by attribute name (`by_alias`: by serialised name) and a
+    /// field that is `None` left out under `exclude_none`.
+    ///
+    /// # Errors
+    ///
+    /// When Python cannot build the value (out of memory).
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>>;
+
+    /// Whether the value is `None` (a field that `exclude_none` leaves out).
+    fn is_null(&self) -> bool {
+        false
+    }
+}
+
+macro_rules! scalar_dump {
+    ($($ty:ty),+) => {$(
+        impl Dump for $ty {
+            fn dump<'py>(&self, py: Python<'py>, _: bool, _: bool) -> PyResult<Bound<'py, PyAny>> {
+                self.into_bound_py_any(py)
+            }
+        }
+    )+};
+}
+
+scalar_dump!(
+    String, bool, u8, u16, u32, u64, i8, i16, i32, i64, usize, f32, f64
+);
+
+impl<T: Dump> Dump for Option<T> {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            Some(value) => value.dump(py, by_alias, exclude_none),
+            None => Ok(py.None().into_bound(py)),
+        }
+    }
+
+    fn is_null(&self) -> bool {
+        self.is_none()
+    }
+}
+
+impl<T: Dump> Dump for Vec<T> {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let list = PyList::empty(py);
+        for item in self {
+            list.append(item.dump(py, by_alias, exclude_none)?)?;
+        }
+        Ok(list.into_any())
+    }
+}
+
+impl<K: Clone + for<'a> IntoPyObject<'a>, T: Dump> Dump for IndexMap<K, T> {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = PyDict::new(py);
+        for (key, value) in self {
+            dict.set_item(key.clone(), value.dump(py, by_alias, exclude_none)?)?;
+        }
+        Ok(dict.into_any())
+    }
+}
+
+impl<K: Clone + for<'a> IntoPyObject<'a>, T: Dump> Dump for BTreeMap<K, T> {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let dict = PyDict::new(py);
+        for (key, value) in self {
+            dict.set_item(key.clone(), value.dump(py, by_alias, exclude_none)?)?;
+        }
+        Ok(dict.into_any())
+    }
+}
+
 /// The stub's type for a [`Plain`] value of `Self`.
 pub trait PyHint {
     /// The PyO3 type-hint expression (`str | int`).
@@ -128,6 +229,17 @@ macro_rules! plain {
         impl $crate::models::lift::PyHint for $ty {
             #[cfg(feature = "stubs")]
             const HINT: pyo3::inspect::PyStaticExpr = $hint;
+        }
+
+        impl $crate::models::lift::Dump for $ty {
+            fn dump<'py>(
+                &self,
+                py: ::pyo3::Python<'py>,
+                _: bool,
+                _: bool,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::PyAny>> {
+                $crate::models::read::serde_to_py(py, self)
+            }
         }
 
         impl $crate::models::lift::Lift for $ty {
@@ -191,6 +303,12 @@ impl<'py> IntoPyObject<'py> for AnyValue {
     }
 }
 
+impl Dump for Any {
+    fn dump<'py>(&self, py: Python<'py>, _: bool, _: bool) -> PyResult<Bound<'py, PyAny>> {
+        node_to_py(py, self.node())
+    }
+}
+
 /// `str | ElasticSeverity`: the level's name, or the class instance.
 pub enum SeverityOut {
     /// A level.
@@ -227,6 +345,20 @@ impl<'py> IntoPyObject<'py> for SeverityOut {
     }
 }
 
+impl Dump for SeverityChoice {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            Self::Level(value) => value.into_bound_py_any(py),
+            Self::Mapped(model) => model.dump(py, by_alias, exclude_none),
+        }
+    }
+}
+
 /// `int | ElasticRisk`: the score, or the class instance.
 pub enum RiskOut {
     /// A score.
@@ -259,6 +391,20 @@ impl<'py> IntoPyObject<'py> for RiskOut {
         match self {
             Self::Score(score) => Ok(score.into_pyobject(py)?.into_any()),
             Self::Mapped(model) => Ok(Bound::new(py, model)?.into_any()),
+        }
+    }
+}
+
+impl Dump for RiskChoice {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            Self::Score(value) => value.into_bound_py_any(py),
+            Self::Mapped(model) => model.dump(py, by_alias, exclude_none),
         }
     }
 }
@@ -301,6 +447,20 @@ impl<'py> IntoPyObject<'py> for IntegrationOut {
     }
 }
 
+impl Dump for IntegrationChoice {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            Self::Package(value) => value.into_bound_py_any(py),
+            Self::Detailed(model) => model.dump(py, by_alias, exclude_none),
+        }
+    }
+}
+
 /// `Literal[True] | BitdefenderProcessScope`: `True`, or the scope's class
 /// instance, as Pydantic holds it.
 pub enum ProcessActionOut {
@@ -336,6 +496,20 @@ impl<'py> IntoPyObject<'py> for ProcessActionOut {
         match self {
             Self::On(flag) => Ok(PyBool::new(py, flag).to_owned().into_any()),
             Self::Scoped(scope) => Ok(Bound::new(py, scope)?.into_any()),
+        }
+    }
+}
+
+impl Dump for ProcessAction {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            Self::On(value) => value.into_bound_py_any(py),
+            Self::Scoped(model) => model.dump(py, by_alias, exclude_none),
         }
     }
 }
@@ -380,6 +554,21 @@ impl<'py> IntoPyObject<'py> for EventFieldOut {
             Self::Text(text) => Ok(text.into_pyobject(py)?.into_any()),
             Self::Template(model) => Ok(Bound::new(py, model)?.into_any()),
             Self::Lookup(model) => Ok(Bound::new(py, model)?.into_any()),
+        }
+    }
+}
+
+impl Dump for GraylogEventField {
+    fn dump<'py>(
+        &self,
+        py: Python<'py>,
+        by_alias: bool,
+        exclude_none: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            Self::Text(text) => text.into_bound_py_any(py),
+            Self::Template(model) => model.dump(py, by_alias, exclude_none),
+            Self::Lookup(model) => model.dump(py, by_alias, exclude_none),
         }
     }
 }

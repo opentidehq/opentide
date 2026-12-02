@@ -33,6 +33,12 @@ titlecase.workspace = true
 [package.metadata.opentide]
 assets = ["src/opentide/data/vocabulary"]
 
+[features]
+# What a generator reads of each model that the engine does not: the field types as
+# written and the doc comments (`from_node::Model::FIELD_TYPES`, `DOC`, `FIELD_DOCS`).
+# Only `cargo xtask codegen` turns it on (the Python classes' generator, ADR 0018).
+reflect = []
+
 [dependencies]
 opentide-dataset.workspace = true
 # A Datadog message is read by the template lexer of the Datadog crate (`datadog_message_template`).

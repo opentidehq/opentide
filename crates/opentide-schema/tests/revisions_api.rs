@@ -2,6 +2,7 @@
 //! without `cfg(test)`; rules, with their platform blocks (UC-1.4, #810),
 //! threats and objectives are all read.
 
+#[path = "../../../bindings/python/src/models/error_types.rs"]
 mod support;
 
 use opentide_schema::node;

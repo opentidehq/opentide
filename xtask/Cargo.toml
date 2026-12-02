@@ -29,7 +29,7 @@ jiff.workspace = true
 opentide-cassette.workspace = true
 # The object models' oracle comparisons (`corpus faults --engine rust`), the
 # rules' platform blocks included (UC-1.4), and `codegen`.
-opentide-schema = { workspace = true }
+opentide-schema = { workspace = true, features = ["reflect"] }
 # The `load` benchmark (UC-2.1, #816) and `lsp parity`.
 opentide-workspace.workspace = true
 # `corpus faults --only queries` (UC-2.5): the queries check on the query

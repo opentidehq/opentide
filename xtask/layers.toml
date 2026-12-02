@@ -81,9 +81,14 @@
 #   parsers' toolkit (logos, rowan) depends on no workspace crate, and every
 #   query engine above it builds on it.
 
+# No crate has PyO3 but the Python binding and the tooling that reads its
+# extension (ADR 0018): a host's shape never comes back into an engine crate,
+# the other bindings (wasm, node) included. Direct dependencies, of any kind.
+forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
+external_ok = ["opentide-native", "xtask"]
+
 [[layer]]
 name = "foundation"
-forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 tiers = [
     ["opentide-core", "opentide-dataset", "opentide-schema-derive", "opentide-cassette"],
     ["opentide-parse", "opentide-highlight", "opentide-ecs"],
@@ -96,7 +101,6 @@ tiers = [
 
 [[layer]]
 name = "domain"
-forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 tiers = [
     ["opentide-workspace"],
     ["opentide-analysis", "opentide-compile"],
@@ -105,7 +109,6 @@ tiers = [
 
 [[layer]]
 name = "application"
-forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 tiers = [
     ["opentide-lsp"],
     ["opentide-cli"],
@@ -116,7 +119,6 @@ tiers = [
 # (`queries`, `cli`) and opentide-lsp (`lsp`), so it sits above both.
 [[layer]]
 name = "facade"
-forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 tiers = [
     ["opentide"],
 ]

@@ -43,9 +43,10 @@ pub mod revisions;
 pub mod sample;
 pub mod vocab;
 
-/// The retired Pydantic models' error names, for the tests against the recorded results.
+/// The SDK's error names, which the tests against the Pydantic models'
+/// recordings compare with: the one table, the Python binding's.
 #[cfg(test)]
-#[path = "../tests/support/mod.rs"]
+#[path = "../../../bindings/python/src/models/error_types.rs"]
 mod support;
 
 pub use error::{ErrorKind, ExpectedType, PathSegment, SchemaError, Surface, ValueRule};
