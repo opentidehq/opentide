@@ -182,7 +182,8 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
 /// ([`expand_in_ast`]).
 struct Lists {
     order: Vec<(String, Vec<String>)>,
-    read: Vec<Option<Vec<String>>>,
+    /// Worked out the first time the list's name is resolved in a text.
+    read: Vec<std::sync::OnceLock<Option<Vec<String>>>>,
 }
 
 impl std::ops::Deref for Lists {
@@ -194,15 +195,19 @@ impl std::ops::Deref for Lists {
 
 impl Lists {
     fn new(order: Vec<(String, Vec<String>)>) -> Self {
-        let index: std::collections::HashMap<&str, usize> = order
-            .iter()
-            .enumerate()
-            .map(|(i, (name, _))| (name.as_str(), i))
-            .collect();
-        let read = order
-            .iter()
-            .enumerate()
-            .map(|(i, (_, items))| {
+        let read = order.iter().map(|_| std::sync::OnceLock::new()).collect();
+        Lists { order, read }
+    }
+
+    /// The values libsinsp reads list `i`'s items as, where they stand in
+    /// for its name among a list's items; `None` where one reads otherwise
+    /// or names a list expanded after it.
+    fn read(&self, i: usize) -> Option<&[String]> {
+        let later = self.order.get(i + 1..)?;
+        let (_, items) = self.order.get(i)?;
+        self.read
+            .get(i)?
+            .get_or_init(|| {
                 items
                     .iter()
                     .map(|item| {
@@ -210,16 +215,15 @@ impl Lists {
                         let named_later = if bare {
                             // A bare item holds no delimiter: it names a
                             // list when it is the name.
-                            index.get(item.as_str()).is_some_and(|&j| j > i)
+                            later.iter().any(|(n, _)| n == item)
                         } else {
-                            order[i + 1..].iter().any(|(n, _)| mentions(item, n))
+                            later.iter().any(|(n, _)| mentions(item, n))
                         };
                         (!named_later).then_some(value)
                     })
                     .collect()
             })
-            .collect();
-        Lists { order, read }
+            .as_deref()
     }
 }
 
@@ -312,7 +316,7 @@ pub(crate) fn expand_in_ast(
         if places.is_empty() {
             continue;
         }
-        let items = lists.read.get(i)?.as_deref()?;
+        let items = lists.read(i)?;
         // A list with no items takes a comma with its name, which only
         // blanks may part from it.
         if items.is_empty() && !places.iter().all(|&place| comma_goes(text, place)) {
