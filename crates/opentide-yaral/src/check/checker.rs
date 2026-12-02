@@ -297,73 +297,8 @@ impl<'s> Checker<'s> {
     /// The checks of one rule, or one search stage.
     fn body(&mut self, sections: &[Section], anchor: At) {
         let profile = self.profile;
-        // Order, repeats, profile.
-        let mut seen: BTreeSet<&str> = BTreeSet::new();
-        let mut last = 0u8;
-        let mut last_name = "";
-        for s in sections {
-            if !in_profile(s.name, profile) {
-                let message = match profile {
-                    Profile::Rule => format!(
-                        "`{}` is a search section: a rule has meta, setup, events, match, outcome, condition, options and export",
-                        s.name
-                    ),
-                    Profile::Search => format!(
-                        "`{}` is not part of a search: setup and options are rule sections",
-                        s.name
-                    ),
-                };
-                self.error(codes::YARAL_SECTION_UNAVAILABLE, message, s.label);
-                continue;
-            }
-            let rank = section_rank(s.name);
-            if !seen.insert(s.name) {
-                self.error(
-                    codes::YARAL_SECTION_ORDER,
-                    format!("`{}` appears twice: each section appears once", s.name),
-                    s.label,
-                );
-            } else if rank < last {
-                let hint = if s.name == "options" && last_name == "export" {
-                    "; `export` is the last section"
-                } else {
-                    ""
-                };
-                self.error(
-                    codes::YARAL_SECTION_ORDER,
-                    format!(
-                        "`{}` comes after `{last_name}`: write it before{hint}",
-                        s.name
-                    ),
-                    s.label,
-                );
-            }
-            if rank >= last {
-                last = rank;
-                last_name = s.name;
-            }
-        }
-        let has = |name: &str| sections.iter().any(|s| s.name == name);
-        let mut required: Vec<&str> = Vec::new();
-        if profile == Profile::Rule {
-            if self.meta_required {
-                required.push("meta");
-            }
-            required.extend(["events", "condition"]);
-        } else if !self.reads_stages(sections) {
-            // A stage or root query that reads only earlier stages
-            // (`$stage.field`) has no `events` of its own.
-            required.push("events");
-        }
-        for name in required {
-            if !has(name) {
-                self.error(
-                    codes::YARAL_SECTION_MISSING,
-                    format!("a {} needs a `{name}` section", profile.noun()),
-                    anchor,
-                );
-            }
-        }
+        self.section_order(sections);
+        self.required_sections(sections, anchor);
 
         let find = |name: &str| sections.iter().find(|s| s.name == name).cloned();
         // Meta: a search's is ignored.
@@ -421,33 +356,7 @@ impl<'s> Checker<'s> {
         if profile == Profile::Rule
             && let Some(condition) = &condition
         {
-            let used = self.condition_names(&condition.node);
-            // Google's condition-syntax: an event variable appears in
-            // `condition`, or a placeholder assigned from it does; Google's
-            // own examples also condition on an outcome read from it
-            // (`$daily_failed_login_count > 5`).
-            let through_placeholder = |event: &str| {
-                used.iter().any(|u| {
-                    scope
-                        .assigned
-                        .get(u)
-                        .or_else(|| scope.outcome_events.get(u))
-                        .is_some_and(|events| events.contains(event))
-                })
-            };
-            let mut missing = Vec::new();
-            for (name, at) in &scope.events {
-                if !used.contains(name) && !through_placeholder(name) {
-                    missing.push((name.clone(), *at));
-                }
-            }
-            for (name, at) in missing {
-                self.error(
-                    codes::YARAL_UNDEFINED_VARIABLE,
-                    format!("event variable `{name}` of `events` does not appear in `condition`, nor does a placeholder or outcome read from it"),
-                    at,
-                );
-            }
+            self.events_in_condition(&condition.node, &scope);
         }
         // Options.
         if let Some(options) = find("options") {
@@ -472,19 +381,131 @@ impl<'s> Checker<'s> {
         {
             self.unfiltered(&events.node, &scope);
         }
-        // `cross join` joins the stages of a multi-stage search: a rule has none.
-        if profile == Profile::Rule {
-            let mut joins = Vec::new();
-            for s in sections {
-                joins.extend(self.under(&s.node).filter(|n| n.kind() == K::CROSS_JOIN));
+        self.cross_joins(sections);
+    }
+
+    /// The sections' profile, repeats and order.
+    fn section_order(&mut self, sections: &[Section]) {
+        let profile = self.profile;
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut last = 0u8;
+        let mut last_name = "";
+        for s in sections {
+            if !in_profile(s.name, profile) {
+                let message = match profile {
+                    Profile::Rule => format!(
+                        "`{}` is a search section: a rule has meta, setup, events, match, outcome, condition, options and export",
+                        s.name
+                    ),
+                    Profile::Search => format!(
+                        "`{}` is not part of a search: setup and options are rule sections",
+                        s.name
+                    ),
+                };
+                self.error(codes::YARAL_SECTION_UNAVAILABLE, message, s.label);
+                continue;
             }
-            for join in joins {
+            let rank = section_rank(s.name);
+            if !seen.insert(s.name) {
                 self.error(
-                    codes::YARAL_PARSE_ERROR,
-                    "`cross join` belongs to a multi-stage search; a rule joins events through placeholders".to_string(),
-                    at(&join),
+                    codes::YARAL_SECTION_ORDER,
+                    format!("`{}` appears twice: each section appears once", s.name),
+                    s.label,
+                );
+            } else if rank < last {
+                let hint = if s.name == "options" && last_name == "export" {
+                    "; `export` is the last section"
+                } else {
+                    ""
+                };
+                self.error(
+                    codes::YARAL_SECTION_ORDER,
+                    format!(
+                        "`{}` comes after `{last_name}`: write it before{hint}",
+                        s.name
+                    ),
+                    s.label,
                 );
             }
+            if rank >= last {
+                last = rank;
+                last_name = s.name;
+            }
+        }
+    }
+
+    /// A section the profile needs and the body lacks.
+    fn required_sections(&mut self, sections: &[Section], anchor: At) {
+        let profile = self.profile;
+        let has = |name: &str| sections.iter().any(|s| s.name == name);
+        let mut required: Vec<&str> = Vec::new();
+        if profile == Profile::Rule {
+            if self.meta_required {
+                required.push("meta");
+            }
+            required.extend(["events", "condition"]);
+        } else if !self.reads_stages(sections) {
+            // A stage or root query that reads only earlier stages
+            // (`$stage.field`) has no `events` of its own.
+            required.push("events");
+        }
+        for name in required {
+            if !has(name) {
+                self.error(
+                    codes::YARAL_SECTION_MISSING,
+                    format!("a {} needs a `{name}` section", profile.noun()),
+                    anchor,
+                );
+            }
+        }
+    }
+
+    /// Every event variable of `events` appears in `condition`, or through a placeholder.
+    fn events_in_condition(&mut self, condition: &SyntaxNode, scope: &Scope) {
+        let used = self.condition_names(condition);
+        // Google's condition-syntax: an event variable appears in
+        // `condition`, or a placeholder assigned from it does; Google's
+        // own examples also condition on an outcome read from it
+        // (`$daily_failed_login_count > 5`).
+        let through_placeholder = |event: &str| {
+            used.iter().any(|u| {
+                scope
+                    .assigned
+                    .get(u)
+                    .or_else(|| scope.outcome_events.get(u))
+                    .is_some_and(|events| events.contains(event))
+            })
+        };
+        let mut missing = Vec::new();
+        for (name, at) in &scope.events {
+            if !used.contains(name) && !through_placeholder(name) {
+                missing.push((name.clone(), *at));
+            }
+        }
+        for (name, at) in missing {
+            self.error(
+                codes::YARAL_UNDEFINED_VARIABLE,
+                format!("event variable `{name}` of `events` does not appear in `condition`, nor does a placeholder or outcome read from it"),
+                at,
+            );
+        }
+    }
+
+    /// `cross join` joins the stages of a multi-stage search: a rule has none.
+    fn cross_joins(&mut self, sections: &[Section]) {
+        if self.profile != Profile::Rule {
+            return;
+        }
+        let mut joins = Vec::new();
+        for s in sections {
+            joins.extend(self.under(&s.node).filter(|n| n.kind() == K::CROSS_JOIN));
+        }
+        for join in joins {
+            self.error(
+                codes::YARAL_PARSE_ERROR,
+                "`cross join` belongs to a multi-stage search; a rule joins events through placeholders".to_string(),
+                at(&join),
+            );
         }
     }
 

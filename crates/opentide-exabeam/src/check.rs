@@ -316,6 +316,14 @@ type Column<'a> = (&'a str, bool, usize, usize);
 /// What `SELECT` lists: the span of `*` if there is one, and the columns.
 type SelectList<'a> = (Option<(usize, usize)>, Vec<Column<'a>>);
 
+/// The clauses one statement was written with.
+struct Clauses<'a> {
+    seen: Vec<&'static str>,
+    select_items: Vec<Column<'a>>,
+    select_star: Option<(usize, usize)>,
+    group_by: Vec<&'a str>,
+}
+
 /// A field name the catalogue is asked about once the whole query is read
 /// (an `AS` name later in the query does not count).
 struct FieldUse {
@@ -730,235 +738,314 @@ impl std::fmt::Display for Re2Refusal {
 ///   above 1000, and a flag other than `i`, `m`, `s`, `U`.
 fn re2_rewrite(pattern: &str) -> Result<String, Re2Refusal> {
     let chars: Vec<char> = pattern.chars().collect();
-    let mut out = String::with_capacity(pattern.len() + 8);
-    let mut i = 0;
-    let mut class_depth = 0usize;
-    // The last item was a repetition operator (`*`, `+`, `?`, `{n,m}`).
-    let mut repeated = false;
-    let mut depth = 0u32;
-    let mut names: Vec<String> = Vec::new();
-    let escape = |c: char, out: &mut String| out.push_str(&format!("\\x{{{:X}}}", c as u32));
-    while i < chars.len() {
-        let c = chars[i];
+    let mut state = Re2Rewrite {
+        chars: &chars,
+        out: String::with_capacity(pattern.len() + 8),
+        i: 0,
+        class_depth: 0,
+        repeated: false,
+        depth: 0,
+        names: Vec::new(),
+    };
+    while state.i < chars.len() {
+        let c = chars[state.i];
         if c == '\\' {
-            let Some(&next) = chars.get(i + 1) else {
-                return Err(Re2Refusal::TrailingBackslash);
-            };
-            if next == 'Q' && class_depth > 0 {
-                return Err(Re2Refusal::QuoteInClass);
-            }
-            if next.is_ascii_digit() {
-                // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
-                // (up to three digits); any other digit is a back-reference.
-                let octal = |j: usize| chars.get(j).is_some_and(|c| ('0'..='7').contains(c));
-                if next == '0' || (next <= '7' && octal(i + 2)) {
-                    let mut j = i + 2;
-                    while j < i + 4 && octal(j) {
-                        j += 1;
-                    }
-                    let digits: String = chars[i + 1..j].iter().collect();
-                    let code = u32::from_str_radix(&digits, 8).unwrap_or(0);
-                    out.push_str(&format!("\\x{{{code:X}}}"));
-                    i = j;
-                    repeated = false;
-                    continue;
-                }
-                return Err(Re2Refusal::BackReference);
-            }
-            if next == 'Q' {
-                // `\Q…\E` (or to the end): every character is literal.
+            state.backslash(c)?;
+        } else if state.class_depth > 0 {
+            state.in_class(c)?;
+        } else if let Flow::Tail = state.outside_class(c)? {
+            state.repeated = false;
+            state.i += 1;
+        }
+    }
+    Ok(state.out)
+}
+
+/// What `re2_rewrite` does after a step has consumed its input.
+enum Flow {
+    /// The step moved the cursor and the repetition flag itself.
+    Done,
+    /// The step left the cursor on its character: clear the repetition flag
+    /// and advance by one.
+    Tail,
+}
+
+/// The state of one `re2_rewrite` walk over a pattern.
+struct Re2Rewrite<'a> {
+    chars: &'a [char],
+    out: String,
+    i: usize,
+    class_depth: usize,
+    /// The last item was a repetition operator (`*`, `+`, `?`, `{n,m}`).
+    repeated: bool,
+    depth: u32,
+    names: Vec<String>,
+}
+
+impl Re2Rewrite<'_> {
+    fn escape(&mut self, c: char) {
+        self.out.push_str(&format!("\\x{{{:X}}}", c as u32));
+    }
+
+    /// One more open group; RE2 refuses nesting deeper than `RE2_MAX_DEPTH`.
+    fn open_group(&mut self) -> Result<(), Re2Refusal> {
+        self.depth += 1;
+        if self.depth > RE2_MAX_DEPTH {
+            return Err(Re2Refusal::TooDeep);
+        }
+        Ok(())
+    }
+
+    /// A backslash escape at `self.i`.
+    fn backslash(&mut self, c: char) -> Result<(), Re2Refusal> {
+        let chars = self.chars;
+        let i = self.i;
+        let Some(&next) = chars.get(i + 1) else {
+            return Err(Re2Refusal::TrailingBackslash);
+        };
+        if next == 'Q' && self.class_depth > 0 {
+            return Err(Re2Refusal::QuoteInClass);
+        }
+        if next.is_ascii_digit() {
+            // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
+            // (up to three digits); any other digit is a back-reference.
+            let octal = |j: usize| chars.get(j).is_some_and(|c| ('0'..='7').contains(c));
+            if next == '0' || (next <= '7' && octal(i + 2)) {
                 let mut j = i + 2;
-                while j < chars.len() && !(chars[j] == '\\' && chars.get(j + 1) == Some(&'E')) {
-                    escape(chars[j], &mut out);
+                while j < i + 4 && octal(j) {
                     j += 1;
                 }
-                i = (j + 2).min(chars.len());
-                repeated = false;
-                continue;
+                let digits: String = chars[i + 1..j].iter().collect();
+                let code = u32::from_str_radix(&digits, 8).unwrap_or(0);
+                self.out.push_str(&format!("\\x{{{code:X}}}"));
+                self.i = j;
+                self.repeated = false;
+                return Ok(());
             }
-            if matches!(next, 'p' | 'P' | 'x') && chars.get(i + 2) == Some(&'{') {
-                // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
-                let Some(close) = (i + 3..chars.len()).find(|&j| chars[j] == '}') else {
-                    return Err(Re2Refusal::MissingBrace);
-                };
-                out.extend(&chars[i..=close]);
-                i = close + 1;
-                repeated = false;
-                continue;
-            }
-            if next.is_ascii() && !next.is_ascii_alphanumeric() && next != '_' {
-                escape(next, &mut out);
-            } else {
-                out.push(c);
-                out.push(next);
-            }
-            i += 2;
-            repeated = false;
-            continue;
+            return Err(Re2Refusal::BackReference);
         }
-        if class_depth > 0 {
-            match c {
-                '[' if chars.get(i + 1) == Some(&':') => {
-                    // A POSIX class `[:alpha:]` inside a class.
-                    if let Some(end) = (i + 2..chars.len().saturating_sub(1))
-                        .find(|&j| chars[j] == ':' && chars[j + 1] == ']')
+        if next == 'Q' {
+            // `\Q…\E` (or to the end): every character is literal.
+            let mut j = i + 2;
+            while j < chars.len() && !(chars[j] == '\\' && chars.get(j + 1) == Some(&'E')) {
+                self.escape(chars[j]);
+                j += 1;
+            }
+            self.i = (j + 2).min(chars.len());
+            self.repeated = false;
+            return Ok(());
+        }
+        if matches!(next, 'p' | 'P' | 'x') && chars.get(i + 2) == Some(&'{') {
+            // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
+            let Some(close) = (i + 3..chars.len()).find(|&j| chars[j] == '}') else {
+                return Err(Re2Refusal::MissingBrace);
+            };
+            self.out.extend(&chars[i..=close]);
+            self.i = close + 1;
+            self.repeated = false;
+            return Ok(());
+        }
+        if next.is_ascii() && !next.is_ascii_alphanumeric() && next != '_' {
+            self.escape(next);
+        } else {
+            self.out.push(c);
+            self.out.push(next);
+        }
+        self.i += 2;
+        self.repeated = false;
+        Ok(())
+    }
+
+    /// A character inside a bracketed class.
+    fn in_class(&mut self, c: char) -> Result<(), Re2Refusal> {
+        let chars = self.chars;
+        let i = self.i;
+        match c {
+            '[' if chars.get(i + 1) == Some(&':') => {
+                // A POSIX class `[:alpha:]` inside a class.
+                if let Some(end) = (i + 2..chars.len().saturating_sub(1))
+                    .find(|&j| chars[j] == ':' && chars[j + 1] == ']')
+                {
+                    let name: String = chars[i + 2..end].iter().collect();
+                    let name = name.strip_prefix('^').unwrap_or(&name);
+                    if name.chars().all(|c| c.is_ascii_lowercase())
+                        && !POSIX_CLASSES.contains(&name)
                     {
-                        let name: String = chars[i + 2..end].iter().collect();
-                        let name = name.strip_prefix('^').unwrap_or(&name);
-                        if name.chars().all(|c| c.is_ascii_lowercase())
-                            && !POSIX_CLASSES.contains(&name)
-                        {
-                            return Err(Re2Refusal::PosixClass(name.to_owned()));
-                        }
-                        out.extend(&chars[i..end + 2]);
-                        i = end + 2;
-                        continue;
+                        return Err(Re2Refusal::PosixClass(name.to_owned()));
                     }
-                    out.push_str("\\[");
+                    self.out.extend(&chars[i..end + 2]);
+                    self.i = end + 2;
+                    return Ok(());
                 }
-                // A literal in RE2; nesting or a set operation (`&&`, `~~`)
-                // for the `regex` crate.
-                '[' | '&' | '~' => escape(c, &mut out),
-                ']' => {
-                    class_depth -= 1;
-                    out.push(c);
-                }
-                _ => out.push(c),
+                self.out.push_str("\\[");
             }
-            i += 1;
-            continue;
+            // A literal in RE2; nesting or a set operation (`&&`, `~~`)
+            // for the `regex` crate.
+            '[' | '&' | '~' => self.escape(c),
+            ']' => {
+                self.class_depth -= 1;
+                self.out.push(c);
+            }
+            _ => self.out.push(c),
         }
+        self.i += 1;
+        Ok(())
+    }
+
+    /// A character outside any class and not a backslash.
+    fn outside_class(&mut self, c: char) -> Result<Flow, Re2Refusal> {
         match c {
             '[' => {
-                class_depth = 1;
-                out.push(c);
-                i += 1;
-                // `[]` and `[^]` start with a literal `]`.
-                if chars.get(i) == Some(&'^') {
-                    out.push('^');
-                    i += 1;
-                }
-                if chars.get(i) == Some(&']') {
-                    out.push_str("\\]");
-                    i += 1;
-                }
-                repeated = false;
-                continue;
+                self.class_open(c);
+                Ok(Flow::Done)
             }
             '*' | '+' | '?' => {
-                if repeated {
-                    if c == '+' {
-                        return Err(Re2Refusal::PossessiveQuantifier);
-                    }
-                    return Err(Re2Refusal::BadRepetition(c));
-                }
-                out.push(c);
-                i += 1;
-                if chars.get(i) == Some(&'?') {
-                    out.push('?');
-                    i += 1;
-                }
-                repeated = true;
-                continue;
+                self.quantifier(c)?;
+                Ok(Flow::Done)
             }
-            '{' => {
-                if let Some((end, low, high)) = repetition_at(&chars, i) {
-                    if repeated {
-                        return Err(Re2Refusal::BadRepetition('{'));
-                    }
-                    if low > RE2_MAX_REPEAT || high.is_some_and(|h| h > RE2_MAX_REPEAT) {
-                        return Err(Re2Refusal::RepetitionTooLarge);
-                    }
-                    out.extend(&chars[i..end]);
-                    i = end;
-                    if chars.get(i) == Some(&'?') {
-                        out.push('?');
-                        i += 1;
-                    }
-                    repeated = true;
-                    continue;
-                }
-                out.push_str("\\{");
-            }
+            '{' => self.brace(),
             // Literals in RE2 outside a class.
-            ']' | '}' => escape(c, &mut out),
-            '(' if chars.get(i + 1) == Some(&'?') => {
-                let after: String = chars[i + 2..chars.len().min(i + 4)].iter().collect();
-                if after.starts_with(['=', '!']) || after == "<=" || after == "<!" {
-                    return Err(Re2Refusal::LookAround);
-                }
-                if after.starts_with('>') {
-                    return Err(Re2Refusal::AtomicGroup);
-                }
-                if after.starts_with('<') || after == "P<" {
-                    // A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the
-                    // `regex` crate wants a letter or `_` first, so it gets `n_`.
-                    let start = i + if after.starts_with('<') { 3 } else { 4 };
-                    let close = (start..chars.len()).find(|&j| chars[j] == '>');
-                    let name: String =
-                        close.map_or(String::new(), |c| chars[start..c].iter().collect());
-                    if name.is_empty()
-                        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    {
-                        return Err(Re2Refusal::GroupName(name));
-                    }
-                    if names.contains(&name) {
-                        return Err(Re2Refusal::DuplicateGroupName(name));
-                    }
-                    out.push_str(&format!("(?P<n_{name}>"));
-                    names.push(name);
-                    depth += 1;
-                    if depth > RE2_MAX_DEPTH {
-                        return Err(Re2Refusal::TooDeep);
-                    }
-                    i = close.map_or(chars.len(), |c| c + 1);
-                    repeated = false;
-                    continue;
-                }
-                // Flags: `(?i)`, `(?i-s:`; names and groups pass through.
-                let mut j = i + 2;
-                while j < chars.len() && (chars[j].is_ascii_alphabetic() || chars[j] == '-') {
-                    j += 1;
-                }
-                if j > i + 2
-                    && matches!(chars.get(j), Some(':' | ')'))
-                    && chars[i + 2] != 'P'
-                    && let Some(bad) = chars[i + 2..j]
-                        .iter()
-                        .find(|f| !matches!(f, 'i' | 'm' | 's' | 'U' | '-'))
-                {
-                    return Err(Re2Refusal::Flag(*bad));
-                }
-                if chars.get(j) == Some(&')') {
-                    // `(?i)`: flags from here on, not a group.
-                    out.extend(&chars[i..=j]);
-                    i = j + 1;
-                    repeated = false;
-                    continue;
-                }
-                depth += 1;
-                if depth > RE2_MAX_DEPTH {
-                    return Err(Re2Refusal::TooDeep);
-                }
-                out.push(c);
+            ']' | '}' => {
+                self.escape(c);
+                Ok(Flow::Tail)
             }
+            '(' if self.chars.get(self.i + 1) == Some(&'?') => self.special_group(c),
             '(' => {
-                depth += 1;
-                if depth > RE2_MAX_DEPTH {
-                    return Err(Re2Refusal::TooDeep);
-                }
-                out.push(c);
+                self.open_group()?;
+                self.out.push(c);
+                Ok(Flow::Tail)
             }
             ')' => {
-                depth = depth.saturating_sub(1);
-                out.push(c);
+                self.depth = self.depth.saturating_sub(1);
+                self.out.push(c);
+                Ok(Flow::Tail)
             }
-            _ => out.push(c),
+            _ => {
+                self.out.push(c);
+                Ok(Flow::Tail)
+            }
         }
-        repeated = false;
-        i += 1;
     }
-    Ok(out)
+
+    /// `[` opens a class.
+    fn class_open(&mut self, c: char) {
+        self.class_depth = 1;
+        self.out.push(c);
+        self.i += 1;
+        // `[]` and `[^]` start with a literal `]`.
+        if self.chars.get(self.i) == Some(&'^') {
+            self.out.push('^');
+            self.i += 1;
+        }
+        if self.chars.get(self.i) == Some(&']') {
+            self.out.push_str("\\]");
+            self.i += 1;
+        }
+        self.repeated = false;
+    }
+
+    /// `*`, `+` or `?`, with an optional lazy `?`.
+    fn quantifier(&mut self, c: char) -> Result<(), Re2Refusal> {
+        if self.repeated {
+            if c == '+' {
+                return Err(Re2Refusal::PossessiveQuantifier);
+            }
+            return Err(Re2Refusal::BadRepetition(c));
+        }
+        self.out.push(c);
+        self.i += 1;
+        if self.chars.get(self.i) == Some(&'?') {
+            self.out.push('?');
+            self.i += 1;
+        }
+        self.repeated = true;
+        Ok(())
+    }
+
+    /// `{`: a counted repetition, or a literal brace.
+    fn brace(&mut self) -> Result<Flow, Re2Refusal> {
+        let chars = self.chars;
+        if let Some((end, low, high)) = repetition_at(chars, self.i) {
+            if self.repeated {
+                return Err(Re2Refusal::BadRepetition('{'));
+            }
+            if low > RE2_MAX_REPEAT || high.is_some_and(|h| h > RE2_MAX_REPEAT) {
+                return Err(Re2Refusal::RepetitionTooLarge);
+            }
+            self.out.extend(&chars[self.i..end]);
+            self.i = end;
+            if chars.get(self.i) == Some(&'?') {
+                self.out.push('?');
+                self.i += 1;
+            }
+            self.repeated = true;
+            return Ok(Flow::Done);
+        }
+        self.out.push_str("\\{");
+        Ok(Flow::Tail)
+    }
+
+    /// `(?`: a look-around, an atomic group, a named group, flags or a
+    /// non-capturing group.
+    fn special_group(&mut self, c: char) -> Result<Flow, Re2Refusal> {
+        let chars = self.chars;
+        let i = self.i;
+        let after: String = chars[i + 2..chars.len().min(i + 4)].iter().collect();
+        if after.starts_with(['=', '!']) || after == "<=" || after == "<!" {
+            return Err(Re2Refusal::LookAround);
+        }
+        if after.starts_with('>') {
+            return Err(Re2Refusal::AtomicGroup);
+        }
+        if after.starts_with('<') || after == "P<" {
+            return self.named_group(&after).map(|()| Flow::Done);
+        }
+        // Flags: `(?i)`, `(?i-s:`; names and groups pass through.
+        let mut j = i + 2;
+        while j < chars.len() && (chars[j].is_ascii_alphabetic() || chars[j] == '-') {
+            j += 1;
+        }
+        if j > i + 2
+            && matches!(chars.get(j), Some(':' | ')'))
+            && chars[i + 2] != 'P'
+            && let Some(bad) = chars[i + 2..j]
+                .iter()
+                .find(|f| !matches!(f, 'i' | 'm' | 's' | 'U' | '-'))
+        {
+            return Err(Re2Refusal::Flag(*bad));
+        }
+        if chars.get(j) == Some(&')') {
+            // `(?i)`: flags from here on, not a group.
+            self.out.extend(&chars[i..=j]);
+            self.i = j + 1;
+            self.repeated = false;
+            return Ok(Flow::Done);
+        }
+        self.open_group()?;
+        self.out.push(c);
+        Ok(Flow::Tail)
+    }
+
+    /// A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the `regex` crate
+    /// wants a letter or `_` first, so it gets `n_`.
+    fn named_group(&mut self, after: &str) -> Result<(), Re2Refusal> {
+        let chars = self.chars;
+        let start = self.i + if after.starts_with('<') { 3 } else { 4 };
+        let close = (start..chars.len()).find(|&j| chars[j] == '>');
+        let name: String = close.map_or(String::new(), |c| chars[start..c].iter().collect());
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(Re2Refusal::GroupName(name));
+        }
+        if self.names.contains(&name) {
+            return Err(Re2Refusal::DuplicateGroupName(name));
+        }
+        self.out.push_str(&format!("(?P<n_{name}>"));
+        self.names.push(name);
+        self.open_group()?;
+        self.i = close.map_or(chars.len(), |c| c + 1);
+        self.repeated = false;
+        Ok(())
+    }
 }
 
 /// `{n}`, `{n,}` or `{n,m}` at `at`: the index after `}` and the counts.
@@ -2201,14 +2288,22 @@ impl<'a> Parser<'a> {
             info.foreach = true;
             return Ok(info);
         }
+        if self.at_end() || matches!(self.peek(), Some('|' | ']')) {
+            return fail("an empty statement: a pipe joins two statements", self.pos);
+        }
+        let clauses = self.clauses()?;
+        self.check_foreach_clauses(&clauses.seen);
+        self.check_group_by(&clauses);
+        Ok(self.statement_info(tokens_before, &clauses))
+    }
+
+    /// The clauses of one statement, in the order written.
+    fn clauses(&mut self) -> Parsed<Clauses<'a>> {
         let mut seen: Vec<&'static str> = Vec::new();
         let mut select_items: Vec<Column<'a>> = Vec::new();
         let mut select_star: Option<(usize, usize)> = None;
         let mut group_by: Vec<&'a str> = Vec::new();
         let mut first = true;
-        if self.at_end() || matches!(self.peek(), Some('|' | ']')) {
-            return fail("an empty statement: a pipe joins two statements", self.pos);
-        }
         while !self.at_end() && !matches!(self.peek(), Some('|' | ']')) {
             let Some(kw) = self.keyword_at(&CLAUSES) else {
                 if first || seen.last() == Some(&"FROM") {
@@ -2267,6 +2362,16 @@ impl<'a> Parser<'a> {
                 _ => self.limit()?,
             }
         }
+        Ok(Clauses {
+            seen,
+            select_items,
+            select_star,
+            group_by,
+        })
+    }
+
+    /// A FOREACH sub-query takes neither GROUP-BY nor ORDER-BY.
+    fn check_foreach_clauses(&mut self, seen: &[&'static str]) {
         if self.in_foreach > 0 && seen.iter().any(|w| matches!(*w, "GROUP-BY" | "ORDER-BY")) {
             // The character before the cursor, whole (a `]` or a multi-byte one).
             let at = span(self.text, 0, self.pos)
@@ -2280,8 +2385,18 @@ impl<'a> Parser<'a> {
                 self.pos,
             );
         }
+    }
+
+    /// GROUP-BY against the selected columns.
+    fn check_group_by(&mut self, clauses: &Clauses<'a>) {
+        let Clauses {
+            select_items,
+            select_star,
+            group_by,
+            ..
+        } = clauses;
         if !group_by.is_empty() {
-            if let Some((s, e)) = select_star {
+            if let Some((s, e)) = *select_star {
                 self.diag(
                     codes::EXABEAM_GROUP_BY_SELECT_STAR,
                     "GROUP-BY does not combine with SELECT *",
@@ -2290,7 +2405,7 @@ impl<'a> Parser<'a> {
                 );
             }
             let grouped: HashSet<String> = group_by.iter().map(|g| g.to_lowercase()).collect();
-            for (column, aggregated, s, e) in select_items.clone() {
+            for &(column, aggregated, s, e) in select_items {
                 if !aggregated && !grouped.contains(&column.to_lowercase()) {
                     self.diag(
                         codes::EXABEAM_GROUP_BY_COLUMN,
@@ -2301,6 +2416,16 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+    }
+
+    /// What the statement selects and reads, for the pipe checks.
+    fn statement_info(&self, tokens_before: usize, clauses: &Clauses<'a>) -> Statement {
+        let Clauses {
+            seen,
+            select_items,
+            select_star,
+            ..
+        } = clauses;
         let text = self.text;
         let new = &self.out.tokens[tokens_before..];
         let mut info = Statement {
@@ -2327,7 +2452,7 @@ impl<'a> Parser<'a> {
                 info.select.insert("*".into());
             }
         }
-        Ok(info)
+        info
     }
 
     fn limit(&mut self) -> Parsed<()> {
@@ -2403,65 +2528,76 @@ impl<'a> Parser<'a> {
         let upper = name.to_uppercase();
         self.pos = e;
         if upper == "RGX_EXTRACT" {
-            self.rgx_extract += 1;
-            if self.rgx_extract == MAX_RGX_EXTRACT + 1 {
-                self.diag(
-                    codes::EXABEAM_RGX_EXTRACT_LIMIT,
-                    format!("at most {MAX_RGX_EXTRACT} RGX_EXTRACT per query"),
-                    s,
-                    e,
-                );
-            }
-            if !one_case(name) {
-                self.diag(
-                    codes::EXABEAM_KEYWORD_CASE,
-                    format!("`{name}`: write RGX_EXTRACT or rgx_extract"),
-                    s,
-                    e,
-                );
-            }
-            self.tok(s, e, "function.builtin");
-            self.expect('(', "punctuation.bracket")?;
-            let mut args = 0;
-            let mut pattern: Option<(&'a str, usize, usize)> = None;
-            while self.peek() != Some(')') {
-                if matches!(self.peek(), Some('"' | '\'')) {
-                    pattern = Some(self.string()?);
-                } else {
-                    let Some((field, fs, fe)) = self.column_at() else {
-                        return fail("expected a field or a pattern", self.pos);
-                    };
-                    self.tok(fs, fe, "property");
-                    self.note_field(field, fs, fe);
-                    self.pos = fe;
-                }
-                args += 1;
-                if self.peek() == Some(',') {
-                    self.expect(',', "punctuation.delimiter")?;
-                }
-            }
-            self.expect(')', "punctuation.bracket")?;
-            match pattern {
-                Some((body, ps, pe)) if args == 1 || args == 2 => {
-                    if let Some(why) = re2_refusal(&unescape(body)) {
-                        self.diag(
-                            codes::EXABEAM_REGEX,
-                            format!("invalid RE2 pattern: {why}"),
-                            ps,
-                            pe,
-                        );
-                    }
-                }
-                _ => self.diag(
-                    codes::EXABEAM_FUNCTION_ARITY,
-                    "RGX_EXTRACT takes an optional field and a double-quoted pattern: RGX_EXTRACT([field,] \"pattern\")",
-                    s,
-                    self.pos,
-                ),
-            }
-            return Ok(());
+            return self.rgx_extract_call(name, s, e);
         }
-        let aggregate = AGGREGATES.contains(&upper.as_str());
+        self.aggregation_call(name, &upper, s, e)
+    }
+
+    /// `RGX_EXTRACT([field,] "pattern")`.
+    fn rgx_extract_call(&mut self, name: &'a str, s: usize, e: usize) -> Parsed<()> {
+        self.rgx_extract += 1;
+        if self.rgx_extract == MAX_RGX_EXTRACT + 1 {
+            self.diag(
+                codes::EXABEAM_RGX_EXTRACT_LIMIT,
+                format!("at most {MAX_RGX_EXTRACT} RGX_EXTRACT per query"),
+                s,
+                e,
+            );
+        }
+        if !one_case(name) {
+            self.diag(
+                codes::EXABEAM_KEYWORD_CASE,
+                format!("`{name}`: write RGX_EXTRACT or rgx_extract"),
+                s,
+                e,
+            );
+        }
+        self.tok(s, e, "function.builtin");
+        self.expect('(', "punctuation.bracket")?;
+        let mut args = 0;
+        let mut pattern: Option<(&'a str, usize, usize)> = None;
+        while self.peek() != Some(')') {
+            if matches!(self.peek(), Some('"' | '\'')) {
+                pattern = Some(self.string()?);
+            } else {
+                let Some((field, fs, fe)) = self.column_at() else {
+                    return fail("expected a field or a pattern", self.pos);
+                };
+                self.tok(fs, fe, "property");
+                self.note_field(field, fs, fe);
+                self.pos = fe;
+            }
+            args += 1;
+            if self.peek() == Some(',') {
+                self.expect(',', "punctuation.delimiter")?;
+            }
+        }
+        self.expect(')', "punctuation.bracket")?;
+        match pattern {
+            Some((body, ps, pe)) if args == 1 || args == 2 => {
+                if let Some(why) = re2_refusal(&unescape(body)) {
+                    self.diag(
+                        codes::EXABEAM_REGEX,
+                        format!("invalid RE2 pattern: {why}"),
+                        ps,
+                        pe,
+                    );
+                }
+            }
+            _ => self.diag(
+                codes::EXABEAM_FUNCTION_ARITY,
+                "RGX_EXTRACT takes an optional field and a double-quoted pattern: RGX_EXTRACT([field,] \"pattern\")",
+                s,
+                self.pos,
+            ),
+        }
+        Ok(())
+    }
+
+    /// An aggregation such as `COUNT(*)` or `MAX(field)`; `upper` is `name`
+    /// in upper case.
+    fn aggregation_call(&mut self, name: &str, upper: &str, s: usize, e: usize) -> Parsed<()> {
+        let aggregate = AGGREGATES.contains(&upper);
         if aggregate && !one_case(name) {
             self.diag(
                 codes::EXABEAM_KEYWORD_CASE,
@@ -2474,7 +2610,7 @@ impl<'a> Parser<'a> {
             self.tok(s, e, "function.builtin");
         } else {
             self.tok(s, e, "error");
-            let message = match foreign_hint(&upper) {
+            let message = match foreign_hint(upper) {
                 Some(hint) => format!(
                     "{name}() is not an Exabeam aggregation (COUNT, MIN, MAX, SUM, AVG, RGX_EXTRACT): {hint}"
                 ),

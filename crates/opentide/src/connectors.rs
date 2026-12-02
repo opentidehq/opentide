@@ -701,11 +701,10 @@ mod tests {
         ("splunk".to_owned(), "prod".to_owned())
     }
 
-    #[test]
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-    fn every_connector_error_has_its_code_and_keeps_its_tenant() {
-        let (platform, tenant) = who();
-        let cases = [
+    /// One error of each kind with its code.
+    fn connector_error_cases(platform: &str, tenant: &str) -> [(ConnectorError, &'static str); 10] {
+        let (platform, tenant) = (platform.to_owned(), tenant.to_owned());
+        [
             (
                 ConnectorError::Unreachable {
                     platform: platform.clone(),
@@ -785,7 +784,13 @@ mod tests {
                 ConnectorError::refused(&platform, &tenant, "refused", Some(String::new())),
                 "tenant_refused",
             ),
-        ];
+        ]
+    }
+
+    #[test]
+    fn every_connector_error_has_its_code_and_keeps_its_tenant() {
+        let (platform, tenant) = who();
+        let cases = connector_error_cases(&platform, &tenant);
         for (error, code) in cases {
             let message = error.to_string();
             let converted = Error::from(error);

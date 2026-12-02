@@ -280,145 +280,192 @@ pub(crate) struct RegexScan {
     pub masked: String,
 }
 
+/// The state of one `scan_regex`: the body as characters, what was found, and the
+/// masked copy.
+struct RegexScanner {
+    chars: Vec<(usize, char)>,
+    body_len: usize,
+    scan: RegexScan,
+    masked: Vec<char>,
+}
+
+impl RegexScanner {
+    /// The byte offset of character `i` (the body's length past the end).
+    fn byte(&self, i: usize) -> usize {
+        self.chars.get(i).map_or(self.body_len, |c| c.0)
+    }
+
+    /// The bytes between characters `from` and `to`.
+    fn width(&self, from: usize, to: usize) -> usize {
+        self.byte(to) - self.byte(from)
+    }
+
+    /// A `\x` escape at `i`; the position after it, or `None` at the end of the
+    /// body (a trailing backslash ends the scan).
+    fn escape(&mut self, i: usize) -> Option<usize> {
+        let &(_, next) = self.chars.get(i + 1)?;
+        match next {
+            'b' | 'B' => {
+                self.scan.unsupported.push(BodyFinding {
+                    at: self.byte(i),
+                    len: self.width(i, i + 2),
+                    message: format!(
+                        "`\\{next}` is a PCRE word boundary; Lucene regular expressions have none, and Graylog refuses the query (\"invalid character class\"). Lucene regexps match the whole term: drop it, or use `.*` around the word"
+                    ),
+                });
+                self.masked[i + 1] = '.';
+            }
+            '1'..='9' => self.scan.unsupported.push(BodyFinding {
+                at: self.byte(i),
+                len: self.width(i, i + 2),
+                message: format!(
+                    "`\\{next}` is a PCRE backreference; Lucene reads it as the digit `{next}`, so the regex silently matches something else. Repeat the group's text instead"
+                ),
+            }),
+            _ => {}
+        }
+        Some(i + 2)
+    }
+
+    /// A `[...]` class at `i`; the position after it.
+    fn class(&mut self, mut i: usize) -> usize {
+        // The first member after `[` or `[^` may be `]`.
+        i += 1;
+        if self.chars.get(i).is_some_and(|c| c.1 == '^') {
+            i += 1;
+        }
+        let mut first = true;
+        while i < self.chars.len() && (first || self.chars[i].1 != ']') {
+            first = false;
+            if self.chars[i].1 == '\\' {
+                if let Some(&(_, n @ ('b' | 'B'))) = self.chars.get(i + 1) {
+                    self.scan.unsupported.push(BodyFinding {
+                        at: self.byte(i),
+                        len: self.width(i, i + 2),
+                        message: format!(
+                            "`\\{n}` is not a Lucene character class; Graylog refuses the query (\"invalid character class\")"
+                        ),
+                    });
+                    self.masked[i + 1] = '.';
+                }
+                i += 1;
+            }
+            i += 1;
+        }
+        i + 1
+    }
+
+    /// A `"..."` quoted literal at `i`; the position after it.
+    fn quoted(&mut self, mut i: usize) -> usize {
+        let open = i;
+        i += 1;
+        while i < self.chars.len() && self.chars[i].1 != '"' {
+            i += 1;
+        }
+        if i < self.chars.len() {
+            self.scan.quotes.push(BodyFinding {
+                at: self.byte(open),
+                len: self.width(open, i + 1),
+                message: "`\"` starts a quoted literal in a Lucene regular expression, so the quotes are not matched as characters; escape each as `\\\"`".into(),
+            });
+        }
+        i + 1
+    }
+
+    /// A `(?…)` group prefix at `i`; the position after the prefix.
+    fn group_prefix(&mut self, i: usize) -> usize {
+        // `(?…)`: flags, a non-capturing or named group, or a
+        // lookaround. Mask the `?…` prefix up to the group's body.
+        let chars = &self.chars;
+        let start = i + 1;
+        let mut end = start + 1;
+        while end < chars.len()
+            && (chars[end].1.is_ascii_alphanumeric()
+                || matches!(chars[end].1, '_' | '<' | '>' | '=' | '!' | ':' | '-'))
+        {
+            end += 1;
+        }
+        let prefix: String = chars[i..end.min(i + 5)].iter().map(|c| c.1).collect();
+        let (kind, advice) = match chars.get(start + 1).map(|c| c.1) {
+            Some('=' | '!') => ("a lookahead", ""),
+            Some('<') if matches!(chars.get(start + 2).map(|c| c.1), Some('=' | '!')) => {
+                ("a lookbehind", "")
+            }
+            Some(':') => ("a non-capturing group", "; a plain `(…)` group is the same"),
+            Some('<' | 'P') => ("a named group", "; use a plain `(…)` group"),
+            _ => (
+                "an inline flag",
+                "; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
+            ),
+        };
+        self.scan.unsupported.push(BodyFinding {
+            at: self.byte(i),
+            len: self.width(i, start + 1),
+            message: format!(
+                "`{prefix}…` is {kind}, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing{advice}"
+            ),
+        });
+        for m in self.masked.iter_mut().take(end).skip(start) {
+            *m = '.';
+        }
+        end
+    }
+
+    /// A `<` at `i`: a numeric interval `<n-m>` is fine, an operator is not;
+    /// the position after it.
+    fn angle(&mut self, i: usize) -> usize {
+        let chars = &self.chars;
+        let close = (i + 1..chars.len()).find(|&j| chars[j].1 == '>');
+        let interval = close.is_some_and(|j| {
+            let inner: String = chars[i + 1..j].iter().map(|c| c.1).collect();
+            numeric_interval(&inner)
+        });
+        if let (true, Some(j)) = (interval, close) {
+            j + 1
+        } else {
+            let found = operator('<', self.byte(i), self.width(i, i + 1));
+            self.scan.operators.push(found);
+            i + 1
+        }
+    }
+}
+
 /// Scan a `/regex/` body the way Lucene's `RegExp` reads it: `\` escapes
 /// the next character, `[...]` is a class (its first member may be `]`),
 /// `"..."` a quoted literal, `<n-m>` a numeric interval.
 pub(crate) fn scan_regex(body: &str) -> RegexScan {
     let chars: Vec<(usize, char)> = body.char_indices().collect();
-    let mut scan = RegexScan::default();
-    let mut masked: Vec<char> = chars.iter().map(|&(_, c)| c).collect();
-    let byte = |i: usize| chars.get(i).map_or(body.len(), |c| c.0);
-    let width = |from: usize, to: usize| byte(to) - byte(from);
+    let masked: Vec<char> = chars.iter().map(|&(_, c)| c).collect();
+    let mut scanner = RegexScanner {
+        chars,
+        body_len: body.len(),
+        scan: RegexScan::default(),
+        masked,
+    };
     let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i].1;
-        match c {
+    while i < scanner.chars.len() {
+        let c = scanner.chars[i].1;
+        i = match c {
             '\\' => {
-                let Some(&(_, next)) = chars.get(i + 1) else {
+                let Some(next) = scanner.escape(i) else {
                     break;
                 };
-                match next {
-                    'b' | 'B' => {
-                        scan.unsupported.push(BodyFinding {
-                            at: byte(i),
-                            len: width(i, i + 2),
-                            message: format!(
-                                "`\\{next}` is a PCRE word boundary; Lucene regular expressions have none, and Graylog refuses the query (\"invalid character class\"). Lucene regexps match the whole term: drop it, or use `.*` around the word"
-                            ),
-                        });
-                        masked[i + 1] = '.';
-                    }
-                    '1'..='9' => scan.unsupported.push(BodyFinding {
-                        at: byte(i),
-                        len: width(i, i + 2),
-                        message: format!(
-                            "`\\{next}` is a PCRE backreference; Lucene reads it as the digit `{next}`, so the regex silently matches something else. Repeat the group's text instead"
-                        ),
-                    }),
-                    _ => {}
-                }
-                i += 2;
+                next
             }
-            '[' => {
-                // The first member after `[` or `[^` may be `]`.
-                i += 1;
-                if chars.get(i).is_some_and(|c| c.1 == '^') {
-                    i += 1;
-                }
-                let mut first = true;
-                while i < chars.len() && (first || chars[i].1 != ']') {
-                    first = false;
-                    if chars[i].1 == '\\' {
-                        if let Some(&(_, n @ ('b' | 'B'))) = chars.get(i + 1) {
-                            scan.unsupported.push(BodyFinding {
-                                at: byte(i),
-                                len: width(i, i + 2),
-                                message: format!(
-                                    "`\\{n}` is not a Lucene character class; Graylog refuses the query (\"invalid character class\")"
-                                ),
-                            });
-                            masked[i + 1] = '.';
-                        }
-                        i += 1;
-                    }
-                    i += 1;
-                }
-                i += 1;
-            }
-            '"' => {
-                let open = i;
-                i += 1;
-                while i < chars.len() && chars[i].1 != '"' {
-                    i += 1;
-                }
-                if i < chars.len() {
-                    scan.quotes.push(BodyFinding {
-                        at: byte(open),
-                        len: width(open, i + 1),
-                        message: "`\"` starts a quoted literal in a Lucene regular expression, so the quotes are not matched as characters; escape each as `\\\"`".into(),
-                    });
-                }
-                i += 1;
-            }
-            '(' if chars.get(i + 1).is_some_and(|c| c.1 == '?') => {
-                // `(?…)`: flags, a non-capturing or named group, or a
-                // lookaround. Mask the `?…` prefix up to the group's body.
-                let start = i + 1;
-                let mut end = start + 1;
-                while end < chars.len()
-                    && (chars[end].1.is_ascii_alphanumeric()
-                        || matches!(chars[end].1, '_' | '<' | '>' | '=' | '!' | ':' | '-'))
-                {
-                    end += 1;
-                }
-                let prefix: String = chars[i..end.min(i + 5)].iter().map(|c| c.1).collect();
-                let (kind, advice) = match chars.get(start + 1).map(|c| c.1) {
-                    Some('=' | '!') => ("a lookahead", ""),
-                    Some('<') if matches!(chars.get(start + 2).map(|c| c.1), Some('=' | '!')) => {
-                        ("a lookbehind", "")
-                    }
-                    Some(':') => ("a non-capturing group", "; a plain `(…)` group is the same"),
-                    Some('<' | 'P') => ("a named group", "; use a plain `(…)` group"),
-                    _ => (
-                        "an inline flag",
-                        "; Lucene regexps are case-sensitive, so match a lower-cased copy of the field with lower-case text",
-                    ),
-                };
-                scan.unsupported.push(BodyFinding {
-                    at: byte(i),
-                    len: width(i, start + 1),
-                    message: format!(
-                        "`{prefix}…` is {kind}, which Lucene regular expressions do not have: Lucene reads `?` and what follows as text, so the regex silently matches nothing{advice}"
-                    ),
-                });
-                for m in masked.iter_mut().take(end).skip(start) {
-                    *m = '.';
-                }
-                i = end;
-            }
+            '[' => scanner.class(i),
+            '"' => scanner.quoted(i),
+            '(' if scanner.chars.get(i + 1).is_some_and(|c| c.1 == '?') => scanner.group_prefix(i),
             '#' | '&' | '@' | '~' | '>' => {
-                scan.operators.push(operator(c, byte(i), width(i, i + 1)));
-                i += 1;
+                let found = operator(c, scanner.byte(i), scanner.width(i, i + 1));
+                scanner.scan.operators.push(found);
+                i + 1
             }
-            '<' => {
-                // A numeric interval `<n-m>` is fine.
-                let close = (i + 1..chars.len()).find(|&j| chars[j].1 == '>');
-                let interval = close.is_some_and(|j| {
-                    let inner: String = chars[i + 1..j].iter().map(|c| c.1).collect();
-                    numeric_interval(&inner)
-                });
-                if let (true, Some(j)) = (interval, close) {
-                    i = j + 1;
-                } else {
-                    scan.operators.push(operator(c, byte(i), width(i, i + 1)));
-                    i += 1;
-                }
-            }
-            _ => i += 1,
-        }
+            '<' => scanner.angle(i),
+            _ => i + 1,
+        };
     }
-    scan.masked = masked.into_iter().collect();
-    scan
+    scanner.scan.masked = scanner.masked.into_iter().collect();
+    scanner.scan
 }
 
 fn numeric_interval(inner: &str) -> bool {

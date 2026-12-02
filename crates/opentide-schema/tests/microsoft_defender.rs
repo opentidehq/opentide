@@ -150,7 +150,6 @@ fn codes_at(yaml: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "one row per constraint, as a table")]
 fn each_constraint_is_reported_by_its_code_at_its_path() {
     let cases: [(&str, (&str, &str)); 20] = [
         (

@@ -221,7 +221,6 @@ fn bytes(case: &Case) -> Vec<u8> {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn every_case_is_compared_with_the_models_and_every_difference_is_explained() {
     let table: Json = serde_json::from_str(TABLE).unwrap();
     assert_eq!(table["oracle"], "0.28.1");

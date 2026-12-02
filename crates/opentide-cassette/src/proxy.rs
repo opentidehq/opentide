@@ -308,7 +308,6 @@ fn failure(status: u16, message: &str) -> hyper::Response<Full<Bytes>> {
 }
 
 /// One request: forwarded, recorded or replayed.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 async fn handle(
     request: hyper::Request<hyper::body::Incoming>,
     shared: &Shared,
@@ -386,33 +385,69 @@ async fn handle(
     let Ok(answer_body) = answer.bytes().await else {
         return failure(502, "the answer's body could not be read");
     };
+    let answer = Answer {
+        status,
+        headers: answer_headers,
+        body: answer_body,
+    };
     if shared.replay.is_none() {
-        let redaction = &shared.redaction;
-        let interaction = Interaction {
-            request: cassette::Request {
-                method: parts.method.as_str().to_owned(),
-                url: redaction.url(&url),
-                headers: redaction
-                    .request_headers(headers.iter().map(|(n, v)| (n.as_str(), v.as_str()))),
-                body: Body::from_bytes(&redaction.body(&body)),
-            },
-            response: cassette::Response {
-                status,
-                headers: redaction
-                    .response_headers(answer_headers.iter().map(|(n, v)| (n.as_str(), v.as_str()))),
-                body: Body::from_bytes(&redaction.body(&answer_body)),
-            },
-        };
-        shared
-            .recorded
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(interaction);
+        record(
+            shared,
+            parts.method.as_str(),
+            &url,
+            &headers,
+            &body,
+            &answer,
+        );
     }
-    let mut response = hyper::Response::new(Full::new(answer_body));
+    relay(answer)
+}
+
+/// The upstream's answer, read whole.
+struct Answer {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Bytes,
+}
+
+/// Keeps the exchange, redacted, in the recording.
+fn record(
+    shared: &Shared,
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: &Bytes,
+    answer: &Answer,
+) {
+    let redaction = &shared.redaction;
+    let interaction = Interaction {
+        request: cassette::Request {
+            method: method.to_owned(),
+            url: redaction.url(url),
+            headers: redaction
+                .request_headers(headers.iter().map(|(n, v)| (n.as_str(), v.as_str()))),
+            body: Body::from_bytes(&redaction.body(body)),
+        },
+        response: cassette::Response {
+            status: answer.status,
+            headers: redaction
+                .response_headers(answer.headers.iter().map(|(n, v)| (n.as_str(), v.as_str()))),
+            body: Body::from_bytes(&redaction.body(&answer.body)),
+        },
+    };
+    shared
+        .recorded
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(interaction);
+}
+
+/// The upstream answer handed back to the caller.
+fn relay(answer: Answer) -> hyper::Response<Full<Bytes>> {
+    let mut response = hyper::Response::new(Full::new(answer.body));
     *response.status_mut() =
-        hyper::StatusCode::from_u16(status).unwrap_or(hyper::StatusCode::BAD_GATEWAY);
-    for (name, value) in answer_headers {
+        hyper::StatusCode::from_u16(answer.status).unwrap_or(hyper::StatusCode::BAD_GATEWAY);
+    for (name, value) in answer.headers {
         if matches!(
             name.to_ascii_lowercase().as_str(),
             "connection" | "transfer-encoding" | "content-length" | "keep-alive"

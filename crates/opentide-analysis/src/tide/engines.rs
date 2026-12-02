@@ -138,10 +138,6 @@ mod tests {
     /// with the same name to the same findings and two with different names
     /// to different ones, so the inputs tell every mapping apart.
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one table per language, side by side"
-    )]
     fn a_setting_selects_what_the_crate_takes() {
         use opentide_kql::{Dialect, Profile as Kql};
         let kql = [

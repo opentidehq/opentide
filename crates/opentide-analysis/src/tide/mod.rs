@@ -8,11 +8,6 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
-#![expect(
-    clippy::too_many_lines,
-    reason = "engine dispatchers match every node kind in one function"
-)]
-
 mod bitdefender;
 mod elastic;
 pub mod engines;
@@ -996,119 +991,15 @@ fn analyze_injections(
     });
     for inj in injections {
         let mut extra = Vec::new();
-        // A block's query is a rule, a hunt's search is not (ADR 0015 §4);
-        // the platform (the block's key, the hunt's `system`) names the
-        // dialect.
-        let rule = inj.field_path.first().map(String::as_str) == Some("configurations");
-        // Hunts have no tenants; only the rule block's ES|QL is targeted.
-        let stack = (rule && inj.language == LanguageId::Esql)
-            .then(|| {
-                elastic::stack_target(
-                    configurations.and_then(|c| c.get("elastic")),
-                    elastic_tenants,
-                )
-            })
-            .flatten()
-            .map(|target| target.to_string());
-        let setting = Setting {
-            platform: &inj.platform,
-            profile: if rule { Profile::Rule } else { Profile::Search },
-            stack: stack.as_deref(),
-        };
-        // `LanguageId` is non-exhaustive: Tide YAML, a configuration file and
-        // a language this crate does not analyse yet have no engine, and no
-        // findings or tokens.
-        let checked = || {
-            engines::engine(inj.language)
-                .map(|engine| engine.analyze_for(&inj.inner, &setting))
-                .unwrap_or_default()
-        };
-        let (found, query_tokens) = match inj.language {
-            LanguageId::Eql => {
-                let mut r = checked();
-                // Hunts have no schedule; only the rule query is compared.
-                if rule {
-                    extra = elastic::maxspan_advisories(source, configurations, &inj);
-                }
-                if let Some(indices) = elastic::ecs_indices(configurations, &inj.field_path) {
-                    let ecs = opentide_ecs::with_declared_fields(&indices, || {
-                        opentide_eql::ecs_diagnostics(&inj.inner)
-                    });
-                    opentide_ecs::merge(&mut r.diagnostics, ecs);
-                }
-                (r.diagnostics, r.tokens)
-            }
-            LanguageId::Kuery => {
-                let mut r = checked();
-                if let Some(indices) = elastic::ecs_indices(configurations, &inj.field_path) {
-                    let ecs = opentide_ecs::with_declared_fields(&indices, || {
-                        opentide_kuery::ecs_diagnostics(&inj.inner)
-                    });
-                    opentide_ecs::merge(&mut r.diagnostics, ecs);
-                }
-                (r.diagnostics, r.tokens)
-            }
-            LanguageId::Lucene => {
-                // Carbon Black's and Graylog's dialects by their block or
-                // hunt `system`; Elastic's otherwise, the one that reads ECS.
-                let mut r = checked();
-                let indices = (opentide_lucene::Dialect::for_platform(&inj.platform)
-                    == opentide_lucene::Dialect::Elastic)
-                    .then(|| elastic::ecs_indices(configurations, &inj.field_path))
-                    .flatten();
-                if let Some(indices) = indices {
-                    let ecs = opentide_ecs::with_declared_fields(&indices, || {
-                        opentide_lucene::ecs_diagnostics(&inj.inner)
-                    });
-                    opentide_ecs::merge(&mut r.diagnostics, ecs);
-                }
-                (r.diagnostics, r.tokens)
-            }
-            // The block's macros, lists and event source, and its `output`.
-            LanguageId::Falco => {
-                let ctx = falco::context_for(
-                    configurations
-                        .and_then(|c| c.get("sysdig"))
-                        .map(Arc::as_ref),
-                    &inj.field_path,
-                );
-                let r = if inj.field_path.last().map(String::as_str) == Some("output") {
-                    opentide_falco::analyze_output(&inj.inner, &ctx)
-                } else {
-                    opentide_falco::analyze_with(&inj.inner, &ctx)
-                };
-                (r.diagnostics, r.tokens)
-            }
-            LanguageId::Yara => {
-                let r = checked();
-                let inner_lines = opentide_core::LineIndex::new(&inj.inner);
-                let diagnostics = r
-                    .diagnostics
-                    .into_iter()
-                    .filter_map(|d| yara::on_assembled(&inj, &inner_lines, d))
-                    .collect();
-                (diagnostics, r.tokens)
-            }
-            LanguageId::Yaral if is_secops_section(&inj) => {
-                let key = inj.field_path.last().map_or("", String::as_str);
-                let found = secops
-                    .as_ref()
-                    .map(|found| found.section(key))
-                    .unwrap_or_default();
-                extra.extend(secops_block.take().unwrap_or_default());
-                (found, opentide_yaral::highlight(&inj.inner))
-            }
-            // Each engine maps the setting onto its own profile: KQL's rule
-            // profile (Sentinel's limits), SPL, ES|QL, CQL (a block's query
-            // is a Next-Gen SIEM correlation rule), YARA-L (a hunt with
-            // `system: google_secops`, a search), Exabeam (a block's
-            // sequence filter is the `rule` profile) and Datadog (a block's
-            // query is a detection rule's, RFC rfc-datadog-cloud-siem §6.1).
-            _ => {
-                let r = checked();
-                (r.diagnostics, r.tokens)
-            }
-        };
+        let (found, query_tokens) = engine_findings(
+            source,
+            configurations,
+            elastic_tenants,
+            secops.as_ref(),
+            &mut secops_block,
+            &inj,
+            &mut extra,
+        );
         // The stand-in `opentide new` wrote is lint's `placeholders` finding,
         // not a query to check: `opentide validate` skips it too.
         let mut diagnostics: Vec<Diagnostic> = Vec::new();
@@ -1137,6 +1028,133 @@ fn analyze_injections(
         });
     }
     out
+}
+
+/// The findings and highlight tokens of one injected query from its engine,
+/// in the query's own coordinates; findings that come with its block go to
+/// `extra`.
+fn engine_findings(
+    source: &str,
+    configurations: Option<&Arc<Node>>,
+    elastic_tenants: &[ElasticTenant],
+    secops: Option<&google_secops::Assembled>,
+    secops_block: &mut Option<Vec<Diagnostic>>,
+    inj: &InjectedQuery,
+    extra: &mut Vec<Diagnostic>,
+) -> (Vec<Diagnostic>, Vec<HighlightToken>) {
+    // A block's query is a rule, a hunt's search is not (ADR 0015 §4);
+    // the platform (the block's key, the hunt's `system`) names the
+    // dialect.
+    let rule = inj.field_path.first().map(String::as_str) == Some("configurations");
+    // Hunts have no tenants; only the rule block's ES|QL is targeted.
+    let stack = (rule && inj.language == LanguageId::Esql)
+        .then(|| {
+            elastic::stack_target(
+                configurations.and_then(|c| c.get("elastic")),
+                elastic_tenants,
+            )
+        })
+        .flatten()
+        .map(|target| target.to_string());
+    let setting = Setting {
+        platform: &inj.platform,
+        profile: if rule { Profile::Rule } else { Profile::Search },
+        stack: stack.as_deref(),
+    };
+    // `LanguageId` is non-exhaustive: Tide YAML, a configuration file and
+    // a language this crate does not analyse yet have no engine, and no
+    // findings or tokens.
+    let checked = || {
+        engines::engine(inj.language)
+            .map(|engine| engine.analyze_for(&inj.inner, &setting))
+            .unwrap_or_default()
+    };
+    match inj.language {
+        LanguageId::Eql => {
+            let mut r = checked();
+            // Hunts have no schedule; only the rule query is compared.
+            if rule {
+                *extra = elastic::maxspan_advisories(source, configurations, inj);
+            }
+            if let Some(indices) = elastic::ecs_indices(configurations, &inj.field_path) {
+                let ecs = opentide_ecs::with_declared_fields(&indices, || {
+                    opentide_eql::ecs_diagnostics(&inj.inner)
+                });
+                opentide_ecs::merge(&mut r.diagnostics, ecs);
+            }
+            (r.diagnostics, r.tokens)
+        }
+        LanguageId::Kuery => {
+            let mut r = checked();
+            if let Some(indices) = elastic::ecs_indices(configurations, &inj.field_path) {
+                let ecs = opentide_ecs::with_declared_fields(&indices, || {
+                    opentide_kuery::ecs_diagnostics(&inj.inner)
+                });
+                opentide_ecs::merge(&mut r.diagnostics, ecs);
+            }
+            (r.diagnostics, r.tokens)
+        }
+        LanguageId::Lucene => {
+            // Carbon Black's and Graylog's dialects by their block or
+            // hunt `system`; Elastic's otherwise, the one that reads ECS.
+            let mut r = checked();
+            let indices = (opentide_lucene::Dialect::for_platform(&inj.platform)
+                == opentide_lucene::Dialect::Elastic)
+                .then(|| elastic::ecs_indices(configurations, &inj.field_path))
+                .flatten();
+            if let Some(indices) = indices {
+                let ecs = opentide_ecs::with_declared_fields(&indices, || {
+                    opentide_lucene::ecs_diagnostics(&inj.inner)
+                });
+                opentide_ecs::merge(&mut r.diagnostics, ecs);
+            }
+            (r.diagnostics, r.tokens)
+        }
+        // The block's macros, lists and event source, and its `output`.
+        LanguageId::Falco => {
+            let ctx = falco::context_for(
+                configurations
+                    .and_then(|c| c.get("sysdig"))
+                    .map(Arc::as_ref),
+                &inj.field_path,
+            );
+            let r = if inj.field_path.last().map(String::as_str) == Some("output") {
+                opentide_falco::analyze_output(&inj.inner, &ctx)
+            } else {
+                opentide_falco::analyze_with(&inj.inner, &ctx)
+            };
+            (r.diagnostics, r.tokens)
+        }
+        LanguageId::Yara => {
+            let r = checked();
+            let inner_lines = opentide_core::LineIndex::new(&inj.inner);
+            let diagnostics = r
+                .diagnostics
+                .into_iter()
+                .filter_map(|d| yara::on_assembled(&inj, &inner_lines, d))
+                .collect();
+            (diagnostics, r.tokens)
+        }
+        LanguageId::Yaral if is_secops_section(&inj) => {
+            let key = inj.field_path.last().map_or("", String::as_str);
+            let found = secops
+                .as_ref()
+                .map(|found| found.section(key))
+                .unwrap_or_default();
+            extra.extend(secops_block.take().unwrap_or_default());
+            (found, opentide_yaral::highlight(&inj.inner))
+        }
+        // Each engine maps the setting onto its own profile: KQL's rule
+        // profile (Sentinel's limits), SPL, ES|QL, CQL (a block's query
+        // is a Next-Gen SIEM correlation rule), YARA-L (a hunt with
+        // `system: google_secops`, a search), Exabeam (a block's
+        // sequence filter is the `rule` profile) and Datadog (a block's
+        // query is a detection rule's, RFC rfc-datadog-cloud-siem §6.1).
+        _ => {
+            let r = checked();
+            (r.diagnostics, r.tokens)
+        }
+    }
 }
 
 /// Whether `inj` is a text section of the Google SecOps block.
@@ -1346,20 +1364,121 @@ fn is_block_scalar(rest: &str) -> bool {
         || t.starts_with('>')
 }
 
+/// A block scalar being read: whether one is open, the indentation of the
+/// key that opened it, and whether its body is Markdown.
+#[derive(Default)]
+struct BlockScalar {
+    open: bool,
+    indent: usize,
+    markdown: bool,
+}
+
+impl BlockScalar {
+    /// Opens the block scalar of `key`, at `path`, on a line indented `indent`.
+    fn start(&mut self, indent: usize, field: Option<&TideField>, path: &str, key: &str) {
+        self.open = true;
+        self.indent = indent;
+        self.markdown =
+            field.is_some_and(|field| field.markdown) && !block_is_query_injection(path, key);
+    }
+}
+
+/// Highlights one non-blank `line` (`body` without its line break) of a
+/// block scalar starting at `byte`.
+fn highlight_block_line(
+    spans: &mut Vec<(ByteSpan, &'static str)>,
+    skip: &[ByteSpan],
+    byte: usize,
+    line: &str,
+    body: &str,
+    markdown: bool,
+) {
+    if markdown {
+        for (span, cap) in highlight_markdown_line(byte, body) {
+            push_span(spans, skip, span.start, span.end, cap);
+        }
+    } else {
+        let indent = line.bytes().take_while(|b| *b == b' ').count();
+        let content_start = byte + indent.min(line.len());
+        let content_end = byte + body.len();
+        push_span(spans, skip, content_start, content_end, "string");
+    }
+}
+
+/// What highlighting a list item needs from the scan of its document.
+struct ItemScan<'a> {
+    spans: &'a mut Vec<(ByteSpan, &'static str)>,
+    skip: &'a [ByteSpan],
+    schema: &'a str,
+    parent_path: &'a str,
+    stack: &'a mut Vec<(usize, String, bool)>,
+    block: &'a mut BlockScalar,
+}
+
+impl ItemScan<'_> {
+    /// Highlights the list `item` of the line starting at `byte`, its dash
+    /// at `item_indent`.
+    fn highlight(&mut self, byte: usize, item: &str, item_indent: usize) {
+        let dash = byte + item_indent;
+        push_span(self.spans, self.skip, dash, dash + 1, "punctuation");
+        if let Some((key, rest)) = item.split_once(':') {
+            if !key.is_empty() && key.chars().all(is_yaml_key_char) {
+                let path = join_field_path(self.parent_path, key);
+                let field = lookup_field(self.schema, &path);
+                let key_start = byte + item_indent + 2;
+                push_span(
+                    self.spans,
+                    self.skip,
+                    key_start,
+                    key_start + key.len(),
+                    tide_key_capture_at_or(field),
+                );
+                let colon_at = key_start + key.len();
+                push_span(
+                    self.spans,
+                    self.skip,
+                    colon_at,
+                    colon_at + 1,
+                    "punctuation.delimiter",
+                );
+                let opens_block = is_block_scalar(rest);
+                if opens_block {
+                    self.block.start(item_indent, field, &path, key);
+                } else {
+                    highlight_scalar(
+                        self.spans,
+                        self.skip,
+                        key_start + key.len() + 1,
+                        rest,
+                        field,
+                    );
+                }
+                if rest.trim().is_empty() || opens_block {
+                    self.stack.push((item_indent, key.to_string(), true));
+                }
+            } else {
+                let field = lookup_field(self.schema, self.parent_path);
+                highlight_scalar(self.spans, self.skip, byte + item_indent + 2, item, field);
+            }
+        } else {
+            let field = lookup_field(self.schema, self.parent_path);
+            highlight_scalar(self.spans, self.skip, byte + item_indent + 2, item, field);
+        }
+    }
+}
+
 fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<HighlightToken> {
     let schema = document_schema_id(source);
     let mut spans = Vec::new();
     let mut stack: Vec<(usize, String, bool)> = Vec::new();
-    let mut in_block = false;
-    let mut block_indent = 0usize;
-    let mut block_is_markdown = false;
+    let mut block = BlockScalar::default();
     let mut byte = 0usize;
     for line in source.split_inclusive('\n') {
         let indent = line.bytes().take_while(|b| *b == b' ').count();
         let trimmed = line.trim();
-        if in_block && !trimmed.is_empty() && indent <= block_indent {
-            in_block = false;
-            block_is_markdown = false;
+        if block.open && !trimmed.is_empty() && indent <= block.indent {
+            block.open = false;
+            block.markdown = false;
         }
 
         if !in_block && trimmed.starts_with('#') {
@@ -1372,18 +1491,10 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
         }
 
         // Block-scalar bodies are literal text, never nested YAML keys.
-        if in_block {
+        if block.open {
             if !trimmed.is_empty() {
                 let body = line.trim_end_matches(['\n', '\r']);
-                if block_is_markdown {
-                    for (span, cap) in highlight_markdown_line(byte, body) {
-                        push_span(&mut spans, skip, span.start, span.end, cap);
-                    }
-                } else {
-                    let content_start = byte + indent.min(line.len());
-                    let content_end = byte + body.len();
-                    push_span(&mut spans, skip, content_start, content_end, "string");
-                }
+                highlight_block_line(&mut spans, skip, byte, line, body, block.markdown);
             }
             byte += line.len();
             continue;
@@ -1426,16 +1537,13 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
                 );
             }
             let rest_off = key_end + 1;
-            let block = is_block_scalar(rest_text);
-            if block {
-                in_block = true;
-                block_indent = indent;
-                block_is_markdown = field.is_some_and(|field| field.markdown)
-                    && !block_is_query_injection(&path, key);
+            let opens_block = is_block_scalar(rest_text);
+            if opens_block {
+                block.start(indent, field, &path, key);
             } else {
                 highlight_scalar(&mut spans, skip, byte + rest_off, rest_text, field);
             }
-            if rest_text.trim().is_empty() || block {
+            if rest_text.trim().is_empty() || opens_block {
                 stack.push((indent, key.to_string(), false));
             }
             byte += line.len();
@@ -1443,48 +1551,15 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
         }
 
         if let Some((item, item_indent)) = line_list_item(line) {
-            let dash = byte + item_indent;
-            push_span(&mut spans, skip, dash, dash + 1, "punctuation");
-            if let Some((key, rest)) = item.split_once(':') {
-                if !key.is_empty() && key.chars().all(is_yaml_key_char) {
-                    let path = join_field_path(&parent_path, key);
-                    let field = lookup_field(&schema, &path);
-                    let key_start = byte + item_indent + 2;
-                    push_span(
-                        &mut spans,
-                        skip,
-                        key_start,
-                        key_start + key.len(),
-                        tide_key_capture_at_or(field),
-                    );
-                    let colon_at = key_start + key.len();
-                    push_span(
-                        &mut spans,
-                        skip,
-                        colon_at,
-                        colon_at + 1,
-                        "punctuation.delimiter",
-                    );
-                    let block = is_block_scalar(rest);
-                    if block {
-                        in_block = true;
-                        block_indent = item_indent;
-                        block_is_markdown = field.is_some_and(|field| field.markdown)
-                            && !block_is_query_injection(&path, key);
-                    } else {
-                        highlight_scalar(&mut spans, skip, key_start + key.len() + 1, rest, field);
-                    }
-                    if rest.trim().is_empty() || block {
-                        stack.push((item_indent, key.to_string(), true));
-                    }
-                } else {
-                    let field = lookup_field(&schema, &parent_path);
-                    highlight_scalar(&mut spans, skip, byte + item_indent + 2, item, field);
-                }
-            } else {
-                let field = lookup_field(&schema, &parent_path);
-                highlight_scalar(&mut spans, skip, byte + item_indent + 2, item, field);
-            }
+            let mut scan = ItemScan {
+                spans: &mut spans,
+                skip,
+                schema: &schema,
+                parent_path: &parent_path,
+                stack: &mut stack,
+                block: &mut block,
+            };
+            scan.highlight(byte, item, item_indent);
         }
 
         byte += line.len();

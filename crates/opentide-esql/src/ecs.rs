@@ -19,7 +19,9 @@
 
 use crate::SyntaxNode;
 use crate::catalog::Catalog;
-use crate::check::gates::{first_token, nodes_after, parts, span_of, text_of as text};
+use crate::check::gates::{
+    SyntaxElement, first_token, nodes_after, parts, span_of, text_of as text,
+};
 use crate::check::{range, string_value};
 use crate::columns::{
     Assignment, assignment, child_of, dissect_keys, grok_names, nodes, qualified_of as qualified,
@@ -164,29 +166,12 @@ impl<'s> Walker<'s> {
 
     /// Check one command and record what it defines. `false`: the columns
     /// after it are not known, so stop.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per command, as the pipeline reads them"
-    )]
     fn command(&mut self, command: &SyntaxNode) -> bool {
         let own = parts(command);
-        let all = || nodes(&own).map(|(_, n)| n.clone()).collect::<Vec<_>>();
-        // The aggregates before `BY`, the groups after it.
-        let by = first_token(&own, &[K::BY_KW]);
-        let aggregates = || -> Vec<SyntaxNode> {
-            nodes(&own)
-                .filter(|(i, _)| by.is_none_or(|b| *i < b))
-                .map(|(_, n)| n.clone())
-                .collect()
-        };
-        let groups = || -> Vec<SyntaxNode> {
-            by.map(|b| nodes_after(&own, b).cloned().collect())
-                .unwrap_or_default()
-        };
         match command.kind() {
             K::WHERE_COMMAND | K::MV_EXPAND_COMMAND => {
-                for n in all() {
-                    self.expression(&n);
+                for (_, n) in nodes(&own) {
+                    self.expression(n);
                 }
                 true
             }
@@ -213,30 +198,7 @@ impl<'s> Walker<'s> {
                 true
             }
             K::INLINE_STATS_COMMAND | K::STATS_COMMAND => {
-                for aggregate in aggregates() {
-                    let Assignment { value, filter, .. } = assignment(&aggregate);
-                    if let Some(value) = value {
-                        self.expression(&value);
-                    }
-                    if let Some(filter) = filter {
-                        self.expression(&filter);
-                    }
-                }
-                for group in groups() {
-                    if let Some(value) = assignment(&group).value {
-                        self.expression(&value);
-                    }
-                }
-                if command.kind() == K::STATS_COMMAND {
-                    return false;
-                }
-                for field in aggregates().into_iter().chain(groups()) {
-                    let name = assignment(&field)
-                        .name
-                        .and_then(|n| qualified(&n, self.source));
-                    self.define(name);
-                }
-                true
+                self.stats_command(&own, command.kind() == K::STATS_COMMAND)
             }
             K::KEEP_COMMAND | K::DROP_COMMAND => {
                 for pattern in child_of(&own, K::NAME_PATTERN) {
@@ -244,72 +206,123 @@ impl<'s> Walker<'s> {
                 }
                 true
             }
-            K::RENAME_COMMAND => {
-                for clause in child_of(&own, K::RENAME_CLAUSE) {
-                    let (Some(old), Some(new)) = renamed(clause) else {
-                        return false;
-                    };
-                    let (Some(old_name), Some(new_name)) =
-                        (qualified(&old, self.source), qualified(&new, self.source))
-                    else {
-                        return false;
-                    };
-                    if old_name.contains('*') || new_name.contains('*') {
-                        return false;
-                    }
-                    self.name_pattern(&old);
-                    self.defined.insert(old_name);
-                    self.defined.insert(new_name);
-                }
-                true
-            }
+            K::RENAME_COMMAND => self.rename_command(&own),
             K::DISSECT_COMMAND | K::GROK_COMMAND => {
-                // The input, then the patterns (and a dissect's options).
-                let mut kids = all().into_iter();
-                if let Some(input) = kids.next() {
-                    self.expression(&input);
-                }
-                for pattern in kids.filter(|n| n.kind() != K::COMMAND_OPTION) {
-                    let Some(value) = string_value(text(&pattern, self.source)) else {
-                        return false;
-                    };
-                    let keys = if command.kind() == K::DISSECT_COMMAND {
-                        dissect_keys(&value)
-                    } else {
-                        grok_names(&value)
-                    };
-                    let Some(keys) = keys else {
-                        return false;
-                    };
-                    self.defined.extend(keys);
-                }
-                true
+                self.pattern_command(&own, command.kind() == K::DISSECT_COMMAND)
             }
-            K::ENRICH_COMMAND => {
-                // The clauses follow `WITH`; the parser reads the policy
-                // before it (`processing.rs`, `enrich`).
-                let clauses: Vec<SyntaxNode> = first_token(&own, &[K::WITH_KW])
-                    .map(|with| nodes_after(&own, with).cloned().collect())
-                    .unwrap_or_default();
-                if clauses.is_empty() {
-                    return false;
-                }
-                for clause in clauses {
-                    // `new = field`, or `field`: the first name either way.
-                    let name = (clause.kind() == K::ENRICH_WITH_CLAUSE)
-                        .then(|| nodes(&parts(&clause)).map(|(_, n)| n.clone()).next())
-                        .flatten()
-                        .and_then(|n| qualified(&n, self.source));
-                    let Some(name) = name.filter(|n| !n.contains('*')) else {
-                        return false;
-                    };
-                    self.defined.insert(name);
-                }
-                true
-            }
+            K::ENRICH_COMMAND => self.enrich_command(&own),
             K::LIMIT_COMMAND | K::SAMPLE_COMMAND | K::DEDUP_COMMAND => true,
             _ => false,
         }
+    }
+
+    /// `STATS` and `INLINE STATS`: the aggregates before `BY`, the groups
+    /// after it. `STATS` leaves the columns unknown.
+    fn stats_command(&mut self, own: &[SyntaxElement], is_stats: bool) -> bool {
+        let by = first_token(own, &[K::BY_KW]);
+        let aggregates = || -> Vec<SyntaxNode> {
+            nodes(own)
+                .filter(|(i, _)| by.is_none_or(|b| *i < b))
+                .map(|(_, n)| n.clone())
+                .collect()
+        };
+        let groups = || -> Vec<SyntaxNode> {
+            by.map(|b| nodes_after(own, b).cloned().collect())
+                .unwrap_or_default()
+        };
+        for aggregate in aggregates() {
+            let Assignment { value, filter, .. } = assignment(&aggregate);
+            if let Some(value) = value {
+                self.expression(&value);
+            }
+            if let Some(filter) = filter {
+                self.expression(&filter);
+            }
+        }
+        for group in groups() {
+            if let Some(value) = assignment(&group).value {
+                self.expression(&value);
+            }
+        }
+        if is_stats {
+            return false;
+        }
+        for field in aggregates().into_iter().chain(groups()) {
+            let name = assignment(&field)
+                .name
+                .and_then(|n| qualified(&n, self.source));
+            self.define(name);
+        }
+        true
+    }
+
+    /// `RENAME`: both names of every clause are defined.
+    fn rename_command(&mut self, own: &[SyntaxElement]) -> bool {
+        for clause in child_of(own, K::RENAME_CLAUSE) {
+            let (Some(old), Some(new)) = renamed(clause) else {
+                return false;
+            };
+            let (Some(old_name), Some(new_name)) =
+                (qualified(&old, self.source), qualified(&new, self.source))
+            else {
+                return false;
+            };
+            if old_name.contains('*') || new_name.contains('*') {
+                return false;
+            }
+            self.name_pattern(&old);
+            self.defined.insert(old_name);
+            self.defined.insert(new_name);
+        }
+        true
+    }
+
+    /// `DISSECT` and `GROK`: the keys of the patterns are defined.
+    fn pattern_command(&mut self, own: &[SyntaxElement], dissect: bool) -> bool {
+        // The input, then the patterns (and a dissect's options).
+        let mut kids = nodes(own).map(|(_, n)| n.clone());
+        if let Some(input) = kids.next() {
+            self.expression(&input);
+        }
+        for pattern in kids.filter(|n| n.kind() != K::COMMAND_OPTION) {
+            let Some(value) = string_value(text(&pattern, self.source)) else {
+                return false;
+            };
+            let keys = if dissect {
+                dissect_keys(&value)
+            } else {
+                grok_names(&value)
+            };
+            let Some(keys) = keys else {
+                return false;
+            };
+            self.defined.extend(keys);
+        }
+        true
+    }
+
+    /// `ENRICH`: the target of every `WITH` clause is defined.
+    fn enrich_command(&mut self, own: &[SyntaxElement]) -> bool {
+        // The clauses follow `WITH`; the parser reads the policy
+        // before it (`processing.rs`, `enrich`).
+        let clauses: Vec<SyntaxNode> = first_token(own, &[K::WITH_KW])
+            .map(|with| nodes_after(own, with).cloned().collect())
+            .unwrap_or_default();
+        if clauses.is_empty() {
+            return false;
+        }
+        for clause in clauses {
+            // `new = field`, or `field`: the first name either way.
+            let name = (clause.kind() == K::ENRICH_WITH_CLAUSE)
+                .then(|| nodes(&parts(&clause)).map(|(_, n)| n.clone()).next())
+                .flatten()
+                .and_then(|n| qualified(&n, self.source));
+            let Some(name) = name.filter(|n| !n.contains('*')) else {
+                return false;
+            };
+            self.defined.insert(name);
+        }
+        true
     }
 
     /// A column the query reads from its indices: not one it defines, not a
