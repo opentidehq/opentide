@@ -501,8 +501,6 @@ fn deploy(
 
 // ---------------------------------------------------------------- sending
 
-use opentide_connectors::deploy::resolved_table;
-
 /// `create`, `update` or `delete`: what a planned change does.
 fn action_verb(action: &Planned) -> &'static str {
     match action {
@@ -1416,35 +1414,26 @@ impl<'c> Sender<'_, 'c> {
         action: &Planned,
         result: &mut RuleResult,
     ) -> Result<(), Raised> {
-        use opentide_compile::compiler::{Compiler, Crowdstrike, SentinelOne};
-        let compile_error = |error: opentide_compile::rule::CompileError| {
-            Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
-        };
+        use opentide_connectors::deploy::{crowdstrike_body, sentinel_one_request};
         // The body the dry run shows in its create or update write.
-        let body = match kind {
+        let (remote_id, name) = match kind {
             StatePlatform::SentinelOne => {
-                let table =
-                    resolved_table(table, context.tenant).map_err(|e| unset_variable(&e))?;
-                SentinelOne::compile(self.compile, rule, &table)
-                    .map(|compiled| SentinelOne::body(&compiled))
+                let request =
+                    sentinel_one_request(self.compile, rule, table, context.tenant, action)
+                        .map_err(|error| by_uuid::build_failed(rule, error))?;
+                (
+                    self.sentinel_one_deploy(tenant, context, action, &request)?,
+                    kind.display(),
+                )
             }
             StatePlatform::Crowdstrike => {
-                let table =
-                    resolved_table(table, context.tenant).map_err(|e| unset_variable(&e))?;
-                Crowdstrike::compile(self.compile, rule, &table)
-                    .map(|compiled| Crowdstrike::body(&compiled))
+                let body = crowdstrike_body(self.compile, rule, table, context.tenant)
+                    .map_err(|error| by_uuid::build_failed(rule, error))?;
+                (
+                    self.crowdstrike_deploy(context, deployer, rule, action, &body)?,
+                    kind.display(),
+                )
             }
-        }
-        .map_err(compile_error)?;
-        let (remote_id, name) = match kind {
-            StatePlatform::SentinelOne => (
-                self.sentinel_one_deploy(tenant, context, rule, action, &body)?,
-                kind.display(),
-            ),
-            StatePlatform::Crowdstrike => (
-                self.crowdstrike_deploy(context, deployer, rule, action, &body)?,
-                kind.display(),
-            ),
         };
         match (action, remote_id) {
             (Planned::Delete(_), _) => self.record_deleted(result, platform, tenant),

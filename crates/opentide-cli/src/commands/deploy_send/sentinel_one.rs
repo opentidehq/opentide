@@ -1,10 +1,7 @@
 //! SentinelOne's sender: the [`Sender`] method that sends one rule of
 //! `--platform sentinel_one`.
 
-use opentide_compile::Json as CJson;
-use opentide_connectors::connector::{
-    DeployError, DeployRequest, DeployScope, Operation, TenantContext,
-};
+use opentide_connectors::connector::{DeployError, DeployRequest, DeployScope, TenantContext};
 
 use opentide_schema::platforms::PlatformId;
 
@@ -17,9 +14,8 @@ impl Sender<'_, '_> {
         &mut self,
         tenant: &str,
         context: TenantContext<'_>,
-        rule: &opentide_compile::Rule,
         action: &Planned,
-        body: &CJson,
+        request: &DeployRequest,
     ) -> Result<Option<String>, Raised> {
         // The console's refusal, by its code: each kind's event.
         let refused = |error: DeployError, action: &Planned| {
@@ -75,17 +71,9 @@ impl Sender<'_, '_> {
             ))
             .stopping(stops)
         };
-        // The Deployer's request: the stored id addresses an update
-        // or a delete; the body is the compiled rule.
-        let compiled = || body.to_compact().into_bytes();
-        let request = match action {
-            Planned::Delete(id) => DeployRequest::delete(id.clone()),
-            Planned::Update(id) => DeployRequest::new(id.clone(), Operation::Update, compiled()),
-            Planned::Create => DeployRequest::new(rule.uuid.clone(), Operation::Create, compiled()),
-        };
         let deployer = self.deployer(PlatformId::SentinelOne.as_str())?;
         let outcome = self
-            .block(async { Ok(deployer.deploy(context, &request).await) })
+            .block(async { Ok(deployer.deploy(context, request).await) })
             .map_err(|error| raised(&error))?
             .map_err(|error| refused(error, action))?;
         Ok(outcome.remote_id)

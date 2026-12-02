@@ -7,8 +7,9 @@
 
 use opentide_compile::Json;
 use opentide_compile::compiler::{
-    Bitdefender, CarbonBlack, Compiler, Datadog, Elastic, Graylog, GraylogTarget, Harfanglab,
-    MicrosoftDefender, Sentinel, Splunk, SplunkTarget, Sysdig,
+    Bitdefender, CarbonBlack, Compiler, Crowdstrike, Datadog, Elastic, Exabeam, GoogleSecops,
+    Graylog, GraylogTarget, Harfanglab, MicrosoftDefender, Sentinel, SentinelOne, Splunk,
+    SplunkTarget, Sysdig,
 };
 use opentide_compile::graylog::Version;
 use opentide_compile::rule::CompileError;
@@ -635,6 +636,101 @@ pub fn datadog_request(
         operation,
         serde_json::to_vec(&body).unwrap_or_default(),
     ))
+}
+
+/// The request an Exabeam rule sends: a delete names the stored id and
+/// carries no body (JSON `null`); anything else is the rule compiled for the
+/// tenant as the dry run compiles it.
+///
+/// # Errors
+///
+/// The rule does not compile.
+pub fn exabeam_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, BuildError> {
+    let body = if matches!(action, Planned::Delete(_)) {
+        // A delete sends no body.
+        Json::Null
+    } else {
+        Exabeam::body(&Exabeam::compile(compile, rule, Some(table)).map_err(BuildError::Compile)?)
+    };
+    let (operation, stored) = operation_of(action, strategy);
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        serde_json::to_vec(&body).unwrap_or_default(),
+    ))
+}
+
+/// The request a Google SecOps rule sends: the plan's payload (the rule's
+/// text, and the run state, run frequency and sections the deploy reads
+/// beside it), the dry run's compile, under the stored id.
+///
+/// # Errors
+///
+/// [`BuildError::Compile`] when the rule does not compile, [`BuildError::Encode`]
+/// when its payload cannot be encoded.
+pub fn google_secops_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    action: &Planned,
+    strategy: StatusStrategy,
+) -> Result<DeployRequest, BuildError> {
+    let compiled = GoogleSecops::compile(compile, rule, ()).map_err(BuildError::Compile)?;
+    let (operation, stored) = operation_of(action, strategy);
+    let body = serde_json::to_vec(&GoogleSecops::body(&compiled))
+        .map_err(|error| BuildError::Encode(error.to_string()))?;
+    Ok(DeployRequest::new(
+        stored.unwrap_or_default(),
+        operation,
+        body,
+    ))
+}
+
+/// The request a SentinelOne rule sends: the rule compiled for the tenant
+/// (its setup's `$NAME` values resolved), under the stored id for an update
+/// or a delete and under the rule's UUID for a create. A delete compiles
+/// too, so a rule that cannot compile fails whatever its plan.
+///
+/// # Errors
+///
+/// A variable of the tenant's setup is unset, or the rule does not compile.
+pub fn sentinel_one_request(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    tenant: &Tenant,
+    action: &Planned,
+) -> Result<DeployRequest, BuildError> {
+    let table = resolved_table(table, tenant).map_err(BuildError::Unset)?;
+    let compiled = SentinelOne::compile(compile, rule, &table).map_err(BuildError::Compile)?;
+    let body = SentinelOne::body(&compiled).to_compact().into_bytes();
+    Ok(match action {
+        Planned::Delete(id) => DeployRequest::delete(id.clone()),
+        Planned::Update(id) => DeployRequest::new(id.clone(), Operation::Update, body),
+        Planned::Create => DeployRequest::new(rule.uuid.clone(), Operation::Create, body),
+    })
+}
+
+/// The body a CrowdStrike rule compiles to for the tenant (its setup's
+/// `$NAME` values resolved), the one [`crowdstrike_request`] sends.
+///
+/// # Errors
+///
+/// A variable of the tenant's setup is unset, or the rule does not compile.
+pub fn crowdstrike_body(
+    compile: &opentide_compile::Context<'_>,
+    rule: &opentide_compile::Rule,
+    table: &Json,
+    tenant: &Tenant,
+) -> Result<Json, BuildError> {
+    let table = resolved_table(table, tenant).map_err(BuildError::Unset)?;
+    let compiled = Crowdstrike::compile(compile, rule, &table).map_err(BuildError::Compile)?;
+    Ok(Crowdstrike::body(&compiled))
 }
 
 #[cfg(test)]

@@ -345,7 +345,7 @@ impl Sender<'_, '_> {
 }
 
 /// A request that could not be built, as the failure of the rule.
-fn build_failed(rule: &opentide_compile::Rule, error: BuildError) -> Raised {
+pub(super) fn build_failed(rule: &opentide_compile::Rule, error: BuildError) -> Raised {
     match error {
         BuildError::Compile(error) => {
             Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
