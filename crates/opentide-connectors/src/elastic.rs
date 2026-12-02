@@ -2177,7 +2177,7 @@ struct EsqlColumn {
 
 /// What a rule preview answers: the `warnings` and `errors` of its `logs`,
 /// its `previewId`, and whether it `isAborted`.
-#[derive(Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Preview {
     #[serde(default, deserialize_with = "lenient")]
     logs: Vec<Lenient<Option<Obj<PreviewLog>>>>,
@@ -2188,7 +2188,7 @@ pub struct Preview {
 }
 
 /// One entry of a [`Preview`]'s `logs`.
-#[derive(Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct PreviewLog {
     #[serde(default, deserialize_with = "lenient")]
     errors: Vec<Json>,
