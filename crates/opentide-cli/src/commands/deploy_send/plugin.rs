@@ -124,7 +124,13 @@ impl Sender<'_, '_> {
         connection.sends_elsewhere();
         let ended = self
             .block(async { Ok(deployer.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error)));
+            .unwrap_or_else(|error| Err(DeployError::from(error)))
+            // State follows the operation asked for: a plugin sets the one it
+            // answers with, and may set another.
+            .map(|mut done| {
+                done.operation = operation;
+                done
+            });
         Ok((ended, stored))
     }
 }
