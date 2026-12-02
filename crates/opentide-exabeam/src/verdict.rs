@@ -1,6 +1,6 @@
 //! The verdict parser: a recursive-descent parser over the text that follows
 //! the reference checker of opentidehq/specifications step for step,
-//! reporting every code as it reads. [`crate::check`] holds the codes, the
+//! reporting every code as it reads. [`crate::check`](mod@crate::check) holds the codes, the
 //! value helpers and the findings' types; this module, the parser, moved out
 //! of it unchanged so the checks can move onto the tree (#1612), and stays as
 //! their oracle until it goes. Not part of the API.
