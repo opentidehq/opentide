@@ -71,7 +71,6 @@ pub const fn sdk_error_type(kind: ErrorKind) -> Option<&'static str> {
 
 /// The values an error expected (`"a", "b" or "c"`, `false, "a" or "b"`), as
 /// pydantic-core prints them: single-quoted, with `False` and `True`.
-/// `True`.
 fn python_literals(expected: &str) -> String {
     let text = expected.replace('"', "'");
     for (word, python) in [("false", "False"), ("true", "True")] {
