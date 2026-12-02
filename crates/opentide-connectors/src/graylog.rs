@@ -1075,6 +1075,31 @@ impl Graylog {
             version: Some(version),
         }
     }
+
+    /// The tenant's version (`GET /api/system`), read as [`Deployer::deploy`]
+    /// reads it before a rule, for a caller that reads it once per tenant and
+    /// then deploys on it ([`Graylog::on_version`]), as `opentide deploy`
+    /// does: the rules it compiles depend on it.
+    ///
+    /// # Errors
+    ///
+    /// A [`DeployError`] of scope [`crate::connector::DeployScope::Tenant`], as the deploy's own
+    /// read fails: a version read Graylog refuses (`graylog_forbidden`,
+    /// `graylog_request_failed`, with the answer's status and `detail`), a
+    /// version below 6.3 ([`VERSION_UNSUPPORTED`]), a refused token
+    /// ([`TENANT_UNAUTHORIZED`]), or no answer (the connector error it came
+    /// from is [`DeployError::connector`]).
+    pub async fn read_version(cx: TenantContext<'_>) -> Result<Version, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        tenant_version(cx).await.map_err(|failure| match failure {
+            Failure::Rule(error) => DeployError::tenant(
+                failed_with(&error)
+                    .with_field("platform", PLATFORM)
+                    .with_field("tenant", tenant),
+            ),
+            Failure::Tenant(error) => tenant_failure(error),
+        })
+    }
 }
 
 /// The event a created definition's id is logged with.
@@ -1168,10 +1193,7 @@ impl Deployer for Graylog {
             let definition = definition_of(request).map_err(|error| error.refusal(tenant))?;
             let version = match self.version {
                 Some(version) => version,
-                None => tenant_version(cx).await.map_err(|failure| match failure {
-                    Failure::Rule(error) => DeployError::tenant(located(failed_with(&error))),
-                    Failure::Tenant(error) => tenant_failure(error),
-                })?,
+                None => Self::read_version(cx).await?,
             };
             let unsupported = graylog::unsupported_fields(&definition, version);
             if !unsupported.is_empty() {
