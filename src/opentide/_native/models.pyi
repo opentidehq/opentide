@@ -5,7 +5,7 @@
 # fmt: off
 """
 `opentide._native.models`: every class, under its Pydantic name, and
-[`ValidationError`](super::ValidationError). `_native` exports it as a submodule.
+[`ValidationError`]. The binding exports it as a submodule.
 """
 
 from typing import Any, Final, SupportsIndex, final
@@ -3647,7 +3647,6 @@ class DetectionRule:
     @property
     def platform_statuses(self, /) -> dict[str, str]:
         """
-        rule
         Each set block's `status`, keyed by platform, in the
         container's order: what deploy and promotion use.
         """
@@ -3789,7 +3788,6 @@ class DetectionRule_v1_1:
     @property
     def platform_statuses(self, /) -> dict[str, str]:
         """
-        rule
         Each set block's `status`, keyed by platform, in the
         container's order: what deploy and promotion use.
         """
