@@ -1,2 +1,0 @@
-# Lines that still read the YAML node tree through its old storage, per crate (#1595, ADR 0019).
-# `cargo xtask check-node-uses`: a count may only fall, and a fall is committed here.

@@ -15,7 +15,6 @@ pub mod files;
 pub mod languages;
 pub mod layers;
 pub mod lsp;
-pub mod node_uses;
 pub mod parallel;
 pub mod pymodels;
 pub(crate) mod recorded;
