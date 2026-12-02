@@ -918,7 +918,7 @@ impl Files {
     }
 
     /// The crate's own files and its workspace, layer and CI wiring.
-    fn has    fn has_crate(&self, language: &Language, artefact: Artefact) -> bool {
+    fn has_crate(&self, language: &Language, artefact: Artefact) -> bool {
         let id = language.id;
         let krate = format!("opentide-{id}");
         match artefact {
@@ -969,7 +969,10 @@ impl Files {
                 .iter()
                 .any(|text| text.contains(".stack_size(")),
             _ => unreachable!("`has` sends only this group's artefacts here"),
-        }  /// The registries, catalogs and tests that name the language.
+        }
+    }
+
+    /// The registries, catalogs and tests that name the language.
     fn has_registry(&self, language: &Language, registry: &Registry, artefact: Artefact) -> bool {
         let id = language.id;
         let variant = &language.variant;
@@ -1021,7 +1024,7 @@ impl Files {
     }
 
     /// The hosts and editors that carry the language.
-    fn has    fn has_hosts(&self, language: &Language, artefact: Artefact) -> bool {
+    fn has_hosts(&self, language: &Language, artefact: Artefact) -> bool {
         let id = language.id;
         match artefact {
             Artefact::PythonStub => between(
@@ -1049,8 +1052,11 @@ impl Files {
                 .text("editors/zed/opentide.json")
                 .contains(&format!("\"{id}\": {{")),
             _ => unreachable!("`has` sends only this group's artefacts here"),
-        }  /// The corpus, the docs, the budgets and the fuzzing.
-    fn has    fn has_docs(&self, language: &Language, artefact: Artefact) -> bool {
+        }
+    }
+
+    /// The corpus, the docs, the budgets and the fuzzing.
+    fn has_docs(&self, language: &Language, artefact: Artefact) -> bool {
         let id = language.id;
         let variant = &language.variant;
         match artefact {
@@ -1099,7 +1105,11 @@ impl Files {
                 .any(|arm| arm.split('|').any(|word| word == id)),
             Artefact::FuzzSeeds => self.text("fuzz/README.md").contains(&format!("`{id}`")),
             _ => unreachable!("`has` sends only this group's artefacts here"),
-        }/// The text between `open` and the next `close` after it, or nothing.
+        }
+    }
+}
+
+/// The text between `open` and the next `close` after it, or nothing.
 fn between<'t>(text: &'t str, open: &str, close: &str) -> &'t str {
     text.split_once(open)
         .and_then(|(_, rest)| rest.split_once(close))

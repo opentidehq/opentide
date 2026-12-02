@@ -516,14 +516,9 @@ fn stopped(diagnostics: &[Diagnostic]) -> Vec<&str> {
         .collect()
 }
 
-/// The contract of ADR 0012's depth section, on each pure-Rust parser: the floor is
-/// defined for parenthesised nesting (the `*_nest_floor` tests), and the toolkit charges a
-/// level the tree nodes it opens. With the language's precedence chain inside every level,
-/// a ladder analyses cleanly at the floor, or at the limit its own grammar sets for the
-/// shape; far past it, the engine stops with one error: never an abort, never more.
-#[test]
-fn a_precedence_chain_in_each_level_stops_with_one_error() {
-    let ladders = [
+/// The precedence ladder of each pure-Rust parser.
+fn ladders() -> [Ladder; 11] {
+    [
         Ladder {
             name: "kql",
             wrap: kql,
@@ -620,8 +615,17 @@ fn a_precedence_chain_in_each_level_stops_with_one_error() {
             clean: LUCENE_NEST_FLOOR,
             analyze: |q| opentide_lucene::analyze(q).diagnostics,
         },
-    ];
-    for l in ladders {
+    ]
+}
+
+/// The contract of ADR 0012's depth section, on each pure-Rust parser: the floor is
+/// defined for parenthesised nesting (the `*_nest_floor` tests), and the toolkit charges a
+/// level the tree nodes it opens. With the language's precedence chain inside every level,
+/// a ladder analyses cleanly at the floor, or at the limit its own grammar sets for the
+/// shape; far past it, the engine stops with one error: never an abort, never more.
+#[test]
+fn a_precedence_chain_in_each_level_stops_with_one_error() {
+    for l in ladders() {
         let stack = if l.name == "kql" {
             KQL_STACK
         } else {

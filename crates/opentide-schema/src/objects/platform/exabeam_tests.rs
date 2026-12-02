@@ -151,13 +151,12 @@ fn the_advanced_query_fixture_is_the_engines() {
     assert_eq!(block_findings(&node), Vec::new());
 }
 
-/// The cases of the Exabeam block checker's reference tests in
-/// opentidehq/specifications (the block codes), without the language and
-/// unknown-key ones, which are not this module's.
-#[test]
-fn block_codes_table() {
+/// A block's keys and the codes the block checker reports for them.
+type BlockCase = (Json, &'static [&'static str]);
+
+fn sequence_and_threshold_cases() -> Vec<BlockCase> {
     let two = json!([{"query": "vendor:\"a\""}, {"query": "vendor:\"b\""}]);
-    let cases: Vec<(Json, &[&str])> = vec![
+    vec![
         (json!({}), &[]),
         (json!({"sequences": []}), &["exabeam_sequences"]),
         (
@@ -235,6 +234,11 @@ fn block_codes_table() {
             json!({"sequences": threshold(&json!({"within": "1w"}))}),
             &["exabeam_duration"],
         ),
+    ]
+}
+
+fn group_by_email_and_delay_cases() -> Vec<BlockCase> {
+    vec![
         (
             json!({"sequences": [{"query": QUERY, "group_by": ["a", "b", "c", "d"]}]}),
             &["exabeam_group_by"],
@@ -287,6 +291,11 @@ fn block_codes_table() {
             json!({"delay": "99999999999999999999999m"}),
             &["exabeam_duration"],
         ),
+    ]
+}
+
+fn schedule_and_name_cases() -> Vec<BlockCase> {
+    vec![
         (
             json!({"schedule": [{"every": "week", "days": ["monday"], "from": "08:00Z", "to": "18:00Z"}]}),
             &[],
@@ -343,7 +352,17 @@ fn block_codes_table() {
         (json!({"name": "x".repeat(129)}), &["exabeam_name_length"]),
         (json!({"name": "x".repeat(128)}), &[]),
         (json!({"name": "é".repeat(128)}), &[]),
-    ];
+    ]
+}
+
+/// The cases of the Exabeam block checker's reference tests in
+/// opentidehq/specifications (the block codes), without the language and
+/// unknown-key ones, which are not this module's.
+#[test]
+fn block_codes_table() {
+    let mut cases = sequence_and_threshold_cases();
+    cases.extend(group_by_email_and_delay_cases());
+    cases.extend(schedule_and_name_cases());
     for (keys, expected) in cases {
         let expected: BTreeSet<&str> = expected.iter().copied().collect();
         assert_eq!(codes(&keys), expected, "{keys}");

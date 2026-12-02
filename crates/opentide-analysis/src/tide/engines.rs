@@ -139,6 +139,16 @@ mod tests {
     /// to different ones, so the inputs tell every mapping apart.
     #[test]
     fn a_setting_selects_what_the_crate_takes() {
+        kql_setting_is_mapped();
+        lucene_setting_is_mapped();
+        yara_setting_is_mapped();
+        esql_setting_is_mapped();
+        cql_exabeam_and_datadog_setting_is_mapped();
+        yaral_setting_is_mapped();
+    }
+
+    /// KQL's dialect and profile.
+    fn kql_setting_is_mapped() {
         use opentide_kql::{Dialect, Profile as Kql};
         let kql = [
             // Sentinel's rule refuses `search *`.
@@ -195,7 +205,10 @@ mod tests {
             }
         }
         assert_classes("kql", &seen);
+    }
 
+    /// Lucene's dialect.
+    fn lucene_setting_is_mapped() {
         let lucene = [
             "process.name:a* and 'é😀' AND cb_field:x",
             // Graylog refuses a leading wildcard.
@@ -229,7 +242,10 @@ mod tests {
             seen.push((class, direct));
         }
         assert_classes("lucene", &seen);
+    }
 
+    /// YARA's dialect.
+    fn yara_setting_is_mapped() {
         let yara = [
             "rule é { strings: $a = \"😀\" condition: $a and pe.is_dll() }",
             // HarfangLab knows a fixed set of contexts.
@@ -258,7 +274,10 @@ mod tests {
             seen.push((class, direct));
         }
         assert_classes("yara", &seen);
+    }
 
+    /// ES|QL's stack.
+    fn esql_setting_is_mapped() {
         let esql = [
             "FROM logs-* | WHERE a == \"é😀\" | LOOKUP JOIN x ON a",
             // FORK is new in 9.1.
@@ -295,7 +314,10 @@ mod tests {
             seen.push((class, direct));
         }
         assert_classes("esql", &seen);
+    }
 
+    /// CQL's, Exabeam's and Datadog's profile.
+    fn cql_exabeam_and_datadog_setting_is_mapped() {
         // CQL, Exabeam and Datadog have no file profile: a file is checked
         // as a search, the crate's default.
         let cql = [
@@ -347,7 +369,10 @@ mod tests {
             seen.push((class, direct));
         }
         assert_classes("datadog", &seen);
+    }
 
+    /// YARA-L's profile.
+    fn yaral_setting_is_mapped() {
         let yaral = [
             "$e.metadata.event_type = \"PROCESS_LAUNCH\" and $e.principal.hostname = \"é😀\"",
             // A file reads a `rule` header as a rule, which needs `meta`; a
