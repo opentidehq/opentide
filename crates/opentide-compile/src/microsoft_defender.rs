@@ -23,7 +23,7 @@ use crate::json::{Json, Object};
 use crate::kql;
 use crate::rule::{CompileError, Rule, canonical_uuid};
 use crate::strategy::StatusStrategy;
-use crate::typed;
+use crate::typed::{self, set};
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Microsoft Defender";
@@ -80,11 +80,6 @@ fn severity(name: &str) -> Result<&'static str, CompileError> {
         "High" | "Critical" => "high",
         other => return Err(CompileError::failed(DISPLAY, &format!("{other:?}"))),
     })
-}
-
-/// A string the block sets, not empty.
-fn set(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
 /// A block's warnings: `(code, message)`.

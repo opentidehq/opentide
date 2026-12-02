@@ -65,7 +65,9 @@ fn float_text(float: f64) -> String {
 fn kind_name(kind: LoadErrorKind) -> &'static str {
     match kind {
         LoadErrorKind::NotUtf8 => "not_utf8",
-        LoadErrorKind::Syntax => "syntax",
+        // The table's `syntax` kind covers a tab-indented line too: the table
+        // records no separate kind for it, so both map to the same name.
+        LoadErrorKind::Syntax | LoadErrorKind::TabIndentation => "syntax",
         LoadErrorKind::DuplicateKey => "duplicate_key",
         LoadErrorKind::ComplexKey => "complex_key",
         LoadErrorKind::Tag => "tag",

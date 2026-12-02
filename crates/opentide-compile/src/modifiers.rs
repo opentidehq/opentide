@@ -14,6 +14,7 @@ use opentide_schema::objects::platform::{
 };
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
+use crate::deploy;
 use crate::json::{Json, Object};
 use crate::typed;
 
@@ -45,24 +46,13 @@ pub fn typed_roots(platform: PlatformId) -> Vec<&'static str> {
     roots
 }
 
-/// The strings of a list value; nothing for anything else.
-fn strings(value: Option<&Json>) -> Vec<String> {
-    match value {
-        Some(Json::Array(items)) => items
-            .iter()
-            .filter_map(|item| item.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// Whether a modifier with `conditions` applies to a rule of `status` and
 /// `flags` deployed to `tenant`: every condition it
 /// sets holds; one that sets none applies only with `default = true`.
 pub fn applies(conditions: Option<&Json>, status: &str, tenant: &str, flags: &[String]) -> bool {
-    let statuses = strings(conditions.and_then(|c| c.get("status")));
-    let tenants = strings(conditions.and_then(|c| c.get("tenants")));
-    let wanted = strings(conditions.and_then(|c| c.get("flags")));
+    let statuses = deploy::strings(conditions.and_then(|c| c.get("status")));
+    let tenants = deploy::strings(conditions.and_then(|c| c.get("tenants")));
+    let wanted = deploy::strings(conditions.and_then(|c| c.get("flags")));
     let mut checks = Vec::new();
     if !statuses.is_empty() {
         checks.push(statuses.iter().any(|item| item == status));
@@ -179,7 +169,7 @@ pub fn apply(modifiers: &[Json], platform: &PlatformKey, block: &Json, tenant: &
         Some(other) if !other.is_null() => other.to_compact(),
         _ => String::new(),
     };
-    let flags = strings(original.get("flags"));
+    let flags = deploy::strings(original.get("flags"));
     // A plugin's platform (not built in): no model, so no root is skipped.
     let roots = platform.builtin().map_or_else(Vec::new, typed_roots);
     let mut raw = original.clone();

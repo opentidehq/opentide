@@ -722,17 +722,20 @@ pub fn deployment_status(workspace: &Workspace, uuid: &str) -> Json {
             ("found", Json::Bool(false)),
         ]);
     };
-    let (recorded, state_error) =
-        match crate::commands::deploy_state::Shard::load(workspace.root(), uuid) {
-            Ok(shard) => (shard.platforms, None),
-            Err(error) => (
-                IndexMap::new(),
-                Some(Json::object([
-                    ("code", Json::str(error.code)),
-                    ("message", Json::str(&error.message)),
-                ])),
-            ),
-        };
+    let (recorded, state_error) = match crate::commands::deploy_state::Shard::load(
+        &opentide_workspace::OsFs,
+        workspace.root(),
+        uuid,
+    ) {
+        Ok(shard) => (shard.platforms, None),
+        Err(error) => (
+            IndexMap::new(),
+            Some(Json::object([
+                ("code", Json::str(error.code)),
+                ("message", Json::str(&error.message)),
+            ])),
+        ),
+    };
     let mut platforms = Object::new();
     // The platform blocks: `configurations`, else the legacy `platforms`,
     // whichever is a table with a block in it. A value of any other type

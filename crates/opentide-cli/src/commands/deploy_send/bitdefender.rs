@@ -5,9 +5,10 @@ use opentide_compile::Json as CJson;
 use opentide_compile::compiler::{self, Compiler};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer,
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
 };
 use opentide_schema::platforms::PlatformId;
+use opentide_workspace::OsFs;
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
@@ -36,8 +37,8 @@ impl Sender<'_, '_> {
         if planned.is_empty() {
             return Ok(());
         }
-        let opener = opentide_connectors::bitdefender::Bitdefender;
-        let Some(connection) = self.open_or_fail(PLATFORM, batch, log, &opener)? else {
+        let deployer = self.deployer(PLATFORM)?;
+        let Some(connection) = self.open_or_fail(PLATFORM, batch, log, deployer)? else {
             return Ok(());
         };
         // A value that is not a boolean fails each rule `compile_rule` compiles,
@@ -100,7 +101,6 @@ impl Sender<'_, '_> {
         automatic: bool,
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
-        use opentide_connectors::bitdefender::Bitdefender;
         const PLATFORM: &str = PlatformId::Bitdefender.as_str();
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
@@ -136,8 +136,9 @@ impl Sender<'_, '_> {
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
         }
         let context = self.context(connection);
+        let engine = self.deployer(PLATFORM)?;
         let deployed = self
-            .block(async { Ok(Bitdefender.deploy(context, &request).await) })
+            .block(async { Ok(engine.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
         match deployed {
             Ok(done) => {
@@ -249,7 +250,7 @@ impl Sender<'_, '_> {
             return planned;
         }
         let root = self.workspace.root().to_path_buf();
-        let recorded = deploy_state::recorded(&root, PLATFORM, tenant)
+        let recorded = deploy_state::recorded(&OsFs, &root, PLATFORM, tenant)
             .iter()
             .filter(|uuid| {
                 crate::commands::validate_live::rule_of(self.workspace, uuid)
