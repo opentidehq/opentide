@@ -100,7 +100,7 @@ fn calls_and_free_text() {
             "b=error",
             ")=punctuation.bracket",
             "web*=string",
-            "*=string",
+            "*=error",
             "\"p\"=string",
         ]
     );

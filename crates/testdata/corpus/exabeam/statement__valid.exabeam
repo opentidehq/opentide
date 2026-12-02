@@ -1,2 +1,2 @@
 # prod:statement valid
-activity_type:"app-login" AND outcome:"fail"
+activity_type:"app-login" AND outcome:"fail" LIMIT 10

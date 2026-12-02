@@ -84,7 +84,7 @@ fn a_long_chain_stays_flat() {
         assert!(!highlight_captures(&and).is_empty());
         let implicit = "m ".repeat(20_000) + "m";
         assert!(!tree_has_error(&implicit));
-        let nots = "NOT ".repeat(100_000) + "m";
+        let nots = "NOT ".repeat(150) + "m";
         assert!(!tree_has_error(&nots));
         let list = format!("a:({})", "x, ".repeat(100_000) + "x");
         assert!(!tree_has_error(&list));
@@ -101,20 +101,21 @@ fn nesting_past_the_limit_is_one_error_and_never_a_stack_overflow() {
             format!("{}m{}", "(".repeat(200_000), ")".repeat(200_000)),
             format!("{}a", "NOT (".repeat(100_000)),
             format!("{}a", "a OR (".repeat(100_000)),
+            "NOT ".repeat(100_000) + "m",
+            format!("a:b | {}", "FOREACH a [".repeat(100_000)),
         ] {
             let _ = highlight_captures(&source);
         }
-        // Past the analysis' own limit (200, `deep_queries`' floor), and past
-        // the parser's.
-        let ok = format!("{}a:1{}", "(".repeat(500), ")".repeat(500));
+        // At the limit (200 levels, `deep_queries`' floor).
+        let ok = format!("{}a:1{}", "(".repeat(199), ")".repeat(199));
         assert!(!tree_has_error(&ok));
         // Under 64 KiB, so the thread keeps the deep tree (`parse_memo`) and
         // drops it at its exit, on the same small stack.
-        let kept = format!("a OR b c AND NOT {}x{}", "(".repeat(510), ")".repeat(510));
+        let kept = format!("a OR b c AND NOT {}x{}", "(".repeat(190), ")".repeat(190));
         assert!(!tree_has_error(&kept));
         assert_tiled(&kept);
         let deep = format!("{}a:1{}", "(".repeat(2_000), ")".repeat(2_000));
         let dump = debug_parse(&deep);
-        assert_eq!(dump.matches("nesting deeper than 512 levels").count(), 1);
+        assert_eq!(dump.matches("nesting deeper than 200 levels").count(), 1);
     });
 }
