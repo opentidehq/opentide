@@ -20,6 +20,7 @@ use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
+use crate::typed::set;
 use crate::{Context, typed};
 
 /// The platform's identifier.
@@ -74,11 +75,6 @@ impl ExabeamRule {
     pub fn has_schedule(&self) -> bool {
         self.body.get("scheduleConfig").is_some()
     }
-}
-
-/// A text the block sets, unless empty.
-fn filled(text: Option<&str>) -> Option<&str> {
-    text.filter(|text| !text.is_empty())
 }
 
 /// The rule's Exabeam block, or the error naming the rule (`block_of`).
@@ -238,7 +234,7 @@ fn condition(sequence: &ExabeamSequence) -> Result<Object, CompileError> {
         return Ok(condition);
     };
     condition.insert("functionType".into(), threshold.function.as_str().into());
-    let column = filled(threshold.field.as_deref());
+    let column = set(threshold.field.as_ref());
     condition.insert(
         "subject".into(),
         if column.is_some() { "field" } else { "event" }.into(),
@@ -257,7 +253,7 @@ fn condition(sequence: &ExabeamSequence) -> Result<Object, CompileError> {
 
 fn sequence(sequence: &ExabeamSequence) -> Result<Json, CompileError> {
     let mut entry = Object::new();
-    if let Some(name) = filled(sequence.name.as_deref()) {
+    if let Some(name) = set(sequence.name.as_ref()) {
         entry.insert("name".into(), name.into());
     }
     entry.insert("query".into(), sequence.query.trim().into());
@@ -287,7 +283,7 @@ fn outcomes(block: &ExabeamConfig, name: &str) -> Json {
         out.insert("recipients".into(), strings(Some(&email.recipients)));
         out.insert(
             "subject".into(),
-            filled(email.subject.as_deref()).unwrap_or(name).into(),
+            set(email.subject.as_ref()).unwrap_or(name).into(),
         );
         out.insert(
             "attachCsv".into(),
@@ -414,7 +410,7 @@ fn body(
         }
     }
     body.insert("suppressConfig".into(), Json::Object(suppress));
-    let minutes = filled(block.delay.as_deref())
+    let minutes = set(block.delay.as_ref())
         .and_then(delay_minutes)
         .filter(|m| *m > 0);
     let mut delay = Object::new();
