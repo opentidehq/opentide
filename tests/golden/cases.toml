@@ -272,6 +272,18 @@ source = "tests/golden/fixtures/deploy-tenants"
 about = "deploy-tenants with every platform but Sysdig disabled: a deploy without --platform sends to the workspace's enabled platforms, Sysdig's stand-in alone, so the `golden/deploy-sysdig` cassette serves it (UC-4.4c)"
 edits = [{ path = ".opentide/configurations/platforms/carbon_black_cloud.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/crowdstrike.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/microsoft_defender.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/elastic.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/harfanglab.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/sentinel.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/sentinel_one.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }, { path = ".opentide/configurations/platforms/splunk.toml", find = "[platform]\nenabled = true\n", replace = "[platform]\nenabled = false\n" }]
 
+[fixtures.deploy-bad-config]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Splunk tenant writes `manual` as a string: a configuration key of the wrong type, which every command that reads the typed configuration refuses at load with `schema_validation`, naming the file and the key (#2494)"
+edits = [{ path = ".opentide/configurations/platforms/splunk.toml", find = "strategies = [\"PREVIEW\", \"RELEASE\"]\n", replace = "strategies = [\"PREVIEW\", \"RELEASE\"]\nmanual = \"no\"\n" }]
+
+[fixtures.deploy-bad-disabled]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` with Splunk disabled and its tenant's `manual` a string: a platform that is off is not read strictly, so a deploy to another platform is not stopped by its file (#2494)"
+edits = [{ path = ".opentide/configurations/platforms/splunk.toml", find = "enabled = true\n", replace = "enabled = false\n" }, { path = ".opentide/configurations/platforms/splunk.toml", find = "strategies = [\"PREVIEW\", \"RELEASE\"]\n", replace = "strategies = [\"PREVIEW\", \"RELEASE\"]\nmanual = \"no\"\n" }]
+
 [fixtures.deploy-bodies]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-bodies"
@@ -2058,6 +2070,32 @@ command = "deploy"
 variant = "dry-run"
 args = ["deploy", "--strategy", "PREVIEW", "--all", "--dry-run"]
 fixtures = ["tide-corpus", "vscode", "fault"]
+
+# #2494: a configuration key of the wrong type is refused when the configuration
+# loads, with one code (`schema_validation`), the file and the key.
+[[case]]
+command = "deploy"
+variant = "bad-config"
+args = ["deploy", "--strategy", "PREVIEW", "--all", "--dry-run"]
+fixtures = ["deploy-bad-config"]
+
+[[case]]
+command = "query"
+variant = "bad-config"
+args = ["query", "--platform", "splunk", "index=main | head 1"]
+fixtures = ["deploy-bad-config"]
+
+[[case]]
+command = "deploy"
+variant = "bad-disabled-platform"
+args = ["deploy", "--strategy", "PREVIEW", "--all", "--dry-run", "--platform", "crowdstrike"]
+fixtures = ["deploy-bad-disabled"]
+
+[[case]]
+command = "validate"
+variant = "bad-config"
+args = ["validate"]
+fixtures = ["deploy-bad-config"]
 
 # UC-3.4 (#826): the deploy plan's CI summary, and its progress events.
 [[case]]

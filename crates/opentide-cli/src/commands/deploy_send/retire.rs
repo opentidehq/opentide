@@ -1,7 +1,6 @@
 //! `--prune`'s retirements: the [`Sender`] methods that delete the rules
 //! whose file is gone, tenant by tenant.
 
-use opentide_compile::Json as CJson;
 use opentide_compile::plan;
 use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
@@ -30,11 +29,8 @@ impl Sender<'_, '_> {
                 tenants.push(&retirement.tenant);
             }
         }
-        let tables: Vec<CJson> =
-            plan::tenants(&self.compile.config.clone(), &PlatformKey::new(platform))
-                .into_iter()
-                .cloned()
-                .collect();
+        let tables: Vec<opentide_compile::config::Tenant> =
+            plan::tenants(self.compile.config, &PlatformKey::new(platform)).to_vec();
         for tenant in tenants {
             // A tenant the platform's own rules stopped: its retirements
             // are not attempted ([`DeployLog::settle`]).

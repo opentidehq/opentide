@@ -59,7 +59,8 @@ fn with_rule<T>(
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", uuid).unwrap();
@@ -87,12 +88,15 @@ fn block_rule(block: &str, top: &str) -> String {
 
 const ONE_SEQUENCE: &str = "    sequences:\n    - query: activity_type:\"app-login\"\n";
 
-fn tenant(test_mode: bool) -> Json {
-    serde_json::from_value::<Json>(serde_json::json!({
-        "name": "exabeam-eu",
-        "setup": {"region": "eu", "test_mode": test_mode},
-    }))
-    .unwrap()
+fn tenant(test_mode: bool) -> opentide_compile::config::Tenant {
+    let table: Json = {
+        serde_json::from_value::<Json>(serde_json::json!({
+            "name": "exabeam-eu",
+            "setup": {"region": "eu", "test_mode": test_mode},
+        }))
+        .unwrap()
+    };
+    opentide_compile::config::Tenant::from_json(&table).unwrap()
 }
 
 fn json(value: &Json) -> serde_json::Value {
@@ -103,7 +107,11 @@ fn keys(value: &Json) -> Vec<String> {
     value.as_object().unwrap().keys().cloned().collect()
 }
 
-fn body(text: &str, strategy: StatusStrategy, tenant: Option<&Json>) -> Json {
+fn body(
+    text: &str,
+    strategy: StatusStrategy,
+    tenant: Option<&opentide_compile::config::Tenant>,
+) -> Json {
     with_rule(text, &uuid_of(text), |cx, rule| {
         compile_rule(cx, rule, strategy, tenant).unwrap().body
     })
@@ -251,7 +259,7 @@ fn severity() {
 #[test]
 fn test_mode_block_then_tenant_then_false() {
     let rule = block_rule(ONE_SEQUENCE, "");
-    let test_mode = |text: &str, tenant: Option<&Json>| {
+    let test_mode = |text: &str, tenant: Option<&opentide_compile::config::Tenant>| {
         body(text, StatusStrategy::Release, tenant)
             .get("testMode")
             .cloned()

@@ -205,6 +205,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
 cargo xtask check-layers
 cargo xtask check-toml-values
+cargo xtask check-node-uses
 cargo xtask check-languages
 cargo xtask cassettes check
 

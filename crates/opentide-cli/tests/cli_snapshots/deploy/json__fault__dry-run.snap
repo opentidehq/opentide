@@ -8,13 +8,10 @@ view: diagnostics (code, severity, file, line, column and counts; a warning's te
 
 ━━━ stdout · json
 findings: 1
-  command_failed | - | - | - | -
+  schema_validation | - | - | - | -
 exit_code: 1
 schema_version: 1
 next_actions[]: 0 items
-warnings[]: 2 items
-warnings[]: 1 rule file(s) in subfolders of objects/rules are not deployed (deploy reads only files directly in objects/rules; see https://github.com/opentidehq/opentide/issues/312): objects/rules/nested/rapid-tunnel-rule-0018.yaml
-warnings[]: 5 object files could not be read: objects/threats/encoded-exfiltration-threat-0030.yaml, objects/rules/covert-implant-rule-0021.yaml, objects/rules/covert-tunnel-rule-0022.yaml, objects/rules/encoded-tunnel-rule-0030.yaml, objects/rules/staged-implant-rule-0006.yaml; opentide validate shows where
 ok: false x1
 status: failed x1
 

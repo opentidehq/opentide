@@ -59,7 +59,8 @@ fn with_rule<T>(
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", uuid).unwrap();
@@ -78,14 +79,17 @@ fn fixture_rule(name: &str) -> (String, String) {
 }
 
 /// The fixture tenant, with `overrides` on its setup.
-fn tenant(overrides: &Value) -> Json {
-    let text = std::fs::read_to_string(fixtures().join("tenant.toml")).unwrap();
-    let document: toml::Value = toml::from_str(&text).unwrap();
-    let mut tenant = serde_json::to_value(&document["tenants"][0]).unwrap();
-    for (key, value) in overrides.as_object().unwrap() {
-        tenant["setup"][key] = value.clone();
-    }
-    serde_json::from_value(tenant).unwrap()
+fn tenant(overrides: &Value) -> opentide_compile::config::Tenant {
+    let table: Json = {
+        let text = std::fs::read_to_string(fixtures().join("tenant.toml")).unwrap();
+        let document: toml::Value = toml::from_str(&text).unwrap();
+        let mut tenant = serde_json::to_value(&document["tenants"][0]).unwrap();
+        for (key, value) in overrides.as_object().unwrap() {
+            tenant["setup"][key] = value.clone();
+        }
+        serde_json::from_value(tenant).unwrap()
+    };
+    opentide_compile::config::Tenant::from_json(&table).unwrap()
 }
 
 /// A rule whose block is a Basic process rule, with `block` over it and
@@ -124,7 +128,7 @@ fn compiled(
     block: &Value,
     top: &Value,
     strategy: StatusStrategy,
-    tenant: Option<&Json>,
+    tenant: Option<&opentide_compile::config::Tenant>,
 ) -> Result<GravityZoneRule, opentide_compile::CompileError> {
     with_rule(block_rule(block, top), UUID, |cx, rule| {
         compile_rule(cx, rule, strategy, tenant)

@@ -15,6 +15,7 @@ use opentide_schema::objects::platform::falco_text::{
     check_position_names, join_lines, substitute_macros,
 };
 
+use crate::config::Tenant;
 use crate::deploy;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
@@ -601,8 +602,8 @@ pub fn strategy(cx: &Context<'_>, rule: &Rule) -> Result<StatusStrategy, Compile
 }
 
 /// The tags a tenant's `setup` adds.
-pub fn tenant_tags(tenant: &Json) -> Vec<String> {
-    deploy::texts(tenant.get("setup").and_then(|setup| setup.get("tags")))
+pub fn tenant_tags(tenant: &Tenant) -> Vec<String> {
+    deploy::texts(tenant.setup.get("tags"))
 }
 
 /// The runtime policies the rule's block names (`policies`), which a deploy
@@ -616,7 +617,7 @@ pub fn block_policies(rule: &Rule) -> Result<Option<Vec<String>>, CompileError> 
 pub fn compile_body(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
     body_of(cx, rule, &config_of(rule)?, tenant)
 }
@@ -626,7 +627,7 @@ fn body_of(
     cx: &Context<'_>,
     rule: &Rule,
     config: &SysdigConfig,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
     let tags = tenant.map(tenant_tags).unwrap_or_default();
     let strategy = status_strategy(cx, config)?;
@@ -639,7 +640,7 @@ fn body_of(
 pub fn compile_deployment(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<SysdigRule, CompileError> {
     let config = config_of(rule)?;
     Ok(SysdigRule {
