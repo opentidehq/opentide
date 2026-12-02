@@ -3,17 +3,20 @@
 //! (microsoft-defender-1.0, Request body). Create and update send the same
 //! body; create adds `id`, the rule's Defender rule id ([`rule_id`]:
 //! `opentide-` and its lowercase canonical `metadata.uuid`, #1886).
-//! A key the block leaves unset is omitted, never sent as `null`, and no
-//! deprecated Graph property is sent, but for the two Graph documents a
-//! default for (`eventGroupingKind` and the incident correlation setting): Graph's update keeps a property the body leaves
-//! out, so those are sent as their defaults and a key removed from the block
-//! returns the rule to them (#1891).
+//! A create omits a key the block leaves unset, never sends `null`, and sends
+//! no deprecated Graph property. Graph's update keeps a property the body
+//! leaves out (#1891), so the update body ([`body_with_warnings`]) sends an
+//! explicit value for each property a key of the block can set: the
+//! documented default or the empty collection. A key removed from the block
+//! returns the rule to it, whether Graph replaces or merges. [`create_body`]
+//! takes those explicit values out again, so a create is what it was.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use opentide_schema::objects::platform::microsoft_defender::{
     ACTIONS, DEVICE_GROUPS, DefenderAlert, DefenderGrouping, Duration, ENTITY_KINDS, Kind,
     MicrosoftDefenderConfig, PLATFORM,
+    required_columns::{DEFENDER_XDR_LOOKBACKS, reads_defender_xdr},
 };
 
 use crate::Context;
@@ -191,19 +194,35 @@ fn mapped(kind: &Kind, items: &[Json]) -> Json {
     )
 }
 
-/// The block's kinds under `key` (`entities` or `actions`), in the table's
-/// order, as Graph objects; `None` when none is set.
-fn kinds(block: &Json, key: &str, table: &[Kind]) -> Option<Json> {
-    let section = block.get(key)?;
+/// The block's kinds under `key` (`entities` or `actions`) as Graph objects:
+/// for an update, every kind of `table`, the unset ones as `[]`, so
+/// a kind removed from the block is cleared on the tenant (#1891).
+///
+/// With `update` false (a create) only the kinds the block sets, and `None`
+/// when it sets none.
+fn kinds_of(block: &Json, key: &str, table: &[Kind], update: bool) -> Option<Json> {
+    let section = block.get(key);
     let mut out = Object::new();
     for kind in table {
-        if let Some(Json::Array(items)) = section.get(kind.key)
-            && !items.is_empty()
-        {
-            out.insert(kind.graph.into(), mapped(kind, items));
-        }
+        let items = match section.and_then(|section| section.get(kind.key)) {
+            Some(Json::Array(items)) if !items.is_empty() => mapped(kind, items),
+            _ if update => Json::Array(Vec::new()),
+            _ => continue,
+        };
+        out.insert(kind.graph.into(), items);
     }
-    (!out.is_empty()).then_some(Json::Object(out))
+    (update || !out.is_empty()).then_some(Json::Object(out))
+}
+
+/// The lookback Defender applies to a rule that runs every `frequency_hours`
+/// and reads Defender XDR data (`DEFENDER_XDR_LOOKBACKS`, from Microsoft's
+/// custom detection docs), as Graph's ISO 8601 duration; `None` for a
+/// frequency the docs name none for.
+fn default_lookback(frequency_hours: u64) -> Option<String> {
+    DEFENDER_XDR_LOOKBACKS
+        .iter()
+        .find(|(every, _)| *every == frequency_hours)
+        .map(|(_, lookback)| format!("PT{lookback}H"))
 }
 
 /// The Graph `status` of a deployment status: `enabled`, or `disabled` for
@@ -274,6 +293,7 @@ fn alert_template(
     rule: &Rule,
     block: &MicrosoftDefenderConfig,
     written: &Json,
+    update: bool,
 ) -> Result<(Object, Warnings), CompileError> {
     let alert: Option<&DefenderAlert> = block.alert.as_ref();
     let mut template = Object::new();
@@ -314,17 +334,18 @@ fn alert_template(
     if let Some(tactics) = tactics {
         template.insert("tactics".into(), tactics);
     }
-    if let Some(mappings) = kinds(written, "entities", &ENTITY_KINDS) {
+    if let Some(mappings) = kinds_of(written, "entities", &ENTITY_KINDS, update) {
         template.insert("entityMappings".into(), mappings);
     }
-    if let Some(details) = alert
+    // Unset is `{}` on an update: one that left it out would keep the
+    // details a removed key set.
+    let details: Object = alert
         .and_then(|alert| alert.custom_details.as_ref())
-        .filter(|details| !details.is_empty())
-    {
-        let details: Object = details
-            .iter()
-            .map(|(name, column)| (name.clone(), Json::from(column.as_str())))
-            .collect();
+        .into_iter()
+        .flatten()
+        .map(|(name, column)| (name.clone(), Json::from(column.as_str())))
+        .collect();
+    if update || !details.is_empty() {
         template.insert("customDetails".into(), Json::Object(details));
     }
     // Unset is `alert_per_event`, the kind Graph documents as the default:
@@ -337,11 +358,29 @@ fn alert_template(
 }
 
 /// The update body `rule` deploys to `tenant` (no `id`), and the warnings it
-/// earned.
+/// earned. Graph's update keeps a property the body leaves out, so every
+/// property the block can set is in it, the unset ones as the documented
+/// default or the empty value (#1891); [`create_body`] drops those.
 pub fn body_with_warnings(
     cx: &Context<'_>,
     rule: &Rule,
     tenant: &str,
+) -> Result<(Json, Warnings), CompileError> {
+    body_of(cx, rule, tenant, true)
+}
+
+/// The body of the create `rule` falls back to when Graph has no rule with
+/// its id (no `id`): [`body_with_warnings`] without the explicit defaults and
+/// empty values, which a create has nothing to reset with (#1891).
+pub fn create_shape(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Json, CompileError> {
+    body_of(cx, rule, tenant, false).map(|(body, _)| body)
+}
+
+fn body_of(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+    update: bool,
 ) -> Result<(Json, Warnings), CompileError> {
     let (block, written) = block_of(rule)?;
     let mut body = Object::new();
@@ -369,33 +408,40 @@ pub fn body_with_warnings(
         "frequency".into(),
         duration(&block.schedule.frequency, "frequency")?.into(),
     );
+    // Unset is the lookback Defender applies to the frequency, but only for
+    // a query that reads Defender XDR data and a frequency the docs name one
+    // for: a rule on Microsoft Sentinel data sets its own, and sending one
+    // would pin what Defender derives. An update that left it out would keep
+    // a removed key's.
     if let Some(lookback) = set(block.schedule.lookback.as_ref()) {
         timing.insert("lookback".into(), duration(lookback, "lookback")?.into());
+    } else if update
+        && reads_defender_xdr(&block.query)
+        && let Some(lookback) = Duration::parse(&block.schedule.frequency)
+            .and_then(Duration::hours)
+            .and_then(default_lookback)
+    {
+        timing.insert("lookback".into(), lookback.into());
     }
     body.insert("schedule".into(), Json::Object(timing));
 
-    let (template, warnings) = alert_template(cx, rule, &block, written)?;
+    let (template, warnings) = alert_template(cx, rule, &block, written, update)?;
     let mut detection = Object::new();
     detection.insert("alertTemplate".into(), Json::Object(template));
-    if let Some(actions) = kinds(written, "actions", &ACTIONS) {
+    if let Some(actions) = kinds_of(written, "actions", &ACTIONS, update) {
         detection.insert("automatedActions".into(), actions);
     }
-    if let Some(scope) = block
+    // Unset is an empty `deviceGroups` on an update, which Graph reads as
+    // every device.
+    let groups: Vec<Json> = block
         .scope
-        .as_ref()
-        .filter(|scope| !scope.device_groups.is_empty())
-    {
+        .iter()
+        .flat_map(|scope| &scope.device_groups)
+        .map(|group| Json::from(group.as_str()))
+        .collect();
+    if update || !groups.is_empty() {
         let mut organizational = Object::new();
-        organizational.insert(
-            "deviceGroups".into(),
-            Json::Array(
-                scope
-                    .device_groups
-                    .iter()
-                    .map(|group| Json::from(group.as_str()))
-                    .collect(),
-            ),
-        );
+        organizational.insert("deviceGroups".into(), Json::Array(groups));
         detection.insert("organizationalScope".into(), Json::Object(organizational));
     }
     // Unset is `false`, Graph's default on create. On update Graph leaves an
@@ -455,7 +501,8 @@ pub fn uuid_of_rule_id(id: &str) -> Option<String> {
     opentide_core::ids::canonical(rest).filter(|canonical| rule_id_of(canonical) == id)
 }
 
-/// The create body: `id` first, then the update `body`.
+/// The create body: `id` first, then `body`, which is [`create_shape`]'s: a
+/// create has nothing to reset, so it leaves unset keys out (#1891).
 pub fn create_body(id: &str, body: &Json) -> Json {
     let mut out = Object::new();
     out.insert("id".into(), id.into());

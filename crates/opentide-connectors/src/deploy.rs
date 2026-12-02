@@ -298,9 +298,13 @@ pub fn microsoft_defender_request(
     } else {
         Operation::Update
     };
+    // What the create it may fall back to sends: no reset values (#1891).
+    let create = opentide_compile::microsoft_defender::create_shape(compile, rule, tenant)
+        .map_err(BuildError::Compile)?;
     Ok(Built {
         warnings: warnings_of(&compiled.1),
-        request: DeployRequest::new(id, operation, body.to_compact().into_bytes()),
+        request: DeployRequest::new(id, operation, body.to_compact().into_bytes())
+            .with_create_body(create.to_compact().into_bytes()),
     })
 }
 
