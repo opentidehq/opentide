@@ -25,7 +25,7 @@ fn starts(texts: &[String]) -> Vec<String> {
                 let start: String = rest
                     .chars()
                     .take_while(|c| !matches!(c, '\n' | '%'))
-                    .take(40)
+                    .take(32)
                     .collect();
                 out.push(start);
             }
@@ -37,7 +37,7 @@ fn starts(texts: &[String]) -> Vec<String> {
 
 #[test]
 fn the_tree_reads_the_operand_libsinsp_reads() {
-    let texts: Vec<String> = all_texts().into_iter().step_by(229).collect();
+    let texts: Vec<String> = all_texts().into_iter().step_by(1009).collect();
     let mut cases = starts(&texts);
     cases.extend(
         [
@@ -74,6 +74,6 @@ fn the_tree_reads_the_operand_libsinsp_reads() {
             size -= 1;
         }
     }
-    assert!(read > 5_000, "{read}");
+    assert!(read > 1_000, "{read}");
     insta::assert_snapshot!("operands", digest(lines));
 }

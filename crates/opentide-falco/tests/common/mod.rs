@@ -57,8 +57,14 @@ pub fn libs() -> Vec<Fixture> {
 /// The `.falco` files under `dir`, subdirectories too, the corpus's
 /// `# prod:` tag line left out.
 pub fn falco_files(dir: &Path, out: &mut Vec<(String, String)>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
+    // In the order of their names: what a directory lists first depends on
+    // the file system, and the recorded digests on the order.
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort();
+    for path in paths {
         if path.is_dir() {
             falco_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "falco") {

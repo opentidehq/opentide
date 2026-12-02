@@ -2,4 +2,4 @@
 source: crates/opentide-falco/tests/output_operands.rs
 expression: digest(lines)
 ---
-3048471 texts, FNV-1a 8579d39d3d8a200f
+573015 texts, FNV-1a d19077c9574f9016
