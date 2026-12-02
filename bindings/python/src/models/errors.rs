@@ -64,7 +64,7 @@ fn message(errors: &[SchemaError]) -> String {
 /// The [`ValidationError`] for `errors`, with `errors()`, `error_count()`
 /// and `title` (abi3 cannot subclass an exception with a Rust class, so they
 /// are attributes of the instance).
-fn raise(py: Python<'_>, title: &str, errors: &[SchemaError]) -> PyErr {
+pub(super) fn raise(py: Python<'_>, title: &str, errors: &[SchemaError]) -> PyErr {
     let build = || -> PyResult<PyErr> {
         let list = PyList::empty(py);
         for error in errors {
@@ -114,3 +114,4 @@ impl<'py> IntoPyObject<'py> for ValidationErrorClass {
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         Ok(py.get_type::<ValidationError>())
     }
+}
