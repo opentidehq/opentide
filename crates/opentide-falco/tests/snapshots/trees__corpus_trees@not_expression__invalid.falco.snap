@@ -3,8 +3,8 @@ source: crates/opentide-falco/tests/trees.rs
 expression: "debug_parse(&body.join(\"\\n\"))"
 input_file: crates/testdata/corpus/falco/not_expression__invalid.falco
 ---
-source_file@0..24
-  and_expression@0..24
+source_file@0..27
+  and_expression@0..27
     comparison@0..16
       field@0..9
         field_name@0..9 "proc.name"
@@ -17,7 +17,11 @@ source_file@0..24
     whitespace@16..17 " "
     and@17..20 "and"
     whitespace@20..21 " "
-    not_expression@21..24
+    not_expression@21..27
       not@21..24 "not"
+      whitespace@24..25 " "
+      parenthesized_expression@25..27
+        (@25..26 "("
+        )@26..27 ")"
 errors:
-24..24: expected a condition
+26..26: expected a condition

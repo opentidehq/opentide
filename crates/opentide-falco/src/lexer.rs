@@ -128,48 +128,69 @@ fn quoted(lex: &mut logos::Lexer<'_, Token>, delimiter: u8) -> bool {
 /// Lexes `source`.
 pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
     UNCLOSED.with(|u| u.set([0; 2]));
-    split_glued_transformers(opentide_parse::lex::<Token>(source, |token, text| {
-        match token {
-            Ok(Token::Whitespace) => K::Whitespace,
-            Ok(Token::QuotedString) => K::QuotedString,
-            Ok(Token::Word) => {
-                if text.ends_with('(') {
-                    K::TransformerName
-                } else if text.contains('.') {
-                    K::FieldName
-                } else {
-                    K::Identifier
+    split_glued_transformers(
+        source,
+        opentide_parse::lex::<Token>(source, |token, text| {
+            match token {
+                Ok(Token::Whitespace) => K::Whitespace,
+                Ok(Token::QuotedString) => K::QuotedString,
+                Ok(Token::Word) => {
+                    if text.ends_with('(') {
+                        K::TransformerName
+                    } else if text.contains('.') {
+                        K::FieldName
+                    } else {
+                        K::Identifier
+                    }
                 }
+                Ok(Token::Number) => K::Number,
+                Ok(Token::LParen) => K::LParen,
+                Ok(Token::RParen) => K::RParen,
+                Ok(Token::LBracket) => K::LBracket,
+                Ok(Token::RBracket) => K::RBracket,
+                Ok(Token::Comma) => K::Comma,
+                Ok(Token::Eq) => K::Eq,
+                Ok(Token::Other) => K::Other,
+                Err(()) => K::ErrorToken,
             }
-            Ok(Token::Number) => K::Number,
-            Ok(Token::LParen) => K::LParen,
-            Ok(Token::RParen) => K::RParen,
-            Ok(Token::LBracket) => K::LBracket,
-            Ok(Token::RBracket) => K::RBracket,
-            Ok(Token::Comma) => K::Comma,
-            Ok(Token::Eq) => K::Eq,
-            Ok(Token::Other) => K::Other,
-            Err(()) => K::ErrorToken,
-        }
-        .raw()
-    }))
+            .raw()
+        }),
+    )
 }
 
-/// A transformer's name that touches a character of a bare string (`{val(`,
-/// `5len(`) is the end of that string and a `(`: the grammar's bare string
-/// stops at `(`, and a transformer's name starts a token.
-fn split_glued_transformers(lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
+/// The operators libsinsp lexes as a prefix of the word that starts where an
+/// operator may stand (`lex_operator_list` without a trailing blank), in its
+/// order: `exists`, then the list operators.
+const PREFIX_OPERATORS: [&str; 4] = ["exists", "intersects", "in", "pmatch"];
+
+/// The cuts the context-free lexer leaves to its caller, where libsinsp's
+/// lexer reads on from the grammar's position:
+///
+/// - a transformer's name that touches a character of a bare string (`{val(`,
+///   `5len(`) is the end of that string and a `(`: the grammar's bare string
+///   stops at `(`, and a transformer's name starts a token. After the
+///   operator `<` or `>` it is a transformer;
+/// - a word right after a field or a transformer starts with the operator it
+///   spells: `inv` is `in` and `v`, `existsand` is `exists` and `and`,
+///   because libsinsp matches `exists` and the list operators as prefixes.
+fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
     let glues = |kind: rowan::SyntaxKind| {
         [K::Other, K::Number, K::LBracket, K::RBracket]
             .map(K::raw)
             .contains(&kind)
     };
+    let text = |l: &Lexeme| {
+        source
+            .get(std::ops::Range::<usize>::from(l.range))
+            .unwrap_or("")
+    };
     let mut out: Vec<Lexeme> = Vec::with_capacity(lexemes.len());
-    for l in lexemes {
+    let mut lexemes = lexemes.into_iter().peekable();
+    while let Some(l) = lexemes.next() {
         let touching = out
             .last()
             .is_some_and(|prev| prev.range.end() == l.range.start() && glues(prev.kind));
-        if l.kind == K::TransformerName.raw() && touching {
+        if l.kind == K::TransformerName.raw() && touching && !after_number_operator(source, &out) {
             let paren = l.range.end() - rowan::TextSize::from(1);
             out.push(Lexeme {
                 kind: K::Identifier.raw(),
@@ -179,11 +200,72 @@ fn split_glued_transformers(lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
                 kind: K::LParen.raw(),
                 range: rowan::TextRange::new(paren, l.range.end()),
             });
+        } else if l.kind == K::Identifier.raw()
+            && out
+                .iter()
+                .rev()
+                .find(|prev| prev.kind != K::Whitespace.raw())
+                .is_some_and(|prev| {
+                    [K::FieldName, K::RBracket, K::RParen]
+                        .map(K::raw)
+                        .contains(&prev.kind)
+                })
+            && let Some(op) = PREFIX_OPERATORS
+                .iter()
+                .find(|op| text(&l).starts_with(**op))
+            && text(&l).len() > op.len()
+        {
+            let cut = l.range.start() + rowan::TextSize::try_from(op.len()).unwrap_or_default();
+            out.push(Lexeme {
+                kind: l.kind,
+                range: rowan::TextRange::new(l.range.start(), cut),
+            });
+            let rest = rowan::TextRange::new(cut, l.range.end());
+            // `inval(`: the operator and a transformer.
+            let paren = lexemes.next_if(|next| {
+                next.kind == K::LParen.raw() && next.range.start() == l.range.end()
+            });
+            match paren {
+                Some(paren)
+                    if TRANSFORMERS.contains(
+                        &source
+                            .get(std::ops::Range::<usize>::from(rest))
+                            .unwrap_or(""),
+                    ) =>
+                {
+                    out.push(Lexeme {
+                        kind: K::TransformerName.raw(),
+                        range: rowan::TextRange::new(cut, paren.range.end()),
+                    });
+                }
+                paren => {
+                    out.push(Lexeme {
+                        kind: l.kind,
+                        range: rest,
+                    });
+                    out.extend(paren);
+                }
+            }
         } else {
             out.push(l);
         }
     }
     out
+}
+
+/// Whether the last lexeme of `out` is a `<` or `>` that stands as an
+/// operator: after blank or a field, not in the middle of a bare string.
+fn after_number_operator(source: &str, out: &[Lexeme]) -> bool {
+    let Some((last, before)) = out.split_last().map(|(l, rest)| (l, rest.last())) else {
+        return false;
+    };
+    let is = |l: &Lexeme, c: &str| source.get(std::ops::Range::<usize>::from(l.range)) == Some(c);
+    (is(last, "<") || is(last, ">"))
+        && before.is_none_or(|before| {
+            [K::Whitespace, K::FieldName, K::RBracket, K::RParen]
+                .map(K::raw)
+                .contains(&before.kind)
+        })
 }
 
 #[cfg(test)]

@@ -9157,9 +9157,10 @@ falco_parse_error error 0:18-0:19 expected blank or '(' after 'and' (libsinsp)
 43..45 operator
 46..47 number
 == corpus/falco/append_fragment__invalid.falco
-falco_unknown_macro warning 0:4-0:7 `not` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_parse_error error 0:14-0:15 expected a string value or a field with a valid transformer: 'val', 'tolower', 'toupper', 'b64', 'basename', 'len', 'join', 'concat', 'getopt' (libsinsp)
 0..3 keyword
-4..7 keyword
+4..13 property
+14..15 operator
 == corpus/falco/append_fragment__valid.falco
 0..3 keyword
 4..7 keyword
@@ -9195,7 +9196,8 @@ falco_no_evttype warning 0:0-0:81 the rule matches 454 event types: narrow it wi
 falco_parse_error error 0:10-0:11 expected a valid field argument: a quoted string or a bare string (libsinsp)
 0..9 property
 9..10 punctuation.bracket
-11..12 string
+11..12 operator
+13..17 string
 == corpus/falco/field__valid.falco
 falco_no_evttype warning 0:0-0:55 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..10 property
@@ -9300,12 +9302,14 @@ falco_parse_error error 0:23-0:24 unexpected token after 'sensitive', expecting 
 30..33 keyword
 34..50 macro
 == corpus/falco/not_expression__invalid.falco
-falco_unknown_macro warning 0:21-0:24 `not` is not a macro of this block or of the Falco default rules; the tenant must define it
+falco_parse_error error 0:26-0:27 expected a '(' token, a field check, or an identifier (libsinsp)
 0..9 property
 10..11 operator
 12..16 string
 17..20 keyword
 21..24 keyword
+25..26 punctuation.bracket
+26..27 punctuation.bracket
 == corpus/falco/not_expression__valid.falco
 falco_no_evttype warning 0:0-0:47 the rule matches 454 event types: narrow it with `evt.type` (a macro such as `spawned_process` or `open_write`). Falco and Sysdig warn: this has a significant performance penalty
 0..3 keyword

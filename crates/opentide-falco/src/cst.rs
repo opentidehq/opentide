@@ -13,7 +13,7 @@
 //! 20,000-term chain is not 20,000 levels deep.
 
 use crate::lexer::lex;
-use crate::parser::MODIFIERS;
+use crate::parser::{MODIFIERS, unescape_str};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Grammar, Input, LastParse, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
@@ -123,6 +123,25 @@ fn at(p: &Parser<'_>, kind: K) -> bool {
     p.nth(0) == kind.raw()
 }
 
+/// A quoted string, when the current token is one. libsinsp unescapes it as
+/// it lexes it and refuses an escape it cannot read (`unescape_str`): that
+/// string is an error in the tree.
+fn quoted(p: &mut Parser<'_>) -> bool {
+    if !p.at(K::QuotedString.raw()) {
+        return false;
+    }
+    let text = p.current_text();
+    match text
+        .contains('\\')
+        .then(|| unescape_str(text.as_bytes()))
+        .and_then(Result::err)
+    {
+        Some(message) => p.err_and_bump(message),
+        None => p.bump(),
+    }
+    true
+}
+
 /// Whether the current token is `kind` and starts at `end`: libsinsp reads
 /// `[` and the operator's second `=` only when nothing comes between.
 fn adjacent(p: &Parser<'_>, end: TextSize, kind: K) -> bool {
@@ -138,8 +157,10 @@ fn end_of_current(p: &Parser<'_>) -> TextSize {
 fn source_file(p: &mut Parser<'_>) {
     let m = p.start();
     if !p.at_eof() {
-        if word(p, "and") || word(p, "or") {
-            // A tuning's condition is a fragment that starts with `and` or `or`.
+        if (word(p, "and") || word(p, "or")) && (blank_follows(p) || paren_touches(p)) {
+            // A tuning's condition is a fragment that starts with `and` or `or`
+            // and a blank or a `(` (`check.rs`'s `leading_bool_op`); `and`
+            // alone is a macro's name, as libsinsp reads it.
             let f = p.start();
             let kw = if word(p, "and") { K::AndKw } else { K::OrKw };
             p.bump_as(kw.raw());
@@ -181,14 +202,29 @@ fn chain(p: &mut Parser<'_>, text: &str, kw: K, node: K, operand: fn(&mut Parser
     m.complete(p, node.raw());
 }
 
+/// Whether the current token is the keyword `not`: libsinsp reads it with a
+/// blank or a `(` right after it, and as a macro's name otherwise (`a and
+/// not` is `a and <the macro not>`).
+fn not_keyword(p: &Parser<'_>) -> bool {
+    word(p, "not") && (blank_follows(p) || paren_touches(p))
+}
+
+/// Whether a `(` touches the end of the current token.
+fn paren_touches(p: &Parser<'_>) -> bool {
+    p.nth(1) == K::LParen.raw()
+        && p.current_range()
+            .zip(p.nth_range(1))
+            .is_some_and(|(this, next)| next.start() == this.end())
+}
+
 /// `not` (any number) then a check, as one node.
 fn unary(p: &mut Parser<'_>) {
-    if !word(p, "not") {
+    if !not_keyword(p) {
         check(p);
         return;
     }
     let m = p.start();
-    while word(p, "not") {
+    while not_keyword(p) {
         p.bump_as(K::NotKw.raw());
     }
     check(p);
@@ -242,6 +278,7 @@ fn comparison(p: &mut Parser<'_>) {
     match operator(p) {
         Operator::Unary => {}
         Operator::Compare(end) => value(p, end),
+        Operator::Number => number_value(p),
         Operator::List => list_value(p, true),
         Operator::Missing => p.error("expected an operator"),
     }
@@ -276,28 +313,53 @@ fn field(p: &mut Parser<'_>) {
     m.complete(p, K::Field.raw());
 }
 
+/// `[` and an argument, a quoted string or a bare string, and `]`, with no
+/// blank between them: libsinsp's `parse_optional_field_arg` lexes each
+/// where the last ended.
 fn field_argument(p: &mut Parser<'_>) {
     let m = p.start();
+    let mut end = end_of_current(p);
     p.bump();
-    if !p.eat(K::QuotedString.raw()) {
+    if touches(p, end) && at(p, K::QuotedString) {
+        end = end_of_current(p);
+        quoted(p);
+    } else {
         let value = p.start();
-        if glue(p, ARGUMENT_STOP) {
-            value.complete(p, K::ArgumentValue.raw());
-        } else {
-            value.abandon(p);
-            p.error("expected a field argument");
+        match touches(p, end).then(|| glue_to(p, ARGUMENT_STOP)).flatten() {
+            Some(after) => {
+                end = after;
+                value.complete(p, K::ArgumentValue.raw());
+            }
+            None => {
+                value.abandon(p);
+                p.error("expected a field argument");
+            }
         }
     }
-    p.expect(K::RBracket.raw(), "missing `]`");
+    if touches(p, end) {
+        p.expect(K::RBracket.raw(), "missing `]`");
+    } else {
+        p.error("missing `]`");
+    }
     m.complete(p, K::FieldArgument.raw());
+}
+
+/// Whether the current token starts at `end`.
+fn touches(p: &Parser<'_>, end: TextSize) -> bool {
+    p.current_range().is_some_and(|r| r.start() == end)
 }
 
 /// A run of tokens that touch, none of them in `stop`: what libsinsp reads as
 /// one bare string. `false` when there is none.
 fn glue(p: &mut Parser<'_>, stop: TokenSet) -> bool {
+    glue_to(p, stop).is_some()
+}
+
+/// [`glue`], and where the string ends.
+fn glue_to(p: &mut Parser<'_>, stop: TokenSet) -> Option<TextSize> {
     let mut end = match p.current_range() {
         Some(r) if !stop.contains(p.nth(0)) => r.start(),
-        _ => return false,
+        _ => return None,
     };
     while let Some(r) = p.current_range() {
         if r.start() != end || stop.contains(p.nth(0)) {
@@ -306,13 +368,15 @@ fn glue(p: &mut Parser<'_>, stop: TokenSet) -> bool {
         end = r.end();
         p.bump();
     }
-    true
+    Some(end)
 }
 
 enum Operator {
     Unary,
-    /// A string or number operator, which ends at the offset.
+    /// A string operator, which ends at the offset.
     Compare(TextSize),
+    /// `<`, `<=`, `>` or `>=`.
+    Number,
     List,
     Missing,
 }
@@ -324,7 +388,12 @@ fn operator(p: &mut Parser<'_>) -> Operator {
     if kind == K::Identifier.raw() {
         let (node, op) = match p.nth_text(0) {
             "exists" => (K::UnaryOperator, Operator::Unary),
+            // libsinsp's `lex_operator_list` reads a word operator only with a
+            // blank after it.
             w if COMPARISON_WORDS.contains(&w) => {
+                if !blank_follows(p) {
+                    return Operator::Missing;
+                }
                 (K::ComparisonOperator, Operator::Compare(end_of_current(p)))
             }
             w if LIST_WORDS.contains(&w) => (K::ListOperator, Operator::List),
@@ -341,6 +410,7 @@ fn operator(p: &mut Parser<'_>) -> Operator {
         return Operator::Missing;
     }
     let bang = text == "!";
+    let number = matches!(text, "<" | ">");
     let m = p.start();
     let mut end = end_of_current(p);
     p.bump();
@@ -356,7 +426,36 @@ fn operator(p: &mut Parser<'_>) -> Operator {
         return Operator::Missing;
     }
     m.complete(p, K::ComparisonOperator.raw());
-    Operator::Compare(end)
+    if number {
+        Operator::Number
+    } else {
+        Operator::Compare(end)
+    }
+}
+
+/// A number operator's right side: one number or a transformer, which is all
+/// libsinsp's `parse_num_value_or_transformer` lexes. What touches a number
+/// is a stray token.
+fn number_value(p: &mut Parser<'_>) {
+    if at(p, K::TransformerName) {
+        call(p);
+    } else if at(p, K::Number) {
+        let m = p.start();
+        p.bump();
+        m.complete(p, K::BareString.raw());
+    } else {
+        p.error("expected a number value or a field with a valid transformer");
+    }
+}
+
+/// Whether a blank (libsinsp's `lex_blank`) follows the current token.
+fn blank_follows(p: &Parser<'_>) -> bool {
+    p.current_range().is_some_and(|r| {
+        p.source()
+            .as_bytes()
+            .get(usize::from(r.end()))
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    })
 }
 
 /// A string operator's right side, the operator ending at `op_end`: a value,
@@ -364,7 +463,7 @@ fn operator(p: &mut Parser<'_>) -> Operator {
 fn value(p: &mut Parser<'_>, op_end: TextSize) {
     if at(p, K::TransformerName) {
         call(p);
-    } else if !p.eat(K::QuotedString.raw()) {
+    } else if !quoted(p) {
         let m = p.start();
         if modifier_follows(p, op_end) {
             p.bump();
@@ -428,7 +527,12 @@ fn list_value(p: &mut Parser<'_>, transformers: bool) {
 fn value_list(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump();
-    if !at(p, K::RParen) {
+    if refused_first_item_closes(p) {
+        // libsinsp's `try_parse_list_expr` catches the failure of the first
+        // item, and `lex_quoted_str` has moved past the string before
+        // `unescape_str` threw: the `)` that touches it closes an empty list.
+        p.bump();
+    } else if !at(p, K::RParen) {
         loop {
             list_item(p);
             if !p.eat(K::Comma.raw()) {
@@ -440,8 +544,20 @@ fn value_list(p: &mut Parser<'_>) {
     m.complete(p, K::ValueList.raw());
 }
 
+/// Whether the current token, a list's first item, is a quoted string whose
+/// escapes libsinsp refuses, and a `)` touches it: no blank, as libsinsp lexes
+/// none between its catch and the `)`.
+fn refused_first_item_closes(p: &Parser<'_>) -> bool {
+    at(p, K::QuotedString)
+        && p.nth(1) == K::RParen.raw()
+        && p.current_range()
+            .zip(p.nth_range(1))
+            .is_some_and(|(this, next)| next.start() == this.end())
+        && unescape_str(p.current_text().as_bytes()).is_err()
+}
+
 fn list_item(p: &mut Parser<'_>) {
-    if p.eat(K::QuotedString.raw()) {
+    if quoted(p) {
         return;
     }
     let m = p.start();
@@ -502,7 +618,8 @@ fn transformer_argument(p: &mut Parser<'_>) {
         _ if is_val(p) => p.err_and_bump(VAL_ONLY_RIGHT),
         k if k == K::TransformerName.raw() => call(p),
         k if k == K::LParen.raw() => transformer_list(p),
-        k if k == K::QuotedString.raw() || k == K::Number.raw() => p.bump(),
+        k if k == K::Number.raw() => p.bump(),
+        k if k == K::QuotedString.raw() => drop(quoted(p)),
         _ => p.err_recover(
             "expected a transformer argument",
             K::set(&[K::Comma, K::RParen]),
@@ -519,7 +636,8 @@ fn transformer_list(p: &mut Parser<'_>) {
                 k if k == K::FieldName.raw() => field(p),
                 _ if is_val(p) => p.err_and_bump(VAL_ONLY_RIGHT),
                 k if k == K::TransformerName.raw() => call(p),
-                k if k == K::QuotedString.raw() || k == K::Number.raw() => p.bump(),
+                k if k == K::Number.raw() => p.bump(),
+                k if k == K::QuotedString.raw() => drop(quoted(p)),
                 _ => p.err_recover("expected a list item", K::set(&[K::Comma, K::RParen])),
             }
             if !p.eat(K::Comma.raw()) {

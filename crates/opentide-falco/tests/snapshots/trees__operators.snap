@@ -1,6 +1,6 @@
 ---
 source: crates/opentide-falco/tests/trees.rs
-expression: "debug_parse(\"a.b <= 1 and a.c != x and a.d == y and a.e > z\")"
+expression: "debug_parse(\"a.b <= 1 and a.c != x and a.d == y and a.e > 2\")"
 ---
 source_file@0..46
   and_expression@0..46
@@ -51,4 +51,4 @@ source_file@0..46
         other@43..44 ">"
       whitespace@44..45 " "
       bare_string@45..46
-        identifier@45..46 "z"
+        number@45..46 "2"

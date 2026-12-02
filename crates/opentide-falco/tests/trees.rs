@@ -26,7 +26,7 @@ fn trees() {
     );
     insta::assert_snapshot!(
         "operators",
-        debug_parse("a.b <= 1 and a.c != x and a.d == y and a.e > z")
+        debug_parse("a.b <= 1 and a.c != x and a.d == y and a.e > 2")
     );
     insta::assert_snapshot!(
         "append_fragment",
