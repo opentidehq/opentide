@@ -427,14 +427,18 @@ impl Prober for GoogleSecops {
 
 impl Deployer for GoogleSecops {
     /// The instance and the credentials, loaded, then the sign-in, once:
-    /// the first rule's requests reuse the token.
+    /// the first rule's requests reuse the token. A failure is the tenant's,
+    /// under Google SecOps's own code when the request that raised it names
+    /// one ([`auth::CREDENTIALS_MISSING`], [`auth::TENANT_UNAUTHORIZED`]).
     fn open<'a>(
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<(), crate::connector::DeployError>> {
-        crate::connector::opening(
-            async move { self.sign_in(cx).await.map_err(ConnectorError::from) },
-        )
+        Box::pin(async move {
+            self.sign_in(cx)
+                .await
+                .map_err(CodedError::into_tenant_failure)
+        })
     }
 
     /// One rule from its plan payload: the `rules.create` body's `text`,

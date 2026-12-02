@@ -37,7 +37,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::error::{ErrorKind, PathSegment, SchemaError};
+use crate::error::{ErrorKind, PathSegment, PydanticType, SchemaError};
 use crate::node::{Document, Entry, Mark, Node, Value};
 use crate::pins::Pins;
 
@@ -167,6 +167,19 @@ impl Context {
         input: &Node,
         context: &[(&str, String)],
     ) {
+        self.error_coded(kind, message, input, context, &[]);
+    }
+
+    /// Reports an error with its `ctx` and the codes a coded
+    /// before-validator found ([`SchemaError::codes`]).
+    pub fn error_coded(
+        &mut self,
+        kind: ErrorKind,
+        message: impl Into<String>,
+        input: &Node,
+        context: &[(&str, String)],
+        codes: &[&'static str],
+    ) {
         if !self.tick() {
             return;
         }
@@ -176,6 +189,7 @@ impl Context {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), value.clone()))
             .collect();
+        error.codes = codes.to_vec();
         self.errors.push(error);
     }
 
@@ -319,7 +333,7 @@ pub fn model_entries<'n>(
         Some(entries)
     } else {
         cx.error_with(
-            ErrorKind::InvalidType("model_type"),
+            ErrorKind::InvalidType(PydanticType::ModelType),
             messages::model_type(class_name),
             node,
             &[("class_name", class_name.to_owned())],
@@ -423,7 +437,7 @@ impl<'n> Fields<'n> {
                     let key = entry.key.value.to_string();
                     cx.at_key(&key, |cx| {
                         cx.error(
-                            ErrorKind::InvalidType("invalid_key"),
+                            ErrorKind::InvalidType(PydanticType::InvalidKey),
                             messages::INVALID_KEY,
                             &entry.key,
                         );
@@ -629,7 +643,7 @@ pub fn union_value<T>(node: &Node, cx: &mut Context, members: &[Member<T>]) -> O
         let shapes: Vec<Shape> = members.iter().map(|member| (member.shape)()).collect();
         let expected = Shape::describe(&shapes);
         cx.error_with(
-            first_kind.unwrap_or(ErrorKind::InvalidType("union_type")),
+            first_kind.unwrap_or(ErrorKind::InvalidType(PydanticType::UnionType)),
             format!("expected {expected}"),
             node,
             &[("expected", expected.clone())],
@@ -648,7 +662,7 @@ impl FromNode for String {
             return Some(text.to_string());
         }
         cx.error(
-            ErrorKind::InvalidType("string_type"),
+            ErrorKind::InvalidType(PydanticType::StringType),
             messages::STRING_TYPE,
             node,
         );
@@ -665,7 +679,11 @@ impl FromNode for i64 {
         if let Value::Int(integer) = node.value {
             return Some(integer);
         }
-        cx.error(ErrorKind::InvalidType("int_type"), messages::INT_TYPE, node);
+        cx.error(
+            ErrorKind::InvalidType(PydanticType::IntType),
+            messages::INT_TYPE,
+            node,
+        );
         None
     }
 
@@ -685,7 +703,7 @@ impl FromNode for f64 {
             Value::Int(integer) => Some(integer as f64),
             _ => {
                 cx.error(
-                    ErrorKind::InvalidType("float_type"),
+                    ErrorKind::InvalidType(PydanticType::FloatType),
                     messages::FLOAT_TYPE,
                     node,
                 );
@@ -705,7 +723,7 @@ impl FromNode for bool {
             return Some(flag);
         }
         cx.error(
-            ErrorKind::InvalidType("bool_type"),
+            ErrorKind::InvalidType(PydanticType::BoolType),
             messages::BOOL_TYPE,
             node,
         );
@@ -744,7 +762,7 @@ impl<T: FromNode> FromNode for Vec<T> {
     fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
         let Value::Seq(items) = &node.value else {
             cx.error(
-                ErrorKind::InvalidType("list_type"),
+                ErrorKind::InvalidType(PydanticType::ListType),
                 messages::LIST_TYPE,
                 node,
             );
@@ -778,7 +796,7 @@ fn string_map<V: FromNode, M: Default>(
 ) -> Option<M> {
     let Value::Map(entries) = &node.value else {
         cx.error(
-            ErrorKind::InvalidType("dict_type"),
+            ErrorKind::InvalidType(PydanticType::DictType),
             messages::DICT_TYPE,
             node,
         );
@@ -937,7 +955,7 @@ mod tests {
         assert_eq!(errors.len(), 1, "{errors:#?}");
         let error = &errors[0];
         assert!(error.path.is_empty(), "{error:#?}");
-        assert_eq!(error.kind, ErrorKind::InvalidType("list_type"));
+        assert_eq!(error.kind, ErrorKind::InvalidType(PydanticType::ListType));
         assert_eq!(
             error.message,
             "expected a list of strings or a list of integers"
@@ -954,12 +972,18 @@ mod tests {
         let errors = union_errors("[1, x]\n");
         assert_eq!(errors.len(), 1, "{errors:#?}");
         assert_eq!(errors[0].path, vec![PathSegment::Index(0)]);
-        assert_eq!(errors[0].kind, ErrorKind::InvalidType("string_type"));
+        assert_eq!(
+            errors[0].kind,
+            ErrorKind::InvalidType(PydanticType::StringType)
+        );
         // The member with the fewest errors is kept.
         let errors = union_errors("[1, 2, x]\n");
         assert_eq!(errors.len(), 1, "{errors:#?}");
         assert_eq!(errors[0].path, vec![PathSegment::Index(2)]);
-        assert_eq!(errors[0].kind, ErrorKind::InvalidType("int_type"));
+        assert_eq!(
+            errors[0].kind,
+            ErrorKind::InvalidType(PydanticType::IntType)
+        );
     }
 
     #[test]

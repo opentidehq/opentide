@@ -645,10 +645,11 @@ The YAML wiring:
 
 - **`platform_field_language`** (`crates/opentide-tide/src/lib.rs`). `PlatformId::Datadog`
   answers `["queries", <index>, "query"]`, as Exabeam answers `["sequences", <index>, "query"]`.
-- **`EMBEDDED_QUERIES`** (`crates/opentide-highlight/src/lib.rs`). This TextMate table lists only
-  fixed key paths, and Exabeam's list-item queries are not in it. Datadog starts the same way:
-  semantic tokens colour its queries, and a list-item TextMate injection for both platforms is a
-  follow-up.
+- **`EMBEDDED_QUERIES` and `EMBEDDED_LIST_QUERIES`** (`crates/opentide-highlight/src/lib.rs`).
+  `EMBEDDED_QUERIES` lists fixed key paths. A query inside a list item (Exabeam's
+  `sequences[].query`, Datadog's `queries[].query`) has no fixed path, so `EMBEDDED_LIST_QUERIES`
+  names the platform, the list key, the query key and the language, and the Tide grammar reads
+  the list's key and the items' dashes (#1919): one mechanism for both platforms.
 - **Conditions and `message` templates are not a language.** They get no tokens in 1.0, as
   Graylog's conditions get none today. Colouring them would need a semantic-token hook in the
   platform model; that is a follow-up for both platforms.

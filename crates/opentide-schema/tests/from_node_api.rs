@@ -12,7 +12,7 @@ use opentide_schema::FromNode;
 use opentide_schema::from_node::{self, Context, Invalid};
 use opentide_schema::node::{self, Entry, Mark, Node, Value};
 use opentide_schema::sample::SampleV1_1;
-use opentide_schema::{ErrorKind, Pins, SchemaError};
+use opentide_schema::{ErrorKind, Pins, PydanticType, SchemaError};
 use std::sync::Arc;
 
 const VALID: &str = "name: n\nuuid: u\nschema: sample::1.1\ndescription: d\nseverity: Low\n";
@@ -45,7 +45,10 @@ fn an_empty_document_is_null_to_the_model() {
     assert!(document.root().is_none());
     let errors = from_node::from_document::<SampleV1_1>(&document).unwrap_err();
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].kind, ErrorKind::InvalidType("model_type"));
+    assert_eq!(
+        errors[0].kind,
+        ErrorKind::InvalidType(PydanticType::ModelType)
+    );
     assert_eq!(
         errors[0].message,
         "Input should be a valid dictionary or instance of SampleV1_1"
@@ -221,7 +224,10 @@ fn an_open_model_takes_unknown_keys() {
     // A key that is not a string is still `invalid_key`; `extra` is not
     // reported.
     assert_eq!(errors.len(), 1, "{errors:#?}");
-    assert_eq!(errors[0].kind, ErrorKind::InvalidType("invalid_key"));
+    assert_eq!(
+        errors[0].kind,
+        ErrorKind::InvalidType(PydanticType::InvalidKey)
+    );
     let document = node::load("name: n\nextra: 1\n").unwrap();
     let open: Open = from_node::from_document(&document).unwrap();
     assert_eq!(open.name, "n");

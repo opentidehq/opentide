@@ -148,6 +148,60 @@ pub fn deploy_http_settings(platform: &str) -> HttpSettings {
     }
 }
 
+/// A tenant and its client: the setup resolved in *mode*
+/// ([`credentials::Mode::Counting`] for a run that sends nothing,
+/// [`credentials::Mode::Required`] for one that reaches the tenant) on
+/// *settings* (the timeout and retries no tenant key sets), and a client built
+/// from them, *env*'s CA bundles and proxies and the run's `--proxy`
+/// (*explicit_proxy*). Every command that reaches a tenant opens it this way.
+///
+/// # Errors
+///
+/// [`ConnectorError::Setup`] for a setup value that cannot be used,
+/// [`ConnectorError::MissingCredential`] for a variable unset in
+/// [`credentials::Mode::Required`], and the client's own refusal (a CA bundle
+/// that cannot be read, a proxy that cannot be parsed).
+pub fn connect(
+    platform: &str,
+    name: &str,
+    setup: &opentide_core::json::Object,
+    env: &Environment,
+    mode: credentials::Mode,
+    settings: &HttpSettings,
+    explicit_proxy: Option<&str>,
+) -> Result<(Tenant, HttpClient), ConnectorError> {
+    let tenant = Tenant::from_setup(platform, name, setup, env, mode, settings)?;
+    let http = HttpClient::new(&tenant.label, &tenant.http, env, explicit_proxy)?;
+    Ok((tenant, http))
+}
+
+/// [`connect`] as a deploy opens a tenant: on the settings
+/// [`deploy_http_settings`] gives *platform* (a plugin's platform the
+/// defaults). `opentide deploy` opens every tenant this way, a built-in
+/// platform's and a plugin's alike.
+///
+/// # Errors
+///
+/// As [`connect`].
+pub fn deploy_connection(
+    platform: &str,
+    name: &str,
+    setup: &opentide_core::json::Object,
+    env: &Environment,
+    mode: credentials::Mode,
+    explicit_proxy: Option<&str>,
+) -> Result<(Tenant, HttpClient), ConnectorError> {
+    connect(
+        platform,
+        name,
+        setup,
+        env,
+        mode,
+        &deploy_http_settings(platform),
+        explicit_proxy,
+    )
+}
+
 /// The built-in platforms with a connector, in the platform table's order
 /// ([`plugin::BUILTIN`]): CrowdStrike,
 /// HarfangLab and Sysdig (UC-4.2a), Microsoft Defender, Elastic and
@@ -270,6 +324,54 @@ mod tests {
             super::deploy_http_settings("sentinel").retry,
             super::sentinel::http_settings(Duration::from_secs(60)).retry
         );
+    }
+
+    #[test]
+    fn a_deploy_connection_takes_the_platforms_deploy_settings_and_the_runs_mode() {
+        let setup = |url: &str| {
+            let mut setup = opentide_core::json::Object::new();
+            setup.insert("url".into(), url.into());
+            setup
+        };
+        let env = super::Environment::from_pairs([("HOST", "https://tenant.example")]);
+        let counting = super::credentials::Mode::Counting;
+        let required = super::credentials::Mode::Required;
+        // A plugin's platform mounts the defaults; a built-in one its pinned
+        // deploy timeout.
+        let (plugin, _) =
+            super::deploy_connection("a_plugin", "lab", &setup("$HOST"), &env, required, None)
+                .expect("a plugin tenant");
+        assert_eq!(plugin.http, super::HttpSettings::default());
+        let (sysdig, _) =
+            super::deploy_connection("sysdig", "lab", &setup("$HOST"), &env, required, None)
+                .expect("a Sysdig tenant");
+        assert_eq!(sysdig.http, super::deploy_http_settings("sysdig"));
+        // `connect` mounts the settings it is given, whatever the platform.
+        let slow = super::HttpSettings {
+            timeout: Duration::from_secs(7),
+            ..super::HttpSettings::default()
+        };
+        let (custom, _) = super::connect(
+            "sysdig",
+            "lab",
+            &setup("$HOST"),
+            &env,
+            required,
+            &slow,
+            None,
+        )
+        .expect("a tenant on its own settings");
+        assert_eq!(custom.http.timeout, Duration::from_secs(7));
+        // An unset variable fails a run that reaches the tenant, and is a
+        // placeholder in one that sends nothing.
+        let unset = setup("$NOT_SET_ANYWHERE");
+        let refused = super::deploy_connection("a_plugin", "lab", &unset, &env, required, None)
+            .expect_err("an unset variable");
+        assert!(matches!(
+            refused,
+            super::ConnectorError::MissingCredential { .. }
+        ));
+        assert!(super::deploy_connection("a_plugin", "lab", &unset, &env, counting, None).is_ok());
     }
 
     #[test]

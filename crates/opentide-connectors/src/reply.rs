@@ -380,6 +380,10 @@ mod tests {
         #[serde(default)]
         strict: Option<Strict>,
         #[serde(default)]
+        internal: Option<Internal>,
+        #[serde(default)]
+        adjacent: Option<Adjacent>,
+        #[serde(default)]
         bytes: Option<serde::de::IgnoredAny>,
         #[serde(default)]
         raw: Member,
@@ -400,6 +404,22 @@ mod tests {
         Counted(i64),
         Pair(i64, i64),
         Named { id: i64, label: Option<String> },
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(tag = "t")]
+    enum Internal {
+        A { x: i64 },
+        B { y: Option<String> },
+        C,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(tag = "t", content = "c")]
+    enum Adjacent {
+        A(i64),
+        B { y: Option<String> },
+        C,
     }
 
     #[derive(Debug, PartialEq, Deserialize)]
@@ -572,6 +592,30 @@ mod tests {
             r#"{"strict":{"id":1}}"#,
             r#"{"strict":{"id":1,"extra":2}}"#,
             r#"{"strict":[1]}"#,
+            r#"{"internal":{"t":"A","x":1}}"#,
+            r#"{"internal":{"t":"B","y":"s"}}"#,
+            r#"{"internal":{"t":"C"}}"#,
+            r#"{"internal":{"t":1}}"#,
+            r#"{"internal":{"t":0,"x":1}}"#,
+            r#"{"internal":{"t":[0,0]}}"#,
+            r#"{"internal":{"t":[1,"n"]}}"#,
+            r#"{"internal":{"t":null}}"#,
+            r#"{"internal":{"t":true,"y":"s"}}"#,
+            r#"{"internal":{"t":1.5}}"#,
+            r#"{"internal":{"x":1}}"#,
+            r#"{"adjacent":{"t":"A","c":5}}"#,
+            r#"{"adjacent":{"t":"B","c":{"y":"s"}}}"#,
+            r#"{"adjacent":{"c":5,"t":"A"}}"#,
+            r#"{"adjacent":{"t":"C"}}"#,
+            r#"{"adjacent":{"t":1,"c":{"y":"s"}}}"#,
+            r#"{"adjacent":{"t":0,"c":5}}"#,
+            r#"{"adjacent":{"t":[1,"n"],"c":{}}}"#,
+            r#"{"adjacent":{"t":"A"}}"#,
+            r#"{"adjacent":{"c":5}}"#,
+            r#"{"adjacent":["A",5]}"#,
+            r#"{"kind":{"0":5}}"#,
+            r#"{"kind":{"1":[1,2]}}"#,
+            r#"{"strict":{"1":1}}"#,
             r#"{"bytes":{"a":[1,2,{"b":null}]}}"#,
             r#"{"raw":null}"#,
             r#"{"raw":[1.50,-0.0,1e300,18446744073709551615,{"z":1,"a":2}]}"#,
@@ -610,6 +654,11 @@ mod tests {
             }
         }
         const KEYS: &[&str] = &[
+            "internal",
+            "adjacent",
+            "t",
+            "c",
+            "y",
             "flag",
             "small",
             "count",
