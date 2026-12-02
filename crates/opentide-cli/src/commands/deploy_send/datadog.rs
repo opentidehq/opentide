@@ -4,7 +4,8 @@
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, Deployer, TenantContext,
 };
-use opentide_connectors::deploy::outcome::{RuleOutcome, settle};
+use opentide_connectors::deploy::outcome::{Applied, Plan, RuleOutcome, keeps, settle};
+use opentide_schema::platforms::PlatformId;
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
@@ -133,25 +134,38 @@ impl Sender<'_, '_> {
         let deployed = self
             .block(async { Ok(datadog.deploy(context, &request).await) })
             .map_err(|error| raised(&error))?;
-        match settle(deployed, stored) {
-            RuleOutcome::Deployed { done, state } => {
+        let refusal = recreate_refusal
+            .as_ref()
+            .map(|refusal| DeployFailure::new(refusal.code, refusal.message.clone()));
+        let plan = Plan {
+            stored,
+            keeps: keeps(PlatformId::Datadog),
+            refusal: refusal.as_ref(),
+        };
+        match settle(deployed, &plan) {
+            RuleOutcome::Done {
+                done,
+                applied,
+                state,
+            } => {
                 self.datadog_done(&rule.uuid, &tenant, &done);
                 // The tenant already held the rule as compiled: nothing was
                 // written (#1711).
-                if done.unchanged() {
+                if applied == Applied::Unchanged {
                     result.action = Some(UNCHANGED.to_owned());
                 }
                 self.apply_state(&mut result, platform, &tenant, state);
                 log.finished(result);
             }
-            RuleOutcome::RuleFailed(error) => {
-                self.datadog_rule_failed(
-                    &mut result,
-                    rule,
-                    &tenant,
-                    &error,
-                    recreate_refusal.as_ref(),
-                );
+            RuleOutcome::RuleFailed { error, state } => {
+                self.apply_state(&mut result, platform, &tenant, state);
+                self.datadog_rule_failed(&mut result, rule, &tenant, &error, None);
+                log.finished(result);
+            }
+            RuleOutcome::Refused { error, state } => {
+                self.apply_state(&mut result, platform, &tenant, state);
+                let refusal = recreate_refusal.as_ref();
+                self.datadog_rule_failed(&mut result, rule, &tenant, &error, refusal);
                 log.finished(result);
             }
             RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
@@ -176,7 +190,7 @@ impl Sender<'_, '_> {
             self.datadog_done(&rule.uuid, tenant, done);
         }
         let failure = &error.failure;
-        match recreate_refusal.filter(|refusal| refusal.code == failure.code) {
+        match recreate_refusal {
             Some(refusal) => {
                 self.report_failure(refusal, &rule.uuid, platform, tenant);
                 result.fail(&refusal.message);

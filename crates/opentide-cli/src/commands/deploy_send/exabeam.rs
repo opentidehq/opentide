@@ -4,7 +4,7 @@
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, Deployer, TenantContext,
 };
-use opentide_connectors::deploy::outcome::{RuleOutcome, settle};
+use opentide_connectors::deploy::outcome::{Plan, RuleOutcome, keeps, settle};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
@@ -102,7 +102,7 @@ impl Sender<'_, '_> {
             self.exabeam_done(&rule.uuid, &rule.name, tenant, done);
         }
         let failure = &error.failure;
-        match recreate_refusal.filter(|refusal| refusal.code == failure.code) {
+        match recreate_refusal {
             Some(refusal) => {
                 self.report_failure(refusal, &rule.uuid, platform, tenant);
                 result.fail(&refusal.message);
@@ -177,21 +177,29 @@ impl Sender<'_, '_> {
         let deployed = self
             .block(async { Ok(exabeam.deploy(context, &request).await) })
             .map_err(|error| raised(&error))?;
-        match settle(deployed, stored) {
-            RuleOutcome::Deployed { done, state } => {
+        let refusal = recreate_refusal
+            .as_ref()
+            .map(|refusal| DeployFailure::new(refusal.code, refusal.message.clone()));
+        let plan = Plan {
+            stored,
+            keeps: keeps(PlatformId::Exabeam),
+            refusal: refusal.as_ref(),
+        };
+        match settle(deployed, &plan) {
+            RuleOutcome::Done { done, state, .. } => {
                 self.exabeam_done(&rule.uuid, &rule.name, &tenant, &done);
                 self.apply_state(&mut result, platform, &tenant, state);
                 log.finished(result);
             }
-            RuleOutcome::RuleFailed(error) => {
-                self.exabeam_rule_failed(
-                    &mut result,
-                    rule,
-                    &tenant,
-                    &error,
-                    recreate_refusal.as_ref(),
-                    object_name,
-                );
+            RuleOutcome::RuleFailed { error, state } => {
+                self.apply_state(&mut result, platform, &tenant, state);
+                self.exabeam_rule_failed(&mut result, rule, &tenant, &error, None, object_name);
+                log.finished(result);
+            }
+            RuleOutcome::Refused { error, state } => {
+                self.apply_state(&mut result, platform, &tenant, state);
+                let refusal = recreate_refusal.as_ref();
+                self.exabeam_rule_failed(&mut result, rule, &tenant, &error, refusal, object_name);
                 log.finished(result);
             }
             RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
