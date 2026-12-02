@@ -103,13 +103,47 @@ mod says {
 }
 
 /// libsinsp's refusal of a text: its message and where its cursor stopped,
-/// byte for byte (`parser::parse`'s `sinsp_exception`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refusal {
-    /// libsinsp's message.
-    pub message: String,
+/// byte for byte (`parser::parse`'s `sinsp_exception`). The message is
+/// written when it is read ([`Refusal::message`]): a parse alone allocates
+/// none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    said: Said,
     /// libsinsp's cursor: the byte offset where it stopped.
-    pub offset: usize,
+    pub(crate) offset: usize,
+}
+
+/// What libsinsp's message says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Said {
+    Words(&'static str),
+    /// `unexpected token after '<last>', expecting 'or', 'and'`.
+    Unexpected(Last),
+    /// What `unescape_str` says of the quoted string at the range.
+    Escape(TextRange),
+}
+
+impl Refusal {
+    /// libsinsp's message, for the text `source` this refusal is of.
+    pub(crate) fn message(&self, source: &str) -> String {
+        match self.said {
+            Said::Words(words) => words.to_owned(),
+            Said::Unexpected(last) => format!(
+                "unexpected token after '{}', expecting 'or', 'and'",
+                last.text(source)
+            ),
+            Said::Escape(range) => unescape_str(piece(source, range).as_bytes())
+                .err()
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// `source[range]`, a token's range: char boundaries.
+fn piece(source: &str, range: TextRange) -> &str {
+    source
+        .get(std::ops::Range::<usize>::from(range))
+        .unwrap_or_default()
 }
 
 /// A tree, its parse, and libsinsp's refusal of the text, if it refuses it.
@@ -152,6 +186,7 @@ pub(crate) fn parse(source: &str) -> Parsed {
         depth: 0,
         groups: 0,
         or_paren: false,
+        stops: source.bytes().any(|b| matches!(b, 11 | 12)),
     };
     source_file(&mut p);
     let refusal = p.refusal.take();
@@ -172,12 +207,36 @@ pub fn debug_parse(source: &str) -> String {
     out
 }
 
+/// Where libsinsp's cursor is as a frame of its descent starts.
+#[derive(Clone, Copy)]
+enum At {
+    /// Past the blanks after the last token read.
+    Cursor,
+    /// At the end of the last token read.
+    End,
+    /// At the end of the current token, which the frame reads first.
+    TokenEnd,
+}
+
 /// libsinsp's last token: a piece of the source, or a quoted string, which
 /// libsinsp keeps unescaped.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Last {
     Plain(TextRange),
     Quoted(TextRange),
+}
+
+impl Last {
+    /// The token's text, as libsinsp keeps it.
+    fn text(self, source: &str) -> std::borrow::Cow<'_, str> {
+        match self {
+            Last::Plain(r) => piece(source, r).into(),
+            Last::Quoted(r) => unescape_str(piece(source, r).as_bytes())
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default()
+                .into(),
+        }
+    }
 }
 
 /// The grammar's parser, and what it follows of libsinsp's: the end of the
@@ -194,6 +253,9 @@ struct P<'i> {
     /// Whether the last `or` chain ended with `or(...)`, after which
     /// libsinsp's `or` loop reads no `and`.
     or_paren: bool,
+    /// Whether the text holds a vertical tab or a form feed, where
+    /// libsinsp's cursor may stop short of a token.
+    stops: bool,
 }
 
 impl<'i> Deref for P<'i> {
@@ -258,6 +320,9 @@ impl P<'_> {
     /// Where libsinsp's cursor stops before the current token (or the end):
     /// at a vertical tab or a form feed, which its `lex_blank` does not read.
     fn blocked(&self) -> Option<usize> {
+        if !self.stops {
+            return None;
+        }
         let next = start_of_current(self);
         let here = self.cursor();
         (here < next).then_some(here)
@@ -265,7 +330,7 @@ impl P<'_> {
 
     /// Records `message` where libsinsp's cursor stops short of the current
     /// token: nothing lexes at a vertical tab or a form feed.
-    fn gate(&mut self, message: &str) {
+    fn gate(&mut self, message: &'static str) {
         if let Some(here) = self.blocked() {
             self.refuse(here, message);
         }
@@ -281,28 +346,13 @@ impl P<'_> {
     }
 
     /// Records libsinsp's failure, unless it failed before.
-    fn refuse(&mut self, offset: usize, message: &str) {
-        if self.refusal.is_none() {
-            self.refusal = Some(Refusal {
-                message: message.to_owned(),
-                offset,
-            });
-        }
+    fn refuse(&mut self, offset: usize, words: &'static str) {
+        self.refuse_saying(offset, Said::Words(words));
     }
 
-    /// The text of libsinsp's last token.
-    fn last_text(&self) -> String {
-        let text = |r: TextRange| {
-            self.tree
-                .source()
-                .get(std::ops::Range::<usize>::from(r))
-                .unwrap_or_default()
-        };
-        match self.last {
-            Last::Plain(r) => text(r).to_owned(),
-            Last::Quoted(r) => unescape_str(text(r).as_bytes())
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default(),
+    fn refuse_saying(&mut self, offset: usize, said: Said) {
+        if self.refusal.is_none() {
+            self.refusal = Some(Refusal { said, offset });
         }
     }
 
@@ -326,19 +376,21 @@ impl P<'_> {
         } else if self.groups > 0 {
             self.refuse(at, says::CLOSE);
         } else {
-            let message = format!(
-                "unexpected token after '{}', expecting 'or', 'and'",
-                self.last_text()
-            );
-            self.refuse(at, &message);
+            let last = self.last;
+            self.refuse_saying(at, Said::Unexpected(last));
         }
     }
 
-    /// Enters a frame of libsinsp's descent (`depth_guard`), its cursor at
-    /// `here`.
-    fn frame(&mut self, here: usize) {
+    /// Enters a frame of libsinsp's descent (`depth_guard`), its cursor
+    /// `at`, found only where the frame fails.
+    fn frame(&mut self, at: At) {
         self.depth += 1;
         if self.depth >= LIBSINSP_MAX_DEPTH {
+            let here = match at {
+                At::Cursor => self.cursor(),
+                At::End => self.end,
+                At::TokenEnd => usize::from(end_of_current(self)),
+            };
             self.refuse(here, says::DEPTH);
         }
     }
@@ -350,8 +402,7 @@ impl P<'_> {
     /// A frame entered and left at once: libsinsp's attempt at a
     /// transformer (`try_parse_transformer_or_val`) where none stands.
     fn probe(&mut self) {
-        let here = self.cursor();
-        self.frame(here);
+        self.frame(At::Cursor);
         self.leave();
     }
 
@@ -397,7 +448,7 @@ fn quoted(p: &mut P<'_>) -> bool {
         .and_then(Result::err)
     {
         Some(message) => {
-            p.refuse(usize::from(range.end()), &message);
+            p.refuse_saying(usize::from(range.end()), Said::Escape(range));
             p.end = usize::from(range.end());
             p.err_and_bump(message);
         }
@@ -480,8 +531,7 @@ fn source_file(p: &mut P<'_>) {
 /// `parse_or`; after `lead`, the condition goes on from libsinsp's loop of
 /// that keyword.
 fn expression(p: &mut P<'_>, lead: Lead) {
-    let here = p.cursor();
-    p.frame(here);
+    p.frame(At::Cursor);
     let m = p.start();
     let mut paren = if lead == Lead::Or {
         after_keyword(p, "or", and_chain)
@@ -507,8 +557,7 @@ fn expression(p: &mut P<'_>, lead: Lead) {
 
 /// `parse_and`.
 fn and_chain(p: &mut P<'_>, lead: Lead) {
-    let here = p.cursor();
-    p.frame(here);
+    p.frame(At::Cursor);
     let m = p.start();
     if lead == Lead::And {
         let _ = after_keyword(p, "and", |p, _| unary(p));
@@ -543,8 +592,14 @@ fn after_keyword(p: &mut P<'_>, kw: &str, operand: fn(&mut P<'_>, Lead)) -> bool
         return true;
     } else {
         let here = p.end;
-        let message = format!("expected blank or '(' after '{kw}'");
-        p.refuse(here, &message);
+        p.refuse(
+            here,
+            if kw == "and" {
+                "expected blank or '(' after 'and'"
+            } else {
+                "expected blank or '(' after 'or'"
+            },
+        );
         operand(p, Lead::None);
     }
     false
@@ -568,8 +623,7 @@ fn paren_touches(p: &Parser<'_>) -> bool {
 /// `parse_not`: `not` (any number) then a check, as one node; `not(` takes
 /// the parentheses alone.
 fn unary(p: &mut P<'_>) {
-    let here = p.cursor();
-    p.frame(here);
+    p.frame(At::Cursor);
     p.gate(says::CHECK);
     if !not_keyword(p) {
         check(p);
@@ -606,8 +660,7 @@ fn unary(p: &mut P<'_>) {
 
 /// `parse_check`.
 fn check(p: &mut P<'_>) {
-    let here = p.cursor();
-    p.frame(here);
+    p.frame(At::Cursor);
     p.gate(says::CHECK);
     match p.nth(0) {
         k if k == K::LParen.raw() => embedded(p),
@@ -646,8 +699,7 @@ fn embedded(p: &mut P<'_>) {
     }
     let m = p.start();
     p.bump();
-    let here = p.end;
-    p.frame(here);
+    p.frame(At::End);
     p.groups += 1;
     expression(p, Lead::None);
     close(p);
@@ -684,8 +736,7 @@ fn comparison(p: &mut P<'_>) {
     let m = p.start();
     if at(p, K::FieldName) {
         // `parse_field_remainder`, once the name is read.
-        let end = usize::from(end_of_current(p));
-        p.frame(end);
+        p.frame(At::TokenEnd);
         field(p);
         p.leave();
     } else if is_val(p) {
@@ -693,20 +744,17 @@ fn comparison(p: &mut P<'_>) {
     } else {
         call(p, Call::Check);
     }
-    let end = p.end;
-    p.frame(end);
+    p.frame(At::End);
     match operator(p) {
         Operator::Unary => {}
         Operator::Compare(end) => value(p, end),
         Operator::Number => {
-            let end = p.end;
-            p.frame(end);
+            p.frame(At::End);
             number_value(p);
             p.leave();
         }
         Operator::List => {
-            let end = p.end;
-            p.frame(end);
+            p.frame(At::End);
             list_value(p, true);
             p.leave();
         }
@@ -939,16 +987,14 @@ fn value(p: &mut P<'_>, op_end: TextSize) {
         p.bump();
         m.complete(p, K::OperatorModifier.raw());
         // `parse_list_value`, past the modifier and its blank.
-        let here = p.cursor();
-        p.frame(here);
+        p.frame(At::Cursor);
         list_value(p, false);
         p.leave();
         return;
     }
     m.abandon(p);
     // `parse_str_value_or_transformer`.
-    let here = p.cursor();
-    p.frame(here);
+    p.frame(At::Cursor);
     if p.blocked().is_some() {
         p.probe();
         p.gate(says::STRING);
@@ -1154,8 +1200,7 @@ fn list_item(p: &mut P<'_>, first: bool) {
     if first {
         list_item_rest(p, first, here);
     } else {
-        let entry = p.end;
-        p.frame(entry);
+        p.frame(At::End);
         p.gate(says::STRING_ITEM);
         list_item_rest(p, first, here);
         p.leave();
@@ -1222,8 +1267,7 @@ fn call(p: &mut P<'_>, place: Call) {
     let value = p.nth_text(0) == "val(";
     if place == Call::Value {
         // `try_parse_transformer_or_val`.
-        let here = p.cursor();
-        p.frame(here);
+        p.frame(At::Cursor);
     }
     let m = p.start();
     p.bump();
@@ -1231,8 +1275,7 @@ fn call(p: &mut P<'_>, place: Call) {
         let here = p.cursor();
         p.gate(says::VAL_FIELD);
         if at(p, K::FieldName) {
-            let end = usize::from(end_of_current(p));
-            p.frame(end);
+            p.frame(At::TokenEnd);
             field(p);
             p.leave();
             p.gate(says::CLOSE_TRANSFORMER);
@@ -1243,18 +1286,16 @@ fn call(p: &mut P<'_>, place: Call) {
     } else {
         // `parse_field_or_transformer_remainder`, its blank read before it
         // but for an argument.
-        let here = if place == Call::Argument {
-            p.end
+        p.frame(if place == Call::Argument {
+            At::End
         } else {
-            p.cursor()
-        };
-        p.frame(here);
+            At::Cursor
+        });
         let mut first = true;
         loop {
             // `parse_field_transformer_arg`.
-            let here = if first { p.cursor() } else { p.end };
+            p.frame(if first { At::Cursor } else { At::End });
             first = false;
-            p.frame(here);
             p.gate(says::TRANSFORMER_ARGUMENT);
             transformer_argument(p);
             p.leave();
@@ -1293,8 +1334,7 @@ fn call(p: &mut P<'_>, place: Call) {
 fn transformer_argument(p: &mut P<'_>) {
     match p.nth(0) {
         k if k == K::FieldName.raw() => {
-            let end = usize::from(end_of_current(p));
-            p.frame(end);
+            p.frame(At::TokenEnd);
             field(p);
             p.leave();
         }
@@ -1327,8 +1367,7 @@ fn transformer_list(p: &mut P<'_>) {
         loop {
             match p.nth(0) {
                 k if k == K::FieldName.raw() => {
-                    let end = usize::from(end_of_current(p));
-                    p.frame(end);
+                    p.frame(At::TokenEnd);
                     field(p);
                     p.leave();
                 }

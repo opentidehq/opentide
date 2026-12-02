@@ -295,8 +295,7 @@ pub fn debug_lower(source: &str) -> Option<parser::Expr> {
 pub fn debug_refusal(source: &str) -> Option<(String, usize)> {
     cst::parse_memo(source)
         .2
-        .as_ref()
-        .map(|r| (r.message.clone(), r.offset))
+        .map(|r| (r.message(source), r.offset))
 }
 
 /// Where the tree of `source` departs from `falco.ungram`, one line each

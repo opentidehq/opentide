@@ -139,7 +139,7 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             .flatten(),
     ) {
         (Some(refusal), _) => Err(parser::ParseError {
-            message: refusal.message.clone(),
+            message: refusal.message(text),
             offset: refusal.offset + prefix.len(),
         }),
         (None, Some(ast)) => Ok(ast),
