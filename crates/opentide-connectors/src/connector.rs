@@ -59,7 +59,15 @@ pub enum Operation {
 /// none. The state is plain data (unwind-safe), so a request that carries it
 /// stays so.
 #[derive(Clone, Default)]
-pub struct TenantState(Option<Arc<dyn Any + Send + Sync + UnwindSafe + RefUnwindSafe>>);
+pub struct TenantState(Option<Shared>);
+
+/// The state, shared and read-only: only a [`RefUnwindSafe`] value is put in
+/// ([`TenantState::of`]), so it is unwind-safe whatever the erased type.
+#[derive(Clone)]
+struct Shared(Arc<dyn Any + Send + Sync>);
+
+impl UnwindSafe for Shared {}
+impl RefUnwindSafe for Shared {}
 
 impl TenantState {
     /// No state: the tenant needs nothing read before its first rule.
@@ -68,13 +76,13 @@ impl TenantState {
     }
 
     /// The state *value*.
-    pub fn of<T: Any + Send + Sync + UnwindSafe + RefUnwindSafe>(value: T) -> Self {
-        Self(Some(Arc::new(value)))
+    pub fn of<T: Any + Send + Sync + RefUnwindSafe>(value: T) -> Self {
+        Self(Some(Shared(Arc::new(value))))
     }
 
     /// The state as a `T`, when it is one.
     pub fn get<T: Any>(&self) -> Option<&T> {
-        self.0.as_deref().and_then(|state| state.downcast_ref())
+        self.0.as_ref().and_then(|state| state.0.downcast_ref())
     }
 }
 
@@ -93,7 +101,7 @@ impl PartialEq for TenantState {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (None, None) => true,
-            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            (Some(left), Some(right)) => Arc::ptr_eq(&left.0, &right.0),
             _ => false,
         }
     }
