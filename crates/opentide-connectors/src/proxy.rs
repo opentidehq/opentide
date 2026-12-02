@@ -189,7 +189,7 @@ fn split_port(entry: &str) -> Option<(&str, u16)> {
 ///
 /// Why the text is not a proxy URL, in words that never repeat any part of
 /// it.
-pub fn parse(proxy: &str) -> Result<url::Url, String> {
+pub fn parse(proxy: &str) -> Result<url::Url, ProxyError> {
     let proxy = proxy.trim();
     let (scheme, rest) = proxy.split_once("://").unwrap_or(("http", proxy));
     // The URL standard ends the authority at the first of these; any `@`
@@ -198,14 +198,27 @@ pub fn parse(proxy: &str) -> Result<url::Url, String> {
         .split_once(['/', '?', '#', '\\'])
         .is_some_and(|(_, after)| after.contains('@'))
     {
-        return Err(
-            "an `@` follows a `/`, `?`, `#` or `\\`: if it ends a user or password, \
-             percent-encode those characters in it (`%2F`, `%3F`, `%23`, `%5C`, and \
-             `%40` for `@`); no path is needed"
-                .to_owned(),
-        );
+        return Err(ProxyError::AtAfterAuthority);
     }
-    url::Url::parse(&format!("{scheme}://{rest}")).map_err(|error| error.to_string())
+    url::Url::parse(&format!("{scheme}://{rest}")).map_err(ProxyError::Url)
+}
+
+/// Why a proxy setting is not a proxy URL ([`parse`]). No variant, and no
+/// text of one, repeats any part of the URL.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProxyError {
+    /// An `@` after the first `/`, `?`, `#` or `\`: a user or password with
+    /// one of them unencoded, or a path.
+    #[error(
+        "an `@` follows a `/`, `?`, `#` or `\\`: if it ends a user or password, \
+         percent-encode those characters in it (`%2F`, `%3F`, `%23`, `%5C`, and \
+         `%40` for `@`); no path is needed"
+    )]
+    AtAfterAuthority,
+    /// The URL parser's refusal, in its own generic words.
+    #[error("{0}")]
+    Url(url::ParseError),
 }
 
 /// *proxy* as `scheme://host[:port]`, without its user and password; `None`
@@ -288,7 +301,9 @@ mod tests {
             "al1ce:Qz7k/Wm4r@proxy:8080",
         ] {
             assert_eq!(redact(proxy), None, "{proxy}");
-            let reason = parse(proxy).unwrap_err();
+            let error = parse(proxy).unwrap_err();
+            assert_eq!(error, ProxyError::AtAfterAuthority, "{proxy}");
+            let reason = error.to_string();
             for fragment in ["al1ce", "Qz7k", "Wm4r", "proxy"] {
                 assert!(!reason.contains(fragment), "{reason}");
             }
@@ -302,7 +317,7 @@ mod tests {
                     matches!(
                         &refused,
                         crate::transport::SetupError::Proxy { reason }
-                            if reason.starts_with("an `@` follows")
+                            if *reason == ProxyError::AtAfterAuthority
                     ),
                     "{refused:?}"
                 );
@@ -362,7 +377,9 @@ mod tests {
 
     #[test]
     fn a_proxy_url_with_an_at_after_its_host_is_refused_naming_both_readings() {
-        let reason = parse("http://proxy.corp:3128/p@th").unwrap_err();
+        let error = parse("http://proxy.corp:3128/p@th").unwrap_err();
+        assert_eq!(error, ProxyError::AtAfterAuthority);
+        let reason = error.to_string();
         assert!(reason.contains("no path is needed"), "{reason}");
         assert!(
             !reason.contains("p@th") && !reason.contains("proxy.corp"),
@@ -390,6 +407,14 @@ mod tests {
 
     #[test]
     fn an_at_after_the_authority_is_refused_in_multi_byte_text() {
+        assert!(matches!(
+            parse("http://host:99999"),
+            Err(ProxyError::Url(url::ParseError::InvalidPort))
+        ));
+        assert_eq!(
+            parse("http://host:99999").unwrap_err().to_string(),
+            "invalid port number"
+        );
         assert!(parse("http://é😀/a@b").is_err());
         assert!(parse("é😀?@").is_err());
         assert!(parse("http://user@proxy.example:8080/é😀").is_ok());

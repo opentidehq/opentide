@@ -92,6 +92,8 @@ impl std::fmt::Display for FieldError {
     }
 }
 
+impl std::error::Error for FieldError {}
+
 /// The value of `key` in `value`, which `shown` names in an error; `null`
 /// counts as missing.
 pub fn need<'j>(value: &'j Json, key: &str, shown: &str) -> Result<&'j Json, FieldError> {
@@ -185,7 +187,11 @@ pub fn unwritable_reason(
 /// in the importer's order, two-space indents with a list indented under its
 /// key, a multi-line string
 /// as a `|` block, and every other scalar on one line, never folded.
-pub fn rule_yaml(document: &Object) -> Result<String, String> {
+///
+/// # Errors
+///
+/// The [`YamlError`] of a document the emitter refuses.
+pub fn rule_yaml(document: &Object) -> Result<String, YamlError> {
     let options = serde_saphyr::ser_options! {
         indent_step: 2,
         compact_list_indent: false,
@@ -193,7 +199,26 @@ pub fn rule_yaml(document: &Object) -> Result<String, String> {
         min_fold_chars: usize::MAX,
     };
     serde_saphyr::to_string_with_options(&Json::Object(document.clone()), options)
-        .map_err(|error| format!("cannot write the rule as YAML: {error}"))
+        .map_err(YamlError)
+}
+
+/// A rule the YAML emitter cannot write.
+#[derive(Debug)]
+pub struct YamlError(
+    /// The emitter's refusal.
+    pub serde_saphyr::SerializeError,
+);
+
+impl std::fmt::Display for YamlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot write the rule as YAML: {}", self.0)
+    }
+}
+
+impl std::error::Error for YamlError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
 }
 
 /// `text` as the content of a YAML block scalar (`|`): every line break
