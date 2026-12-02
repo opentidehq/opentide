@@ -4,8 +4,8 @@
 use opentide_parse::TokenSet;
 
 /// A token of the tree or a node. The grammar reads its tokens from the text
-/// where it expects them ([`crate::parser`]); the pieces of the context-free
-/// lexer ([`crate::lexer::lex`]) are the tokens of the text it does not read.
+/// where it expects them (`parser.rs`); the pieces of the context-free
+/// lexer (`lexer::lex`) are the tokens of the text it does not read.
 /// Tokens come first, so every one fits a [`TokenSet`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
