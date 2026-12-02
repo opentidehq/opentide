@@ -6,7 +6,7 @@ use super::{P, reserved, tabular};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::CompletedMarker;
 
-const NOT_AN_EXPRESSION: &str = "expected an expression";
+const AN_EXPRESSION: &str = "an expression";
 const MATERIALIZE_IN_SCALAR: &str = "`materialize` takes a tabular expression and is not a scalar function; if it is meant as a name, bracket it as ['materialize']";
 
 /// An expression, or an error where one was expected. `false` when the
@@ -16,7 +16,7 @@ pub(super) fn expr(p: &mut P<'_>) -> bool {
         return false;
     }
     if or_expr(p).is_none() {
-        p.error(NOT_AN_EXPRESSION);
+        p.expected(AN_EXPRESSION);
     }
     p.exit();
     true
@@ -52,7 +52,7 @@ fn chain(
     while is_op(p) {
         p.bump();
         if operand(p).is_none() {
-            p.error(NOT_AN_EXPRESSION);
+            p.expected(AN_EXPRESSION);
             break;
         }
     }
@@ -76,7 +76,7 @@ fn not_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     p.bump();
     if comparison(p).is_none() {
-        p.error(NOT_AN_EXPRESSION);
+        p.expected(AN_EXPRESSION);
     }
     Some(p.done(m, K::NOT_EXPR))
 }
@@ -162,7 +162,7 @@ enum Shape {
 
 fn operand_or_error(p: &mut P<'_>, operand: fn(&mut P<'_>) -> Option<CompletedMarker>) {
     if operand(p).is_none() {
-        p.error(NOT_AN_EXPRESSION);
+        p.expected(AN_EXPRESSION);
     }
 }
 
@@ -192,7 +192,7 @@ pub(super) fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     p.bump();
     if primary(p).is_none() {
-        p.error(NOT_AN_EXPRESSION);
+        p.expected(AN_EXPRESSION);
     }
     Some(p.done(m, K::UNARY_EXPR))
 }
@@ -201,7 +201,7 @@ pub(super) fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
 /// operator (a legacy `render … title=` value), or an error.
 pub(super) fn postfix(p: &mut P<'_>) {
     if primary(p).is_none() {
-        p.error(NOT_AN_EXPRESSION);
+        p.expected(AN_EXPRESSION);
     }
 }
 
@@ -308,7 +308,7 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
 /// A range bound of a graph edge, `*1..3`: a signed primary, no operator.
 pub(super) fn graph_bound(p: &mut P<'_>) {
     if unary(p).is_none() {
-        p.error(NOT_AN_EXPRESSION);
+        p.expected(AN_EXPRESSION);
     }
 }
 
@@ -471,7 +471,7 @@ fn json_value(p: &mut P<'_>) {
             }
             p.done(m, K::JSON_SCALAR);
         }
-        _ => p.error("expected a JSON value"),
+        _ => p.expected("a JSON value"),
     }
 }
 

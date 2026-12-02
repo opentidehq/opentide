@@ -14,7 +14,8 @@ use crate::from_node::Context;
 use crate::node::{Node, Value};
 
 use super::criteria::{Criteria, FieldRow, criteria};
-use super::{ACTION_TYPES, NOT_ON_YARA, PROCESS_ACTIONS};
+use super::{ACTION_TYPES, NOT_ON_YARA, PROCESS_ACTIONS, get};
+use crate::objects::platform::field;
 
 /// `bitdefender_rule_kind`.
 pub const RULE_KIND: &str = "bitdefender_rule_kind";
@@ -168,15 +169,6 @@ fn field_path(index: usize) -> Vec<PathSegment> {
     let mut path = criterion_path(index);
     path.push(key("field"));
     path
-}
-
-fn get<'n>(node: &'n Node, name: &str) -> Option<&'n Node> {
-    node.get(name).map(AsRef::as_ref)
-}
-
-/// `raw.get(key)` with a `null` read as absent.
-fn set<'n>(node: &'n Node, name: &str) -> Option<&'n Node> {
-    get(node, name).filter(|value| !matches!(value.value, Value::Null))
 }
 
 /// A string or an integer: a boolean is neither.
@@ -602,12 +594,12 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     }
     let catalogue = criteria();
     let mut found = Vec::new();
-    let detection = set(block, "detection");
-    let yara = set(block, "yara");
+    let detection = field(block, "detection");
+    let yara = field(block, "yara");
     if detection.is_some() == yara.is_some() {
         found.push(Finding::new(RULE_KIND, Vec::new()));
     }
-    if let Some(severity) = set(block, "severity")
+    if let Some(severity) = field(block, "severity")
         && !severity
             .value
             .as_str()
@@ -615,7 +607,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     {
         found.push(Finding::new(SEVERITY, vec![key("severity")]));
     }
-    if let Some(targets) = set(block, "targets")
+    if let Some(targets) = field(block, "targets")
         && !targets_shape_ok(targets)
     {
         found.push(Finding::new(TARGETS_SHAPE, vec![key("targets")]));
@@ -631,7 +623,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     }
     // A signature the YARA engine reads is its: the Bitdefender profile and
     // yara-1.0 codes come from the injection (`opentide_analysis::tide::injection`).
-    if let Some(signature) = yara.and_then(|yara| set(yara, "signature"))
+    if let Some(signature) = yara.and_then(|yara| field(yara, "signature"))
         && signature
             .value
             .as_str()
@@ -645,7 +637,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
     if detection.is_some() != yara.is_some() {
         let is_yara = yara.is_some();
         if (is_yara || target.is_some())
-            && let Some(actions) = set(block, "actions")
+            && let Some(actions) = field(block, "actions")
         {
             found.extend(action_scope_findings(actions, is_yara, target, &fields));
         }

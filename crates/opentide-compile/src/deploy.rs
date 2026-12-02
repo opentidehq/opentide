@@ -254,13 +254,23 @@ pub fn inherited_techniques(
         .map_err(|missing| CompileError::failed(display, &format!("{:?}", missing.0)))
 }
 
-/// The strings of a list.
+/// The strings of a list; nothing for anything else, and the items that are
+/// not strings left out.
 pub fn strings(value: Option<&Json>) -> Vec<String> {
     match value {
         Some(Json::Array(items)) => items
             .iter()
             .filter_map(|item| item.as_str().map(str::to_owned))
             .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The items of a list, each as its text (`Json::to_text`: a string as it is,
+/// anything else as the JSON it is); nothing for anything else than a list.
+pub fn texts(value: Option<&Json>) -> Vec<String> {
+    match value {
+        Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
         _ => Vec::new(),
     }
 }
@@ -289,6 +299,22 @@ fn pick_techniques(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `strings` keeps the strings of a list; `texts` keeps every item, as
+    /// the text a message or a body holds; neither reads anything but a list.
+    #[test]
+    fn strings_and_texts_read_a_list_and_nothing_else() {
+        let list: Json = serde_json::from_str(r#"["a",1,null,true,"é"]"#).unwrap();
+        assert_eq!(strings(Some(&list)), ["a", "é"]);
+        assert_eq!(texts(Some(&list)), ["a", "1", "null", "true", "é"]);
+        for other in [r#""a""#, "1", "null", r#"{"a":"b"}"#] {
+            let value: Json = serde_json::from_str(other).unwrap();
+            assert!(strings(Some(&value)).is_empty(), "{other}");
+            assert!(texts(Some(&value)).is_empty(), "{other}");
+        }
+        assert!(strings(None).is_empty());
+        assert!(texts(None).is_empty());
+    }
 
     /// A switch that is not a boolean is a variant naming the key, and reads
     /// as the message deploy has always given.

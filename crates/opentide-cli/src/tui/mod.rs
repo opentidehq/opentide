@@ -14,7 +14,7 @@
 //!   redacted.
 //! - [`text`], [`detail`], [`panes`]: what it lays out.
 //!
-//! [`commands::tui`](crate::commands::tui) decides whether it can open.
+//! `commands::tui` decides whether it can open.
 
 pub mod actions;
 pub mod app;
