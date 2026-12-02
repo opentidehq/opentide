@@ -635,7 +635,7 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
     // are sets of literals.
     let rewritten = match re2_rewrite(pattern) {
         Ok(p) => p,
-        Err(why) => return Some(why),
+        Err(why) => return Some(why.to_string()),
     };
     // `re2_rewrite` holds the depth to RE2's limit; the `regex` crate's own
     // limit (250) would refuse what RE2 takes.
@@ -659,6 +659,66 @@ const POSIX_CLASSES: [&str; 14] = [
     "space", "upper", "word", "xdigit",
 ];
 
+/// Why RE2 refuses a pattern, before the `regex` crate's parser reads it
+/// ([`re2_rewrite`]). The text is the reference checker's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Re2Refusal {
+    /// A backslash ends the pattern.
+    TrailingBackslash,
+    /// `\Q` inside a character class.
+    QuoteInClass,
+    /// `\1` and the like: RE2 has no back-references.
+    BackReference,
+    /// `\p{`, `\x{` without its `}`.
+    MissingBrace,
+    /// `[[:name:]]` with a name RE2 does not have.
+    PosixClass(String),
+    /// `a*+`.
+    PossessiveQuantifier,
+    /// A repetition of a repetition: the operator that repeats it.
+    BadRepetition(char),
+    /// A count above [`RE2_MAX_REPEAT`].
+    RepetitionTooLarge,
+    /// `(?=`, `(?!`, `(?<=`, `(?<!`.
+    LookAround,
+    /// `(?>`.
+    AtomicGroup,
+    /// A capture group name RE2 does not take.
+    GroupName(String),
+    /// A capture group name used twice.
+    DuplicateGroupName(String),
+    /// Groups nested deeper than [`RE2_MAX_DEPTH`].
+    TooDeep,
+    /// A flag other than `i`, `m`, `s`, `U`.
+    Flag(char),
+}
+
+impl std::fmt::Display for Re2Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TrailingBackslash => f.write_str("trailing backslash at end of expression"),
+            Self::QuoteInClass => f.write_str("\\Q is not an escape inside a class"),
+            Self::BackReference => f.write_str("back-references are not RE2"),
+            Self::MissingBrace => f.write_str("missing } in an escape"),
+            Self::PosixClass(name) => write!(f, "[:{name}:] is not an RE2 character class"),
+            Self::PossessiveQuantifier => f.write_str("possessive quantifiers are not RE2"),
+            Self::BadRepetition(operator) => write!(f, "bad repetition operator: {operator}"),
+            Self::RepetitionTooLarge => write!(
+                f,
+                "bad repetition operator: counts are at most {RE2_MAX_REPEAT}"
+            ),
+            Self::LookAround => f.write_str("look-around is not RE2"),
+            Self::AtomicGroup => f.write_str("atomic groups are not RE2"),
+            Self::GroupName(name) => write!(f, "invalid capture group name `{name}`"),
+            Self::DuplicateGroupName(name) => {
+                write!(f, "duplicate capture group name `{name}`")
+            }
+            Self::TooDeep => write!(f, "nesting deeper than {RE2_MAX_DEPTH}"),
+            Self::Flag(flag) => write!(f, "invalid named capture or flag: {flag}"),
+        }
+    }
+}
+
 /// `pattern` as the `regex` crate's parser reads the same RE2 syntax, or why
 /// RE2 refuses it. The two syntaxes differ where RE2 is looser or stricter:
 ///
@@ -668,7 +728,7 @@ const POSIX_CLASSES: [&str; 14] = [
 /// - `\Q…\E` quotes its text in RE2;
 /// - RE2 refuses a repetition of a repetition (`a**`, `a{2}{3}`), a count
 ///   above 1000, and a flag other than `i`, `m`, `s`, `U`.
-fn re2_rewrite(pattern: &str) -> Result<String, String> {
+fn re2_rewrite(pattern: &str) -> Result<String, Re2Refusal> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len() + 8);
     let mut i = 0;
@@ -682,10 +742,10 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
         let c = chars[i];
         if c == '\\' {
             let Some(&next) = chars.get(i + 1) else {
-                return Err("trailing backslash at end of expression".into());
+                return Err(Re2Refusal::TrailingBackslash);
             };
             if next == 'Q' && class_depth > 0 {
-                return Err("\\Q is not an escape inside a class".into());
+                return Err(Re2Refusal::QuoteInClass);
             }
             if next.is_ascii_digit() {
                 // RE2: `\0`, and `\1`-`\7` before another octal digit, are octal
@@ -703,7 +763,7 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
                     repeated = false;
                     continue;
                 }
-                return Err("back-references are not RE2".into());
+                return Err(Re2Refusal::BackReference);
             }
             if next == 'Q' {
                 // `\Q…\E` (or to the end): every character is literal.
@@ -719,7 +779,7 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
             if matches!(next, 'p' | 'P' | 'x') && chars.get(i + 2) == Some(&'{') {
                 // `\p{Greek}`, `\x{263a}`: the braces belong to the escape.
                 let Some(close) = (i + 3..chars.len()).find(|&j| chars[j] == '}') else {
-                    return Err("missing } in an escape".into());
+                    return Err(Re2Refusal::MissingBrace);
                 };
                 out.extend(&chars[i..=close]);
                 i = close + 1;
@@ -748,7 +808,7 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
                         if name.chars().all(|c| c.is_ascii_lowercase())
                             && !POSIX_CLASSES.contains(&name)
                         {
-                            return Err(format!("[:{name}:] is not an RE2 character class"));
+                            return Err(Re2Refusal::PosixClass(name.to_owned()));
                         }
                         out.extend(&chars[i..end + 2]);
                         i = end + 2;
@@ -788,9 +848,9 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
             '*' | '+' | '?' => {
                 if repeated {
                     if c == '+' {
-                        return Err("possessive quantifiers are not RE2".into());
+                        return Err(Re2Refusal::PossessiveQuantifier);
                     }
-                    return Err(format!("bad repetition operator: {c}"));
+                    return Err(Re2Refusal::BadRepetition(c));
                 }
                 out.push(c);
                 i += 1;
@@ -804,12 +864,10 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
             '{' => {
                 if let Some((end, low, high)) = repetition_at(&chars, i) {
                     if repeated {
-                        return Err("bad repetition operator: {".into());
+                        return Err(Re2Refusal::BadRepetition('{'));
                     }
                     if low > RE2_MAX_REPEAT || high.is_some_and(|h| h > RE2_MAX_REPEAT) {
-                        return Err(format!(
-                            "bad repetition operator: counts are at most {RE2_MAX_REPEAT}"
-                        ));
+                        return Err(Re2Refusal::RepetitionTooLarge);
                     }
                     out.extend(&chars[i..end]);
                     i = end;
@@ -827,10 +885,10 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
             '(' if chars.get(i + 1) == Some(&'?') => {
                 let after: String = chars[i + 2..chars.len().min(i + 4)].iter().collect();
                 if after.starts_with(['=', '!']) || after == "<=" || after == "<!" {
-                    return Err("look-around is not RE2".into());
+                    return Err(Re2Refusal::LookAround);
                 }
                 if after.starts_with('>') {
-                    return Err("atomic groups are not RE2".into());
+                    return Err(Re2Refusal::AtomicGroup);
                 }
                 if after.starts_with('<') || after == "P<" {
                     // A named group: RE2 takes `[A-Za-z0-9_]+`, once each; the
@@ -842,16 +900,16 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
                     if name.is_empty()
                         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                     {
-                        return Err(format!("invalid capture group name `{name}`"));
+                        return Err(Re2Refusal::GroupName(name));
                     }
                     if names.contains(&name) {
-                        return Err(format!("duplicate capture group name `{name}`"));
+                        return Err(Re2Refusal::DuplicateGroupName(name));
                     }
                     out.push_str(&format!("(?P<n_{name}>"));
                     names.push(name);
                     depth += 1;
                     if depth > RE2_MAX_DEPTH {
-                        return Err(format!("nesting deeper than {RE2_MAX_DEPTH}"));
+                        return Err(Re2Refusal::TooDeep);
                     }
                     i = close.map_or(chars.len(), |c| c + 1);
                     repeated = false;
@@ -869,7 +927,7 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
                         .iter()
                         .find(|f| !matches!(f, 'i' | 'm' | 's' | 'U' | '-'))
                 {
-                    return Err(format!("invalid named capture or flag: {bad}"));
+                    return Err(Re2Refusal::Flag(*bad));
                 }
                 if chars.get(j) == Some(&')') {
                     // `(?i)`: flags from here on, not a group.
@@ -880,14 +938,14 @@ fn re2_rewrite(pattern: &str) -> Result<String, String> {
                 }
                 depth += 1;
                 if depth > RE2_MAX_DEPTH {
-                    return Err(format!("nesting deeper than {RE2_MAX_DEPTH}"));
+                    return Err(Re2Refusal::TooDeep);
                 }
                 out.push(c);
             }
             '(' => {
                 depth += 1;
                 if depth > RE2_MAX_DEPTH {
-                    return Err(format!("nesting deeper than {RE2_MAX_DEPTH}"));
+                    return Err(Re2Refusal::TooDeep);
                 }
                 out.push(c);
             }
@@ -2696,6 +2754,91 @@ mod unit {
         assert!(is_datetime("2026-11-01T00:00:00Z"));
         assert!(is_datetime("2026-11-01T00:00:00.123+01:00"));
         assert!(!is_datetime("2026-11-01"));
+    }
+
+    #[test]
+    fn a_re2_refusal_names_its_variant_and_keeps_its_words() {
+        let cases: [(&str, Re2Refusal, &str); 14] = [
+            (
+                "a\\",
+                Re2Refusal::TrailingBackslash,
+                "trailing backslash at end of expression",
+            ),
+            (
+                "[\\Q]",
+                Re2Refusal::QuoteInClass,
+                "\\Q is not an escape inside a class",
+            ),
+            (
+                r"(a)\1",
+                Re2Refusal::BackReference,
+                "back-references are not RE2",
+            ),
+            (
+                r"\p{Greek",
+                Re2Refusal::MissingBrace,
+                "missing } in an escape",
+            ),
+            (
+                "[[:nope:]]",
+                Re2Refusal::PosixClass("nope".into()),
+                "[:nope:] is not an RE2 character class",
+            ),
+            (
+                "a++",
+                Re2Refusal::PossessiveQuantifier,
+                "possessive quantifiers are not RE2",
+            ),
+            (
+                ".**",
+                Re2Refusal::BadRepetition('*'),
+                "bad repetition operator: *",
+            ),
+            (
+                "a{2}{3}",
+                Re2Refusal::BadRepetition('{'),
+                "bad repetition operator: {",
+            ),
+            (
+                "a{1001}",
+                Re2Refusal::RepetitionTooLarge,
+                "bad repetition operator: counts are at most 1000",
+            ),
+            (
+                "foo(?=bar)",
+                Re2Refusal::LookAround,
+                "look-around is not RE2",
+            ),
+            (
+                "(?>a)",
+                Re2Refusal::AtomicGroup,
+                "atomic groups are not RE2",
+            ),
+            (
+                "(?P<a-b>x)",
+                Re2Refusal::GroupName("a-b".into()),
+                "invalid capture group name `a-b`",
+            ),
+            (
+                "(?P<n>a)(?P<n>b)",
+                Re2Refusal::DuplicateGroupName("n".into()),
+                "duplicate capture group name `n`",
+            ),
+            (
+                "(?x)a b",
+                Re2Refusal::Flag('x'),
+                "invalid named capture or flag: x",
+            ),
+        ];
+        for (pattern, variant, words) in cases {
+            let refusal = re2_rewrite(pattern).unwrap_err();
+            assert_eq!(refusal, variant, "{pattern}");
+            assert_eq!(refusal.to_string(), words, "{pattern}");
+            assert_eq!(re2_refusal(pattern).as_deref(), Some(words), "{pattern}");
+        }
+        let deep = "(".repeat(1001);
+        assert_eq!(re2_rewrite(&deep).unwrap_err(), Re2Refusal::TooDeep);
+        assert_eq!(Re2Refusal::TooDeep.to_string(), "nesting deeper than 1000");
     }
 
     #[test]

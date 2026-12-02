@@ -294,6 +294,51 @@ fn elastic_invalid_rfc_block_reports_all_three_codes() {
     assert!(found.contains("`index` set on `type: esql`"), "{found}");
 }
 
+/// #1950: the codes a before-validator found are data on the error
+/// (`SchemaError::codes`, sorted), not only words in its message; every other
+/// error carries none.
+#[test]
+fn a_coded_before_validator_carries_its_codes_as_data() {
+    let block = json!({"enabled": true, "schema": "platform::elastic::1.0", "status": "STAGING",
+        "type": "esql", "language": "kuery", "query": "FROM logs-* | LIMIT 10",
+        "index": ["logs-*"], "suppression": {"duration": "1h"}});
+    let Err(ParseError::Invalid(found)) = parse_platform_config("elastic", &json_node(&block))
+    else {
+        panic!("the block is invalid");
+    };
+    let [error] = found.as_slice() else {
+        panic!("one error: {found:?}");
+    };
+    assert_eq!(
+        error.codes,
+        ["esql_source", "language", "suppression_shape"]
+    );
+    assert_eq!(error.kind, crate::ErrorKind::InvalidValue("value_error"));
+    assert!(error.message.starts_with(
+        "ElasticConfig validation failed with code(s): esql_source, language, suppression_shape"
+    ));
+    // A lone duration is placed at its value and still carries its code.
+    let block = merged(
+        &elastic_base(),
+        &json!({"scheduling": {"lookback": "soon"}}),
+    );
+    let Err(ParseError::Invalid(found)) = parse_platform_config("elastic", &json_node(&block))
+    else {
+        panic!("the block is invalid");
+    };
+    assert_eq!(found[0].codes, ["duration"]);
+    // A field error is not a coded finding.
+    let Err(ParseError::Invalid(found)) =
+        parse_platform_config("elastic", &json_node(&json!({"type": "query"})))
+    else {
+        panic!("the block is invalid");
+    };
+    assert!(
+        found.iter().all(|error| error.codes.is_empty()),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn elastic_language_on_another_type_says_why_and_what_to_do() {
     // E2E-3 (#1729): `language: eql` on a `type: eql` rule was "code(s):

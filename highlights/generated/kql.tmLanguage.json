@@ -1,6 +1,6 @@
 {
   "name": "opentide kql",
-  "opentideHighlightSpec": "0.3.2",
+  "opentideHighlightSpec": "0.3.3",
   "patterns": [
     {
       "comment": "capture:comment",

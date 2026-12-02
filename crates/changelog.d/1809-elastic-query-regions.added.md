@@ -1,0 +1,2 @@
+#### `opentide-highlight`
+- **The Tide YAML grammar embeds Elastic queries** ([opentide#1809](https://github.com/opentidehq/opentide/issues/1809)). `generate_tm_language` for `TideYaml` makes `configurations.elastic.query` a `meta.embedded.block.esql|eql|kuery|lucene` region chosen by the block's `type` and `language` when they come first, and `generate_package_contributions` maps those regions. The public `ELASTIC_QUERY_LANGUAGES` lists the selectors; the event query types read Kibana KQL until `language` says otherwise, as `elastic_query_language` does.

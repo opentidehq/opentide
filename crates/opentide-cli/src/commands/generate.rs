@@ -1396,7 +1396,7 @@ pub(crate) fn phase_outputs(
                     Some(artifact)
                 })
                 .collect();
-            let snippet = snippets(config, &on_disk)?;
+            let snippet = snippets(config, &on_disk).map_err(|error| error.to_string())?;
             Ok(vec![Output::text(at(&snippet.path), snippet.text)])
         }
         // The object vocabularies are built from the index whenever a

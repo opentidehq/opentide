@@ -13,6 +13,7 @@
 use std::time::{Duration, Instant};
 
 use opentide_compile::json::Json;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::answer::Answer;
@@ -22,6 +23,7 @@ use crate::connector::{
     columns_of, flatten, utc_z,
 };
 use crate::error::ConnectorError;
+use crate::reply::{Member, lenient};
 use crate::retry::RetryPolicy;
 use crate::{HttpSettings, Secret};
 
@@ -259,6 +261,40 @@ impl CarbonBlack {
                 answer.text().trim()
             )))),
         }
+    }
+
+    /// A `GET`, `POST` or `PUT` read as the object type `T` the answer is
+    /// (`T::default()` for a 204 and for JSON of another shape), or the
+    /// [`SdkError`] for an error status or a body that is not JSON.
+    async fn read<T>(
+        cx: TenantContext<'_>,
+        org: &Org,
+        method: crate::transport::Method,
+        path: &str,
+        body: Option<&(impl serde::Serialize + ?Sized)>,
+    ) -> Result<Result<T, SdkError>, ConnectorError>
+    where
+        T: serde::de::DeserializeOwned + Default,
+    {
+        let answer = match Self::call(cx, org, method, path, body).await? {
+            Ok(answer) => answer,
+            Err(error) => return Ok(Err(error)),
+        };
+        if answer.status == 204 {
+            return Ok(Ok(T::default()));
+        }
+        Ok(crate::reply::read::<T>(&answer.body).ok_or_else(|| {
+            // `Json`'s refusal, as `Answer::json` words it.
+            let error = serde_json::from_slice::<Json>(&answer.body)
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default();
+            SdkError::Api(format!(
+                "Carbon Black Cloud answered HTTP {} with a body that is not JSON ({error}): {}",
+                answer.status,
+                answer.text().trim()
+            ))
+        }))
     }
 
     /// A `GET` in a deploy: the JSON, or the refusal raised.
@@ -549,7 +585,7 @@ impl CarbonBlack {
         let processes = format!("/api/investigate/v2/orgs/{}/processes", org.key);
         let start = utc_z(request.window.start);
         let end = utc_z(request.window.end);
-        let validated = Self::json(
+        let validated: Validation = Self::read(
             cx,
             &org,
             crate::transport::Method::POST,
@@ -559,13 +595,8 @@ impl CarbonBlack {
             }),
         )
         .await?
-        .map_err(refused)?
-        .unwrap_or(Value::Null);
-        if validated.get("valid").and_then(Value::as_bool) != Some(true) {
-            let message = validated
-                .get("invalid_message")
-                .map(value_str)
-                .unwrap_or_default();
+        .map_err(refused)?;
+        if let Some(message) = rejection(&validated) {
             let sent = serde_json::json!({
                 "time_range": {"start": start, "end": end},
                 "query": request.text,
@@ -584,7 +615,7 @@ impl CarbonBlack {
                 start: &start,
             },
         };
-        let started = Self::json(
+        let started: Started = Self::read(
             cx,
             &org,
             crate::transport::Method::POST,
@@ -592,13 +623,12 @@ impl CarbonBlack {
             Some(&job),
         )
         .await?
-        .map_err(refused)?
-        .unwrap_or(Value::Null);
+        .map_err(refused)?;
         let submitted = Instant::now();
-        let job_id = started.get("job_id").map(value_str).unwrap_or_default();
+        let job_id = job_id_of(&started);
         let results = format!("{processes}/search_jobs/{job_id}/results");
         loop {
-            let status = Self::json(
+            let status: Progress = Self::read(
                 cx,
                 &org,
                 crate::transport::Method::GET,
@@ -606,11 +636,8 @@ impl CarbonBlack {
                 NO_BODY,
             )
             .await?
-            .map_err(refused)?
-            .unwrap_or(Value::Null);
-            let contacted = status.get("contacted").and_then(Value::as_i64).unwrap_or(0);
-            let completed = status.get("completed").and_then(Value::as_i64).unwrap_or(0);
-            let message = status.get("message").map(value_str).unwrap_or_default();
+            .map_err(refused)?;
+            let (contacted, completed, message) = progress_of(&status);
             if message.contains("No data available") {
                 break;
             }
@@ -649,7 +676,7 @@ impl CarbonBlack {
             .await?
             .map_err(refused)?;
             // A page that is not JSON is an error, never an empty page (#1142).
-            let Some(body) = page.json() else {
+            let Some(body) = page.read::<Page>() else {
                 return Err(ConnectorError::Answer {
                     platform: PLATFORM.into(),
                     tenant: cx.tenant.label.tenant.clone(),
@@ -662,14 +689,7 @@ impl CarbonBlack {
                     ),
                 });
             };
-            let total = match body.get("num_available") {
-                Some(Json::Int(total)) => usize::try_from(*total).unwrap_or(0),
-                _ => 0,
-            };
-            let items = match body.get("results") {
-                Some(Json::Array(items)) => items.clone(),
-                _ => Vec::new(),
-            };
+            let (total, items) = page_of(&body);
             if items.is_empty() && current < total {
                 break;
             }
@@ -709,7 +729,7 @@ impl CarbonBlack {
     ) -> Result<LiveCheck, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         let org = Org::of(cx)?;
-        let answer = Self::json(
+        let answer: Result<Validation, SdkError> = Self::read(
             cx,
             &org,
             crate::transport::Method::POST,
@@ -723,7 +743,7 @@ impl CarbonBlack {
         )
         .await?;
         let validated = match answer {
-            Ok(value) => value.unwrap_or(Value::Null),
+            Ok(validated) => validated,
             Err(SdkError::Unauthorized(text)) => {
                 return Err(ConnectorError::authentication(PLATFORM, &tenant, text));
             }
@@ -742,7 +762,7 @@ impl CarbonBlack {
                 });
             }
         };
-        if validated.get("valid").and_then(Value::as_bool) != Some(true) {
+        if rejection(&validated).is_some() {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
@@ -752,6 +772,84 @@ impl CarbonBlack {
         }
         Ok(LiveCheck::default())
     }
+}
+
+/// What `search_validation` answers: whether the query is `valid`, else
+/// why not.
+#[derive(Default, Deserialize)]
+struct Validation {
+    #[serde(default, deserialize_with = "lenient")]
+    valid: Option<bool>,
+    #[serde(default)]
+    invalid_message: Member<Value>,
+}
+
+/// What `search_jobs` answers: the id of the job it started.
+#[derive(Default, Deserialize)]
+struct Started {
+    #[serde(default)]
+    job_id: Member<Value>,
+}
+
+/// What a search job's results answer with `rows=0`: how far it is.
+#[derive(Default, Deserialize)]
+struct Progress {
+    #[serde(default, deserialize_with = "lenient")]
+    contacted: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    completed: Option<i64>,
+    #[serde(default)]
+    message: Member<Value>,
+}
+
+/// A page of a search job's results.
+#[derive(Default, Deserialize)]
+struct Page {
+    #[serde(default)]
+    num_available: Member,
+    #[serde(default, deserialize_with = "lenient")]
+    results: Vec<Json>,
+}
+
+/// Why a `search_validation` answer refuses the query (its `invalid_message`
+/// as text, empty when it names none), or `None` when it accepts it.
+fn rejection(validated: &Validation) -> Option<String> {
+    if validated.valid == Some(true) {
+        return None;
+    }
+    Some(
+        validated
+            .invalid_message
+            .get()
+            .map(value_str)
+            .unwrap_or_default(),
+    )
+}
+
+/// The id of the search job a `search_jobs` answer started, as text.
+fn job_id_of(started: &Started) -> String {
+    started.job_id.get().map(value_str).unwrap_or_default()
+}
+
+/// A search job's progress: the processes `contacted` and `completed` (0 when
+/// they are no integer), and the `message` as text.
+fn progress_of(status: &Progress) -> (i64, i64, String) {
+    let message = status.message.get().map(value_str).unwrap_or_default();
+    (
+        status.contacted.unwrap_or(0),
+        status.completed.unwrap_or(0),
+        message,
+    )
+}
+
+/// A page of a search's results: how many are `num_available` (0 when it is no
+/// non-negative integer), and the page's `results`.
+fn page_of(page: &Page) -> (usize, Vec<Json>) {
+    let total = match page.num_available.get() {
+        Some(Json::Int(total)) => usize::try_from(*total).unwrap_or(0),
+        _ => 0,
+    };
+    (total, page.results.clone())
 }
 
 /// A JSON value as text: a string as it is, anything else as its JSON.
@@ -911,6 +1009,209 @@ mod tests {
     // The bodies' bytes, keys in the sorted order the `serde_json::Map`s that
     // built them before wrote: the cassettes compare JSON bodies as data, so
     // these pin the order.
+    /// An answer read as the object type `T`, as a process search reads it.
+    fn read<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
+        crate::reply::read(text.as_bytes()).unwrap()
+    }
+
+    /// What is not JSON is `Json`'s to say, as `Answer::json` has it: a syntax
+    /// error reads the same whatever it reads into, and a body `Json` refuses
+    /// (a number out of range, a lone surrogate, nesting past the depth) is
+    /// not JSON to `read`, never an empty answer (#1142).
+    #[test]
+    fn a_body_that_is_not_json_says_what_serde_says_of_it() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for body in [
+            "",
+            "<html>",
+            r#"{"a":1} x"#,
+            "{",
+            r#"{"a":}"#,
+            "nul",
+            "\u{feff}{}",
+            r#"{"a":1e999}"#,
+            r#"{"a":"\ud800"}"#,
+            r#"{"valid":true,"x":1e999}"#,
+            r#"{"results":[1e999],"num_available":1}"#,
+            deep.as_str(),
+        ] {
+            let json = serde_json::from_slice::<Json>(body.as_bytes())
+                .unwrap_err()
+                .to_string();
+            let value = serde_json::from_slice::<Value>(body.as_bytes())
+                .unwrap_err()
+                .to_string();
+            assert_eq!(json, value, "{body:?}");
+            assert!(
+                crate::reply::read::<Page>(body.as_bytes()).is_none(),
+                "{body:?}"
+            );
+            assert!(
+                crate::reply::read::<Validation>(body.as_bytes()).is_none(),
+                "{body:?}"
+            );
+        }
+    }
+
+    /// A key given twice is read as `Json` and `Value` read it: the last one.
+    #[test]
+    fn a_repeated_key_is_the_last_one() {
+        assert_eq!(rejection(&read(r#"{"valid":false,"valid":true}"#)), None);
+        assert_eq!(
+            rejection(&read(
+                r#"{"valid":true,"valid":false,"invalid_message":"a","invalid_message":"b"}"#
+            ))
+            .as_deref(),
+            Some("b")
+        );
+        assert_eq!(job_id_of(&read(r#"{"job_id":"a","job_id":"b"}"#)), "b");
+        let (contacted, completed, _) =
+            progress_of(&read(r#"{"contacted":5,"contacted":6,"completed":3}"#));
+        assert_eq!((contacted, completed), (6, 3));
+        let (total, items) = page_of(&read(
+            r#"{"num_available":1,"num_available":2,"results":[1],"results":[]}"#,
+        ));
+        assert_eq!((total, items.len()), (2, 0));
+        let (total, items) = page_of(&read(r#"{"num_available":2,"results":[],"results":[1,2]}"#));
+        assert_eq!((total, items.len()), (2, 2));
+    }
+
+    #[test]
+    fn a_query_is_accepted_only_by_a_valid_that_is_true() {
+        assert_eq!(rejection(&read(r#"{"valid":true}"#)), None);
+        assert_eq!(
+            rejection(&read(r#"{"valid":true,"invalid_message":"x"}"#)),
+            None
+        );
+        for (answer, message) in [
+            (
+                r#"{"valid":false,"invalid_message":"bad term"}"#,
+                "bad term",
+            ),
+            (r#"{"valid":false}"#, ""),
+            (r#"{"valid":false,"invalid_message":null}"#, "null"),
+            (r#"{"valid":false,"invalid_message":7}"#, "7"),
+            (
+                r#"{"valid":false,"invalid_message":["a",{"z":1,"b":2}]}"#,
+                r#"["a",{"b":2,"z":1}]"#,
+            ),
+            (r#"{"valid":"true","invalid_message":"m"}"#, "m"),
+            (r#"{"valid":1,"invalid_message":"m"}"#, "m"),
+            (r#"{"valid":null}"#, ""),
+            (r#"{}"#, ""),
+            ("[]", ""),
+            ("null", ""),
+            ("true", ""),
+        ] {
+            assert_eq!(
+                rejection(&read(answer)).as_deref(),
+                Some(message),
+                "{answer}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_job_id_is_text_of_any_type() {
+        for (answer, expected) in [
+            (r#"{"job_id":"abc-1"}"#, "abc-1"),
+            (r#"{"job_id":7}"#, "7"),
+            (r#"{"job_id":null}"#, "null"),
+            (r#"{"job_id":["a"]}"#, r#"["a"]"#),
+            (r#"{"job_id":""}"#, ""),
+            (r#"{}"#, ""),
+            ("[]", ""),
+            ("null", ""),
+        ] {
+            assert_eq!(job_id_of(&read(answer)), expected, "{answer}");
+        }
+    }
+
+    #[test]
+    fn a_jobs_progress_counts_the_integers_it_names() {
+        for (answer, expected) in [
+            (
+                r#"{"contacted":4,"completed":3,"message":"working"}"#,
+                (4, 3, "working"),
+            ),
+            (
+                r#"{"contacted":4,"completed":4,"message":"No data available"}"#,
+                (4, 4, "No data available"),
+            ),
+            (r#"{"contacted":"4","completed":4.0}"#, (0, 0, "")),
+            (
+                r#"{"contacted":4.5,"completed":null,"message":null}"#,
+                (0, 0, "null"),
+            ),
+            (
+                r#"{"contacted":-1,"completed":9223372036854775807}"#,
+                (-1, i64::MAX, ""),
+            ),
+            (r#"{"contacted":18446744073709551615}"#, (0, 0, "")),
+            (r#"{"message":["a"]}"#, (0, 0, r#"["a"]"#)),
+            (r#"{"message":7}"#, (0, 0, "7")),
+            ("{}", (0, 0, "")),
+            ("[1]", (0, 0, "")),
+            ("null", (0, 0, "")),
+        ] {
+            let (contacted, completed, message) = progress_of(&read(answer));
+            assert_eq!(
+                (contacted, completed, message.as_str()),
+                expected,
+                "{answer}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_is_its_results_and_the_integer_total() {
+        let page = |text: &str| {
+            let (total, items) = page_of(&read(text));
+            (
+                total,
+                items.iter().map(Json::to_compact).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            page(r#"{"num_available":12,"results":[{"b":1,"a":2},3,null,"x"]}"#),
+            (
+                12,
+                vec![
+                    r#"{"b":1,"a":2}"#.to_owned(),
+                    "3".to_owned(),
+                    "null".to_owned(),
+                    r#""x""#.to_owned()
+                ]
+            )
+        );
+        for (total, expected) in [
+            ("0", 0),
+            ("-3", 0),
+            ("1.5", 0),
+            (r#""12""#, 0),
+            ("null", 0),
+            ("[12]", 0),
+            ("18446744073709551615", 0),
+            ("9007199254740993", 9_007_199_254_740_993),
+        ] {
+            assert_eq!(
+                page(&format!(r#"{{"num_available":{total}}}"#)).0,
+                expected,
+                "{total}"
+            );
+        }
+        for results in ["{}", r#""x""#, "null", "7", "true"] {
+            assert_eq!(
+                page(&format!(r#"{{"num_available":2,"results":{results}}}"#)),
+                (2, Vec::new()),
+                "{results}"
+            );
+        }
+        for body in ["[]", "null", "7", r#""x""#] {
+            assert_eq!(page(body), (0, Vec::new()), "{body}");
+        }
+    }
+
     #[test]
     fn a_new_report_is_sent_with_its_keys_sorted() {
         let ioc = serde_json::json!({

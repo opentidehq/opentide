@@ -17,7 +17,7 @@ use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
 use opentide_parse::SyntaxError;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// An analysis on the new parser.
@@ -692,6 +692,8 @@ fn tabular_parameters(definition: &ast::FunctionDefinition) -> Vec<String> {
 
 /// Whether a `union` has `isfuzzy=true`.
 fn is_fuzzy_union(union: &ast::UnionOperator) -> bool {
+    #[cfg(test)]
+    tests::count_union_read();
     union.operator_options().any(|option| {
         let name = option.name().map(|t| t.text().to_ascii_lowercase());
         let value = option
@@ -736,6 +738,11 @@ fn tables(
     // and the node at each depth of the path to the current one.
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut path: Vec<usize> = Vec::new();
+    // Whether each `union` asked about is fuzzy, by its index: reading its
+    // options for each leg made `n` legs quadratic (#2402: `operator_options`
+    // walks all of the union's children), and legs with unions between them
+    // defeat a single remembered answer.
+    let mut fuzzy_union: HashMap<usize, bool> = HashMap::new();
     for (index, (node, &depth)) in nodes.iter().zip(depths).enumerate() {
         while open.last().is_some_and(|&(at, _)| at >= depth) {
             open.pop();
@@ -754,13 +761,16 @@ fn tables(
                 }
             }
             K::TABLE_REF => {
-                let parent = depth
-                    .checked_sub(1)
-                    .and_then(|d| path.get(d))
-                    .map(|&i| &nodes[i]);
-                let fuzzy = parent
-                    .and_then(|p| with_ast(p, |u: ast::UnionOperator| is_fuzzy_union(&u)))
-                    .unwrap_or(false);
+                let parent_index = depth.checked_sub(1).and_then(|d| path.get(d)).copied();
+                let parent = parent_index.map(|i| &nodes[i]);
+                let fuzzy = match (parent_index, parent) {
+                    (Some(at), Some(p)) if ast::UnionOperator::can_cast(p.kind()) => {
+                        *fuzzy_union.entry(at).or_insert_with(|| {
+                            with_ast(p, |u: ast::UnionOperator| is_fuzzy_union(&u)).unwrap_or(false)
+                        })
+                    }
+                    _ => false,
+                };
                 // Another database's table (`database("d").T`) is not this
                 // workspace's to check.
                 let elsewhere = parent.is_some_and(|p| ast::QualifiedTable::can_cast(p.kind()));
@@ -802,6 +812,8 @@ mod tests {
     }
 
     thread_local! {
+        /// The times a `union`'s options were read on this thread (#2402).
+        static UNION_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// The elements `analyze`'s walk visited on this thread.
         pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
@@ -843,6 +855,41 @@ mod tests {
         assert!(matches!(hir, Hir::ControlCommand { .. }), "{hir:?}");
         assert!(yielded < all, "{yielded} of {all} nodes");
         assert_eq!(format!("{:?}", lower(&root, source)), format!("{hir:?}"));
+    }
+
+    pub(super) fn count_union_read() {
+        UNION_READS.set(UNION_READS.get() + 1);
+    }
+
+    /// A `union`'s options are read once, not once per leg (#2402): a work
+    /// count, not a clock. The reads were one per leg, each walking all the
+    /// union's children.
+    #[test]
+    fn a_union_reads_its_options_once() {
+        let reads = |n: usize| {
+            let source = format!("union {}", vec!["SecurityEvent"; n].join(", "));
+            let catalog = Catalog::for_workspace(Dialect::Sentinel, &source);
+            let before = UNION_READS.get();
+            let _ = analyze(&source, &catalog);
+            UNION_READS.get() - before
+        };
+        assert_eq!((reads(10), reads(400)), (1, 1));
+        // Legs with unions between them: one read for each union.
+        let alternating = |n: usize| {
+            let legs = ["SecurityEvent", "(union SecurityEvent)"];
+            let source = format!("union {}", legs.repeat(n).join(", "));
+            let catalog = Catalog::for_workspace(Dialect::Sentinel, &source);
+            let before = UNION_READS.get();
+            let _ = analyze(&source, &catalog);
+            UNION_READS.get() - before
+        };
+        assert_eq!((alternating(10), alternating(100)), (11, 101));
+        // Two unions, one read each.
+        let source = "union A1, A2, A3 | union isfuzzy=true B1, B2";
+        let catalog = Catalog::for_workspace(Dialect::Sentinel, source);
+        let before = UNION_READS.get();
+        let _ = analyze(source, &catalog);
+        assert_eq!(UNION_READS.get() - before, 2);
     }
 
     /// The scopes of `tables` hold each tabular parameter once, however many

@@ -327,10 +327,36 @@ pub fn schema_id_from_template_filename(filename: &str) -> Option<String> {
     Some(format!("{}::{major}.{minor}", parts[0]))
 }
 
+/// A template the `generate snippets` phase needs and `templates` lacks.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SnippetsError {
+    /// A core object family's template.
+    #[error("Missing core {family} template for snippets: {path}")]
+    CoreTemplate {
+        /// The object family (`rule`).
+        family: String,
+        /// Where its template is expected.
+        path: String,
+    },
+    /// An enabled platform's template.
+    #[error("Missing platform {platform} template for snippets: {path}")]
+    PlatformTemplate {
+        /// The platform (`splunk`).
+        platform: String,
+        /// Where its template is expected.
+        path: String,
+    },
+}
+
 /// The `generate snippets` phase, from the templates as `templates` wrote
 /// them (`templates`: path and text of each template file there is).
 /// `Ok(None)` names the template a snippet needs that is missing.
-pub fn snippets(config: &Node, templates: &[Artifact]) -> Result<Artifact, String> {
+///
+/// # Errors
+///
+/// [`SnippetsError`] names the first template that is missing.
+pub fn snippets(config: &Node, templates: &[Artifact]) -> Result<Artifact, SnippetsError> {
     let settings = Settings::of(config);
     let find = |path: &str| {
         let key = normal(path);
@@ -351,16 +377,21 @@ pub fn snippets(config: &Node, templates: &[Artifact]) -> Result<Artifact, Strin
             .and_then(|(_, value)| value.clone())
             .unwrap_or_else(|| family.clone());
         let path = join(&settings.templates_dir, file);
-        let text = find(&path)
-            .ok_or_else(|| format!("Missing core {family} template for snippets: {path}"))?;
+        let Some(text) = find(&path) else {
+            return Err(SnippetsError::CoreTemplate {
+                family: family.clone(),
+                path,
+            });
+        };
         let (title, entry) = core_snippet(family, &full_name, text);
         document.insert(title, entry);
     }
     for (platform, name) in enabled_platforms(config) {
         let dir = join(&settings.templates_dir, PLATFORM_TEMPLATES_DIR);
         let path = join(&dir, &platform_template_name(&platform));
-        let text = find(&path)
-            .ok_or_else(|| format!("Missing platform {platform} template for snippets: {path}"))?;
+        let Some(text) = find(&path) else {
+            return Err(SnippetsError::PlatformTemplate { platform, path });
+        };
         let (title, entry) = platform_snippet(&platform, &name, text);
         document.insert(title, entry);
     }
@@ -528,8 +559,16 @@ enabled = true
     #[test]
     fn a_snippet_without_its_template_is_an_error() {
         let tree = config(PLATFORMS);
+        let missing = snippets(&tree, &[]).unwrap_err();
         assert_eq!(
-            snippets(&tree, &[]).unwrap_err(),
+            missing,
+            SnippetsError::PlatformTemplate {
+                platform: "sentinel".into(),
+                path: ".opentide/templates/platforms/sentinel.template.yaml".into(),
+            }
+        );
+        assert_eq!(
+            missing.to_string(),
             "Missing platform sentinel template for snippets: \
              .opentide/templates/platforms/sentinel.template.yaml"
         );
@@ -537,8 +576,16 @@ enabled = true
             "[paths.metaschemas]\nrule = \"rule\"\n\
              [paths.artifacts.templates]\nrule = \"rule.template.yaml\"\n",
         );
+        let missing = snippets(&tree, &[]).unwrap_err();
         assert_eq!(
-            snippets(&tree, &[]).unwrap_err(),
+            missing,
+            SnippetsError::CoreTemplate {
+                family: "rule".into(),
+                path: ".opentide/templates/rule.template.yaml".into(),
+            }
+        );
+        assert_eq!(
+            missing.to_string(),
             "Missing core rule template for snippets: .opentide/templates/rule.template.yaml"
         );
     }

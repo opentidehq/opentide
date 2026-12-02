@@ -43,8 +43,8 @@ cargo nextest run --profile fast -p opentide-kql
 
 ADR 0017's tests: `tests/lexer_corpus.rs`, `tests/parser_corpus.rs`, `tests/ast_conformance.rs`,
 `tests/parser_depth.rs` (the nesting limit of each construct on a 1 MB stack),
-`tests/long_runs.rs` (`n` against `4n` on long and broken queries; a `union` of many legs is
-quadratic, #2402), `tests/keywords.rs` and `tests/trees.rs` (a
+`tests/long_runs.rs` (`n` against `4n` on long and broken queries, a `union` of many legs
+included, #2402), `tests/keywords.rs` and `tests/trees.rs` (a
 snapshot per corpus file and external rule, `tests/snapshots/`).
 `tests/oracle_probes.rs` holds the recorded verdicts of Microsoft's own KQL parser;
 `scripts/engine/ci-oracle.sh` re-runs that oracle where its reference is installed. The crate's

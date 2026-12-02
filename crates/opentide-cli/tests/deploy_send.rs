@@ -3376,7 +3376,9 @@ fn a_google_secops_deploy_sends_the_body_its_dry_run_shows() {
         ws.path(),
         "google_secops",
         &env,
-        &opentide_connectors::builtin(),
+        &opentide_connectors::builtin_with(&opentide_connectors::Environment::from_pairs(
+            env.iter(),
+        )),
         0,
     );
     rt.block_on(server.verify());
@@ -3655,6 +3657,81 @@ fn graylog_does_not_create_again_a_lost_definition_and_stops_on_a_refused_token(
         err.contains("· skipped   First rule") && err.contains("not attempted: tenant lab failed"),
         "{err}"
     );
+}
+
+/// A tenant whose version read fails stops there, with each rule `not
+/// attempted`, and the log names the failure by the code and the reason the
+/// read has always had (#1954): a refused token (401), a user without the permission
+/// (403), a version below 6.3 and any other refusal (500).
+#[test]
+fn a_graylog_version_read_that_fails_stops_the_tenant_with_its_own_code() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let cases: [(wiremock::ResponseTemplate, &str, &str); 4] = [
+        (
+            wiremock::ResponseTemplate::new(401),
+            "graylog_tenant_unauthenticated",
+            "graylog_tenant_unauthorized: tenant lab refused the access token: HTTP 401",
+        ),
+        (
+            wiremock::ResponseTemplate::new(403)
+                .set_body_json(serde_json::json!({"type": "ApiError", "message": "no"})),
+            "graylog_forbidden",
+            "GET /api/system was refused (HTTP 403)",
+        ),
+        (
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"version": "6.2.9"})),
+            "graylog_version_unsupported",
+            "graylog_version_unsupported: tenant lab runs Graylog \"6.2.9\"",
+        ),
+        (
+            wiremock::ResponseTemplate::new(500)
+                .set_body_json(serde_json::json!({"type": "ApiError", "message": "down"})),
+            "graylog_request_failed",
+            "GET /api/system",
+        ),
+    ];
+    for (answer, code_logged, reason) in cases {
+        let server = rt.block_on(wiremock::MockServer::start());
+        rt.block_on(
+            wiremock::Mock::given(method("GET"))
+                .and(path("/api/system"))
+                .respond_with(answer)
+                .expect(1)
+                .mount(&server),
+        );
+        let setup = format!("url = \"{}\"\ntoken = \"$GRAYLOG_TOKEN\"\n", server.uri());
+        let ws = workspace(
+            "graylog",
+            "lab",
+            &setup,
+            &[(
+                "a.yaml",
+                rule(
+                    "First rule",
+                    "00000000-0000-4000-8099-000000000141",
+                    "A.",
+                    &graylog_block("STAGING", "EventID:1"),
+                ),
+            )],
+        );
+        let (code, err) = graylog_deploy(ws.path());
+        // Nothing but the version was asked of the tenant.
+        rt.block_on(server.verify());
+        assert_eq!(code, 1, "{code_logged}: {err}");
+        assert!(
+            err.contains(&format!("code: {code_logged}")),
+            "{code_logged}: {err}"
+        );
+        assert!(err.contains(reason), "{code_logged}: {err}");
+        assert!(!err.contains("✗ failed"), "{code_logged}: {err}");
+        assert!(
+            err.contains("· skipped   First rule")
+                && err.contains("not attempted: tenant lab failed"),
+            "{code_logged}: {err}"
+        );
+    }
 }
 
 /// An Elastic rule block of `status`, on `logs-*`, with `extra` lines.
@@ -6797,7 +6874,9 @@ fn a_secops_tenant_signed_in_but_unreachable_fails_before_any_rule() {
         ws.path(),
         "google_secops",
         &env,
-        &opentide_connectors::builtin(),
+        &opentide_connectors::builtin_with(&opentide_connectors::Environment::from_pairs(
+            env.iter(),
+        )),
         0,
     );
     rt.block_on(server.verify());

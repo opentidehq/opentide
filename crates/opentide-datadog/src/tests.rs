@@ -434,6 +434,19 @@ fn unknown_attribute_is_a_hint() {
     assert!(search("source:okta").is_empty());
 }
 
+/// The catalogs serve completion and hover, never a finding: an attribute no catalog lists is
+/// usually one the log's own JSON or a team's pipeline sets (#1919).
+#[test]
+fn an_attribute_no_catalog_lists_is_not_reported() {
+    for query in [
+        "source:nginx @http.stauts_code:500",
+        "source:adyen @notificationItems.NotificationRequestItem.success:false",
+        "@made_up.thing:x",
+    ] {
+        assert!(search(query).is_empty(), "{query}: {:?}", search(query));
+    }
+}
+
 #[test]
 fn the_documented_examples_are_clean() {
     for clean in [
