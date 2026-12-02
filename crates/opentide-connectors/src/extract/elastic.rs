@@ -1180,7 +1180,7 @@ mod tests {
         );
         let loaded = opentide_schema::node::load(&text).unwrap();
         assert_eq!(
-            Json::from_node(loaded.root().unwrap()),
+            Json::from_node(loaded.root_node().unwrap()),
             Json::Object(document)
         );
     }

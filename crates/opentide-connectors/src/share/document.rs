@@ -85,7 +85,7 @@ pub fn load(raw: &[u8], path: Option<PathBuf>) -> TideDocument {
     let Ok(document) = opentide_schema::node::load(&text) else {
         return TideDocument::failed(text, path, "yaml");
     };
-    match document.root().map(|root| Json::from_node(root)) {
+    match document.root_node().map(Json::from_node) {
         Some(Json::Object(body)) => TideDocument {
             text,
             body,

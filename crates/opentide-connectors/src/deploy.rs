@@ -689,7 +689,7 @@ mod tests {
             "name: Rule\nmetadata:\n  uuid: {UUID}\nconfigurations:\n  crowdstrike:\n    query: q\n"
         );
         let document = opentide_schema::node::load(&text).unwrap();
-        opentide_compile::Rule::new(document.root().unwrap(), None)
+        opentide_compile::Rule::new(document.root_node().unwrap(), None)
     }
 
     #[test]

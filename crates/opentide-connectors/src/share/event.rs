@@ -11,7 +11,7 @@ use crate::misp::{
     GALAXY_ACTOR, GALAXY_ATTACK, GalaxyCluster, Kind, Misp, MispCallError, OPENTIDE_TEMPLATE_UUID,
 };
 use opentide_compile::json::{Json, Object};
-use opentide_schema::node::Value;
+use opentide_schema::tree::Value;
 
 use super::document::TideDocument;
 
@@ -55,11 +55,11 @@ fn vocab_misp(field: &str) -> &'static BTreeMap<String, String> {
         let Ok(document) = opentide_schema::configuration::toml::parse(text()) else {
             return mapping;
         };
-        if let Some(Value::Seq(keys)) = document.get("keys").map(|keys| &keys.value) {
+        if let Some(Value::Seq(keys)) = document.node().get("keys").map(|keys| keys.value()) {
             for entry in keys {
                 if let (Some(Value::Str(name)), Some(Value::Str(tag))) = (
-                    entry.get("name").map(|node| &node.value),
-                    entry.get("misp").map(|node| &node.value),
+                    entry.get("name").map(|node| node.value()),
+                    entry.get("misp").map(|node| node.value()),
                 ) {
                     mapping.insert(name.to_string(), tag.to_string());
                 }
