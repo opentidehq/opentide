@@ -188,13 +188,20 @@ impl Workspace {
     ///
     /// [`Error::Usage`] when `options` has no strategy (`usage_missing_option`),
     /// or a strategy the configured statuses refuse or a `platform` that
-    /// `opentide deploy --platform` refuses (`usage_invalid_choice`).
+    /// `opentide deploy --platform` refuses (`usage_invalid_choice`);
+    /// [`Error::Configuration`] (`schema_validation`) when a configuration
+    /// file holds a key of the wrong type, naming the file and the key.
     pub fn deploy_plan(&self, options: &DeployPlanOptions) -> Result<DeployPlan, Error> {
         let ws = self.inner();
         if let Some(platform) = &options.platform {
             crate::workspace::known_platform(platform)?;
         }
-        let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved);
+        let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved).map_err(
+            |error| Error::Configuration {
+                code: error.code(),
+                message: error.to_string(),
+            },
+        )?;
         let request = Request {
             strategies: options
                 .strategies

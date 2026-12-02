@@ -1104,6 +1104,8 @@ fn platform_cards(resolved: &Node, rules: &[(String, &Node)], env: &Env) -> Vec<
                     .iter()
                     .map(|item| scalar_text(&item.value).to_uppercase())
                     .collect(),
+                // `strategies = "PREVIEW"`: the one strategy.
+                Some(one @ Value::Str(_)) => vec![scalar_text(one).to_uppercase()],
                 _ => Vec::new(),
             };
             let manual = matches!(

@@ -11,6 +11,7 @@ use opentide_schema::objects::platform::harfanglab::{
 };
 
 use crate::Context;
+use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
@@ -132,7 +133,7 @@ fn sigma(
     rule: &Rule,
     block: &HarfangLabConfig,
     sigma: &HarfangLabSigma,
-    tenant: &Json,
+    tenant: &Tenant,
 ) -> Result<Json, CompileError> {
     let mut settings = common(block, rule);
     let mut enabled = true;
@@ -237,7 +238,7 @@ fn indented(lines: &mut Vec<String>, text: &str) {
 }
 
 /// The YARA file body (`YaraRule`, `overwrite` true).
-fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &Json) -> Json {
+fn yara(rule: &Rule, block: &HarfangLabConfig, yara: &HarfangLabYara, tenant: &Tenant) -> Json {
     let settings = common(block, rule);
     // The signature form: the author's YARA text, verbatim (harfanglab-1.0
     // 1.2, Deploy), with `\n` line endings and one trailing newline.
@@ -418,7 +419,7 @@ pub fn request_body(kind: Kind, rule: Option<&Json>) -> Json {
 /// (`PUT .../SigmaRule/<uuid>/`) or the YARA file (`POST .../YaraFile/`), by
 /// the block's own kind, a delete for a DELETION status, or none when the
 /// block has neither kind.
-pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Vec<Write>, CompileError> {
+pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Write>, CompileError> {
     let Some(block) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Ok(Vec::new());
     };
@@ -492,7 +493,12 @@ mod tests {
     fn yara_body(rule: &Rule) -> Json {
         let block: HarfangLabConfig =
             typed::read_block(rule.block(PLATFORM).unwrap(), PLATFORM, DISPLAY).unwrap();
-        yara(rule, &block, block.yara.as_ref().unwrap(), &Json::Null)
+        yara(
+            rule,
+            &block,
+            block.yara.as_ref().unwrap(),
+            &Tenant::default(),
+        )
     }
 
     #[test]

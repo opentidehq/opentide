@@ -98,7 +98,7 @@ fn request(status: &str) -> Result<(String, Operation, Object), Failed> {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )?;
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index
@@ -108,7 +108,6 @@ fn request(status: &str) -> Result<(String, Operation, Object), Failed> {
     let rule = Rule::new(root, None);
     let tenant = opentide_compile::deploy::tenants(&cx, &PlatformKey::new(compile::PLATFORM))
         .first()
-        .copied()
         .ok_or("no Splunk tenant")?;
     // The rule's schedule is its own cron: no time is drawn.
     let clock = compile::Clock {

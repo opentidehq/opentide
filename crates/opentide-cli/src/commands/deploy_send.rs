@@ -23,7 +23,6 @@ use std::time::Instant;
 
 use super::interrupt::watched;
 use indexmap::IndexMap;
-use opentide_compile::Json as CJson;
 use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
@@ -341,20 +340,16 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Sent {
 
 /// The batch that opens `tenant` (one of `tables`) for its retirements: no
 /// rule of its own.
-fn tenant_batch(tables: &[CJson], tenant: &str) -> Batch {
+fn tenant_batch(tables: &[opentide_compile::config::Tenant], tenant: &str) -> Batch {
     let table = tables
         .iter()
-        .find(|table| opentide_compile::deploy::tenant_name(table) == tenant)
+        .find(|table| table.name == tenant)
         .cloned()
-        .unwrap_or(CJson::Null);
+        .unwrap_or_default();
     Batch {
         tenant: Configured {
             name: tenant.to_owned(),
-            setup: table
-                .get("setup")
-                .and_then(CJson::as_object)
-                .cloned()
-                .unwrap_or_default(),
+            setup: table.setup.as_object().cloned().unwrap_or_default(),
         },
         table,
         rules: Vec::new(),
@@ -849,11 +844,10 @@ impl<'c> Sender<'_, 'c> {
 
     /// The tenants' batches of *uuids*.
     fn batches(&self, platform: &str, uuids: &[String]) -> Result<Vec<Batch>, Raised> {
-        let tables = plan::tenants(&self.compile.config.clone(), &PlatformKey::new(platform))
-            .into_iter()
-            .cloned()
-            .collect::<Vec<CJson>>();
-        let refs: Vec<&CJson> = tables.iter().collect();
+        let refs: Vec<&opentide_compile::config::Tenant> =
+            plan::tenants(self.compile.config, &PlatformKey::new(platform))
+                .iter()
+                .collect();
         batches(
             platform,
             uuids,
@@ -1408,7 +1402,7 @@ impl<'c> Sender<'_, 'c> {
         &mut self,
         kind: StatePlatform,
         platform: &str,
-        table: &CJson,
+        table: &opentide_compile::config::Tenant,
         tenant: &str,
         context: TenantContext<'_>,
         deployer: &dyn Deployer,

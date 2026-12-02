@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-bad-config/bad-config
+---
+args: opentide --json deploy --strategy PREVIEW --all --dry-run
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "deploy",
+  "duration_ms": 0,
+  "error": "platforms/splunk.toml: tenants.0.manual: invalid type: string \"no\", expected a boolean",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "schema_validation",
+    "crash_log": null,
+    "message": "platforms/splunk.toml: tenants.0.manual: invalid type: string \"no\", expected a boolean",
+    "suggestion": null
+  },
+  "message": "platforms/splunk.toml: tenants.0.manual: invalid type: string \"no\", expected a boolean",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

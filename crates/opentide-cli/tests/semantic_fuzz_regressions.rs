@@ -72,7 +72,8 @@ fn run(data: &[u8]) -> Option<(Validation, Outcome)> {
     let owned = opentide_compile::Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let request = Request {
         strategies: vec!["PREVIEW".to_owned(), "RELEASE".to_owned()],
         all: true,

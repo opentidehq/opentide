@@ -17,6 +17,7 @@ use opentide_schema::objects::platform::bitdefender::{
 
 use crate::Context;
 use crate::compiler::{self, Compiler};
+use crate::config::Tenant;
 use crate::deploy::{Action, setup, texts};
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
@@ -438,7 +439,7 @@ fn block_targets(block: &BitdefenderConfig) -> Option<Json> {
 /// Whether the tenant's GravityZone accepts the rules' automatic actions:
 /// `automatic_actions` is `true` or unset. Any other value, text such as
 /// `"true"` included, is an error that names the key, not an off switch.
-pub fn automatic_actions_on(tenant: &Json) -> Result<bool, CompileError> {
+pub fn automatic_actions_on(tenant: &Tenant) -> Result<bool, CompileError> {
     crate::deploy::setup_switch(tenant, "automatic_actions", true)
         .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
@@ -452,7 +453,7 @@ pub fn compile_rule(
     cx: &Context<'_>,
     rule: &Rule,
     strategy: StatusStrategy,
-    tenant: Option<&Json>,
+    tenant: Option<&Tenant>,
 ) -> Result<GravityZoneRule, CompileError> {
     let block = block_of(rule)?;
     let automatic = tenant.map_or(Ok(true), automatic_actions_on)?;
@@ -580,7 +581,7 @@ pub fn request_body(method: &str, params: Json) -> Json {
 pub fn request(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: &Json,
+    tenant: &Tenant,
     action: &Action,
 ) -> Result<Json, CompileError> {
     if let Action::Delete(rule_id) = action {

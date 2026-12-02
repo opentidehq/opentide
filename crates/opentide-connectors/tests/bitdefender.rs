@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use opentide_compile::bitdefender::{GravityZoneRule, compile_rule};
 use opentide_compile::strategy::StatusStrategy;
-use opentide_compile::{Json, Owned, Rule};
+use opentide_compile::{Owned, Rule};
 use opentide_connectors::bitdefender::{
     self, Action, Failure, PACE_WINDOW, PACED_CALLS, RuleDeploy, RuleOutcome, StateChange,
     deploy_rule_with,
@@ -300,14 +300,17 @@ fn compiled(name: &str, strategy: StatusStrategy) -> GravityZoneRule {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let rule = Rule::new(index.get("rule", &uuid).unwrap().root().unwrap(), None);
     let tenant: toml::Value =
         toml::from_str(&std::fs::read_to_string(fixtures().join("tenant.toml")).unwrap()).unwrap();
-    let tenant: Json =
-        serde_json::from_value(serde_json::to_value(&tenant["tenants"][0]).unwrap()).unwrap();
+    let tenant = opentide_compile::config::Tenant::from_json(
+        &serde_json::from_value(serde_json::to_value(&tenant["tenants"][0]).unwrap()).unwrap(),
+    )
+    .unwrap();
     compile_rule(&cx, &rule, strategy, Some(&tenant)).unwrap()
 }
 

@@ -56,10 +56,16 @@ type Outcome = Result<Object, String>;
 /// configuration reports it, not the importer's `command_failed`.
 pub(crate) fn config_refusal(platform: &str, cx: &Context<'_>) -> Option<Report> {
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    match super::open_for(&format!("generate extract {platform}"), options) {
+    let command = format!("generate extract {platform}");
+    match super::open_for(&command, options) {
         Ok(workspace) => {
+            let typed = opentide_compile::config::Config::from_resolved(
+                &workspace.configuration().resolved,
+            );
             crate::app::release(workspace);
-            None
+            typed
+                .err()
+                .map(|error| super::config_invalid(&command, &error))
         }
         Err(refused) => Some(*refused),
     }
@@ -69,16 +75,14 @@ pub(crate) fn config_refusal(platform: &str, cx: &Context<'_>) -> Option<Report>
 fn configured(cx: &Context<'_>, platform: &str) -> Result<(Vec<Configured>, PathBuf), String> {
     let (shown, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = open(options)?;
-    let config = CJson::from_node(&workspace.configuration().resolved.tree);
+    let config =
+        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
+            .map_err(|error| error.to_string())?;
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))
-        .into_iter()
+        .iter()
         .map(|tenant| Configured {
-            name: opentide_compile::deploy::tenant_name(tenant).to_owned(),
-            setup: tenant
-                .get("setup")
-                .and_then(CJson::as_object)
-                .cloned()
-                .unwrap_or_default(),
+            name: tenant.name.clone(),
+            setup: tenant.setup.as_object().cloned().unwrap_or_default(),
         })
         .collect();
     let root = PathBuf::from(shown);
