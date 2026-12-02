@@ -664,8 +664,14 @@ impl Sender<'_, '_> {
         }
         if before_any {
             // The key or the connection failed on the tenant's first
-            // request: no rule was sent (#1701).
-            self.unused(platform, at.tenant, log, &row);
+            // request: no rule was sent (#1701). Elastic's run lists the
+            // connector's plain text, not the row's described one.
+            let listed = if rendering.tenant_text == TenantText::Described {
+                &logged
+            } else {
+                &row
+            };
+            self.unused(platform, at.tenant, log, listed);
             return Ok(());
         }
         self.failed = true;

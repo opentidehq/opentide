@@ -1,4 +1,4 @@
-- **`opentide deploy` reports every platform's rule outcome the same way** ([#2514](https://github.com/opentidehq/opentide/issues/2514)). Results, exit codes and `--json` are unchanged; a few log lines differ.
+- **`opentide deploy` reports every platform's rule outcome the same way** ([#2514](https://github.com/opentidehq/opentide/issues/2514)). Results, exit codes and `--json` are unchanged; a few log lines and one edge differ.
   - A log line leaves out a field the event does not carry (`rule_id`, `definition_id`, `changed`), where some platforms printed it empty
-  - A Bitdefender create the tenant answers without an id fails the rule (`Bitdefender created the rule without an id to record`) instead of dropping the rule's state
-  - An interrupt on any platform stops the run and fails the rule it came on
+  - A Bitdefender, Google SecOps or Sysdig create the tenant answers without an id fails the rule instead of dropping the rule's state, as Graylog, Exabeam and Datadog already did
+  - On Ctrl-C the by-uuid, SentinelOne, CrowdStrike and plugin platforms log a critical `tenant_deployment_failed` line, as the others did; the run stops and the rule is `interrupted` as before

@@ -7128,6 +7128,44 @@ fn an_elastic_gateway_error_on_the_first_lookup_fails_before_any_rule() {
     assert_eq!(statuses, ["not_attempted"], "{text}");
 }
 
+/// A tenant that refuses the key on its first request is listed with the
+/// connector's own words, not the row's described ones (`elastic tenant`
+/// before them): the run's `failures` keep what they said.
+#[test]
+fn an_elastic_tenant_refusing_the_key_is_listed_in_the_connectors_words() {
+    use wiremock::matchers::method;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(401))
+            .mount(&server),
+    );
+    let ws = elastic_workspace(
+        &server.uri(),
+        &[(
+            "a.yaml",
+            "First rule",
+            "00000000-0000-4000-8099-000000000962",
+            elastic_block("STAGING", ""),
+        )],
+    );
+    let env = Env::from_pairs([("ELASTIC_API_KEY".to_owned(), "key".to_owned())]);
+    let (sent, text) = deploy(
+        ws.path(),
+        "elastic",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures: {text}")
+    };
+    let error = failures[0].get("error").and_then(Json::as_str).unwrap();
+    assert!(error.contains("auth error: HTTP 401"), "{error}");
+    assert!(!error.starts_with("elastic tenant"), "{error}");
+}
+
 /// A rule that has a skipped row (its Splunk block, which no tenant takes)
 /// and a block a status left out (its Sentinel block) counts once in the
 /// summary's `skipped`.
