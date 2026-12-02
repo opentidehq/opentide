@@ -11,7 +11,6 @@ crates/opentide-cassette/tests/cassette.rs identity_headers_are_ignored_and_mean
 crates/opentide-cassette/tests/cassette.rs replay_serves_in_order_checks_bodies_and_repeats_whole_passes
 crates/opentide-cli/src/commands/deploy.rs plan_view
 crates/opentide-cli/src/commands/deploy_promote.rs plan
-crates/opentide-cli/src/commands/deploy_state.rs from_file
 crates/opentide-cli/src/commands/doctor.rs vscode
 crates/opentide-cli/src/commands/explain.rs render_markdown
 crates/opentide-cli/src/commands/extract.rs defender_run
@@ -92,6 +91,7 @@ crates/opentide-analysis/tests/query_extraction.rs expected
 crates/opentide-workspace/src/catalogue.rs build_from
 crates/opentide-workspace/src/lint/mod.rs filename_findings
 crates/opentide-workspace/src/lint/mod.rs lint_with
+crates/opentide-workspace/src/state/shard.rs from_file
 crates/opentide-workspace/src/validate/annotate.rs annotate_one
 crates/opentide-workspace/src/validate/objects.rs check_object
 crates/opentide-workspace/src/validate/states.rs read_shard

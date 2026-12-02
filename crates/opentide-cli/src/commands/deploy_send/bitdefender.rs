@@ -8,6 +8,7 @@ use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
 };
 use opentide_schema::platforms::PlatformId;
+use opentide_workspace::OsFs;
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
@@ -249,7 +250,7 @@ impl Sender<'_, '_> {
             return planned;
         }
         let root = self.workspace.root().to_path_buf();
-        let recorded = deploy_state::recorded(&root, PLATFORM, tenant)
+        let recorded = deploy_state::recorded(&OsFs, &root, PLATFORM, tenant)
             .iter()
             .filter(|uuid| {
                 crate::commands::validate_live::rule_of(self.workspace, uuid)

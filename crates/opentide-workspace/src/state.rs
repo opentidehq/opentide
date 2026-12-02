@@ -12,6 +12,8 @@ use serde::Serialize;
 
 use crate::fs::{EntryKind, FileSystem};
 
+pub mod shard;
+
 /// The `schema` a shard declares.
 pub const SCHEMA_ID: &str = "deployment.state::1.0";
 /// Platforms whose deployer addresses the remote rule by a vendor id, in the

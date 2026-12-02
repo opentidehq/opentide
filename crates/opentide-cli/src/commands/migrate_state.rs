@@ -484,7 +484,7 @@ fn plan_rule(path: &Path) -> (RuleIds, Option<String>) {
 fn check_shard(rule: &mut RuleIds, workspace: &Path) -> Option<Shard> {
     let uuid = rule.object_uuid.clone()?;
     rule.shard_bindings().next()?;
-    let shard = match Shard::load(workspace, &uuid) {
+    let shard = match Shard::load(&OsFs, workspace, &uuid) {
         Ok(shard) => shard,
         Err(error) => {
             rule.fail(error.code, error.message);
@@ -705,8 +705,7 @@ fn write(
             }
         }
         if changed {
-            shard
-                .save()
+            deploy_state::save_shard(&mut shard)
                 .map_err(|error| format!("{}: {error}", shard.path.display()))?;
         }
         shard_file = Some(display(&shard.path, workspace));
@@ -881,7 +880,7 @@ mod tests {
             edited,
             rule("  sentinel_one:\n    query: q\n  sentinel:\n    query: |\n      x\n")
         );
-        let shard = Shard::load(dir.path(), UUID).unwrap();
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
         assert_eq!(shard.get("sentinel_one", "prod"), Some("12345"));
         assert_eq!(shard.get("sentinel_one", "lab"), Some("678"));
         assert_eq!(data(&report, "shards_written"), &Json::Int(1));
@@ -898,7 +897,7 @@ mod tests {
         let dir = workspace(&[("objects/rules/é😀.yaml", &text)]);
         let report = migrate(dir.path(), &rules(&dir), &|_: &str| None);
         assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
-        let shard = Shard::load(dir.path(), UUID).unwrap();
+        let shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
         assert_eq!(shard.get("sentinel_one", "prodé😀"), Some("12345"));
         let edited = std::fs::read_to_string(rules(&dir).join("é😀.yaml")).unwrap();
         assert_eq!(edited, rule("  sentinel_one:\n    query: é😀\n"));
