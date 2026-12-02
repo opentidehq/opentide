@@ -147,6 +147,27 @@ impl<'a> Node<'a> {
             .find(|entry| entry.key.as_str() == Some(key))
     }
 
+    /// Equal in type and value, without the positions or the written text: what two models
+    /// holding the same data compare by. The tree is at most [`crate::node::MAX_DEPTH`] deep, so
+    /// the recursion is bounded.
+    #[must_use]
+    pub fn same_value(self, other: Node<'_>) -> bool {
+        match (self.value(), other.value()) {
+            (Value::Seq(left), Value::Seq(right)) => {
+                left.len() == right.len()
+                    && left.iter().zip(right.iter()).all(|(l, r)| l.same_value(r))
+            }
+            (Value::Map(left), Value::Map(right)) => {
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right.iter())
+                        .all(|(l, r)| l.key.same_value(r.key) && l.value.same_value(r.value))
+            }
+            (left, right) => left == right,
+        }
+    }
+
     /// Whether both handles are one node of one tree: an alias and its anchor are.
     #[must_use]
     pub fn is_same(self, other: Node<'_>) -> bool {
@@ -199,6 +220,18 @@ impl<'a> Items<'a> {
         self.0.get(index).map(Node::new)
     }
 
+    /// The first item.
+    #[must_use]
+    pub fn first(self) -> Option<Node<'a>> {
+        self.get(0)
+    }
+
+    /// The last item.
+    #[must_use]
+    pub fn last(self) -> Option<Node<'a>> {
+        self.0.last().map(Node::new)
+    }
+
     /// The items, in order.
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Node<'a>> + ExactSizeIterator {
         self.0.iter().map(Node::new)
@@ -242,12 +275,34 @@ impl<'a> Entries<'a> {
         self.0.is_empty()
     }
 
-    /// The entries, in the document's order.
-    pub fn iter(self) -> impl DoubleEndedIterator<Item = Entry<'a>> + ExactSizeIterator {
-        self.0.iter().map(|entry| Entry {
+    /// The entry at `index`.
+    #[must_use]
+    pub fn get(self, index: usize) -> Option<Entry<'a>> {
+        self.0.get(index).map(Self::entry)
+    }
+
+    /// The first entry.
+    #[must_use]
+    pub fn first(self) -> Option<Entry<'a>> {
+        self.get(0)
+    }
+
+    /// The last entry.
+    #[must_use]
+    pub fn last(self) -> Option<Entry<'a>> {
+        self.0.last().map(Self::entry)
+    }
+
+    fn entry(entry: &storage::Entry) -> Entry<'_> {
+        Entry {
             key: Node::new(&entry.key),
             value: Node::new(&entry.value),
-        })
+        }
+    }
+
+    /// The entries, in the document's order.
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = Entry<'a>> + ExactSizeIterator {
+        self.0.iter().map(Self::entry)
     }
 }
 
@@ -648,6 +703,50 @@ a: 1\nb: 1.50\nc: ~\nd: true\ne: text\nf: [x, 2, {k: v}]\ng: &anchor {h: 1}\ni: 
         let items = built.node().items().unwrap();
         assert!(items.get(0).unwrap().is_same(a));
         assert!(items.get(1).unwrap().is_same(a));
+    }
+
+    #[test]
+    fn items_and_entries_read_like_slices() {
+        let document = load("a: [1, 2, 3]\nb: x\n").unwrap();
+        let root = document.root_node().unwrap();
+        let entries = root.entries().unwrap();
+        assert_eq!((entries.len(), entries.is_empty()), (2, false));
+        assert_eq!(entries.first().unwrap().key.as_str(), Some("a"));
+        assert_eq!(entries.last().unwrap().key.as_str(), Some("b"));
+        assert_eq!(entries.get(2), None);
+        assert_eq!(
+            entries
+                .iter()
+                .rev()
+                .map(|e| e.key.as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        let items = root.get("a").unwrap().items().unwrap();
+        assert_eq!(items.first().unwrap().value(), Value::Int(1));
+        assert_eq!(items.last().unwrap().value(), Value::Int(3));
+        let pairs: Vec<_> = items
+            .iter()
+            .zip(items.iter().rev())
+            .map(|(f, l)| (f.value(), l.value()))
+            .collect();
+        assert_eq!(pairs[0], (Value::Int(1), Value::Int(3)));
+        assert_eq!(items.into_iter().count(), 3);
+    }
+
+    #[test]
+    fn same_value_ignores_positions() {
+        let one = load("a: [1, {b: 2.0}]\n").unwrap();
+        let two = load("a:   [1,\n  {b: 2.0}]\n").unwrap();
+        let other = load("a: [1, {b: 2.5}]\n").unwrap();
+        let (one, two, other) = (
+            one.root_node().unwrap(),
+            two.root_node().unwrap(),
+            other.root_node().unwrap(),
+        );
+        assert_ne!(one, two);
+        assert!(one.same_value(two));
+        assert!(!one.same_value(other));
     }
 
     #[test]
