@@ -813,8 +813,80 @@ fn planned(stage: &mut Stage, root: &Path, name: &str, result: &StepResult) -> P
     }
 }
 
+/// The run's warnings and the steps', each once, in order.
+fn plan_warnings(steps: &[Planned], run_warnings: &[String]) -> Vec<String> {
+    let mut warnings: Vec<String> = Vec::new();
+    for warning in run_warnings
+        .iter()
+        .chain(steps.iter().flat_map(|step| step.warnings.iter()))
+    {
+        if !warnings.contains(warning) {
+            warnings.push(warning.clone());
+        }
+    }
+    warnings
+}
+
+/// The `--plan` document's `steps`.
+fn plan_documents(steps: &[Planned]) -> Vec<Json> {
+    steps
+        .iter()
+        .map(|step| {
+            Json::object([
+                ("step", Json::str(&step.step)),
+                (
+                    "files",
+                    Json::Array(
+                        step.files
+                            .iter()
+                            .map(|(path, action)| {
+                                Json::object([
+                                    ("path", Json::str(path)),
+                                    ("action", Json::str(*action)),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+                ("warnings", strings(&step.warnings)),
+            ])
+        })
+        .collect()
+}
+
+/// The `--plan` listing of each step's files, for the terminal.
+fn plan_lines(steps: &[Planned]) -> Vec<Text> {
+    let bold = Style::new().bold();
+    let mut lines = Vec::new();
+    for step in steps {
+        lines.push(Text::styled(&step.step, &bold));
+        if step.files.is_empty() {
+            lines.push(Text::styled("  nothing to write", &Style::new().dimmed()));
+            continue;
+        }
+        let rows: Vec<Vec<Text>> = step
+            .files
+            .iter()
+            .map(|(path, action)| {
+                let style = if *action == "skip" {
+                    Style::new().dimmed()
+                } else {
+                    Style::default()
+                };
+                vec![Text::styled(action, &style), Text::styled(path, &bold)]
+            })
+            .collect();
+        lines.extend(columns(&rows, 2, &[]).into_iter().map(|row| {
+            let mut line = Text::plain("  ");
+            line.append_text(&row);
+            line
+        }));
+    }
+    lines.push(Text::default());
+    lines
+}
+
 /// The `--plan` document: each step's files, the counts and the outcome line.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn plan_report(
     command: &str,
     root: &Path,
@@ -841,15 +913,7 @@ fn plan_report(
             .find(|(n, _)| *n == name)
             .map_or(0, |(_, c)| *c)
     };
-    let mut warnings: Vec<String> = Vec::new();
-    for warning in run_warnings
-        .iter()
-        .chain(steps.iter().flat_map(|step| step.warnings.iter()))
-    {
-        if !warnings.contains(warning) {
-            warnings.push(warning.clone());
-        }
-    }
+    let warnings = plan_warnings(&steps, run_warnings);
     let writes = count("create") + count("merge");
     let noun = if writes == 1 { "file" } else { "files" };
     let removed = if count("delete") > 0 {
@@ -857,29 +921,7 @@ fn plan_report(
     } else {
         String::new()
     };
-    let documents: Vec<Json> = steps
-        .iter()
-        .map(|step| {
-            Json::object([
-                ("step", Json::str(&step.step)),
-                (
-                    "files",
-                    Json::Array(
-                        step.files
-                            .iter()
-                            .map(|(path, action)| {
-                                Json::object([
-                                    ("path", Json::str(path)),
-                                    ("action", Json::str(*action)),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-                ("warnings", strings(&step.warnings)),
-            ])
-        })
-        .collect();
+    let documents = plan_documents(&steps);
     let mut report = Report::completed(
         command,
         vec![
@@ -903,34 +945,7 @@ fn plan_report(
     report.outcome_kind = Some(OutcomeKind::Plan);
     report.warnings = warnings;
     if cx.mode != Mode::Json {
-        let bold = Style::new().bold();
-        let mut lines = Vec::new();
-        for step in &steps {
-            lines.push(Text::styled(&step.step, &bold));
-            if step.files.is_empty() {
-                lines.push(Text::styled("  nothing to write", &Style::new().dimmed()));
-                continue;
-            }
-            let rows: Vec<Vec<Text>> = step
-                .files
-                .iter()
-                .map(|(path, action)| {
-                    let style = if *action == "skip" {
-                        Style::new().dimmed()
-                    } else {
-                        Style::default()
-                    };
-                    vec![Text::styled(action, &style), Text::styled(path, &bold)]
-                })
-                .collect();
-            lines.extend(columns(&rows, 2, &[]).into_iter().map(|row| {
-                let mut line = Text::plain("  ");
-                line.append_text(&row);
-                line
-            }));
-        }
-        lines.push(Text::default());
-        report.body = vec![Block::Lines(lines)];
+        report.body = vec![Block::Lines(plan_lines(&steps))];
     }
     report
 }
@@ -1466,7 +1481,6 @@ fn execute(
     finish(COMMAND, StepResult::new(fields), name, root, cx)
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn run_steps(
     recorder: &mut Recorder<'_>,
     args: &GroupArgs,
@@ -1476,36 +1490,8 @@ fn run_steps(
     const COMMAND: &str = "setup";
     let cx = recorder.cx;
     let root = recorder.root.clone();
-    let failed = |message: String| Box::new(Report::error(COMMAND, message));
-    let statuses = || super::statuses(&root, cx);
-    if args.promotion.is_some() || args.promotion_target.is_some() {
-        let override_ = super::promotion_override(
-            &root,
-            args.promotion,
-            args.promotion_target.as_deref(),
-            statuses,
-        )
-        .map_err(|report| retitled(report, COMMAND))?;
-        if run_ci.is_none()
-            && let Some(override_) = override_
-        {
-            let mut written = Vec::new();
-            if let Some(content) = override_.content {
-                recorder.stage.write(&override_.path, content);
-                written.push(super::shown_relative(&override_.path, &root));
-            }
-            recorder
-                .record(
-                    "promotion",
-                    StepResult::new([
-                        ("message", Json::str("Promotion configured")),
-                        ("files", strings(&written)),
-                        ("path", Json::str(files::shown(&root))),
-                    ]),
-                )
-                .map_err(failed)?;
-        }
-    }
+    let failed = step_failed;
+    promotion_step(recorder, args, run_ci)?;
     if run_repo {
         let result = files::repo(&mut recorder.stage, &root, &args.repo).map_err(failed)?;
         recorder.record("repo", result).map_err(failed)?;
@@ -1542,59 +1528,123 @@ fn run_steps(
         recorder.record("mcp", result).map_err(failed)?;
     }
     if !args.skills.is_empty() || args.plugin {
-        let options = install::Options {
-            targets: args
-                .skills
-                .iter()
-                .filter_map(|key| install::Target::parse(key))
-                .collect(),
-            name: args.repo.name.clone(),
-            org: args.repo.org.clone(),
-            description: args.repo.description.clone(),
-            plugin: args.plugin,
-            ..install::Options::default()
-        };
-        match install::install(&mut recorder.stage, &root, &options, recorder.catalogue) {
-            Ok(result) => recorder.record("skills", result).map_err(failed)?,
-            Err(error) => {
-                // Not a step of the run: a warning, and what it wrote before
-                // it failed stays written (a plan credits it to the step).
-                let skipped = format!("Agent skills skipped: {}", error.message());
-                if !recorder.warnings.contains(&skipped) {
-                    recorder.warnings.push(skipped.clone());
-                }
-                if recorder.plan {
-                    let result = StepResult::new([
-                        ("status", Json::str("skipped")),
-                        ("warnings", strings(&[skipped])),
-                    ]);
-                    let planned = planned(&mut recorder.stage, &root, "skills", &result);
-                    recorder.planned.push(planned);
-                } else {
-                    recorder.stage.commit().map_err(failed)?;
-                }
+        skills_step(recorder, args)?;
+    }
+    if args.vscode_setup {
+        vscode_step(recorder)?;
+    }
+    Ok(())
+}
+
+/// A failed step of the group, as the run reports it.
+fn step_failed(message: String) -> Box<Report> {
+    Box::new(Report::error("setup", message))
+}
+
+/// The `deployment.toml` override of `--promotion` and `--promotion-target`,
+/// staged as a step of its own when no pipeline step carries it.
+fn promotion_step(
+    recorder: &mut Recorder<'_>,
+    args: &GroupArgs,
+    run_ci: Option<Provider>,
+) -> Result<(), Box<Report>> {
+    const COMMAND: &str = "setup";
+    let cx = recorder.cx;
+    let root = recorder.root.clone();
+    let failed = step_failed;
+    let statuses = || super::statuses(&root, cx);
+    if args.promotion.is_some() || args.promotion_target.is_some() {
+        let override_ = super::promotion_override(
+            &root,
+            args.promotion,
+            args.promotion_target.as_deref(),
+            statuses,
+        )
+        .map_err(|report| retitled(report, COMMAND))?;
+        if run_ci.is_none()
+            && let Some(override_) = override_
+        {
+            let mut written = Vec::new();
+            if let Some(content) = override_.content {
+                recorder.stage.write(&override_.path, content);
+                written.push(super::shown_relative(&override_.path, &root));
+            }
+            recorder
+                .record(
+                    "promotion",
+                    StepResult::new([
+                        ("message", Json::str("Promotion configured")),
+                        ("files", strings(&written)),
+                        ("path", Json::str(files::shown(&root))),
+                    ]),
+                )
+                .map_err(failed)?;
+        }
+    }
+    Ok(())
+}
+
+/// The agent skills (and plugin) step.
+fn skills_step(recorder: &mut Recorder<'_>, args: &GroupArgs) -> Result<(), Box<Report>> {
+    let root = recorder.root.clone();
+    let failed = step_failed;
+    let options = install::Options {
+        targets: args
+            .skills
+            .iter()
+            .filter_map(|key| install::Target::parse(key))
+            .collect(),
+        name: args.repo.name.clone(),
+        org: args.repo.org.clone(),
+        description: args.repo.description.clone(),
+        plugin: args.plugin,
+        ..install::Options::default()
+    };
+    match install::install(&mut recorder.stage, &root, &options, recorder.catalogue) {
+        Ok(result) => recorder.record("skills", result).map_err(failed)?,
+        Err(error) => {
+            // Not a step of the run: a warning, and what it wrote before
+            // it failed stays written (a plan credits it to the step).
+            let skipped = format!("Agent skills skipped: {}", error.message());
+            if !recorder.warnings.contains(&skipped) {
+                recorder.warnings.push(skipped.clone());
+            }
+            if recorder.plan {
+                let result = StepResult::new([
+                    ("status", Json::str("skipped")),
+                    ("warnings", strings(&[skipped])),
+                ]);
+                let planned = planned(&mut recorder.stage, &root, "skills", &result);
+                recorder.planned.push(planned);
+            } else {
+                recorder.stage.commit().map_err(failed)?;
             }
         }
     }
-    if args.vscode_setup {
-        super::vscode::recommendation(cx);
-        let done = super::vscode::run(
-            &mut recorder.stage,
-            &root,
-            super::vscode::Options::all(),
-            cx,
-        )
-        .map_err(failed)?;
-        if done.failed {
-            recorder.failed = Some(
-                done.result
-                    .text("message")
-                    .unwrap_or("VS Code setup failed")
-                    .to_owned(),
-            );
-        }
-        recorder.record("vscode", done.result).map_err(failed)?;
+    Ok(())
+}
+
+/// The VS Code step.
+fn vscode_step(recorder: &mut Recorder<'_>) -> Result<(), Box<Report>> {
+    let root = recorder.root.clone();
+    let failed = step_failed;
+    super::vscode::recommendation(recorder.cx);
+    let done = super::vscode::run(
+        &mut recorder.stage,
+        &root,
+        super::vscode::Options::all(),
+        recorder.cx,
+    )
+    .map_err(failed)?;
+    if done.failed {
+        recorder.failed = Some(
+            done.result
+                .text("message")
+                .unwrap_or("VS Code setup failed")
+                .to_owned(),
+        );
     }
+    recorder.record("vscode", done.result).map_err(failed)?;
     Ok(())
 }
 

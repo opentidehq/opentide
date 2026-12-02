@@ -124,18 +124,20 @@ says properties not in the body "maintain their previous values", and the
 [`incidentConfiguration`](https://learn.microsoft.com/en-us/graph/api/resources/security-incidentconfiguration?view=graph-rest-beta)
 page says an omitted value on update "leaves the existing value unchanged" (the default is `false`).
 The [`alertTemplate`](https://learn.microsoft.com/en-us/graph/api/resources/security-alerttemplate?view=graph-rest-beta)
-page names `alertPerEvent` as `eventGroupingKind`'s default. So opentide always sends those two
-(`isExcludedFromIncidentCorrelation` `false`, `alertPerEvent` when the block sets neither; #1891),
-and a key removed from the YAML returns to them. For every other key opentide sends the whole body on
-every update and omits what the block does not set, and no page says what an omitted nested
-object or collection does. If Graph merges, removing one of them from the YAML does not clear it
-in the tenant.
+page names `alertPerEvent` as `eventGroupingKind`'s default. So an update sends an explicit value for
+every property a key of the block can set (#1891, `body_with_warnings`): `isExcludedFromIncidentCorrelation`
+`false`, `alertPerEvent`, the lookback Defender applies to the frequency (`PT4H` at `PT1H`, `PT12H`,
+`PT48H`, `PT720H`; only for a query that reads Defender XDR data, none for a Sentinel-only
+query, at NRT or at a custom frequency), `customDetails` `{}`, `deviceGroups` `[]`, and `[]` for
+every entity mapping and automated action kind the block does not set. A create omits them. This is right
+whether Graph replaces or merges, except that a merged dictionary or collection may ignore an empty
+value: this check says which.
 
 1. Create a rule with everything that can be removed later:
 
    ```bash
    ID=$(uuidgen | tr A-Z a-z)
-   g -X POST "$BASE" -d "$(body $ID | jq '.schedule.lookback="PT4H"
+   g -X POST "$BASE" -d "$(body $ID | jq '.schedule.lookback="PT8H"
      | .detectionAction.alertTemplate.customDetails={"Name":"DeviceName"}
      | .detectionAction.alertTemplate.eventGroupingKind="singleAlert"
      | .detectionAction.alertTemplate.entityMappings.files=[{"sha1Column":"SHA1"}]
@@ -151,19 +153,22 @@ in the tenant.
 default), no custom details, `eventGroupingKind` `alertPerEvent` (or absent), only the `hosts`
 mapping, no scope, and incident correlation unchanged (`true`, as documented).
 
-4. What opentide sends since #1891: `PATCH` the same body with
-   `.detectionAction.alertTemplate.eventGroupingKind="alertPerEvent"` and
+4. What opentide sends on an update (#1891): `PATCH` the same body with
+   `.schedule.lookback="PT4H"` (the lookback Defender applies to `PT1H`, the body's frequency),
+   `.detectionAction.alertTemplate.customDetails={}`,
+   `.detectionAction.alertTemplate.eventGroupingKind="alertPerEvent"`,
+   `.detectionAction.alertTemplate.entityMappings.files=[]`,
+   `.detectionAction.organizationalScope={"deviceGroups":[]}` and
    `.detectionAction.incidentConfiguration={"isExcludedFromIncidentCorrelation":false}`, then read
-   the rule as in step 3. **Expected:** `alertPerEvent` and `false`: both reset by the explicit value.
+   the rule as in step 3. **Expected:** the lookback at the default, no custom details, `alertPerEvent`,
+   no `files` mapping, every device in scope and `false`: each reset by the explicit value.
 
-**If not:** list each property that kept its step-1 value. For each, a 1.x minor sends an explicit
-empty value when the key is unset (`[]`, `{}`, a documented default): record which, so the change
-is one table in `crates/opentide-compile/src/microsoft_defender.rs` (`body_with_warnings` and `alert_template`).
-`eventGroupingKind` and `incidentConfiguration` are already sent as their defaults (#1891), so for
-those two the probe confirms only that Graph takes `alertPerEvent` and `false` on update. The
-others (`schedule.lookback`, `customDetails`, `deviceGroups`, an entity mapping, an automated
-action) are still omitted: an empty `deviceGroups` may mean "no device" rather than "all
-devices", so none is sent before this check says how Graph reads it.
+**If not:** list each property that kept its step-1 value after step 4. An empty dictionary or
+collection that Graph merges instead of replacing cannot be cleared by this body; record which, and the
+way Graph does clear it (a `null`, a `PUT`, a delete and create), so the change is one table in
+`crates/opentide-compile/src/microsoft_defender.rs` (`body_with_warnings`, `alert_template`). If an
+empty `deviceGroups` means "no device" rather than "all devices", send nothing for `organizationalScope`
+and record how the portal's "all devices" scope reads back.
 
 ## 4. Tactic values
 

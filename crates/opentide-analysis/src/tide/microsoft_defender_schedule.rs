@@ -32,23 +32,15 @@
 use opentide_core::node::Node;
 use opentide_core::{Diagnostic, codes};
 use opentide_schema::objects::platform::microsoft_defender::Duration;
-use opentide_schema::objects::platform::microsoft_defender::required_columns::DEFENDER_XDR_TABLES;
+use opentide_schema::objects::platform::microsoft_defender::required_columns::{
+    DEFENDER_XDR_LOOKBACKS, reads_defender_xdr,
+};
 
 use crate::tide::InjectedQuery;
 
-/// The frequencies Defender runs a rule on Defender XDR data at, in hours,
-/// each with the lookback it applies, in hours.
-pub(crate) const FREQUENCIES: [(u64, u64); 4] = [(1, 4), (3, 12), (12, 48), (24, 30 * 24)];
-
-/// Whether the query `text` reads a Defender XDR table, as its parse says.
-/// An unparseable query reads none.
-fn reads_defender_xdr(text: &str) -> bool {
-    opentide_kql::shape::shape(text).is_some_and(|shape| {
-        shape.tables.iter().any(|(table, _)| {
-            table != "IdentityInfo" && DEFENDER_XDR_TABLES.iter().any(|(xdr, _)| xdr == table)
-        })
-    })
-}
+/// The frequencies Defender runs a rule on Defender XDR data at, each with the
+/// lookback it applies, in hours.
+pub(crate) const FREQUENCIES: [(u64, u64); 4] = DEFENDER_XDR_LOOKBACKS;
 
 /// The block's `schedule.<field>` as written.
 fn written<'n>(block: &'n Node, field: &str) -> Option<&'n str> {

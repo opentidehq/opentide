@@ -656,40 +656,16 @@ fn new_error(
     Report::failed(command, exit_code, failure)
 }
 
-/// `opentide new <family>`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the command's steps in order, kept in one place"
-)]
-pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
-    let family = args.family.as_str();
-    let command = format!("new {family}");
-    let (shown_root, options) = placement(cx.repo, cx.env, cx.cwd);
-    let given = PathBuf::from(&shown_root);
-    let root = dunce_canonical(&if given.is_absolute() {
-        given
-    } else {
-        cx.cwd.join(given)
-    });
-    if !is_workspace_root(&root) {
-        // Writing here would make this folder the workspace that every
-        // directory below it discovers.
-        let mut report = new_error(
-            &command,
-            format!(
-                "No workspace at {}: no .opentide/ or objects/ there or above it",
-                root.display()
-            ),
-            WORKSPACE_NOT_FOUND,
-            ExitCode::Failure,
-            None,
-        );
-        report.next("opentide setup", "create a workspace first");
-        return report;
-    }
-    let name = match args.name.as_deref().map(str::trim) {
-        Some("") => return empty_name(&command, "--name cannot be empty"),
-        Some(name) => name.to_owned(),
+/// The name the new object takes: `--name`, or the answer to the question.
+fn resolve_name(
+    args: &NewArgs,
+    cx: &Context<'_>,
+    command: &str,
+    family: &str,
+) -> Result<String, Box<Report>> {
+    match args.name.as_deref().map(str::trim) {
+        Some("") => Err(Box::new(empty_name(command, "--name cannot be empty"))),
+        Some(name) => Ok(name.to_owned()),
         None => match cx.prompter.filter(|_| cx.can_prompt) {
             Some(prompter) => {
                 // `required`: the question asks again on an empty answer.
@@ -699,29 +675,25 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
                     Some("a name"),
                 );
                 match asked {
-                    Ok(answer) if !answer.trim().is_empty() => answer.trim().to_owned(),
-                    Ok(_) => return empty_name(&command, "The name cannot be empty"),
-                    Err(stop) => return stopped(&command, stop, cx),
+                    Ok(answer) if !answer.trim().is_empty() => Ok(answer.trim().to_owned()),
+                    Ok(_) => Err(Box::new(empty_name(command, "The name cannot be empty"))),
+                    Err(stop) => Err(Box::new(stopped(command, stop, cx))),
                 }
             }
-            None => return needs_input(&command, family, "--name"),
+            None => Err(Box::new(needs_input(command, family, "--name"))),
         },
-    };
-    let workspace = match super::open_for(&command, options) {
-        Ok(workspace) => workspace,
-        Err(report) => return *report,
-    };
-    let config = workspace.configuration().resolved.tree.clone();
-    let typed = match opentide_compile::config::Config::from_resolved(
-        &workspace.configuration().resolved,
-    ) {
-        Ok(typed) => typed,
-        Err(error) => return super::config_invalid(&command, &error),
-    };
-    let enabled: Vec<String> = enabled_platforms(&config)
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect();
+    }
+}
+
+/// The platform blocks a rule starts with: `--platform`, or the ones picked
+/// from the enabled platforms; never repeated.
+fn pick_platforms(
+    args: &NewArgs,
+    cx: &Context<'_>,
+    command: &str,
+    family: &str,
+    enabled: &[String],
+) -> Result<Vec<String>, Box<Report>> {
     let mut chosen = args.platforms.clone();
     if family == "rule"
         && args.platforms.is_empty()
@@ -748,7 +720,7 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
                     .filter_map(|&index| enabled.get(index).cloned())
                     .collect();
             }
-            Err(stop) => return stopped(&command, stop, cx),
+            Err(stop) => return Err(Box::new(stopped(command, stop, cx))),
         }
     }
     let mut platforms: Vec<String> = Vec::new();
@@ -759,17 +731,43 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
             }
         }
     }
+    Ok(platforms)
+}
 
-    let mut paths = artifacts(&workspace, &root, family);
+/// The template and schema `new` fills, with the steps that wrote them.
+struct Prepared {
+    /// Where the template, the schema and the objects are.
+    paths: Artifacts,
+    /// The `generate` phases that ran to write what was missing.
+    generated: Vec<String>,
+    /// The steps of those phases.
+    steps: Vec<crate::render::progress::Step>,
+}
+
+/// The template and schema of `family`, generated when they are missing.
+fn prepare_artifacts(
+    command: &str,
+    workspace: &Workspace,
+    root: &Path,
+    family: &str,
+    cx: &Context<'_>,
+) -> Result<Prepared, Box<Report>> {
+    let mut paths = artifacts(workspace, root, family);
     let generated = missing(&paths);
     let mut steps = Vec::new();
     if !generated.is_empty() {
-        let run = super::generate::run_phases(&generated, &workspace, cx.cwd, cx.version, false);
+        let run = super::generate::run_phases(&generated, workspace, cx.cwd, cx.version, false);
         steps = run.steps;
         if let Some((phase, detail)) = run.failed {
-            return super::generate::phase_failed(&command, &phase, &detail, Object::new(), steps);
+            return Err(Box::new(super::generate::phase_failed(
+                command,
+                &phase,
+                &detail,
+                Object::new(),
+                steps,
+            )));
         }
-        paths = artifacts(&workspace, &root, family);
+        paths = artifacts(workspace, root, family);
         let still = missing(&paths);
         if !still.is_empty() {
             let file = |path: &Path| {
@@ -778,7 +776,7 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
                     .unwrap_or_default()
             };
             let mut report = new_error(
-                &command,
+                command,
                 format!(
                     "opentide generate {} did not write {} and {}",
                     still.join(" "),
@@ -790,15 +788,26 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
                 None,
             );
             report.steps = steps;
-            return report;
+            return Err(Box::new(report));
         }
     }
-    let with_steps = |mut report: Report, steps: &[crate::render::progress::Step]| {
-        report.steps = steps.to_vec();
-        report
-    };
+    Ok(Prepared {
+        paths,
+        generated,
+        steps,
+    })
+}
 
-    // The references must name objects of the catalogue.
+/// The references the options hold must name objects of the catalogue;
+/// `--objective` as the catalogue spells it (`validate` compares exactly).
+fn resolve_references(
+    args: &NewArgs,
+    cx: &Context<'_>,
+    command: &str,
+    workspace: &Workspace,
+    root: &Path,
+) -> Result<Option<String>, Box<Report>> {
+    let family = args.family.as_str();
     let mut references: Vec<(&str, &str, &str)> = Vec::new();
     if family == "rule"
         && let Some(objective) = args.objective.as_deref()
@@ -811,22 +820,18 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
         }
     }
     let mut known: HashMap<&str, HashMap<String, String>> = HashMap::new();
-    // `--objective` as the catalogue spells it: `validate` compares exactly.
     let mut objective_uuid: Option<String> = None;
     for (argument, referred, value) in &references {
         if !is_uuid(value) {
-            return with_steps(
-                new_error(
-                    &command,
-                    format!("{argument} takes a UUID, got {value:?}"),
-                    code::USAGE_INVALID_VALUE,
-                    ExitCode::Usage,
-                    Some(argument),
-                ),
-                &steps,
-            );
+            return Err(Box::new(new_error(
+                command,
+                format!("{argument} takes a UUID, got {value:?}"),
+                code::USAGE_INVALID_VALUE,
+                ExitCode::Usage,
+                Some(argument),
+            )));
         }
-        let folder = artifacts(&workspace, &root, referred).objects;
+        let folder = artifacts(workspace, root, referred).objects;
         let uuids = known.entry(referred).or_insert_with(|| {
             let mut uuids = catalogue_spellings(&folder);
             if *referred == "objective" {
@@ -844,30 +849,171 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
             } else {
                 referred
             };
-            return with_steps(
-                new_error(
-                    &command,
-                    format!(
-                        "No {what} in {} has uuid {value}",
-                        folder_shown(&folder, cx.cwd, &root)
-                    ),
-                    REFERENCE_NOT_FOUND,
-                    ExitCode::Usage,
-                    Some(argument),
+            return Err(Box::new(new_error(
+                command,
+                format!(
+                    "No {what} in {} has uuid {value}",
+                    folder_shown(&folder, cx.cwd, root)
                 ),
-                &steps,
-            );
+                REFERENCE_NOT_FOUND,
+                ExitCode::Usage,
+                Some(argument),
+            )));
         }
     }
+    Ok(objective_uuid)
+}
 
+/// What the new object's header says about it.
+struct Identity<'a> {
+    name: &'a str,
+    uuid: &'a str,
+    schema_id: &'a str,
+    author: Option<&'a str>,
+    organisation: Option<&'a (String, String)>,
+    objective: Option<&'a str>,
+}
+
+/// The values a scaffold fills in, and the fields it asks for.
+struct ScaffoldValues {
+    values: HashMap<FieldPath, Scalar>,
+    wanted: Vec<FieldPath>,
+    marked: HashSet<FieldPath>,
+    status: Option<String>,
+}
+
+/// One platform's block of a rule: the values and fields it starts with.
+fn platform_block_values(platform: &str, out: &mut ScaffoldValues) {
+    let block = path(&["configurations", platform]);
+    let at = |rest: &[&str]| {
+        let mut full = block.clone();
+        full.extend(rest.iter().map(|part| (*part).to_owned()));
+        full
+    };
+    // Without an INERT status the block's status is a marked
+    // placeholder, and the block stays disabled so it never deploys.
+    out.values
+        .insert(at(&["enabled"]), Scalar::Bool(out.status.is_some()));
+    if let Some(status) = &out.status {
+        out.values
+            .insert(at(&["status"]), Scalar::Text(status.clone()));
+    }
+    out.wanted.push(block.clone());
+    out.wanted.push(at(&["enabled"]));
+    for (key, extras) in PLATFORM_EXTRA_KEYS {
+        if key == platform {
+            out.wanted.extend(extras.iter().map(|extra| at(extra)));
+        }
+    }
+    for (key, known) in PLATFORM_VALUES {
+        if key == platform {
+            for (rest, value, invented) in known {
+                out.values
+                    .insert(at(rest), Scalar::Text((*value).to_owned()));
+                if *invented {
+                    out.marked.insert(at(rest));
+                }
+            }
+        }
+    }
+}
+
+/// The values of the new object's header and of its family's fields.
+fn scaffold_values(
+    args: &NewArgs,
+    platforms: &[String],
+    inert: Option<String>,
+    identity: &Identity<'_>,
+    today: String,
+) -> ScaffoldValues {
+    let family = args.family.as_str();
+    let mut out = ScaffoldValues {
+        values: HashMap::from([
+            (path(&["name"]), Scalar::Text(identity.name.to_owned())),
+            (
+                path(&["metadata", "uuid"]),
+                Scalar::Text(identity.uuid.to_owned()),
+            ),
+            (
+                path(&["metadata", "schema"]),
+                Scalar::Text(identity.schema_id.to_owned()),
+            ),
+            (path(&["metadata", "created"]), Scalar::Date(today.clone())),
+            (path(&["metadata", "modified"]), Scalar::Date(today)),
+        ]),
+        wanted: Vec::new(),
+        marked: HashSet::new(),
+        status: None,
+    };
+    if let Some(author) = identity.author {
+        out.values.insert(
+            path(&["metadata", "author"]),
+            Scalar::Text(author.to_owned()),
+        );
+        out.wanted.push(path(&["metadata", "author"]));
+    }
+    if let Some((uuid, name)) = identity.organisation {
+        out.values.insert(
+            path(&["metadata", "organisation", "uuid"]),
+            Scalar::Text(uuid.clone()),
+        );
+        out.values.insert(
+            path(&["metadata", "organisation", "name"]),
+            Scalar::Text(name.clone()),
+        );
+        out.wanted.push(path(&["metadata", "organisation"]));
+    }
+    if family == "rule" {
+        // Optional in the model but live in the template: left empty it
+        // loads as null, and a deploy reads its alert_severity.
+        out.wanted.push(path(&["response"]));
+        if let Some(objective) = identity.objective {
+            out.values.insert(
+                path(&["detection_model"]),
+                Scalar::Text(objective.to_owned()),
+            );
+            out.wanted.push(path(&["detection_model"]));
+        }
+        out.status = if platforms.is_empty() { None } else { inert };
+        for platform in platforms {
+            platform_block_values(platform, &mut out);
+        }
+    }
+    if family == "objective" && !args.threats.is_empty() {
+        out.values.insert(
+            path(&["objective", "threats"]),
+            Scalar::List(args.threats.iter().cloned().map(Scalar::Text).collect()),
+        );
+        out.wanted.push(path(&["objective", "threats"]));
+    }
+    out
+}
+
+/// The template, schema and model a scaffold is filled from.
+struct Loaded {
+    template: String,
+    schema: Value,
+    schema_id: String,
+    model_root: Value,
+    filenames: FilenameConfig,
+}
+
+/// Reads `family`'s template and schema, and the file naming the workspace
+/// lints.
+fn load_scaffold(
+    command: &str,
+    family: &str,
+    paths: &Artifacts,
+    filenames: impl FnOnce() -> Result<FilenameConfig, String>,
+) -> Result<Loaded, Box<Report>> {
     let (Ok(template), Ok(schema_text)) = (
         std::fs::read_to_string(&paths.template),
         std::fs::read_to_string(&paths.schema),
     ) else {
-        return with_steps(
-            Report::error(&command, "the template or the schema cannot be read"),
-            &steps,
-        );
+        return Err(Box::new(Report::error(
+            command,
+            "the template or the schema cannot be read",
+        )));
     };
     let schema: Value = serde_json::from_str(&schema_text).unwrap_or(Value::Null);
     let schema_id = scaffold::template_schema_id(&template).unwrap_or_else(|| {
@@ -877,266 +1023,243 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
             .unwrap_or_default()
     });
     let Some(model_schema) = revision_model_schema(&schema_id) else {
-        return with_steps(
-            Report::error(
-                &command,
-                format!("unknown schema identifier: {schema_id:?}"),
-            ),
-            &steps,
-        );
+        return Err(Box::new(Report::error(
+            command,
+            format!("unknown schema identifier: {schema_id:?}"),
+        )));
     };
     let model_root = model_schema.to_value();
-    let lint = match parse_lint_config(config.get("lint").map(AsRef::as_ref)) {
-        Ok(lint) => lint,
+    let filenames = match filenames() {
+        Ok(filenames) => filenames,
         Err(error) => {
-            return with_steps(
-                new_error(&command, error.0, COMMAND_FAILED, ExitCode::Usage, None),
-                &steps,
-            );
+            return Err(Box::new(new_error(
+                command,
+                error,
+                COMMAND_FAILED,
+                ExitCode::Usage,
+                None,
+            )));
         }
     };
-    let filenames = for_kind(&lint.filenames, &format!("{family}s")).clone();
+    Ok(Loaded {
+        template,
+        schema,
+        schema_id,
+        model_root,
+        filenames,
+    })
+}
 
-    let object_uuid = uuid::Uuid::new_v4().to_string();
-    let given_path = args.path.as_deref().map(|path| cx.cwd.join(path));
-    let destination = target_path(
-        &paths.objects,
-        &name,
-        &object_uuid,
-        given_path.as_deref(),
-        &filenames.style,
-    );
-    let argument = if args.path.is_some() {
-        "--path"
-    } else {
-        "--name"
-    };
-    let exists = |destination: &Path| {
-        new_error(
-            &command,
-            format!(
-                "{} already exists; new never overwrites a file",
-                shown(destination, cx.cwd, &root)
-            ),
-            PATH_EXISTS,
-            ExitCode::Failure,
-            Some(argument),
-        )
-    };
-    if destination.exists() {
-        return with_steps(exists(&destination), &steps);
-    }
-
-    let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
-    let author = opentide_compile::git::config_value(&root, "user.name", &lookup)
-        .filter(|name| !name.is_empty());
-    let OrganisationChoice {
-        organisation,
-        left_out: organisation_left_out,
-    } = organisation_for(&config);
-
-    let today = today(cx.env);
-    let mut values: HashMap<FieldPath, Scalar> = HashMap::from([
-        (path(&["name"]), Scalar::Text(name.clone())),
-        (
-            path(&["metadata", "uuid"]),
-            Scalar::Text(object_uuid.clone()),
-        ),
-        (
-            path(&["metadata", "schema"]),
-            Scalar::Text(schema_id.clone()),
-        ),
-        (path(&["metadata", "created"]), Scalar::Date(today.clone())),
-        (path(&["metadata", "modified"]), Scalar::Date(today)),
-    ]);
-    let mut wanted: Vec<FieldPath> = Vec::new();
-    if let Some(author) = &author {
-        values.insert(path(&["metadata", "author"]), Scalar::Text(author.clone()));
-        wanted.push(path(&["metadata", "author"]));
-    }
-    if let Some((uuid, name)) = &organisation {
-        values.insert(
-            path(&["metadata", "organisation", "uuid"]),
-            Scalar::Text(uuid.clone()),
-        );
-        values.insert(
-            path(&["metadata", "organisation", "name"]),
-            Scalar::Text(name.clone()),
-        );
-        wanted.push(path(&["metadata", "organisation"]));
-    }
-    let mut marked: HashSet<FieldPath> = HashSet::new();
-    let mut status = None;
-    if family == "rule" {
-        // Optional in the model but live in the template: left empty it
-        // loads as null, and a deploy reads its alert_severity.
-        wanted.push(path(&["response"]));
-        if let Some(objective) = &objective_uuid {
-            values.insert(path(&["detection_model"]), Scalar::Text(objective.clone()));
-            wanted.push(path(&["detection_model"]));
-        }
-        status = if platforms.is_empty() {
-            None
-        } else {
-            inert_status(&typed)
-        };
-        for platform in &platforms {
-            let block = path(&["configurations", platform]);
-            let at = |rest: &[&str]| {
-                let mut full = block.clone();
-                full.extend(rest.iter().map(|part| (*part).to_owned()));
-                full
-            };
-            // Without an INERT status the block's status is a marked
-            // placeholder, and the block stays disabled so it never deploys.
-            values.insert(at(&["enabled"]), Scalar::Bool(status.is_some()));
-            if let Some(status) = &status {
-                values.insert(at(&["status"]), Scalar::Text(status.clone()));
-            }
-            wanted.push(block.clone());
-            wanted.push(at(&["enabled"]));
-            for (key, extras) in PLATFORM_EXTRA_KEYS {
-                if key == platform {
-                    wanted.extend(extras.iter().map(|extra| at(extra)));
-                }
-            }
-            for (key, known) in PLATFORM_VALUES {
-                if key == platform {
-                    for (rest, value, invented) in known {
-                        values.insert(at(rest), Scalar::Text((*value).to_owned()));
-                        if *invented {
-                            marked.insert(at(rest));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if family == "objective" && !args.threats.is_empty() {
-        values.insert(
-            path(&["objective", "threats"]),
-            Scalar::List(args.threats.iter().cloned().map(Scalar::Text).collect()),
-        );
-        wanted.push(path(&["objective", "threats"]));
-    }
-
-    let model = Model::new(&model_root);
-    let fields = collect_fields(&model, &model_root, &wanted, &[]);
+/// Fills the template with `values`: the object's text and its placeholders.
+fn fill_object(
+    loaded: &Loaded,
+    values: &ScaffoldValues,
+    platforms: &[String],
+    family: &str,
+    template_path: &str,
+) -> (String, Vec<String>) {
+    let model = Model::new(&loaded.model_root);
+    let fields = collect_fields(&model, &loaded.model_root, &values.wanted, &[]);
     let make_uuid = || uuid::Uuid::new_v4().to_string();
     let filled = fill_template(
-        &template,
+        &loaded.template,
         &Fill {
             fields: &fields,
-            values: &values,
-            schema: &schema,
+            values: &values.values,
+            schema: &loaded.schema,
             model: &model,
-            marked: &marked,
+            marked: &values.marked,
             make_uuid: &make_uuid,
         },
     );
     let mut text = filled.text;
     if family == "rule" {
         // After filling: fill_template would uncomment the pointer comment.
-        text = scaffold::keep_platform_blocks(
-            &text,
-            &platforms,
-            &workspace_relative(&paths.template, &root),
-        );
+        text = scaffold::keep_platform_blocks(&text, platforms, template_path);
     }
+    (text, filled.placeholders)
+}
+
+/// A file `new` would overwrite: say so, and which option named it.
+fn already_exists(
+    command: &str,
+    destination: &Path,
+    cx: &Context<'_>,
+    root: &Path,
+    args: &NewArgs,
+) -> Report {
+    new_error(
+        command,
+        format!(
+            "{} already exists; new never overwrites a file",
+            shown(destination, cx.cwd, root)
+        ),
+        PATH_EXISTS,
+        ExitCode::Failure,
+        Some(if args.path.is_some() {
+            "--path"
+        } else {
+            "--name"
+        }),
+    )
+}
+
+/// Writes `text` to a file that does not exist yet, and its folder.
+fn write_object(
+    command: &str,
+    destination: &Path,
+    text: &str,
+    cx: &Context<'_>,
+    root: &Path,
+    args: &NewArgs,
+) -> Result<(), Box<Report>> {
     if let Some(parent) = destination.parent()
         && let Err(error) = std::fs::create_dir_all(parent)
     {
-        return with_steps(
-            not_writable(&command, &destination, cx, &root, &error, args),
-            &steps,
-        );
+        return Err(Box::new(not_writable(
+            command,
+            destination,
+            cx,
+            root,
+            &error,
+            args,
+        )));
     }
     let written = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&destination)
+        .open(destination)
         .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
     match written {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            return with_steps(exists(&destination), &steps);
-        }
-        Err(error) => {
-            return with_steps(
-                not_writable(&command, &destination, cx, &root, &error, args),
-                &steps,
-            );
-        }
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(Box::new(
+            already_exists(command, destination, cx, root, args),
+        )),
+        Err(error) => Err(Box::new(not_writable(
+            command,
+            destination,
+            cx,
+            root,
+            &error,
+            args,
+        ))),
     }
+}
 
-    let shown_path = shown(&destination, cx.cwd, &root);
-    // The catalogue reads a family's objects from its folder alone, not
-    // from a folder below it or elsewhere (`nested_object_file`).
-    let in_catalogue = destination
-        .parent()
-        .is_some_and(|parent| dunce_canonical(parent) == dunce_canonical(&paths.objects));
-    let count = filled.placeholders.len();
-    let mut message = format!("Created {shown_path}");
-    if count > 0 {
-        message.push_str(&format!(
-            " · {count} placeholder{} to replace",
-            if count == 1 { "" } else { "s" }
-        ));
-    }
+/// What a run settles before it writes: the name, the platform blocks, the
+/// template and the references.
+struct Start {
+    name: String,
+    inert: Option<String>,
+    organisation: OrganisationChoice,
+    enabled: Vec<String>,
+    platforms: Vec<String>,
+    prepared: Prepared,
+    objective_uuid: Option<String>,
+    loaded: Loaded,
+}
+
+/// Settles what `new` writes; a refusal carries the steps taken so far.
+fn start(
+    args: &NewArgs,
+    cx: &Context<'_>,
+    command: &str,
+    root: &Path,
+    options: opentide_workspace::RootOptions,
+) -> Result<Start, Box<Report>> {
+    let family = args.family.as_str();
+    let name = resolve_name(args, cx, command, family)?;
+    let workspace = super::open_for(command, options)?;
+    let config = workspace.configuration().resolved.tree.clone();
+    let typed =
+        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
+            .map_err(|error| Box::new(super::config_invalid(command, &error)))?;
+    let enabled: Vec<String> = enabled_platforms(&config)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    let platforms = pick_platforms(args, cx, command, family, &enabled)?;
+    let prepared = prepare_artifacts(command, &workspace, root, family, cx)?;
+    let with_steps = |mut report: Box<Report>| {
+        report.steps.clone_from(&prepared.steps);
+        report
+    };
+    let objective_uuid =
+        resolve_references(args, cx, command, &workspace, root).map_err(with_steps)?;
+    let kind = format!("{family}s");
+    let loaded = load_scaffold(command, family, &prepared.paths, || {
+        parse_lint_config(config.get("lint").map(AsRef::as_ref))
+            .map(|lint| for_kind(&lint.filenames, &kind).clone())
+            .map_err(|error| error.0)
+    })
+    .map_err(with_steps)?;
+    Ok(Start {
+        name,
+        inert: inert_status(&typed),
+        organisation: organisation_for(&config),
+        enabled,
+        platforms,
+        prepared,
+        objective_uuid,
+        loaded,
+    })
+}
+
+/// What the report of a created object is made of.
+struct Created<'a> {
+    command: &'a str,
+    family: &'a str,
+    name: &'a str,
+    object_uuid: &'a str,
+    schema_id: &'a str,
+    destination: &'a Path,
+    paths: &'a Artifacts,
+    root: &'a Path,
+    platforms: &'a [String],
+    enabled: &'a [String],
+    status: Option<&'a str>,
+    author: Option<&'a str>,
+    organisation: Option<&'a (String, String)>,
+    organisation_left_out: &'a str,
+    filenames: &'a FilenameConfig,
+    generated: &'a [String],
+    placeholders: &'a [String],
+    shown_path: &'a str,
+    in_catalogue: bool,
+}
+
+/// The envelope's data for a created object.
+fn created_data(created: &Created<'_>) -> Object {
     let mut data = Object::from([
-        ("path".into(), Json::str(&shown_path)),
+        ("path".into(), Json::str(created.shown_path)),
         (
             "file_path".into(),
-            Json::str(dunce_canonical(&destination).to_string_lossy()),
+            Json::str(dunce_canonical(created.destination).to_string_lossy()),
         ),
-        ("uuid".into(), Json::str(&object_uuid)),
-        ("type".into(), Json::str(family)),
-        ("schema".into(), Json::str(&schema_id)),
-        ("name".into(), Json::str(&name)),
-        ("author".into(), Json::opt_str(author.clone())),
+        ("uuid".into(), Json::str(created.object_uuid)),
+        ("type".into(), Json::str(created.family)),
+        ("schema".into(), Json::str(created.schema_id)),
+        ("name".into(), Json::str(created.name)),
+        (
+            "author".into(),
+            Json::opt_str(created.author.map(str::to_owned)),
+        ),
         (
             "organisation".into(),
-            organisation.as_ref().map_or(Json::Null, |(uuid, name)| {
+            created.organisation.map_or(Json::Null, |(uuid, name)| {
                 Json::object([("uuid", Json::str(uuid)), ("name", Json::str(name))])
             }),
         ),
         (
             "platforms".into(),
-            Json::Array(platforms.iter().map(Json::str).collect()),
+            Json::Array(created.platforms.iter().map(Json::str).collect()),
         ),
         (
             "placeholders".into(),
-            Json::Array(filled.placeholders.iter().map(Json::str).collect()),
+            Json::Array(created.placeholders.iter().map(Json::str).collect()),
         ),
     ]);
-    let mut warnings: Vec<String> = Vec::new();
-    if !in_catalogue {
-        warnings.push(format!(
-            "{shown_path} is not directly in {}/, so opentide will not index, validate, share, \
-             document or deploy it; move it there",
-            folder_shown(&paths.objects, cx.cwd, &root)
-        ));
-    }
-    if family == "rule" && !platforms.is_empty() && status.is_none() {
-        warnings.push(
-            "No deployment status has strategy INERT, so the new platform blocks are disabled \
-             (enabled: false) and their status is a placeholder"
-                .to_owned(),
-        );
-    }
-    if let (Some(regex), Some(pattern)) = (&filenames.regex, &filenames.pattern)
-        && !regex.is_match(&object_stem(&destination))
-    {
-        let file = destination
-            .file_name()
-            .map(|file| file.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        warnings.push(format!(
-            "{file} does not match lint.toml {} {pattern}; rename it before opentide lint runs",
-            filenames.pattern_key
-        ));
-    }
-    if count > 0 {
+    if !created.placeholders.is_empty() {
         // A note under the outcome line in the text modes.
         data.insert(
             "detail".into(),
@@ -1146,15 +1269,50 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
             )),
         );
     }
-    if !generated.is_empty() {
+    if !created.generated.is_empty() {
         // Not a warning: a step new took, and the checklist printed it.
         data.insert(
             "generated".into(),
-            Json::Array(generated.iter().map(Json::str).collect()),
+            Json::Array(created.generated.iter().map(Json::str).collect()),
         );
     }
-    for platform in &platforms {
-        if !enabled.contains(platform) {
+    data
+}
+
+/// What the created object leaves for its author to do.
+fn created_warnings(created: &Created<'_>, cx: &Context<'_>) -> Vec<String> {
+    let shown_path = created.shown_path;
+    let filenames = created.filenames;
+    let mut warnings: Vec<String> = Vec::new();
+    if !created.in_catalogue {
+        warnings.push(format!(
+            "{shown_path} is not directly in {}/, so opentide will not index, validate, share, \
+             document or deploy it; move it there",
+            folder_shown(&created.paths.objects, cx.cwd, created.root)
+        ));
+    }
+    if created.family == "rule" && !created.platforms.is_empty() && created.status.is_none() {
+        warnings.push(
+            "No deployment status has strategy INERT, so the new platform blocks are disabled \
+             (enabled: false) and their status is a placeholder"
+                .to_owned(),
+        );
+    }
+    if let (Some(regex), Some(pattern)) = (&filenames.regex, &filenames.pattern)
+        && !regex.is_match(&object_stem(created.destination))
+    {
+        let file = created
+            .destination
+            .file_name()
+            .map(|file| file.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        warnings.push(format!(
+            "{file} does not match lint.toml {} {pattern}; rename it before opentide lint runs",
+            filenames.pattern_key
+        ));
+    }
+    for platform in created.platforms {
+        if !created.enabled.contains(platform) {
             warnings.push(format!(
                 "{platform} is not enabled in this workspace, so this block will not deploy; \
                  enable it with 'opentide setup platforms --{}'",
@@ -1167,12 +1325,12 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
         (
             "metadata.author",
             "no git user.name is set",
-            author.is_none(),
+            created.author.is_none(),
         ),
         (
             "metadata.organisation",
-            organisation_left_out.as_str(),
-            organisation.is_none(),
+            created.organisation_left_out,
+            created.organisation.is_none(),
         ),
     ]
     .into_iter()
@@ -1188,7 +1346,26 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
             reasons.join("; ")
         ));
     }
-    let mut report = Report::completed(&command, data);
+    warnings
+}
+
+/// The report of an object `new` has written.
+fn created_report(
+    created: &Created<'_>,
+    cx: &Context<'_>,
+    steps: Vec<crate::render::progress::Step>,
+) -> Report {
+    let count = created.placeholders.len();
+    let mut message = format!("Created {}", created.shown_path);
+    if count > 0 {
+        message.push_str(&format!(
+            " · {count} placeholder{} to replace",
+            if count == 1 { "" } else { "s" }
+        ));
+    }
+    let data = created_data(created);
+    let warnings = created_warnings(created, cx);
+    let mut report = Report::completed(created.command, data);
     report.outcome.message = message;
     report.outcome.summary = Object::from([
         ("created".into(), Json::Int(1)),
@@ -1197,16 +1374,162 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
             Json::Int(i64::try_from(count).unwrap_or(i64::MAX)),
         ),
     ]);
-    if in_catalogue {
+    if created.in_catalogue {
         // Outside the catalogue, validate --file refuses the file.
         report.next(
-            &format!("opentide validate --file {shown_path}"),
+            &format!("opentide validate --file {}", created.shown_path),
             "check it",
         );
     }
     report.warnings = warnings;
     report.steps = steps;
     report
+}
+
+/// The refusal for a folder that is no workspace, if it is none.
+fn missing_workspace(command: &str, root: &Path) -> Option<Report> {
+    if is_workspace_root(root) {
+        return None;
+    }
+    // Writing here would make this folder the workspace that every
+    // directory below it discovers.
+    let mut report = new_error(
+        command,
+        format!(
+            "No workspace at {}: no .opentide/ or objects/ there or above it",
+            root.display()
+        ),
+        WORKSPACE_NOT_FOUND,
+        ExitCode::Failure,
+        None,
+    );
+    report.next("opentide setup", "create a workspace first");
+    Some(report)
+}
+
+/// Where the object is written: `--path`, or a file of the objects folder.
+fn destination_of(
+    args: &NewArgs,
+    cx: &Context<'_>,
+    paths: &Artifacts,
+    name: &str,
+    uuid: &str,
+    style: &str,
+) -> PathBuf {
+    let given_path = args.path.as_deref().map(|path| cx.cwd.join(path));
+    target_path(&paths.objects, name, uuid, given_path.as_deref(), style)
+}
+
+/// Whether `file` is directly in `folder`.
+fn in_folder(file: &Path, folder: &Path) -> bool {
+    file.parent()
+        .is_some_and(|parent| dunce_canonical(parent) == dunce_canonical(folder))
+}
+
+/// `opentide new <family>`.
+pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
+    let family = args.family.as_str();
+    let command = format!("new {family}");
+    let (shown_root, options) = placement(cx.repo, cx.env, cx.cwd);
+    let given = PathBuf::from(&shown_root);
+    let root = dunce_canonical(&if given.is_absolute() {
+        given
+    } else {
+        cx.cwd.join(given)
+    });
+    if let Some(refused) = missing_workspace(&command, &root) {
+        return refused;
+    }
+    let Start {
+        name,
+        inert,
+        organisation:
+            OrganisationChoice {
+                organisation,
+                left_out: organisation_left_out,
+            },
+        enabled,
+        platforms,
+        prepared: Prepared {
+            paths,
+            generated,
+            steps,
+        },
+        objective_uuid,
+        loaded,
+    } = match start(args, cx, &command, &root, options) {
+        Ok(start) => start,
+        Err(report) => return *report,
+    };
+    let with_steps = |mut report: Report, steps: &[crate::render::progress::Step]| {
+        report.steps = steps.to_vec();
+        report
+    };
+    let filenames = &loaded.filenames;
+
+    let object_uuid = uuid::Uuid::new_v4().to_string();
+    let destination = destination_of(args, cx, &paths, &name, &object_uuid, &filenames.style);
+    if destination.exists() {
+        return with_steps(
+            already_exists(&command, &destination, cx, &root, args),
+            &steps,
+        );
+    }
+
+    let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
+    let author = opentide_compile::git::config_value(&root, "user.name", &lookup)
+        .filter(|name| !name.is_empty());
+    let values = scaffold_values(
+        args,
+        &platforms,
+        inert,
+        &Identity {
+            name: &name,
+            uuid: &object_uuid,
+            schema_id: &loaded.schema_id,
+            author: author.as_deref(),
+            organisation: organisation.as_ref(),
+            objective: objective_uuid.as_deref(),
+        },
+        today(cx.env),
+    );
+    let (text, placeholders) = fill_object(
+        &loaded,
+        &values,
+        &platforms,
+        family,
+        &workspace_relative(&paths.template, &root),
+    );
+    if let Err(report) = write_object(&command, &destination, &text, cx, &root, args) {
+        return with_steps(*report, &steps);
+    }
+
+    let shown_path = shown(&destination, cx.cwd, &root);
+    // The catalogue reads a family's objects from its folder alone, not
+    // from a folder below it or elsewhere (`nested_object_file`).
+    let in_catalogue = in_folder(&destination, &paths.objects);
+    let created = Created {
+        command: &command,
+        family,
+        name: &name,
+        object_uuid: &object_uuid,
+        schema_id: &loaded.schema_id,
+        destination: &destination,
+        paths: &paths,
+        root: &root,
+        platforms: &platforms,
+        enabled: &enabled,
+        status: values.status.as_deref(),
+        author: author.as_deref(),
+        organisation: organisation.as_ref(),
+        organisation_left_out: &organisation_left_out,
+        filenames,
+        generated: &generated,
+        placeholders: &placeholders,
+        shown_path: &shown_path,
+        in_catalogue,
+    };
+    created_report(&created, cx, steps)
 }
 
 /// The folder or file cannot be written: say which, and why.

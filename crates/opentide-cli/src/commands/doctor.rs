@@ -287,29 +287,10 @@ impl From<&crate::tree::DoctorArgs> for DoctorMode {
 }
 
 /// Runs `opentide doctor`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
     let offline = mode == DoctorMode::Offline;
     let live = mode == DoctorMode::Live;
-    let (shown, options) = placement(cx.repo, cx.env, cx.cwd);
-    let cwd = resolve(cx.cwd);
-    let workspace = resolve(&cx.cwd.join(&shown));
-    let discovered = resolve(&root::find_workspace_root(&OsFs, cx.cwd, &options.ceilings));
-    let explicit = cx.repo.is_some() || workspace != discovered;
-    let tide_workspace = options
-        .tide_workspace_env
-        .as_deref()
-        .map(|path| resolve(&cx.cwd.join(path)));
-    let mut doctor = Doctor {
-        cx,
-        workspace,
-        explicit,
-        cwd,
-        tide_workspace,
-        config: None,
-        typed: None,
-        expected: None,
-    };
+    let (mut doctor, options) = Doctor::placed(cx);
     let roots = root::resolve(&OsFs, &options_for(&options));
     let loaded = config::load(&OsFs, &roots);
     let mut checks: Vec<Check> = Vec::new();
@@ -397,6 +378,30 @@ pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
     }
     checks.push(doctor.mcp());
     report(&checks, cx.text)
+}
+
+impl<'a> Doctor<'a> {
+    /// The doctor of the workspace `cx` places, before the configuration
+    /// loads, and the options that open that workspace.
+    fn placed(cx: &'a Context<'a>) -> (Self, RootOptions) {
+        let (shown, options) = placement(cx.repo, cx.env, cx.cwd);
+        let workspace = resolve(&cx.cwd.join(&shown));
+        let discovered = resolve(&root::find_workspace_root(&OsFs, cx.cwd, &options.ceilings));
+        let doctor = Doctor {
+            cx,
+            explicit: cx.repo.is_some() || workspace != discovered,
+            workspace,
+            cwd: resolve(cx.cwd),
+            tide_workspace: options
+                .tide_workspace_env
+                .as_deref()
+                .map(|path| resolve(&cx.cwd.join(path))),
+            config: None,
+            typed: None,
+            expected: None,
+        };
+        (doctor, options)
+    }
 }
 
 /// What `generate schemas` would write: the workspace opened as the
@@ -1656,9 +1661,13 @@ impl Doctor<'_> {
             })
     }
 
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     fn vscode(&self) -> Vec<Check> {
-        let mut checks = Vec::new();
+        vec![self.vscode_settings(), self.vscode_snippets()]
+    }
+
+    /// The `vscode_settings` check: `yaml.schemas` mappings and the
+    /// extension's recommendation.
+    fn vscode_settings(&self) -> Check {
         let settings = self.workspace.join(".vscode").join("settings.json");
         let extensions = self.workspace.join(".vscode").join("extensions.json");
         let data = if settings.is_file() {
@@ -1688,7 +1697,7 @@ impl Doctor<'_> {
                 .and_then(JsonValue::as_array)
                 .is_some_and(|items| items.iter().any(|item| item == EXTENSION_ID))
         };
-        let check = if data.is_none() {
+        if data.is_none() {
             Check::new(
                 "vscode_settings",
                 "warn",
@@ -1741,26 +1750,22 @@ impl Doctor<'_> {
                 format!(".vscode/extensions.json does not recommend {EXTENSION_ID}"),
             )
             .fix(INSTALL_EXTENSION_FIX)
-        };
-        checks.push(check);
+        }
+    }
+
+    /// The `vscode_snippets` check.
+    fn vscode_snippets(&self) -> Check {
         let snippets = self.snippet_file();
         if self.workspace.join(&snippets).is_file() {
-            checks.push(Check::new(
-                "vscode_snippets",
-                "pass",
-                format!("Snippets in {snippets}"),
-            ));
+            Check::new("vscode_snippets", "pass", format!("Snippets in {snippets}"))
         } else {
-            checks.push(
-                Check::new(
-                    "vscode_snippets",
-                    "skip",
-                    format!("No snippets at {snippets}"),
-                )
-                .fix("opentide generate snippets"),
-            );
+            Check::new(
+                "vscode_snippets",
+                "skip",
+                format!("No snippets at {snippets}"),
+            )
+            .fix("opentide generate snippets")
         }
-        checks
     }
 
     fn recommends_extension(&self) -> bool {

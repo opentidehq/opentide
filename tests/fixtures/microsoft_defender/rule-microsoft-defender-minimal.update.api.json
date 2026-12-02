@@ -9,7 +9,8 @@
       "queryText": "DeviceProcessEvents\n| where FileName =~ \"powershell.exe\" and ProcessCommandLine has \"-enc\"\n| project Timestamp, ReportId, DeviceId, DeviceName\n"
     },
     "schedule": {
-      "frequency": "PT1H"
+      "frequency": "PT1H",
+      "lookback": "PT4H"
     },
     "detectionAction": {
       "alertTemplate": {
@@ -21,9 +22,47 @@
             {
               "deviceIdColumn": "DeviceId"
             }
-          ]
+          ],
+          "accounts": [],
+          "mailboxes": [],
+          "files": [],
+          "processes": [],
+          "ips": [],
+          "urls": [],
+          "dns": [],
+          "registryValues": [],
+          "mailMessages": [],
+          "mailClusters": [],
+          "cloudApplications": [],
+          "oAuthApplications": [],
+          "securityGroups": [],
+          "azureResources": [],
+          "amazonResources": [],
+          "googleCloudResources": []
         },
+        "customDetails": {},
         "eventGroupingKind": "alertPerEvent"
+      },
+      "automatedActions": {
+        "isolateDevices": [],
+        "collectInvestigationPackages": [],
+        "runAntivirusScans": [],
+        "initiateInvestigations": [],
+        "restrictAppExecutions": [],
+        "allowFiles": [],
+        "blockFiles": [],
+        "stopAndQuarantineFiles": [],
+        "disableUsers": [],
+        "forceUserPasswordResets": [],
+        "markUsersAsCompromised": [],
+        "softDeleteEmails": [],
+        "hardDeleteEmails": [],
+        "moveEmailsToDeletedItems": [],
+        "moveEmailsToInbox": [],
+        "moveEmailsToJunk": []
+      },
+      "organizationalScope": {
+        "deviceGroups": []
       },
       "incidentConfiguration": {
         "isExcludedFromIncidentCorrelation": false

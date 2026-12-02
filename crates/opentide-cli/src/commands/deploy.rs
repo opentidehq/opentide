@@ -847,15 +847,8 @@ fn json_text(value: Option<&Json>) -> String {
     }
 }
 
-/// The plan grouped by platform, then tenant (`plan_view`).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn plan_view(result: &Json, summary: &Object) -> Vec<(Text, Option<usize>)> {
-    let Some(Json::Array(changes)) = result.get("changes") else {
-        return Vec::new();
-    };
-    if changes.is_empty() {
-        return Vec::new();
-    }
+/// The plan's header line: strategy, scope and the dry run.
+fn plan_header(result: &Json, summary: &Object) -> Text {
     let count = |key: &str| {
         summary.get(key).and_then(|value| match value {
             Json::Int(number) => usize::try_from(*number).ok(),
@@ -871,7 +864,7 @@ fn plan_view(result: &Json, summary: &Object) -> Vec<(Text, Option<usize>)> {
         _ => None,
     };
     let separator = format!(" {} ", glyphs::SEPARATOR);
-    let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
+    let bold = Style::new().bold();
     // The header is bold throughout, its labels bold and dim.
     let bold_dim = bold.dimmed();
     let mut header = Text::styled("Deploy plan", &bold);
@@ -887,7 +880,105 @@ fn plan_view(result: &Json, summary: &Object) -> Vec<(Text, Option<usize>)> {
         header.append(&format!("{separator}{scope}"), &bold_dim);
     }
     header.append(&format!("{separator}dry run, nothing is sent"), &bold_dim);
-    let mut lines: Vec<(Text, Option<usize>)> = vec![(header, Some(4))];
+    header
+}
+
+/// One change as the cells of its row: action, name, short UUID, status.
+fn plan_row(row: &Json) -> Vec<Text> {
+    let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
+    let (mut glyph, mut label, mut style) = row_style(&json_text(row.get("action")));
+    if row.get("fails") == Some(&Json::Bool(true)) {
+        // Its frame prints below; the row must not promise a create.
+        (glyph, label, style) = (
+            glyphs::FAILED,
+            "would fail",
+            AnsiColor::Red.on_default().bold(),
+        );
+    }
+    let uuid = json_text(row.get("uuid"));
+    let name = match row.get("name") {
+        Some(Json::Str(name)) if !name.is_empty() => name.clone(),
+        _ => uuid.clone(),
+    };
+    let status = match row.get("status") {
+        // A rule whose file is gone (#1713).
+        _ if row.get("retired") == Some(&Json::Bool(true)) => "rule file deleted".to_owned(),
+        Some(Json::Str(status)) if !status.is_empty() => {
+            format!("status {status}")
+        }
+        _ => String::new(),
+    };
+    vec![
+        Text::styled(&format!("{glyph} {label}"), &style),
+        Text::styled(&name, &bold),
+        Text::styled(&short_uuid(&uuid), &dim),
+        Text::styled(&status, &dim),
+    ]
+}
+
+/// One platform's lines: its title, then its rows under each tenant.
+fn plan_platform(
+    platform: &str,
+    rows: &[&Json],
+    tenants: Option<&Json>,
+    lines: &mut Vec<(Text, Option<usize>)>,
+) {
+    let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
+    let separator = format!(" {} ", glyphs::SEPARATOR);
+    let mut names: Vec<String> = rows
+        .iter()
+        .filter_map(|row| match row.get("tenant") {
+            Some(Json::Str(tenant)) if !tenant.is_empty() => Some(tenant.clone()),
+            _ => None,
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    let configured = match tenants.and_then(|tenants| tenants.get(platform)) {
+        Some(Json::Object(members)) if !members.is_empty() => members.len(),
+        _ => names.len(),
+    };
+    lines.push((Text::default(), Some(4)));
+    let mut title = Text::styled(platform, &bold);
+    title.append(
+        &format!("{separator}{}", plural(configured, "tenant", None)),
+        &dim,
+    );
+    lines.push((title, Some(4)));
+    let mut groups: Vec<(Option<String>, Vec<&Json>)> = Vec::new();
+    for row in rows {
+        let tenant = match row.get("tenant") {
+            Some(Json::Null) | None => None,
+            Some(other) => Some(json_text(Some(other))),
+        };
+        match groups.iter_mut().find(|(name, _)| *name == tenant) {
+            Some((_, members)) => members.push(row),
+            None => groups.push((tenant, vec![row])),
+        }
+    }
+    for (tenant, members) in &groups {
+        if let Some(tenant) = tenant {
+            let mut line = Text::plain("  ");
+            line.append(tenant, &bold);
+            lines.push((line, Some(6)));
+        }
+        let cells: Vec<Vec<Text>> = members.iter().map(|row| plan_row(row)).collect();
+        let indent = if tenant.is_some() { 4 } else { 2 };
+        for line in columns(&cells, 2, indent, &[]) {
+            lines.push((line, None));
+        }
+    }
+}
+
+/// The plan grouped by platform, then tenant (`plan_view`).
+fn plan_view(result: &Json, summary: &Object) -> Vec<(Text, Option<usize>)> {
+    let Some(Json::Array(changes)) = result.get("changes") else {
+        return Vec::new();
+    };
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    let mut lines: Vec<(Text, Option<usize>)> = vec![(plan_header(result, summary), Some(4))];
     let mut platforms: Vec<(String, Vec<&Json>)> = Vec::new();
     for change in changes {
         let platform = json_text(change.get("platform"));
@@ -898,84 +989,7 @@ fn plan_view(result: &Json, summary: &Object) -> Vec<(Text, Option<usize>)> {
     }
     let tenants = result.get("tenants");
     for (platform, rows) in &platforms {
-        let mut names: Vec<String> = rows
-            .iter()
-            .filter_map(|row| match row.get("tenant") {
-                Some(Json::Str(tenant)) if !tenant.is_empty() => Some(tenant.clone()),
-                _ => None,
-            })
-            .collect();
-        names.sort();
-        names.dedup();
-        let configured = match tenants.and_then(|tenants| tenants.get(platform)) {
-            Some(Json::Object(members)) if !members.is_empty() => members.len(),
-            _ => names.len(),
-        };
-        lines.push((Text::default(), Some(4)));
-        let mut title = Text::styled(platform, &bold);
-        title.append(
-            &format!("{separator}{}", plural(configured, "tenant", None)),
-            &dim,
-        );
-        lines.push((title, Some(4)));
-        let mut groups: Vec<(Option<String>, Vec<&Json>)> = Vec::new();
-        for row in rows {
-            let tenant = match row.get("tenant") {
-                Some(Json::Null) | None => None,
-                Some(other) => Some(json_text(Some(other))),
-            };
-            match groups.iter_mut().find(|(name, _)| *name == tenant) {
-                Some((_, members)) => members.push(row),
-                None => groups.push((tenant, vec![row])),
-            }
-        }
-        for (tenant, members) in &groups {
-            if let Some(tenant) = tenant {
-                let mut line = Text::plain("  ");
-                line.append(tenant, &bold);
-                lines.push((line, Some(6)));
-            }
-            let cells: Vec<Vec<Text>> = members
-                .iter()
-                .map(|row| {
-                    let (mut glyph, mut label, mut style) =
-                        row_style(&json_text(row.get("action")));
-                    if row.get("fails") == Some(&Json::Bool(true)) {
-                        // Its frame prints below; the row must not promise a create.
-                        (glyph, label, style) = (
-                            glyphs::FAILED,
-                            "would fail",
-                            AnsiColor::Red.on_default().bold(),
-                        );
-                    }
-                    let uuid = json_text(row.get("uuid"));
-                    let name = match row.get("name") {
-                        Some(Json::Str(name)) if !name.is_empty() => name.clone(),
-                        _ => uuid.clone(),
-                    };
-                    let status = match row.get("status") {
-                        // A rule whose file is gone (#1713).
-                        _ if row.get("retired") == Some(&Json::Bool(true)) => {
-                            "rule file deleted".to_owned()
-                        }
-                        Some(Json::Str(status)) if !status.is_empty() => {
-                            format!("status {status}")
-                        }
-                        _ => String::new(),
-                    };
-                    vec![
-                        Text::styled(&format!("{glyph} {label}"), &style),
-                        Text::styled(&name, &bold),
-                        Text::styled(&short_uuid(&uuid), &dim),
-                        Text::styled(&status, &dim),
-                    ]
-                })
-                .collect();
-            let indent = if tenant.is_some() { 4 } else { 2 };
-            for line in columns(&cells, 2, indent, &[]) {
-                lines.push((line, None));
-            }
-        }
+        plan_platform(platform, rows, tenants, &mut lines);
     }
     lines.push((Text::default(), Some(4)));
     lines

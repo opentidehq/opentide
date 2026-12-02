@@ -734,19 +734,9 @@ fn findings_outcome(
     (clean, None)
 }
 
-/// `opentide validate query`, offline. A `--live` run never reaches it: the
-/// command line runs it (`App::validate_query_live`, or [`plugin_live`] on
-/// a platform plugin).
-#[expect(
-    clippy::too_many_lines,
-    reason = "the command's steps in order, read top to bottom"
-)]
-pub fn run(args: &Args, cx: &Context<'_>) -> Report {
-    if let Some(report) = refuse(args) {
-        return report;
-    }
-    let platform = args.platform.as_deref();
-    let queries = args.queries.unwrap_or_default();
+/// The refusal for options that cannot check a query offline, if there is
+/// one.
+fn refuse_platform(args: &Args, platform: Option<&str>) -> Option<Report> {
     // A rule block is a platform's: there is no rule to check a query file
     // as without one (#1993), and no silent fallback to a search.
     if args.position == Some(QueryPosition::Rule) && platform.is_none() {
@@ -760,46 +750,51 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         if let Some(failure) = &mut report.outcome.failure {
             failure.argument = Some("--platform".into());
         }
-        return report;
+        return Some(report);
     }
-    if let Some(name) = platform
-        && offline_languages(name).is_none()
-    {
-        if !live_query_platforms().contains(&name) {
-            let mut report = Report::failed(
-                COMMAND,
-                ExitCode::Failure,
-                Failure::new(
-                    super::COMMAND_FAILED,
-                    format!("query validation not supported for {name}"),
-                ),
-            );
-            report.outcome.data = Object::from([
-                ("platform".into(), Json::str(name)),
-                ("valid".into(), Json::Null),
-                ("supported".into(), Json::Bool(false)),
-            ]);
-            return report;
-        }
-        let mut report = refused(
-            platform,
-            &format!(
-                "{name} queries are checked on the tenant only; the offline engine does not \
-                 parse them. Re-run with --live."
+    let name = platform?;
+    if offline_languages(name).is_some() {
+        return None;
+    }
+    if !live_query_platforms().contains(&name) {
+        let mut report = Report::failed(
+            COMMAND,
+            ExitCode::Failure,
+            Failure::new(
+                super::COMMAND_FAILED,
+                format!("query validation not supported for {name}"),
             ),
-            ExitCode::Usage,
-            code::USAGE_MISSING_OPTION,
         );
-        if let Some(failure) = &mut report.outcome.failure {
-            failure.argument = Some("--live".into());
-        }
-        return report;
+        report.outcome.data = Object::from([
+            ("platform".into(), Json::str(name)),
+            ("valid".into(), Json::Null),
+            ("supported".into(), Json::Bool(false)),
+        ]);
+        return Some(report);
     }
-    let query_files: Vec<&String> = args
-        .files
-        .iter()
-        .filter(|target| is_query_file(target))
-        .collect();
+    let mut report = refused(
+        platform,
+        &format!(
+            "{name} queries are checked on the tenant only; the offline engine does not \
+             parse them. Re-run with --live."
+        ),
+        ExitCode::Usage,
+        code::USAGE_MISSING_OPTION,
+    );
+    if let Some(failure) = &mut report.outcome.failure {
+        failure.argument = Some("--live".into());
+    }
+    Some(report)
+}
+
+/// The refusal for `--file` query files and `--position` that cannot be
+/// checked, if there is one.
+fn refuse_query_files(
+    args: &Args,
+    cx: &Context<'_>,
+    platform: Option<&str>,
+    query_files: &[&String],
+) -> Option<Report> {
     // A rule block's query is checked as a rule by where it sits: the
     // position says where a query file's will.
     if args.position.is_some() && query_files.is_empty() {
@@ -813,25 +808,18 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         if let Some(failure) = &mut report.outcome.failure {
             failure.argument = Some("--position".into());
         }
-        return report;
+        return Some(report);
     }
-    let rule_targets: Vec<String> = args
-        .files
-        .iter()
-        .filter(|target| !is_query_file(target))
-        .cloned()
-        .collect();
     if args.changed && !query_files.is_empty() {
-        return scope_refused(
+        return Some(scope_refused(
             platform,
             "--changed cannot be combined with --file or --uuid",
             ExitCode::Usage,
-        );
+        ));
     }
-    let on_disk = |target: &str| cx.cwd.join(target);
     let missing: Vec<String> = query_files
         .iter()
-        .filter(|target| !on_disk(target).is_file())
+        .filter(|target| !cx.cwd.join(target).is_file())
         .map(|target| (*target).clone())
         .collect();
     if !missing.is_empty() {
@@ -844,116 +832,134 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             "unmatched".to_owned(),
             Json::Array(missing.iter().map(Json::str).collect()),
         );
-        return report;
+        return Some(report);
     }
-    if let Some(name) = platform {
-        let languages = offline_languages(name).unwrap_or_default();
-        let other: Vec<String> = query_files
-            .iter()
-            .filter_map(|target| {
-                let language = query_file_language(target)?.as_str();
-                (!languages.contains(&language)).then(|| format!("{target} ({language})"))
-            })
-            .collect();
-        if !other.is_empty() {
+    let name = platform?;
+    let languages = offline_languages(name).unwrap_or_default();
+    let other: Vec<String> = query_files
+        .iter()
+        .filter_map(|target| {
+            let language = query_file_language(target)?.as_str();
+            (!languages.contains(&language)).then(|| format!("{target} ({language})"))
+        })
+        .collect();
+    if other.is_empty() {
+        return None;
+    }
+    let mut report = scope_refused(
+        platform,
+        &format!(
+            "--platform {name} checks {}: not {}",
+            languages.join(", "),
+            other.join(", ")
+        ),
+        ExitCode::Usage,
+    );
+    if let Some(failure) = &mut report.outcome.failure {
+        failure.argument = Some("--file".into());
+    }
+    Some(report)
+}
+
+/// The rule files whose queries a run checks, and how it says so.
+struct RuleScope {
+    files: Vec<PathBuf>,
+    label: Option<&'static str>,
+    warnings: Vec<String>,
+}
+
+/// The scope: every rule file directly in the rules folder, or those the
+/// flags select. Reading the rules folder reads the workspace, whose files
+/// that do not load are logged.
+fn rule_scope(
+    args: &Args,
+    cx: &Context<'_>,
+    platform: Option<&str>,
+    ws: &Workspace,
+    rule_targets: &[String],
+) -> Result<RuleScope, Box<Report>> {
+    let root = ws.root().to_path_buf();
+    let fs = ws.fs().as_ref();
+    let mut scope = RuleScope {
+        files: Vec::new(),
+        label: Some("selected"),
+        warnings: Vec::new(),
+    };
+    if args.changed && (!rule_targets.is_empty() || !args.uuids.is_empty()) {
+        return Err(Box::new(scope_refused(
+            platform,
+            "--changed cannot be combined with --file or --uuid",
+            ExitCode::Usage,
+        )));
+    }
+    log_load_errors(ws, cx.cwd);
+    let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(ws);
+    let local = opentide_compile::plan::local_scope(fs, &rules_dir, &folder);
+    if args.changed {
+        match changed_scope(&root, &rules_dir, &folder, cx.cwd, cx.env) {
+            Ok((selected, warning)) => {
+                scope.files = selected.files;
+                scope.label = Some("changed");
+                scope.warnings.extend(warning);
+            }
+            Err(error) => {
+                return Err(Box::new(scope_refused(
+                    platform,
+                    &error.message,
+                    ExitCode::of_service(error.exit_code),
+                )));
+            }
+        }
+    } else if !rule_targets.is_empty() || !args.uuids.is_empty() {
+        let request = opentide_compile::dry_run::Request {
+            files: rule_targets.to_vec(),
+            uuids: args.uuids.clone(),
+            cwd: cx.cwd.to_path_buf(),
+            ..Default::default()
+        };
+        let (selected, unmatched) =
+            opentide_compile::dry_run::selected_scope(fs, ws, &local, &request, cx.cwd);
+        if !unmatched.is_empty() {
             let mut report = scope_refused(
                 platform,
                 &format!(
-                    "--platform {name} checks {}: not {}",
-                    languages.join(", "),
-                    other.join(", ")
+                    "No rule file directly in {folder} matched: {}",
+                    unmatched.join(", ")
                 ),
-                ExitCode::Usage,
+                ExitCode::Failure,
             );
-            if let Some(failure) = &mut report.outcome.failure {
-                failure.argument = Some("--file".into());
-            }
-            return report;
-        }
-    }
-    let (_, root_options) = placement(cx.repo, cx.env, cx.cwd);
-    let ws = match super::open_for(COMMAND, root_options) {
-        Ok(ws) => ws,
-        Err(report) => return *report,
-    };
-    let root = ws.root().to_path_buf();
-    let fs = ws.fs().as_ref();
-    let wanted: Vec<&str> = match platform {
-        Some(name) => vec![name],
-        None => offline_query_languages()
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect(),
-    };
-    // The scope: every rule file directly in the rules folder, or those the
-    // flags select. Reading the rules folder reads the workspace, whose
-    // files that do not load are logged.
-    let mut warnings = Vec::new();
-    let mut rule_files: Vec<PathBuf> = Vec::new();
-    let mut scope_label: Option<&str> = Some("selected");
-    if !rule_targets.is_empty() || !args.uuids.is_empty() || args.changed || query_files.is_empty()
-    {
-        if args.changed && (!rule_targets.is_empty() || !args.uuids.is_empty()) {
-            return scope_refused(
-                platform,
-                "--changed cannot be combined with --file or --uuid",
-                ExitCode::Usage,
+            report.outcome.data.insert(
+                "unmatched".to_owned(),
+                Json::Array(unmatched.iter().map(Json::str).collect()),
             );
+            return Err(Box::new(report));
         }
-        log_load_errors(&ws, cx.cwd);
-        let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(&ws);
-        let local = opentide_compile::plan::local_scope(fs, &rules_dir, &folder);
-        if args.changed {
-            match changed_scope(&root, &rules_dir, &folder, cx.cwd, cx.env) {
-                Ok((scope, warning)) => {
-                    rule_files = scope.files;
-                    scope_label = Some("changed");
-                    warnings.extend(warning);
-                }
-                Err(error) => {
-                    return scope_refused(
-                        platform,
-                        &error.message,
-                        ExitCode::of_service(error.exit_code),
-                    );
-                }
-            }
-        } else if !rule_targets.is_empty() || !args.uuids.is_empty() {
-            let request = opentide_compile::dry_run::Request {
-                files: rule_targets.clone(),
-                uuids: args.uuids.clone(),
-                cwd: cx.cwd.to_path_buf(),
-                ..Default::default()
-            };
-            let (scope, unmatched) =
-                opentide_compile::dry_run::selected_scope(fs, &ws, &local, &request, cx.cwd);
-            if !unmatched.is_empty() {
-                let mut report = scope_refused(
-                    platform,
-                    &format!(
-                        "No rule file directly in {folder} matched: {}",
-                        unmatched.join(", ")
-                    ),
-                    ExitCode::Failure,
-                );
-                report.outcome.data.insert(
-                    "unmatched".to_owned(),
-                    Json::Array(unmatched.iter().map(Json::str).collect()),
-                );
-                return report;
-            }
-            rule_files = scope.files;
-        } else {
-            rule_files = local.files;
-            scope_label = None;
-        }
+        scope.files = selected.files;
+    } else {
+        scope.files = local.files;
+        scope.label = None;
     }
-    // The workspace's datasets apply to the rules' queries and to the query
-    // files'.
-    let profiles = Profiles::install(fs, Some(&root));
+    Ok(scope)
+}
+
+/// The queries the engine checks in rule files, and the files it cannot
+/// read.
+struct RuleChecks {
+    checks: Vec<Check>,
+    unreadable: Vec<Diagnostic>,
+}
+
+/// Each rule file's queries of the `wanted` platforms, checked.
+fn check_rule_files(
+    fs: &dyn opentide_workspace::FileSystem,
+    profiles: &Profiles,
+    rule_files: &[PathBuf],
+    root: &Path,
+    wanted: &[&str],
+) -> RuleChecks {
     let mut checks: Vec<Check> = Vec::new();
     let mut unreadable: Vec<Diagnostic> = Vec::new();
-    for file in &rule_files {
+    for file in rule_files {
         let bytes = fs.read(file).map_err(|error| os_problem(&error));
         let text = bytes
             .as_ref()
@@ -963,7 +969,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             .as_deref()
             .map(|text| profiles.check_object(text))
             .unwrap_or_default();
-        let path = relative_path(file, Some(&root));
+        let path = relative_path(file, Some(root));
         if found.is_empty() {
             // The engine finds no query in a file it cannot parse: say which.
             if let Some((problem, line, column)) = unreadable_rule(bytes) {
@@ -997,16 +1003,30 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             });
         }
     }
+    RuleChecks { checks, unreadable }
+}
+
+/// Each `--file` query file checked as `args` say, its check pushed to
+/// `checks`; what could not be read, one line each.
+fn check_query_files(
+    args: &Args,
+    cx: &Context<'_>,
+    platform: Option<&str>,
+    query_files: &[&String],
+    profiles: &Profiles,
+    checks: &mut Vec<Check>,
+    root: &Path,
+) -> Vec<String> {
     let mut cannot_read = Vec::new();
-    for target in &query_files {
-        let file_path = on_disk(target);
+    for target in query_files {
+        let file_path = cx.cwd.join(target);
         let shown = {
             let inside = std::fs::canonicalize(&file_path)
                 .ok()
-                .zip(std::fs::canonicalize(&root).ok())
+                .zip(std::fs::canonicalize(root).ok())
                 .is_some_and(|(file, root)| file.starts_with(root));
             if inside {
-                relative_path(&file_path, Some(&root))
+                relative_path(&file_path, Some(root))
             } else {
                 target.replace('\\', "/")
             }
@@ -1058,117 +1078,106 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             cannot_read.push(format!("{target}: {problem}"));
         }
     }
-    let base = || -> Object {
-        Object::from([
-            (
-                "platform".into(),
-                Json::opt_str(platform.map(str::to_owned)),
-            ),
-            ("mode".into(), Json::str("offline")),
-            ("supported".into(), Json::Bool(true)),
-        ])
-    };
-    if !cannot_read.is_empty() {
-        let message = format!("Cannot check {}", cannot_read.join("; "));
-        let mut report = Report::error(COMMAND, message);
-        report.outcome.data = base();
-        return report;
+    cannot_read
+}
+
+/// The data every offline report starts with.
+fn offline_base(platform: Option<&str>) -> Object {
+    Object::from([
+        (
+            "platform".into(),
+            Json::opt_str(platform.map(str::to_owned)),
+        ),
+        ("mode".into(), Json::str("offline")),
+        ("supported".into(), Json::Bool(true)),
+    ])
+}
+
+/// `scope` in a report's data, when the run was scoped.
+fn scoped(data: &mut Object, label: Option<&str>) {
+    if let Some(label) = label {
+        data.insert("scope".into(), Json::str(label));
     }
-    let progress = crate::render::progress::Progress::from_env(cx.env);
-    let stderr_first = if progress.enabled() {
-        crate::render::progress::event_line(&crate::render::progress::progress_event(
-            "queries",
-            checks.len(),
-            Some(checks.len()),
-        ))
-    } else {
-        String::new()
+}
+
+/// What a run checked, before its report.
+struct Checked {
+    checks: Vec<Check>,
+    unreadable: Vec<Diagnostic>,
+    warnings: Vec<String>,
+    scope_label: Option<&'static str>,
+    stderr_first: String,
+}
+
+/// The report of a run that found no query to check.
+fn nothing_checked(platform: Option<&str>, checked: Checked) -> Report {
+    let target = platform.map_or_else(String::new, |name| format!("{name} "));
+    let place = match checked.scope_label {
+        None => "",
+        Some("changed") => "changed ",
+        Some(_) => "selected ",
     };
-    let scoped = |data: &mut Object| {
-        if let Some(label) = scope_label {
-            data.insert("scope".into(), Json::str(label));
-        }
-    };
-    if checks.is_empty() && unreadable.is_empty() {
-        let target = platform.map_or_else(String::new, |name| format!("{name} "));
-        let place = match scope_label {
-            None => "",
-            Some("changed") => "changed ",
-            Some(_) => "selected ",
-        };
-        let message = format!("No {place}rule has a {target}query the engine checks");
-        let mut data = base();
-        data.insert("queries_validated".into(), Json::from(0usize));
-        scoped(&mut data);
-        let mut report = Report::completed(COMMAND, data);
-        report.outcome.status = Status::Skipped;
-        report.outcome.message = message;
-        report.outcome.summary = Object::from([
-            ("queries".into(), Json::from(0usize)),
-            ("files".into(), Json::from(0usize)),
-        ]);
-        report.warnings = warnings;
-        report.stderr_first = stderr_first;
-        return report;
-    }
-    let rejected: Vec<Diagnostic> = checks
-        .iter()
-        .flat_map(|check| {
-            check
-                .query
-                .findings
-                .iter()
-                .filter(|finding| finding.severity == EngineSeverity::Error)
-                .map(|finding| engine_diagnostic(finding, &check.file_path, &check.path, queries))
-        })
-        .collect();
-    let mut diagnostics = unreadable;
-    diagnostics.extend(rejected);
-    let count_of = |severity: Severity| {
-        diagnostics
-            .iter()
-            .filter(|item| item.severity == severity)
-            .count()
-    };
-    let files_with = |severity: Severity| {
-        diagnostics
-            .iter()
-            .filter(|item| item.severity == severity)
-            .filter_map(|item| item.path.as_deref())
-            .filter(|path| !path.is_empty())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-    };
-    let (errors, warning_count, notes) = (
-        count_of(Severity::Error),
-        count_of(Severity::Warning),
-        count_of(Severity::Note),
-    );
-    let (error_files, warning_files) = (files_with(Severity::Error), files_with(Severity::Warning));
-    let files: std::collections::BTreeSet<&Path> = checks
-        .iter()
-        .map(|check| check.file_path.as_path())
-        .collect();
-    let summary = Object::from([
-        ("queries".into(), Json::from(checks.len())),
-        ("files".into(), Json::from(files.len())),
-        ("errors".into(), Json::from(errors)),
-        ("warnings".into(), Json::from(warning_count)),
-        ("notes".into(), Json::from(notes)),
-        ("error_files".into(), Json::from(error_files)),
-        ("warning_files".into(), Json::from(warning_files)),
+    let message = format!("No {place}rule has a {target}query the engine checks");
+    let mut data = offline_base(platform);
+    data.insert("queries_validated".into(), Json::from(0usize));
+    scoped(&mut data, checked.scope_label);
+    let mut report = Report::completed(COMMAND, data);
+    report.outcome.status = Status::Skipped;
+    report.outcome.message = message;
+    report.outcome.summary = Object::from([
+        ("queries".into(), Json::from(0usize)),
+        ("files".into(), Json::from(0usize)),
     ]);
-    let failed = errors > 0 || (args.strict && warning_count > 0);
-    let count = checks.len();
-    let checked = format!("{count} {}", if count == 1 { "query" } else { "queries" });
-    let (outcome_line, outcome_kind) = findings_outcome(
-        errors,
-        warning_count,
-        notes,
-        (error_files, warning_files),
-        &checked,
-        failed,
-    );
+    report.warnings = checked.warnings;
+    report.stderr_first = checked.stderr_first;
+    report
+}
+
+/// The findings of a run, counted.
+struct Tally {
+    errors: usize,
+    warnings: usize,
+    notes: usize,
+    error_files: usize,
+    warning_files: usize,
+}
+
+impl Tally {
+    /// Counts `diagnostics` by severity, and the files with an error or a
+    /// warning.
+    fn of(diagnostics: &[Diagnostic]) -> Self {
+        let count_of = |severity: Severity| {
+            diagnostics
+                .iter()
+                .filter(|item| item.severity == severity)
+                .count()
+        };
+        let files_with = |severity: Severity| {
+            diagnostics
+                .iter()
+                .filter(|item| item.severity == severity)
+                .filter_map(|item| item.path.as_deref())
+                .filter(|path| !path.is_empty())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        };
+        Self {
+            errors: count_of(Severity::Error),
+            warnings: count_of(Severity::Warning),
+            notes: count_of(Severity::Note),
+            error_files: files_with(Severity::Error),
+            warning_files: files_with(Severity::Warning),
+        }
+    }
+}
+
+/// The data of a report that checked `checks`.
+fn queries_data(
+    platform: Option<&str>,
+    checks: &[Check],
+    diagnostics: &[Diagnostic],
+    scope_label: Option<&str>,
+) -> Object {
     let mut platforms: Vec<&str> = checks
         .iter()
         .map(|check| check.query.platform.as_str())
@@ -1176,12 +1185,12 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         .collect();
     platforms.sort_unstable();
     platforms.dedup();
-    let mut data = base();
+    let mut data = offline_base(platform);
     data.insert(
         "platforms".into(),
         Json::Array(platforms.iter().map(|name| Json::str(*name)).collect()),
     );
-    data.insert("queries_validated".into(), Json::from(count));
+    data.insert("queries_validated".into(), Json::from(checks.len()));
     data.insert(
         "queries".into(),
         Json::Array(
@@ -1217,7 +1226,79 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         "engine".into(),
         Json::object([("engine", Json::str(opentide_analysis::VERSION))]),
     );
-    scoped(&mut data);
+    scoped(&mut data, scope_label);
+    data
+}
+
+/// The failing run's next steps: what to read, and the same check again.
+fn rerun_actions(args: &Args, queries: QueriesMode, diagnostics: &[Diagnostic]) -> Vec<NextAction> {
+    let mut next = Vec::new();
+    let first = diagnostics
+        .iter()
+        .find(|item| item.severity == Severity::Error)
+        .or_else(|| diagnostics.first());
+    if let Some(first) = first {
+        next.push(NextAction::new(first.explain(), "how to fix it"));
+    }
+    next.push(NextAction::new(rerun(args, queries), "check again"));
+    next
+}
+
+/// The report of a run that checked queries: its findings, as data and, in
+/// the text modes, as frames.
+fn findings_report(
+    args: &Args,
+    cx: &Context<'_>,
+    platform: Option<&str>,
+    queries: QueriesMode,
+    checked: Checked,
+) -> Report {
+    let Checked {
+        checks,
+        unreadable,
+        warnings,
+        scope_label,
+        stderr_first,
+    } = checked;
+    let rejected: Vec<Diagnostic> = checks
+        .iter()
+        .flat_map(|check| {
+            check
+                .query
+                .findings
+                .iter()
+                .filter(|finding| finding.severity == EngineSeverity::Error)
+                .map(|finding| engine_diagnostic(finding, &check.file_path, &check.path, queries))
+        })
+        .collect();
+    let mut diagnostics = unreadable;
+    diagnostics.extend(rejected);
+    let tally = Tally::of(&diagnostics);
+    let files: std::collections::BTreeSet<&Path> = checks
+        .iter()
+        .map(|check| check.file_path.as_path())
+        .collect();
+    let summary = Object::from([
+        ("queries".into(), Json::from(checks.len())),
+        ("files".into(), Json::from(files.len())),
+        ("errors".into(), Json::from(tally.errors)),
+        ("warnings".into(), Json::from(tally.warnings)),
+        ("notes".into(), Json::from(tally.notes)),
+        ("error_files".into(), Json::from(tally.error_files)),
+        ("warning_files".into(), Json::from(tally.warning_files)),
+    ]);
+    let failed = tally.errors > 0 || (args.strict && tally.warnings > 0);
+    let count = checks.len();
+    let counted = format!("{count} {}", if count == 1 { "query" } else { "queries" });
+    let (outcome_line, outcome_kind) = findings_outcome(
+        tally.errors,
+        tally.warnings,
+        tally.notes,
+        (tally.error_files, tally.warning_files),
+        &counted,
+        failed,
+    );
+    let data = queries_data(platform, &checks, &diagnostics, scope_label);
     let mut report = Report::completed(COMMAND, data);
     report.outcome.status = if failed {
         Status::Failed
@@ -1227,22 +1308,13 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     report.outcome.message = if failed {
         "Queries rejected offline".to_owned()
     } else {
-        format!("{checked} valid")
+        format!("{counted} valid")
     };
     report.outcome.summary = summary;
     if failed {
         report.outcome.exit_code = ExitCode::Failure;
         report.outcome.failure = Some(Failure::new(ISSUES_FOUND, report.outcome.message.clone()));
-        let mut next = Vec::new();
-        let first = diagnostics
-            .iter()
-            .find(|item| item.severity == Severity::Error)
-            .or_else(|| diagnostics.first());
-        if let Some(first) = first {
-            next.push(NextAction::new(first.explain(), "how to fix it"));
-        }
-        next.push(NextAction::new(rerun(args, queries), "check again"));
-        report.outcome.next_actions = next;
+        report.outcome.next_actions = rerun_actions(args, queries, &diagnostics);
     }
     report.warnings = warnings;
     report.outcome_line = Some(outcome_line.clone());
@@ -1279,6 +1351,104 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     report.body = body;
     terminal.hidden_notes_step(&mut report.outcome.next_actions, hidden);
     report
+}
+
+/// `opentide validate query`, offline. A `--live` run never reaches it: the
+/// command line runs it (`App::validate_query_live`, or [`plugin_live`] on
+/// a platform plugin).
+pub fn run(args: &Args, cx: &Context<'_>) -> Report {
+    if let Some(report) = refuse(args) {
+        return report;
+    }
+    let platform = args.platform.as_deref();
+    let queries = args.queries.unwrap_or_default();
+    if let Some(report) = refuse_platform(args, platform) {
+        return report;
+    }
+    let query_files: Vec<&String> = args
+        .files
+        .iter()
+        .filter(|target| is_query_file(target))
+        .collect();
+    let rule_targets: Vec<String> = args
+        .files
+        .iter()
+        .filter(|target| !is_query_file(target))
+        .cloned()
+        .collect();
+    if let Some(report) = refuse_query_files(args, cx, platform, &query_files) {
+        return report;
+    }
+    let (_, root_options) = placement(cx.repo, cx.env, cx.cwd);
+    let ws = match super::open_for(COMMAND, root_options) {
+        Ok(ws) => ws,
+        Err(report) => return *report,
+    };
+    let root = ws.root().to_path_buf();
+    let fs = ws.fs().as_ref();
+    let wanted: Vec<&str> = match platform {
+        Some(name) => vec![name],
+        None => offline_query_languages()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect(),
+    };
+    let mut scope = RuleScope {
+        files: Vec::new(),
+        label: Some("selected"),
+        warnings: Vec::new(),
+    };
+    if !rule_targets.is_empty() || !args.uuids.is_empty() || args.changed || query_files.is_empty()
+    {
+        scope = match rule_scope(args, cx, platform, &ws, &rule_targets) {
+            Ok(scope) => scope,
+            Err(report) => return *report,
+        };
+    }
+    // The workspace's datasets apply to the rules' queries and to the query
+    // files'.
+    let profiles = Profiles::install(fs, Some(&root));
+    let RuleChecks {
+        mut checks,
+        unreadable,
+    } = check_rule_files(fs, &profiles, &scope.files, &root, &wanted);
+    let cannot_read = check_query_files(
+        args,
+        cx,
+        platform,
+        &query_files,
+        &profiles,
+        &mut checks,
+        &root,
+    );
+    if !cannot_read.is_empty() {
+        let message = format!("Cannot check {}", cannot_read.join("; "));
+        let mut report = Report::error(COMMAND, message);
+        report.outcome.data = offline_base(platform);
+        return report;
+    }
+    let progress = crate::render::progress::Progress::from_env(cx.env);
+    let stderr_first = if progress.enabled() {
+        crate::render::progress::event_line(&crate::render::progress::progress_event(
+            "queries",
+            checks.len(),
+            Some(checks.len()),
+        ))
+    } else {
+        String::new()
+    };
+    let empty = checks.is_empty() && unreadable.is_empty();
+    let checked = Checked {
+        checks,
+        unreadable,
+        warnings: scope.warnings,
+        scope_label: scope.label,
+        stderr_first,
+    };
+    if empty {
+        return nothing_checked(platform, checked);
+    }
+    findings_report(args, cx, platform, queries, checked)
 }
 
 /// The command line that checks the same queries again, quoted as a shell

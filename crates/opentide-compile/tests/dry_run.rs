@@ -129,7 +129,7 @@ fn a_preview_run_plans_an_upsert_of_each_rule_by_its_uuid() {
     // that begins with a digit, as these uuids do).
     let body = |uuid: &str| {
         format!(
-            r#"{{"displayName":"Rule {uuid}","description":"d","status":"enabled","queryCondition":{{"queryText":"DeviceEvents"}},"schedule":{{"frequency":"PT1H"}},"detectionAction":{{"alertTemplate":{{"title":"Rule {uuid}","description":"d","severity":"medium","eventGroupingKind":"alertPerEvent"}},"incidentConfiguration":{{"isExcludedFromIncidentCorrelation":false}}}}}}"#
+            r#"{{"displayName":"Rule {uuid}","description":"d","status":"enabled","queryCondition":{{"queryText":"DeviceEvents"}},"schedule":{{"frequency":"PT1H","lookback":"PT4H"}},"detectionAction":{{"alertTemplate":{{"title":"Rule {uuid}","description":"d","severity":"medium","entityMappings":{{"hosts":[],"accounts":[],"mailboxes":[],"files":[],"processes":[],"ips":[],"urls":[],"dns":[],"registryValues":[],"mailMessages":[],"mailClusters":[],"cloudApplications":[],"oAuthApplications":[],"securityGroups":[],"azureResources":[],"amazonResources":[],"googleCloudResources":[]}},"customDetails":{{}},"eventGroupingKind":"alertPerEvent"}},"automatedActions":{{"isolateDevices":[],"collectInvestigationPackages":[],"runAntivirusScans":[],"initiateInvestigations":[],"restrictAppExecutions":[],"allowFiles":[],"blockFiles":[],"stopAndQuarantineFiles":[],"disableUsers":[],"forceUserPasswordResets":[],"markUsersAsCompromised":[],"softDeleteEmails":[],"hardDeleteEmails":[],"moveEmailsToDeletedItems":[],"moveEmailsToInbox":[],"moveEmailsToJunk":[]}},"organizationalScope":{{"deviceGroups":[]}},"incidentConfiguration":{{"isExcludedFromIncidentCorrelation":false}}}}}}"#
         )
     };
     let (a, b) = (
