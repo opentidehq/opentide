@@ -21,7 +21,7 @@ use super::types::{
     SslWordPattern, StatusStrategyName, TargetAliasPattern,
 };
 use crate::FromNode;
-use crate::error::{ErrorKind, PathSegment};
+use crate::error::{ErrorKind, PathSegment, PydanticType};
 use crate::from_node::{Context, Fields, Missing, Shape, model_entries};
 use crate::node::{Node, Value};
 
@@ -2144,7 +2144,7 @@ fn source_name(node: &Node, cx: &mut Context) -> Option<String> {
 fn columns(node: &Node, cx: &mut Context) -> Option<Vec<(String, VisibilityColumn)>> {
     let Value::Map(entries) = &node.value else {
         cx.error(
-            ErrorKind::InvalidType("dict_type"),
+            ErrorKind::InvalidType(PydanticType::DictType),
             crate::from_node::messages::DICT_TYPE,
             node,
         );
