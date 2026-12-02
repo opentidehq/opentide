@@ -268,7 +268,7 @@ fn parse_error(root: &SyntaxNode, err: &SyntaxError, source: &str) -> (String, B
     if let ErrorKind::TooDeep { .. } = err.kind {
         return (format!("CQL syntax error: {message}"), span);
     }
-    if message.starts_with("missing ") || message.ends_with("is never closed") {
+    if parser::is_unclosed(message) {
         return (
             format!("CQL syntax error: {message}"),
             ByteSpan::new(at, at),

@@ -650,3 +650,81 @@ fn helpers_read_multi_byte_text() {
         "{messages:?}"
     );
 }
+
+/// What `check` and `describe` read from a parse error: that it says what was expected
+/// (`SyntaxError::says_expected`) and that it is a closer that is missing
+/// (`parser::is_unclosed`). Over broken queries of every shape, they hold exactly for the
+/// errors the old reading of the message text picked out, so no output changes.
+#[test]
+fn the_flag_and_the_closer_list_pick_out_what_the_message_text_did() {
+    let sources = [
+        "groupBy(aid",
+        "groupBy(",
+        "f(a, b",
+        "a | ",
+        "a | | b",
+        "a == ",
+        "x := ",
+        "case { a=1 | x := 1",
+        "case a",
+        "kind match { \"a\" => x := 1",
+        "kind match { \"a\" x := 1; * => * }",
+        "kind match a",
+        "$falcon/helper",
+        "$falcon/helper (a=1)",
+        "$falcon/helper:enrich(field=",
+        "$falcon/helper:enrich(=1)",
+        "$falcon/helper:enrich(a=)",
+        "f(a=1",
+        "f(a=)",
+        "f(=)",
+        "a=/abc",
+        "/* a comment",
+        "a=/",
+        "a=",
+        "a=*",
+        "[a, b",
+        "{ a",
+        "foo((",
+        "foo(a) | bar(",
+        "?name=",
+        "a := (b",
+        "a := [1, 2",
+        "https://",
+        "\"unclosed",
+        "x match { a }",
+    ];
+    let (mut expecting, mut closers, mut other) = (0, 0, 0);
+    for source in sources {
+        for error in parser::parse(source).1.errors {
+            let said = error.message.starts_with("expected ");
+            assert_eq!(error.says_expected, said, "{source:?}: {error:?}");
+            let unclosed =
+                error.message.starts_with("missing ") || error.message.ends_with("is never closed");
+            assert_eq!(
+                parser::is_unclosed(&error.message),
+                unclosed,
+                "{source:?}: {error:?}"
+            );
+            match (said, unclosed) {
+                (true, _) => expecting += 1,
+                (_, true) => closers += 1,
+                _ => other += 1,
+            }
+        }
+    }
+    assert!(
+        expecting > 5 && closers > 3 && other > 0,
+        "{expecting} {closers} {other}"
+    );
+}
+
+/// A grammar site that words "expected ..." itself would escape the flag; they all go
+/// through `Parser::expected`.
+#[test]
+fn no_grammar_site_words_an_expected_error_itself() {
+    for (n, line) in include_str!("parser.rs").lines().enumerate() {
+        let code = line.split("//").next().unwrap_or_default();
+        assert!(!code.contains("\"expected "), "parser.rs:{}: {line}", n + 1);
+    }
+}

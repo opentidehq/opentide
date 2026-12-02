@@ -597,6 +597,9 @@ impl Workspace {
         let stale = self.stale(&forms);
         // What the cross-rule checks' tables read of these files, before.
         let names = name_facts(&self.parsed, &stale);
+        // The UUIDs `id_rows` lists for them: an edit that keeps an object's
+        // identity (a top-level `uuid` names it) can still change these.
+        let uuid_rows = uuid_row_facts(&self.parsed, &stale);
         // An edit of a file already listed lists nothing new: the folders are
         // not read again. Anything else (a folder, a file the listing does not
         // hold, one that is gone, a configuration change that may move the
@@ -670,6 +673,11 @@ impl Workspace {
         }
         if identity_changed || configuration {
             self.validate_vocabularies = Arc::default();
+        }
+        // The files an edit of an objective, or one made while the index is
+        // held, reads again keep their identity with another `metadata.uuid`
+        // under a top-level `uuid`: compared, not reset on every edit.
+        if identity_changed || configuration || uuid_rows != uuid_row_facts(&self.parsed, &paths) {
             self.duplicate_ids = Arc::default();
         }
         self.keep_name_groups(names_kept && !identity_changed && !configuration);
@@ -683,6 +691,21 @@ impl Workspace {
             cross_changed: cross_changed || names_changed || configuration,
         })
     }
+}
+
+/// The `metadata.uuid` text `id_rows` lists for each of these files that is
+/// parsed.
+fn uuid_row_facts(
+    parsed: &HashMap<PathBuf, Arc<Parsed>>,
+    paths: &HashSet<PathBuf>,
+) -> HashMap<PathBuf, Option<String>> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let parsed = parsed.get(path)?;
+            Some((path.clone(), crate::validate::metadata_uuid_text(parsed)))
+        })
+        .collect()
 }
 
 /// The nested files ([`Index::nested`]) one index lists and the other does
@@ -1296,6 +1319,167 @@ mod tests {
             assert!(!done.full, "{what}: in place");
             assert_eq!(open().has_duplicate_ids(), expected, "{what}: afresh");
             assert_eq!(ws.has_duplicate_ids(), expected, "{what}: kept");
+        }
+    }
+
+    /// The kept answer follows an edit of `metadata.uuid` under a top-level
+    /// `uuid` that is not made in place: one of an objective (never in place),
+    /// and one made while something holds the index.
+    #[test]
+    fn an_edit_not_made_in_place_is_followed_too() {
+        let uuid = |i: usize| format!("00000000-0000-4000-8003-{i:012}");
+        let rule = |i: usize, metadata: usize| {
+            format!(
+                "name: r{i}\nmetadata:\n  uuid: {}\n  schema: rule::1.1\n",
+                uuid(metadata)
+            )
+        };
+        let objective = |metadata: usize| {
+            format!(
+                "name: o\nuuid: 00000000-0000-4000-8004-000000000001\nmetadata:\n  uuid: {}\n  schema: objective::1.0\n",
+                uuid(metadata)
+            )
+        };
+        let top_rule = |metadata: usize| {
+            format!(
+                "name: t\nuuid: {}\nmetadata:\n  uuid: {}\n  schema: rule::1.1\n",
+                uuid(7),
+                uuid(metadata)
+            )
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let (o, t) = ("/ws/objects/objectives/o.yaml", "/ws/objects/rules/t.yaml");
+        fs.write("/ws/objects/rules/r1.yaml", rule(1, 1));
+        fs.write(o, objective(5));
+        fs.write(t, top_rule(6));
+        let open = || {
+            Workspace::open(
+                Arc::clone(&fs) as Arc<dyn FileSystem>,
+                Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from("/ws")),
+                        cwd: PathBuf::from("/ws"),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap()
+        };
+        let mut ws = open();
+        assert!(!ws.has_duplicate_ids());
+        let step = |ws: &mut Workspace, what: &str, path: &str, text: String, expected: bool| {
+            fs.write(path, text);
+            ws.invalidate(&[Change::changed(path)]).unwrap();
+            assert_eq!(open().has_duplicate_ids(), expected, "{what}: afresh");
+            assert_eq!(ws.has_duplicate_ids(), expected, "{what}: kept");
+        };
+        step(
+            &mut ws,
+            "the objective's metadata.uuid takes r1's",
+            o,
+            objective(1),
+            true,
+        );
+        step(
+            &mut ws,
+            "the objective's gets its own again",
+            o,
+            objective(5),
+            false,
+        );
+        // Something holds the index, so the edit cannot be made in place.
+        let held = Arc::clone(ws.index());
+        step(
+            &mut ws,
+            "held: metadata.uuid takes r1's",
+            t,
+            top_rule(1),
+            true,
+        );
+        step(&mut ws, "held: gets its own again", t, top_rule(6), false);
+        drop(held);
+    }
+
+    /// Seeded sequences of edits to rules and objectives, with a top-level
+    /// `uuid` on some, UUIDs taken from each other, and the index held now and
+    /// then: after each, the kept answer and the `duplicate_id` findings of a
+    /// full run are a freshly opened workspace's.
+    #[test]
+    fn the_kept_duplicate_answer_matches_a_fresh_workspace_over_random_edits() {
+        const FILES: [&str; 6] = [
+            "/ws/objects/rules/r0.yaml",
+            "/ws/objects/rules/r1.yaml",
+            "/ws/objects/rules/r2.yaml",
+            "/ws/objects/rules/r3.yaml",
+            "/ws/objects/objectives/o0.yaml",
+            "/ws/objects/objectives/o1.yaml",
+        ];
+        let uuid = |i: usize| format!("00000000-0000-4000-8003-{i:012}");
+        let text = |file: usize, top: Option<usize>, metadata: usize, typed: usize| {
+            let schema = if file < 4 {
+                "rule::1.1"
+            } else {
+                "objective::1.0"
+            };
+            let top = top
+                .map(|n| format!("uuid: {}\n", uuid(n)))
+                .unwrap_or_default();
+            format!(
+                "name: f{file}\n{top}metadata:\n  uuid: {}\n  schema: {schema}\n# {typed}\n",
+                uuid(metadata)
+            )
+        };
+        let findings = |ws: &Workspace| {
+            ws.validate(&crate::validate::Options::default())
+                .report
+                .issues
+                .iter()
+                .filter(|issue| issue.code == "duplicate_id")
+                .count()
+        };
+        for seed in 1..=120_u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut below = |n: usize| {
+                state ^= state >> 12;
+                state ^= state << 25;
+                state ^= state >> 27;
+                usize::try_from(state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33).unwrap() % n
+            };
+            let fs = Arc::new(MemoryFs::new());
+            fs.create_dir("/ws/.opentide/configurations");
+            for (file, path) in FILES.iter().enumerate() {
+                let top = (file % 2 == 0).then_some(10 + file);
+                fs.write(path, text(file, top, file, 0));
+            }
+            let open = || {
+                Workspace::open(
+                    Arc::clone(&fs) as Arc<dyn FileSystem>,
+                    Options {
+                        roots: RootOptions {
+                            repo: Some(PathBuf::from("/ws")),
+                            cwd: PathBuf::from("/ws"),
+                            ..RootOptions::default()
+                        },
+                    },
+                )
+                .unwrap()
+            };
+            let mut ws = open();
+            let mut held = None;
+            for step in 0..20 {
+                let file = below(FILES.len());
+                let top = [None, Some(10 + file), Some(below(6))][below(3)];
+                let metadata = if below(3) == 0 { file } else { below(6) };
+                fs.write(FILES[file], text(file, top, metadata, step));
+                held = (below(4) == 0).then(|| Arc::clone(ws.index()));
+                ws.invalidate(&[Change::changed(FILES[file])]).unwrap();
+                let fresh = open();
+                let what = format!("seed {seed} step {step} (held {})", held.is_some());
+                assert_eq!(ws.has_duplicate_ids(), fresh.has_duplicate_ids(), "{what}");
+                assert_eq!(findings(&ws), findings(&fresh), "{what}");
+            }
+            drop(held);
         }
     }
 
