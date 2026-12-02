@@ -482,6 +482,41 @@ fn crowdstrike_a_redirect_answer_is_a_refusal() {
     assert!(error.to_string().contains("(HTTP 307)"), "{error}");
 }
 
+/// Opening the tenant signs in, as `opentide deploy` does before any rule
+/// (#1954): a refused sign-in fails the tenant there, nothing but the sign-in
+/// is sent, and a deploy on the opened tenant reuses the token.
+#[test]
+fn crowdstrike_opening_the_tenant_signs_in_once() {
+    use opentide_connectors::connector::{DeployScope, Deployer};
+    let full = cassette_support::cassette("crowdstrike/deploy");
+    let mut refused = full.interactions[0].clone();
+    refused.response.status = 401;
+    let replay = cassette_support::replay_cassette(
+        opentide_cassette::Cassette::new(&full.scenario, full.recorded_from, vec![refused]),
+        &[SECRET],
+    );
+    let (tenant, http) = tenant(
+        &replay,
+        "crowdstrike",
+        "falcon",
+        SETUP,
+        &crowdstrike::http_defaults(),
+    );
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let error = block_on(async { Crowdstrike::new().open(cx).await })
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant, "{error:?}");
+    assert!(error.failure.message.contains("HTTP 401"), "{error:?}");
+    assert_eq!(replay.proxy.verify(), Vec::new());
+    assert_eq!(replay.proxy.requests().len(), 1, "only the sign-in is sent");
+}
+
 /// A sign-in CrowdStrike refuses (a wrong secret's 401) fails the tenant,
 /// as `opentide deploy` stops it: no rule can deploy without a token, and
 /// nothing but the sign-in is sent.
