@@ -30,8 +30,8 @@
 //!   `12`).
 //!
 //! The messages are the ones the CLI prints and the SDK's
-//! `ValidationError.errors()` reports as `msg`, in pydantic-core's wording
-//! (the SDK documents that vocabulary). Constraints (garde, with the
+//! `ValidationError.errors()` reports as `msg`, in the wording of the retired
+//! Python models (the SDK documents it). Constraints (garde, with the
 //! [`crate::Pins`] context) run after a successful conversion: [`validate`].
 
 use std::collections::BTreeMap;

@@ -1,9 +1,8 @@
 //! Exabeam New-Scale SIEM's sender: the [`Sender`]
 //! methods that deploy the rules of `--platform exabeam`.
 
-use opentide_compile::Json as CJson;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, TenantContext,
+    DeployError, DeployFailure, DeployOutcome, DeployScope, Deployer, TenantContext,
 };
 use opentide_schema::platforms::PlatformId;
 
@@ -147,33 +146,25 @@ impl Sender<'_, '_> {
                 return Ok(false);
             }
         };
-        let compiled = if matches!(action, Planned::Delete(_)) {
-            // A delete sends no body.
-            Ok(None)
-        } else {
-            use opentide_compile::compiler::{Compiler, Exabeam};
-            // The dry run's compile ([`Compiler`]), so it shows this body.
-            Exabeam::compile(self.compile, rule, Some(&batch.table))
-                .map(|compiled| Some(Exabeam::body(&compiled)))
-                .map_err(|error| {
-                    Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
-                })
-        };
-        let compiled = match compiled {
-            Ok(compiled) => compiled,
-            Err(raised) => {
+        // The dry run's compile ([`Compiler`]), so it shows this body; a delete
+        // sends none.
+        let request = match opentide_connectors::deploy::exabeam_request(
+            self.compile,
+            rule,
+            &batch.table,
+            action,
+            strategy,
+        ) {
+            Ok(request) => request,
+            Err(error) => {
+                let raised = Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name));
                 self.close(log, result, Err(raised))?;
                 return Ok(false);
             }
         };
         let recreate_refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
-        let (operation, stored) = operation_of(action, strategy);
-        let body = compiled.unwrap_or(CJson::Null);
-        let mut request = DeployRequest::new(
-            stored.unwrap_or_default(),
-            operation,
-            serde_json::to_vec(&body).unwrap_or_default(),
-        );
+        let (_, stored) = operation_of(action, strategy);
+        let mut request = request;
         if let Some(refusal) = &recreate_refusal {
             request = request
                 .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
