@@ -114,6 +114,22 @@ bench, the budgets or the command change, and on every push; the table goes to t
 change that raises a count on purpose records the budgets again and gives the reason in its pull
 request.
 
+### Drift
+
+The 3% the gate allows is also room for a count to creep: a few tenths of a percent a merge stays
+inside it for weeks, and the next record takes the creep in as the new budget (#2505 re-recorded 41
+counts that had risen by up to 3.0%, and none of the rises came from a recent merge: #2507 traced
+them to #2112, #2126, #2123, #2275 and the landing of the unified core). So each push to
+`development` leaves the counts it measured, each beside the budget it was held to
+(`target/throughput/counts.json`, uploaded as the `throughput-counts` artifact for 30 days), and
+the nightly's `throughput-drift` job (`scripts/ci/throughput_drift.py`) fails when an instruction
+count stayed more than 1% off its budget, on the same side, in each of the last three counted
+pushes. The nightly report then files the issue. Allocator calls are held exactly, so they are not
+read. A record between two pushes starts the drift over, since each file has its own budget. A
+rising count is traced with the Throughput job's table on each push (the count of every row, so the
+merge that moved it is the first push whose number stepped) and `cargo xtask throughput --language
+<name>`; recover it, or record the budgets again with the reason.
+
 ## The language server's cold start
 
 The time from spawning the language server to the first diagnostics of a rule it was asked to open
