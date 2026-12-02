@@ -635,16 +635,9 @@ fn read_caps(caps: &lsp::ClientCapabilities, raw: &Value) -> crate::session::Cli
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn initialize(
-    session: &mut Session,
-    params: lsp::InitializeParams,
-    raw: &Value,
-) -> lsp::InitializeResult {
-    session.caps = read_caps(&params.capabilities, raw);
-    // A host with no filesystem hands over its workspace (a browser worker).
-    session.supplied =
-        crate::session::Supplied::from_options(raw.pointer("/initializationOptions/workspace"));
+/// The workspace folders a client names: `workspaceFolders`, else `rootUri`,
+/// else `rootPath`.
+fn initialize_folders(params: &lsp::InitializeParams) -> Vec<PathBuf> {
     #[expect(
         deprecated,
         reason = "`rootUri` and `rootPath`: what clients without folders send"
@@ -662,8 +655,11 @@ fn initialize(
         (_, _, Some(path)) => vec![PathBuf::from(path)],
         _ => Vec::new(),
     };
-    session.set_folders(folders);
-    let caps = &session.caps;
+    folders
+}
+
+/// What the server offers, given what the client can do.
+fn server_capabilities(caps: &crate::session::ClientCaps) -> lsp::ServerCapabilities {
     let workspace = caps
         .workspace_folders
         .then_some(lsp::WorkspaceServerCapabilities {
@@ -673,7 +669,7 @@ fn initialize(
             }),
             file_operations: None,
         });
-    let capabilities = lsp::ServerCapabilities {
+    lsp::ServerCapabilities {
         // The engine's ranges count UTF-16 units, as every client can.
         position_encoding: Some(lsp::PositionEncodingKind::UTF16),
         text_document_sync: Some(lsp::TextDocumentSyncCapability::Kind(
@@ -746,7 +742,20 @@ fn initialize(
         workspace,
         experimental: Some(json!({ "opentide": host_info() })),
         ..Default::default()
-    };
+    }
+}
+
+fn initialize(
+    session: &mut Session,
+    params: lsp::InitializeParams,
+    raw: &Value,
+) -> lsp::InitializeResult {
+    session.caps = read_caps(&params.capabilities, raw);
+    // A host with no filesystem hands over its workspace (a browser worker).
+    session.supplied =
+        crate::session::Supplied::from_options(raw.pointer("/initializationOptions/workspace"));
+    session.set_folders(initialize_folders(&params));
+    let capabilities = server_capabilities(&session.caps);
     session.initialized = true;
     lsp::InitializeResult {
         capabilities,
