@@ -284,7 +284,8 @@ impl CarbonBlack {
             return Ok(Ok(T::default()));
         }
         Ok(crate::reply::read::<T>(&answer.body).ok_or_else(|| {
-            let error = serde_json::from_slice::<serde::de::IgnoredAny>(&answer.body)
+            // `Json`'s refusal, as `Answer::json` words it.
+            let error = serde_json::from_slice::<Json>(&answer.body)
                 .err()
                 .map(|error| error.to_string())
                 .unwrap_or_default();
@@ -1013,10 +1014,13 @@ mod tests {
         crate::reply::read(text.as_bytes()).unwrap()
     }
 
-    /// The text of "not JSON" a search's answer gives is the one `serde_json`
-    /// gives for a `Value`: a syntax error reads the same whatever it reads into.
+    /// What is not JSON is `Json`'s to say, as `Answer::json` has it: a syntax
+    /// error reads the same whatever it reads into, and a body `Json` refuses
+    /// (a number out of range, a lone surrogate, nesting past the depth) is
+    /// not JSON to `read`, never an empty answer (#1142).
     #[test]
     fn a_body_that_is_not_json_says_what_serde_says_of_it() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
         for body in [
             "",
             "<html>",
@@ -1025,15 +1029,51 @@ mod tests {
             r#"{"a":}"#,
             "nul",
             "\u{feff}{}",
+            r#"{"a":1e999}"#,
+            r#"{"a":"\ud800"}"#,
+            r#"{"valid":true,"x":1e999}"#,
+            r#"{"results":[1e999],"num_available":1}"#,
+            deep.as_str(),
         ] {
-            let ignored = serde_json::from_slice::<serde::de::IgnoredAny>(body.as_bytes())
+            let json = serde_json::from_slice::<Json>(body.as_bytes())
                 .unwrap_err()
                 .to_string();
             let value = serde_json::from_slice::<Value>(body.as_bytes())
                 .unwrap_err()
                 .to_string();
-            assert_eq!(ignored, value, "{body:?}");
+            assert_eq!(json, value, "{body:?}");
+            assert!(
+                crate::reply::read::<Page>(body.as_bytes()).is_none(),
+                "{body:?}"
+            );
+            assert!(
+                crate::reply::read::<Validation>(body.as_bytes()).is_none(),
+                "{body:?}"
+            );
         }
+    }
+
+    /// A key given twice is read as `Json` and `Value` read it: the last one.
+    #[test]
+    fn a_repeated_key_is_the_last_one() {
+        assert_eq!(rejection(&read(r#"{"valid":false,"valid":true}"#)), None);
+        assert_eq!(
+            rejection(&read(
+                r#"{"valid":true,"valid":false,"invalid_message":"a","invalid_message":"b"}"#
+            ))
+            .as_deref(),
+            Some("b")
+        );
+        assert_eq!(job_id_of(&read(r#"{"job_id":"a","job_id":"b"}"#)), "b");
+        let (contacted, completed, _) =
+            progress_of(&read(r#"{"contacted":5,"contacted":6,"completed":3}"#));
+        assert_eq!((contacted, completed), (6, 3));
+        let (total, items) = page_of(&read(
+            r#"{"num_available":1,"num_available":2,"results":[1],"results":[]}"#,
+        ));
+        assert_eq!((total, items.len()), (2, 0));
+        let (total, items) = page_of(&read(r#"{"num_available":2,"results":[],"results":[1,2]}"#));
+        assert_eq!((total, items.len()), (2, 2));
     }
 
     #[test]
