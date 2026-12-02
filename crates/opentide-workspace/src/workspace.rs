@@ -378,6 +378,18 @@ impl Workspace {
         // What the other objects' checks read of these files, before.
         let identity = identity_facts(&self.index, &edited);
         let blocks = block_facts(&self.index, &edited);
+        // An edit that keeps an object's identity can still change the UUID
+        // `id_rows` lists: a file with a top-level `uuid` is the object that
+        // names, and its `metadata.uuid` is the row.
+        let uuid_rows_changed = fresh.iter().any(|(path, after)| {
+            self.parsed
+                .get(path)
+                .map(|before| crate::validate::metadata_uuid_text(before))
+                != Some(crate::validate::metadata_uuid_text(after))
+        });
+        if uuid_rows_changed {
+            self.duplicate_ids = Arc::default();
+        }
         let replaced = Arc::get_mut(&mut self.index)
             .map(|index| index.replace(replacements))
             .unwrap_or_default();
@@ -1232,6 +1244,59 @@ mod tests {
             "{:?}",
             found.report.issues
         );
+    }
+
+    /// #2122: a file with a top-level `uuid` is the object that `uuid` names,
+    /// and the check lists its `metadata.uuid`: an edit of the latter keeps
+    /// the object (so it is made in place) and changes the rows, which the
+    /// kept answer follows, in both directions.
+    #[test]
+    fn an_edit_of_metadata_uuid_under_a_top_level_uuid_is_followed_too() {
+        let uuid = |i: usize| format!("00000000-0000-4000-8003-{i:012}");
+        let rule = |i: usize, metadata: usize| {
+            format!(
+                "name: r{i}\nuuid: {}\nmetadata:\n  uuid: {}\n  schema: rule::1.1\n",
+                uuid(i),
+                uuid(metadata)
+            )
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let (r0, r2) = ("/ws/objects/rules/r0.yaml", "/ws/objects/rules/r2.yaml");
+        fs.write(r0, rule(0, 1));
+        fs.write(
+            r2,
+            format!(
+                "name: r2\nmetadata:\n  uuid: {}\n  schema: rule::1.1\n",
+                uuid(2)
+            ),
+        );
+        let open = || {
+            Workspace::open(
+                Arc::clone(&fs) as Arc<dyn FileSystem>,
+                Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from("/ws")),
+                        cwd: PathBuf::from("/ws"),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap()
+        };
+        let mut ws = open();
+        assert!(!ws.has_duplicate_ids());
+        for (what, metadata, expected) in [
+            ("metadata.uuid takes r2's", 2, true),
+            ("a keystroke's worth of the same", 2, true),
+            ("metadata.uuid gets its own again", 1, false),
+        ] {
+            fs.write(r0, rule(0, metadata));
+            let done = ws.invalidate(&[Change::changed(r0)]).unwrap();
+            assert!(!done.full, "{what}: in place");
+            assert_eq!(open().has_duplicate_ids(), expected, "{what}: afresh");
+            assert_eq!(ws.has_duplicate_ids(), expected, "{what}: kept");
+        }
     }
 
     /// #2122: a run for one file of a workspace, and the lint of it, put the
