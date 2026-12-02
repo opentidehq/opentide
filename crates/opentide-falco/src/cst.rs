@@ -127,7 +127,7 @@ fn at(p: &Parser<'_>, kind: K) -> bool {
 /// it lexes it and refuses an escape it cannot read (`unescape_str`): that
 /// string is an error in the tree.
 fn quoted(p: &mut Parser<'_>) -> bool {
-    if !at(p, K::QuotedString) {
+    if !p.at(K::QuotedString.raw()) {
         return false;
     }
     let text = p.current_text();
