@@ -444,6 +444,18 @@ impl Workspace {
         &self.config
     }
 
+    /// Whether the configuration files, read now, merge to another
+    /// configuration than the one this workspace holds (or no longer merge).
+    /// Reads the configuration folders only: an
+    /// [`invalidate`](Self::invalidate) of them lists and indexes every
+    /// object again (#2458), which a host that cannot be told what changed
+    /// asks this before it names them.
+    #[must_use]
+    pub fn configuration_changed(&self) -> bool {
+        !config::resolve_only(self.fs.as_ref(), &self.roots)
+            .is_ok_and(|now| now.to_json() == self.config.resolved.to_json())
+    }
+
     /// The objects loaded from the object folders, and the files that did
     /// not load.
     pub fn index(&self) -> &Arc<Index> {
