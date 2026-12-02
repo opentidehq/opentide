@@ -59,7 +59,7 @@ pub enum Strategies {
     /// The tenant sets none: it accepts every deployable strategy.
     #[default]
     Unset,
-    /// One strategy, as `strategies = "PREVIEW"`.
+    /// One strategy, as `strategies = "PREVIEW"`: that strategy alone.
     One(String),
     /// A list.
     List(Vec<String>),
@@ -168,7 +168,11 @@ impl Config {
                     // A platform that is not enabled is not deployed to: its
                     // file is `opentide validate`'s to report, and it does not
                     // stop a run on another platform.
-                    Err(error) if enabled_in(file) || error.key.starts_with("platform") => {
+                    Err(error)
+                        if enabled_in(file)
+                            || error.key.is_empty()
+                            || error.key.starts_with("platform") =>
+                    {
                         return Err(error);
                     }
                     Err(_) => {}
@@ -332,6 +336,23 @@ fn platform(id: &str, file: &Json) -> Result<Platform, ConfigError> {
     Ok(out)
 }
 
+/// A tenant strategy: `PREVIEW` or `RELEASE`, in any case, spaces around
+/// ignored.
+fn strategy(file: &str, key: &str, text: &str) -> Result<(), ConfigError> {
+    let name = text.trim();
+    if ["PREVIEW", "RELEASE"]
+        .iter()
+        .any(|known| name.eq_ignore_ascii_case(known))
+    {
+        return Ok(());
+    }
+    Err(ConfigError {
+        file: file.to_owned(),
+        key: key.to_owned(),
+        message: "a tenant strategy must be PREVIEW or RELEASE".to_owned(),
+    })
+}
+
 fn tenant(file: &str, key: &str, item: &Json, named: bool) -> Result<Tenant, ConfigError> {
     let table = object(file, key, item)?;
     let mut out = Tenant::default();
@@ -352,8 +373,24 @@ fn tenant(file: &str, key: &str, item: &Json, named: bool) -> Result<Tenant, Con
     if let Some(value) = member(table, "strategies") {
         let at = path(key, "strategies");
         out.strategies = match value {
-            Json::Str(one) => Strategies::One(one.clone()),
-            other => Strategies::List(read(file, &at, other)?),
+            Json::Str(one) => {
+                strategy(file, &at, one)?;
+                Strategies::One(one.clone())
+            }
+            other => {
+                let items: Vec<String> = read(file, &at, other)?;
+                if items.is_empty() {
+                    return Err(ConfigError {
+                        file: file.to_owned(),
+                        key: at,
+                        message: "a tenant lists at least one strategy".to_owned(),
+                    });
+                }
+                for (position, item) in items.iter().enumerate() {
+                    strategy(file, &format!("{at}.{position}"), item)?;
+                }
+                Strategies::List(items)
+            }
         };
     }
     if let Some(value) = member(table, "manual") {

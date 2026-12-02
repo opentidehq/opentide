@@ -563,22 +563,27 @@ pub struct Tenant {
 }
 
 impl Tenant {
-    /// The plan's view of a configured tenant.
-    ///
-    /// A list of `strategies` limits the tenant to those it names; one
-    /// strategy written as a string, as the model allows, has always left
-    /// the tenant every deployable one (#2494 keeps that).
+    /// The plan's view of a configured tenant: the strategies it names (a
+    /// list, or one string, trimmed and in any case), every deployable one
+    /// when it names none.
     pub fn from_config(tenant: &ConfigTenant) -> Self {
-        let strategies = match &tenant.strategies {
-            Strategies::List(items) => crate::strategy::DEPLOYABLE
+        let named = |names: &[&str]| -> RunStrategies {
+            crate::strategy::DEPLOYABLE
                 .into_iter()
                 .filter(|strategy| {
-                    items
+                    names
                         .iter()
                         .any(|text| text.trim().eq_ignore_ascii_case(strategy.name()))
                 })
-                .collect(),
-            Strategies::Unset | Strategies::One(_) => crate::strategy::DEPLOYABLE.to_vec(),
+                .collect()
+        };
+        let strategies = match &tenant.strategies {
+            Strategies::List(items) => {
+                let items: Vec<&str> = items.iter().map(String::as_str).collect();
+                named(&items)
+            }
+            Strategies::One(text) => named(&[text.as_str()]),
+            Strategies::Unset => crate::strategy::DEPLOYABLE.to_vec(),
         };
         Self {
             name: tenant.name.clone(),
@@ -1299,6 +1304,8 @@ mod tests {
         let preview = tenant("{name: p, strategies: [preview]}");
         let release = tenant("{name: r, strategies: [' RELEASE ']}");
         let manual = tenant("{name: m, manual: true}");
+        let one = tenant("{name: o, strategies: ' preview '}");
+        assert_eq!(one.strategies, vec![Preview]);
         assert_eq!(manual.strategies, vec![Preview, Release]);
         let all = [preview, release, manual];
         let names = |found: Vec<&Tenant>| found.iter().map(|t| t.name.clone()).collect::<Vec<_>>();

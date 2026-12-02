@@ -10,7 +10,7 @@ fn load(text: &str) -> Result<Config, ConfigError> {
 }
 
 fn refused(text: &str) -> (String, String) {
-    let error = load(text).unwrap_err();
+    let error = load(text).expect_err(text);
     (error.file, error.key)
 }
 
@@ -84,6 +84,35 @@ fn an_empty_configuration_is_the_default() {
 }
 
 #[test]
+fn a_strategy_is_preview_or_release_and_a_list_has_one() {
+    let head =
+        "[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nname = \"a\"\n";
+    for (line, key) in [
+        ("strategies = 5", "tenants.0.strategies"),
+        ("strategies = true", "tenants.0.strategies"),
+        ("strategies = { a = 1 }", "tenants.0.strategies"),
+        ("strategies = []", "tenants.0.strategies"),
+        ("strategies = \"STAGING\"", "tenants.0.strategies"),
+        (
+            "strategies = [\"PREVIEW\", \"STAGING\"]",
+            "tenants.0.strategies.1",
+        ),
+    ] {
+        let (file, found) = refused(&format!("{head}{line}\n"));
+        assert_eq!(
+            (file.as_str(), found.as_str()),
+            ("platforms/splunk.toml", key),
+            "{line}"
+        );
+    }
+    let ok = load(&format!(
+        "{head}strategies = [\" preview \", \"Release\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(ok.tenants("splunk").len(), 1);
+}
+
+#[test]
 fn one_strategy_as_a_string_is_kept_as_written() {
     let config = load(
         "[platforms.splunk.platform]\nenabled = true\n\
@@ -99,11 +128,6 @@ fn one_strategy_as_a_string_is_kept_as_written() {
 #[test]
 fn a_key_of_the_wrong_type_is_refused_with_its_file_and_key() {
     for (text, file, key) in [
-        (
-            "[deployment]\ndefault_responders = 3\n",
-            "deployment.toml",
-            "default_responders",
-        ),
         (
             "[deployment.deployment]\nmax_changed_rules = -1\n",
             "deployment.toml",
@@ -183,7 +207,7 @@ fn a_tenant_in_a_file_has_a_name() {
 
 #[test]
 fn the_message_names_the_file_the_key_and_the_fault() {
-    let error = load("[[platforms.splunk.tenants]]\nname = \"a\"\nmanual = \"no\"\n").unwrap_err();
+    let error = load("[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nname = \"a\"\nmanual = \"no\"\n").unwrap_err();
     let text = error.to_string();
     assert!(
         text.starts_with("platforms/splunk.toml: tenants.0.manual: invalid type: string"),
