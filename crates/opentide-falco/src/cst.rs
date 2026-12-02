@@ -13,7 +13,7 @@
 //! 20,000-term chain is not 20,000 levels deep.
 
 use crate::lexer::lex;
-use crate::parser::MODIFIERS;
+use crate::parser::{MODIFIERS, unescape_str};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
     Grammar, Input, LastParse, Parse, Parser, TokenSet, build, debug_errors, debug_tree,
@@ -121,6 +121,25 @@ fn word(p: &Parser<'_>, text: &str) -> bool {
 
 fn at(p: &Parser<'_>, kind: K) -> bool {
     p.nth(0) == kind.raw()
+}
+
+/// A quoted string, when the current token is one. libsinsp unescapes it as
+/// it lexes it and refuses an escape it cannot read (`unescape_str`): that
+/// string is an error in the tree.
+fn quoted(p: &mut Parser<'_>) -> bool {
+    if !at(p, K::QuotedString) {
+        return false;
+    }
+    let text = p.current_text();
+    match text
+        .contains('\\')
+        .then(|| unescape_str(text.as_bytes()))
+        .and_then(Result::err)
+    {
+        Some(message) => p.err_and_bump(message),
+        None => p.bump(),
+    }
+    true
 }
 
 /// Whether the current token is `kind` and starts at `end`: libsinsp reads
@@ -285,7 +304,7 @@ fn field_argument(p: &mut Parser<'_>) {
     p.bump();
     if touches(p, end) && at(p, K::QuotedString) {
         end = end_of_current(p);
-        p.bump();
+        quoted(p);
     } else {
         let value = p.start();
         match touches(p, end).then(|| glue_to(p, ARGUMENT_STOP)).flatten() {
@@ -389,7 +408,7 @@ fn operator(p: &mut Parser<'_>) -> Operator {
 fn value(p: &mut Parser<'_>, op_end: TextSize) {
     if at(p, K::TransformerName) {
         call(p);
-    } else if !p.eat(K::QuotedString.raw()) {
+    } else if !quoted(p) {
         let m = p.start();
         if modifier_follows(p, op_end) {
             p.bump();
@@ -466,7 +485,7 @@ fn value_list(p: &mut Parser<'_>) {
 }
 
 fn list_item(p: &mut Parser<'_>) {
-    if p.eat(K::QuotedString.raw()) {
+    if quoted(p) {
         return;
     }
     let m = p.start();
@@ -527,7 +546,8 @@ fn transformer_argument(p: &mut Parser<'_>) {
         _ if is_val(p) => p.err_and_bump(VAL_ONLY_RIGHT),
         k if k == K::TransformerName.raw() => call(p),
         k if k == K::LParen.raw() => transformer_list(p),
-        k if k == K::QuotedString.raw() || k == K::Number.raw() => p.bump(),
+        k if k == K::Number.raw() => p.bump(),
+        k if k == K::QuotedString.raw() => drop(quoted(p)),
         _ => p.err_recover(
             "expected a transformer argument",
             K::set(&[K::Comma, K::RParen]),
@@ -544,7 +564,8 @@ fn transformer_list(p: &mut Parser<'_>) {
                 k if k == K::FieldName.raw() => field(p),
                 _ if is_val(p) => p.err_and_bump(VAL_ONLY_RIGHT),
                 k if k == K::TransformerName.raw() => call(p),
-                k if k == K::QuotedString.raw() || k == K::Number.raw() => p.bump(),
+                k if k == K::Number.raw() => p.bump(),
+                k if k == K::QuotedString.raw() => drop(quoted(p)),
                 _ => p.err_recover("expected a list item", K::set(&[K::Comma, K::RParen])),
             }
             if !p.eat(K::Comma.raw()) {

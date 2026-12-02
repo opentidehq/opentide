@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **Falco's tree refuses a quoted string with an escape libsinsp cannot read** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). `'\"'`, `"\'"`, `"\("`, `"\x4"` and the like are errors in the tree, in a value, a list, a field's argument and a transformer's arguments, as `unescape_str` refuses them in libsinsp. `tree_has_error` and the highlighting agree with the analysis on them.
