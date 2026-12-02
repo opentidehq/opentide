@@ -26,6 +26,7 @@ use indexmap::IndexMap;
 use opentide_workspace::FileSystem;
 
 use super::platforms::platform_label;
+use crate::config::{self, Config, Strategies};
 use crate::json::Json;
 use crate::strategy::{DEPLOYABLE, StatusStrategy, deploys};
 
@@ -70,45 +71,31 @@ pub struct Environment {
 }
 
 impl Environment {
-    /// The environment of a resolved configuration (its tree as JSON), the
-    /// enabled platforms given, and the deployment state of `rules` under
-    /// `workspace`.
+    /// The environment of a typed configuration, the enabled platforms
+    /// given, and the deployment state of `rules` under `workspace`.
     pub fn read<'u>(
-        config: &Json,
+        config: &Config,
         enabled: &[String],
         fs: &dyn FileSystem,
         workspace: &Path,
         rules: impl IntoIterator<Item = &'u str>,
     ) -> Self {
-        let deployment = config.get("deployment");
-        let statuses = deployment
-            .and_then(|deployment| deployment.get("statuses"))
-            .and_then(|statuses| match statuses {
-                Json::Array(items) => Some(items.as_slice()),
-                _ => None,
-            })
-            .unwrap_or_default()
+        let statuses = config
+            .deployment
+            .statuses
             .iter()
             .filter_map(|entry| {
-                let name = entry.get("name")?.as_str()?;
-                let strategy = StatusStrategy::from_name(entry.get("strategy")?.as_str()?)?;
                 Some(StatusDefinition {
-                    name: name.to_owned(),
-                    description: entry
-                        .get("description")
-                        .and_then(Json::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    strategy,
+                    name: entry.name.clone(),
+                    description: entry.description.clone(),
+                    strategy: StatusStrategy::from_name(&entry.strategy)?,
                 })
             })
             .collect();
         let tenants = config
-            .get("platforms")
-            .and_then(Json::as_object)
-            .into_iter()
-            .flatten()
-            .map(|(platform, table)| (platform.clone(), read_tenants(table)))
+            .platforms
+            .iter()
+            .map(|(platform, file)| (platform.clone(), Some(read_tenants(&file.tenants))))
             .collect();
         let states = rules
             .into_iter()
@@ -121,11 +108,7 @@ impl Environment {
             enabled: Some(enabled.iter().cloned().collect()),
             tenants,
             states,
-            default_responders: deployment
-                .and_then(|deployment| deployment.get("default_responders"))
-                .and_then(Json::as_str)
-                .unwrap_or_default()
-                .to_owned(),
+            default_responders: config.deployment.default_responders.clone(),
         }
     }
 
@@ -147,61 +130,37 @@ impl Environment {
     }
 }
 
-/// The targeting keys of a platform's `[[tenants]]`; `None` when they are
-/// malformed (validate reports those, and the page says the tenants are
-/// unknown).
-fn read_tenants(table: &Json) -> Option<Vec<TenantInfo>> {
-    let entries = match table.get("tenants") {
-        None | Some(Json::Null) => return Some(Vec::new()),
-        Some(Json::Array(entries)) => entries,
-        Some(_) => return None,
-    };
-    let mut tenants = Vec::new();
-    for entry in entries {
-        let name = entry.as_object()?.get("name")?.as_str()?;
-        let strategies = match entry.get("strategies") {
-            None => DEPLOYABLE.to_vec(),
-            Some(Json::Str(one)) => strategies(&[one.as_str()])?,
-            Some(Json::Array(items)) => {
-                let names: Option<Vec<&str>> = items.iter().map(Json::as_str).collect();
-                strategies(&names?)?
-            }
-            Some(_) => return None,
-        };
-        tenants.push(TenantInfo {
-            name: name.to_owned(),
-            description: match entry.get("description") {
-                Some(Json::Str(text)) => text.clone(),
-                Some(Json::Null) | None => String::new(),
-                Some(other) => other.to_compact(),
+/// The targeting keys of a platform's `[[tenants]]`. The configuration
+/// refuses a `strategies` that is not `PREVIEW` or `RELEASE` when it loads
+/// ([`crate::config`]), so every tenant here reads.
+fn read_tenants(entries: &[config::Tenant]) -> Vec<TenantInfo> {
+    entries
+        .iter()
+        .map(|entry| TenantInfo {
+            name: entry.name.clone(),
+            description: entry.description.clone(),
+            strategies: match &entry.strategies {
+                Strategies::Unset => DEPLOYABLE.to_vec(),
+                Strategies::One(one) => strategies(std::slice::from_ref(one)),
+                Strategies::List(items) => strategies(items),
             },
-            strategies,
-            manual: matches!(entry.get("manual"), Some(Json::Bool(true))),
-        });
-    }
-    Some(tenants)
+            manual: entry.manual,
+        })
+        .collect()
 }
 
-/// A tenant's `strategies`: deployable strategy names, comma-separated or
-/// listed, in [`DEPLOYABLE`] order; `None` when one is not.
-fn strategies(values: &[&str]) -> Option<Vec<StatusStrategy>> {
-    let mut chosen = Vec::new();
-    for value in values {
-        for part in value.split(',') {
-            let name = part.trim().to_uppercase();
-            if name.is_empty() {
-                continue;
-            }
-            let strategy = StatusStrategy::from_name(&name).filter(|s| DEPLOYABLE.contains(s))?;
-            chosen.push(strategy);
-        }
-    }
-    Some(
-        DEPLOYABLE
-            .into_iter()
-            .filter(|strategy| chosen.contains(strategy))
-            .collect(),
-    )
+/// A tenant's `strategies`: deployable strategy names, in [`DEPLOYABLE`]
+/// order.
+fn strategies(values: &[String]) -> Vec<StatusStrategy> {
+    let chosen: Vec<StatusStrategy> = values
+        .iter()
+        .flat_map(|value| value.split(','))
+        .filter_map(|part| StatusStrategy::from_name(&part.trim().to_uppercase()))
+        .collect();
+    DEPLOYABLE
+        .into_iter()
+        .filter(|strategy| chosen.contains(strategy))
+        .collect()
 }
 
 /// How a block's tenants were chosen: it lists them, every tenant that is
@@ -549,13 +508,12 @@ mod tests {
                 "platforms": {
                     "sentinel": {"tenants": [
                         {"name": "a", "strategies": "release", "manual": true, "description": "A"},
-                        {"name": "b", "strategies": ["PREVIEW, RELEASE"]}]},
-                    "splunk": {"platform": {"enabled": true}},
-                    "elastic": {"tenants": [{"name": "c", "strategies": ["DEBUG"]}]},
-                    "sysdig": {"tenants": [{"description": "no name"}]},
-                    "crowdstrike": {"tenants": {"name": "x"}}}}"#,
+                        {"name": "b", "strategies": ["PREVIEW, RELEASE"]},
+                        {"name": "d", "strategies": ""}]},
+                    "splunk": {"platform": {"enabled": true}}}}"#,
         );
         let fs = opentide_workspace::OsFs;
+        let config = Config::from_tree(&config).unwrap();
         let environment = Environment::read(
             &config,
             &["sentinel".to_owned()],
@@ -579,10 +537,8 @@ mod tests {
         assert!(sentinel[0].manual);
         assert_eq!(sentinel[0].description, "A");
         assert_eq!(sentinel[1].strategies, [Preview, Release]);
+        assert!(sentinel[2].strategies.is_empty());
         assert_eq!(environment.tenants("splunk"), Some(&[][..]));
-        assert_eq!(environment.tenants("elastic"), None);
-        assert_eq!(environment.tenants("sysdig"), None);
-        assert_eq!(environment.tenants("crowdstrike"), None);
         assert_eq!(environment.tenants("harfanglab"), None);
         assert!(environment.remote_ids("u").is_none());
     }

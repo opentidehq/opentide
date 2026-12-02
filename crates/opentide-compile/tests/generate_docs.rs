@@ -84,10 +84,10 @@ fn render(workspace: &Workspace, flavor: Option<&str>) -> Result<BTreeMap<String
 
 /// The deployment facts of a workspace, as the command line reads them.
 fn deployment_facts(workspace: &Workspace, catalog: &Catalog<'_>) -> DeploymentFacts {
-    let config = opentide_compile::Json::from_node(&workspace.configuration().resolved.tree);
-    let enabled = opentide_compile::plan::enabled(
-        &opentide_compile::config::Config::from_tree(&config).unwrap(),
-    );
+    let config =
+        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
+            .unwrap();
+    let enabled = opentide_compile::plan::enabled(&config);
     DeploymentFacts::read(
         &config,
         &enabled,

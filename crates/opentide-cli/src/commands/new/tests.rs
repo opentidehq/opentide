@@ -297,9 +297,13 @@ fn the_first_inert_status_is_where_a_block_starts() {
         "[deployment]\nstatuses = [{name = \"LIVE\", strategy = \"RELEASE\"}, {name = \"DRAFT\", strategy = \"inert\"}, {name = \"X\", strategy = \"INERT\"}]\n",
     )
     .unwrap();
-    assert_eq!(inert_status(&config), Some("DRAFT".to_owned()));
+    let typed = |node| {
+        opentide_compile::config::Config::from_tree(&opentide_compile::Json::from_node(node))
+            .unwrap()
+    };
+    assert_eq!(inert_status(&typed(&config)), Some("DRAFT".to_owned()));
     let none = opentide_schema::configuration::toml::parse("[deployment]\n").unwrap();
-    assert_eq!(inert_status(&none), None);
+    assert_eq!(inert_status(&typed(&none)), None);
 }
 
 #[test]
