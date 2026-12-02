@@ -203,7 +203,7 @@ pub enum Input {
     Clean,
     /// The heavy workspace with every platform disabled.
     Warnings,
-    /// The heavy workspace at [`LARGE_SCALE`] (5,000 rules), generated for
+    /// The heavy workspace at scale 10 (5,000 rules), generated for
     /// the command whatever `--scale` says: the commands whose cost grows
     /// with the workspace beyond what 500 rules show.
     Large,
