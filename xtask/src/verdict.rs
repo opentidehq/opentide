@@ -67,7 +67,7 @@ impl Instances {
 /// A YAML document as JSON, when it parses to a mapping.
 pub fn yaml_instance(text: &str) -> Option<Value> {
     let document = opentide_schema::node::load(text).ok()?;
-    let root = document.root()?;
+    let root = document.root_node()?;
     let value = to_json(root);
     value.is_object().then_some(value)
 }
@@ -75,7 +75,7 @@ pub fn yaml_instance(text: &str) -> Option<Value> {
 /// A TOML document as JSON, when it parses.
 pub fn toml_instance(text: &str) -> Option<Value> {
     let node = opentide_schema::configuration::toml::parse(text).ok()?;
-    Some(to_json(&node))
+    Some(to_json(node.node()))
 }
 
 /// Probe documents, each with the verdict the generated schema must give it

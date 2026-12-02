@@ -34,8 +34,8 @@ use opentide_schema::generate::template::Options;
 use opentide_schema::generate::workspace::{
     CORE_OBJECT_TYPES, identifiers_for_families, object_template,
 };
-use opentide_schema::node::{Node, Value};
 use opentide_schema::platforms::PlatformId;
+use opentide_schema::tree::{Node, NodeRef, Value};
 use opentide_workspace::info::env_reference;
 use opentide_workspace::root::{self, RootOptions};
 use opentide_workspace::{OsFs, config};
@@ -154,7 +154,7 @@ struct Doctor<'a> {
     /// repository path.
     tide_workspace: Option<PathBuf>,
     /// The merged configuration, when it loads.
-    config: Option<Node>,
+    config: Option<NodeRef>,
     /// What `generate schemas` would write now, when the workspace opens
     /// with the generator's own configuration: `Err` says why not.
     expected: Option<Result<Expected, String>>,
@@ -249,7 +249,7 @@ struct TenantEnv {
     /// server could supply them).
     adc_missing: bool,
     /// The tenant's table, for its setup.
-    node: Node,
+    node: NodeRef,
 }
 
 /// An enabled platform and its configured tenants.
@@ -784,8 +784,8 @@ impl Doctor<'_> {
         }
     }
 
-    fn node(&self, path: &[&str]) -> Option<&Node> {
-        let mut current = self.config.as_ref()?;
+    fn node(&self, path: &[&str]) -> Option<Node<'_>> {
+        let mut current = self.config.as_ref()?.node();
         for key in path {
             current = current.get(key)?;
         }
@@ -794,7 +794,7 @@ impl Doctor<'_> {
 
     fn string(&self, path: &[&str]) -> Option<&str> {
         self.node(path)
-            .and_then(|node| node.value.as_str())
+            .and_then(|node| node.as_str())
             .filter(|value| !value.is_empty())
     }
 
@@ -1095,31 +1095,32 @@ impl Doctor<'_> {
     fn tenants(&self) -> Vec<PlatformTenants> {
         let mut found = Vec::new();
         for platform in self.enabled_platforms() {
-            let tenants: Vec<&Node> = match self
+            let tenants: Vec<Node<'_>> = match self
                 .node(&["platforms", platform, "tenants"])
-                .map(|node| &node.value)
+                .map(Node::value)
             {
                 Some(Value::Seq(items)) => items
                     .iter()
-                    .map(AsRef::as_ref)
-                    .filter(|tenant| matches!(tenant.value, Value::Map(_)))
+                    .filter(|tenant| matches!(tenant.value(), Value::Map(_)))
                     .collect(),
                 _ => Vec::new(),
             };
             let mut listed = Vec::new();
             for (index, tenant) in tenants.iter().enumerate() {
-                let name = match tenant.get("name").map(|node| &node.value) {
-                    Some(Value::Str(name)) if !name.is_empty() => name.to_string(),
-                    Some(Value::Null | Value::Bool(false)) | None => {
-                        format!("tenant {}", index + 1)
-                    }
-                    Some(Value::Str(_)) => format!("tenant {}", index + 1),
-                    Some(other) => other.to_string(),
+                let name = match tenant.get("name") {
+                    Some(node) => match node.value() {
+                        Value::Str(name) if !name.is_empty() => name.to_owned(),
+                        Value::Null | Value::Bool(false) | Value::Str(_) => {
+                            format!("tenant {}", index + 1)
+                        }
+                        _ => node.to_string(),
+                    },
+                    None => format!("tenant {}", index + 1),
                 };
                 let mut variables: Vec<String> = Vec::new();
-                if let Some(Value::Map(entries)) = tenant.get("setup").map(|node| &node.value) {
+                if let Some(Value::Map(entries)) = tenant.get("setup").map(Node::value) {
                     for entry in entries {
-                        if let Some(name) = entry.value.value.as_str().and_then(env_reference)
+                        if let Some(name) = entry.value.as_str().and_then(env_reference)
                             && !variables.iter().any(|known| known == name)
                         {
                             variables.push(name.to_owned());
@@ -1139,7 +1140,7 @@ impl Doctor<'_> {
                 let names_credentials = tenant
                     .get("setup")
                     .and_then(|setup| setup.get("credentials"))
-                    .is_some_and(|node| !matches!(node.value, Value::Null));
+                    .is_some_and(|node| !matches!(node.value(), Value::Null));
                 let adc_missing = platform == "google_secops"
                     && !names_credentials
                     && !opentide_connectors::google_secops::auth::has_local_default_credentials(
@@ -1151,7 +1152,7 @@ impl Doctor<'_> {
                     variables,
                     unset,
                     adc_missing,
-                    node: (*tenant).clone(),
+                    node: tenant.to_ref(),
                 });
             }
             found.push(PlatformTenants {
@@ -1306,7 +1307,7 @@ impl Doctor<'_> {
         prober: &dyn opentide_connectors::connector::Prober,
         environment: &opentide_connectors::Environment,
     ) -> Result<(), DeployError> {
-        let setup = CJson::from_node(&tenant.node)
+        let setup = CJson::from_node(tenant.node.node())
             .get("setup")
             .and_then(CJson::as_object)
             .cloned()
@@ -1577,10 +1578,10 @@ impl Doctor<'_> {
 
     /// Object folders, workspace-relative, without a trailing `/`.
     fn object_folders(&self) -> Vec<String> {
-        let families: Vec<String> = match self.node(&["paths", "objects"]).map(|node| &node.value) {
+        let families: Vec<String> = match self.node(&["paths", "objects"]).map(Node::value) {
             Some(Value::Seq(items)) if !items.is_empty() => items
                 .iter()
-                .filter_map(|item| item.value.as_str().map(str::to_owned))
+                .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
             _ => CORE_OBJECT_TYPES
                 .iter()
@@ -1635,10 +1636,10 @@ impl Doctor<'_> {
         let Some(rest) = schema.strip_prefix(&format!("{OPENTIDE_DIR}/schemas/")) else {
             return false;
         };
-        let families: Vec<String> = match self.node(&["paths", "objects"]).map(|node| &node.value) {
+        let families: Vec<String> = match self.node(&["paths", "objects"]).map(Node::value) {
             Some(Value::Seq(items)) if !items.is_empty() => items
                 .iter()
-                .filter_map(|item| item.value.as_str().map(str::to_owned))
+                .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
             _ => CORE_OBJECT_TYPES
                 .iter()
@@ -2285,7 +2286,7 @@ mod tests {
             .unwrap()
             .tree;
             // `systems` merges into `platforms`, the only table the tree holds.
-            assert!(tree.get("systems").is_none(), "{file}");
+            assert!(tree.node().get("systems").is_none(), "{file}");
             let doctor = Doctor {
                 cx: &cx,
                 workspace: dir.path().to_path_buf(),

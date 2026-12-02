@@ -98,10 +98,8 @@ fn load_file(file: &str, repo: &Path, cwd: &Path) -> Result<Rule, Refusal> {
     let bytes = std::fs::read(&path).map_err(|error| unreadable(error.to_string()))?;
     let document =
         opentide_schema::node::load_bytes(&bytes).map_err(|error| unreadable(error.to_string()))?;
-    let root = match document.root() {
-        Some(root) if matches!(root.value, opentide_schema::node::Value::Map(_)) => {
-            (**root).clone()
-        }
+    let root = match document.root_node() {
+        Some(root) if matches!(root.value(), opentide_schema::tree::Value::Map(_)) => root,
         _ => return Err(unreadable("the file does not hold one rule mapping".into())),
     };
     let read = opentide_schema::revisions::read(&document, "rule")
@@ -109,7 +107,7 @@ fn load_file(file: &str, repo: &Path, cwd: &Path) -> Result<Rule, Refusal> {
     if let Err(errors) = read.result {
         return Err(unreadable(validation_message(&errors)));
     }
-    Ok(Rule::new(&root, Some(path.to_string_lossy().into_owned())))
+    Ok(Rule::new(root, Some(path.to_string_lossy().into_owned())))
 }
 
 /// A rule's schema errors, one line each: the dotted location and the

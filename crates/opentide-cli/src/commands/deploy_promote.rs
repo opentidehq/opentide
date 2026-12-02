@@ -494,17 +494,14 @@ fn plan(promotion: &Promotion<'_>) -> Planned {
                 return (events, Vec::new(), Some(failed));
             }
         };
-        let root = document.root().map(AsRef::as_ref);
+        let root = document.root_node();
         if let Err(message) = promotion::name_error(root) {
             let message = format!("{}: {message}", path.display());
             return (events, Vec::new(), Some(Stop::Failed(message)));
         }
         let name = root
             .and_then(|root| root.get("name"))
-            .map(|name| match &name.value {
-                node::Value::Str(text) => text.to_string(),
-                other => other.to_string(),
-            })
+            .map(|name| name.to_string())
             .unwrap_or_default();
         let blocks = root
             .map(|root| promotion::promotable(root, &settings.non_promotable))
@@ -540,12 +537,8 @@ fn plan(promotion: &Promotion<'_>) -> Planned {
                 let uuid = root
                     .and_then(|root| root.get("metadata"))
                     .and_then(|metadata| metadata.get("uuid"))
-                    .and_then(|uuid| match &uuid.value {
-                        node::Value::Str(text) => {
-                            Some(opentide_compile::rule::canonical_uuid(text.as_ref()))
-                        }
-                        _ => None,
-                    });
+                    .and_then(|uuid| uuid.as_str())
+                    .map(opentide_compile::rule::canonical_uuid);
                 planned.push((path.clone(), out, (bytes.clone(), uuid)));
             }
             Err(Error::Refused(detail)) => events.push(Event::NotPromoted {

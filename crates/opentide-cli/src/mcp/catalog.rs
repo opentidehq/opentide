@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
-use opentide_schema::node::{Node, Value};
 use opentide_schema::objects::FieldRole;
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::coverage::{match_technique, rule_technique_index, technique_covers};
 use opentide_workspace::{Index, Workspace, fields};
 
@@ -80,25 +80,25 @@ pub fn require(context: &Context<'_>) -> Result<Workspace, String> {
 }
 
 /// A YAML node as JSON, keys in the document's order.
-pub fn node_json(node: &Node) -> Json {
-    match &node.value {
+pub fn node_json(node: Node<'_>) -> Json {
+    match node.value() {
         Value::Null => Json::Null,
-        Value::Bool(flag) => Json::Bool(*flag),
-        Value::Int(integer) => Json::Int(*integer),
-        Value::Float(float) if float.is_finite() => Json::Float(*float),
+        Value::Bool(flag) => Json::Bool(flag),
+        Value::Int(integer) => Json::Int(integer),
+        Value::Float(float) if float.is_finite() => Json::Float(float),
         Value::Float(float) => Json::str(if float.is_nan() {
             "nan"
-        } else if *float > 0.0 {
+        } else if float > 0.0 {
             "inf"
         } else {
             "-inf"
         }),
-        Value::Str(text) | Value::Datetime(text) => Json::str(text.as_str()),
-        Value::Seq(items) => Json::Array(items.iter().map(|item| node_json(item)).collect()),
+        Value::Str(text) | Value::Datetime(text) => Json::str(text),
+        Value::Seq(items) => Json::Array(items.iter().map(node_json).collect()),
         Value::Map(entries) => Json::Object(
             entries
                 .iter()
-                .map(|entry| (entry.key.value.to_string(), node_json(&entry.value)))
+                .map(|entry| (entry.key.to_string(), node_json(entry.value)))
                 .collect(),
         ),
     }
@@ -111,7 +111,7 @@ pub struct Found<'i> {
     /// The UUID as the index keys it.
     pub uuid: &'i str,
     /// Its document's root.
-    pub body: Option<&'i Node>,
+    pub body: Option<Node<'i>>,
 }
 
 /// The object `uuid` names, across the families; UUIDs compare
@@ -139,30 +139,27 @@ pub fn get_object<'i>(index: &'i Index, uuid: &str) -> Option<Found<'i>> {
 
 /// The status of each platform block of a rule, sorted and once each
 /// (`block_statuses`).
-pub fn block_statuses(body: &Node) -> Vec<String> {
-    let Some(Value::Map(blocks)) = body.get("configurations").map(|node| &node.value) else {
+pub fn block_statuses(body: Node<'_>) -> Vec<String> {
+    let Some(Value::Map(blocks)) = body.get("configurations").map(Node::value) else {
         return Vec::new();
     };
     blocks
         .iter()
-        .filter_map(
-            |entry| match entry.value.get("status").map(|node| &node.value) {
-                Some(Value::Str(status)) if !status.is_empty() => Some(status.to_string()),
-                _ => None,
-            },
-        )
+        .filter_map(|entry| match entry.value.get("status").map(Node::value) {
+            Some(Value::Str(status)) if !status.is_empty() => Some(status.to_string()),
+            _ => None,
+        })
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
 }
 
 /// One object as `search` lists it: `{uuid, type, title, status}`.
-pub(super) fn summary(uuid: &str, family: &str, body: &Node) -> Json {
-    let title = match body.get("name").map(|node| &node.value) {
+pub(super) fn summary(uuid: &str, family: &str, body: Node<'_>) -> Json {
+    let title = match body.get("name").map(Node::value) {
         None | Some(Value::Null | Value::Bool(false)) => Json::str(uuid),
-        Some(Value::Str(text)) if text.is_empty() => Json::str(uuid),
-        Some(Value::Int(0)) => Json::str(uuid),
-        Some(_) => body.get("name").map_or(Json::Null, |node| node_json(node)),
+        Some(Value::Str("") | Value::Int(0)) => Json::str(uuid),
+        Some(_) => body.get("name").map_or(Json::Null, node_json),
     };
     let statuses = if family == "rule" {
         block_statuses(body)
@@ -199,7 +196,7 @@ pub struct Filters {
 }
 
 impl Filters {
-    fn wanted(&self, family: &str, body: &Node) -> bool {
+    fn wanted(&self, family: &str, body: Node<'_>) -> bool {
         (self.family.is_empty() || self.family == family)
             && (self.status.is_empty() || block_statuses(body).contains(&self.status))
             && matches_technique(body, &self.technique)
@@ -208,14 +205,14 @@ impl Filters {
     }
 }
 
-fn matches_technique(body: &Node, technique: &str) -> bool {
+fn matches_technique(body: Node<'_>, technique: &str) -> bool {
     technique.trim().is_empty()
         || fields::role_values(body, FieldRole::Techniques)
             .iter()
             .any(|(_, value)| technique_covers(technique, value))
 }
 
-fn matches_actor(body: &Node, actor: &str) -> bool {
+fn matches_actor(body: Node<'_>, actor: &str) -> bool {
     let needle = actor.trim().to_lowercase();
     if needle.is_empty() {
         return true;
@@ -231,7 +228,7 @@ fn matches_actor(body: &Node, actor: &str) -> bool {
         })
 }
 
-fn matches_platform(body: &Node, platform: &str) -> bool {
+fn matches_platform(body: Node<'_>, platform: &str) -> bool {
     let needle = platform.trim().to_lowercase();
     needle.is_empty() || fields::platforms(body).contains(&needle)
 }
@@ -262,10 +259,10 @@ pub fn search(index: &Index, query: &str, filters: &Filters) -> Vec<Json> {
             if !filters.wanted(family, body) {
                 continue;
             }
-            let text = |key: &str| match body.get(key).map(|node| &node.value) {
+            let text = |key: &str| match body.get(key) {
                 None => String::new(),
-                Some(Value::Null) => String::new(),
-                Some(value) => value.to_string(),
+                Some(node) if matches!(node.value(), Value::Null) => String::new(),
+                Some(node) => node.to_string(),
             };
             let haystack =
                 format!("{uuid} {} {}", text("name"), text("description")).to_lowercase();
@@ -278,12 +275,12 @@ pub fn search(index: &Index, query: &str, filters: &Filters) -> Vec<Json> {
 }
 
 /// The UUIDs a field holds: a string, or a list of strings, each trimmed.
-fn string_ids(node: Option<&Node>) -> Vec<String> {
-    match node.map(|node| &node.value) {
+fn string_ids(node: Option<Node<'_>>) -> Vec<String> {
+    match node.map(Node::value) {
         Some(Value::Str(text)) if !text.trim().is_empty() => vec![text.trim().to_owned()],
         Some(Value::Seq(items)) => items
             .iter()
-            .filter_map(|item| match &item.value {
+            .filter_map(|item| match item.value() {
                 Value::Str(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
                 _ => None,
             })
@@ -339,8 +336,8 @@ fn lineage_edges(index: &Index) -> Vec<Edge> {
     let mut edges: Vec<Edge> = Vec::new();
     for (uuid, body) in opentide_workspace::coverage::bucket(index, "objective") {
         let threats = match body.get("objective") {
-            Some(nested) if matches!(nested.value, Value::Map(_)) => {
-                string_ids(nested.get("threats").map(AsRef::as_ref))
+            Some(nested) if matches!(nested.value(), Value::Map(_)) => {
+                string_ids(nested.get("threats"))
             }
             _ => Vec::new(),
         };
@@ -349,7 +346,7 @@ fn lineage_edges(index: &Index) -> Vec<Edge> {
         }
     }
     for (uuid, body) in opentide_workspace::coverage::bucket(index, "rule") {
-        for target in string_ids(body.get("detection_model").map(AsRef::as_ref)) {
+        for target in string_ids(body.get("detection_model")) {
             // A signal belongs to its objective: the rule joins that lineage.
             let objective = if catalogue_family(index, &target).is_some() {
                 target
@@ -661,7 +658,7 @@ pub fn coverage(index: &Index, technique: &str, tactic: &str) -> Json {
 
 fn platform_state(
     name: &str,
-    block: Option<&Node>,
+    block: Option<Node<'_>>,
     external_ids: Option<&IndexMap<String, String>>,
 ) -> Json {
     let ids: Object = external_ids
@@ -673,7 +670,7 @@ fn platform_state(
         .unwrap_or_default();
     let tenants: Vec<Json> = match block
         .and_then(|block| block.get("tenants"))
-        .map(|n| &n.value)
+        .map(Node::value)
     {
         Some(Value::Seq(items)) => items.iter().map(|item| node_json(item)).collect(),
         _ => Vec::new(),
@@ -744,15 +741,15 @@ pub fn deployment_status(workspace: &Workspace, uuid: &str) -> Json {
         ["configurations", "platforms"]
             .into_iter()
             .filter_map(|key| body.get(key))
-            .find_map(|node| match &node.value {
+            .find_map(|node| match node.value() {
                 Value::Map(blocks) if !blocks.is_empty() => Some(blocks),
                 _ => None,
             })
     });
     if let Some(blocks) = blocks {
         for entry in blocks {
-            let name = entry.key.value.to_string();
-            let block = matches!(entry.value.value, Value::Map(_)).then_some(entry.value.as_ref());
+            let name = entry.key.to_string();
+            let block = matches!(entry.value.value(), Value::Map(_)).then_some(entry.value);
             let state = platform_state(&name, block, recorded.get(&name));
             platforms.insert(name, state);
         }
@@ -787,7 +784,7 @@ pub fn known_platform(platform: &str) -> bool {
 /// The `--strategy` values whose run deploys the rule's `platform` block;
 /// none for `INERT`. A status the deployment configuration does not define
 /// runs `PREVIEW`.
-fn run_strategies(workspace: &Workspace, body: &Node, platform: &str) -> Vec<&'static str> {
+fn run_strategies(workspace: &Workspace, body: Node<'_>, platform: &str) -> Vec<&'static str> {
     use opentide_compile::strategy::{Statuses, deployed_by};
     let block_status = body
         .get("configurations")
@@ -795,7 +792,7 @@ fn run_strategies(workspace: &Workspace, body: &Node, platform: &str) -> Vec<&'s
         .and_then(|block| block.get("status"))
         .and_then(|status| fields::text(Some(status)));
     let status = block_status
-        .or_else(|| fields::text(body.get("status").map(AsRef::as_ref)))
+        .or_else(|| fields::text(body.get("status")))
         .unwrap_or_default();
     let statuses = Statuses::from_resolved(&workspace.configuration().resolved);
     match statuses.strategy(&status) {
@@ -893,10 +890,10 @@ pub fn validate_rule(context: &Context<'_>, uuid: &str) -> Result<Json, String> 
     );
     let mut actions = validation_next_actions(&issues, again);
     if ok && let Some(body) = body {
-        let platforms: Vec<String> = match body.get("configurations").map(|node| &node.value) {
+        let platforms: Vec<String> = match body.get("configurations").map(Node::value) {
             Some(Value::Map(blocks)) => blocks
                 .iter()
-                .map(|entry| entry.key.value.to_string())
+                .map(|entry| entry.key.to_string())
                 .filter(|name| known_platform(name))
                 .collect(),
             _ => Vec::new(),

@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use opentide_schema::configuration::toml as config_toml;
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Entry, Node, NodeRef, Value};
 use regex::Regex;
 use serde_json::Value as JsonValue;
 
@@ -215,8 +215,8 @@ pub fn hide_userinfo(text: &str) -> String {
 }
 
 /// The variable `value` names when it is `$NAME` or `${NAME}` as a whole.
-fn reference(value: &Node) -> Option<String> {
-    match &value.value {
+fn reference(value: Node<'_>) -> Option<String> {
+    match value.value() {
         Value::Str(text) => opentide_workspace::info::env_reference(text).map(str::to_owned),
         _ => None,
     }
@@ -224,52 +224,51 @@ fn reference(value: &Node) -> Option<String> {
 
 /// A scalar as text: a string as it is, anything else as YAML writes it
 /// (`null`, `true`, `1.5`).
-fn scalar_text(value: &Value) -> String {
-    match value {
-        Value::Str(text) | Value::Datetime(text) => text.to_string(),
+fn scalar_text(value: Node<'_>) -> String {
+    match value.value() {
         Value::Seq(_) | Value::Map(_) => String::new(),
-        other => other.to_string(),
+        _ => value.to_string(),
     }
 }
 
 /// A value as the tab shows it.
-fn format_value(value: &Node) -> String {
-    match &value.value {
-        Value::Bool(flag) => if *flag { "true" } else { "false" }.to_owned(),
+fn format_value(value: Node<'_>) -> String {
+    match value.value() {
+        Value::Bool(flag) => if flag { "true" } else { "false" }.to_owned(),
         Value::Str(text) => hide_userinfo(text),
         Value::Seq(items)
             if items
                 .iter()
-                .all(|item| !matches!(item.value, Value::Map(_) | Value::Seq(_))) =>
+                .all(|item| !matches!(item.value(), Value::Map(_) | Value::Seq(_))) =>
         {
             if items.is_empty() {
                 "[]".to_owned()
             } else {
                 items
                     .iter()
-                    .map(|item| format_value(item))
+                    .map(format_value)
                     .collect::<Vec<_>>()
                     .join(", ")
             }
         }
-        other => scalar_text(other),
+        _ => scalar_text(value),
     }
 }
 
 /// Each value that is no table, and no array of scalars, with its key path.
-fn leaves(value: &Node, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, Node)>) {
-    match &value.value {
+fn leaves<'a>(value: Node<'a>, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, Node<'a>)>) {
+    match value.value() {
         Value::Map(entries) => {
             for entry in entries {
-                parts.push(scalar_text(&entry.key.value));
-                leaves(&entry.value, parts, out);
+                parts.push(scalar_text(entry.key));
+                leaves(entry.value, parts, out);
                 parts.pop();
             }
         }
         Value::Seq(items)
             if items
                 .iter()
-                .any(|item| matches!(item.value, Value::Map(_) | Value::Seq(_))) =>
+                .any(|item| matches!(item.value(), Value::Map(_) | Value::Seq(_))) =>
         {
             for (index, item) in items.iter().enumerate() {
                 parts.push(index.to_string());
@@ -277,17 +276,17 @@ fn leaves(value: &Node, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, Nod
                 parts.pop();
             }
         }
-        _ => out.push((parts.clone(), value.clone())),
+        _ => out.push((parts.clone(), value)),
     }
 }
 
 /// Every scalar, with its key path, array items by index.
-fn scalars(value: &Node, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, Node)>) {
-    match &value.value {
+fn scalars<'a>(value: Node<'a>, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, Node<'a>)>) {
+    match value.value() {
         Value::Map(entries) => {
             for entry in entries {
-                parts.push(scalar_text(&entry.key.value));
-                scalars(&entry.value, parts, out);
+                parts.push(scalar_text(entry.key));
+                scalars(entry.value, parts, out);
                 parts.pop();
             }
         }
@@ -298,16 +297,16 @@ fn scalars(value: &Node, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, No
                 parts.pop();
             }
         }
-        _ => out.push((parts.clone(), value.clone())),
+        _ => out.push((parts.clone(), value)),
     }
 }
 
 /// The node at `parts`, if any.
-fn at<'a, S: AsRef<str>>(document: &'a Node, parts: &[S]) -> Option<&'a Node> {
+fn at<'a, S: AsRef<str>>(document: Node<'a>, parts: &[S]) -> Option<Node<'a>> {
     let mut node = document;
     for part in parts {
         let part = part.as_ref();
-        node = match &node.value {
+        node = match node.value() {
             Value::Map(_) => node.get(part)?,
             Value::Seq(items) if is_index(part) => items.get(part.parse::<usize>().ok()?)?,
             _ => return None,
@@ -317,7 +316,7 @@ fn at<'a, S: AsRef<str>>(document: &'a Node, parts: &[S]) -> Option<&'a Node> {
 }
 
 /// A setting at `parts`: a secret is its reference, or hidden.
-fn shown(value: &Node, parts: &[String], env: &Env) -> Setting {
+fn shown(value: Node<'_>, parts: &[String], env: &Env) -> Setting {
     let path = parts.join(".");
     let key = parts.last().cloned().unwrap_or_default();
     let mut setting = Setting {
@@ -331,7 +330,7 @@ fn shown(value: &Node, parts: &[String], env: &Env) -> Setting {
         variable_set: None,
     };
     // A switch (`ssl = true`) is no credential: it is shown as it is.
-    if is_secret(parts) && !matches!(value.value, Value::Bool(_)) {
+    if is_secret(parts) && !matches!(value.value(), Value::Bool(_)) {
         setting.secret = true;
         match reference(value) {
             Some(variable) => {
@@ -751,12 +750,12 @@ fn redacted_text(text: &str, env: &Env) -> Result<String, ScanError> {
 
 /// Every text a secret of `document` could show as: never to appear in a
 /// raw view.
-fn secrets(document: &Node) -> HashSet<String> {
+fn secrets(document: Node<'_>) -> HashSet<String> {
     let mut found = HashSet::new();
     let mut all = Vec::new();
     scalars(document, &mut Vec::new(), &mut all);
     for (parts, value) in all {
-        if let Value::Str(text) = &value.value {
+        if let Value::Str(text) = value.value() {
             for matched in userinfo().captures_iter(text) {
                 let whole = &matched[0];
                 let scheme = matched[1].len();
@@ -765,18 +764,18 @@ fn secrets(document: &Node) -> HashSet<String> {
                 }
             }
         }
-        if matches!(value.value, Value::Bool(_)) || !is_secret(&parts) {
+        if matches!(value.value(), Value::Bool(_)) || !is_secret(&parts) {
             continue;
         }
-        match &value.value {
+        match value.value() {
             Value::Str(text) => {
                 if opentide_workspace::info::env_reference(text).is_none() {
                     found.insert(text.to_string());
                     found.extend(text.split('\n').map(|line| line.trim().to_owned()));
                 }
             }
-            other => {
-                found.insert(scalar_text(other));
+            _ => {
+                found.insert(scalar_text(value));
             }
         }
     }
@@ -786,17 +785,16 @@ fn secrets(document: &Node) -> HashSet<String> {
 
 /// Whether `redacted` holds no secret of `document`, read back as TOML and
 /// as text.
-fn proven(document: &Node, redacted: &str) -> bool {
+fn proven(document: Node<'_>, redacted: &str) -> bool {
     let Ok(shown) = config_toml::parse(redacted) else {
         return false;
     };
     let mut all = Vec::new();
-    scalars(&shown, &mut Vec::new(), &mut all);
+    scalars(shown.node(), &mut Vec::new(), &mut all);
     for (parts, value) in all {
-        if is_secret(&parts) && !matches!(value.value, Value::Bool(_)) {
-            let text = match &value.value {
-                Value::Str(text) => text.as_str(),
-                _ => return false,
+        if is_secret(&parts) && !matches!(value.value(), Value::Bool(_)) {
+            let Value::Str(text) = value.value() else {
+                return false;
             };
             if text != HIDDEN && opentide_workspace::info::env_reference(text).is_none() {
                 return false;
@@ -806,11 +804,11 @@ fn proven(document: &Node, redacted: &str) -> bool {
         let Some(original) = at(document, &parts) else {
             return false;
         };
-        let expected = match &original.value {
-            Value::Str(text) => Value::Str(hide_userinfo(text).into()),
-            other => other.clone(),
+        let same = match original.value() {
+            Value::Str(text) => value.value() == Value::Str(&hide_userinfo(text)),
+            other => value.value() == other,
         };
-        if value.value != expected {
+        if !same {
             return false;
         }
     }
@@ -834,7 +832,7 @@ pub fn redact_toml(text: &str, env: &Env) -> Result<String, UnsafeRawView> {
         .map_err(|error| UnsafeRawView(format!("not valid TOML: {}", toml_position(&error))))?;
     let redacted =
         redacted_text(text, env).map_err(|ScanError| UnsafeRawView(UNSAFE_RAW.to_owned()))?;
-    if !proven(&document, &redacted) {
+    if !proven(document.node(), &redacted) {
         return Err(UnsafeRawView(UNSAFE_RAW.to_owned()));
     }
     Ok(redacted)
@@ -843,14 +841,14 @@ pub fn redact_toml(text: &str, env: &Env) -> Result<String, UnsafeRawView> {
 // -- the view ------------------------------------------------------------------
 
 /// Whether `document` has a value at `parts`.
-fn has(document: &Node, parts: &[String]) -> bool {
+fn has(document: Node<'_>, parts: &[String]) -> bool {
     at(document, parts).is_some()
 }
 
 /// One configuration file.
 fn file(
     file_key: &str,
-    merged: Option<&Node>,
+    merged: Option<Node<'_>>,
     workspace_dir: Option<&Path>,
     findings: Vec<ConfigFinding>,
     env: &Env,
@@ -858,7 +856,7 @@ fn file(
     let mut path = workspace_dir
         .map(|dir| dir.join(file_key))
         .filter(|path| path.is_file());
-    let mut own: Option<Node> = None;
+    let mut own: Option<NodeRef> = None;
     let (mut raw, mut raw_problem) = (None, None);
     if let Some(file_path) = &path {
         match std::fs::read(file_path) {
@@ -887,14 +885,14 @@ fn file(
     let mut descriptions = comment_descriptions(bundled_text(file_key));
     descriptions.extend(schema_descriptions(file_key));
     let mut found = Vec::new();
-    if let Some(merged) = merged.filter(|merged| matches!(merged.value, Value::Map(_))) {
+    if let Some(merged) = merged.filter(|merged| matches!(merged.value(), Value::Map(_))) {
         leaves(merged, &mut Vec::new(), &mut found);
     }
     let settings: Vec<Setting> = found
         .iter()
         .map(|(parts, value)| {
-            let mut setting = shown(value, parts, env);
-            setting.set_here = own.as_ref().is_some_and(|own| has(own, parts));
+            let mut setting = shown(*value, parts, env);
+            setting.set_here = own.as_ref().is_some_and(|own| has(own.node(), parts));
             setting.description = description(&descriptions, parts);
             setting
         })
@@ -953,7 +951,7 @@ fn file(
 }
 
 /// `validate --check configuration`'s findings, by the file they name.
-fn findings(resolved: &Node) -> BTreeMap<String, Vec<ConfigFinding>> {
+fn findings(resolved: Node<'_>) -> BTreeMap<String, Vec<ConfigFinding>> {
     let mut found: BTreeMap<String, Vec<ConfigFinding>> = BTreeMap::new();
     let checked = std::panic::catch_unwind(|| {
         opentide_schema::configuration::checks::workspace_issues(resolved)
@@ -985,7 +983,7 @@ fn findings(resolved: &Node) -> BTreeMap<String, Vec<ConfigFinding>> {
 /// the merged configuration does not hold it, and a file that does not
 /// parse, or is not UTF-8, is a finding here rather than a catalogue that
 /// does not load.
-fn sharing_findings(folders: &[PathBuf], resolved: &Node) -> Vec<ConfigFinding> {
+fn sharing_findings(folders: &[PathBuf], resolved: Node<'_>) -> Vec<ConfigFinding> {
     use opentide_schema::configuration::{bundled, checks};
     let mut layers = vec![(
         "<bundled>".to_owned(),
@@ -1028,21 +1026,21 @@ fn sharing_findings(folders: &[PathBuf], resolved: &Node) -> Vec<ConfigFinding> 
 
 /// Status name to strategy, from `deployment.toml` as written.
 fn status_strategies(
-    deployment: Option<&Node>,
+    deployment: Option<Node<'_>>,
 ) -> BTreeMap<String, opentide_compile::strategy::StatusStrategy> {
     use opentide_compile::strategy::StatusStrategy;
     let mut found = BTreeMap::new();
     let Some(Value::Seq(entries)) = deployment
         .and_then(|deployment| deployment.get("statuses"))
-        .map(|node| &node.value)
+        .map(Node::value)
     else {
         return found;
     };
     for entry in entries {
-        let name = entry.get("name").and_then(|node| node.value.as_str());
+        let name = entry.get("name").and_then(|node| node.as_str());
         let strategy = entry
             .get("strategy")
-            .and_then(|node| node.value.as_str())
+            .and_then(|node| node.as_str())
             .and_then(|strategy| StatusStrategy::from_name(&strategy.to_uppercase()));
         if let (Some(name), Some(strategy)) = (name, strategy) {
             found.insert(name.to_owned(), strategy);
@@ -1054,78 +1052,81 @@ fn status_strategies(
 /// A card per platform file: `rules` are the rule
 /// bodies by UUID, in the catalogue's order.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn platform_cards(resolved: &Node, rules: &[(String, &Node)], env: &Env) -> Vec<PlatformCard> {
-    let strategies = status_strategies(resolved.get("deployment").map(AsRef::as_ref));
-    let Some(Value::Map(platforms)) = resolved.get("platforms").map(|node| &node.value) else {
+fn platform_cards(
+    resolved: Node<'_>,
+    rules: &[(String, Node<'_>)],
+    env: &Env,
+) -> Vec<PlatformCard> {
+    let strategies = status_strategies(resolved.get("deployment"));
+    let Some(Value::Map(platforms)) = resolved.get("platforms").map(Node::value) else {
         return Vec::new();
     };
-    let mut sorted: Vec<&opentide_schema::node::Entry> = platforms.iter().collect();
-    sorted.sort_by_key(|entry| scalar_text(&entry.key.value));
+    let mut sorted: Vec<Entry<'_>> = platforms.iter().collect();
+    sorted.sort_by_key(|entry| scalar_text(entry.key));
     let mut cards = Vec::new();
     for entry in sorted {
-        let platform = scalar_text(&entry.key.value);
-        let document = &entry.value;
-        if !matches!(document.value, Value::Map(_)) {
+        let platform = scalar_text(entry.key);
+        let document = entry.value;
+        if !matches!(document.value(), Value::Map(_)) {
             continue;
         }
         // On exactly when `deploy` deploys it: `[platform] enabled` is the
         // boolean `true`; the string "false", or an `enabled` outside the
         // `[platform]` table, is not on.
         let enabled = opentide_schema::configuration::resolve::platform_enabled(
-            resolved.get("platforms").map(AsRef::as_ref),
+            resolved.get("platforms"),
             &platform,
         );
-        let with_block: Vec<(&str, &Node)> = rules
+        let with_block: Vec<(&str, Node<'_>)> = rules
             .iter()
             .filter_map(|(uuid, rule)| {
                 let block = rule.get("configurations")?.get(&platform)?;
-                matches!(block.value, Value::Map(_)).then_some((uuid.as_str(), block.as_ref()))
+                matches!(block.value(), Value::Map(_)).then_some((uuid.as_str(), block))
             })
             .collect();
         let mut tenants = Vec::new();
-        let listed_tenants: &[std::sync::Arc<Node>] = match document.get("tenants") {
-            Some(node) => match &node.value {
-                Value::Seq(items) => items,
-                _ => &[],
-            },
-            None => &[],
-        };
+        let listed_tenants = document
+            .get("tenants")
+            .and_then(Node::items)
+            .unwrap_or_default();
         for (index, tenant) in listed_tenants.iter().enumerate() {
-            if !matches!(tenant.value, Value::Map(_)) {
+            if !matches!(tenant.value(), Value::Map(_)) {
                 continue;
             }
             let name = tenant
                 .get("name")
-                .and_then(|name| name.value.as_str())
+                .and_then(|name| name.as_str())
                 .filter(|name| !name.is_empty())
                 .map_or_else(|| format!("tenant {}", index + 1), str::to_owned);
-            let accepted: Vec<String> = match tenant.get("strategies").map(|node| &node.value) {
-                Some(Value::Seq(items)) => items
-                    .iter()
-                    .map(|item| scalar_text(&item.value).to_uppercase())
-                    .collect(),
-                // `strategies = "PREVIEW"`: the one strategy.
-                Some(other) => other
-                    .as_str()
-                    .map_or_else(Vec::new, |one| vec![one.to_uppercase()]),
+            let accepted: Vec<String> = match tenant.get("strategies") {
+                Some(node) => match node.value() {
+                    Value::Seq(items) => items
+                        .iter()
+                        .map(|item| scalar_text(item).to_uppercase())
+                        .collect(),
+                    // `strategies = "PREVIEW"`: the one strategy.
+                    _ => node
+                        .as_str()
+                        .map_or_else(Vec::new, |one| vec![one.to_uppercase()]),
+                },
                 None => Vec::new(),
             };
             let manual = matches!(
-                tenant.get("manual").map(|node| &node.value),
+                tenant.get("manual").map(Node::value),
                 Some(Value::Bool(true))
             );
             let mut credentials = Vec::new();
-            if let Some(Value::Map(setup)) = tenant.get("setup").map(|node| &node.value) {
+            if let Some(Value::Map(setup)) = tenant.get("setup").map(Node::value) {
                 for field in setup {
-                    let variable = reference(&field.value);
+                    let variable = reference(field.value);
                     let is_set = variable
                         .as_ref()
                         .map(|variable| env.get(variable).is_some_and(|value| !value.is_empty()));
                     credentials.push(Credential {
-                        key: scalar_text(&field.key.value),
+                        key: scalar_text(field.key),
                         variable,
                         is_set,
-                        flag: match field.value.value {
+                        flag: match field.value.value() {
                             Value::Bool(flag) => Some(flag),
                             _ => None,
                         },
@@ -1135,15 +1136,13 @@ fn platform_cards(resolved: &Node, rules: &[(String, &Node)], env: &Env) -> Vec<
             let mut reaching = Vec::new();
             for (uuid, block) in &with_block {
                 if matches!(
-                    block.get("enabled").map(|node| &node.value),
+                    block.get("enabled").map(Node::value),
                     Some(Value::Bool(false))
                 ) {
                     continue;
                 }
-                let listed: Vec<String> = match block.get("tenants").map(|node| &node.value) {
-                    Some(Value::Seq(items)) => {
-                        items.iter().map(|item| scalar_text(&item.value)).collect()
-                    }
+                let listed: Vec<String> = match block.get("tenants").map(Node::value) {
+                    Some(Value::Seq(items)) => items.iter().map(scalar_text).collect(),
                     _ => Vec::new(),
                 };
                 if !listed.is_empty() {
@@ -1155,7 +1154,7 @@ fn platform_cards(resolved: &Node, rules: &[(String, &Node)], env: &Env) -> Vec<
                 if manual {
                     continue;
                 }
-                let status = block.get("status").and_then(|status| status.value.as_str());
+                let status = block.get("status").and_then(|status| status.as_str());
                 let Some(strategy) = status.and_then(|status| strategies.get(status)) else {
                     continue;
                 };
@@ -1193,9 +1192,9 @@ fn platform_cards(resolved: &Node, rules: &[(String, &Node)], env: &Env) -> Vec<
 /// are its rule bodies by UUID.
 pub fn load(
     root: Option<&Path>,
-    resolved: &Node,
+    resolved: Node<'_>,
     folders: &[PathBuf],
-    rules: &[(String, &Node)],
+    rules: &[(String, Node<'_>)],
     env: &Env,
 ) -> ConfigurationView {
     let workspace_dir = root.map(|root| root.join(".opentide").join("configurations"));
@@ -1210,22 +1209,22 @@ pub fn load(
             let merged_key = key.trim_end_matches(".toml");
             file(
                 key,
-                resolved.get(merged_key).map(AsRef::as_ref),
+                resolved.get(merged_key),
                 workspace_dir.as_deref(),
                 found.remove(*key).unwrap_or_default(),
                 env,
             )
         })
         .collect();
-    if let Some(Value::Map(platforms)) = resolved.get("platforms").map(|node| &node.value) {
-        let mut sorted: Vec<&opentide_schema::node::Entry> = platforms.iter().collect();
-        sorted.sort_by_key(|entry| scalar_text(&entry.key.value));
+    if let Some(Value::Map(platforms)) = resolved.get("platforms").map(Node::value) {
+        let mut sorted: Vec<Entry<'_>> = platforms.iter().collect();
+        sorted.sort_by_key(|entry| scalar_text(entry.key));
         for entry in sorted {
-            let key = format!("platforms/{}.toml", scalar_text(&entry.key.value));
+            let key = format!("platforms/{}.toml", scalar_text(entry.key));
             let findings = found.remove(&key).unwrap_or_default();
             files.push(file(
                 &key,
-                Some(&entry.value),
+                Some(entry.value),
                 workspace_dir.as_deref(),
                 findings,
                 env,

@@ -395,9 +395,9 @@ fn promotion_enabled(root: &Path, cx: &Context<'_>) -> bool {
                 .get("deployment")
                 .and_then(|deployment| deployment.get("promotion"))
                 .and_then(|promotion| promotion.get("enabled"))
-                .map(|enabled| &enabled.value)
+                .map(opentide_schema::tree::Node::value)
             {
-                Some(opentide_schema::node::Value::Bool(enabled)) => Some(*enabled),
+                Some(opentide_schema::tree::Value::Bool(enabled)) => Some(enabled),
                 _ => None,
             }
         });

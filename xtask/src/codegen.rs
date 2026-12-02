@@ -132,7 +132,7 @@ pub fn committed_artifacts() -> Result<Vec<(String, String)>> {
     let sources = bundled_sources()?;
     // The editor's snippets: the templates `generate templates` writes for
     // the bundled configuration, one source with the command (#814).
-    let generated = templates(&sources.config).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let generated = templates(sources.config.node()).map_err(|error| anyhow::anyhow!("{error}"))?;
     for name in EDITOR_TEMPLATE_NAMES {
         let artifact = generated
             .iter()
@@ -171,12 +171,12 @@ fn bundled_sources() -> Result<Sources> {
     let mut vocabularies = Vocabularies::bundled();
     for vocabulary in opentide_workspace::vocabularies::object_vocabularies(
         &opentide_workspace::Index::default(),
-        &resolved.tree,
+        resolved.tree.node(),
     ) {
         vocabularies.insert(vocabulary);
     }
     Ok(Sources {
-        config: Arc::new(resolved.tree),
+        config: resolved.tree,
         vocabularies: Arc::new(vocabularies),
     })
 }

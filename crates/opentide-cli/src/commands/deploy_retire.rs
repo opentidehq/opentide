@@ -309,7 +309,7 @@ fn deleted_orphans(
     for file in deleted.iter().filter(|file| top.contains(&file.path)) {
         let data = opentide_schema::node::load_bytes(&file.content)
             .ok()
-            .and_then(|document| document.root().map(|root| CJson::from_node(root)));
+            .and_then(|document| document.root_node().map(CJson::from_node));
         let uuid = data
             .as_ref()
             .and_then(|data| data.get("metadata"))

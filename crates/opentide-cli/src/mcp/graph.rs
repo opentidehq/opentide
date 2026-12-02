@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use opentide_compile::strategy::{StatusStrategy, Statuses};
-use opentide_schema::node::{Node, Value};
 use opentide_schema::objects::FieldRole;
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::coverage::{bucket, rule_objective_uuid};
 use opentide_workspace::index::ReferenceKind;
 use opentide_workspace::{Workspace, fields};
@@ -62,7 +62,7 @@ fn release_statuses(workspace: &Workspace) -> Result<Vec<String>, String> {
 }
 
 /// `{count, items}`: the first [`GAP_LIMIT`] objects as `search` lists them.
-fn gap(family: &str, items: &[(&str, &Node)], limit: usize) -> Json {
+fn gap(family: &str, items: &[(&str, Node<'_>)], limit: usize) -> Json {
     Json::object([
         ("count", Json::from(items.len())),
         (
@@ -71,7 +71,7 @@ fn gap(family: &str, items: &[(&str, &Node)], limit: usize) -> Json {
                 items
                     .iter()
                     .take(limit)
-                    .map(|(uuid, body)| summary(uuid, family, body))
+                    .map(|&(uuid, body)| summary(uuid, family, body))
                     .collect(),
             ),
         ),
@@ -96,21 +96,21 @@ struct BlockCounts {
 }
 
 impl BlockCounts {
-    fn add(&mut self, rule: &Node) {
-        let Some(Value::Map(blocks)) = rule.get("configurations").map(|node| &node.value) else {
+    fn add(&mut self, rule: Node<'_>) {
+        let Some(Value::Map(blocks)) = rule.get("configurations").map(Node::value) else {
             return;
         };
         for block in blocks {
-            if !matches!(block.value.value, Value::Map(_)) {
+            if !matches!(block.value.value(), Value::Map(_)) {
                 continue;
             }
-            let status = fields::text(block.value.get("status").map(AsRef::as_ref))
+            let status = fields::text(block.value.get("status"))
                 .filter(|status| !status.is_empty())
                 .unwrap_or_else(|| "unset".to_owned());
             *self.by_status.entry(status.clone()).or_default() += 1;
             *self
                 .by_platform
-                .entry(block.key.value.to_string())
+                .entry(block.key.to_string())
                 .or_default()
                 .entry(status)
                 .or_default() += 1;
@@ -150,7 +150,7 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
     let mut rules_of: HashMap<&str, usize> = HashMap::new();
     let mut released: HashSet<&str> = HashSet::new();
     let mut blocks = BlockCounts::default();
-    for (_, rule) in &rules {
+    for &(_, rule) in &rules {
         let statuses = block_statuses(rule);
         if let Some(objective) = rule_objective_uuid(rule, index) {
             *rules_of.entry(objective).or_default() += 1;
@@ -195,7 +195,7 @@ pub fn summarise(workspace: &Workspace) -> Result<Json, String> {
     }
     let actors: HashSet<String> = threats
         .iter()
-        .flat_map(|(_, body)| fields::role_values(body, FieldRole::Actors))
+        .flat_map(|&(_, body)| fields::role_values(body, FieldRole::Actors))
         .map(|(_, actor)| actor)
         .collect();
 

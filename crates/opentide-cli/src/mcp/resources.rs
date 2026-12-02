@@ -11,7 +11,7 @@ use opentide_schema::generate::router::template_artifact_name;
 use opentide_schema::generate::workspace::{
     identifiers_for_families, schema_id_from_template_filename,
 };
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{KeyKind, OBJECT_TYPES, Vocabularies, Vocabulary};
 use opentide_workspace::{FileSystem, OsFs, Workspace};
 use serde_json::json;
@@ -246,29 +246,24 @@ fn resolve_family_key<'k>(
 }
 
 /// `paths.toml`'s `[paths]` value at `section`.`key`, when it is text.
-fn paths_value(config: &Node, section: &str, key: &str) -> Option<String> {
+fn paths_value(config: Node<'_>, section: &str, key: &str) -> Option<String> {
     let value = config.get("paths")?.get("paths")?.get(section)?.get(key)?;
-    value.value.as_str().map(str::to_owned)
+    value.as_str().map(str::to_owned)
 }
 
 /// `paths.toml`'s `[artifacts]` table `kind`: `(key, file name)`.
-fn artifacts(config: &Node, kind: &str) -> Vec<(String, String)> {
+fn artifacts(config: Node<'_>, kind: &str) -> Vec<(String, String)> {
     let Some(Value::Map(entries)) = config
         .get("paths")
         .and_then(|paths| paths.get("artifacts"))
         .and_then(|artifacts| artifacts.get(kind))
-        .map(|node| &node.value)
+        .map(Node::value)
     else {
         return Vec::new();
     };
     entries
         .iter()
-        .filter_map(|entry| {
-            Some((
-                entry.key.value.to_string(),
-                entry.value.value.as_str()?.to_owned(),
-            ))
-        })
+        .filter_map(|entry| Some((entry.key.to_string(), entry.value.as_str()?.to_owned())))
         .collect()
 }
 
@@ -289,7 +284,7 @@ fn schema_artifact_identifier(name: &str) -> Option<String> {
 /// The generated JSON Schemas of the workspace, by identifier, with their
 /// files.
 fn json_schemas(workspace: &Workspace) -> Vec<(String, PathBuf, Json)> {
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let dir = workspace_dir(
         workspace,
         &paths_value(config, "opentide", "schemas").unwrap_or_else(|| ".opentide/schemas/".into()),
@@ -359,7 +354,7 @@ fn schema(workspace: &Workspace, object_type: &str) -> Json {
 /// templates by family, and every configured platform's block template
 /// under `systems`.
 fn templates(workspace: &Workspace) -> Object {
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let dir = workspace_dir(
         workspace,
         &paths_value(config, "opentide", "templates")
@@ -385,11 +380,11 @@ fn templates(workspace: &Workspace) -> Object {
         }
     }
     let mut systems = Object::new();
-    if let Some(Value::Map(platforms)) = config.get("platforms").map(|node| &node.value) {
+    if let Some(Value::Map(platforms)) = config.get("platforms").map(Node::value) {
         for entry in platforms {
-            let name = entry.key.value.to_string();
+            let name = entry.key.to_string();
             if !matches!(
-                entry.value.get("platform").map(|node| &node.value),
+                entry.value.get("platform").map(Node::value),
                 Some(Value::Map(_))
             ) {
                 continue;
@@ -406,7 +401,7 @@ fn templates(workspace: &Workspace) -> Object {
 /// The generated template of each object revision in the workspace
 /// (`rule.1.0.template.yaml` as `rule::1.0`).
 fn revision_templates(workspace: &Workspace) -> Object {
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let dir = workspace_dir(
         workspace,
         &paths_value(config, "opentide", "templates")
@@ -524,8 +519,8 @@ fn index_vocabulary(vocabulary: &Vocabulary) -> Json {
     ])
 }
 
-fn text_of(node: Option<&Node>) -> Option<Json> {
-    match node.map(|node| &node.value) {
+fn text_of(node: Option<Node<'_>>) -> Option<Json> {
+    match node.map(Node::value) {
         None | Some(Value::Null) => None,
         Some(Value::Str(text)) => Some(Json::Str(text.replace("\n ", " "))),
         Some(_) => node.map(node_json),
@@ -536,13 +531,13 @@ fn text_of(node: Option<&Node>) -> Option<Json> {
 /// in the families' order.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn object_vocabularies(workspace: &Workspace) -> Object {
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let documentation = config.get("documentation");
     let setting = |table: &str, family: &str| {
         documentation
             .and_then(|doc| doc.get(table))
             .and_then(|names| names.get(family))
-            .and_then(|node| node.value.as_str().map(str::to_owned))
+            .and_then(|node| node.as_str().map(str::to_owned))
     };
     let index = workspace.index();
     let mut out = Object::new();
@@ -568,11 +563,11 @@ fn object_vocabularies(workspace: &Workspace) -> Object {
         ]);
         let mut entries = Object::new();
         for (uuid, body) in opentide_workspace::coverage::bucket(index, family) {
-            let object_name = body.get("name").map(AsRef::as_ref);
+            let object_name = body.get("name");
             let named = object_name.is_some_and(opentide_workspace::index::holds_name);
             let Some(meta) = body
                 .get("metadata")
-                .filter(|m| matches!(m.value, Value::Map(_)))
+                .filter(|m| matches!(m.value(), Value::Map(_)))
             else {
                 continue;
             };
@@ -587,35 +582,31 @@ fn object_vocabularies(workspace: &Workspace) -> Object {
                 ("model".to_owned(), Json::Bool(true)),
                 (
                     "tlp".to_owned(),
-                    text_of(meta.get("tlp").map(AsRef::as_ref)).unwrap_or_else(|| Json::str("")),
+                    text_of(meta.get("tlp")).unwrap_or_else(|| Json::str("")),
                 ),
             ]);
-            if let Some(criticality) = text_of(body.get("criticality").map(AsRef::as_ref)) {
+            if let Some(criticality) = text_of(body.get("criticality")) {
                 entry.insert("criticality".to_owned(), criticality);
             }
             if let Some(aliases) = body
                 .get("actor")
-                .filter(|actor| matches!(actor.value, Value::Map(_)))
-                .and_then(|actor| text_of(actor.get("aliases").map(AsRef::as_ref)))
+                .filter(|actor| matches!(actor.value(), Value::Map(_)))
+                .and_then(|actor| text_of(actor.get("aliases")))
             {
                 entry.insert("aliases".to_owned(), aliases);
             }
             let nested = body
                 .get(family)
-                .filter(|nested| matches!(nested.value, Value::Map(_)));
+                .filter(|nested| matches!(nested.value(), Value::Map(_)));
             let description = match family {
-                "rule" => text_of(body.get("description").map(AsRef::as_ref))
-                    .unwrap_or_else(|| Json::str("")),
+                "rule" => text_of(body.get("description")).unwrap_or_else(|| Json::str("")),
                 _ => match nested {
-                    Some(nested) => {
-                        text_of(nested.get("description").map(AsRef::as_ref)).unwrap_or(Json::Null)
-                    }
+                    Some(nested) => text_of(nested.get("description")).unwrap_or(Json::Null),
                     None => Json::str(""),
                 },
             };
             if family == "objective"
-                && let Some(priority) =
-                    nested.and_then(|n| text_of(n.get("priority").map(AsRef::as_ref)))
+                && let Some(priority) = nested.and_then(|n| text_of(n.get("priority")))
             {
                 entry.insert("priority".to_owned(), priority);
             }
@@ -626,12 +617,12 @@ fn object_vocabularies(workspace: &Workspace) -> Object {
             if family != "objective" {
                 continue;
             }
-            let signals = match nested.and_then(|n| n.get("signals")).map(|n| &n.value) {
-                Some(Value::Seq(signals)) => signals.clone(),
-                _ => Vec::new(),
-            };
+            let signals = nested
+                .and_then(|n| n.get("signals"))
+                .and_then(Node::items)
+                .unwrap_or_default();
             for signal in signals {
-                let field = |key: &str| text_of(signal.get(key).map(AsRef::as_ref));
+                let field = |key: &str| text_of(signal.get(key));
                 let (Some(Json::Str(signal_uuid)), Some(Json::Str(signal_name))) =
                     (field("uuid"), field("name"))
                 else {
@@ -640,10 +631,7 @@ fn object_vocabularies(workspace: &Workspace) -> Object {
                 if signal_uuid.is_empty() || signal_name.is_empty() {
                     continue;
                 }
-                let base = match object_name.map(|node| &node.value) {
-                    Some(value) => value.to_string(),
-                    None => String::new(),
-                };
+                let base = object_name.map(|node| node.to_string()).unwrap_or_default();
                 let mut entry = Object::from([
                     (
                         "name".to_owned(),
@@ -656,8 +644,7 @@ fn object_vocabularies(workspace: &Workspace) -> Object {
                     ),
                     (
                         "tlp".to_owned(),
-                        text_of(meta.get("tlp").map(AsRef::as_ref))
-                            .unwrap_or_else(|| Json::str("")),
+                        text_of(meta.get("tlp")).unwrap_or_else(|| Json::str("")),
                     ),
                 ]);
                 for key in ["severity", "description"] {
@@ -884,7 +871,7 @@ fn path_json(path: &Path) -> Json {
 /// schemas and templates, objects and the files they came from.
 #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn index(workspace: &Workspace, context: &Context<'_>) -> Json {
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let root = workspace.roots().workspace.clone();
     let relative = |section: &str, key: &str, default: &str| {
         let value = paths_value(config, section, key).unwrap_or_else(|| default.to_owned());
@@ -1008,7 +995,7 @@ fn index(workspace: &Workspace, context: &Context<'_>) -> Json {
                 .signals
                 .values()
                 .map(|signal| {
-                    let mut body = node_json(&signal.node);
+                    let mut body = node_json(signal.node.node());
                     if let Json::Object(members) = &mut body {
                         members.insert(
                             opentide_workspace::index::SIGNAL_OWNER_FIELD.to_owned(),

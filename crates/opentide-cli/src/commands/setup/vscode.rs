@@ -17,7 +17,7 @@
 use std::path::Path;
 
 use opentide_schema::generate::workspace::{CORE_OBJECT_TYPES, snippets, templates};
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Workspace;
 
 use super::Context;
@@ -143,7 +143,7 @@ pub fn run(
             generated.push(phase.to_owned());
         }
     }
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let mut written: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     if options.settings {
@@ -216,7 +216,7 @@ fn write_snippets(stage: &mut Stage, root: &Path, workspace: &Workspace) -> Opti
         );
         return None;
     }
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let expected = match templates(config) {
         Ok(expected) => expected,
         Err(error) => {
@@ -420,7 +420,7 @@ fn write_extensions(
 fn write_settings(
     stage: &mut Stage,
     root: &Path,
-    config: &Node,
+    config: Node<'_>,
     warnings: &mut Vec<String>,
 ) -> Option<String> {
     let path = root.join(SETTINGS);
@@ -505,24 +505,23 @@ pub struct Mappings {
 
 impl Mappings {
     /// The mappings of the resolved configuration `config`.
-    pub fn of(config: &Node) -> Mappings {
-        let paths: Option<&Node> = config.get("paths").map(AsRef::as_ref);
-        let at = |keys: &[&str]| -> Option<&Node> {
+    pub fn of(config: Node<'_>) -> Mappings {
+        let paths: Option<Node<'_>> = config.get("paths");
+        let at = |keys: &[&str]| -> Option<Node<'_>> {
             let mut node = paths?;
             for key in keys {
-                node = node.get(key)?.as_ref();
+                node = node.get(key)?;
             }
             Some(node)
         };
-        let text =
-            |node: Option<&Node>| node.and_then(|node| node.value.as_str().map(str::to_owned));
+        let text = |node: Option<Node<'_>>| node.and_then(|node| node.as_str().map(str::to_owned));
         let schemas = at(&["artifacts", "schemas"]).or_else(|| at(&["json_schemas"]));
-        let router = text(schemas.and_then(|schemas| schemas.get("router").map(AsRef::as_ref)))
+        let router = text(schemas.and_then(|schemas| schemas.get("router")))
             .unwrap_or_else(|| "opentide.schema.json".to_owned());
-        let families: Vec<String> = match at(&["objects"]).map(|node| &node.value) {
+        let families: Vec<String> = match at(&["objects"]).map(Node::value) {
             Some(Value::Seq(items)) if !items.is_empty() => items
                 .iter()
-                .filter_map(|item| item.value.as_str().map(str::to_owned))
+                .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
             _ => CORE_OBJECT_TYPES
                 .iter()
@@ -838,12 +837,11 @@ mod tests {
         std::fs::write(root.join(SETTINGS), before).unwrap();
         let config = opentide_schema::node::load("paths: {}\n")
             .unwrap()
-            .root()
-            .unwrap()
-            .clone();
+            .root_ref()
+            .unwrap();
         let mut stage = Stage::new();
         let mut warnings = Vec::new();
-        let written = write_settings(&mut stage, root, &config, &mut warnings);
+        let written = write_settings(&mut stage, root, config.node(), &mut warnings);
         stage.commit().unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         (

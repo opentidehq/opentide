@@ -59,7 +59,7 @@ fn run(data: &[u8]) -> Option<(Validation, Outcome)> {
         return None;
     }
     if let Ok(document) = opentide_schema::node::load_bytes(data)
-        && let Some(root) = document.root()
+        && let Some(root) = document.root_node()
     {
         let _ = Json::from_node(root).to_compact();
     }

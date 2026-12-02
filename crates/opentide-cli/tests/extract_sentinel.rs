@@ -145,7 +145,7 @@ fn as_data(path: &str, bytes: &[u8]) -> String {
     let text = std::str::from_utf8(bytes).unwrap();
     let loaded = opentide_schema::node::load(text)
         .unwrap_or_else(|error| panic!("{path}: {error:?}\n{text}"));
-    opentide_compile::json::Json::from_node(loaded.root().unwrap()).to_compact()
+    opentide_compile::json::Json::from_node(loaded.root_node().unwrap()).to_compact()
 }
 
 #[test]

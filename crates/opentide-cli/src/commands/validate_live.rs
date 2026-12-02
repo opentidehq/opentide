@@ -1168,20 +1168,12 @@ impl Place {
     /// `query` key (the block's own key when it has none, as SentinelOne's
     /// and Exabeam's queries sit deeper).
     fn of(rule: &opentide_compile::Rule, platform: &str) -> Self {
-        use opentide_schema::node::Value;
-        fn key_line<'n>(
-            node: &'n opentide_schema::node::Node,
-            key: &str,
-        ) -> Option<(usize, &'n opentide_schema::node::Node)> {
-            let Value::Map(entries) = &node.value else {
-                return None;
-            };
-            entries
-                .iter()
-                .find(|entry| entry.key.value.as_str() == Some(key))
-                .map(|entry| (entry.key.start.line(), entry.value.as_ref()))
+        use opentide_schema::tree::Node;
+        fn key_line<'n>(node: Node<'n>, key: &str) -> Option<(usize, Node<'n>)> {
+            node.entry(key)
+                .map(|entry| (entry.key.start().line(), entry.value))
         }
-        let line = key_line(&rule.node, "configurations")
+        let line = key_line(rule.node.node(), "configurations")
             .and_then(|(_, configurations)| key_line(configurations, platform))
             .map(|(block_line, block)| {
                 key_line(block, "query").map_or(block_line, |(line, _)| line)
@@ -2920,7 +2912,7 @@ mod tests {
 
     fn rule(yaml: &str) -> opentide_compile::Rule {
         let document = opentide_schema::node::load(yaml).unwrap();
-        opentide_compile::Rule::new(document.root().unwrap(), None)
+        opentide_compile::Rule::new(document.root_node().unwrap(), None)
     }
 
     fn rejected_check(file: Option<&str>) -> RuleCheck {
@@ -3014,7 +3006,7 @@ mod tests {
             "name: R\nconfigurations:\n  splunk:\n    status: STAGING\n  sentinel:\n    query: q\n",
         )
         .unwrap();
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         let in_file = opentide_compile::Rule::new(root, Some("rules/r.yaml".into()));
         // A block with no `query` key: the block's own line.
         assert_eq!(Place::of(&in_file, "splunk").line, Some(3));

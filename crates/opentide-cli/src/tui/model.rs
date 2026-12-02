@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use opentide_analysis::{LanguageId, LineStarts, MemoryWorkspace};
-use opentide_schema::node::{Document, Node, Value};
+use opentide_schema::node::Document;
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Workspace;
 use opentide_workspace::views::chains::{ChainEdge, chain_edges};
 use opentide_workspace::views::object::{
@@ -521,7 +522,7 @@ impl Catalogue {
     /// The page of `uuid`.
     pub fn object_view(&self, uuid: &str) -> Option<ObjectView> {
         let entry = self.entries.get(uuid)?;
-        let root = self.documents.get(uuid)?.root()?;
+        let root = self.documents.get(uuid)?.root_node()?;
         Some(build_object_view(
             root,
             entry.kind.as_str(),
@@ -577,20 +578,20 @@ impl Catalogue {
 }
 
 /// The text of a node, for names and references.
-fn scalar_text(node: &Node) -> Option<String> {
-    match &node.value {
+fn scalar_text(node: Node<'_>) -> Option<String> {
+    match node.value() {
         Value::Null | Value::Seq(_) | Value::Map(_) => None,
-        other => Some(other.to_string()),
+        _ => Some(node.to_string()),
     }
 }
 
 /// A reference field as UUIDs: `detection_model` may be a string or a list.
-fn uuids(node: Option<&Node>) -> Vec<String> {
-    match node.map(|node| &node.value) {
+fn uuids(node: Option<Node<'_>>) -> Vec<String> {
+    match node.map(Node::value) {
         Some(Value::Str(text)) if !text.is_empty() => vec![text.to_string()],
         Some(Value::Seq(items)) => items
             .iter()
-            .filter_map(|item| item.value.as_str())
+            .filter_map(|item| item.as_str())
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
             .collect(),
@@ -608,17 +609,16 @@ fn signal_owners(workspace: &Workspace) -> HashMap<String, String> {
         .collect()
 }
 
-fn parents(kind: Kind, root: &Node, owners: &HashMap<String, String>) -> Vec<String> {
+fn parents(kind: Kind, root: Node<'_>, owners: &HashMap<String, String>) -> Vec<String> {
     match kind {
         Kind::Threat => Vec::new(),
         Kind::Objective => uuids(
             root.get("objective")
-                .and_then(|section| section.get("threats"))
-                .map(AsRef::as_ref),
+                .and_then(|section| section.get("threats")),
         ),
         Kind::Rule => {
             let mut found: Vec<String> = Vec::new();
-            for reference in uuids(root.get("detection_model").map(AsRef::as_ref)) {
+            for reference in uuids(root.get("detection_model")) {
                 let parent = owners.get(&reference).cloned().unwrap_or(reference);
                 if !found.contains(&parent) {
                     found.push(parent);
@@ -661,7 +661,7 @@ pub fn load(launch: &Launch) -> Result<Catalogue, String> {
                     kind,
                     name: root
                         .get("name")
-                        .and_then(|name| scalar_text(name))
+                        .and_then(scalar_text)
                         .unwrap_or_else(|| uuid.clone()),
                     path: index.file_paths.get(uuid).cloned(),
                     parents: parents(kind, root, &owners),
@@ -680,7 +680,7 @@ pub fn load(launch: &Launch) -> Result<Catalogue, String> {
         })
         .collect();
     let links = catalogue_links(index, &names);
-    let threats: IndexMap<String, &Node> = index
+    let threats: IndexMap<String, Node<'_>> = index
         .objects
         .get("threat")
         .into_iter()
@@ -697,7 +697,7 @@ pub fn load(launch: &Launch) -> Result<Catalogue, String> {
         })
         .collect();
     let root = workspace.root().to_path_buf();
-    let rules: Vec<(String, &Node)> = index
+    let rules: Vec<(String, Node<'_>)> = index
         .objects
         .get("rule")
         .into_iter()
@@ -706,7 +706,7 @@ pub fn load(launch: &Launch) -> Result<Catalogue, String> {
         .collect();
     let configuration = super::configuration::load(
         Some(&root),
-        &workspace.configuration().resolved.tree,
+        workspace.configuration().resolved.tree.node(),
         &workspace.configuration().folders,
         &rules,
         &launch.env,

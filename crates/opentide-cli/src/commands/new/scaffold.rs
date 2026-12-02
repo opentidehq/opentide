@@ -108,17 +108,13 @@ pub fn scalar_text(value: &Scalar) -> String {
 /// Whether `k: <text>` reads back as the string `text` (YAML 1.2, the
 /// workspace's reader).
 fn reads_back(text: &str) -> bool {
-    use opentide_schema::node::{Value as NodeValue, load};
-    let Ok(document) = load(&format!("k: {text}")) else {
+    let Ok(document) = opentide_schema::node::load(&format!("k: {text}")) else {
         return false;
     };
-    let Some(root) = document.root() else {
+    let Some(root) = document.root_node() else {
         return false;
     };
-    match root.get("k").map(|node| &node.value) {
-        Some(NodeValue::Str(found)) => found == text,
-        _ => false,
-    }
+    root.get("k").and_then(|node| node.as_str()) == Some(text)
 }
 
 /// What a model field holds, `Option` unwrapped.

@@ -706,7 +706,7 @@ fn docs_phase(
     let vocabularies = Vocabularies::bundled();
     // What deploy would do with each rule: the statuses, the enabled
     // platforms, their tenants (never their credentials) and the state's ids.
-    let config = opentide_compile::Json::from_node(&resolved.tree);
+    let config = opentide_compile::Json::from_node(resolved.tree.node());
     let enabled = opentide_compile::plan::enabled_with(typed, &crate::plugins::plugin_ids());
     let deployment = DeploymentFacts::read(
         &config,
@@ -1246,8 +1246,8 @@ pub fn inflight_shards(cx: &Context<'_>) -> Report {
             let document = opentide_schema::node::load(&text)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
             let Some(body) = document
-                .root()
-                .filter(|root| matches!(root.value, opentide_schema::node::Value::Map(_)))
+                .root_node()
+                .filter(|root| matches!(root.value(), opentide_schema::tree::Value::Map(_)))
             else {
                 tracing::warn!(path = %path.display(), "inflight_skip_non_mapping");
                 continue;
@@ -1372,12 +1372,12 @@ pub fn schema_sources(workspace: &Workspace) -> opentide_schema::generate::schem
     let tree = workspace.configuration().resolved.tree.clone();
     let mut vocabularies = Vocabularies::bundled();
     for vocabulary in
-        opentide_workspace::vocabularies::object_vocabularies(workspace.index(), &tree)
+        opentide_workspace::vocabularies::object_vocabularies(workspace.index(), tree.node())
     {
         vocabularies.insert(vocabulary);
     }
     opentide_schema::generate::schema::Sources {
-        config: std::sync::Arc::new(tree),
+        config: tree,
         vocabularies: std::sync::Arc::new(vocabularies),
     }
 }
@@ -1393,7 +1393,7 @@ pub(crate) fn phase_outputs(
     use opentide_schema::generate::workspace::{
         router_artifact, schema_artifacts, snippets, templates,
     };
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let at = |path: &str| root.join(path);
     match phase {
         "templates" => Ok(templates(config)

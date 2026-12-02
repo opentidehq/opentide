@@ -4,7 +4,7 @@
 //! process with the run strategies the rule's platform status maps to.
 
 use opentide_compile::strategy::{StatusStrategy, Statuses, deployed_by};
-use opentide_schema::node::Value;
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::{Workspace, fields};
 
 use super::catalog::{known_platform, require};
@@ -32,8 +32,10 @@ fn missing_tenants(workspace: &Workspace, uuid: &str, platform: &str) -> Option<
         .platforms()
         .and_then(|platforms| platforms.get(platform))
         .and_then(|system| system.get("tenants"));
-    if let Some(Value::Seq(items)) = tenants.map(|node| &node.value)
-        && items.iter().any(|item| matches!(item.value, Value::Map(_)))
+    if let Some(Value::Seq(items)) = tenants.map(Node::value)
+        && items
+            .iter()
+            .any(|item| matches!(item.value(), Value::Map(_)))
     {
         return None;
     }
@@ -98,15 +100,12 @@ fn only_platform<'a>(
     let names: Vec<&str> = match rule
         .root()
         .and_then(|root| root.get("configurations"))
-        .map(|blocks| &blocks.value)
+        .map(Node::value)
     {
         Some(Value::Map(entries)) => entries
             .iter()
-            .filter(|entry| matches!(entry.value.value, Value::Map(_)))
-            .filter_map(|entry| match &entry.key.value {
-                Value::Str(name) => Some(&**name),
-                _ => None,
-            })
+            .filter(|entry| matches!(entry.value.value(), Value::Map(_)))
+            .filter_map(|entry| entry.key.as_str())
             .collect(),
         _ => Vec::new(),
     };
@@ -260,10 +259,7 @@ fn resolve(
         let name = rule
             .root()
             .and_then(|root| root.get("name"))
-            .map(|node| match &node.value {
-                Value::Str(text) => text.clone(),
-                other => other.to_string().into(),
-            })
+            .map(|node| node.to_string())
             .unwrap_or_default();
         return Ok(Err(error(
             uuid,
