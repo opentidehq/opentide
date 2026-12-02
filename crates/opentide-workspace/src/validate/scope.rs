@@ -444,4 +444,22 @@ mod tests {
         // A path with no file name (a root) is selected by no bare name.
         assert!(!bare.matches_file(&fs, Path::new("/")));
     }
+
+    /// `.` and an empty target name no path: they select nothing, and they
+    /// are not reported as a path that is missing on disk.
+    #[test]
+    fn a_dot_or_an_empty_target_is_no_path() {
+        let fs = MemoryFs::new();
+        for target in [".", "", "  "] {
+            let dot = scope(&[target], &[], &[]);
+            assert!(dot.missing_file_targets(&fs).is_empty(), "{target:?}");
+            assert!(!dot.matches_file(&fs, Path::new("/w")), "{target:?}");
+        }
+        // A path that is not there is missing, and a bare name is not.
+        let gone = scope(&["rules/x.yaml", "x.yaml"], &[], &[]);
+        assert_eq!(
+            gone.missing_file_targets(&fs),
+            vec!["rules/x.yaml".to_owned()]
+        );
+    }
 }
