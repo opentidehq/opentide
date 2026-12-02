@@ -103,7 +103,7 @@ fn criteria_list(node: &Node, cx: &mut Context) -> Option<Vec<BitdefenderCriteri
     if list.is_empty() {
         cx.error_with(
             ErrorKind::InvalidValue(ValueRule::TooFewItems),
-            "List should have at least 1 item after validation, not 0",
+            crate::from_node::messages::at_least_one_item(0),
             node,
             &[
                 ("field_type", "List".to_owned()),
@@ -120,7 +120,7 @@ fn criteria_list(node: &Node, cx: &mut Context) -> Option<Vec<BitdefenderCriteri
 fn garde_criteria(value: &[BitdefenderCriterion], _pins: &Pins) -> garde::Result {
     if value.is_empty() {
         Err(garde::Error::new(
-            "List should have at least 1 item after validation, not 0",
+            crate::from_node::messages::at_least_one_item(0),
         ))
     } else {
         Ok(())
@@ -251,7 +251,7 @@ impl JsonSchema for ProcessAction {
 fn not_true(node: &Node, cx: &mut Context) {
     cx.error_with(
         ErrorKind::InvalidValue(ValueRule::NotLiteral),
-        "Input should be true",
+        crate::from_node::messages::EXPECTED_TRUE,
         node,
         &[("expected", "true".to_owned())],
     );
@@ -272,7 +272,7 @@ pub fn literal_true(node: &Node, cx: &mut Context) -> Option<Option<bool>> {
 /// garde: a `Literal[True]` built in memory is `true`.
 pub fn garde_true(value: &Option<bool>, _pins: &Pins) -> garde::Result {
     match value {
-        Some(false) => Err(garde::Error::new("Input should be true")),
+        Some(false) => Err(garde::Error::new(crate::from_node::messages::EXPECTED_TRUE)),
         _ => Ok(()),
     }
 }
@@ -303,7 +303,9 @@ pub fn process_action(node: &Node, cx: &mut Context) -> Option<Option<ProcessAct
 /// garde: a process action built in memory is `true` or a scope.
 pub fn garde_process_action(value: &Option<ProcessAction>, _pins: &Pins) -> garde::Result {
     match value {
-        Some(ProcessAction::On(false)) => Err(garde::Error::new("Input should be true")),
+        Some(ProcessAction::On(false)) => {
+            Err(garde::Error::new(crate::from_node::messages::EXPECTED_TRUE))
+        }
         _ => Ok(()),
     }
 }

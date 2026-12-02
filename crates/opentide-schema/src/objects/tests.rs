@@ -32,7 +32,7 @@ fn messages(errors: &[crate::SchemaError]) -> Vec<(String, Option<&'static str>,
             (
                 e.field_path().join("."),
                 crate::support::sdk_error_type(e.kind),
-                e.message.clone(),
+                crate::support::sdk_message(e),
             )
         })
         .collect()

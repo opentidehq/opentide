@@ -1196,7 +1196,7 @@ mod tests {
         let error = typed::<RuleV1_1>(&document).unwrap_err().detail;
         assert_eq!(
             error,
-            "\"R\" does not validate: description: field required (and 3 more); opentide \
+            "\"R\" does not validate: description: missing required field (and 3 more); opentide \
              validate shows each finding"
         );
         let document = opentide_schema::node::load(
@@ -1206,7 +1206,7 @@ mod tests {
         let error = typed::<RuleV1_1>(&document).unwrap_err().detail;
         assert_eq!(
             error,
-            "\"R\" does not validate: description: field required; opentide validate shows each finding"
+            "\"R\" does not validate: description: missing required field; opentide validate shows each finding"
         );
     }
 
@@ -1225,7 +1225,7 @@ mod tests {
         assert_eq!(
             error,
             "\"Sysdig rule\" does not validate: configurations.sysdig.minimum_engine_version: \
-             input should be greater than or equal to 0; opentide validate shows each finding"
+             must be 0 or more; opentide validate shows each finding"
         );
     }
 

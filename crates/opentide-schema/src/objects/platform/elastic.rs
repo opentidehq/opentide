@@ -743,7 +743,7 @@ fn int_within(node: Option<&Node>, range: &RangeInclusive<i64>) -> bool {
 }
 
 /// Every constraint code of `elastic_rule_shape` on a raw block, sorted; empty when the block passes, is not a mapping, or has
-/// no `status` (left to the field: a missing status is "Field required", as
+/// no `status` (left to the field: a missing status is "missing required field", as
 /// on every platform).
 #[expect(
     clippy::too_many_lines,

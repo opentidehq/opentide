@@ -30,7 +30,7 @@ fn error_dict<'py>(py: Python<'py>, error: &SchemaError) -> PyResult<Bound<'py, 
         });
     }
     dict.set_item("loc", PyTuple::new(py, location)?)?;
-    dict.set_item("msg", &error.message)?;
+    dict.set_item("msg", super::error_types::sdk_message(error))?;
     if let Some(input) = &error.input {
         dict.set_item("input", input)?;
     }
@@ -52,9 +52,13 @@ fn message(errors: &[SchemaError]) -> String {
         .iter()
         .map(|error| {
             if error.path.is_empty() {
-                error.message.clone()
+                super::error_types::sdk_message(error)
             } else {
-                format!("{}: {}", error.field_path().join("."), error.message)
+                format!(
+                    "{}: {}",
+                    error.field_path().join("."),
+                    super::error_types::sdk_message(error)
+                )
             }
         })
         .collect::<Vec<_>>()

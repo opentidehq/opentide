@@ -94,7 +94,7 @@ impl PlatformConfigurations for AcmeBlocks {
         }
         vec![PlatformFinding::new(
             vec!["severity".to_owned()],
-            "Input should be a valid integer",
+            "expected an integer",
             false,
         )]
     }

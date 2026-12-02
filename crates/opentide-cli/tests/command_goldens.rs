@@ -153,7 +153,7 @@ fn a_dry_run_hides_the_findings_it_would_fix_and_no_other() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("error[schema_validation]: response.bogus: Extra inputs are not permitted"),
+        stdout.contains("error[schema_validation]: response.bogus: unknown field"),
         "{stdout}"
     );
     assert!(!stdout.contains("error[vocab_unknown]"), "{stdout}");

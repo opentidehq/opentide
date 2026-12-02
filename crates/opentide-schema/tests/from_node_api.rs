@@ -49,10 +49,7 @@ fn an_empty_document_is_null_to_the_model() {
     let errors = from_node::from_document::<SampleV1_1>(&document).unwrap_err();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].kind, ErrorKind::InvalidType(ExpectedType::Model));
-    assert_eq!(
-        errors[0].message,
-        "Input should be a valid dictionary or instance of SampleV1_1"
-    );
+    assert_eq!(errors[0].message, "expected a SampleV1_1 mapping");
 }
 
 #[test]

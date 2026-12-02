@@ -103,7 +103,7 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
 - A platform block's checks are the retired Python models', with their messages: a before-validator's codes are
   judged on the raw block in the retired Python models' terms (Python's truthiness, `isinstance(x, int)` taking
   a boolean) and reported as one `value_error` on the block (`<Model> validation failed with
-  code(s): a, b`); a block without `status` is left to "Field required". A case of
+  code(s): a, b`); a block without `status` is left to "missing required field". A case of
   `tests/oracle/platform_cases.toml` where the result differs from the retired Python models names its
   `[[difference]]`.
 - Falco's terms (operators, modifiers, priorities, keywords, the name rule) and the Elastic

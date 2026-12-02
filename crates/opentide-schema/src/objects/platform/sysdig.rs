@@ -124,7 +124,7 @@ pub fn minimum_engine_version(node: &Node, cx: &mut Context) -> Option<Option<i6
         Value::Int(_) => {
             cx.error_with(
                 ErrorKind::InvalidValue(ValueRule::BelowMinimum),
-                "Input should be greater than or equal to 0",
+                crate::from_node::messages::ZERO_OR_MORE,
                 node,
                 &[("ge", "0".to_owned())],
             );
@@ -144,9 +144,9 @@ pub fn minimum_engine_version(node: &Node, cx: &mut Context) -> Option<Option<i6
 /// garde: `minimum_engine_version` is at least 0.
 pub fn garde_minimum_engine_version(value: &Option<i64>, _pins: &Pins) -> garde::Result {
     match value {
-        Some(value) if *value < 0 => Err(garde::Error::new(
-            "Input should be greater than or equal to 0",
-        )),
+        Some(value) if *value < 0 => {
+            Err(garde::Error::new(crate::from_node::messages::ZERO_OR_MORE))
+        }
         _ => Ok(()),
     }
 }
