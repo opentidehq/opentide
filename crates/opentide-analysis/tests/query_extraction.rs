@@ -40,33 +40,25 @@ fn yaml_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// `(path, language, platform, text)`.
 type Query = (String, &'static str, String, String);
 
-fn text(value: Option<&Arc<Node>>) -> Option<&str> {
+/// A parsed document's node.
+type Config = Arc<Node>;
+
+fn text(value: Option<&Config>) -> Option<&str> {
     value.and_then(|v| v.value.as_str())
 }
 
-fn sequence(value: Option<&Arc<Node>>) -> Option<&[Arc<Node>]> {
+fn sequence(value: Option<&Config>) -> Option<&[Config]> {
     match &value?.value {
         Value::Seq(items) => Some(items),
         _ => None,
     }
 }
 
-/// The queries a YAML loader finds, as `(path, language, platform, text)`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
-    let mut out = BTreeSet::new();
-    let mut add = |path: String, language: LanguageId, platform: &str, value: &str| {
-        let value = value.trim_matches(['\n', '\r']);
-        if !value.trim().is_empty() {
-            out.insert((
-                path,
-                language.as_str(),
-                platform.to_string(),
-                value.to_string(),
-            ));
-        }
-    };
-    let configurations = doc.get("configurations");
+/// The queries of the platforms that keep one text in a field.
+fn expected_text_blocks(
+    configurations: Option<&Config>,
+    add: &mut impl FnMut(String, LanguageId, &str, &str),
+) {
     for (platform, fields, language) in [
         ("sentinel", &["query"][..], LanguageId::Kql),
         ("microsoft_defender", &["query"][..], LanguageId::Kql),
@@ -87,6 +79,14 @@ fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
             }
         }
     }
+}
+
+/// The YARA signatures of HarfangLab's and Bitdefender's blocks.
+fn expected_yara(
+    configurations: Option<&Config>,
+    add: &mut impl FnMut(String, LanguageId, &str, &str),
+    source: &str,
+) {
     // A YaraSignature written out in the block; an alias is not analysed
     // (`yara_signature_alias`), though a loader resolves it.
     let alias = source.contains("signature: *");
@@ -105,6 +105,13 @@ fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
             );
         }
     }
+}
+
+/// The queries of Elastic's block.
+fn expected_elastic(
+    configurations: Option<&Config>,
+    add: &mut impl FnMut(String, LanguageId, &str, &str),
+) {
     if let Some(elastic) = configurations.and_then(|c| c.get("elastic")) {
         let rule_type = text(elastic.get("type"));
         if let (Some(language), Some(value)) = (
@@ -136,6 +143,13 @@ fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
             );
         }
     }
+}
+
+/// The Falco texts of Sysdig's block.
+fn expected_sysdig(
+    configurations: Option<&Config>,
+    add: &mut impl FnMut(String, LanguageId, &str, &str),
+) {
     if let Some(sysdig) = configurations.and_then(|c| c.get("sysdig")) {
         for field in ["condition", "output"] {
             if let Some(value) = text(sysdig.get(field)) {
@@ -159,12 +173,19 @@ fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
             }
         }
     }
+}
+
+/// The text sections of Google SecOps' block.
+fn expected_google_secops(
+    configurations: Option<&Config>,
+    add: &mut impl FnMut(String, LanguageId, &str, &str),
+) {
     // A Google SecOps block's text sections, each its own injection (the
     // analysis checks them together, as the rule deploy assembles). A block
     // with no `events` text, or a section text holding a label or a header,
     // is not a rule: its sections are not queries.
     let sections = ["setup", "events", "outcome", "condition", "export"];
-    let checked = |secops: &Arc<Node>| {
+    let checked = |secops: &Config| {
         text(secops.get("events")).is_some_and(|events| !events.trim().is_empty())
             && sections.iter().all(|field| {
                 text(secops.get(field)).is_none_or(|value| section_header_line(value).is_none())
@@ -185,6 +206,13 @@ fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
             }
         }
     }
+}
+
+/// The sequence filters of Exabeam's block.
+fn expected_exabeam(
+    configurations: Option<&Config>,
+    add: &mut impl FnMut(String, LanguageId, &str, &str),
+) {
     // An Exabeam block's sequence filters, each its own injection.
     let exabeam = configurations.and_then(|c| c.get("exabeam"));
     let exabeam_sequences = sequence(exabeam.and_then(|b| b.get("sequences")));
@@ -198,6 +226,29 @@ fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
             );
         }
     }
+}
+
+/// The queries a YAML loader finds, as `(path, language, platform, text)`.
+fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
+    let mut out = BTreeSet::new();
+    let mut add = |path: String, language: LanguageId, platform: &str, value: &str| {
+        let value = value.trim_matches(['\n', '\r']);
+        if !value.trim().is_empty() {
+            out.insert((
+                path,
+                language.as_str(),
+                platform.to_string(),
+                value.to_string(),
+            ));
+        }
+    };
+    let configurations = doc.get("configurations");
+    expected_text_blocks(configurations, &mut add);
+    expected_yara(configurations, &mut add, source);
+    expected_elastic(configurations, &mut add);
+    expected_sysdig(configurations, &mut add);
+    expected_google_secops(configurations, &mut add);
+    expected_exabeam(configurations, &mut add);
     let searches = sequence(
         doc.get("response")
             .and_then(|r| r.get("procedure"))

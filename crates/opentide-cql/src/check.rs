@@ -375,6 +375,15 @@ fn implied_parameters(call: &ast::FunctionCall, ancestors: &[SyntaxNode]) -> (bo
     (field, assigned)
 }
 
+/// How one argument resolved against the function's parameters.
+enum Resolved<'a> {
+    /// The argument is checked no further (an error was reported or it is
+    /// folded into an earlier argument).
+    Skip,
+    /// The argument binds this parameter.
+    Parameter(&'a Parameter),
+}
+
 fn arguments(
     call: &ast::FunctionCall,
     function: &Function,
@@ -393,85 +402,19 @@ fn arguments(
     }
     let mut unnamed_seen = false;
     for (name_node, value) in call_arguments(call) {
-        let parameter: Option<&Parameter> = match &name_node {
-            Some(n) => {
-                let name = name_text(n, source);
-                if let Some(p) = function.parameter(name) {
-                    if assigned && p.name == "as" {
-                        out.push(Diagnostic::error(
-                            codes::CQL_ASSIGNMENT_AS,
-                            format!(
-                                "`as` names the output of `{}` a second time: the assignment already names it",
-                                function.name
-                            ),
-                            range(source, n),
-                        ));
-                    }
-                    Some(p)
-                } else {
-                    let mut d = Diagnostic::error(
-                        codes::CQL_UNKNOWN_PARAMETER,
-                        format!("`{}` has no parameter `{name}`", function.name),
-                        range(source, n),
-                    );
-                    if let Some(s) = catalog.suggest_parameter(function, name) {
-                        d = d.with_suggestion(s);
-                    }
-                    out.push(d);
-                    None
-                }
-            }
-            None => {
-                // `correlate(A: {...}, B: {...})`: every named subquery binds `query`.
-                let named_subquery = value.as_ref().is_some_and(is_named_subquery);
-                let query_given = function
-                    .unnamed_parameter()
-                    .is_some_and(|p| given.contains(&p.name.as_str()));
-                // `correlate(query=A: {...}, B: {...})` is `correlate(A: {...}, B: {...})`.
-                if named_subquery && (unnamed_seen || query_given) {
-                    continue;
-                }
-                let at = || {
-                    value
-                        .as_ref()
-                        .map_or_else(|| range(source, call.syntax()), |v| range(source, v))
-                };
-                match function.unnamed_parameter() {
-                    None => {
-                        out.push(Diagnostic::error(
-                            codes::CQL_UNNAMED_ARGUMENT,
-                            format!(
-                                "`{}` takes no argument without a name: write `parameter=value`",
-                                function.name
-                            ),
-                            at(),
-                        ));
-                        None
-                    }
-                    // An array parameter gathers several (`readFile("a.csv",
-                    // "b.csv")`, `table(a, b)`, as CrowdStrike's examples
-                    // write them); any other takes one.
-                    Some(p) if unnamed_seen && p.multi => continue,
-                    Some(_) if unnamed_seen => {
-                        out.push(Diagnostic::error(
-                            codes::CQL_UNNAMED_ARGUMENT,
-                            format!(
-                                "`{}` takes at most one argument without a name",
-                                function.name
-                            ),
-                            at(),
-                        ));
-                        unnamed_seen = true;
-                        continue;
-                    }
-                    Some(p) => {
-                        unnamed_seen = true;
-                        Some(p)
-                    }
-                }
-            }
+        let resolved = match &name_node {
+            Some(n) => named_parameter(function, n, assigned, source, catalog, out),
+            None => unnamed_parameter(
+                call,
+                function,
+                value.as_ref(),
+                &given,
+                &mut unnamed_seen,
+                source,
+                out,
+            ),
         };
-        let Some(parameter) = parameter else {
+        let Resolved::Parameter(parameter) = resolved else {
             continue;
         };
         if given.contains(&parameter.name.as_str()) {
@@ -497,6 +440,108 @@ fn arguments(
     if assigned {
         given.push("as");
     }
+    missing_parameters(call, function, &given, source, out);
+}
+
+/// Resolves an argument written `name=value`.
+fn named_parameter<'f>(
+    function: &'f Function,
+    n: &SyntaxNode,
+    assigned: bool,
+    source: &str,
+    catalog: &Catalog,
+    out: &mut Vec<Diagnostic>,
+) -> Resolved<'f> {
+    let name = name_text(n, source);
+    if let Some(p) = function.parameter(name) {
+        if assigned && p.name == "as" {
+            out.push(Diagnostic::error(
+                codes::CQL_ASSIGNMENT_AS,
+                format!(
+                    "`as` names the output of `{}` a second time: the assignment already names it",
+                    function.name
+                ),
+                range(source, n),
+            ));
+        }
+        Resolved::Parameter(p)
+    } else {
+        let mut d = Diagnostic::error(
+            codes::CQL_UNKNOWN_PARAMETER,
+            format!("`{}` has no parameter `{name}`", function.name),
+            range(source, n),
+        );
+        if let Some(s) = catalog.suggest_parameter(function, name) {
+            d = d.with_suggestion(s);
+        }
+        out.push(d);
+        Resolved::Skip
+    }
+}
+
+/// Resolves an argument written without a name.
+fn unnamed_parameter<'f>(
+    call: &ast::FunctionCall,
+    function: &'f Function,
+    value: Option<&SyntaxNode>,
+    given: &[&str],
+    unnamed_seen: &mut bool,
+    source: &str,
+    out: &mut Vec<Diagnostic>,
+) -> Resolved<'f> {
+    // `correlate(A: {...}, B: {...})`: every named subquery binds `query`.
+    let named_subquery = value.is_some_and(is_named_subquery);
+    let query_given = function
+        .unnamed_parameter()
+        .is_some_and(|p| given.contains(&p.name.as_str()));
+    // `correlate(query=A: {...}, B: {...})` is `correlate(A: {...}, B: {...})`.
+    if named_subquery && (*unnamed_seen || query_given) {
+        return Resolved::Skip;
+    }
+    let at = || value.map_or_else(|| range(source, call.syntax()), |v| range(source, v));
+    match function.unnamed_parameter() {
+        None => {
+            out.push(Diagnostic::error(
+                codes::CQL_UNNAMED_ARGUMENT,
+                format!(
+                    "`{}` takes no argument without a name: write `parameter=value`",
+                    function.name
+                ),
+                at(),
+            ));
+            Resolved::Skip
+        }
+        // An array parameter gathers several (`readFile("a.csv",
+        // "b.csv")`, `table(a, b)`, as CrowdStrike's examples
+        // write them); any other takes one.
+        Some(p) if *unnamed_seen && p.multi => Resolved::Skip,
+        Some(_) if *unnamed_seen => {
+            out.push(Diagnostic::error(
+                codes::CQL_UNNAMED_ARGUMENT,
+                format!(
+                    "`{}` takes at most one argument without a name",
+                    function.name
+                ),
+                at(),
+            ));
+            *unnamed_seen = true;
+            Resolved::Skip
+        }
+        Some(p) => {
+            *unnamed_seen = true;
+            Resolved::Parameter(p)
+        }
+    }
+}
+
+/// Reports the required parameters the call leaves out.
+fn missing_parameters(
+    call: &ast::FunctionCall,
+    function: &Function,
+    given: &[&str],
+    source: &str,
+    out: &mut Vec<Diagnostic>,
+) {
     let missing: Vec<&str> = function
         .parameters
         .iter()

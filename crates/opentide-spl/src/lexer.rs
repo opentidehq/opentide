@@ -719,6 +719,44 @@ impl Driver<'_> {
         )]
         let rest = &self.source[pos..];
         let first_char = rest.chars().next().map_or(1, char::len_utf8);
+        if let Some(token) = self.directive_text(rest) {
+            return token;
+        }
+        let command_position = {
+            let f = self.frame();
+            f.at_start && !f.bare && f.prev.is_some_and(|(k, _)| k == K::PIPE)
+        };
+        if command_position && let Some(len) = ident_len(rest) {
+            // tree-sitter reads the command word as an identifier here, where
+            // only a command (or a macro) can start: `fields{` is `fields`
+            // then `{`, `a{}.b` is `a` then `{}.b`.
+            return (K::IDENT, len);
+        }
+        let (mode, ctx) = {
+            let f = self.frame();
+            let operator = f.prev.is_some_and(|(k, _)| {
+                matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE)
+            });
+            let equals = f
+                .prev
+                .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
+            let ctx = TokenContext {
+                class: f.class,
+                spelling: f.spelling,
+                after_operator: operator,
+                after_equals: equals,
+                at_start: f.at_start,
+            };
+            (f.mode(), ctx)
+        };
+        match mode {
+            Paren::Expr => self.expr_token(rest, first_char),
+            Paren::Search | Paren::List => self.search_token(rest, pos, first_char, ctx),
+        }
+    }
+
+    /// The raw text of a directive (`TERM(`, `CASE(`), when one is due at `rest`.
+    fn directive_text(&mut self, rest: &str) -> Option<(K, usize)> {
         // A comment, or a macro no longer than the text, takes the place of
         // the raw text of a directive (`TERM(`m(1)` x`).
         let tick_wins = self.raw
@@ -737,138 +775,69 @@ impl Driver<'_> {
                 && (matches!(rest.as_bytes()[0], b'(' | b'[')
                     || (rest.as_bytes()[0] == b']' && self.frames.len() > 1));
             if len > 0 && call <= len && !lone {
-                return (K::TERM_TEXT_TOKEN, len);
+                return Some((K::TERM_TEXT_TOKEN, len));
             }
         }
-        let command_position = {
-            let f = self.frame();
-            f.at_start && !f.bare && f.prev.is_some_and(|(k, _)| k == K::PIPE)
-        };
-        if command_position && let Some(len) = ident_len(rest) {
-            // tree-sitter reads the command word as an identifier here, where
-            // only a command (or a macro) can start: `fields{` is `fields`
-            // then `{`, `a{}.b` is `a` then `{}.b`.
-            return (K::IDENT, len);
+        None
+    }
+
+    /// A token inside an expression's parentheses.
+    fn expr_token(&mut self, rest: &str, first_char: usize) -> (K, usize) {
+        if let Some(len) = string_len(rest, false, &mut self.dead_quotes) {
+            return (K::STRING_TOKEN, len);
         }
-        let (mode, class, spelling, after_operator, after_equals, at_start) = {
-            let f = self.frame();
-            let operator = f.prev.is_some_and(|(k, _)| {
-                matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE)
-            });
-            let equals = f
-                .prev
-                .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
-            (f.mode(), f.class, f.spelling, operator, equals, f.at_start)
-        };
-        match mode {
-            Paren::Expr => {
-                if let Some(len) = string_len(rest, false, &mut self.dead_quotes) {
-                    return (K::STRING_TOKEN, len);
-                }
-                let mut lexer = Expr::lexer(rest);
-                match lexer.next() {
-                    Some(Ok(token)) => {
-                        let len = lexer.span().end;
-                        match template_len(rest) {
-                            Some(t) if t >= len => (K::TEMPLATE_NAME, t),
-                            _ => (expr_kind(token), len),
-                        }
-                    }
-                    _ => (K::ERROR_TOKEN, first_char),
+        let mut lexer = Expr::lexer(rest);
+        match lexer.next() {
+            Some(Ok(token)) => {
+                let len = lexer.span().end;
+                match template_len(rest) {
+                    Some(t) if t >= len => (K::TEMPLATE_NAME, t),
+                    _ => (expr_kind(token), len),
                 }
             }
-            Paren::Search | Paren::List => {
-                if spelling.prefix_fields
-                    && let Some(len) = prefix_field_len(rest)
-                {
-                    return (K::PREFIX_FIELD, len);
-                }
-                if after_equals && class != Class::Search && pos >= self.no_compound_until {
-                    let (found, scanned, quoted) = compound_len(rest);
-                    if let Some(len) = found {
-                        return (K::STRING_TOKEN, len);
-                    }
-                    if !quoted {
-                        self.no_compound_until = pos + scanned;
-                    }
-                }
-                if let Some(len) = string_len(rest, true, &mut self.dead_quotes) {
-                    return (K::STRING_TOKEN, len);
-                }
-                if class != Class::Search && !at_start {
-                    // The loose comparisons are a search's: here `==` is `=` and
-                    // `=`, `<>` is `<` and `>`.
-                    if rest.starts_with("==") || rest.starts_with("=>") || rest.starts_with("=<") {
-                        return (K::EQ, 1);
-                    }
-                    if rest.starts_with("<>") {
-                        return (K::LT, 1);
-                    }
-                }
-                let mut lexer = Search::lexer(rest);
-                match lexer.next() {
-                    Some(Ok(token)) => {
-                        let slice = lexer.slice();
-                        let len = lexer.span().end;
-                        match token {
-                            Search::CallWord
-                                if class != Class::Search
-                                    && !after_operator
-                                    && !spelling.call_words =>
-                            {
-                                // `count()` is a name, `(`, `)`: not a search word.
-                                (K::IDENT, len - 2)
-                            }
-                            Search::CallWord => (K::CALL_WORD, len),
-                            Search::Word
-                                if spelling.narrow_words
-                                    && slice.contains('\'')
-                                    && !slice.contains('*') =>
-                            {
-                                // At the `'`, or past it when it comes first.
-                                let (head, _) = slice.split_once('\'').unwrap_or((slice, ""));
-                                let head = if head.is_empty() { "'" } else { head };
-                                (classify(head), head.len())
-                            }
-                            Search::Word
-                                if spelling.signs
-                                    && !starts_with_sign(slice)
-                                    && after_first(slice).contains('+') =>
-                            {
-                                // After the first character, which can be any
-                                // character: `slice[1..]` cut inside `\u{70f}`.
-                                let tail = after_first(slice);
-                                let plus = tail.find('+').unwrap_or(0);
-                                let cut = slice.len() - tail.len() + plus;
-                                #[expect(
-                                    clippy::string_slice,
-                                    reason = "`cut` is the end of the first character plus the \
-                                              offset of a `+` after it: a char boundary"
-                                )]
-                                let head = &slice[..cut];
-                                (classify(head), cut)
-                            }
-                            Search::Word
-                                if spelling.signs && slice.len() > 1 && starts_with_sign(slice) =>
-                            {
-                                (
-                                    if slice.starts_with('+') {
-                                        K::PLUS
-                                    } else {
-                                        K::MINUS
-                                    },
-                                    1,
-                                )
-                            }
-                            Search::Word if spelling.signs && matches!(slice, "+" | "-") => {
-                                (if slice == "+" { K::PLUS } else { K::MINUS }, 1)
-                            }
-                            _ => (search_kind(token, slice), len),
-                        }
-                    }
-                    _ => (K::ERROR_TOKEN, first_char),
-                }
+            _ => (K::ERROR_TOKEN, first_char),
+        }
+    }
+
+    /// A token in a search or a list.
+    fn search_token(
+        &mut self,
+        rest: &str,
+        pos: usize,
+        first_char: usize,
+        ctx: TokenContext,
+    ) -> (K, usize) {
+        if ctx.spelling.prefix_fields
+            && let Some(len) = prefix_field_len(rest)
+        {
+            return (K::PREFIX_FIELD, len);
+        }
+        if ctx.after_equals && ctx.class != Class::Search && pos >= self.no_compound_until {
+            let (found, scanned, quoted) = compound_len(rest);
+            if let Some(len) = found {
+                return (K::STRING_TOKEN, len);
             }
+            if !quoted {
+                self.no_compound_until = pos + scanned;
+            }
+        }
+        if let Some(len) = string_len(rest, true, &mut self.dead_quotes) {
+            return (K::STRING_TOKEN, len);
+        }
+        if ctx.class != Class::Search && !ctx.at_start {
+            // The loose comparisons are a search's: here `==` is `=` and
+            // `=`, `<>` is `<` and `>`.
+            if rest.starts_with("==") || rest.starts_with("=>") || rest.starts_with("=<") {
+                return (K::EQ, 1);
+            }
+            if rest.starts_with("<>") {
+                return (K::LT, 1);
+            }
+        }
+        let mut lexer = Search::lexer(rest);
+        match lexer.next() {
+            Some(Ok(token)) => search_lexed(token, lexer.slice(), lexer.span().end, ctx),
+            _ => (K::ERROR_TOKEN, first_char),
         }
     }
 
@@ -882,6 +851,129 @@ impl Driver<'_> {
         self.raw = false;
         let mut raw = false;
         let f = self.frame();
+        if f.begin_stage_or_clause(kind, text, rest, end) {
+            return;
+        }
+        match kind {
+            K::PIPE => {
+                f.after_by = false;
+                f.at_start = true;
+                f.bare = false;
+                f.parens.clear();
+                f.directive = false;
+                f.class = Class::Search;
+                f.spelling = Spelling::default();
+            }
+            K::L_BRACKET => {
+                let mut frame = Frame::new(false);
+                frame.class = Class::Generic;
+                self.frames.push(frame);
+                return;
+            }
+            K::R_BRACKET => {
+                if self.frames.len() > 1 {
+                    self.frames.pop();
+                }
+                let f = self.frame();
+                f.prev = Some((K::R_BRACKET, end));
+                f.prev_word = "";
+                return;
+            }
+            K::L_PAREN => raw = f.open_paren(start),
+            K::R_PAREN => {
+                if f.directive {
+                    f.directive = false;
+                } else {
+                    f.parens.pop();
+                }
+            }
+            _ => f.directive = false,
+        }
+        f.after_where = false;
+        // A macro stands for anything: it does not make `by` a clause.
+        if kind != K::MACRO_TOKEN {
+            f.stage_tokens += 1;
+        }
+        f.name_after_operator = kind == K::IDENT
+            && f.prev
+                .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
+        f.prev = Some((kind, end));
+        f.prev_word = if kind == K::IDENT {
+            remembered(text)
+        } else {
+            ""
+        };
+        self.raw = raw;
+    }
+}
+
+/// What the frame knows when a search token is lexed.
+#[derive(Clone, Copy)]
+struct TokenContext {
+    class: Class,
+    spelling: Spelling,
+    after_operator: bool,
+    after_equals: bool,
+    at_start: bool,
+}
+
+/// The kind and length of a token the search lexer produced, with the
+/// frame's spelling rules applied.
+fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K, usize) {
+    let TokenContext {
+        class,
+        spelling,
+        after_operator,
+        ..
+    } = ctx;
+    match token {
+        Search::CallWord if class != Class::Search && !after_operator && !spelling.call_words => {
+            // `count()` is a name, `(`, `)`: not a search word.
+            (K::IDENT, len - 2)
+        }
+        Search::CallWord => (K::CALL_WORD, len),
+        Search::Word if spelling.narrow_words && slice.contains('\'') && !slice.contains('*') => {
+            // At the `'`, or past it when it comes first.
+            let (head, _) = slice.split_once('\'').unwrap_or((slice, ""));
+            let head = if head.is_empty() { "'" } else { head };
+            (classify(head), head.len())
+        }
+        Search::Word
+            if spelling.signs && !starts_with_sign(slice) && after_first(slice).contains('+') =>
+        {
+            // After the first character, which can be any
+            // character: `slice[1..]` cut inside `\u{70f}`.
+            let tail = after_first(slice);
+            let plus = tail.find('+').unwrap_or(0);
+            let cut = slice.len() - tail.len() + plus;
+            #[expect(
+                clippy::string_slice,
+                reason = "`cut` is the end of the first character plus the \
+                          offset of a `+` after it: a char boundary"
+            )]
+            let head = &slice[..cut];
+            (classify(head), cut)
+        }
+        Search::Word if spelling.signs && slice.len() > 1 && starts_with_sign(slice) => (
+            if slice.starts_with('+') {
+                K::PLUS
+            } else {
+                K::MINUS
+            },
+            1,
+        ),
+        Search::Word if spelling.signs && matches!(slice, "+" | "-") => {
+            (if slice == "+" { K::PLUS } else { K::MINUS }, 1)
+        }
+        _ => (search_kind(token, slice), len),
+    }
+}
+
+impl Frame {
+    /// Starts a stage at its first token, or turns `by` or `where` into a
+    /// clause. Returns true after a tstats `where`, which is the whole token.
+    fn begin_stage_or_clause(&mut self, kind: K, text: &str, rest: &str, end: usize) -> bool {
+        let f = self;
         if f.at_start && !matches!(kind, K::PIPE | K::R_BRACKET | K::L_BRACKET) {
             f.at_start = false;
             let named = matches!(
@@ -936,101 +1028,55 @@ impl Driver<'_> {
             f.stage_tokens += 1;
             f.prev = Some((kind, end));
             f.prev_word = "where";
-            return;
+            return true;
         }
-        match kind {
-            K::PIPE => {
-                f.after_by = false;
-                f.at_start = true;
-                f.bare = false;
-                f.parens.clear();
-                f.directive = false;
-                f.class = Class::Search;
-                f.spelling = Spelling::default();
-            }
-            K::L_BRACKET => {
-                let mut frame = Frame::new(false);
-                frame.class = Class::Generic;
-                self.frames.push(frame);
-                return;
-            }
-            K::R_BRACKET => {
-                if self.frames.len() > 1 {
-                    self.frames.pop();
-                }
-                let f = self.frame();
-                f.prev = Some((K::R_BRACKET, end));
-                f.prev_word = "";
-                return;
-            }
-            K::L_PAREN => {
-                let name = f.prev.is_some_and(|(k, _)| k == K::IDENT);
-                // In a search `a (b)` is a term and a group; elsewhere a name and
-                // its parenthesis are a call, space or not.
-                let adjacent_name = f.prev.is_some_and(|(k, e)| {
-                    k == K::IDENT && (e == start || f.class != Class::Search)
-                });
-                let searching = f.class == Class::Search;
-                let directive = match f.prev_word {
-                    "TERM" | "CASE" => searching,
-                    "PREFIX" => !searching,
-                    _ => false,
-                };
-                if name && directive && f.mode() != Paren::Expr && !f.name_after_operator {
-                    f.directive = true;
-                    raw = true;
-                } else {
-                    let paren = if f.prev_word == "IN" && f.mode() == Paren::Expr {
-                        Paren::List
-                    } else if f.mode() == Paren::Expr {
-                        Paren::Expr
-                    } else if adjacent_name
-                        && !(if f.class == Class::Generic {
-                            // Args of a command with no rule: only these are never calls.
-                            matches!(f.prev_word, "AND" | "OR" | "NOT" | "IN")
-                        } else {
-                            NOT_CALLS.contains(&f.prev_word)
-                        })
-                    {
-                        match f.class {
-                            // The call of an option value (`x=if(a, b)`) takes expressions.
-                            Class::Agg if f.parens.is_empty() && !f.name_after_operator => {
-                                Paren::Search
-                            }
-                            Class::Search => Paren::Search,
-                            _ => Paren::Expr,
-                        }
-                    } else {
-                        Paren::Search
-                    };
-                    f.directive = false;
-                    f.parens.push(paren);
-                }
-            }
-            K::R_PAREN => {
-                if f.directive {
-                    f.directive = false;
-                } else {
-                    f.parens.pop();
-                }
-            }
-            _ => f.directive = false,
-        }
-        f.after_where = false;
-        // A macro stands for anything: it does not make `by` a clause.
-        if kind != K::MACRO_TOKEN {
-            f.stage_tokens += 1;
-        }
-        f.name_after_operator = kind == K::IDENT
-            && f.prev
-                .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
-        f.prev = Some((kind, end));
-        f.prev_word = if kind == K::IDENT {
-            remembered(text)
-        } else {
-            ""
+        false
+    }
+
+    /// Opens a parenthesis at `start`; returns whether the next token is a
+    /// directive's raw text.
+    fn open_paren(&mut self, start: usize) -> bool {
+        let f = self;
+        let name = f.prev.is_some_and(|(k, _)| k == K::IDENT);
+        // In a search `a (b)` is a term and a group; elsewhere a name and
+        // its parenthesis are a call, space or not.
+        let adjacent_name = f
+            .prev
+            .is_some_and(|(k, e)| k == K::IDENT && (e == start || f.class != Class::Search));
+        let searching = f.class == Class::Search;
+        let directive = match f.prev_word {
+            "TERM" | "CASE" => searching,
+            "PREFIX" => !searching,
+            _ => false,
         };
-        self.raw = raw;
+        if name && directive && f.mode() != Paren::Expr && !f.name_after_operator {
+            f.directive = true;
+            return true;
+        }
+        let paren = if f.prev_word == "IN" && f.mode() == Paren::Expr {
+            Paren::List
+        } else if f.mode() == Paren::Expr {
+            Paren::Expr
+        } else if adjacent_name
+            && !(if f.class == Class::Generic {
+                // Args of a command with no rule: only these are never calls.
+                matches!(f.prev_word, "AND" | "OR" | "NOT" | "IN")
+            } else {
+                NOT_CALLS.contains(&f.prev_word)
+            })
+        {
+            match f.class {
+                // The call of an option value (`x=if(a, b)`) takes expressions.
+                Class::Agg if f.parens.is_empty() && !f.name_after_operator => Paren::Search,
+                Class::Search => Paren::Search,
+                _ => Paren::Expr,
+            }
+        } else {
+            Paren::Search
+        };
+        f.directive = false;
+        f.parens.push(paren);
+        false
     }
 }
 

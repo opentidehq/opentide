@@ -925,10 +925,6 @@ impl Builder {
         found
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the node builder's single pass over the parsed document, kept whole; split when next touched"
-    )]
     fn run(mut self, source: &str) -> Result<Option<Arc<Node>>, LoadError> {
         if let Some((character, mark)) = non_printable(source) {
             return Err(LoadError::at(
@@ -967,52 +963,10 @@ impl Builder {
                     }
                 }
                 Event::Scalar(text, style, anchor, tag) => {
-                    let written: Arc<str> = Arc::from(text.as_ref());
-                    let mut value = scalar_value(text, style, tag.as_deref())
-                        .map_err(|refusal| refusal.at(start))?;
-                    if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded)
-                        && unterminated_content
-                        && end.index() == length
-                        && let Value::Str(text) = &mut value
-                        && text.ends_with('\n')
-                    {
-                        text.pop();
-                    }
-                    let text = (style == ScalarStyle::Plain
-                        && matches!(
-                            value,
-                            Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_)
-                        ))
-                    .then_some(written);
-                    self.finish(
-                        Node {
-                            value,
-                            start,
-                            end,
-                            text,
-                        },
-                        anchor,
-                        1,
-                    )?;
+                    let ends_unterminated = unterminated_content && end.index() == length;
+                    self.scalar((text, style, anchor, tag), (start, end), ends_unterminated)?;
                 }
-                Event::Alias(id) => {
-                    let Some(node) = self.anchors.get(&id).cloned() else {
-                        return Err(LoadError::at(
-                            LoadErrorKind::RecursiveAlias,
-                            "an alias cannot refer to the node that contains it",
-                            start,
-                        ));
-                    };
-                    let size = self.anchor_sizes.get(&id).copied().unwrap_or(1);
-                    if self
-                        .heaviest_alias
-                        .is_none_or(|(heaviest, _)| size > heaviest)
-                    {
-                        self.heaviest_alias = Some((size, start));
-                    }
-                    self.written += 1;
-                    self.attach(node, start, size)?;
-                }
+                Event::Alias(id) => self.alias(id, start)?,
                 Event::SequenceStart(anchor, tag) => {
                     collection_tag_fits(tag.as_ref(), "seq")
                         .map_err(|refusal| refusal.at(start))?;
@@ -1039,41 +993,7 @@ impl Builder {
                         start,
                     )?;
                 }
-                Event::SequenceEnd | Event::MappingEnd => {
-                    let (node, anchor) = match self.frames.pop() {
-                        Some(Frame::Seq {
-                            anchor,
-                            start,
-                            items,
-                        }) => (
-                            Node {
-                                value: Value::Seq(items),
-                                start,
-                                end,
-                                text: None,
-                            },
-                            anchor,
-                        ),
-                        Some(Frame::Map {
-                            anchor,
-                            start,
-                            entries,
-                            ..
-                        }) => (
-                            Node {
-                                value: Value::Map(entries),
-                                start,
-                                end,
-                                text: None,
-                            },
-                            anchor,
-                        ),
-                        // The parser pairs every end with its start.
-                        None => continue,
-                    };
-                    let children = self.sizes.pop().unwrap_or_default();
-                    self.finish(node, anchor, children.saturating_add(1))?;
-                }
+                Event::SequenceEnd | Event::MappingEnd => self.close(end)?,
             }
         }
         let limit = MAX_EXPANDED_NODES.max(self.written.saturating_mul(EXPANSION_FACTOR));
@@ -1088,6 +1008,100 @@ impl Builder {
             ));
         }
         Ok(self.root)
+    }
+
+    /// A scalar event: its resolved value, the text as written for a plain
+    /// number, bool or null, and the chomping fix for an unterminated block
+    /// scalar at the end of the file.
+    fn scalar(
+        &mut self,
+        (text, style, anchor, tag): (Cow<'_, str>, ScalarStyle, usize, Option<Cow<'_, Tag>>),
+        (start, end): (Mark, Mark),
+        ends_unterminated: bool,
+    ) -> Result<(), LoadError> {
+        let written: Arc<str> = Arc::from(text.as_ref());
+        let mut value =
+            scalar_value(text, style, tag.as_deref()).map_err(|refusal| refusal.at(start))?;
+        if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded)
+            && ends_unterminated
+            && let Value::Str(text) = &mut value
+            && text.ends_with('\n')
+        {
+            text.pop();
+        }
+        let text = (style == ScalarStyle::Plain
+            && matches!(
+                value,
+                Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_)
+            ))
+        .then_some(written);
+        self.finish(
+            Node {
+                value,
+                start,
+                end,
+                text,
+            },
+            anchor,
+            1,
+        )
+    }
+
+    /// An alias event: the anchored node, attached again.
+    fn alias(&mut self, id: usize, start: Mark) -> Result<(), LoadError> {
+        let Some(node) = self.anchors.get(&id).cloned() else {
+            return Err(LoadError::at(
+                LoadErrorKind::RecursiveAlias,
+                "an alias cannot refer to the node that contains it",
+                start,
+            ));
+        };
+        let size = self.anchor_sizes.get(&id).copied().unwrap_or(1);
+        if self
+            .heaviest_alias
+            .is_none_or(|(heaviest, _)| size > heaviest)
+        {
+            self.heaviest_alias = Some((size, start));
+        }
+        self.written += 1;
+        self.attach(node, start, size)
+    }
+
+    /// A sequence or mapping end: the collection's node, finished.
+    fn close(&mut self, end: Mark) -> Result<(), LoadError> {
+        let (node, anchor) = match self.frames.pop() {
+            Some(Frame::Seq {
+                anchor,
+                start,
+                items,
+            }) => (
+                Node {
+                    value: Value::Seq(items),
+                    start,
+                    end,
+                    text: None,
+                },
+                anchor,
+            ),
+            Some(Frame::Map {
+                anchor,
+                start,
+                entries,
+                ..
+            }) => (
+                Node {
+                    value: Value::Map(entries),
+                    start,
+                    end,
+                    text: None,
+                },
+                anchor,
+            ),
+            // The parser pairs every end with its start.
+            None => return Ok(()),
+        };
+        let children = self.sizes.pop().unwrap_or_default();
+        self.finish(node, anchor, children.saturating_add(1))
     }
 
     fn open(&mut self, frame: Frame, start: Mark) -> Result<(), LoadError> {

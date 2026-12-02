@@ -939,28 +939,66 @@ pub fn generate_tm_language(language: LanguageId, spec: &HighlightSpec) -> serde
 }
 
 /// [`generate_tm_language`] over explicit `(token, capture name)` pairs.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn generate_tm_language_from(
     language: LanguageId,
     spec: &HighlightSpec,
     pairs: Vec<(String, String)>,
 ) -> serde_json::Value {
     let mut patterns: Vec<serde_json::Value> = Vec::new();
+    patterns.extend(tm_comment_patterns(language, spec));
+    if language == LanguageId::Spl
+        && let Some(maps) = spec.captures.get("macro")
+    {
+        patterns.push(serde_json::json!({
+            "name": maps.tm,
+            "match": "`[A-Za-z_][A-Za-z0-9_]*(?:\\([^)`]*\\))?`",
+            "comment": "capture:macro",
+        }));
+    }
+    // Tide YAML's rules come before the string and number rules (the leftmost
+    // match wins, then the first), and its scopes are each construct's,
+    // generated from the semantic-token mapping (`tide_grammar`).
+    if language == LanguageId::TideYaml {
+        patterns.extend(tide_grammar::structure_rules(spec));
+        for (capture, regex) in [
+            ("tide.uuid", opentide_core::ids::PATTERN),
+            ("tide.schema", "\\b[A-Za-z][A-Za-z0-9_]*::[0-9.]+"),
+            ("boolean", "(?<![A-Za-z0-9_])(?:true|false)(?![A-Za-z0-9_])"),
+        ] {
+            if let Some(scope) = tide_grammar::construct_scope(capture) {
+                patterns.push(serde_json::json!({
+                    "name": scope,
+                    "match": regex,
+                    "comment": format!("capture:{capture}"),
+                }));
+            }
+        }
+    }
+    patterns.extend(tm_literal_patterns(language, spec));
+    patterns.extend(tm_extras::before_keywords(language, spec));
+    let extras_pairs = pairs.clone();
+    patterns.extend(tm_keyword_patterns(pairs, spec));
+    patterns.extend(tm_extras::after_keywords(language, spec, &extras_pairs));
+    if language == LanguageId::TideYaml {
+        // First, so a query block is the embedded language, not YAML.
+        patterns.insert(0, tide_embedded_queries(spec));
+    }
+    serde_json::json!({
+        "scopeName": tm_scope_name(language),
+        "name": format!("opentide {}", language),
+        "patterns": patterns,
+        "opentideHighlightSpec": spec.version,
+    })
+}
+
+/// The comment rules of a language's TextMate grammar.
+fn tm_comment_patterns(language: LanguageId, spec: &HighlightSpec) -> Vec<serde_json::Value> {
+    let mut patterns: Vec<serde_json::Value> = Vec::new();
     let comment_tm = spec
         .captures
         .get("comment")
         .map(|m| m.tm.as_str())
         .unwrap_or("comment");
-    let string_tm = spec
-        .captures
-        .get("string")
-        .map(|m| m.tm.as_str())
-        .unwrap_or("string");
-    let number_tm = spec
-        .captures
-        .get("number")
-        .map(|m| m.tm.as_str())
-        .unwrap_or("constant.numeric");
     let comment_match = match language {
         LanguageId::TideYaml => Some("(?m)^\\s*#.*$"),
         LanguageId::Kql => Some("//.*$|/\\*[\\s\\S]*?\\*/"),
@@ -1008,34 +1046,22 @@ fn generate_tm_language_from(
             "comment": "capture:comment",
         }));
     }
-    if language == LanguageId::Spl
-        && let Some(maps) = spec.captures.get("macro")
-    {
-        patterns.push(serde_json::json!({
-            "name": maps.tm,
-            "match": "`[A-Za-z_][A-Za-z0-9_]*(?:\\([^)`]*\\))?`",
-            "comment": "capture:macro",
-        }));
-    }
-    // Tide YAML's rules come before the string and number rules (the leftmost
-    // match wins, then the first), and its scopes are each construct's,
-    // generated from the semantic-token mapping (`tide_grammar`).
-    if language == LanguageId::TideYaml {
-        patterns.extend(tide_grammar::structure_rules(spec));
-        for (capture, regex) in [
-            ("tide.uuid", opentide_core::ids::PATTERN),
-            ("tide.schema", "\\b[A-Za-z][A-Za-z0-9_]*::[0-9.]+"),
-            ("boolean", "(?<![A-Za-z0-9_])(?:true|false)(?![A-Za-z0-9_])"),
-        ] {
-            if let Some(scope) = tide_grammar::construct_scope(capture) {
-                patterns.push(serde_json::json!({
-                    "name": scope,
-                    "match": regex,
-                    "comment": format!("capture:{capture}"),
-                }));
-            }
-        }
-    }
+    patterns
+}
+
+/// The string and number rules of a language's TextMate grammar.
+fn tm_literal_patterns(language: LanguageId, spec: &HighlightSpec) -> Vec<serde_json::Value> {
+    let mut patterns: Vec<serde_json::Value> = Vec::new();
+    let string_tm = spec
+        .captures
+        .get("string")
+        .map(|m| m.tm.as_str())
+        .unwrap_or("string");
+    let number_tm = spec
+        .captures
+        .get("number")
+        .map(|m| m.tm.as_str())
+        .unwrap_or("constant.numeric");
     if language == LanguageId::Kql {
         // KQL's literals as its lexer reads them: any string may be
         // obfuscated (`h` or `H` right before it), the multi-line ```` ``` ````
@@ -1077,8 +1103,15 @@ fn generate_tm_language_from(
             "comment": "capture:number",
         }));
     }
-    patterns.extend(tm_extras::before_keywords(language, spec));
-    let extras_pairs = pairs.clone();
+    patterns
+}
+
+/// The keyword and punctuation rules, one set per capture.
+fn tm_keyword_patterns(
+    pairs: Vec<(String, String)>,
+    spec: &HighlightSpec,
+) -> Vec<serde_json::Value> {
+    let mut patterns: Vec<serde_json::Value> = Vec::new();
     for (capture, tokens) in &keywords::by_capture(pairs) {
         let Some(maps) = spec.captures.get(capture) else {
             continue;
@@ -1110,17 +1143,7 @@ fn generate_tm_language_from(
             }));
         }
     }
-    patterns.extend(tm_extras::after_keywords(language, spec, &extras_pairs));
-    if language == LanguageId::TideYaml {
-        // First, so a query block is the embedded language, not YAML.
-        patterns.insert(0, tide_embedded_queries(spec));
-    }
-    serde_json::json!({
-        "scopeName": tm_scope_name(language),
-        "name": format!("opentide {}", language),
-        "patterns": patterns,
-        "opentideHighlightSpec": spec.version,
-    })
+    patterns
 }
 
 /// The query fields whose path alone fixes their language, as

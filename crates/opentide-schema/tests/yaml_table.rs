@@ -220,35 +220,22 @@ fn bytes(case: &Case) -> Vec<u8> {
     }
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn every_case_is_compared_with_the_models_and_every_difference_is_explained() {
-    let table: Json = serde_json::from_str(TABLE).unwrap();
-    assert_eq!(table["oracle"], "0.28.1");
-    let oracle: BTreeMap<&str, &Json> = table["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|case| (case["id"].as_str().unwrap(), case))
-        .collect();
-    let cases: Cases = toml::from_str(CASES).unwrap();
-    let differences: BTreeMap<&str, &Difference> = cases
-        .difference
-        .iter()
-        .map(|difference| (difference.id.as_str(), difference))
-        .collect();
-    let changelog =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CHANGELOG.md"))
-            .unwrap();
-    let mut failures = Vec::new();
-    for difference in differences.values() {
-        if !changelog.contains(&difference.changelog) {
-            failures.push(format!(
-                "difference {}: CHANGELOG.md has no {:?}",
-                difference.id, difference.changelog
-            ));
-        }
-    }
+/// The rows of the table, by group, in the order the groups first appear, and
+/// the differences some case names.
+struct Compared<'a> {
+    used: BTreeSet<&'a str>,
+    groups: BTreeMap<&'a str, Vec<String>>,
+    order: Vec<&'a str>,
+}
+
+/// Reads each case with the Rust models and compares it with the recorded table,
+/// collecting what disagrees in `failures`.
+fn compare_cases<'a>(
+    cases: &'a Cases,
+    oracle: &BTreeMap<&str, &Json>,
+    differences: &BTreeMap<&str, &Difference>,
+    failures: &mut Vec<String>,
+) -> Compared<'a> {
     let mut used = BTreeSet::new();
     let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut order: Vec<&str> = Vec::new();
@@ -299,13 +286,19 @@ fn every_case_is_compared_with_the_models_and_every_difference_is_explained() {
                 .map_or_else(|| "same".to_owned(), |id| format!("[{id}](#{id})")),
         ));
     }
-    for id in differences.keys() {
-        if !used.contains(id) {
-            failures.push(format!("difference {id}: no case names it"));
-        }
+    Compared {
+        used,
+        groups,
+        order,
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
 
+/// The generated `YAML.md`.
+fn render_table(
+    differences: &BTreeMap<&str, &Difference>,
+    order: Vec<&str>,
+    groups: &BTreeMap<&str, Vec<String>>,
+) -> String {
     let mut doc = String::new();
     doc.push_str(
         "# YAML: opentide-schema against the Pydantic models\n\n\
@@ -343,6 +336,50 @@ fn every_case_is_compared_with_the_models_and_every_difference_is_explained() {
             doc.push('\n');
         }
     }
+    doc
+}
+
+#[test]
+fn every_case_is_compared_with_the_models_and_every_difference_is_explained() {
+    let table: Json = serde_json::from_str(TABLE).unwrap();
+    assert_eq!(table["oracle"], "0.28.1");
+    let oracle: BTreeMap<&str, &Json> = table["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| (case["id"].as_str().unwrap(), case))
+        .collect();
+    let cases: Cases = toml::from_str(CASES).unwrap();
+    let differences: BTreeMap<&str, &Difference> = cases
+        .difference
+        .iter()
+        .map(|difference| (difference.id.as_str(), difference))
+        .collect();
+    let changelog =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CHANGELOG.md"))
+            .unwrap();
+    let mut failures = Vec::new();
+    for difference in differences.values() {
+        if !changelog.contains(&difference.changelog) {
+            failures.push(format!(
+                "difference {}: CHANGELOG.md has no {:?}",
+                difference.id, difference.changelog
+            ));
+        }
+    }
+    let Compared {
+        used,
+        groups,
+        order,
+    } = compare_cases(&cases, &oracle, &differences, &mut failures);
+    for id in differences.keys() {
+        if !used.contains(id) {
+            failures.push(format!("difference {id}: no case names it"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    let doc = render_table(&differences, order, &groups);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("YAML.md");
     if std::env::var_os("UPDATE_YAML_TABLE").is_some() {
         std::fs::write(&path, &doc).unwrap();

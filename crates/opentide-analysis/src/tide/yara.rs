@@ -598,260 +598,26 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     if section_header(&strings).is_some() || section_header(&condition).is_some() {
         return None;
     }
-    let host = yara_key.key_start;
     let yara_path = path(&block);
-    let mut b = Builder {
-        text: String::new(),
-        map: Vec::new(),
-        parts: Vec::new(),
-        items: Vec::new(),
-    };
-
-    let doc = document(source);
-    let imports = items(
-        keys,
+    let mut rule = Assembly {
         source,
-        doc.as_ref(),
-        &["configurations", "harfanglab", "yara", "imports"],
-    );
-    if !imports.is_empty() {
-        // The generated `import "…"` is the item's: a finding the engine
-        // reports in it (an empty module name) lands on the item.
-        for item in &imports {
-            b.items.push(item.start);
-            b.synthetic("import \"", item.start, &item.path);
-            b.push(&item.text, &item.map, &item.path, false);
-            b.synthetic("\"\n", item.start, &item.path);
-        }
-        b.synthetic("\n", host, &yara_path);
-    }
-
-    // Where a piece of generated text points: the value of the field it
-    // stands for (its key, for a collection), else the `yara` key.
-    let host_of = |p: &[&str]| find(keys, p).map_or(host, |k| k.scalar.unwrap_or(k.key_start));
-    // A scalar as written, with its source map; `None` when absent or blank.
-    let scalar = |p: &[&str]| {
-        let key = find(keys, p)?;
-        let s = scalar_at(source, key.scalar?, key.column)?;
-        (!s.text.is_empty()).then_some((s.text, s.map))
-    };
-
-    let name = text_of(source, keys, &["name"]).unwrap_or_default();
-    let mut rule_name = derived_rule_name(&name);
-    if rule_name_problem(&name).is_some() {
-        // `harfanglab_yara_rule_name` reports it; the bodies are still checked.
-        rule_name = "opentide_rule".into();
-    }
-    let name_path = path(&["name"]);
-    b.synthetic(
-        &format!("rule {rule_name} {{\n"),
-        host_of(&["name"]),
-        &name_path,
-    );
-
-    // The meta lines `compile_yara_deployment` writes, in its order. What it
-    // escapes cannot break the rule and is generated text; what it writes
-    // as it is (`id`, the dates, `references`, `tags`, `context`, `os`,
-    // `arch`) keeps its map, so a `"` in a tag is the parse error the
-    // tenant reports, on that tag.
-    let meta_path = path(&["configurations", "harfanglab", "yara", "meta"]);
-    let meta_field = |name: &str| {
-        let mut p = meta_path.clone();
-        p.push(name.into());
-        p
-    };
-    b.synthetic("    meta:\n", host_of(&strs(&meta_path)), &meta_path);
-    // `key = "value"` with the value as written.
-    let verbatim = |b: &mut Builder, key: &str, p: &[&str], value: Option<(String, Vec<usize>)>| {
-        let field = path(p);
-        let at = host_of(p);
-        b.synthetic(&format!("        {key} = \""), at, &field);
-        if let Some((text, map)) = value {
-            b.push(&text, &map, &field, false);
-        }
-        b.synthetic("\"\n", at, &field);
-    };
-    // `key = "value"` with the value escaped.
-    let escaped = |b: &mut Builder, key: &str, p: &[&str], value: &str| {
-        b.synthetic(
-            &format!("        {key} = \"{}\"\n", escape(value)),
-            host_of(p),
-            &path(p),
-        );
-    };
-    verbatim(
-        &mut b,
-        "id",
-        &["metadata", "uuid"],
-        scalar(&["metadata", "uuid"]),
-    );
-    let title = deployed_text(source, keys, &["name"]).unwrap_or_default();
-    escaped(&mut b, "title", &["name"], &title);
-    let description = deployed_text(source, keys, &["description"]).unwrap_or_default();
-    escaped(&mut b, "description", &["description"], &description);
-    let author = deployed_text(source, keys, &["metadata", "author"])
-        .filter(|t| !t.is_empty())
-        .map(|t| (t, vec!["metadata", "author"]))
-        .or_else(|| {
-            deployed_text(source, keys, &["metadata", "organisation", "name"])
-                .filter(|t| !t.is_empty())
-                .map(|t| (t, vec!["metadata", "organisation", "name"]))
-        })
-        .unwrap_or_else(|| (String::new(), vec!["metadata", "author"]));
-    escaped(&mut b, "author", &author.1, &author.0);
-    for (key, field) in [("date", "created"), ("modified", "modified")] {
-        let p = ["metadata", field];
-        if let Some(value) = scalar(&p) {
-            verbatim(&mut b, key, &p, Some(value));
-        }
-    }
-    // `references.public` values, joined with `\n` (the two characters).
-    let public: Vec<&YamlKey> = keys
-        .iter()
-        .filter(|k| k.path.len() == 3 && k.path[0] == "references" && k.path[1] == "public")
-        .collect();
-    let refs: Vec<Item> = public
-        .iter()
-        .filter_map(|k| {
-            let at = k.scalar?;
-            let s = scalar_at(source, at, k.column)?;
-            Some(Item {
-                text: s.text,
-                map: s.map,
-                path: k.path.clone(),
-                start: at,
-            })
-        })
-        .collect();
-    let joined = |b: &mut Builder, key: &str, p: &[&str], values: &[Item], sep: &str| {
-        let field = path(p);
-        let at = host_of(p);
-        b.synthetic(&format!("        {key} = \""), at, &field);
-        for (i, item) in values.iter().enumerate() {
-            b.items.push(item.start);
-            if i > 0 {
-                b.synthetic(sep, at, &field);
-            }
-            b.push(&item.text, &item.map, &item.path, false);
-        }
-        b.synthetic("\"\n", at, &field);
-    };
-    if !refs.is_empty() {
-        joined(
-            &mut b,
-            "references",
-            &["references", "public"],
-            &refs,
-            "\\n",
-        );
-    }
-    let tags = items(
         keys,
-        source,
-        doc.as_ref(),
-        &["configurations", "harfanglab", "tags"],
-    );
-    if !tags.is_empty() {
-        joined(
-            &mut b,
-            "tags",
-            &["configurations", "harfanglab", "tags"],
-            &tags,
-            ";",
-        );
-    }
-    let os = scalar(&["configurations", "harfanglab", "yara", "meta", "os"]);
-    let os_text = os.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
-    let context_path = meta_field("context");
-    let contexts: Vec<Item> = items(keys, source, doc.as_ref(), &strs(&context_path))
-        .into_iter()
-        .map(|item| {
-            match OS_FILE_CONTEXT.iter().find(|(o, _)| *o == os_text) {
-                // Deploy writes `file` as the os's file context.
-                Some((_, file)) if item.text == "file" => Item {
-                    text: file.to_string(),
-                    map: vec![item.start; file.len()],
-                    ..item
-                },
-                _ => item,
-            }
-        })
-        .collect();
-    if !contexts.is_empty() {
-        joined(&mut b, "context", &strs(&context_path), &contexts, ",");
-    }
-    verbatim(&mut b, "os", &strs(&meta_field("os")), os);
-    let arch_path = meta_field("arch");
-    let arch_items = items(keys, source, doc.as_ref(), &strs(&arch_path));
-    if !arch_items.is_empty() {
-        joined(&mut b, "arch", &strs(&arch_path), &arch_items, ",");
-    } else if let Some(arch) = scalar(&strs(&arch_path)) {
-        verbatim(&mut b, "arch", &strs(&arch_path), Some(arch));
-    }
-    let classification_path = meta_field("classification");
-    if let Some(c) =
-        deployed_text(source, keys, &strs(&classification_path)).filter(|c| !c.is_empty())
-    {
-        escaped(&mut b, "classification", &strs(&classification_path), &c);
-    }
-    let score_path = meta_field("score");
-    let score = scalar(&strs(&score_path))
-        .and_then(|(s, _)| score_of(&s))
-        .or_else(|| {
-            let severity = text_of(source, keys, &["response", "alert_severity"])
-                .unwrap_or_else(|| "Informational".into());
-            Some(score_of(&severity).unwrap_or("50"))
-        })
-        .unwrap_or("50");
-    b.synthetic(
-        &format!("        score = {score}\n"),
-        host_of(&strs(&score_path)),
-        &score_path,
-    );
-    let confidence_path = ["configurations", "harfanglab", "confidence"];
-    let confidence = text_of(source, keys, &confidence_path).unwrap_or_default();
-    b.synthetic(
-        &format!("        confidence = \"{}\"\n", confidence_of(&confidence)),
-        host_of(&confidence_path),
-        &path(&confidence_path),
-    );
-
-    let strings_p = ["configurations", "harfanglab", "yara", "strings"];
-    let condition_p = ["configurations", "harfanglab", "yara", "condition"];
-    let strings_path = path(&strings_p);
-    let condition_path = path(&condition_p);
-    b.synthetic("    strings:\n", host_of(&strings_p), &strings_path);
-    // `condition:` closes the strings: an unclosed hex string is found there.
-    for (text, map, field, at, header) in [
-        (
-            &strings,
-            &strings_map,
-            &strings_path,
-            host_of(&strings_p),
-            Some("    condition:\n"),
-        ),
-        (
-            &condition,
-            &condition_map,
-            &condition_path,
-            host_of(&condition_p),
-            None,
-        ),
-    ] {
-        let (text, map) = stripped(text, map);
-        let mut offset = 0;
-        for line in text.split('\n') {
-            b.synthetic("        ", at, field);
-            b.push(line, &map[offset..offset + line.len()], field, false);
-            b.synthetic("\n", at, field);
-            offset += line.len() + 1;
-        }
-        if let Some(h) = header {
-            b.synthetic(h, at, field);
-        }
-    }
-    // The closing brace ends the condition: a condition cut short is found here.
-    b.synthetic("}", host_of(&condition_p), &condition_path);
+        doc: document(source),
+        host: yara_key.key_start,
+        b: Builder {
+            text: String::new(),
+            map: Vec::new(),
+            parts: Vec::new(),
+            items: Vec::new(),
+        },
+    };
+    rule.imports();
+    rule.rule_header();
+    rule.meta_identity();
+    rule.meta_lists();
+    rule.meta_scoring();
+    rule.bodies(&[(&strings, &strings_map), (&condition, &condition_map)]);
+    let b = rule.b;
     // The assembled text covers the bodies' scalars and what lies between:
     // the block's own fields. The meta lines deploy writes from the object
     // (`id` is `metadata.uuid`) are not the query's place (B4: `validate
@@ -885,6 +651,273 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         host_span: ByteSpan::new(start, end),
         parts: b.parts,
     })
+}
+
+/// The path of a field of the block's `meta`.
+fn meta_field(name: &str) -> Vec<String> {
+    let mut p = path(&["configurations", "harfanglab", "yara", "meta"]);
+    p.push(name.into());
+    p
+}
+
+/// The rule being assembled from a decomposed HarfangLab `yara` block, and
+/// what its text is read from.
+struct Assembly<'a> {
+    source: &'a str,
+    keys: &'a [YamlKey],
+    doc: Option<Arc<Node>>,
+    /// The `yara` key's byte: where generated text points by default.
+    host: usize,
+    b: Builder,
+}
+
+impl Assembly<'_> {
+    /// Where a piece of generated text points: the value of the field it
+    /// stands for (its key, for a collection), else the `yara` key.
+    fn host_of(&self, p: &[&str]) -> usize {
+        find(self.keys, p).map_or(self.host, |k| k.scalar.unwrap_or(k.key_start))
+    }
+
+    /// A scalar as written, with its source map; `None` when absent or blank.
+    fn scalar(&self, p: &[&str]) -> Option<(String, Vec<usize>)> {
+        let key = find(self.keys, p)?;
+        let s = scalar_at(self.source, key.scalar?, key.column)?;
+        (!s.text.is_empty()).then_some((s.text, s.map))
+    }
+
+    /// `key = "value"` with the value as written.
+    fn verbatim(&mut self, key: &str, p: &[&str], value: Option<(String, Vec<usize>)>) {
+        let field = path(p);
+        let at = self.host_of(p);
+        self.b.synthetic(&format!("        {key} = \""), at, &field);
+        if let Some((text, map)) = value {
+            self.b.push(&text, &map, &field, false);
+        }
+        self.b.synthetic("\"\n", at, &field);
+    }
+
+    /// `key = "value"` with the value escaped.
+    fn escaped(&mut self, key: &str, p: &[&str], value: &str) {
+        let at = self.host_of(p);
+        self.b.synthetic(
+            &format!("        {key} = \"{}\"\n", escape(value)),
+            at,
+            &path(p),
+        );
+    }
+
+    /// `key = "a<sep>b"`: the items as written, joined.
+    fn joined(&mut self, key: &str, p: &[&str], values: &[Item], sep: &str) {
+        let field = path(p);
+        let at = self.host_of(p);
+        self.b.synthetic(&format!("        {key} = \""), at, &field);
+        for (i, item) in values.iter().enumerate() {
+            self.b.items.push(item.start);
+            if i > 0 {
+                self.b.synthetic(sep, at, &field);
+            }
+            self.b.push(&item.text, &item.map, &item.path, false);
+        }
+        self.b.synthetic("\"\n", at, &field);
+    }
+
+    /// The items of the sequence at `p`.
+    fn items(&self, p: &[&str]) -> Vec<Item> {
+        items(self.keys, self.source, self.doc.as_ref(), p)
+    }
+
+    /// The `import` lines.
+    fn imports(&mut self) {
+        let imports = self.items(&["configurations", "harfanglab", "yara", "imports"]);
+        if imports.is_empty() {
+            return;
+        }
+        // The generated `import "…"` is the item's: a finding the engine
+        // reports in it (an empty module name) lands on the item.
+        for item in &imports {
+            self.b.items.push(item.start);
+            self.b.synthetic("import \"", item.start, &item.path);
+            self.b.push(&item.text, &item.map, &item.path, false);
+            self.b.synthetic("\"\n", item.start, &item.path);
+        }
+        let yara_path = path(&["configurations", "harfanglab", "yara"]);
+        self.b.synthetic("\n", self.host, &yara_path);
+    }
+
+    /// `rule <name> {` and the `meta:` line.
+    fn rule_header(&mut self) {
+        let name = text_of(self.source, self.keys, &["name"]).unwrap_or_default();
+        let mut rule_name = derived_rule_name(&name);
+        if rule_name_problem(&name).is_some() {
+            // `harfanglab_yara_rule_name` reports it; the bodies are still checked.
+            rule_name = "opentide_rule".into();
+        }
+        let name_path = path(&["name"]);
+        let at = self.host_of(&["name"]);
+        self.b
+            .synthetic(&format!("rule {rule_name} {{\n"), at, &name_path);
+        // The meta lines `compile_yara_deployment` writes, in its order. What
+        // it escapes cannot break the rule and is generated text; what it
+        // writes as it is (`id`, the dates, `references`, `tags`, `context`,
+        // `os`, `arch`) keeps its map, so a `"` in a tag is the parse error
+        // the tenant reports, on that tag.
+        let meta_path = path(&["configurations", "harfanglab", "yara", "meta"]);
+        let at = self.host_of(&strs(&meta_path));
+        self.b.synthetic("    meta:\n", at, &meta_path);
+    }
+
+    /// `id`, `title`, `description`, `author` and the dates.
+    fn meta_identity(&mut self) {
+        let (source, keys) = (self.source, self.keys);
+        let uuid = self.scalar(&["metadata", "uuid"]);
+        self.verbatim("id", &["metadata", "uuid"], uuid);
+        let title = deployed_text(source, keys, &["name"]).unwrap_or_default();
+        self.escaped("title", &["name"], &title);
+        let description = deployed_text(source, keys, &["description"]).unwrap_or_default();
+        self.escaped("description", &["description"], &description);
+        let author = deployed_text(source, keys, &["metadata", "author"])
+            .filter(|t| !t.is_empty())
+            .map(|t| (t, vec!["metadata", "author"]))
+            .or_else(|| {
+                deployed_text(source, keys, &["metadata", "organisation", "name"])
+                    .filter(|t| !t.is_empty())
+                    .map(|t| (t, vec!["metadata", "organisation", "name"]))
+            })
+            .unwrap_or_else(|| (String::new(), vec!["metadata", "author"]));
+        self.escaped("author", &author.1, &author.0);
+        for (key, field) in [("date", "created"), ("modified", "modified")] {
+            let p = ["metadata", field];
+            if let Some(value) = self.scalar(&p) {
+                self.verbatim(key, &p, Some(value));
+            }
+        }
+    }
+
+    /// `references`, `tags`, `context`, `os`, `arch` and `classification`.
+    fn meta_lists(&mut self) {
+        // `references.public` values, joined with `\n` (the two characters).
+        let refs: Vec<Item> = self
+            .keys
+            .iter()
+            .filter(|k| k.path.len() == 3 && k.path[0] == "references" && k.path[1] == "public")
+            .filter_map(|k| {
+                let at = k.scalar?;
+                let s = scalar_at(self.source, at, k.column)?;
+                Some(Item {
+                    text: s.text,
+                    map: s.map,
+                    path: k.path.clone(),
+                    start: at,
+                })
+            })
+            .collect();
+        if !refs.is_empty() {
+            self.joined("references", &["references", "public"], &refs, "\\n");
+        }
+        let tags = self.items(&["configurations", "harfanglab", "tags"]);
+        if !tags.is_empty() {
+            self.joined(
+                "tags",
+                &["configurations", "harfanglab", "tags"],
+                &tags,
+                ";",
+            );
+        }
+        let os = self.scalar(&["configurations", "harfanglab", "yara", "meta", "os"]);
+        let os_text = os.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+        let context_path = meta_field("context");
+        let contexts: Vec<Item> = self
+            .items(&strs(&context_path))
+            .into_iter()
+            .map(|item| {
+                match OS_FILE_CONTEXT.iter().find(|(o, _)| *o == os_text) {
+                    // Deploy writes `file` as the os's file context.
+                    Some((_, file)) if item.text == "file" => Item {
+                        text: file.to_string(),
+                        map: vec![item.start; file.len()],
+                        ..item
+                    },
+                    _ => item,
+                }
+            })
+            .collect();
+        if !contexts.is_empty() {
+            self.joined("context", &strs(&context_path), &contexts, ",");
+        }
+        self.verbatim("os", &strs(&meta_field("os")), os);
+        let arch_path = meta_field("arch");
+        let arch_items = self.items(&strs(&arch_path));
+        if !arch_items.is_empty() {
+            self.joined("arch", &strs(&arch_path), &arch_items, ",");
+        } else if let Some(arch) = self.scalar(&strs(&arch_path)) {
+            self.verbatim("arch", &strs(&arch_path), Some(arch));
+        }
+        let classification_path = meta_field("classification");
+        if let Some(c) = deployed_text(self.source, self.keys, &strs(&classification_path))
+            .filter(|c| !c.is_empty())
+        {
+            self.escaped("classification", &strs(&classification_path), &c);
+        }
+    }
+
+    /// `score` and `confidence`.
+    fn meta_scoring(&mut self) {
+        let (source, keys) = (self.source, self.keys);
+        let score_path = meta_field("score");
+        let score = self
+            .scalar(&strs(&score_path))
+            .and_then(|(s, _)| score_of(&s))
+            .or_else(|| {
+                let severity = text_of(source, keys, &["response", "alert_severity"])
+                    .unwrap_or_else(|| "Informational".into());
+                Some(score_of(&severity).unwrap_or("50"))
+            })
+            .unwrap_or("50");
+        let at = self.host_of(&strs(&score_path));
+        self.b
+            .synthetic(&format!("        score = {score}\n"), at, &score_path);
+        let confidence_path = ["configurations", "harfanglab", "confidence"];
+        let confidence = text_of(source, keys, &confidence_path).unwrap_or_default();
+        let at = self.host_of(&confidence_path);
+        self.b.synthetic(
+            &format!("        confidence = \"{}\"\n", confidence_of(&confidence)),
+            at,
+            &path(&confidence_path),
+        );
+    }
+
+    /// The `strings:` and `condition:` sections, then the closing brace;
+    /// `bodies` are the strings' and the condition's text and source map.
+    fn bodies(&mut self, bodies: &[(&String, &Vec<usize>); 2]) {
+        let strings_p = ["configurations", "harfanglab", "yara", "strings"];
+        let condition_p = ["configurations", "harfanglab", "yara", "condition"];
+        let strings_path = path(&strings_p);
+        let condition_path = path(&condition_p);
+        let strings_at = self.host_of(&strings_p);
+        let condition_at = self.host_of(&condition_p);
+        self.b
+            .synthetic("    strings:\n", strings_at, &strings_path);
+        // `condition:` closes the strings: an unclosed hex string is found there.
+        for ((text, map), (field, at, header)) in bodies.iter().zip([
+            (&strings_path, strings_at, Some("    condition:\n")),
+            (&condition_path, condition_at, None),
+        ]) {
+            let (text, map) = stripped(text, map);
+            let mut offset = 0;
+            for line in text.split('\n') {
+                self.b.synthetic("        ", at, field);
+                self.b
+                    .push(line, &map[offset..offset + line.len()], field, false);
+                self.b.synthetic("\n", at, field);
+                offset += line.len() + 1;
+            }
+            if let Some(h) = header {
+                self.b.synthetic(h, at, field);
+            }
+        }
+        // The closing brace ends the condition: a condition cut short is found here.
+        self.b.synthetic("}", condition_at, &condition_path);
+    }
 }
 
 /// A finding of the YARA engine on an assembled rule, as the block reports

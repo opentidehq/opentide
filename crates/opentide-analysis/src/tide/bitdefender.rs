@@ -478,63 +478,81 @@ pub(crate) fn completions(
     let catalogue = criteria();
     let on_key = cursor.on_key || cursor.value.is_none();
     if on_key || (cursor.in_list && cursor.current_key.is_none()) {
-        let parent = container(cursor)?;
-        let parent: Vec<&str> = parent.iter().map(String::as_str).collect();
-        let prefix = if cursor.on_key {
-            cursor.current_key.clone().unwrap_or_default()
-        } else {
-            String::new()
-        };
-        let existing = |name: &str| {
-            cursor
-                .siblings
-                .iter()
-                .any(|sibling| sibling == name && sibling != &prefix)
-        };
-        let items: Vec<CompletionItem> = match parent.as_slice() {
-            ["detection", "criteria"] => criterion_keys(catalogue, source, offset, &existing),
-            [] => {
-                let kind = |name: &str| cursor.siblings.iter().any(|sibling| sibling == name);
-                let mut keys = BLOCK_KEYS.to_vec();
-                // A block sets one kind.
-                if kind("detection") {
-                    keys.retain(|(key, _, _)| *key != "yara");
-                }
-                if kind("yara") {
-                    keys.retain(|(key, _, _)| *key != "detection");
-                }
-                key_items(&keys, &existing)
-            }
-            ["detection"] => key_items(&DETECTION_KEYS, &existing),
-            ["yara"] => key_items(&YARA_KEYS, &existing),
-            // One of the two.
-            ["targets"] if TARGETS_KEYS.iter().any(|(key, _, _)| existing(key)) => Vec::new(),
-            ["targets"] => key_items(&TARGETS_KEYS, &existing),
-            ["actions"] => ACTIONS
-                .iter()
-                .filter(|(action, _)| !existing(action) && action_allowed_here(action, source))
-                .map(|(action, doc)| {
-                    CompletionItem::new(*action, "property")
-                        .with_detail("automatic action")
-                        .with_docs(*doc)
-                })
-                .collect(),
-            ["actions", "kill_process" | "quarantine"] => STEP_KEYS
-                .iter()
-                .filter(|key| !existing(key))
-                .map(|key| {
-                    CompletionItem::new(*key, "property").with_detail("boolean · default false")
-                })
-                .collect(),
-            _ => return None,
-        };
-        return Some(
-            items
-                .into_iter()
-                .filter(|item| starts(&prefix, &item.label))
-                .collect(),
-        );
+        return key_completions(catalogue, source, offset, cursor);
     }
+    value_completions(catalogue, source, offset, cursor)
+}
+
+/// Completion of the keys of the mapping at the cursor.
+fn key_completions(
+    catalogue: &Criteria,
+    source: &str,
+    offset: usize,
+    cursor: &YamlCursor,
+) -> Option<Vec<CompletionItem>> {
+    let parent = container(cursor)?;
+    let parent: Vec<&str> = parent.iter().map(String::as_str).collect();
+    let prefix = if cursor.on_key {
+        cursor.current_key.clone().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let existing = |name: &str| {
+        cursor
+            .siblings
+            .iter()
+            .any(|sibling| sibling == name && sibling != &prefix)
+    };
+    let items: Vec<CompletionItem> = match parent.as_slice() {
+        ["detection", "criteria"] => criterion_keys(catalogue, source, offset, &existing),
+        [] => {
+            let kind = |name: &str| cursor.siblings.iter().any(|sibling| sibling == name);
+            let mut keys = BLOCK_KEYS.to_vec();
+            // A block sets one kind.
+            if kind("detection") {
+                keys.retain(|(key, _, _)| *key != "yara");
+            }
+            if kind("yara") {
+                keys.retain(|(key, _, _)| *key != "detection");
+            }
+            key_items(&keys, &existing)
+        }
+        ["detection"] => key_items(&DETECTION_KEYS, &existing),
+        ["yara"] => key_items(&YARA_KEYS, &existing),
+        // One of the two.
+        ["targets"] if TARGETS_KEYS.iter().any(|(key, _, _)| existing(key)) => Vec::new(),
+        ["targets"] => key_items(&TARGETS_KEYS, &existing),
+        ["actions"] => ACTIONS
+            .iter()
+            .filter(|(action, _)| !existing(action) && action_allowed_here(action, source))
+            .map(|(action, doc)| {
+                CompletionItem::new(*action, "property")
+                    .with_detail("automatic action")
+                    .with_docs(*doc)
+            })
+            .collect(),
+        ["actions", "kill_process" | "quarantine"] => STEP_KEYS
+            .iter()
+            .filter(|key| !existing(key))
+            .map(|key| CompletionItem::new(*key, "property").with_detail("boolean · default false"))
+            .collect(),
+        _ => return None,
+    };
+    Some(
+        items
+            .into_iter()
+            .filter(|item| starts(&prefix, &item.label))
+            .collect(),
+    )
+}
+
+/// Completion of the value at the cursor.
+fn value_completions(
+    catalogue: &Criteria,
+    source: &str,
+    offset: usize,
+    cursor: &YamlCursor,
+) -> Option<Vec<CompletionItem>> {
     let path = block_path(cursor)?;
     let prefix = value_prefix(cursor);
     let items: Vec<CompletionItem> = match path.as_slice() {
