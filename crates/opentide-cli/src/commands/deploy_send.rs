@@ -29,7 +29,7 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, Operation, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
-use opentide_workspace::Workspace;
+use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
 
 use super::Report;
@@ -816,7 +816,7 @@ enum Planned {
     Delete(String),
 }
 
-impl Sender<'_, '_> {
+impl<'c> Sender<'_, 'c> {
     /// Runs *work* on the process's runtime, with Ctrl-C watched.
     fn block<T>(
         &self,
@@ -841,6 +841,16 @@ impl Sender<'_, '_> {
                 })
             },
         )
+    }
+
+    /// *platform*'s deployer, the one the registry holds: what the run sends
+    /// through, whatever the platform.
+    fn deployer(&self, platform: &str) -> Result<&'c dyn Deployer, Raised> {
+        self.cx
+            .registry
+            .get(platform)
+            .and_then(opentide_connectors::Platform::deployer)
+            .ok_or_else(|| Raised::new(format!("Cannot find a deployment engine for {platform}")))
     }
 
     fn context<'a>(&'a self, connection: &'a Connection) -> TenantContext<'a> {
@@ -1299,7 +1309,7 @@ impl Sender<'_, '_> {
         strategy: StatusStrategy,
     ) -> Result<Planned, StateError> {
         let root = self.workspace.root().to_path_buf();
-        let shard = deploy_state::Shard::load(&root, uuid)?;
+        let shard = deploy_state::Shard::load(&OsFs, &root, uuid)?;
         if let Some(id) = shard.get(platform, tenant) {
             if let Some(rule) = opentide_compile::git::state_ignore(&root, &self.cx.env.os_lookup())
             {
@@ -1454,7 +1464,7 @@ impl Sender<'_, '_> {
         let crowdstrike = opentide_connectors::crowdstrike::Crowdstrike::new();
         let opener: &dyn Deployer = match kind {
             StatePlatform::Crowdstrike => &crowdstrike,
-            StatePlatform::SentinelOne => &opentide_connectors::sentinel_one::SentinelOne,
+            StatePlatform::SentinelOne => self.deployer(platform)?,
         };
         let Some(connection) = self.open_or_fail(platform, batch, log, opener)? else {
             return Ok(());

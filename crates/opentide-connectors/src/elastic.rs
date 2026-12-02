@@ -17,7 +17,7 @@
 //! The tenant's `index` (a list) is not a [`crate::Tenant`] setup value:
 //! the calls that fall back on it take it as an argument.
 
-use opentide_compile::deploy::PATH_SEGMENT;
+use opentide_compile::deploy::{PATH_SEGMENT, texts};
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
 use percent_encoding::utf8_percent_encode;
@@ -568,14 +568,6 @@ fn object_or_empty<'j>(block: &'j Json, key: &str) -> Option<&'j Object> {
         .and_then(Json::as_object)
 }
 
-/// The strings of a list value, each as text.
-fn strings(value: Option<&Json>) -> Vec<String> {
-    match value {
-        Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// The non-empty items, each once, in their first order.
 fn distinct_non_empty(items: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -722,7 +714,7 @@ impl Elastic {
             return Ok((title, true));
         }
         if block.get("index").is_some_and(Json::is_filled) {
-            return Ok((Some(strings(block.get("index")).join(",")), true));
+            return Ok((Some(texts(block.get("index")).join(",")), true));
         }
         if !setup_index.is_empty() {
             return Ok((Some(setup_index.join(",")), true));
@@ -827,7 +819,7 @@ impl Elastic {
         let group_by = suppression
             .and_then(|s| s.get("group_by"))
             .filter(|g| g.is_filled());
-        fields.extend(strings(group_by));
+        fields.extend(texts(group_by));
         if let Some(threshold) = object_or_empty(block, "threshold") {
             match threshold.get("field").filter(|f| f.is_filled()) {
                 Some(Json::Array(items)) => fields.extend(items.iter().map(Json::to_text)),
@@ -841,14 +833,14 @@ impl Elastic {
             }
         }
         if let Some(new_terms) = object_or_empty(block, "new_terms") {
-            fields.extend(strings(new_terms.get("fields").filter(|f| f.is_filled())));
+            fields.extend(texts(new_terms.get("fields").filter(|f| f.is_filled())));
         }
         let fields = distinct_non_empty(fields);
         if fields.is_empty() {
             return Ok(());
         }
         if block.get("type").and_then(Json::as_str) == Some("esql") {
-            let group_by = strings(group_by);
+            let group_by = texts(group_by);
             if let (false, Some(columns)) = (group_by.is_empty(), esql_columns) {
                 let mut names: Vec<String> = columns
                     .iter()
@@ -3052,6 +3044,39 @@ mod tests {
             write_failed(&answer(200), "create_elastic_rule_failed", "lab"),
             Ok(None)
         ));
+    }
+
+    /// A repeated key is its last value, and a body `Json` refuses is not an
+    /// answer: the typed reads see what the `Json` chains saw (#2448).
+    #[test]
+    fn a_missing_index_is_read_as_json_reads_it() {
+        let answer = |status: u16, body: &str| crate::answer::Answer {
+            status,
+            content_type: None,
+            body: body.as_bytes().to_vec(),
+            elapsed: std::time::Duration::ZERO,
+            credentials: crate::answer::Credentials::default(),
+        };
+        let found = |body: &str| is_index_not_found(&answer(404, body), "idx");
+        assert!(found(
+            r#"{"error":{"type":"x","type":"index_not_found_exception"}}"#
+        ));
+        assert!(found(
+            r#"{"error":{"type":"index_not_found_exception","index":"a","index":"idx"}}"#
+        ));
+        assert!(found(
+            r#"{"error":null,"error":{"type":"index_not_found_exception"}}"#
+        ));
+        assert!(!found(
+            r#"{"error":{"type":"index_not_found_exception"},"error":null}"#
+        ));
+        for body in [
+            r#"{"error":{"type":"index_not_found_exception"},"x":1e999}"#,
+            r#"{"error":{"type":"index_not_found_exception"},"x":"\ud800"}"#,
+        ] {
+            assert!(!found(body), "{body}");
+        }
+        assert!(kibana_error(&answer(400, r#"{"message":"m","message":"n"}"#)).contains('n'));
     }
 
     /// RC2-3: only Elasticsearch's own 404 for the index read is no data.

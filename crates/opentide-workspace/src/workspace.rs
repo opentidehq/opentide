@@ -357,23 +357,38 @@ impl Workspace {
             self.parsed.extend(fresh);
             return Err(paths);
         };
+        // The objects of these files are the ones the replacements name: each
+        // file is the object it was, so no object is looked for by its path
+        // (every object's path compared with the files read made a third of
+        // an edit's bookkeeping left at 5,000 objects, #2122).
+        let named: Vec<(String, String)> = replacements
+            .iter()
+            .map(|replacement| {
+                let (family, uuid) = replacement.object();
+                (family.to_owned(), uuid.to_owned())
+            })
+            .collect();
+        let edited = Edited::Named {
+            paths: stale,
+            objects: &named,
+        };
         // What the other objects' checks read of these files, before.
-        let identity = identity_facts(&self.index, stale);
-        let blocks = block_facts(&self.index, stale);
+        let identity = identity_facts(&self.index, &edited);
+        let blocks = block_facts(&self.index, &edited);
         let replaced = Arc::get_mut(&mut self.index)
             .map(|index| index.replace(replacements))
             .unwrap_or_default();
         self.parsed.extend(fresh);
         // Each file is the object it was, in an index with no UUID used
         // twice: what `needs_every_check` asks is false.
-        let identity_changed = identity != identity_facts(&self.index, stale);
+        let identity_changed = identity != identity_facts(&self.index, &edited);
         if identity_changed {
             self.lint_records.forget_stems();
             self.validate_vocabularies = Arc::default();
         }
         // The objects and signals are the ones before, and so are the
         // references but for the ones the replaced documents wrote.
-        let mut affected = affected(&self.index, &self.index, stale);
+        let mut affected = affected(&self.index, &self.index, &edited);
         affected.extend(replaced.into_iter().map(|reference| reference.target));
         let mut changed = paths;
         changed.sort();
@@ -384,7 +399,7 @@ impl Workspace {
             affected,
             changed,
             identity_changed,
-            cross_changed: blocks != block_facts(&self.index, stale),
+            cross_changed: blocks != block_facts(&self.index, &edited),
         })
     }
 
@@ -538,7 +553,7 @@ impl Workspace {
                 affected: affected(
                     &before,
                     &self.index,
-                    &reread.iter().cloned().collect::<HashSet<PathBuf>>(),
+                    &Edited::Files(&reread.iter().cloned().collect::<HashSet<PathBuf>>()),
                 ),
                 changed: reread,
                 identity_changed: true,
@@ -633,7 +648,7 @@ impl Workspace {
             full: false,
             configuration,
             reparsed,
-            affected: affected(&before, &self.index, &paths),
+            affected: affected(&before, &self.index, &Edited::Files(&paths)),
             changed: reread,
             identity_changed: identity_changed || configuration,
             cross_changed: cross_changed || names_changed || configuration,
@@ -740,6 +755,18 @@ thread_local! {
     static STALE_SCAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    /// [`object_scan_steps`].
+    static OBJECT_SCAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts the objects an invalidation compared, by path, with the files it
+/// read again on this thread: for the test that holds an edit of a file that
+/// stays the object it was to none (a work count).
+fn object_scan_steps(n: usize) {
+    OBJECT_SCAN_STEPS.set(OBJECT_SCAN_STEPS.get() + n);
+}
+
 /// Counts the cached files an invalidation compared with the changed paths
 /// on this thread: for the test that holds an edit of a cached file to none
 /// (a work count).
@@ -834,8 +861,9 @@ impl Reread<'_> {
 /// checks read of their platform blocks.
 fn what_others_read(before: &Index, after: &Index, paths: &HashSet<PathBuf>) -> (bool, bool) {
     (
-        identity_facts(before, paths) != identity_facts(after, paths),
-        block_facts(before, paths) != block_facts(after, paths),
+        identity_facts(before, &Edited::Files(paths))
+            != identity_facts(after, &Edited::Files(paths)),
+        block_facts(before, &Edited::Files(paths)) != block_facts(after, &Edited::Files(paths)),
     )
 }
 
@@ -856,20 +884,65 @@ fn name_facts(
 /// platform block a cross-rule check compares.
 type Facts = BTreeSet<(u8, String, String, String)>;
 
-/// What the other objects' checks read of the objects in `paths`.
-fn identity_facts(index: &Index, paths: &HashSet<PathBuf>) -> Facts {
-    let paths = Reread(paths);
+/// The files an invalidation read again, and the objects in them when the
+/// caller knows which they are.
+#[derive(Clone, Copy)]
+enum Edited<'a> {
+    /// Files read again: their objects are the ones whose path is one of
+    /// them, found by comparing every object's path with them.
+    Files(&'a HashSet<PathBuf>),
+    /// Files read again, each the object it was: the objects are looked up by
+    /// `(family, uuid)`, and no object's path is compared with a file's.
+    Named {
+        paths: &'a HashSet<PathBuf>,
+        objects: &'a [(String, String)],
+    },
+}
+
+impl<'a> Edited<'a> {
+    /// The files read again.
+    fn paths(&self) -> &'a HashSet<PathBuf> {
+        match self {
+            Self::Files(paths) | Self::Named { paths, .. } => paths,
+        }
+    }
+
+    /// The objects of `index` in them.
+    fn objects<'i>(&self, index: &'i Index) -> Vec<&'i index::Object> {
+        match self {
+            Self::Files(paths) => {
+                let paths = Reread(paths);
+                let mut found = Vec::new();
+                for objects in index.objects.values() {
+                    object_scan_steps(objects.len());
+                    found.extend(
+                        objects
+                            .values()
+                            .filter(|object| paths.contains(&object.path)),
+                    );
+                }
+                found
+            }
+            Self::Named { objects, .. } => objects
+                .iter()
+                .filter_map(|(family, uuid)| index.get(family, uuid))
+                .collect(),
+        }
+    }
+}
+
+/// What the other objects' checks read of the objects in the files `edited`.
+fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
+    let paths = Reread(edited.paths());
     let mut facts = Facts::new();
     let mut owners: HashSet<&str> = HashSet::new();
-    for (family, objects) in &index.objects {
-        for object in objects.values().filter(|o| paths.contains(&o.path)) {
-            let name = object
-                .root()
-                .and_then(|root| root.get("name"))
-                .map_or_else(|| object.uuid.clone(), |name| name.value.to_string());
-            owners.insert(object.uuid.as_str());
-            facts.insert((0, family.clone(), object.uuid.clone(), name));
-        }
+    for object in edited.objects(index) {
+        let name = object
+            .root()
+            .and_then(|root| root.get("name"))
+            .map_or_else(|| object.uuid.clone(), |name| name.value.to_string());
+        owners.insert(object.uuid.as_str());
+        facts.insert((0, object.family.clone(), object.uuid.clone(), name));
     }
     for duplicate in index.duplicates.iter().filter(|d| paths.contains(&d.path)) {
         facts.insert((
@@ -891,26 +964,23 @@ fn identity_facts(index: &Index, paths: &HashSet<PathBuf>) -> Facts {
     facts
 }
 
-/// The platform blocks the cross-rule checks compare, of the rules in
-/// `paths`.
-fn block_facts(index: &Index, paths: &HashSet<PathBuf>) -> Facts {
-    let paths = Reread(paths);
+/// The platform blocks the cross-rule checks compare, of the rules in the
+/// files `edited`.
+fn block_facts(index: &Index, edited: &Edited<'_>) -> Facts {
     let mut facts = Facts::new();
-    for object in index
-        .objects
-        .get("rule")
+    for rule in edited
+        .objects(index)
         .into_iter()
-        .flat_map(|rules| rules.values())
-        .filter(|rule| paths.contains(&rule.path))
+        .filter(|object| object.family == "rule")
     {
-        let Some(configurations) = object.root().and_then(|root| root.get("configurations")) else {
+        let Some(configurations) = rule.root().and_then(|root| root.get("configurations")) else {
             continue;
         };
         for platform in ["graylog", "exabeam", "google_secops"] {
             if let Some(block) = configurations.get(platform) {
                 let mut text = String::new();
                 dump(block, &mut text);
-                facts.insert((3, platform.to_owned(), object.uuid.clone(), text));
+                facts.insert((3, platform.to_owned(), rule.uuid.clone(), text));
             }
         }
     }
@@ -921,18 +991,16 @@ fn block_facts(index: &Index, paths: &HashSet<PathBuf>) -> Facts {
 /// between `before` and `after`, given that the files in `paths` are the ones
 /// that were read again: the objects in them (in either index), the objects
 /// that reference or are referenced by those, and the signals they own.
-fn affected(before: &Index, after: &Index, paths: &HashSet<PathBuf>) -> BTreeSet<String> {
-    let paths = Reread(paths);
+fn affected(before: &Index, after: &Index, edited: &Edited<'_>) -> BTreeSet<String> {
+    let paths = Reread(edited.paths());
     let mut out: BTreeSet<String> = BTreeSet::new();
     for index in [before, after] {
-        for objects in index.objects.values() {
-            out.extend(
-                objects
-                    .values()
-                    .filter(|object| paths.contains(&object.path))
-                    .map(|object| object.uuid.clone()),
-            );
-        }
+        out.extend(
+            edited
+                .objects(index)
+                .into_iter()
+                .map(|object| object.uuid.clone()),
+        );
         out.extend(
             index
                 .duplicates
@@ -969,7 +1037,10 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use super::{Change, Options, STALE_SCAN_STEPS, Workspace};
+    use super::{
+        Change, Edited, OBJECT_SCAN_STEPS, Options, STALE_SCAN_STEPS, Workspace, affected,
+        block_facts, identity_facts,
+    };
     use crate::fs::{FileSystem, MemoryFs};
     use crate::root::RootOptions;
 
@@ -1035,5 +1106,145 @@ mod tests {
             "a keystroke compares no cached path"
         );
         assert_eq!(done.changed, [PathBuf::from(r0)]);
+    }
+
+    /// #2122: a run for one file of a workspace, and the lint of it, put the
+    /// file's path to each object's path by how the paths end, and compare
+    /// in full only the paths that end alike; the findings are what they
+    /// were.
+    #[test]
+    fn a_run_for_one_file_compares_few_paths_in_full_and_reports_what_it_reported() {
+        use crate::paths::counts::{CALLS, IN_FULL};
+        use crate::validate::{Options as ValidateOptions, Selection};
+        const RULES: usize = 40;
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        for i in 0..RULES {
+            fs.write(
+                format!("/ws/objects/rules/rule-{i:04}.yaml"),
+                format!("name: r{i}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{i:012}\n"),
+            );
+        }
+        let ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        let file = PathBuf::from("/ws/objects/rules/rule-0007.yaml");
+        let selection = Selection {
+            files: vec![file.to_string_lossy().into_owned()],
+            ..Selection::default()
+        };
+        let (calls, in_full) = (CALLS.get(), IN_FULL.get());
+        let validation = ws.validate(&ValidateOptions {
+            selection: Some(&selection),
+            ..ValidateOptions::default()
+        });
+        let findings = ws.editor_lint(Some(std::slice::from_ref(&file)));
+        assert_eq!(validation.report.stats.objects_checked, 1);
+        assert!(
+            findings.iter().all(|finding| finding
+                .diagnostic
+                .file_path
+                .as_deref()
+                .is_some_and(|path| path == file)),
+            "{findings:?}"
+        );
+        // Every object's path was put to the file's, and the one that is
+        // the file, and the ones the text of a path cannot tell apart, were
+        // compared in full.
+        let (calls, in_full) = (CALLS.get() - calls, IN_FULL.get() - in_full);
+        assert!(calls >= RULES, "{calls} comparisons");
+        assert!(in_full <= 8, "{in_full} compared in full of {calls}");
+    }
+
+    /// #2122: an edit that leaves each file the object it was looks the
+    /// objects up by `(family, uuid)` and compares no object's path with a file
+    /// read again, and what it reads of them is what the comparison by path
+    /// reads.
+    #[test]
+    fn a_keystroke_looks_its_objects_up_and_reads_what_the_scan_reads() {
+        const RULES: usize = 30;
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let rule = |i: usize, title: &str| {
+            format!(
+                "name: r{i}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{i:012}\n\
+                 configurations:\n  graylog:\n    title: {title}\n"
+            )
+        };
+        for i in 0..RULES {
+            fs.write(format!("/ws/objects/rules/r{i}.yaml"), rule(i, "same"));
+        }
+        let mut ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        // What the two ways of finding the objects of two files read of them.
+        let paths: HashSet<PathBuf> = ["/ws/objects/rules/r3.yaml", "/ws/objects/rules/r4.yaml"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let named: Vec<(String, String)> = [3, 4]
+            .into_iter()
+            .map(|i| {
+                (
+                    "rule".to_owned(),
+                    format!("00000000-0000-4000-8003-{i:012}"),
+                )
+            })
+            .collect();
+        let (files, looked_up) = (
+            Edited::Files(&paths),
+            Edited::Named {
+                paths: &paths,
+                objects: &named,
+            },
+        );
+        let index = ws.index();
+        assert!(!identity_facts(index, &files).is_empty());
+        assert!(!block_facts(index, &files).is_empty());
+        assert_eq!(
+            identity_facts(index, &files),
+            identity_facts(index, &looked_up)
+        );
+        assert_eq!(block_facts(index, &files), block_facts(index, &looked_up));
+        assert_eq!(
+            affected(index, index, &files),
+            affected(index, index, &looked_up)
+        );
+        // A keystroke, then a change of the graylog title: the same answers, and
+        // no object's path compared with the file read again.
+        let r3 = "/ws/objects/rules/r3.yaml";
+        let before = OBJECT_SCAN_STEPS.get();
+        fs.write(r3, format!("{}# typed\n", rule(3, "same")));
+        let done = ws.invalidate(&[Change::changed(r3)]).unwrap();
+        assert_eq!(
+            OBJECT_SCAN_STEPS.get() - before,
+            0,
+            "a keystroke compares no object's path"
+        );
+        assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+        assert!(
+            done.affected
+                .contains("00000000-0000-4000-8003-000000000003")
+        );
+        fs.write(r3, rule(3, "other"));
+        let done = ws.invalidate(&[Change::changed(r3)]).unwrap();
+        assert_eq!(OBJECT_SCAN_STEPS.get() - before, 0);
+        assert!(!done.identity_changed && done.cross_changed, "{done:?}");
     }
 }

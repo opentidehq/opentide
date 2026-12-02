@@ -1,7 +1,8 @@
 //! Which objects a run validates: every object, or
 //! the ones `--file`, `--uuid` and `--type` select.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::fs::FileSystem;
@@ -25,6 +26,9 @@ pub struct Scope {
     object_types: BTreeSet<String>,
     file_names: BTreeSet<String>,
     file_paths: BTreeSet<PathBuf>,
+    /// The file name of each of `file_paths`, when every one has one: a path
+    /// that resolves to a target ends with one of them.
+    file_path_names: Option<HashSet<OsString>>,
     file_targets: Vec<FileTarget>,
 }
 
@@ -80,6 +84,11 @@ impl Scope {
             });
         }
         scope.targets.extend(selection.uuids.iter().cloned());
+        scope.file_path_names = scope
+            .file_paths
+            .iter()
+            .map(|path| path.file_name().map(OsString::from))
+            .collect();
         scope
     }
 
@@ -126,10 +135,36 @@ impl Scope {
     /// [`matches_file`](Self::matches_file), with `resolve` giving `path`
     /// resolved, called only when a `--file` target names a path.
     pub fn matches_file_with(&self, path: &Path, resolve: impl FnOnce() -> PathBuf) -> bool {
-        if !self.file_paths.is_empty() && self.names_path(&resolve()) {
+        self.matches_file_keeping(path, false, resolve)
+    }
+
+    /// [`matches_file_with`](Self::matches_file_with); `name_kept` says that
+    /// `resolve` gives a path with the file name `path` has (a folder of it
+    /// resolved, but not a link to another file), so a file that no target's
+    /// path ends with is not resolved at all.
+    fn matches_file_keeping(
+        &self,
+        path: &Path,
+        name_kept: bool,
+        resolve: impl FnOnce() -> PathBuf,
+    ) -> bool {
+        if !self.file_paths.is_empty()
+            && (!name_kept || self.may_name(path))
+            && self.names_path(&resolve())
+        {
             return true;
         }
-        file_name(path).is_some_and(|name| self.file_names.contains(&name))
+        !self.file_names.is_empty()
+            && file_name(path).is_some_and(|name| self.file_names.contains(&name))
+    }
+
+    /// Whether a target's path ends with `path`'s file name: the one thing a
+    /// path that resolves to a target has in common with it.
+    fn may_name(&self, path: &Path) -> bool {
+        match (&self.file_path_names, path.file_name()) {
+            (Some(names), Some(name)) => names.contains(name),
+            _ => true,
+        }
     }
 
     /// Whether a `--file` target names `path` (resolved). A run asks it for
@@ -166,6 +201,30 @@ impl Scope {
         path: &Path,
         resolve: impl FnOnce() -> PathBuf,
     ) -> bool {
+        self.includes_object_keeping(uuid, family, path, false, resolve)
+    }
+
+    /// [`includes_object_with`](Self::includes_object_with) for a listed
+    /// object file whose resolved path keeps its file name
+    /// ([`matches_file_keeping`](Self::matches_file_keeping)).
+    pub(crate) fn includes_listed_object_with(
+        &self,
+        uuid: &str,
+        family: &str,
+        path: &Path,
+        resolve: impl FnOnce() -> PathBuf,
+    ) -> bool {
+        self.includes_object_keeping(uuid, family, path, true, resolve)
+    }
+
+    fn includes_object_keeping(
+        &self,
+        uuid: &str,
+        family: &str,
+        path: &Path,
+        name_kept: bool,
+        resolve: impl FnOnce() -> PathBuf,
+    ) -> bool {
         if !self.narrow {
             return true;
         }
@@ -175,7 +234,7 @@ impl Scope {
         if self.targets.is_empty() {
             return !self.object_types.is_empty();
         }
-        self.targets.contains(uuid) || self.matches_file_with(path, resolve)
+        self.targets.contains(uuid) || self.matches_file_keeping(path, name_kept, resolve)
     }
 
     /// The `--file` targets, as given, that name a path (not a bare file name)
@@ -286,6 +345,62 @@ mod tests {
             path.unmatched_file_targets(&fs, &[Path::new("/w/rules/y.yaml")]),
             vec!["rules/x.yaml".to_owned()]
         );
+    }
+
+    /// #2122: a listed file whose resolved path keeps its file name is not
+    /// resolved when no target ends with that name, and is selected as the
+    /// resolving selects it otherwise.
+    #[test]
+    fn a_listed_file_is_resolved_only_when_a_target_ends_with_its_name() {
+        let fs = MemoryFs::new();
+        // Each listed file, whether a scope with these targets resolves it.
+        let cases = [
+            (scope(&["rules/x.yaml"], &[], &[]), "/w/rules/x.yaml", true),
+            (scope(&["rules/x.yaml"], &[], &[]), "/w/rules/y.yaml", false),
+            (scope(&["rules/x.yaml"], &[], &[]), "/w/rules/z.yaml", false),
+            (
+                scope(&["rules/x.yaml"], &[], &[]),
+                "/w/team/rules/x.yaml",
+                true,
+            ),
+            (
+                scope(&["rules/x.yaml", "other/y.yaml"], &[], &[]),
+                "/w/other/y.yaml",
+                true,
+            ),
+            (
+                scope(&["rules/x.yaml", "other/y.yaml"], &[], &[]),
+                "/w/rules/y.yaml",
+                true,
+            ),
+            (
+                scope(&["rules/x.yaml", "other/y.yaml"], &[], &[]),
+                "/w/rules/z.yaml",
+                false,
+            ),
+        ];
+        for (scope, listed, resolves) in cases {
+            let path = Path::new(listed);
+            let resolved = std::cell::Cell::new(0);
+            let by_name = scope.includes_listed_object_with("u", "rule", path, || {
+                resolved.set(resolved.get() + 1);
+                fs.resolve(path)
+            });
+            assert_eq!(
+                by_name,
+                scope.includes_object(&fs, "u", "rule", path),
+                "{listed}"
+            );
+            assert_eq!(resolved.get(), usize::from(resolves), "{listed}");
+        }
+        // A target with no file name leaves every file to the resolving.
+        let root = scope(&["/"], &[], &[]);
+        let resolved = std::cell::Cell::new(0);
+        root.includes_listed_object_with("u", "rule", Path::new("/w/a.yaml"), || {
+            resolved.set(resolved.get() + 1);
+            PathBuf::from("/w/a.yaml")
+        });
+        assert_eq!(resolved.get(), 1);
     }
 
     #[test]

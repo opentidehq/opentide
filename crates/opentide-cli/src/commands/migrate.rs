@@ -239,7 +239,7 @@ fn migrate(root: &Path, fields: &[&ScopedField], apply: bool) -> Result<Migratio
             let mut text = String::new();
             text.extend(bom);
             text.push_str(&updated);
-            super::deploy_state::write_durable(path, &text)
+            opentide_workspace::fs::write_durable(path, &text)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         }
     }

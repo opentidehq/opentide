@@ -664,7 +664,7 @@ fn render(template: &str, context: &[(&str, String)]) -> String {
     let values: Vec<(&str, &str)> = std::iter::once(("deploy", DEPLOY))
         .chain(context.iter().map(|(key, value)| (*key, value.as_str())))
         .collect();
-    crate::commands::template::fill(template, &values)
+    opentide_core::text::fill(template, &values)
 }
 
 /// The plugin's settings, as the template merged into `.claude/settings.json`.

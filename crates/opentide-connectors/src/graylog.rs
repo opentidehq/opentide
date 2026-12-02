@@ -26,7 +26,9 @@ use opentide_compile::graylog::{
     self, CompiledDefinition, MINIMUM_VERSION, VALIDATE_PATH, Version, create_body, create_path,
     delete_path, update_body, update_path, validate_body,
 };
+use opentide_compile::json::Object;
 use regex::Regex;
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -36,6 +38,7 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
+use crate::reply::{Member, object};
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
@@ -231,12 +234,19 @@ impl From<ApiError> for Failure {
     }
 }
 
+/// What Graylog answers to a call it refuses: a `message`, and `errors`, the
+/// messages of each field by its name.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    message: Member,
+    #[serde(default, deserialize_with = "object")]
+    errors: Object,
+}
+
 /// Graylog's `errors` of an answer: each field's messages, by
 /// field name.
-fn errors_of(body: Option<&Json>) -> Vec<(String, Vec<String>)> {
-    let Some(Json::Object(errors)) = body.and_then(|body| body.get("errors")) else {
-        return Vec::new();
-    };
+fn errors_of(errors: &Object) -> Vec<(String, Vec<String>)> {
     let mut found: Vec<(String, Vec<String>)> = errors
         .iter()
         .map(|(name, messages)| {
@@ -254,18 +264,23 @@ fn errors_of(body: Option<&Json>) -> Vec<(String, Vec<String>)> {
 /// Graylog's `message` and `errors` of an answer; a body that is not JSON is
 /// described instead.
 fn message_of(answer: &Answer) -> (String, Vec<(String, Vec<String>)>) {
-    let Some(body) = answer.quotable_json() else {
+    let Some(refusal) = answer.read::<Refusal>() else {
         let described = answer
             .not_json_detail()
             .unwrap_or_else(|| format!("HTTP {}", answer.status));
         return (described, Vec::new());
     };
-    let message = body
-        .get("message")
+    let message = refusal
+        .message
+        .get()
         .filter(|message| message.is_filled())
-        .map(Json::to_text)
+        .map(|message| Json::to_text(&answer.quoted(message)))
         .unwrap_or_default();
-    (message, errors_of(Some(&body)))
+    let errors = match answer.quoted(&Json::Object(refusal.errors)) {
+        Json::Object(errors) => errors_of(&errors),
+        _ => Vec::new(),
+    };
+    (message, errors)
 }
 
 /// `error_type` values Graylog reports at WARNING level, each with its
@@ -363,6 +378,31 @@ pub fn returned_id(payload: Option<&Json>) -> Option<String> {
     definition_id_pattern()
         .is_match(id)
         .then(|| id.to_lowercase())
+}
+
+/// What `/api/system` answers: the server's `version`, as the JSON it is.
+#[derive(Default, Deserialize)]
+struct System {
+    #[serde(default)]
+    version: Member,
+}
+
+/// The version a `/api/system` answer names when Deploy supports it (6.3 and
+/// later), else the text that says what it named: the text quoted, any other
+/// value as JSON, `no version` for none.
+fn supported_version(raw: Option<&Json>) -> Result<Version, String> {
+    raw.and_then(Json::as_str)
+        .and_then(graylog::parse_version)
+        .filter(|version| *version >= MINIMUM_VERSION)
+        .ok_or_else(|| {
+            raw.map_or_else(
+                || "no version".to_owned(),
+                |raw| match raw {
+                    Json::Str(text) => opentide_schema::configuration::repr::quote(text.as_str()),
+                    other => other.to_compact(),
+                },
+            )
+        })
 }
 
 /// One tenant's client.
@@ -463,7 +503,14 @@ impl<'a> Client<'a> {
         method: &crate::transport::Method,
         path: &str,
     ) -> Result<Json, ApiError> {
-        answer.json().ok_or_else(|| ApiError {
+        answer
+            .json()
+            .ok_or_else(|| Self::not_json(answer, method, path))
+    }
+
+    /// The rule's failure when an answer that should be JSON is not.
+    fn not_json(answer: &Answer, method: &crate::transport::Method, path: &str) -> ApiError {
+        ApiError {
             method: method.as_str().to_owned(),
             path: path.to_owned(),
             status: answer.status,
@@ -471,7 +518,7 @@ impl<'a> Client<'a> {
                 .not_json_detail()
                 .unwrap_or_else(|| "not JSON".to_owned()),
             errors: Vec::new(),
-        })
+        }
     }
 
     /// The server version (`GET /api/system`), which deploy reads once per
@@ -485,41 +532,25 @@ impl<'a> Client<'a> {
             Ok(answer) => answer,
             Err(error) => return Ok(Err(error)),
         };
-        let body = match Self::json(&answer, &method, SYSTEM_PATH) {
-            Ok(body) => body,
-            Err(error) => return Ok(Err(error)),
+        let Some(system) = answer.read::<System>() else {
+            return Ok(Err(Self::not_json(&answer, &method, SYSTEM_PATH)));
         };
-        let raw = body.get("version").filter(|version| !version.is_null());
-        let version = raw
-            .and_then(Json::as_str)
-            .and_then(graylog::parse_version)
-            .filter(|version| *version >= MINIMUM_VERSION);
-        match version {
-            Some(version) => Ok(Ok(version)),
-            None => {
-                let shown = raw.map_or_else(
-                    || "no version".to_owned(),
-                    |raw| match raw {
-                        Json::Str(text) => {
-                            opentide_schema::configuration::repr::quote(text.as_str())
-                        }
-                        other => other.to_compact(),
-                    },
-                );
-                Err(CodedError::new(
-                    VERSION_UNSUPPORTED,
-                    ConnectorError::Refused {
-                        platform: PLATFORM.to_owned(),
-                        tenant: self.tenant().to_owned(),
-                        message: format!(
-                            "{VERSION_UNSUPPORTED}: tenant {} runs Graylog {shown}; opentide \
+        let raw = system.version.get().filter(|version| !version.is_null());
+        match supported_version(raw) {
+            Ok(version) => Ok(Ok(version)),
+            Err(shown) => Err(CodedError::new(
+                VERSION_UNSUPPORTED,
+                ConnectorError::Refused {
+                    platform: PLATFORM.to_owned(),
+                    tenant: self.tenant().to_owned(),
+                    message: format!(
+                        "{VERSION_UNSUPPORTED}: tenant {} runs Graylog {shown}; opentide \
                              deploys to Graylog 6.3 and later",
-                            self.tenant()
-                        ),
-                        detail: None,
-                    },
-                ))
-            }
+                        self.tenant()
+                    ),
+                    detail: None,
+                },
+            )),
         }
     }
 
@@ -1550,6 +1581,118 @@ mod tests {
             shown.contains("*** is wrong") && !shown.contains(TEST_BEARER),
             "{shown}"
         );
+    }
+
+    fn answer(status: u16, body: &str) -> Answer {
+        Answer {
+            status,
+            content_type: Some("application/json".to_owned()),
+            body: body.as_bytes().to_vec(),
+            elapsed: Duration::from_millis(5),
+            credentials: crate::answer::Credentials::default(),
+        }
+    }
+
+    /// What a refused call's body says: its message, and its errors as lines.
+    fn said(body: &str) -> (String, Vec<String>) {
+        let (message, errors) = message_of(&answer(400, body));
+        (
+            message,
+            errors
+                .into_iter()
+                .map(|(field, messages)| format!("{field}: {}", messages.join(" | ")))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_message_of_a_refusal_is_the_text_of_what_is_filled() {
+        for (message, expected) in [
+            (r#""m""#, "m"),
+            (r#""""#, ""),
+            ("null", ""),
+            ("[]", ""),
+            ("{}", ""),
+            ("7", "7"),
+            ("false", "false"),
+            (r#"["a",1]"#, r#"["a",1]"#),
+            (r#"{"a":1}"#, r#"{"a":1}"#),
+        ] {
+            let body = format!(r#"{{"message":{message}}}"#);
+            assert_eq!(said(&body), (expected.to_owned(), Vec::new()), "{body}");
+        }
+        for body in ["{}", "[1]", "null", "7", r#""x""#] {
+            assert_eq!(said(body), (String::new(), Vec::new()), "{body}");
+        }
+    }
+
+    #[test]
+    fn the_errors_of_a_refusal_are_the_texts_of_each_field_sorted_by_name() {
+        assert_eq!(
+            said(
+                r#"{"message":"m","errors":{
+                    "title":["a","b"], "config.query":"bad", "alpha":7, "null":null,
+                    "empty":[], "mixed":["x",1,null,["y"]], "obj":{"k":1}}}"#
+            ),
+            (
+                "m".to_owned(),
+                vec![
+                    "alpha: 7".to_owned(),
+                    "config.query: bad".to_owned(),
+                    "empty: ".to_owned(),
+                    r#"mixed: x | 1 | null | ["y"]"#.to_owned(),
+                    "null: null".to_owned(),
+                    r#"obj: {"k":1}"#.to_owned(),
+                    "title: a | b".to_owned(),
+                ]
+            )
+        );
+        for errors in ["[]", r#"["a"]"#, r#""x""#, "null", "7", "true"] {
+            let body = format!(r#"{{"errors":{errors}}}"#);
+            assert_eq!(said(&body), (String::new(), Vec::new()), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_that_is_not_json_is_described() {
+        for body in [
+            "",
+            "<html><title>Bad gateway</title></html>",
+            r#"{"message":"m"} x"#,
+        ] {
+            let (message, errors) = message_of(&answer(502, body));
+            assert!(!message.is_empty(), "{body}");
+            assert!(errors.is_empty(), "{body}");
+        }
+        assert!(
+            message_of(&answer(502, ""))
+                .0
+                .starts_with("HTTP 502 with an empty body")
+        );
+    }
+
+    #[test]
+    fn the_version_is_a_text_from_6_3_and_what_else_is_shown_as_it_is() {
+        let json = |text: &str| serde_json::from_str::<Json>(text).unwrap();
+        for (raw, expected) in [
+            (r#""6.3.0""#, Ok(Version(6, 3, 0))),
+            (r#""7.0.1+abc""#, Ok(Version(7, 0, 1))),
+            (r#""6.2.9""#, Err(r#""6.2.9""#)),
+            (r#""soon""#, Err(r#""soon""#)),
+            (r#""""#, Err(r#""""#)),
+            ("7", Err("7")),
+            ("6.3", Err("6.3")),
+            ("true", Err("true")),
+            (r#"["6.3.0"]"#, Err(r#"["6.3.0"]"#)),
+            (r#"{"a":"6.3.0"}"#, Err(r#"{"a":"6.3.0"}"#)),
+        ] {
+            assert_eq!(
+                supported_version(Some(&json(raw))),
+                expected.map_err(str::to_owned),
+                "{raw}"
+            );
+        }
+        assert_eq!(supported_version(None), Err("no version".to_owned()));
     }
 
     fn api(method: &str, status: u16, message: &str) -> ApiError {
