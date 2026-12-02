@@ -813,7 +813,7 @@ fn literal_true_actions_refuse_false() {
     let (_, refused) = read(&block(
         &json!({"detection": process(), "actions": {"isolate": false}}),
     ));
-    assert_eq!(refused[0].message, "Input should be true");
+    assert_eq!(refused[0].message, "expected true");
     assert_eq!(
         refused[0].context.get("expected").map(String::as_str),
         Some("true")

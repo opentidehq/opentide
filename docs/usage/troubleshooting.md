@@ -372,9 +372,9 @@ opentide --json validate
 
 `metadata.schema` must be a registered identifier such as `rule::1.0` or `rule::1.1`. A typo (`rule:1.0`, `rule::1`, `rules::1.0`) means no model matches. Fix the value; the valid identifiers are `threat::1.0`, `objective::1.0`, `rule::1.0`, and `rule::1.1`. `metadata.reviewed` is valid only on `rule::1.1`. A `schema_missing` issue means the file has no `metadata.schema` at all: add the identifier the object follows, because opentide does not assume the newest revision. See [Schema revision](./concepts/schema-revision.md).
 
-### Threat `impact` / `leverage`: `Input should be a valid string`, `must be a YAML list`, or `packs several vocabulary names`
+### Threat `impact` / `leverage`: `expected a string`, `must be a YAML list`, or `packs several vocabulary names`
 
-`threat::1.0` makes `threat.impact` and `threat.leverage` non-empty lists of vocabulary names. Up to **0.4.0** the engine typed them as single strings, so a threat written to the spec failed with `Input should be a valid string`. **0.5.0** follows the spec: a single string fails with `must be a YAML list of … vocabulary names` (plus `list each name in '…' as its own item` when it joins several with `;`), and a list item that joins several names fails with `packs several vocabulary names into one string`. Give every name its own list item, and keep all of them — do not shorten a packed value to its first name:
+`threat::1.0` makes `threat.impact` and `threat.leverage` non-empty lists of vocabulary names. Up to **0.4.0** the engine typed them as single strings, so a threat written to the spec failed with `expected a string`. **0.5.0** follows the spec: a single string fails with `must be a YAML list of … vocabulary names` (plus `list each name in '…' as its own item` when it joins several with `;`), and a list item that joins several names fails with `packs several vocabulary names into one string`. Give every name its own list item, and keep all of them — do not shorten a packed value to its first name:
 
 ```yaml
 threat:

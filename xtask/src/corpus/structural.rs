@@ -406,7 +406,7 @@ mod tests {
             [json!({
                 "code": "schema_validation",
                 "field_path": ["description"],
-                "message": "Field required",
+                "message": "missing required field",
                 "line": 1,
                 "column": 1,
                 "end_line": 1,
@@ -508,7 +508,7 @@ mod tests {
         );
         let report = json!({"report": {"issues": [
             {"path": "objects/rules/r.yaml", "code": "schema_validation", "field_path": ["configurations", "sysdig"], "message": "m"},
-            {"path": "objects/rules/r.yaml", "code": "schema_validation", "field_path": ["description"], "message": "Field required"},
+            {"path": "objects/rules/r.yaml", "code": "schema_validation", "field_path": ["description"], "message": "missing required field"},
         ]}});
         let found = oracle_findings(&report, "objects/rules/r.yaml");
         assert_eq!(found.len(), 2);

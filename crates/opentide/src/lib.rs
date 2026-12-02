@@ -47,8 +47,6 @@
 //! | `lsp` | no | `lsp`: the language server, on stdio or one message at a time |
 //! | `connectors` | no | [`connectors`]: the tenants a workspace configures ([`Workspace::tenants`]), and on each a query run, a live query check and a rule deploy (async, on tokio); implies `compile` |
 //! | `plugins` | no | [`plugins`]: the platform plugin host a binding embeds to add platforms (the connectors' traits, [`plugins::set_host`]); implies `connectors`, not the command line |
-//! | `python` | no | [`python`]: the Tide models as Python classes ([`python::register`]); brings PyO3 |
-//! | `stubs` | no | PyO3 introspection behind `python`, for `cargo xtask stubs` |
 //!
 //! `queries` is a default feature: [`ValidateOptions::default`] asks for the
 //! queries check, so a program that validates with the default options needs the
@@ -148,9 +146,6 @@ pub mod error;
 
 #[cfg(feature = "schema")]
 pub mod models;
-
-#[cfg(feature = "python")]
-pub mod python;
 
 #[cfg(feature = "analysis")]
 pub mod analysis;

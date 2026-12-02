@@ -14,14 +14,16 @@ there, then imports its submodule `sdk`. [`README.md`](README.md) describes the 
 | `src/lib.rs` | The module `_native`: the engine's functions behind `opentide.analysis` (`analyze_query`, `highlight`, `describe_code`, `language_for_path`), the command line's entry point (`cli_main`), the submodules |
 | `src/sdk.rs` | `opentide._native.sdk` (UC-5.2, #837): the facade's `Workspace` and `run_json`, one to one, documents as JSON text; `SdkError(code, message, detail)` |
 | `src/sdk/tenants.rs` | The facade's tenant operations (`connectors`, UC-5.2b): `TenantConfig`, `Connection` (`open`; `query`, `validate_query` and `deploy` as awaitables through pyo3-async-runtimes, on a tokio runtime started on the first operation, without the GIL), `Canceller`, `platforms`, `capabilities` |
+| `src/models/` | `opentide._native.models` (UC-1.9, #815; [ADR 0018](../../docs/internal/adr/0018-python-binding-outside-the-model-crate.md)): the Tide models as frozen `#[pyclass]` wrappers around `Arc<opentide-schema type>`. `generated.rs` is written by `cargo xtask codegen` (one `py_model!` row per class, from the model derive's `Model::CLASS`/`FIELDS`/`FIELD_TYPES`; never by hand), `methods.rs` is the one macro every class shares (`model_validate`, `model_dump`, `model_copy`, `model_json_schema`, `__hash__`, `__repr__`, pickling, `schema` aliases), `lift.rs` (`Lift`: the field types as the values PyO3 converts, `Plain` for literal enums and unions of scalars, the unions with a model member), `read.rs` (the Python value as a node tree, serde and nodes as Python values), `errors.rs` (`ValidationError`), `error_types.rs` (`sdk_error_type`: the engine's error codes as the pydantic-core names `errors()` reports) |
 | `src/plugins.rs` | The platform plugin host (UC-4.5, #835), installed at module init: `opentide.plugins._discover()` and `_invoke()` behind the connectors' traits, JSON text across, the GIL taken on a blocking thread for the plugin call alone |
 
 ## Place
 
 bindings (`xtask/layers.toml`, `may_depend_on = ["opentide"]`): from the workspace it depends
-on the facade `opentide` alone (D-5, ADR 0005, UC-5.1 #836): `opentide::analysis` (the engine
+on the facade `opentide` (D-5, ADR 0005, UC-5.1 #836) and on `opentide-schema`, whose models its
+classes wrap (`also_may_depend_on`, ADR 0018): `opentide::analysis` (the engine
 behind `opentide.analysis`), `opentide::cli` (`cli_main`, which the console script runs),
-`opentide::python` (the models), the facade's `Workspace` and tenant operations (`sdk`, UC-5.2)
+the facade's `Workspace` and tenant operations (`sdk`, UC-5.2)
 and `opentide::plugins` (the plugin host, UC-4.5). Outside it: pyo3, pyo3-async-runtimes and
 tokio (the tenant operations as awaitables) and serde. Nothing depends on it. What the binding
 needs goes into the facade's API first. It inherits the workspace lints, `unsafe_code =
@@ -34,7 +36,7 @@ needs goes into the facade's API first. It inherits the workspace lints, `unsafe
 - abi3 from CPython 3.11 (`abi3-py311`): one wheel per platform; no API outside the stable ABI.
 - The stub `src/opentide/_native/__init__.pyi` matches the module: update it with every change to
   `src/lib.rs` (ty checks the Python side against it). The submodule `models`
-  (`opentide-schema`'s classes, UC-1.9, ADR 0011) has a generated stub,
+  (the classes of `src/models/`, UC-1.9, ADR 0011, ADR 0018) has a generated stub,
   `src/opentide/_native/models.pyi`: `cargo xtask stubs` rewrites it, never by hand. So does the
   submodule `sdk`'s, `src/opentide/_native/sdk.pyi` (UC-5.2b): run `cargo xtask stubs` after a
   change to `src/sdk.rs` or `src/sdk/`; `tests/test_sdk/test_stubs.py` holds it to the module's
@@ -52,6 +54,8 @@ needs goes into the facade's API first. It inherits the workspace lints, `unsafe
 
 ```bash
 cargo nextest run --profile fast -p opentide-native     # the binding's unit tests
+cargo xtask codegen --check                              # models/generated.rs is current
+uv run pytest tests/test_models -q --no-cov              # the classes, from Python
 uv sync --group dev                                      # rebuild _native into src/opentide/
 uv run pytest tests/test_sdk -q --no-cov
 ```

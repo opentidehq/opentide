@@ -35,17 +35,6 @@ use crate::revision::revisions;
 )]
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, hash, module = "opentide_schema")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct SampleExample {
     /// Example description, not empty.
     #[schemars(extend("tide.template.multiline" = true))]
@@ -99,17 +88,6 @@ revisions! {
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
     #[serde(deny_unknown_fields)]
     #[garde(context(Pins))]
-    #[cfg_attr(
-        feature = "python",
-        pyo3::pyclass(frozen, get_all, eq, hash, module = "opentide_schema")
-    )]
-    #[cfg_attr(
-        feature = "python",
-        expect(
-            clippy::unsafe_derive_deserialize,
-            reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-        )
-    )]
     pub struct SampleV1_0 {
         @0,
         /// Implementation effort, from 1 to 10.
@@ -124,17 +102,6 @@ revisions! {
     #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
     #[serde(deny_unknown_fields)]
     #[garde(context(Pins))]
-    #[cfg_attr(
-        feature = "python",
-        pyo3::pyclass(frozen, get_all, eq, hash, module = "opentide_schema")
-    )]
-    #[cfg_attr(
-        feature = "python",
-        expect(
-            clippy::unsafe_derive_deserialize,
-            reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-        )
-    )]
     pub struct SampleV1_1 {
         @0,
         /// Implementation effort, from 1 to 10; templates write it.
