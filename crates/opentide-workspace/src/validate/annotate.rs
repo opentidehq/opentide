@@ -512,10 +512,7 @@ fn annotate_one(
                 notes.extend(parse_notes);
             }
         } else if !diagnostic.field_path.is_empty() {
-            let at_key = (diagnostic.code == "schema_validation"
-                && diagnostic
-                    .message
-                    .starts_with("Extra inputs are not permitted"))
+            let at_key = (diagnostic.code == "schema_validation" && diagnostic.unknown_key)
                 // A configuration key nobody reads: the key is the fault.
                 || (diagnostic.code == "unknown_key"
                     && diagnostic.object_type == "configuration");

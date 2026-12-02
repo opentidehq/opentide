@@ -281,6 +281,11 @@ pub struct Diagnostic {
     /// them.
     #[serde(skip)]
     pub codes: Vec<String>,
+    /// Whether the finding is about a key the model does not declare
+    /// ([`opentide_schema::ErrorKind::UnknownKey`]): the frame points at the
+    /// key, not at its value. Not in the JSON.
+    #[serde(skip)]
+    pub unknown_key: bool,
 }
 
 impl Diagnostic {
@@ -308,6 +313,7 @@ impl Diagnostic {
             notes: Vec::new(),
             headline: None,
             codes: Vec::new(),
+            unknown_key: false,
         }
     }
 

@@ -714,6 +714,7 @@ fn schema_issue(error: &SchemaError, subject: &Subject<'_>, graph: &Graph<'_>) -
         diagnostic = diagnostic.with("expected", yaml_spelling(expected));
     }
     diagnostic.yaml_line = error.yaml_line;
+    diagnostic.unknown_key = error.kind == opentide_schema::ErrorKind::UnknownKey;
     diagnostic.codes = error.codes.iter().map(|code| (*code).to_owned()).collect();
     diagnostic
 }

@@ -2051,6 +2051,15 @@ mod validate {
                 .any(|d| d.field_path == place(&["configurations", "acme"])),
             "an unknown platform's block is an extra key without a plugin"
         );
+        let extra = without
+            .report
+            .issues
+            .iter()
+            .find(|d| d.field_path == place(&["configurations", "acme"]))
+            .expect("the unknown block is reported");
+        // The frame points at the key because the finding says it is about
+        // a key, not because of its wording.
+        assert!(extra.unknown_key);
         let with = run(
             &fs,
             &Options {
