@@ -3,13 +3,12 @@
 
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer};
 use opentide_connectors::deploy::BuildError;
-use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_connectors::google_secops::auth::{CREDENTIALS_MISSING, TENANT_UNAUTHORIZED};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
     operation_of,
 };
 
@@ -72,26 +71,29 @@ impl Sender<'_, '_> {
                 return Ok(());
             }
         }
-        for (rule, action) in planned {
-            connection.rule_begins();
-            if self.google_secops_rule(&connection, batch, rule, &action, deployer, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            platform,
+            &tenant,
+            &connection,
+            deployer,
+            planned,
+            log,
+            false,
+            &mut |sender, _, log, (rule, action)| {
+                sender.google_secops_prepare(batch, rule, action, log)
+            },
+        )
     }
 
-    /// One Google SecOps rule: compiled, sent, and its result logged. `true`
-    /// when the tenant failed and the rest of its rules are left out.
-    fn google_secops_rule(
+    /// One Google SecOps rule's request: the payload compiled. The rule is
+    /// reported when it has none.
+    fn google_secops_prepare(
         &mut self,
-        connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        deployer: &dyn Deployer,
         log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
+    ) -> Result<Prep, Raised> {
         let platform = PlatformId::GoogleSecops.as_str();
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
@@ -99,13 +101,13 @@ impl Sender<'_, '_> {
             Ok(strategy) => strategy,
             Err(raised) => {
                 self.close(log, result, Err(raised))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
         // The plan's payload: the text, and the run state, run
         // frequency and sections the deploy reads beside it. The dry run's
         // compile ([`Compiler`]), so it shows this payload.
-        let mut request = match opentide_connectors::deploy::google_secops_request(
+        let request = match opentide_connectors::deploy::google_secops_request(
             self.compile,
             rule,
             action,
@@ -128,38 +130,26 @@ impl Sender<'_, '_> {
                 };
                 self.rule_error(&mut result, &format!("compile_failed: {reason}"));
                 log.finished(result);
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
-        let recreate_refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
+        let refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
         let (_, stored) = operation_of(action, strategy);
-        if let Some(refusal) = &recreate_refusal {
-            request = request
-                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
-        }
-        let context = self.context(connection);
-        let sent = self
-            .block(async { Ok(deployer.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error)));
-        let refusal = recreate_refusal
-            .as_ref()
-            .map(|refusal| DeployFailure::new(refusal.code, refusal.message.clone()));
-        let plan = Plan {
-            stored,
-            keeps: keeps(PlatformId::GoogleSecops),
-            refusal: refusal.as_ref(),
+        let request = match &refusal {
+            Some(refusal) => {
+                request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
+            }
+            None => request,
+        };
+        Ok(Prep::Send(Box::new(Outgoing {
+            result,
+            request,
+            stored: stored.map(str::to_owned),
+            refusal,
             absent_on_not_found: false,
-        };
-        let at = At {
-            platform: PlatformId::GoogleSecops.as_str(),
-            verb: "",
-            rule,
-            tenant: &tenant,
-            connection,
-            refusal: recreate_refusal.as_ref(),
             names_rule: true,
-        };
-        self.finish_rule(&at, result, sent, &plan, log)
+            verb: "",
+        })))
     }
 
     /// A Google SecOps tenant no rule can deploy to: its

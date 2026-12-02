@@ -4,12 +4,11 @@
 
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::{DeployError, DeployOutcome, Deployer, Operation};
-use opentide_connectors::deploy::outcome::{IdKind, Keeps, Plan};
+use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
 
 use super::{
-    At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, action_verb,
-    raised,
+    Batch, Connection, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, Stops,
+    action_verb, raised,
 };
 
 impl Sender<'_, '_> {
@@ -52,62 +51,71 @@ impl Sender<'_, '_> {
         let Some(connection) = self.open_or_fail(platform, batch, log, deployer)? else {
             return Ok(());
         };
-        for (rule, action) in planned {
-            let tenant = batch.tenant.name.as_str();
-            let result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
-            connection.rule_begins();
-            let attempt = self.plugin_send(deployer, platform, &connection, rule, &action);
-            let (ended, stored) = match attempt {
-                Ok(sent) => sent,
-                Err(raised) => {
-                    let outcome = Err(raised);
-                    if self.raised_before_any_rule(&connection, platform, tenant, log, &outcome) {
-                        break;
-                    }
-                    if let Err(raised) = self.close(log, result, outcome) {
-                        self.tenant_failed(platform, tenant, log, raised, true)?;
-                        break;
-                    }
-                    continue;
-                }
-            };
-            // A plugin's id is text, and a create must give one.
-            let plan = Plan {
-                stored,
-                keeps: Keeps {
-                    id: IdKind::Text,
-                    gone_without_id: false,
-                },
-                refusal: None,
-                absent_on_not_found: false,
-            };
-            let at = At {
-                platform,
-                verb: action_verb(&action),
-                rule,
-                tenant,
-                connection: &connection,
-                refusal: None,
-                names_rule: false,
-            };
-            if self.finish_rule(&at, result, ended, &plan, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            platform,
+            &batch.tenant.name,
+            &connection,
+            deployer,
+            planned,
+            log,
+            false,
+            &mut |sender, connection, log, (rule, action)| {
+                sender.plugin_prepare(platform, connection, batch, rule, action, log)
+            },
+        )
     }
 
     /// One rule on a plugin's tenant: the request the plugin receives (its
-    /// `body` the rule, its block for the platform, and the stored id), sent;
-    /// how the deploy ended, and the id the state held.
-    fn plugin_send<'p>(
+    /// `body` the rule, its block for the platform, and the stored id). The
+    /// rule is reported when it has none.
+    fn plugin_prepare(
         &mut self,
-        deployer: &dyn Deployer,
         platform: &str,
         connection: &Connection,
+        batch: &Batch,
+        rule: &opentide_compile::Rule,
+        action: &Planned,
+        log: &mut DeployLog<'_>,
+    ) -> Result<Prep, Raised> {
+        let tenant = batch.tenant.name.as_str();
+        let result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
+        match self.plugin_request(platform, rule, action) {
+            Ok((request, stored)) => {
+                // The plugin sends from Python, outside the tenant's client:
+                // what it sent and what the tenant took cannot be counted, so
+                // from its first call the tenant may have taken a rule.
+                connection.sends_elsewhere();
+                Ok(Prep::Send(Box::new(Outgoing {
+                    result,
+                    request,
+                    stored: stored.map(str::to_owned),
+                    refusal: None,
+                    absent_on_not_found: false,
+                    names_rule: false,
+                    verb: action_verb(action),
+                })))
+            }
+            Err(raised) => {
+                let outcome = Err(raised);
+                if self.raised_before_any_rule(connection, platform, tenant, log, &outcome) {
+                    return Ok(Prep::Stop);
+                }
+                if let Err(raised) = self.close(log, result, outcome) {
+                    self.tenant_failed(platform, tenant, log, raised, true)?;
+                    return Ok(Prep::Stop);
+                }
+                Ok(Prep::Next)
+            }
+        }
+    }
+
+    /// The request the plugin receives for a rule, and the id state held.
+    fn plugin_request<'p>(
+        &self,
+        platform: &str,
         rule: &opentide_compile::Rule,
         action: &'p Planned,
-    ) -> Result<(Result<DeployOutcome, DeployError>, Option<&'p str>), Raised> {
+    ) -> Result<(DeployRequest, Option<&'p str>), Raised> {
         let disables = self.strategy_of(rule, platform)? == StatusStrategy::Disablement;
         let (operation, stored) = match action {
             Planned::Create => (Operation::Create, None),
@@ -115,23 +123,10 @@ impl Sender<'_, '_> {
             Planned::Update(id) => (Operation::Update, Some(id.as_str())),
             Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
         };
-        let request =
-            opentide_connectors::deploy::plugin_request(rule, platform, operation, stored);
-        let context = self.context(connection);
-        // The plugin sends from Python, outside the tenant's client: what it
-        // sent and what the tenant took cannot be counted, so from its first
-        // call the tenant may have taken a rule.
-        connection.sends_elsewhere();
-        let ended = self
-            .block(async { Ok(deployer.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error)))
-            // State follows the operation asked for: a plugin sets the one it
-            // answers with, and may set another.
-            .map(|mut done| {
-                done.operation = operation;
-                done
-            });
-        Ok((ended, stored))
+        Ok((
+            opentide_connectors::deploy::plugin_request(rule, platform, operation, stored),
+            stored,
+        ))
     }
 }
 

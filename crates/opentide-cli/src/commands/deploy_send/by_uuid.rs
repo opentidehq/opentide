@@ -6,12 +6,12 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
     DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext,
 };
-use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_connectors::deploy::{self, BuildError};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    At, Batch, Connection, DeployLog, Raised, RuleResult, Sender, TENANTS_AT_ONCE, unset_variable,
+    Batch, Connection, DeployLog, Outgoing, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    unset_variable,
 };
 
 impl Sender<'_, '_> {
@@ -51,82 +51,90 @@ impl Sender<'_, '_> {
         let Some(connection) = self.open_or_fail(platform, batch, log, deployer)? else {
             return Ok(());
         };
-        for sent in &batch.rules {
-            let rule = &sent.rule;
-            // A HarfangLab tenant takes both kinds: each rule goes to the
-            // endpoint of its own block's kind.
-            if PlatformId::parse(platform) == Some(PlatformId::Harfanglab) {
-                let block = rule.block(platform);
-                if block.is_none() {
-                    tracing::warn!(
-                        detail = rule.name.as_str(),
-                        "skipping_rule_no_harfanglab_config"
-                    );
-                    log.skipped(
-                        platform,
-                        &tenant,
-                        &rule.uuid,
-                        &rule.name,
-                        "no HarfangLab configuration",
-                    );
-                    continue;
-                }
-                if opentide_compile::harfanglab::Kind::of(rule).is_none() {
-                    log.skipped(
-                        platform,
-                        &tenant,
-                        &rule.uuid,
-                        &rule.name,
-                        "neither a sigma nor a yara rule",
-                    );
-                    continue;
-                }
+        self.run_tenant(
+            platform,
+            &tenant,
+            &connection,
+            deployer,
+            batch.rules.iter().map(|sent| &sent.rule),
+            log,
+            false,
+            &mut |sender, connection, log, rule| {
+                sender.by_uuid_prepare(platform, connection, batch, rule, log)
+            },
+        )
+    }
+
+    /// One by-uuid rule's request, and the rule reported when it has none
+    /// (skipped, compiles to nothing, or does not build).
+    fn by_uuid_prepare(
+        &mut self,
+        platform: &str,
+        connection: &Connection,
+        batch: &Batch,
+        rule: &opentide_compile::Rule,
+        log: &mut DeployLog<'_>,
+    ) -> Result<Prep, Raised> {
+        let tenant = batch.tenant.name.clone();
+        // A HarfangLab tenant takes both kinds: each rule goes to the
+        // endpoint of its own block's kind.
+        if PlatformId::parse(platform) == Some(PlatformId::Harfanglab) {
+            if rule.block(platform).is_none() {
+                tracing::warn!(
+                    detail = rule.name.as_str(),
+                    "skipping_rule_no_harfanglab_config"
+                );
+                log.skipped(
+                    platform,
+                    &tenant,
+                    &rule.uuid,
+                    &rule.name,
+                    "no HarfangLab configuration",
+                );
+                return Ok(Prep::Next);
             }
-            let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
-            connection.rule_begins();
-            let prepared = self.by_uuid_send(platform, &connection, batch, rule);
-            let (ended, id, deletion) = match prepared {
-                Ok(Some(sent)) => sent,
-                // A rule that compiles to nothing to send.
-                Ok(None) => {
-                    log.finished(result);
-                    continue;
-                }
-                Err(raised) => {
-                    let outcome = Err(raised);
-                    if self.raised_before_any_rule(&connection, platform, &tenant, log, &outcome) {
-                        break;
-                    }
-                    if let Err(raised) = self.close(log, result, outcome) {
-                        self.tenant_failed(platform, &tenant, log, raised, true)?;
-                        break;
-                    }
-                    continue;
-                }
-            };
-            // Nothing is kept in deployment state; a deletion Defender
-            // answers `404` to is not "already gone": a rule opentide 1.0.0
-            // ended under the bare uuid may still run there (#1886).
-            let plan = Plan {
-                stored: None,
-                keeps: keeps(id),
-                refusal: None,
-                absent_on_not_found: id == PlatformId::MicrosoftDefender && deletion,
-            };
-            let at = At {
-                platform: id.as_str(),
-                verb: "",
-                rule,
-                tenant: &tenant,
-                connection: &connection,
-                refusal: None,
-                names_rule: false,
-            };
-            if self.finish_rule(&at, result, ended, &plan, log)? {
-                break;
+            if opentide_compile::harfanglab::Kind::of(rule).is_none() {
+                log.skipped(
+                    platform,
+                    &tenant,
+                    &rule.uuid,
+                    &rule.name,
+                    "neither a sigma nor a yara rule",
+                );
+                return Ok(Prep::Next);
             }
         }
-        Ok(())
+        let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
+        match self.by_uuid_request(platform, connection, batch, rule) {
+            // Nothing is kept in deployment state; a deletion Defender answers
+            // `404` to is not "already gone": a rule opentide 1.0.0 deployed
+            // under the bare uuid may still run there (#1886).
+            Ok(Some((request, id, deletion))) => Ok(Prep::Send(Box::new(Outgoing {
+                result,
+                request,
+                stored: None,
+                refusal: None,
+                absent_on_not_found: id == PlatformId::MicrosoftDefender && deletion,
+                names_rule: false,
+                verb: "",
+            }))),
+            // A rule that compiles to nothing to send.
+            Ok(None) => {
+                log.finished(result);
+                Ok(Prep::Next)
+            }
+            Err(raised) => {
+                let outcome = Err(raised);
+                if self.raised_before_any_rule(connection, platform, &tenant, log, &outcome) {
+                    return Ok(Prep::Stop);
+                }
+                if let Err(raised) = self.close(log, result, outcome) {
+                    self.tenant_failed(platform, &tenant, log, raised, true)?;
+                    return Ok(Prep::Stop);
+                }
+                Ok(Prep::Next)
+            }
+        }
     }
 
     /// The request a Sentinel rule sends: the compiled analytic rule, or its
@@ -196,7 +204,7 @@ impl Sender<'_, '_> {
     }
 
     /// The request a Carbon Black Cloud rule sends: its report, retired when
-    /// it is not ended; `None` when the rule compiles to no report.
+    /// it is not deployed; `None` when the rule compiles to no report.
     fn carbon_black_request(
         &self,
         connection: &Connection,
@@ -244,16 +252,16 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// A by-uuid rule's request, built and sent: how the deploy ended, the
-    /// platform and whether the rule is deleted. `None` when the rule
-    /// compiles to nothing to send (Carbon Black Cloud).
-    fn by_uuid_send(
+    /// A by-uuid rule's request, built: the platform and whether the rule is
+    /// deleted. `None` when the rule compiles to nothing to send (Carbon
+    /// Black Cloud).
+    fn by_uuid_request(
         &mut self,
         platform: &str,
         connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
-    ) -> Result<Option<Sent>, Raised> {
+    ) -> Result<Option<Built>, Raised> {
         let strategy = self.strategy_of(rule, platform)?;
         let deletion = strategy == StatusStrategy::Deletion;
         let id = by_uuid_platform(platform)?;
@@ -273,12 +281,9 @@ impl Sender<'_, '_> {
             // `by_uuid_platform` returns only the five above.
             _ => return Err(not_by_uuid(platform)),
         };
-        let deployer = self.deployer(platform)?;
-        let context = self.context(connection);
-        let ended = self
-            .block(async { Ok(deployer.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error)));
-        Ok(Some((ended, id, deletion)))
+        // The engine is found once the request is built, as before.
+        self.deployer(platform)?;
+        Ok(Some((request, id, deletion)))
     }
 }
 
@@ -348,9 +353,8 @@ impl Deployer for NoOpen {
     }
 }
 
-/// A by-uuid rule sent: how the deploy ended, the platform and whether the
-/// rule is deleted.
-type Sent = (Result<DeployOutcome, DeployError>, PlatformId, bool);
+/// A by-uuid rule's request, the platform and whether the rule is deleted.
+type Built = (DeployRequest, PlatformId, bool);
 
 #[cfg(test)]
 mod tests {

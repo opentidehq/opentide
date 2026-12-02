@@ -2,8 +2,6 @@
 //! rules of `--platform datadog`.
 
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer, TenantContext};
-use opentide_connectors::deploy::outcome::{Plan, keeps};
-use opentide_schema::platforms::PlatformId;
 
 use super::{
     Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
@@ -81,9 +79,7 @@ impl Sender<'_, '_> {
             planned,
             log,
             false,
-            &mut |sender, _, log, (rule, action)| {
-                sender.datadog_prepare(batch, rule, action, log)
-            },
+            &mut |sender, _, log, (rule, action)| sender.datadog_prepare(batch, rule, action, log),
         )
     }
 
@@ -125,8 +121,9 @@ impl Sender<'_, '_> {
         let refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
         let (_, stored) = operation_of(action, strategy);
         let request = match &refusal {
-            Some(refusal) => request
-                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone())),
+            Some(refusal) => {
+                request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
+            }
             None => request,
         };
         Ok(Prep::Send(Box::new(Outgoing {

@@ -25,11 +25,10 @@ use super::interrupt::watched;
 use indexmap::IndexMap;
 use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{DeployError, DeployOutcome, Deployer, TenantContext};
+use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::deploy::driver::{StateEffect, StateTarget, apply_state};
 use opentide_connectors::deploy::outcome::StateChange;
-use opentide_connectors::deploy::outcome::{Plan, keeps};
 use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
@@ -68,8 +67,8 @@ mod results;
 mod retire;
 mod routing;
 mod sending;
-mod tenant;
 mod sysdig;
+mod tenant;
 
 use ending::{Ran, ending, stopped_by};
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
@@ -80,9 +79,9 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
-use tenant::{Outgoing, Prep, Prepare2, Ruled};
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
+use tenant::{Outgoing, Prep};
 
 /// The command path.
 pub const COMMAND: &str = "deploy";
@@ -767,16 +766,6 @@ enum StatePlatform {
     Crowdstrike,
 }
 
-impl StatePlatform {
-    /// The platform it is.
-    const fn id(self) -> PlatformId {
-        match self {
-            Self::SentinelOne => PlatformId::SentinelOne,
-            Self::Crowdstrike => PlatformId::Crowdstrike,
-        }
-    }
-}
-
 use opentide_compile::state_plan::Planned;
 
 impl<'c> Sender<'_, 'c> {
@@ -1341,75 +1330,78 @@ impl<'c> Sender<'_, 'c> {
         let Some(connection) = self.open_or_fail(platform, batch, log, deployer)? else {
             return Ok(());
         };
-        let cancel = self.cancel.clone();
-        let context = TenantContext {
-            tenant: &connection.tenant,
-            http: &connection.http,
-            cancel: &cancel,
-        };
-        for (rule, action) in planned {
-            let tenant = batch.tenant.name.as_str();
-            let result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
-            connection.rule_begins();
-            let attempt = self.state_send(kind, &batch.table, context, deployer, rule, &action);
-            let ended = match attempt {
-                Ok(ended) => ended,
-                Err(raised) => {
-                    let outcome = Err(raised);
-                    if self.raised_before_any_rule(&connection, platform, tenant, log, &outcome) {
-                        break;
-                    }
-                    if let Err(raised) = self.close(log, result, outcome) {
-                        self.tenant_failed(platform, tenant, log, raised, true)?;
-                        break;
-                    }
-                    continue;
-                }
-            };
-            let stored = match &action {
-                Planned::Create => None,
-                Planned::Update(id) | Planned::Delete(id) => Some(id.as_str()),
-            };
-            let plan = Plan {
-                stored,
-                keeps: keeps(kind.id()),
-                refusal: None,
-                absent_on_not_found: false,
-            };
-            let at = At {
-                platform,
-                verb: action_verb(&action),
-                rule,
-                tenant,
-                connection: &connection,
-                refusal: None,
-                names_rule: false,
-            };
-            if self.finish_rule(&at, result, ended, &plan, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            platform,
+            &batch.tenant.name,
+            &connection,
+            deployer,
+            planned,
+            log,
+            false,
+            &mut |sender, connection, log, (rule, action)| {
+                sender.state_prepare(kind, platform, batch, connection, rule, action, log)
+            },
+        )
     }
 
-    /// One rule's request, compiled for the tenant and sent through its
-    /// deployer: how the deploy ended. `Err` is a rule that does not compile.
-    fn state_send(
+    /// One rule's request, compiled for the tenant, and the rule reported
+    /// when it has none.
+    fn state_prepare(
         &mut self,
         kind: StatePlatform,
-        table: &opentide_compile::config::Tenant,
-        context: TenantContext<'_>,
-        deployer: &dyn Deployer,
+        platform: &str,
+        batch: &Batch,
+        connection: &Connection,
         rule: &opentide_compile::Rule,
         action: &Planned,
-    ) -> Result<Result<DeployOutcome, DeployError>, Raised> {
+        log: &mut DeployLog<'_>,
+    ) -> Result<Prep, Raised> {
+        let tenant = batch.tenant.name.as_str();
+        let result = RuleResult::new(platform, Some(tenant), &rule.uuid, &rule.name);
+        match self.state_request(kind, &batch.table, &connection.tenant, rule, action) {
+            Ok(request) => Ok(Prep::Send(Box::new(Outgoing {
+                result,
+                request,
+                stored: match action {
+                    Planned::Create => None,
+                    Planned::Update(id) | Planned::Delete(id) => Some(id.clone()),
+                },
+                refusal: None,
+                absent_on_not_found: false,
+                names_rule: false,
+                verb: action_verb(action),
+            }))),
+            Err(raised) => {
+                let outcome = Err(raised);
+                if self.raised_before_any_rule(connection, platform, tenant, log, &outcome) {
+                    return Ok(Prep::Stop);
+                }
+                if let Err(raised) = self.close(log, result, outcome) {
+                    self.tenant_failed(platform, tenant, log, raised, true)?;
+                    return Ok(Prep::Stop);
+                }
+                Ok(Prep::Next)
+            }
+        }
+    }
+
+    /// One rule's request, compiled for the tenant. `Err` is a rule that does
+    /// not compile.
+    fn state_request(
+        &self,
+        kind: StatePlatform,
+        table: &opentide_compile::config::Tenant,
+        tenant: &Tenant,
+        rule: &opentide_compile::Rule,
+        action: &Planned,
+    ) -> Result<opentide_connectors::connector::DeployRequest, Raised> {
         use opentide_compile::compiler::{Compiler, Crowdstrike, SentinelOne};
         let compile_error = |error: opentide_compile::rule::CompileError| {
             Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name))
         };
         // The body the dry run shows in its create or update write.
-        let table = resolved_table(table, context.tenant).map_err(|e| unset_variable(&e))?;
-        let request = match kind {
+        let table = resolved_table(table, tenant).map_err(|e| unset_variable(&e))?;
+        match kind {
             StatePlatform::SentinelOne => {
                 SentinelOne::compile(self.compile, rule, &table).map(|compiled| {
                     opentide_connectors::deploy::sentinel_one_request(
@@ -1429,10 +1421,7 @@ impl<'c> Sender<'_, 'c> {
                 })
             }
         }
-        .map_err(compile_error)?;
-        Ok(self
-            .block(async { Ok(deployer.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error))))
+        .map_err(compile_error)
     }
 }
 

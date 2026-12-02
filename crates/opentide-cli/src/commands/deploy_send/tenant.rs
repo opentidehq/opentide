@@ -4,8 +4,8 @@
 //! rule's request (compile, warnings), waits on the wire with Ctrl-C watched,
 //! and renders how the rule ended.
 
-use opentide_connectors::connector::{DeployError, DeployFailure, DeployOutcome, DeployRequest};
 use opentide_connectors::connector::Deployer;
+use opentide_connectors::connector::{DeployError, DeployFailure, DeployOutcome, DeployRequest};
 use opentide_connectors::deploy::driver::{
     Driven, Flow, Prepare, Prepared, TenantHost, drive_tenant,
 };
@@ -76,12 +76,7 @@ fn keeps_of(platform: &str) -> Keeps {
 
 /// How a sender builds the request of one rule, reporting the rule itself
 /// when it has none.
-pub(super) type Prepare2<'f, 's, 'c, 'l, R> = dyn FnMut(
-        &mut Sender<'s, 'c>,
-        &Connection,
-        &mut DeployLog<'l>,
-        &R,
-    ) -> Result<Prep, Raised>
+pub(super) type Prepare2<'f, 's, 'c, 'l, R> = dyn FnMut(&mut Sender<'s, 'c>, &Connection, &mut DeployLog<'l>, &R) -> Result<Prep, Raised>
     + 'f;
 
 /// One tenant's rules in flight.

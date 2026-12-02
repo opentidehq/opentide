@@ -3,11 +3,10 @@
 
 use opentide_compile::Json as CJson;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{DeployError, DeployRequest, DeployScope};
-use opentide_connectors::deploy::outcome::{Plan, keeps};
+use opentide_connectors::connector::DeployRequest;
 use opentide_schema::platforms::PlatformId;
 
-use super::{At, Batch, Connection, DeployLog, Raised, RuleResult, Sender, TENANTS_AT_ONCE};
+use super::{Batch, DeployLog, Outgoing, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE};
 use crate::json::Json;
 
 impl Sender<'_, '_> {
@@ -35,33 +34,36 @@ impl Sender<'_, '_> {
             ),
             warned_rules: Vec::new(),
         };
-        for sent in &batch.rules {
-            connection.rule_begins();
-            if self.elastic_rule(&connection, batch, &sent.rule, &mut tenant_state, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            PLATFORM,
+            &batch.tenant.name,
+            &connection,
+            deployer,
+            batch.rules.iter().map(|sent| &sent.rule),
+            log,
+            // Whatever scope the connector gave a failed call, it is the
+            // tenant's.
+            true,
+            &mut |sender, _, log, rule| sender.elastic_prepare(batch, rule, &mut tenant_state, log),
+        )
     }
 
-    /// One Elastic rule: screened by its status, compiled, sent, and its
-    /// result logged. `true` when the tenant failed and the rest of its rules
-    /// are left out.
-    fn elastic_rule(
+    /// One Elastic rule's request: screened by its status, then compiled. The
+    /// rule is reported when it has none.
+    fn elastic_prepare(
         &mut self,
-        connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         tenant_state: &mut ElasticTenant,
         log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
+    ) -> Result<Prep, Raised> {
         const PLATFORM: &str = PlatformId::Elastic.as_str();
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
         let Some(raw) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
             result.skip("no Elastic configuration");
             log.finished(result);
-            return Ok(false);
+            return Ok(Prep::Next);
         };
         let status = raw.get("status").map(Json::to_text).unwrap_or_default();
         let strategy = match self.compile.statuses.strategy(&status) {
@@ -69,48 +71,32 @@ impl Sender<'_, '_> {
             Err(error) => {
                 self.rule_error(&mut result, &error.to_string());
                 log.finished(result);
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
         if strategy == StatusStrategy::Inert {
             result.skip(&format!("status {status} is inert"));
             log.finished(result);
-            return Ok(false);
+            return Ok(Prep::Next);
         }
         let request = match self.elastic_request(rule, raw, strategy, tenant_state, batch) {
             Ok(request) => request,
             Err(text) => {
                 self.rule_error(&mut result, &text);
                 log.finished(result);
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
-        let context = self.context(connection);
-        let engine = self.deployer(PLATFORM)?;
-        let deployed = self
-            .block(async { Ok(engine.deploy(context, &request).await) })
-            .unwrap_or_else(|error| {
-                let mut failed = DeployError::from(error);
-                failed.scope = DeployScope::Tenant;
-                Err(failed)
-            });
         // Kibana is addressed by the rule's id: the state keeps none.
-        let plan = Plan {
+        Ok(Prep::Send(Box::new(Outgoing {
+            result,
+            request,
             stored: None,
-            keeps: keeps(PlatformId::Elastic),
             refusal: None,
             absent_on_not_found: false,
-        };
-        let at = At {
-            platform: PlatformId::Elastic.as_str(),
-            verb: "",
-            rule,
-            tenant: &tenant,
-            connection,
-            refusal: None,
             names_rule: false,
-        };
-        self.finish_rule(&at, result, deployed, &plan, log)
+            verb: "",
+        })))
     }
 
     /// The request an Elastic rule sends, compiled for its tenant as the dry

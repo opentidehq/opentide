@@ -10,11 +10,10 @@
 
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{DeployError, DeployOutcome, DeployScope, DeployWarning};
-use opentide_connectors::deploy::driver::{Driven, StateTarget, drive};
-use opentide_connectors::deploy::outcome::{Applied, Plan, RuleOutcome, created_or_updated};
+use opentide_connectors::deploy::driver::Driven;
+use opentide_connectors::deploy::outcome::{Applied, RuleOutcome, created_or_updated};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
-use opentide_workspace::OsFs;
 
 use super::{
     Connection, DeployLog, Raised, RuleResult, Sender, Stops, UNCHANGED, coded_failure,
@@ -751,4 +750,128 @@ fn crowdstrike_raised(error: DeployError, at: &At<'_>) -> Raised {
 /// A plugin's failure as the exception that stops the rule or the run.
 fn plugin_raised_at(error: DeployError, _: &At<'_>) -> Raised {
     scoped(error, |error| super::plugin::plugin_raised(&error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule_with_uuid(uuid: &str) -> opentide_compile::Rule {
+        let yaml = format!("metadata:\n  uuid: {uuid}\nname: R\n");
+        let document = opentide_schema::node::load(&yaml).unwrap();
+        opentide_compile::Rule::new(document.root().unwrap(), None)
+    }
+
+    /// The platforms that report a failure in the row alone and log a tenant
+    /// failure under the one `tenant_deployment_failed`: the by-uuid platforms,
+    /// SentinelOne, CrowdStrike and plugins. Every other platform logs
+    /// `<platform>_tenant_deployment_failed`.
+    #[test]
+    fn the_platforms_that_log_the_one_tenant_event_are_the_by_uuid_state_and_plugin_ones() {
+        let one_event: Vec<&str> = PlatformId::ALL
+            .into_iter()
+            .filter(|id| !rendering(*id).tenant_event_per_platform)
+            .map(PlatformId::as_str)
+            .collect();
+        assert_eq!(
+            one_event,
+            [
+                "sentinel",
+                "microsoft_defender",
+                "splunk",
+                "sentinel_one",
+                "crowdstrike",
+                "harfanglab",
+                "carbon_black_cloud"
+            ]
+        );
+        assert!(!rendering_of("an_acme_plugin").tenant_event_per_platform);
+    }
+
+    #[test]
+    fn a_warning_is_said_not_raised_where_the_table_says_so() {
+        assert!(rendering(PlatformId::Bitdefender).said_is_not_warned);
+        for id in PlatformId::ALL {
+            if id != PlatformId::Bitdefender {
+                assert!(!rendering(id).said_is_not_warned, "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn graylog_logs_the_versions_warning_once_and_a_refused_recreate_as_a_request() {
+        let graylog = rendering(PlatformId::Graylog);
+        assert_eq!(
+            graylog.quiet_warnings,
+            [opentide_connectors::graylog::VERSION_VULNERABLE]
+        );
+        assert_eq!(
+            graylog.refusal_is_request_failure,
+            Some(tenant_codes::GRAYLOG.request_failed)
+        );
+        assert!(matches!(graylog.row, RowText::CodedRule));
+        // Nobody else's refusal is a request failure.
+        for id in PlatformId::ALL {
+            if id != PlatformId::Graylog {
+                assert_eq!(rendering(id).refusal_is_request_failure, None, "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_defender_delete_that_found_no_rule_says_which_rule_and_a_disable_that_did_says_so() {
+        let defender = rendering(PlatformId::MicrosoftDefender);
+        let uuid = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+        let reason = (defender.absent)(&rule_with_uuid(uuid));
+        assert_eq!(
+            reason,
+            format!(
+                "no rule {} on the tenant",
+                opentide_compile::microsoft_defender::rule_id_of(uuid)
+            )
+        );
+        assert_eq!(
+            defender.skips,
+            [(
+                opentide_connectors::microsoft_defender::RULE_ABSENT,
+                "not on the tenant: nothing to disable"
+            )]
+        );
+    }
+
+    #[test]
+    fn the_by_uuid_platforms_log_their_warnings_in_their_own_fields() {
+        assert!(matches!(
+            rendering(PlatformId::Splunk).warning,
+            WarningLine::Name
+        ));
+        assert_eq!(
+            rendering(PlatformId::Splunk).lists_removed,
+            [opentide_connectors::splunk::RENAMED_DELETED]
+        );
+        assert!(matches!(
+            rendering(PlatformId::CarbonBlackCloud).warning,
+            WarningLine::Report
+        ));
+        assert!(matches!(
+            rendering(PlatformId::MicrosoftDefender).warning,
+            WarningLine::Detail
+        ));
+        assert!(matches!(
+            rendering(PlatformId::Sentinel).warning,
+            WarningLine::Silent
+        ));
+        assert!(!rendering(PlatformId::Sentinel).log_events);
+        assert!(!rendering(PlatformId::Sentinel).log_failure);
+    }
+
+    #[test]
+    fn a_plugins_rendering_reads_its_failures_as_its_own_exceptions() {
+        let plugin = rendering_of("acme");
+        assert!(plugin.raiser.is_some());
+        assert!(!plugin.tenant_event_per_platform);
+        // A built-in platform's is its own, never the plugin's.
+        assert!(rendering_of("graylog").raiser.is_none());
+        assert!(rendering_of("sentinel_one").raiser.is_some());
+    }
 }

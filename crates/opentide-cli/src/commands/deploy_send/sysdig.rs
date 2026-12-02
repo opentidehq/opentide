@@ -2,12 +2,11 @@
 //! deploy the rules of `--platform sysdig`.
 
 use opentide_compile::Json as CJson;
-use opentide_connectors::connector::{DeployError, DeployFailure};
-use opentide_connectors::deploy::outcome::{Plan, keeps};
+use opentide_connectors::connector::DeployFailure;
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
     operation_of,
 };
 use crate::json::Json;
@@ -39,26 +38,30 @@ impl Sender<'_, '_> {
                 Some(CJson::Array(items)) => items.iter().map(Json::to_text).collect(),
                 _ => Vec::new(),
             };
-        for (rule, action) in planned {
-            connection.rule_begins();
-            if self.sysdig_rule(&connection, batch, rule, &action, &tenant_policies, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            PLATFORM,
+            &batch.tenant.name,
+            &connection,
+            deployer,
+            planned,
+            log,
+            false,
+            &mut |sender, _, log, (rule, action)| {
+                sender.sysdig_prepare(batch, rule, action, &tenant_policies, log)
+            },
+        )
     }
 
-    /// One Sysdig rule: compiled, sent, and its result logged. `true` when
-    /// the tenant failed and the rest of its rules are left out.
-    fn sysdig_rule(
+    /// One Sysdig rule's request: compiled for the tenant, with its runtime
+    /// policies. The rule is reported when it has none.
+    fn sysdig_prepare(
         &mut self,
-        connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
         tenant_policies: &[String],
         log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
+    ) -> Result<Prep, Raised> {
         const PLATFORM: &str = PlatformId::Sysdig.as_str();
         let tenant = batch.tenant.name.clone();
         let result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
@@ -80,39 +83,25 @@ impl Sender<'_, '_> {
             (Ok(strategy), Ok(request)) => (strategy, request),
             (Err(raised), _) | (_, Err(raised)) => {
                 self.close(log, result, Err(raised.clone()))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
-        let recreate_refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
+        let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
         let (_, stored) = operation_of(action, strategy);
-        let mut request = request;
-        if let Some(refusal) = &recreate_refusal {
-            request = request
-                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
-        }
-        let context = self.context(connection);
-        let engine = self.deployer(PLATFORM)?;
-        let deployed = self
-            .block(async { Ok(engine.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error)));
-        let refusal = recreate_refusal
-            .as_ref()
-            .map(|refusal| DeployFailure::new(refusal.code, refusal.message.clone()));
-        let plan = Plan {
-            stored,
-            keeps: keeps(PlatformId::Sysdig),
-            refusal: refusal.as_ref(),
+        let request = match &refusal {
+            Some(refusal) => {
+                request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
+            }
+            None => request,
+        };
+        Ok(Prep::Send(Box::new(Outgoing {
+            result,
+            request,
+            stored: stored.map(str::to_owned),
+            refusal,
             absent_on_not_found: false,
-        };
-        let at = At {
-            platform: PlatformId::Sysdig.as_str(),
-            verb: "",
-            rule,
-            tenant: &tenant,
-            connection,
-            refusal: recreate_refusal.as_ref(),
             names_rule: false,
-        };
-        self.finish_rule(&at, result, deployed, &plan, log)
+            verb: "",
+        })))
     }
 }

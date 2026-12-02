@@ -2,12 +2,10 @@
 //! methods that deploy the rules of `--platform exabeam`.
 
 use opentide_connectors::connector::{DeployError, DeployFailure, Deployer, TenantContext};
-use opentide_connectors::deploy::outcome::{Plan, keeps};
-use opentide_schema::platforms::PlatformId;
 
 use super::{
-    At, Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
-    operation_of, raised,
+    Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    operation_of,
 };
 
 impl Sender<'_, '_> {
@@ -74,26 +72,27 @@ impl Sender<'_, '_> {
             return Ok(());
         }
         connection.mark_opened();
-        for (rule, action) in planned {
-            connection.rule_begins();
-            if self.exabeam_rule(&connection, batch, rule, &action, exabeam, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            platform,
+            &tenant,
+            &connection,
+            exabeam,
+            planned,
+            log,
+            false,
+            &mut |sender, _, log, (rule, action)| sender.exabeam_prepare(batch, rule, action, log),
+        )
     }
 
-    /// One Exabeam rule: compiled, sent, and its result logged. `true` when
-    /// the tenant failed and the rest of its rules are left out.
-    fn exabeam_rule(
+    /// One Exabeam rule's request: compiled for the tenant. The rule is
+    /// reported when it has none.
+    fn exabeam_prepare(
         &mut self,
-        connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        exabeam: &dyn Deployer,
         log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
+    ) -> Result<Prep, Raised> {
         let platform = opentide_compile::exabeam::PLATFORM;
         let tenant = batch.tenant.name.clone();
         let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
@@ -101,7 +100,7 @@ impl Sender<'_, '_> {
             Ok(strategy) => strategy,
             Err(raised) => {
                 self.close(log, result, Err(raised))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
         // The dry run's compile ([`Compiler`]), so it shows this body; a delete
@@ -117,38 +116,27 @@ impl Sender<'_, '_> {
             Err(error) => {
                 let raised = Raised::new(format!("Rule {} ({}): {error}", rule.uuid, rule.name));
                 self.close(log, result, Err(raised))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
-        let recreate_refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
+        let refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
         let (_, stored) = operation_of(action, strategy);
-        let mut request = request;
-        if let Some(refusal) = &recreate_refusal {
-            request = request
-                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
-        }
-        let context = self.context(connection);
-        let deployed = self
-            .block(async { Ok(exabeam.deploy(context, &request).await) })
-            .map_err(|error| raised(&error))?;
-        let refusal = recreate_refusal
-            .as_ref()
-            .map(|refusal| DeployFailure::new(refusal.code, refusal.message.clone()));
-        let plan = Plan {
-            stored,
-            keeps: keeps(PlatformId::Exabeam),
-            refusal: refusal.as_ref(),
+        let request = match &refusal {
+            Some(refusal) => {
+                request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
+            }
+            None => request,
+        };
+        Ok(Prep::Send(Box::new(Outgoing {
+            result,
+            request,
+            stored: stored.map(str::to_owned),
+            refusal,
             absent_on_not_found: false,
-        };
-        let at = At {
-            platform: PlatformId::Exabeam.as_str(),
-            verb: "",
-            rule,
-            tenant: &tenant,
-            connection,
-            refusal: recreate_refusal.as_ref(),
+            // The update path's lines name the object; the create path's name
+            // the Exabeam rule (the event carries it); a delete's none.
             names_rule: !matches!(action, Planned::Delete(_)),
-        };
-        self.finish_rule(&at, result, deployed, &plan, log)
+            verb: "",
+        })))
     }
 }
