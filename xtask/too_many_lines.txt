@@ -20,7 +20,6 @@ crates/opentide-cli/src/commands/info.rs run
 crates/opentide-cli/src/commands/lint.rs run
 crates/opentide-cli/src/commands/migrate.rs migrate
 crates/opentide-cli/src/commands/migrate.rs report
-crates/opentide-cli/src/commands/migrate_state.rs migrate
 crates/opentide-cli/src/commands/plugin.rs validate_live
 crates/opentide-cli/src/commands/query.rs payload
 crates/opentide-cli/src/commands/query.rs run

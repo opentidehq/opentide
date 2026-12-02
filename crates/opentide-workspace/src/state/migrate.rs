@@ -444,21 +444,28 @@ pub fn plan(path: &Path, text: &str) -> (RuleIds, Option<String>) {
 /// ([`plan`]). A file that cannot be read, or is not UTF-8, is a `yaml_parse`
 /// failure of its own.
 pub fn plan_file(fs: &dyn FileSystem, path: &Path) -> (RuleIds, Option<String>) {
-    let read = fs
-        .read(path)
-        .map_err(|error| error.to_string())
-        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
-    match read {
+    match read_text(fs, path) {
         Ok(text) => plan(path, &text),
-        Err(error) => {
-            let mut rule = RuleIds::default();
-            rule.fail(
-                "yaml_parse",
-                format!("cannot read {}: {error}", path.display()),
-            );
-            (rule, None)
-        }
+        Err(failure) => (unreadable(path, &failure), None),
     }
+}
+
+/// The text of the rule file `path` read through `fs`, or why it cannot be
+/// (not readable, not UTF-8).
+pub(crate) fn read_text(fs: &dyn FileSystem, path: &Path) -> Result<String, String> {
+    fs.read(path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
+}
+
+/// The failure of a rule file [`read_text`] could not read: `yaml_parse`.
+pub(crate) fn unreadable(path: &Path, reason: &str) -> RuleIds {
+    let mut rule = RuleIds::default();
+    rule.fail(
+        "yaml_parse",
+        format!("cannot read {}: {reason}", path.display()),
+    );
+    rule
 }
 
 /// Loads the shard through `fs` and refuses ids that disagree with it.

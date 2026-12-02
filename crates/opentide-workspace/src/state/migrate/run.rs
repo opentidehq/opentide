@@ -7,7 +7,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{Binding, RuleIds, check_shard, migrated_platform, plan_file};
+use super::{Binding, RuleIds, check_shard, migrated_platform, read_text, unreadable};
 use crate::fs::{EntryKind, FileSystem, WriteError, WriteFs};
 use crate::state::shard::{ExternalId, Shard, StateError};
 
@@ -50,9 +50,10 @@ pub struct Applied {
 
 /// Writes the shard, when an id changed, then the stripped rule *edited* to
 /// `path` through *fs*, the shard first: a crash between the two leaves both
-/// copies, which agree, so the next run strips the rule and succeeds. The
-/// rule's bytes are replaced as they are now, through a temporary file
-/// renamed over it, so a failed write leaves the rule whole.
+/// copies, which agree, so the next run strips the rule and succeeds. The rule
+/// is replaced only while it still holds *planned*, the text *edited* was made
+/// from ([`WriteError::Changed`] otherwise), through a temporary file renamed
+/// over it and flushed with its folder, so a failed write leaves the rule whole.
 ///
 /// # Errors
 ///
@@ -63,6 +64,7 @@ pub fn apply(
     shard: Option<Shard>,
     bindings: &[&Binding],
     path: &Path,
+    planned: &str,
     edited: &str,
 ) -> Result<Applied, ApplyError> {
     let mut applied = Applied {
@@ -96,8 +98,7 @@ pub fn apply(
         path: path.to_path_buf(),
         error,
     };
-    let before = fs.read(path).map_err(|error| rule_error(error.into()))?;
-    fs.replace(path, &before, edited.as_bytes())
+    fs.replace(path, planned.as_bytes(), edited.as_bytes())
         .map_err(rule_error)?;
     Ok(applied)
 }
@@ -131,6 +132,18 @@ pub fn rule_files(fs: &dyn FileSystem, rules_dir: &Path) -> Vec<PathBuf> {
     walk(fs, rules_dir, &mut found);
     found.sort();
     found
+}
+
+/// [`plan_file`](super::plan_file), with the text the plan was made from
+/// (empty when the file could not be read).
+fn read_and_plan(fs: &dyn FileSystem, path: &Path) -> (RuleIds, Option<String>, String) {
+    match read_text(fs, path) {
+        Ok(text) => {
+            let (rule, edited) = super::plan(path, &text);
+            (rule, edited, text)
+        }
+        Err(reason) => (unreadable(path, &reason), None, String::new()),
+    }
 }
 
 /// What the run did to one rule file that needed something done.
@@ -212,7 +225,7 @@ fn unused_of(rule: &RuleIds) -> Vec<Binding> {
 pub fn migrate(fs: &dyn WriteFs, workspace: &Path, rules_dir: &Path) -> Migration {
     let mut migration = Migration::default();
     for path in rule_files(fs, rules_dir) {
-        let (mut rule, edited) = plan_file(fs, &path);
+        let (mut rule, edited, planned) = read_and_plan(fs, &path);
         let shard = if edited.is_some() {
             check_shard(&mut rule, fs, workspace)
         } else {
@@ -232,7 +245,7 @@ pub fn migrate(fs: &dyn WriteFs, workspace: &Path, rules_dir: &Path) -> Migratio
         };
         let unused = unused_of(&rule);
         let shard_bindings: Vec<&Binding> = rule.shard_bindings().collect();
-        let outcome = match apply(fs, shard, &shard_bindings, &path, &edited) {
+        let outcome = match apply(fs, shard, &shard_bindings, &path, &planned, &edited) {
             Ok(applied) => {
                 if applied.shard_written {
                     migration.shards_written += 1;
@@ -261,6 +274,7 @@ pub fn migrate(fs: &dyn WriteFs, workspace: &Path, rules_dir: &Path) -> Migratio
 
 #[cfg(test)]
 mod tests {
+    use super::super::plan_file;
     use super::*;
     use crate::OsFs;
 
@@ -339,13 +353,14 @@ mod tests {
     fn apply_writes_the_shard_before_the_stripped_rule_and_only_when_an_id_is_new() {
         let dir = workspace();
         let path = dir.path().join("rule.yaml");
-        std::fs::write(&path, rule_text()).unwrap();
+        let text = rule_text();
+        std::fs::write(&path, &text).unwrap();
         let (mut rule, edited) = plan_file(&OsFs, &path);
         let edited = edited.expect("an edit");
         let shard = check_shard(&mut rule, &OsFs, dir.path());
         assert!(rule.errors.is_empty(), "{rule:?}");
         let bindings: Vec<&Binding> = rule.shard_bindings().collect();
-        let applied = apply(&OsFs, shard, &bindings, &path, &edited).unwrap();
+        let applied = apply(&OsFs, shard, &bindings, &path, &text, &edited).unwrap();
         assert!(applied.shard_written);
         let shard_path = applied.shard.expect("the shard's path");
         assert!(shard_path.is_file());
@@ -354,7 +369,7 @@ mod tests {
         let kept = Shard::load(&OsFs, dir.path(), UUID).unwrap();
         assert_eq!(kept.get("sentinel_one", "prod"), Some("12345"));
         // The same ids again: the shard holds them, so it is not written.
-        let again = apply(&OsFs, Some(kept), &bindings, &path, &edited).unwrap();
+        let again = apply(&OsFs, Some(kept), &bindings, &path, &edited, &edited).unwrap();
         assert!(!again.shard_written);
         assert_eq!(again.shard.as_deref(), Some(shard_path.as_path()));
     }
@@ -369,7 +384,7 @@ mod tests {
         let edited = edited.expect("an edit");
         let shard = check_shard(&mut rule, &OsFs, dir.path());
         let bindings: Vec<&Binding> = rule.shard_bindings().collect();
-        apply(&OsFs, shard, &bindings, &path, &edited).unwrap();
+        apply(&OsFs, shard, &bindings, &path, &text, &edited).unwrap();
         let written = std::fs::read(&path).unwrap();
         assert_eq!(written, edited.as_bytes());
         assert!(written.starts_with("\u{feff}".as_bytes()));
@@ -392,10 +407,36 @@ mod tests {
         std::fs::create_dir_all(&states).unwrap();
         std::fs::write(states.join("deployment"), "in the way").unwrap();
         let bindings: Vec<&Binding> = rule.shard_bindings().collect();
-        let error = apply(&OsFs, shard, &bindings, &path, &edited.unwrap()).unwrap_err();
+        let error = apply(&OsFs, shard, &bindings, &path, &text, &edited.unwrap()).unwrap_err();
         assert!(matches!(error, ApplyError::Shard { .. }), "{error:?}");
         assert!(error.to_string().contains("deployment"), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn apply_refuses_a_rule_that_changed_since_it_was_planned() {
+        let dir = workspace();
+        let path = dir.path().join("rule.yaml");
+        let text = rule_text();
+        std::fs::write(&path, &text).unwrap();
+        let (mut rule, edited) = plan_file(&OsFs, &path);
+        let shard = check_shard(&mut rule, &OsFs, dir.path());
+        // The user saves the rule between the plan and the write.
+        let changed = format!("{text}# edited meanwhile\n");
+        std::fs::write(&path, &changed).unwrap();
+        let bindings: Vec<&Binding> = rule.shard_bindings().collect();
+        let error = apply(&OsFs, shard, &bindings, &path, &text, &edited.unwrap()).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ApplyError::Rule {
+                    error: WriteError::Changed,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
     }
 
     #[test]
