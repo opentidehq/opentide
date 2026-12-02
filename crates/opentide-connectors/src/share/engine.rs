@@ -19,6 +19,26 @@ use super::document::{TideDocument, resolve};
 use super::event::{self, REQUIRED_RELATIONS, TEMPLATE_VERSION, is_canonical_uuid, is_ours};
 use super::ledger::Ledger;
 use super::{Mode, TLP_ORDER};
+
+/// The ledger could not be locked or saved. Its text is the reason a record
+/// carries ([`LedgerWriteFailed::REASON`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{}", Self::REASON)]
+struct LedgerWriteFailed;
+
+impl LedgerWriteFailed {
+    /// The record's `reason`.
+    const REASON: &'static str = "ledger_write_failed";
+}
+
+/// Why a retraction stopped: the MISP call that failed, or the ledger.
+#[derive(Debug, thiserror::Error)]
+enum RetractError {
+    #[error(transparent)]
+    Misp(#[from] MispCallError),
+    #[error(transparent)]
+    Ledger(#[from] LedgerWriteFailed),
+}
 use opentide_compile::json::Json as OutJson;
 
 /// The run's filters; `None` when the flag was not given.
@@ -919,7 +939,7 @@ fn upsert(
         .ok()
         .and_then(|ledger| ledger.get(uuid, INTEGRATION_MISP, &block.name));
     let hash = document.content_hash();
-    let remember = |remote: &RemoteEvent, published: bool| -> Result<(), String> {
+    let remember = |remote: &RemoteEvent, published: bool| -> Result<(), LedgerWriteFailed> {
         let version = match document.meta("version") {
             Some(Json::Int(number)) => Json::Int(*number),
             Some(other) => other.clone(),
@@ -950,16 +970,15 @@ fn upsert(
         ] {
             record.insert(key.to_owned(), value);
         }
-        let mut ledger = ledger
-            .lock()
-            .map_err(|_| "ledger_write_failed".to_owned())?;
+        let mut ledger = ledger.lock().map_err(|_| LedgerWriteFailed)?;
         ledger.put(record);
-        ledger.save().map_err(|_| "ledger_write_failed".to_owned())
+        ledger.save().map_err(|_| LedgerWriteFailed)
     };
-    let written = |result: Result<(), String>, record: Record, notes: &[String]| match result {
-        Ok(()) => record,
-        Err(reason) => fail(&reason, Kind::Other, notes),
-    };
+    let written =
+        |result: Result<(), LedgerWriteFailed>, record: Record, notes: &[String]| match result {
+            Ok(()) => record,
+            Err(error) => fail(&error.to_string(), Kind::Other, notes),
+        };
     if let ([remote], Some(line)) = (ours.as_slice(), &line)
         && line.get("state").and_then(Json::as_str) == Some("synced")
         && line.get("content_hash").and_then(Json::as_str) == Some(hash.as_str())
@@ -1126,27 +1145,27 @@ fn retract_one(
             }
         });
         if !matches!(discarded, Ok(Ok(()))) {
-            return failed("ledger_write_failed", Kind::Other);
+            return failed(LedgerWriteFailed::REASON, Kind::Other);
         }
         return Some(
             Record::new(uuid, block, "retracted").with_notes(vec!["remote_absent".into()]),
         );
     };
     let address = remote.address();
-    let outcome = (|| -> Result<Result<(), String>, MispCallError> {
+    let outcome = (|| -> Result<(), RetractError> {
         if options.delete {
             client.delete_event(&address)?;
             let saved = ledger
                 .lock()
-                .map_err(|_| "ledger_write_failed".to_owned())
+                .map_err(|_| LedgerWriteFailed)
                 .and_then(|mut ledger| {
                     if ledger.discard(uuid, INTEGRATION_MISP, &block.name) {
-                        ledger.save().map_err(|_| "ledger_write_failed".to_owned())
+                        ledger.save().map_err(|_| LedgerWriteFailed)
                     } else {
                         Ok(())
                     }
                 });
-            return Ok(saved);
+            return saved.map_err(RetractError::from);
         }
         if remote.published {
             client.unpublish_event(&address)?;
@@ -1181,19 +1200,19 @@ fn retract_one(
                 document.meta("version").cloned().unwrap_or(Json::Null),
             );
         }
-        let saved = ledger
+        ledger
             .lock()
-            .map_err(|_| "ledger_write_failed".to_owned())
+            .map_err(|_| LedgerWriteFailed)
             .and_then(|mut ledger| {
                 ledger.put(record);
-                ledger.save().map_err(|_| "ledger_write_failed".to_owned())
-            });
-        Ok(saved)
+                ledger.save().map_err(|_| LedgerWriteFailed)
+            })
+            .map_err(RetractError::from)
     })();
     match outcome {
-        Err(error) => failed(&error.reason, error.kind),
-        Ok(Err(reason)) => failed(&reason, Kind::Other),
-        Ok(Ok(())) => Some(Record::new(uuid, block, "retracted").with_remote(remote)),
+        Err(RetractError::Misp(error)) => failed(&error.reason, error.kind),
+        Err(RetractError::Ledger(error)) => failed(&error.to_string(), Kind::Other),
+        Ok(()) => Some(Record::new(uuid, block, "retracted").with_remote(remote)),
     }
 }
 
@@ -1321,6 +1340,19 @@ mod tests {
     use crate::misp::GalaxyCluster;
 
     use super::*;
+
+    /// #1950: a ledger that cannot be written is a typed error whose text is
+    /// the reason a record carries, and a retraction tells it from a failed
+    /// MISP call by its variant.
+    #[test]
+    fn a_ledger_write_failure_is_typed_and_keeps_its_reason() {
+        assert_eq!(LedgerWriteFailed.to_string(), "ledger_write_failed");
+        assert_eq!(LedgerWriteFailed::REASON, "ledger_write_failed");
+        assert!(matches!(
+            RetractError::from(LedgerWriteFailed),
+            RetractError::Ledger(LedgerWriteFailed)
+        ));
+    }
 
     /// The documents of the catalogue, for tests.
     fn documents_for_test(texts: &[(&str, &str)]) -> Vec<TideDocument> {
