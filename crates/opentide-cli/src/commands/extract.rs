@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 use opentide_compile::json::{Json as CJson, Object};
 use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode as Resolve;
-use opentide_connectors::extract::defender::{self, Addressed};
+use opentide_connectors::extract::defender;
 use opentide_connectors::extract::elastic;
-use opentide_connectors::extract::{need_text, rule_yaml, unwritable_reason};
+use opentide_connectors::extract::plan;
 use opentide_connectors::{Environment, HttpClient, Tenant};
 use opentide_schema::platforms::PlatformKey;
 use tokio_util::sync::CancellationToken;
@@ -100,18 +100,16 @@ fn tenant(
 ) -> Result<(Tenant, HttpClient), String> {
     let mut settings = http_settings(platform, timeout);
     settings.timeout = timeout;
-    let tenant = Tenant::from_setup(
+    opentide_connectors::connect(
         platform,
         &configured.name,
         &configured.setup,
         environment,
         Resolve::Counting,
         &settings,
+        proxy,
     )
-    .map_err(|error| error.to_string())?;
-    let http = HttpClient::new(&tenant.label, &tenant.http, environment, proxy)
-        .map_err(|error| error.to_string())?;
-    Ok((tenant, http))
+    .map_err(|error| error.to_string())
 }
 
 /// Runs `work` on the process's runtime (`sync_call`).
@@ -210,7 +208,6 @@ pub fn defender(cx: &Context<'_>) -> Report {
     report("defender", started, written, outcome)
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn defender_run(cx: &Context<'_>, written_count: &mut usize) -> Outcome {
     let (tenants, root) = configured(cx, DEFENDER)?;
     super::query::log_unset(&tenants, cx.env, "an extract");
@@ -267,117 +264,56 @@ fn defender_run(cx: &Context<'_>, written_count: &mut usize) -> Outcome {
                 error.to_string()
             }
         })?;
-        for rule in rules {
-            let shown = rule
-                .get("displayName")
-                .and_then(CJson::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let id = match need_text(&rule, "id", "id") {
-                Ok(id) => id.trim().to_owned(),
-                Err(error) => {
-                    skipped.push(&shown, &error.to_string());
-                    continue;
-                }
-            };
-            match listed.iter_mut().find(|(seen, _)| *seen == id) {
-                Some((_, copies)) => copies.push((configured.name.clone(), rule)),
-                None => listed.push((id, vec![(configured.name.clone(), rule)])),
-            }
-        }
+        // Rules grouped under their id across tenants; one without an id is
+        // skipped as it is met.
+        let skips = plan::defender_group(&configured.name, rules, &mut listed);
+        carry_out(skips, &mut skipped, &destination, &root, written_count)?;
     }
-    let resolved: Vec<(String, Addressed)> = listed
-        .iter()
-        .map(|(id, _)| defender::rule_uuid(id))
-        .collect();
-    let (kept, left_out) = defender::one_per_uuid(&resolved);
-    let shown_of = |index: usize| -> &str {
-        let (id, copies) = &listed[index];
-        copies[0]
-            .1
-            .get("displayName")
-            .and_then(CJson::as_str)
-            .unwrap_or(id)
-    };
-    for (out, kept_in_place) in left_out {
-        let (id, kept_id) = (&listed[out].0, &listed[kept_in_place].0);
-        skipped.push(
-            shown_of(out),
-            &format!(
-                "rule {id} names the same uuid as rule {kept_id}, which the file holds: it \
-                 is most likely the copy an earlier opentide release left; delete it in the \
-                 portal, or rename both its name and its alert title"
-            ),
-        );
-    }
-    let mut written: Vec<String> = Vec::new();
-    for index in kept {
-        let (id, copies) = &listed[index];
-        let names: Vec<String> = copies.iter().map(|(name, _)| name.clone()).collect();
-        let first = &copies[0].1;
-        let shown = shown_of(index);
-        let (uuid, addressed) = resolved[index].clone();
-        if copies[1..]
-            .iter()
-            .any(|(_, rule)| defender::content(rule) != defender::content(first))
-        {
-            tracing::warn!(
-                rule = shown,
-                uuid = uuid.as_str(),
-                detail = format!(
-                    "Imported from {}; the copies in {} differ",
-                    names[0],
-                    names[1..].join(", ")
-                )
-                .as_str(),
-                "defender_import_tenants_differ"
-            );
-        }
-        // Deploy addresses a Defender rule by `opentide-<uuid>` (#1886):
-        // any other id deploys as a new rule, and Graph refuses its create
-        // while the original holds the display name, even disabled.
-        let unaddressed = match addressed {
-            Addressed::Yes => None,
-            Addressed::BareUuid => Some(format!(
-                "the tenant's rule id {id} is not the id deploy addresses a rule by \
-                 (opentide-<uuid>): deploying the file creates opentide-{uuid}; first \
-                 delete the original in the portal, or rename both its name and its \
-                 alert title"
-            )),
-            Addressed::Derived => Some(format!(
-                "the tenant's rule id {id} is not a UUID, so deploy cannot address it: \
-                 the file was given the UUID {uuid}, and deploying it creates a new rule; \
-                 first delete the original in the portal, or rename both its name and \
-                 its alert title"
-            )),
-        };
-        if let Some(detail) = unaddressed {
-            tracing::warn!(
-                rule = shown,
+    let plan = plan::defender(&listed);
+    carry_out(plan.items, &mut skipped, &destination, &root, written_count)?;
+    Ok(skipped.into_keys())
+}
+
+/// What an import does ([`plan::Item`]), in order: each rule left out logged
+/// and listed, each warning logged, each file written under *destination*
+/// (counted in *written_count* when it is under the repository *root*). A file
+/// that cannot be written ends the run. The number of files written.
+fn carry_out(
+    items: Vec<plan::Item>,
+    skipped: &mut Skipped,
+    destination: &Path,
+    root: &Path,
+    written_count: &mut usize,
+) -> Result<usize, String> {
+    let mut files = 0;
+    for item in items {
+        match item {
+            plan::Item::Skipped { name, reason } => skipped.push(&name, &reason),
+            plan::Item::Warning {
+                event,
+                rule,
+                uuid,
+                detail,
+            } => tracing::warn!(
+                rule = rule.as_str(),
                 uuid = uuid.as_str(),
                 detail = detail.as_str(),
-                "defender_import_new_uuid"
-            );
-        }
-        let (mut filename, body) = match defender::render(first, &uuid, &names) {
-            Ok(rendered) => rendered,
-            Err(error) => {
-                skipped.push(shown, &format!("rule {id}: {error}"));
-                continue;
+                "{event}"
+            ),
+            plan::Item::File { stem, text } => {
+                std::fs::create_dir_all(destination)
+                    .map_err(|error| format!("{}: {error}", destination.display()))?;
+                let path = destination.join(format!("{stem}.yaml"));
+                write_text(&path, &text)?;
+                files += 1;
+                if under(&path, root) {
+                    *written_count += 1;
+                }
             }
-        };
-        if written.contains(&filename.to_lowercase()) {
-            let short: String = uuid.chars().take(8).collect();
-            filename = format!("{filename} {short}");
-        }
-        written.push(filename.to_lowercase());
-        let path = destination.join(format!("{filename}.yaml"));
-        write_text(&path, &body)?;
-        if under(&path, &root) {
-            *written_count += 1;
+            _ => {}
         }
     }
-    Ok(skipped.into_keys())
+    Ok(files)
 }
 
 /// The rules an import left out, each logged as it is skipped and listed
@@ -405,6 +341,11 @@ impl Skipped {
     }
 
     /// The result's keys: `skipped`, when a rule was.
+    /// The rules left out, as the result lists them.
+    pub(crate) fn into_rules(self) -> Vec<Json> {
+        self.rules
+    }
+
     pub(crate) fn into_keys(self) -> Object {
         if self.rules.is_empty() {
             Object::new()
@@ -433,7 +374,6 @@ pub fn elastic(cx: &Context<'_>, space: &str, include_prebuilt: bool) -> Report 
     report(ELASTIC, started, written, outcome)
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn elastic_run(
     cx: &Context<'_>,
     space: &str,
@@ -469,7 +409,7 @@ fn elastic_run(
     let mut page: i64 = 1;
     let mut total = 0usize;
     let mut written: Vec<String> = Vec::new();
-    let mut skipped: Vec<Json> = Vec::new();
+    let mut skipped = Skipped::new("elastic_import_rule_skipped");
     loop {
         let answer = block_on(async {
             let cancel = CancellationToken::new();
@@ -488,44 +428,10 @@ fn elastic_run(
         if rules.is_empty() {
             break;
         }
-        for rule in &rules {
-            if elastic::is_prebuilt(rule) && !include_prebuilt {
-                continue;
-            }
-            let document = elastic::document(rule, true);
-            let text = rule_yaml(&document).map_err(|error| error.to_string())?;
-            let name = document.get("name").map(CJson::to_text).unwrap_or_default();
-            if let Some(reason) =
-                unwritable_reason(&document, &text, ELASTIC, "platform::elastic::1.0")
-            {
-                tracing::warn!(
-                    rule = name.as_str(),
-                    reason = reason.as_str(),
-                    "elastic_import_rule_skipped"
-                );
-                skipped.push(Json::object([
-                    ("name", Json::str(&name)),
-                    ("reason", Json::str(reason)),
-                ]));
-                continue;
-            }
-            let mut stem = elastic::filename(&name);
-            if written.contains(&stem.to_lowercase()) {
-                let uuid = document
-                    .get("metadata")
-                    .and_then(|metadata| metadata.get("uuid"))
-                    .map(CJson::to_text)
-                    .unwrap_or_default();
-                let short: String = uuid.chars().take(8).collect();
-                stem = format!("{stem} {short}");
-            }
-            written.push(stem.to_lowercase());
-            let path = destination.join(format!("{stem}.yaml"));
-            write_text(&path, &text)?;
-            if under(&path, &root) {
-                *written_count += 1;
-            }
-            total += 1;
+        let plan = plan::elastic_page(&rules, include_prebuilt, &mut written);
+        total += carry_out(plan.items, &mut skipped, &destination, &root, written_count)?;
+        if let Some(failure) = plan.failed {
+            return Err(failure);
         }
         if rules.len() < usize::try_from(per_page).unwrap_or(100) {
             break;
@@ -537,7 +443,7 @@ fn elastic_run(
         ("tenant".into(), Json::str(&configured.name)),
         ("space".into(), Json::str(space)),
         ("extracted_count".into(), Json::from(total)),
-        ("skipped".into(), Json::Array(skipped)),
+        ("skipped".into(), Json::Array(skipped.into_rules())),
         (
             "destination".into(),
             Json::str(destination.to_string_lossy()),
