@@ -886,7 +886,7 @@ impl Files {
             | Artefact::IoFree
             | Artefact::AstUsed
             | Artefact::AstConformance
-            | Artefact::SmallStack => self.has_crate(language, registry, artefact),
+            | Artefact::SmallStack => self.has_crate(language, artefact),
             Artefact::Codes
             | Artefact::EngineReferences
             | Artefact::EngineRegistry
@@ -903,7 +903,7 @@ impl Files {
             | Artefact::WasmSmoke
             | Artefact::Helix
             | Artefact::Nvim
-            | Artefact::Zed => self.has_hosts(language, registry, artefact),
+            | Artefact::Zed => self.has_hosts(language, artefact),
             Artefact::Corpus
             | Artefact::LanguageDoc
             | Artefact::Differential
@@ -913,16 +913,14 @@ impl Files {
             | Artefact::FuzzTarget
             | Artefact::FuzzMatrix
             | Artefact::FuzzScript
-            | Artefact::FuzzSeeds => self.has_docs(language, registry, artefact),
+            | Artefact::FuzzSeeds => self.has_docs(language, artefact),
         }
     }
 
     /// The crate's own files and its workspace, layer and CI wiring.
-    fn has_crate(&self, language: &Language, registry: &Registry, artefact: Artefact) -> bool {
+    fn has    fn has_crate(&self, language: &Language, artefact: Artefact) -> bool {
         let id = language.id;
-        let variant = &language.variant;
         let krate = format!("opentide-{id}");
-        let prefix = format!("{id}_");
         match artefact {
             Artefact::Crate => self
                 .text(&format!("crates/{krate}/Cargo.toml"))
@@ -971,14 +969,10 @@ impl Files {
                 .iter()
                 .any(|text| text.contains(".stack_size(")),
             _ => unreachable!("`has` sends only this group's artefacts here"),
-        }
-    }
-
-    /// The registries, catalogs and tests that name the language.
+        }  /// The registries, catalogs and tests that name the language.
     fn has_registry(&self, language: &Language, registry: &Registry, artefact: Artefact) -> bool {
         let id = language.id;
         let variant = &language.variant;
-        let krate = format!("opentide-{id}");
         let prefix = format!("{id}_");
         match artefact {
             Artefact::Codes => registry.codes.iter().any(|code| code.starts_with(&prefix)),
@@ -1027,11 +1021,8 @@ impl Files {
     }
 
     /// The hosts and editors that carry the language.
-    fn has_hosts(&self, language: &Language, registry: &Registry, artefact: Artefact) -> bool {
+    fn has    fn has_hosts(&self, language: &Language, artefact: Artefact) -> bool {
         let id = language.id;
-        let variant = &language.variant;
-        let krate = format!("opentide-{id}");
-        let prefix = format!("{id}_");
         match artefact {
             Artefact::PythonStub => between(
                 &self.text("src/opentide/_native/__init__.pyi"),
@@ -1058,15 +1049,10 @@ impl Files {
                 .text("editors/zed/opentide.json")
                 .contains(&format!("\"{id}\": {{")),
             _ => unreachable!("`has` sends only this group's artefacts here"),
-        }
-    }
-
-    /// The corpus, the docs, the budgets and the fuzzing.
-    fn has_docs(&self, language: &Language, registry: &Registry, artefact: Artefact) -> bool {
+        }  /// The corpus, the docs, the budgets and the fuzzing.
+    fn has    fn has_docs(&self, language: &Language, artefact: Artefact) -> bool {
         let id = language.id;
         let variant = &language.variant;
-        let krate = format!("opentide-{id}");
-        let prefix = format!("{id}_");
         match artefact {
             Artefact::Corpus => self.root.join("crates/testdata/corpus").join(id).is_dir(),
             Artefact::LanguageDoc => self.names("docs/engine/LANGUAGE.md", id),
@@ -1113,11 +1099,7 @@ impl Files {
                 .any(|arm| arm.split('|').any(|word| word == id)),
             Artefact::FuzzSeeds => self.text("fuzz/README.md").contains(&format!("`{id}`")),
             _ => unreachable!("`has` sends only this group's artefacts here"),
-        }
-    }
-}
-
-/// The text between `open` and the next `close` after it, or nothing.
+        }/// The text between `open` and the next `close` after it, or nothing.
 fn between<'t>(text: &'t str, open: &str, close: &str) -> &'t str {
     text.split_once(open)
         .and_then(|(_, rest)| rest.split_once(close))

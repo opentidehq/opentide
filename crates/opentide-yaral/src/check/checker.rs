@@ -734,6 +734,28 @@ impl<'s> Checker<'s> {
             .children()
             .filter(|n| n.kind() != K::MATCH_WINDOW)
             .collect();
+        self.match_keys(keys, scope);
+        let window = clause
+            .children()
+            .find(|n| n.kind() == K::MATCH_WINDOW)
+            .and_then(MatchWindow::cast);
+        let Some(window) = window else {
+            if self.profile == Profile::Rule {
+                self.error(
+                    codes::YARAL_MATCH_WINDOW,
+                    "a rule's `match` needs a window: `over <duration>` or `by <duration>`".into(),
+                    at(&clause),
+                );
+            }
+            return None;
+        };
+        self.window_extras(&window, scope);
+        let (max, what) = self.window_limit(&window, joined);
+        self.window_length(&window, max, what)
+    }
+
+    /// The grouping keys of a `match` clause.
+    fn match_keys(&mut self, keys: Vec<SyntaxNode>, scope: &Scope) {
         for key in keys {
             if key.kind() == K::VARIABLE {
                 let name = self.text(&key);
@@ -758,25 +780,10 @@ impl<'s> Checker<'s> {
                 );
             }
         }
-        let window = clause
-            .children()
-            .find(|n| n.kind() == K::MATCH_WINDOW)
-            .and_then(MatchWindow::cast);
-        let Some(window) = window else {
-            if self.profile == Profile::Rule {
-                self.error(
-                    codes::YARAL_MATCH_WINDOW,
-                    "a rule's `match` needs a window: `over <duration>` or `by <duration>`".into(),
-                    at(&clause),
-                );
-            }
-            return None;
-        };
-        let kind = window
-            .kind()
-            .map(|k| k.text().to_ascii_lowercase())
-            .unwrap_or_default();
-        let sliding = window.direction().is_some();
+    }
+
+    /// A rule's search-window words, and a sliding window's pivot.
+    fn window_extras(&mut self, window: &MatchWindow, scope: &Scope) {
         if self.profile == Profile::Rule {
             for extra in [window.every_token(), window.first_token()]
                 .into_iter()
@@ -802,11 +809,20 @@ impl<'s> Checker<'s> {
                 );
             }
         }
+    }
+
+    /// The longest window the profile allows, and what it is called.
+    fn window_limit(&self, window: &MatchWindow, joined: bool) -> (u64, &'static str) {
+        let kind = window
+            .kind()
+            .map(|k| k.text().to_ascii_lowercase())
+            .unwrap_or_default();
+        let sliding = window.direction().is_some();
         let tumbling = kind == "by";
         // yara-l-1.0 1.1 `match`: rule hop and sliding 1m-14d, tumbling
         // 1m-72h; search hop and sliding 1m-48h, tumbling 1m-30d, or 48h
         // with a join.
-        let (max, what) = match (self.profile, tumbling) {
+        match (self.profile, tumbling) {
             (Profile::Rule, true) => (72 * 60, "a tumbling (`by`) window"),
             (Profile::Rule, false) if sliding => (14 * DAY, "a sliding window"),
             (Profile::Rule, false) => (14 * DAY, "a hop (`over`) window"),
@@ -816,7 +832,11 @@ impl<'s> Checker<'s> {
             (Profile::Search, true) => (30 * DAY, "a search's tumbling (`by`) window"),
             (Profile::Search, false) if sliding => (48 * 60, "a search's sliding window"),
             (Profile::Search, false) => (48 * 60, "a search's hop (`over`) window"),
-        };
+        }
+    }
+
+    /// Measures a window's length against `max`.
+    fn window_length(&mut self, window: &MatchWindow, max: u64, what: &str) -> Option<Window> {
         let mut minutes = None;
         // `by 2 week` puts the count and the unit apart: the unit (or a
         // duration) is what is measured.
@@ -1154,54 +1174,8 @@ impl<'s> Checker<'s> {
         }
     }
 
-    fn condition(&mut self, node: &SyntaxNode, scope: &Scope, window: Option<&Window>) {
-        let statements: Vec<SyntaxNode> = node.children().collect();
-        self.references(node, scope, "condition");
-        if self.profile == Profile::Rule && statements.len() > 1 {
-            // Two juxtaposed terms: Google reads a comma or nothing between them as an error.
-            self.error(
-                codes::YARAL_CONDITION_SHAPE,
-                "`condition` is one boolean expression: join its terms with `and` or `or`".into(),
-                at(&statements[1]),
-            );
-        }
-        let mut terms: Vec<(String, Bound)> = Vec::new();
-        let mut not_terms: Vec<SyntaxNode> = Vec::new();
-        let mut or_groups: Vec<SyntaxNode> = Vec::new();
-        for statement in &statements {
-            for n in self.under(statement) {
-                // `$e` under `!` is the `!$e` term, not a term of its own.
-                let negated = n.kind() == K::VARIABLE
-                    && n.parent().is_some_and(|p| p.kind() == K::UNARY_EXPR);
-                if !negated && let Some(t) = self.term(&n, scope) {
-                    terms.push(t);
-                }
-                if n.kind() == K::NOT_EXPR
-                    && n.children()
-                        .next()
-                        .is_some_and(|o| self.term(&o, scope).is_some())
-                {
-                    not_terms.push(n.clone());
-                }
-                if n.kind() == K::OR_EXPR
-                    && !n
-                        .ancestors()
-                        .skip(1)
-                        .take_while(|a| matches!(a.kind(), K::PAREN_EXPR | K::OR_EXPR))
-                        .any(|a| a.kind() == K::OR_EXPR)
-                {
-                    or_groups.push(n);
-                }
-            }
-        }
-        for n in not_terms {
-            self.error(
-                codes::YARAL_CONDITION_SHAPE,
-                "negate an event or placeholder term with `!`, not `not` (`!$e`, `#e = 0`)".into(),
-                at(&n),
-            );
-        }
-        let unbounded = terms.iter().any(|(_, b)| *b == Bound::Unbounded);
+    /// An `or` among event terms: at most the profile's limit, and none beside an unbounded term.
+    fn or_groups(&mut self, or_groups: Vec<SyntaxNode>, scope: &Scope, unbounded: bool) {
         let limit = match self.profile {
             Profile::Rule => 2,
             Profile::Search => 3,
@@ -1250,6 +1224,57 @@ impl<'s> Checker<'s> {
                 );
             }
         }
+    }
+
+    fn condition(&mut self, node: &SyntaxNode, scope: &Scope, window: Option<&Window>) {
+        let statements: Vec<SyntaxNode> = node.children().collect();
+        self.references(node, scope, "condition");
+        if self.profile == Profile::Rule && statements.len() > 1 {
+            // Two juxtaposed terms: Google reads a comma or nothing between them as an error.
+            self.error(
+                codes::YARAL_CONDITION_SHAPE,
+                "`condition` is one boolean expression: join its terms with `and` or `or`".into(),
+                at(&statements[1]),
+            );
+        }
+        let mut terms: Vec<(String, Bound)> = Vec::new();
+        let mut not_terms: Vec<SyntaxNode> = Vec::new();
+        let mut or_groups: Vec<SyntaxNode> = Vec::new();
+        for statement in &statements {
+            for n in self.under(statement) {
+                // `$e` under `!` is the `!$e` term, not a term of its own.
+                let negated = n.kind() == K::VARIABLE
+                    && n.parent().is_some_and(|p| p.kind() == K::UNARY_EXPR);
+                if !negated && let Some(t) = self.term(&n, scope) {
+                    terms.push(t);
+                }
+                if n.kind() == K::NOT_EXPR
+                    && n.children()
+                        .next()
+                        .is_some_and(|o| self.term(&o, scope).is_some())
+                {
+                    not_terms.push(n.clone());
+                }
+                if n.kind() == K::OR_EXPR
+                    && !n
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|a| matches!(a.kind(), K::PAREN_EXPR | K::OR_EXPR))
+                        .any(|a| a.kind() == K::OR_EXPR)
+                {
+                    or_groups.push(n);
+                }
+            }
+        }
+        for n in not_terms {
+            self.error(
+                codes::YARAL_CONDITION_SHAPE,
+                "negate an event or placeholder term with `!`, not `not` (`!$e`, `#e = 0`)".into(),
+                at(&n),
+            );
+        }
+        let unbounded = terms.iter().any(|(_, b)| *b == Bound::Unbounded);
+        self.or_groups(or_groups, scope, unbounded);
         if unbounded {
             let windowed = window.is_some();
             let bounded_event = terms

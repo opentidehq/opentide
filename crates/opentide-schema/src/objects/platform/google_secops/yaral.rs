@@ -507,7 +507,7 @@ fn match_group_by(get: &MatchEntry<'_>, found: &mut Vec<Finding>) {
 
 /// `match.type`, with its value and the known keyword's type, when it has one.
 fn match_type<'a>(
-    get: &MatchEntry<'_>,
+    get: &MatchEntry<'a>,
     found: &mut Vec<Finding>,
 ) -> (Option<&'a str>, Option<&'a str>) {
     let kind_node = get("type");

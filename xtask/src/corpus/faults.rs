@@ -759,24 +759,7 @@ fn apply_op(
             }
         }
         Op::CopyFromPartner { path, from_path } => {
-            if !before.len().is_multiple_of(2) {
-                bail!(
-                    "fault kind `{}`: copy_from_partner needs an even count",
-                    kind.id
-                );
-            }
-            if position % 2 == 1 {
-                return Ok(());
-            }
-            let partner = &before[position + 1];
-            let node = read_path(partner, from_path).with_context(|| {
-                format!(
-                    "fault kind `{}`: {} has no `{from_path}`",
-                    kind.id, partner.path
-                )
-            })?;
-            let path = expand(path, file, position);
-            set_value(file, &path, node)?;
+            copy_from_partner(file, position, kind, before, path, from_path)?;
         }
         Op::Replace { find, with, all } => {
             let text = file.render();
@@ -824,6 +807,36 @@ fn apply_op(
         } => add_file(file, position, kind, path, text, *replace, extras),
     }
     Ok(())
+}
+
+/// `copy_from_partner`: the value at `from_path` of the target's partner (the
+/// next target, for every even `position`) at `path` of `file`.
+fn copy_from_partner(
+    file: &mut File,
+    position: usize,
+    kind: &Kind,
+    before: &[File],
+    path: &str,
+    from_path: &str,
+) -> Result<()> {
+    if !before.len().is_multiple_of(2) {
+        bail!(
+            "fault kind `{}`: copy_from_partner needs an even count",
+            kind.id
+        );
+    }
+    if position % 2 == 1 {
+        return Ok(());
+    }
+    let partner = &before[position + 1];
+    let node = read_path(partner, from_path).with_context(|| {
+        format!(
+            "fault kind `{}`: {} has no `{from_path}`",
+            kind.id, partner.path
+        )
+    })?;
+    let path = expand(path, file, position);
+    set_value(file, &path, node)
 }
 
 /// `add_file`: a new file beside the targets (once per path), optionally

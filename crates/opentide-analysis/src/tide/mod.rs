@@ -1131,11 +1131,11 @@ fn engine_findings(
             let diagnostics = r
                 .diagnostics
                 .into_iter()
-                .filter_map(|d| yara::on_assembled(&inj, &inner_lines, d))
+                .filter_map(|d| yara::on_assembled(inj, &inner_lines, d))
                 .collect();
             (diagnostics, r.tokens)
         }
-        LanguageId::Yaral if is_secops_section(&inj) => {
+        LanguageId::Yaral if is_secops_section(inj) => {
             let key = inj.field_path.last().map_or("", String::as_str);
             let found = secops
                 .as_ref()
@@ -1481,7 +1481,7 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
             block.markdown = false;
         }
 
-        if !in_block && trimmed.starts_with('#') {
+        if !block.open && trimmed.starts_with('#') {
             if let Some(hash) = line.find('#') {
                 let end = byte + line.trim_end_matches(['\n', '\r']).len();
                 push_span(&mut spans, skip, byte + hash, end, "comment");
