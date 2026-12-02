@@ -1,0 +1,218 @@
+"""Catch slow drift in the throughput counts (nightly.yml's `throughput-drift`, #2507).
+
+`cargo xtask throughput --check` holds each count to its budget within 3%. A
+count that creeps up a few tenths of a percent a merge stays inside that for
+weeks, and the next record absorbs it (#2505 re-recorded 41 counts that had
+risen by up to 3.0%, none of them from a recent merge). This looks at what the
+gate lets through: a count more than THRESHOLD_PERCENT away from its budget,
+on the same side, in each of the last RUNS counted pushes to the base branch.
+
+Each push whose throughput job ran leaves ``counts.json`` (xtask's
+``counts_json``: every count beside the budget it was held to) as the
+``throughput-counts`` artifact. A budget recorded between two runs starts the
+drift over, because each file carries its own.
+
+Usage (nightly.yml sets the environment)::
+
+    python scripts/ci/throughput_drift.py [--threshold 1.0] [--runs 3] [DIR]
+
+Downloads the artifacts into DIR (default ``throughput-history``), prints a
+Markdown report (also appended to ``GITHUB_STEP_SUMMARY``), and exits 1 when a
+count drifts, so the nightly's report files the issue. Fewer than RUNS counted
+pushes is no verdict: exit 0.
+
+Environment: ``GITHUB_REPOSITORY``, ``BASE_BRANCH`` (default ``development``)
+and ``GH_TOKEN`` for the gh command line.
+
+The standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+#: The artifact ci.yml's `throughput` job uploads on a push to the base branch.
+ARTIFACT = "throughput-counts"
+#: The file inside it, and the layout xtask writes (`COUNTS_SCHEMA`).
+COUNTS_FILE = "counts.json"
+SCHEMA = 1
+#: How far from its budget a count is before it drifts: a third of the gate's 3%.
+THRESHOLD_PERCENT = 1.0
+#: How many consecutive counted pushes it takes.
+RUNS = 3
+#: How many artifacts to list: pushes whose job did not run have none.
+LIMIT = 30
+
+Gh = Callable[..., str]
+
+
+def gh(*args: str) -> str:
+    """Run the gh command line and return its standard output."""
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+
+
+@dataclass(frozen=True)
+class Drift:
+    """A count that stayed off its budget by more than the threshold, on one side."""
+
+    language: str
+    key: str
+    #: The change from the budget of each run, newest first, in percent.
+    changes: tuple[float, ...]
+
+    @property
+    def rising(self) -> bool:
+        return self.changes[0] > 0
+
+    @property
+    def smallest(self) -> float:
+        """The run closest to the budget: what the drift certainly is."""
+        return min(self.changes, key=abs)
+
+
+def load(path: Path) -> dict[str, Any]:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if document.get("schema") != SCHEMA:
+        raise ValueError(f"{path}: schema {document.get('schema')!r}, expected {SCHEMA}")
+    return document
+
+
+def instruction_rows(document: Mapping[str, Any]) -> dict[tuple[str, str], float]:
+    """Each instruction count's change from its budget, in percent.
+
+    Allocator calls are held exactly (within 2 calls), so they cannot creep.
+    """
+    changes: dict[tuple[str, str], float] = {}
+    for row in document["rows"]:
+        if str(row["key"]).endswith("_allocations") or not row["budget"]:
+            continue
+        # Rounded: a count exactly on the threshold is not past it.
+        changes[(row["language"], row["key"])] = round((row["count"] / row["budget"] - 1) * 100, 6)
+    return changes
+
+
+def find_drift(
+    documents: Sequence[Mapping[str, Any]], threshold: float = THRESHOLD_PERCENT
+) -> list[Drift]:
+    """The counts off their budget by more than `threshold` percent, on one side, in every run.
+
+    `documents` are the counts files, newest first. A run on another environment
+    (valgrind, glibc, architecture) than the newest cannot be compared with it:
+    with one among them there is no verdict until the runs agree again.
+    """
+    if not documents:
+        return []
+    if any(d.get("environment") != documents[0].get("environment") for d in documents):
+        return []
+    runs = [instruction_rows(document) for document in documents]
+    drifted: list[Drift] = []
+    for key in sorted(runs[0]):
+        if not all(key in run for run in runs):
+            continue
+        changes = tuple(run[key] for run in runs)
+        if all(change > threshold for change in changes) or all(
+            change < -threshold for change in changes
+        ):
+            drifted.append(Drift(key[0], key[1], changes))
+    return drifted
+
+
+def report(
+    drifted: Sequence[Drift], documents: Sequence[Mapping[str, Any]], threshold: float
+) -> str:
+    shas = ", ".join(str(d.get("sha", ""))[:9] or "?" for d in documents)
+    if not drifted:
+        return (
+            f"No throughput count is more than {threshold:g}% off its budget in each of "
+            f"the last {len(documents)} counted pushes ({shas}).\n"
+        )
+    lines = [
+        f"{len(drifted)} throughput count(s) stayed more than {threshold:g}% off their "
+        f"budget in each of the last {len(documents)} counted pushes ({shas}). The gate "
+        "allows 3%, so a count can creep up inside it for weeks and the next record "
+        "absorbs it (#2507).",
+        "",
+        "| language | pass | direction | change per run, newest first |",
+        "|---|---|---|---|",
+    ]
+    for d in drifted:
+        direction = "rising" if d.rising else "falling"
+        changes = ", ".join(f"{c:+.2f}%" for c in d.changes)
+        lines.append(f"| {d.language} | {d.key} | {direction} | {changes} |")
+    lines += [
+        "",
+        "Find the merge that moved each rising count (the Throughput job's table on each "
+        "push to the base branch shows every count; `cargo xtask throughput --language "
+        "<name>` counts one language), recover it if it was not intended, or record the "
+        "budgets again with the reason (ADR 0014, `docs/engine/THROUGHPUT.md`, "
+        '"Drift"). A falling count is a gain to record.',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def counted_artifacts(run_gh: Gh, repo: str, branch: str) -> list[dict[str, Any]]:
+    """The base branch's counts artifacts, newest first, expired ones left out."""
+    listed = run_gh(
+        "api",
+        f"repos/{repo}/actions/artifacts?name={ARTIFACT}&per_page={LIMIT}",
+        "--jq",
+        ".artifacts | map({id, expired, run: .workflow_run.id, "
+        "branch: .workflow_run.head_branch, created: .created_at}) | .[] | @json",
+    )
+    artifacts = [json.loads(line) for line in listed.splitlines() if line.strip()]
+    artifacts = [a for a in artifacts if a["branch"] == branch and not a["expired"]]
+    return sorted(artifacts, key=lambda a: a["created"], reverse=True)
+
+
+def fetch(run_gh: Gh, repo: str, branch: str, runs: int, destination: Path) -> list[Path]:
+    """Download the newest `runs` counts files into `destination`, newest first."""
+    paths: list[Path] = []
+    for artifact in counted_artifacts(run_gh, repo, branch)[:runs]:
+        target = destination / str(artifact["run"])
+        run_gh(
+            "run", "download", str(artifact["run"]), "--repo", repo, "--name", ARTIFACT,
+            "--dir", str(target),
+        )  # fmt: skip
+        paths.append(target / COUNTS_FILE)
+    return paths
+
+
+def main(argv: Sequence[str] | None = None, run_gh: Gh = gh) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("directory", nargs="?", default="throughput-history", type=Path)
+    parser.add_argument("--threshold", type=float, default=THRESHOLD_PERCENT)
+    parser.add_argument("--runs", type=int, default=RUNS)
+    args = parser.parse_args(argv)
+    paths = fetch(
+        run_gh,
+        os.environ["GITHUB_REPOSITORY"],
+        os.environ.get("BASE_BRANCH", "development"),
+        args.runs,
+        args.directory,
+    )
+    if len(paths) < args.runs:
+        print(f"{len(paths)} counted push(es) of {args.runs} needed: no verdict yet.")
+        return 0
+    documents = [load(path) for path in paths]
+    drifted = find_drift(documents, args.threshold)
+    text = report(drifted, documents, args.threshold)
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write(text)
+    if drifted:
+        print(f"::error::throughput: {len(drifted)} count(s) drifted past {args.threshold:g}%")
+    return 1 if drifted else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

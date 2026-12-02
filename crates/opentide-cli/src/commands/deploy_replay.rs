@@ -221,7 +221,8 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
         if let Some(parent) = tip.path.parent() {
             std::fs::create_dir_all(parent).map_err(ReplayError::Io)?;
         }
-        tip.save().map_err(ReplayError::Io)?;
+        tip.save(&opentide_workspace::OsFs)
+            .map_err(ReplayError::Io)?;
         if tip.platforms.is_empty() {
             result.removed.push(path.to_owned());
         } else {

@@ -1,13 +1,20 @@
 //! The typed AST's child accessors ([`support`]) against rowan's own
 //! results, and the work they do: they step with `first_child` and
-//! `next_sibling`, so a read that stops at its match looks at no node past
-//! it (rowan's `children()` makes the next sibling's node, an allocation,
+//! `next_sibling`, so a read that stops at its match makes no node past it
+//! (rowan's `children()` makes the next sibling's node, an allocation,
 //! before it hands out the one before it).
 //!
-//! The workspace forbids `unsafe`, so no counting allocator: the work count
-//! is the nodes each read hands to `cast`, one per node it steps over. The
-//! allocations themselves are held by the throughput budgets
-//! (`cargo xtask throughput`, `tests/bench/instructions.toml`).
+//! What the tests here cannot hold is that last property. The work count
+//! below is the nodes each read hands to `cast`, one per node it steps over,
+//! and rowan's `SyntaxNodeChildren::next` makes the next sibling eagerly but
+//! yields only the current node, so `children().filter_map(N::cast).nth(n)`
+//! casts exactly the nodes these accessors cast. A return to lookahead
+//! iteration (an extra node, an allocation, on every read) passes every test
+//! in this file. Only the allocation budgets hold it
+//! (`cargo xtask throughput`, `tests/bench/instructions.toml`, the
+//! `*_allocations` rows, within 2 calls): the workspace forbids `unsafe`, so
+//! there is no counting allocator here. What the count does catch is an
+//! eager collect or a node cast twice.
 
 use opentide_parse::ast::{AstChildren, AstNode, support};
 use rowan::{GreenNodeBuilder, Language, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken};
@@ -187,10 +194,11 @@ fn clones_step_independently() {
     assert_eq!(b.next(), None);
 }
 
-/// The work count: a read that stops at its match steps over the nodes up
-/// to it and no further, and each node once.
+/// The work count: a read casts the nodes up to its match, and each node
+/// once. It does not prove that no node is made past the match (see the
+/// header): the allocation budgets hold that.
 #[test]
-fn accessors_look_at_no_node_past_their_match() {
+fn accessors_cast_each_node_up_to_their_match_once() {
     let root = tree();
     // Node children in order: ITEM(a), GROUP, ITEM(b), ITEM(c), GROUP.
     let nodes = root.children().count();
