@@ -4,7 +4,8 @@
 //!
 //! Both sign in to Entra ID with the tenant's app registration
 //! ([`crate::entra`]: `azure_tenant_id`, `azure_client_id`,
-//! `azure_client_secret`), one token per tenant and resource (ARM's,
+//! `azure_client_secret`, or an OpenID Connect token in place of the
+//! secret), one token per tenant and resource (ARM's,
 //! Log Analytics'), kept in the connector's [`TokenCache`] until it is due
 //! for renewal. An API's `401` gets one new token and one resend.
 
@@ -14,6 +15,7 @@ use std::time::Duration;
 use opentide_compile::deploy::PATH_SEGMENT;
 use opentide_compile::json::{Json, Object};
 use percent_encoding::utf8_percent_encode;
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -21,8 +23,9 @@ use crate::connector::{
     Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
     RULE_UNCHANGED, Row, TenantContext, kql_with_limit, probe_verdict,
 };
-use crate::entra::CredentialNames;
+use crate::entra::{CredentialNames, FederationNames};
 use crate::error::ConnectorError;
+use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::RetryPolicy;
 use crate::token::TokenCache;
 use crate::{HttpSettings, Secret};
@@ -32,9 +35,17 @@ pub const PLATFORM: &str = "sentinel";
 
 /// The tenant setup's names for the app registration.
 pub const CREDENTIALS: CredentialNames = CredentialNames {
+    auth: "auth",
     tenant_id: "azure_tenant_id",
     client_id: "azure_client_id",
     client_secret: "azure_client_secret",
+    federation: FederationNames {
+        token: "azure_federated_token",
+        token_file: "azure_federated_token_file",
+        request_url: "azure_oidc_request_url",
+        request_token: "azure_oidc_request_token",
+        audience: "azure_oidc_audience",
+    },
 };
 /// Azure Resource Manager.
 pub const ARM_ENDPOINT: &str = "https://management.azure.com";
@@ -296,11 +307,11 @@ impl Sentinel {
         let mut url = Some(first.clone());
         let mut rules = Vec::new();
         while let Some(current) = url.take() {
-            let page = match self
+            let (items, link) = match self
                 .arm(cx, crate::transport::Method::GET, &current, None)
                 .await?
             {
-                Ok(answer) => match answer.json() {
+                Ok(answer) => match page_of(&answer) {
                     Some(page) => page,
                     None => {
                         return Err(ConnectorError::Answer {
@@ -316,15 +327,9 @@ impl Sentinel {
                 },
                 Err(error) => return Ok(Err(error)),
             };
-            if let Some(Json::Array(items)) = page.get("value") {
-                rules.extend(items.iter().cloned());
-            }
-            if let Some(link) = page
-                .get("nextLink")
-                .and_then(Json::as_str)
-                .filter(|link| !link.is_empty())
-            {
-                url = Some(links.follow(link).map_err(refused)?);
+            rules.extend(items);
+            if let Some(link) = link {
+                url = Some(links.follow(&link).map_err(refused)?);
             }
         }
         Ok(Ok(rules))
@@ -339,9 +344,10 @@ impl Sentinel {
         request: &QueryRequest,
     ) -> Result<QueryOutcome, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
-        for key in ["azure_tenant_id", "azure_client_id", "azure_client_secret"] {
+        for key in [CREDENTIALS.tenant_id, CREDENTIALS.client_id] {
             cx.tenant.secret(key)?;
         }
+        crate::entra::source(cx, CREDENTIALS)?;
         let workspace = cx.tenant.secret("workspace_id")?.expose().to_owned();
         let sent = kql_with_limit(&request.text, request.limit);
         let mut body = Object::new();
@@ -385,7 +391,7 @@ impl Sentinel {
                 Some(inner_message(&answer)),
             ));
         }
-        let Some(body) = answer.json() else {
+        let Some((columns, rows, partial, warnings)) = result_of(&answer) else {
             return Err(ConnectorError::refused(
                 PLATFORM,
                 &tenant,
@@ -393,27 +399,6 @@ impl Sentinel {
                 answer.not_json_detail(),
             ));
         };
-        let mut warnings = Vec::new();
-        let partial = body
-            .get("error")
-            .is_some_and(|error| !matches!(error, Json::Null));
-        if partial {
-            warnings.push(format!(
-                "partial result: {}",
-                partial_message(&answer, &body)
-            ));
-        }
-        let tables: &[Json] = match body.get("tables") {
-            Some(Json::Array(tables)) => tables,
-            _ => &[],
-        };
-        if tables.len() > 1 {
-            warnings.push(format!(
-                "the query returned {} tables; showing the first",
-                tables.len()
-            ));
-        }
-        let (columns, rows) = tables.first().map(table).unwrap_or_default();
         let truncated = rows.len() > request.limit;
         Ok(QueryOutcome {
             columns,
@@ -588,76 +573,235 @@ fn is_empty(value: &Json) -> bool {
     }
 }
 
-/// The `error.message` of a partial result, the request's credentials masked
-/// (the rows around it are data and stay as they came).
-fn partial_message(answer: &Answer, body: &Json) -> String {
-    body.get("error")
-        .and_then(|error| error.get("message"))
-        .map_or_else(
-            || "null".to_owned(),
-            |message| Json::to_text(&answer.quoted(message)),
+/// A page of ARM's list.
+#[derive(Default, Deserialize)]
+struct ArmPage {
+    /// The rules, as ARM wrote them.
+    #[serde(default, deserialize_with = "lenient")]
+    value: Vec<Json>,
+    /// The next page's address.
+    #[serde(default, rename = "nextLink")]
+    next_link: Member,
+}
+
+/// A page of ARM's list: the rules it holds and the `nextLink` it names;
+/// `None` when the answer is not JSON.
+fn page_of(answer: &Answer) -> Option<(Vec<Json>, Option<String>)> {
+    let page: ArmPage = answer.read()?;
+    let link = page
+        .next_link
+        .get()
+        .and_then(Json::as_str)
+        .filter(|link| !link.is_empty())
+        .map(str::to_owned);
+    Some((page.value, link))
+}
+
+/// Log Analytics' answer to a query.
+#[derive(Default, Deserialize)]
+struct LogsReply {
+    /// Set when the result is partial.
+    #[serde(default)]
+    error: Cut,
+    #[serde(default, deserialize_with = "lenient")]
+    tables: Vec<Lenient<Obj<LogsTable>>>,
+}
+
+/// A partial result's `error`: there (not `null`), and its `message` when it
+/// is an object that has one.
+#[derive(Default)]
+struct Cut {
+    present: bool,
+    message: Member,
+}
+
+impl<'de> Deserialize<'de> for Cut {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Default, Deserialize)]
+        struct Message {
+            #[serde(default)]
+            message: Member,
+        }
+        Ok(
+            match Option::<crate::reply::Reading<Obj<Message>>>::deserialize(deserializer)? {
+                None => Self::default(),
+                Some(read) => Self {
+                    present: true,
+                    message: read.or_default().0.message,
+                },
+            },
         )
+    }
+}
+
+/// A table of Log Analytics' answer.
+#[derive(Default, Deserialize)]
+struct LogsTable {
+    #[serde(default, deserialize_with = "lenient")]
+    columns: Vec<Lenient<Obj<LogsColumn>>>,
+    /// Each row a list of cells; anything else is not a row.
+    #[serde(default, deserialize_with = "lenient")]
+    rows: Vec<Lenient<Option<Vec<Json>>>>,
+}
+
+/// A column of a table.
+#[derive(Default, Deserialize)]
+struct LogsColumn {
+    #[serde(default)]
+    name: Member,
+    #[serde(default, rename = "type")]
+    kind: Member,
+}
+
+/// A query's result: its columns, its rows, whether it is partial, and the
+/// warnings the caller shows.
+type LogsResult = (Vec<QueryColumn>, Vec<Row>, bool, Vec<String>);
+
+/// What Log Analytics' 200 answer holds: its first table's columns and
+/// rows, whether the result is partial, and the warnings the caller shows;
+/// `None` when the answer is not JSON.
+fn result_of(answer: &Answer) -> Option<LogsResult> {
+    let reply: LogsReply = answer.read()?;
+    let mut warnings = Vec::new();
+    let partial = reply.error.present;
+    if partial {
+        warnings.push(format!(
+            "partial result: {}",
+            reply.error.message.get().map_or_else(
+                || "null".to_owned(),
+                |message| Json::to_text(&answer.quoted(message)),
+            )
+        ));
+    }
+    if reply.tables.len() > 1 {
+        warnings.push(format!(
+            "the query returned {} tables; showing the first",
+            reply.tables.len()
+        ));
+    }
+    let (columns, rows) = reply
+        .tables
+        .first()
+        .map(|table| table_of(&table.0.0))
+        .unwrap_or_default();
+    Some((columns, rows, partial, warnings))
+}
+
+/// ARM's error answer: `{"error": {"code", "message"}}`.
+#[derive(Default, Deserialize)]
+struct ArmFailure {
+    #[serde(default, deserialize_with = "object")]
+    error: ArmDetail,
+}
+
+/// The `error` of an ARM answer.
+#[derive(Default, Deserialize)]
+struct ArmDetail {
+    #[serde(default)]
+    code: Member,
+    #[serde(default)]
+    message: Member,
 }
 
 /// ARM's `error.code` and `error.message`, else the text.
 fn arm_error(answer: &Answer) -> (String, String) {
     let head = || answer.text().trim().chars().take(500).collect::<String>();
-    match answer.quotable_json() {
-        Some(body) => {
-            let error = body.get("error").filter(|error| error.is_filled());
-            let code = error
-                .and_then(|error| error.get("code"))
-                .filter(|code| code.is_filled())
-                .map(Json::to_text)
-                .unwrap_or_default();
-            let message = error
-                .and_then(|error| error.get("message"))
-                .filter(|message| message.is_filled())
-                .map_or_else(head, Json::to_text);
-            (code, message)
-        }
+    // What an error copies out of the answer has the request's credentials
+    // masked.
+    let said = |member: &Member| {
+        member
+            .get()
+            .filter(|value| value.is_filled())
+            .map(|value| Json::to_text(&answer.quoted(value)))
+    };
+    match answer.read::<ArmFailure>() {
+        Some(failure) => (
+            said(&failure.error.code).unwrap_or_default(),
+            said(&failure.error.message).unwrap_or_else(head),
+        ),
         None => (String::new(), head()),
     }
+}
+
+/// Log Analytics' error answer: `{"error": {...}}`.
+#[derive(Default, Deserialize)]
+struct LogsFailure {
+    #[serde(default, deserialize_with = "object_or_none")]
+    error: Option<LogsError>,
+}
+
+/// The `error` of a Log Analytics answer.
+#[derive(Default, Deserialize)]
+struct LogsError {
+    #[serde(default)]
+    code: Member,
+    #[serde(default)]
+    message: Member,
+    #[serde(default)]
+    target: Member,
+    #[serde(default, deserialize_with = "object_or_none")]
+    innererror: Option<LogsInner>,
+}
+
+/// The `innererror` of a [`LogsError`].
+#[derive(Default, Deserialize)]
+struct LogsInner {
+    #[serde(default)]
+    message: Member,
+    #[serde(default, deserialize_with = "object_or_none")]
+    innererror: Option<LogsInnermost>,
+}
+
+/// The `innererror` of a [`LogsInner`].
+#[derive(Default, Deserialize)]
+struct LogsInnermost {
+    #[serde(default)]
+    message: Member,
+}
+
+/// A member that holds something: not `null`, `false` excepted, nor empty.
+fn filled_member(member: &Member) -> Option<&Json> {
+    member.get().filter(|value| value.is_filled())
 }
 
 /// The KQL parser's message inside a Log Analytics error, else the error's
 /// `code: message` (and its target), else its HTTP status.
 fn inner_message(answer: &Answer) -> String {
-    let body = answer.quotable_json().unwrap_or(Json::Null);
-    let error = body
-        .get("error")
-        .filter(|error| error.as_object().is_some());
-    if let Some(inner) = error
-        .and_then(|error| error.get("innererror"))
-        .filter(|inner| inner.as_object().is_some())
+    let failure: LogsFailure = answer.read().unwrap_or_default();
+    // What an error copies out of the answer has the request's credentials
+    // masked.
+    let text = |value: &Json| Json::to_text(&answer.quoted(value));
+    if let Some(inner) = failure
+        .error
+        .as_ref()
+        .and_then(|error| error.innererror.as_ref())
     {
         if let Some(message) = inner
-            .get("innererror")
-            .filter(|nested| nested.as_object().is_some())
-            .and_then(|nested| nested.get("message"))
-            .filter(|message| message.is_filled())
+            .innererror
+            .as_ref()
+            .and_then(|nested| filled_member(&nested.message))
         {
-            return Json::to_text(message);
+            return text(message);
         }
-        if let Some(message) = inner.get("message").filter(|message| message.is_filled()) {
-            return Json::to_text(message);
+        if let Some(message) = filled_member(&inner.message) {
+            return text(message);
         }
     }
-    match error {
+    match failure.error {
         Some(error) => {
-            let field = |name: &str| {
-                error
-                    .get(name)
+            let field = |member: &Member| {
+                member
+                    .get()
                     .filter(|value| !value.is_null())
-                    .map(Json::to_text)
+                    .map(text)
                     .filter(|text| !text.is_empty())
             };
-            let mut text = match (field("code"), field("message")) {
+            let mut text = match (field(&error.code), field(&error.message)) {
                 (Some(code), Some(message)) => format!("{code}: {message}"),
                 (Some(text), None) | (None, Some(text)) => text,
                 (None, None) => format!("HTTP {}", answer.status),
             };
-            if let Some(target) = field("target") {
+            if let Some(target) = field(&error.target) {
                 text.push_str(&format!(" (target: {target})"));
             }
             text
@@ -676,36 +820,30 @@ fn inner_message(answer: &Answer) -> String {
 /// A Log Analytics table: its columns and its rows, each value as
 /// azure-monitor-query reads it and opentide writes it (a `datetime` as
 /// [`TimeWindow::utc_z`]; `timespan` and `guid` as text).
-fn table(table: &Json) -> (Vec<QueryColumn>, Vec<Row>) {
-    let columns: Vec<(String, Option<String>)> = match table.get("columns") {
-        Some(Json::Array(columns)) => columns
-            .iter()
-            .map(|column| {
-                (
-                    column.get("name").map(Json::to_text).unwrap_or_default(),
-                    column.get("type").map(Json::to_text),
-                )
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let rows: Vec<Row> = match table.get("rows") {
-        Some(Json::Array(rows)) => rows
-            .iter()
-            .filter_map(|row| match row {
-                Json::Array(values) => Some(values),
-                _ => None,
-            })
-            .map(|values| {
-                let mut row = Row::new();
-                for ((name, kind), value) in columns.iter().zip(values) {
-                    row.insert(name.clone(), native(kind.as_deref(), value));
-                }
-                row
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+fn table_of(table: &LogsTable) -> (Vec<QueryColumn>, Vec<Row>) {
+    let columns: Vec<(String, Option<String>)> = table
+        .columns
+        .iter()
+        .map(|column| {
+            let column = &column.0.0;
+            (
+                column.name.get().map(Json::to_text).unwrap_or_default(),
+                column.kind.get().map(Json::to_text),
+            )
+        })
+        .collect();
+    let rows: Vec<Row> = table
+        .rows
+        .iter()
+        .filter_map(|row| row.0.as_ref())
+        .map(|values| {
+            let mut row = Row::new();
+            for ((name, kind), value) in columns.iter().zip(values) {
+                row.insert(name.clone(), native(kind.as_deref(), value));
+            }
+            row
+        })
+        .collect();
     let columns = columns
         .into_iter()
         .map(|(name, kind)| QueryColumn { name, kind })
@@ -939,9 +1077,241 @@ mod tests {
             r#"{{"error":{{"message":"cut {TEST_BEARER}"}},"tables":[{{"rows":[["{TEST_BEARER}"]]}}]}}"#
         ));
         answer.status = 200;
-        let body = answer.json().unwrap();
-        assert_eq!(partial_message(&answer, &body), "cut ***");
-        assert!(body.to_compact().contains(TEST_BEARER), "rows are data");
+        let (_, rows, partial, warnings) = result_of(&answer).unwrap();
+        assert!(partial);
+        assert_eq!(warnings, ["partial result: cut ***"]);
+        assert_eq!(
+            rows[0].values().next().and_then(Json::as_str),
+            None,
+            "a row without columns holds no cell"
+        );
+        assert!(answer.text().contains("***"), "the text quotes masked");
+        assert!(
+            String::from_utf8_lossy(&answer.body).contains(TEST_BEARER),
+            "rows are data"
+        );
+    }
+
+    /// An answer with `body`, status `status`.
+    fn answered(status: u16, body: &str) -> Answer {
+        let mut answer = answer_to_bearer(body);
+        answer.status = status;
+        answer
+    }
+
+    fn page(body: &str) -> Option<(Vec<String>, Option<String>)> {
+        page_of(&answered(200, body))
+            .map(|(items, link)| (items.iter().map(Json::to_compact).collect::<Vec<_>>(), link))
+    }
+
+    /// What the list reads of a page, whatever its shape: the rules of
+    /// `value` when it is a list, the `nextLink` when it is a non-empty
+    /// string, and nothing for anything else; no page at all when it is not
+    /// JSON.
+    #[test]
+    fn a_page_gives_its_rules_and_its_link_and_ignores_the_rest() {
+        assert_eq!(
+            page(r#"{"value":[{"b":1,"a":2},3],"nextLink":"https://x/y"}"#),
+            Some((
+                vec![r#"{"b":1,"a":2}"#.into(), "3".into()],
+                Some("https://x/y".into())
+            ))
+        );
+        for body in [
+            r#"{"value":{"a":1},"nextLink":""}"#,
+            r#"{"value":"x","nextLink":5}"#,
+            r#"{"value":null,"nextLink":null}"#,
+            r#"{"value":[],"nextLink":[1]}"#,
+            "{}",
+            "[1,2]",
+            "null",
+            "7",
+        ] {
+            assert_eq!(page(body), Some((Vec::new(), None)), "{body}");
+        }
+        assert_eq!(page("<html>"), None);
+        assert_eq!(page(""), None);
+    }
+
+    /// A result as the tests compare it: columns as (name, type), rows as JSON,
+    /// whether it is partial, and its warnings.
+    type Read = (
+        Vec<(String, Option<String>)>,
+        Vec<String>,
+        bool,
+        Vec<String>,
+    );
+
+    fn result(body: &str) -> Read {
+        let (columns, rows, partial, warnings) = result_of(&answered(200, body)).unwrap();
+        (
+            columns.into_iter().map(|c| (c.name, c.kind)).collect(),
+            rows.iter()
+                .map(|row| Json::Object(row.clone()).to_compact())
+                .collect(),
+            partial,
+            warnings,
+        )
+    }
+
+    /// The first table's columns and rows as the client has always read
+    /// them: a member of the wrong type is a member that is not there.
+    #[test]
+    fn a_result_reads_the_first_table_and_ignores_what_is_not_there() {
+        let table = r#"{"columns":[{"name":"n","type":"long"},{"name":"t","type":"datetime"}],"rows":[[1,"2026-10-27T09:51:00+02:00"],"skipped",[2],[3,"x","extra"]]}"#;
+        let (columns, rows, partial, warnings) = result(&format!(r#"{{"tables":[{table}]}}"#));
+        assert_eq!(
+            columns,
+            [
+                ("n".into(), Some("long".into())),
+                ("t".into(), Some("datetime".into()))
+            ]
+        );
+        assert_eq!(
+            rows,
+            [
+                r#"{"n":1,"t":"2026-10-27T07:51:00.000Z"}"#,
+                r#"{"n":2}"#,
+                r#"{"n":3,"t":"x"}"#
+            ]
+        );
+        assert!(!partial);
+        assert!(warnings.is_empty());
+        // Two tables: the first, and a warning.
+        let (_, rows, _, warnings) = result(&format!(r#"{{"tables":[{table},{table}]}}"#));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(warnings, ["the query returned 2 tables; showing the first"]);
+        // A column that is no object has no name; a numeric name and type are text.
+        let (columns, rows, _, _) =
+            result(r#"{"tables":[{"columns":["x",{"name":7,"type":8},{}],"rows":[[1,2,3]]}]}"#);
+        assert_eq!(
+            columns,
+            [
+                (String::new(), None),
+                ("7".into(), Some("8".into())),
+                (String::new(), None)
+            ]
+        );
+        assert_eq!(rows, [r#"{"":3,"7":2}"#]);
+        // Anything else: no table.
+        for body in [
+            "{}",
+            r#"{"tables":{}}"#,
+            r#"{"tables":"x"}"#,
+            r#"{"tables":[]}"#,
+            r#"{"tables":["x"]}"#,
+            r#"{"tables":[{"columns":5,"rows":5}]}"#,
+            "[1]",
+            "null",
+        ] {
+            assert_eq!(
+                result(body),
+                (Vec::new(), Vec::new(), false, Vec::new()),
+                "{body}"
+            );
+        }
+        assert!(result_of(&answered(200, "<html>")).is_none());
+    }
+
+    /// An `error` is a partial result unless it is `null`, and says its
+    /// `message`, or `null` when it has none.
+    #[test]
+    fn a_partial_result_says_its_message_or_null() {
+        for (body, message) in [
+            (r#"{"error":{"message":"cut"}}"#, "cut"),
+            (r#"{"error":{"message":5}}"#, "5"),
+            (r#"{"error":{"message":null}}"#, "null"),
+            (r#"{"error":{"message":{"a":1}}}"#, r#"{"a":1}"#),
+            (r#"{"error":{}}"#, "null"),
+            (r#"{"error":"cut"}"#, "null"),
+            (r#"{"error":[1]}"#, "null"),
+            (r#"{"error":false}"#, "null"),
+        ] {
+            let (_, _, partial, warnings) = result(body);
+            assert!(partial, "{body}");
+            assert_eq!(warnings, [format!("partial result: {message}")], "{body}");
+        }
+        let (_, _, partial, warnings) = result(r#"{"error":null,"tables":[]}"#);
+        assert!(!partial && warnings.is_empty());
+    }
+
+    /// ARM's `error.code` and `error.message`, each as text when it is
+    /// there; the answer's first 500 characters for a message that is not.
+    #[test]
+    fn an_arm_error_says_its_code_and_message_or_the_text() {
+        let error = |body: &str| arm_error(&answered(409, body));
+        assert_eq!(
+            error(r#"{"error":{"code":"Conflict","message":"busy"}}"#),
+            ("Conflict".into(), "busy".into())
+        );
+        assert_eq!(
+            error(r#"{"error":{"code":404,"message":{"a":1}}}"#),
+            ("404".into(), r#"{"a":1}"#.into())
+        );
+        let text = r#"{"error":{"code":"","message":null}}"#;
+        assert_eq!(error(text), (String::new(), text.into()));
+        for body in [
+            r#"{"error":"oops"}"#,
+            r#"{"error":{}}"#,
+            r#"{"error":[1]}"#,
+            r#"{"other":1}"#,
+            "[1]",
+            "no json",
+        ] {
+            assert_eq!(error(body), (String::new(), body.into()), "{body}");
+        }
+    }
+
+    /// The message of a Log Analytics error: the KQL parser's, the
+    /// error's `code: message (target: …)`, or its HTTP status.
+    #[test]
+    fn a_log_analytics_error_says_the_deepest_message_it_has() {
+        let message = |body: &str| inner_message(&answered(400, body));
+        for (body, expected) in [
+            (
+                r#"{"error":{"code":"c","message":"m","innererror":{"message":"inner","innererror":{"message":"deepest"}}}}"#,
+                "deepest",
+            ),
+            (
+                r#"{"error":{"code":"c","innererror":{"message":"inner"}}}"#,
+                "inner",
+            ),
+            (
+                r#"{"error":{"code":"c","innererror":{"message":"","innererror":{"message":null}}}}"#,
+                "c",
+            ),
+            (r#"{"error":{"code":"c","message":"m"}}"#, "c: m"),
+            (
+                r#"{"error":{"code":"c","message":"m","target":"t"}}"#,
+                "c: m (target: t)",
+            ),
+            (r#"{"error":{"code":"c"}}"#, "c"),
+            (r#"{"error":{"message":"m"}}"#, "m"),
+            (
+                r#"{"error":{"code":5,"message":null,"target":6}}"#,
+                "5 (target: 6)",
+            ),
+            (r#"{"error":{"code":"","message":""}}"#, "HTTP 400"),
+            (r#"{"error":{}}"#, "HTTP 400"),
+            (r#"{"error":{"innererror":"x"}}"#, "HTTP 400"),
+            (
+                r#"{"error":{"innererror":{"innererror":"x","message":"inner"}}}"#,
+                "inner",
+            ),
+            (
+                r#"{"error":"oops"}"#,
+                "Log Analytics answered HTTP 400 Bad Request",
+            ),
+            (
+                r#"{"error":[{"message":"m"}]}"#,
+                "Log Analytics answered HTTP 400 Bad Request",
+            ),
+            ("{}", "Log Analytics answered HTTP 400 Bad Request"),
+            ("[1]", "Log Analytics answered HTTP 400 Bad Request"),
+            ("no json", "Log Analytics answered HTTP 400 Bad Request"),
+        ] {
+            assert_eq!(message(body), expected, "{body}");
+        }
     }
 
     #[test]

@@ -115,8 +115,8 @@ The sign-in and the request for each platform:
 
 | Platform | Sign-in | Read-only request |
 |----------|---------|-------------------|
-| `sentinel` | Entra ID client credentials | `GET` the workspace's analytics rules (first page) |
-| `microsoft_defender` | Entra ID client credentials | `GET` the first page of custom detection rules |
+| `sentinel` | Entra ID client credentials: the client secret, or an OpenID Connect token (`auth = "oidc"`) | `GET` the workspace's analytics rules (first page) |
+| `microsoft_defender` | Entra ID client credentials: the client secret, or an OpenID Connect token (`auth = "oidc"`) | `GET` the first page of custom detection rules |
 | `splunk` | None: the token | `GET /services/server/info` |
 | `sentinel_one` | None: the API token | `GET` one STAR rule (`cloud-detection/rules?limit=1`) |
 | `crowdstrike` | OAuth2 token | `GET` one correlation rule id (`limit=1`) |
