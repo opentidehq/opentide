@@ -28,6 +28,11 @@ use crate::pins::Pins;
 
 pub use checks::{Finding, block_codes, block_findings};
 
+/// A mapping's value at `key`, a null included.
+fn get<'n>(node: &'n Node, key: &str) -> Option<&'n Node> {
+    node.get(key).map(AsRef::as_ref)
+}
+
 /// `is: str | int`: an exact-match value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromNode)]
 #[serde(untagged)]
