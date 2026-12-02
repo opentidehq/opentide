@@ -196,7 +196,9 @@ The `.ungram` gaps of Falco and Exabeam stay #1612's, and those of kuery and Luc
    test that is missing, not misnamed, is written in a pull request of its own: a new test is
    not a rename. A crate with work in flight moves after that work merges: Falco and Exabeam after
    #1612, and Datadog, CQL and SPL after #2236. CQL (one deviation, `trees`) and Datadog are
-   closest to the layout; SPL, whose `syntax/` holds the whole front end, is furthest.
+   closest to the layout; SPL, whose `syntax/` holds the whole front end, is furthest. Done:
+   #2236 merged, and every crate is on the layout (#2404, #2239), so `EXCEPTIONS` holds only the
+   `.ungram` gaps and YARA's subset.
 
 ## Consequences
 
