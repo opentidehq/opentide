@@ -5,6 +5,8 @@
 //!
 //! The builders are pure: they compile and encode, and send nothing.
 
+pub mod outcome;
+
 use opentide_compile::Json;
 use opentide_compile::compiler::{
     self, CarbonBlack, Compiler, Graylog, GraylogTarget, Harfanglab, MicrosoftDefender, Sentinel,
@@ -89,7 +91,7 @@ pub enum BuildError {
 pub fn graylog_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     version: Version,
     action: &Planned,
     operation: Operation,
@@ -199,9 +201,12 @@ pub fn crowdstrike_request(
 /// holds secrets: it goes to the compile and nowhere else, and everything
 /// the compile writes into a body is redacted from the log like the rest of
 /// the tenant's values.
-pub fn resolved_table(table: &Json, tenant: &Tenant) -> Result<Json, ConnectorError> {
+pub fn resolved_table(
+    table: &opentide_compile::config::Tenant,
+    tenant: &Tenant,
+) -> Result<opentide_compile::config::Tenant, ConnectorError> {
     let mut resolved = table.clone();
-    let Some(setup) = resolved.get_mut("setup").and_then(Json::as_object_mut) else {
+    let Some(setup) = resolved.setup.as_object_mut() else {
         return Ok(resolved);
     };
     let keys: Vec<String> = setup
@@ -314,7 +319,7 @@ pub fn splunk_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
     platform: &str,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     now: jiff::Timestamp,
     deletion: bool,
 ) -> Result<Built, BuildError> {
@@ -371,7 +376,7 @@ pub fn splunk_request(
 pub fn carbon_black_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     tenant: &Tenant,
     now: jiff::Timestamp,
 ) -> Result<Option<Built>, BuildError> {
@@ -408,7 +413,7 @@ pub fn carbon_black_request(
 pub fn harfanglab_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     tenant: &Tenant,
     deletion: bool,
 ) -> Result<Built, BuildError> {
@@ -454,7 +459,7 @@ pub fn harfanglab_request(
 pub fn bitdefender_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     action: &Planned,
     strategy: StatusStrategy,
     automatic: bool,
@@ -492,7 +497,7 @@ pub fn bitdefender_request(
 pub fn sysdig_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     action: &Planned,
     strategy: StatusStrategy,
     tenant_policies: &[String],
@@ -521,7 +526,7 @@ pub fn sysdig_request(
 pub fn datadog_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     action: &Planned,
     strategy: StatusStrategy,
 ) -> Result<DeployRequest, CompileError> {
@@ -548,7 +553,7 @@ pub fn datadog_request(
 pub fn exabeam_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     action: &Planned,
     strategy: StatusStrategy,
 ) -> Result<DeployRequest, CompileError> {
@@ -596,7 +601,7 @@ pub fn elastic_suppression(raw: &Json) -> bool {
 pub fn elastic_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     strategy: StatusStrategy,
 ) -> Result<ElasticBuilt, BuildError> {
     if strategy == StatusStrategy::Deletion {

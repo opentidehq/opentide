@@ -16,6 +16,7 @@ use opentide_schema::objects::platform::google_secops::{
     GoogleSecopsSchedule, RunFrequency, duration_seconds,
 };
 
+use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
@@ -375,7 +376,7 @@ pub fn default_endpoint(location: &str) -> String {
 }
 
 /// The tenant's endpoint: `setup.endpoint`, else the regional one.
-pub fn endpoint(tenant: &Json) -> String {
+pub fn endpoint(tenant: &Tenant) -> String {
     let endpoint = deploy::setup_text(tenant, "endpoint");
     if endpoint.is_empty() {
         default_endpoint(&deploy::setup_text(tenant, "location"))
@@ -385,7 +386,7 @@ pub fn endpoint(tenant: &Json) -> String {
 }
 
 /// The tenant's instance resource.
-pub fn tenant_instance(tenant: &Json) -> String {
+pub fn tenant_instance(tenant: &Tenant) -> String {
     instance_resource(
         &deploy::setup_text(tenant, "project"),
         &deploy::setup_text(tenant, "location"),
@@ -607,7 +608,7 @@ pub fn udm_search_request(instance: &str, params: &[(&'static str, String)]) -> 
 pub fn compile(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: &Json,
+    tenant: &Tenant,
     known: Option<&str>,
 ) -> Result<Vec<Write>, CompileError> {
     let Some(block) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {

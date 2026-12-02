@@ -23,11 +23,12 @@ use std::time::Instant;
 
 use super::interrupt::watched;
 use indexmap::IndexMap;
-use opentide_compile::Json as CJson;
 use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::deploy::outcome::{RemoteId, StateChange};
+use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
 use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
@@ -341,20 +342,16 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Sent {
 
 /// The batch that opens `tenant` (one of `tables`) for its retirements: no
 /// rule of its own.
-fn tenant_batch(tables: &[CJson], tenant: &str) -> Batch {
+fn tenant_batch(tables: &[opentide_compile::config::Tenant], tenant: &str) -> Batch {
     let table = tables
         .iter()
-        .find(|table| opentide_compile::deploy::tenant_name(table) == tenant)
+        .find(|table| table.name == tenant)
         .cloned()
-        .unwrap_or(CJson::Null);
+        .unwrap_or_default();
     Batch {
         tenant: Configured {
             name: tenant.to_owned(),
-            setup: table
-                .get("setup")
-                .and_then(CJson::as_object)
-                .cloned()
-                .unwrap_or_default(),
+            setup: table.setup.as_object().cloned().unwrap_or_default(),
         },
         table,
         rules: Vec::new(),
@@ -500,8 +497,6 @@ fn deploy(
 }
 
 // ---------------------------------------------------------------- sending
-
-use opentide_connectors::deploy::resolved_table;
 
 /// `create`, `update` or `delete`: what a planned change does.
 fn action_verb(action: &Planned) -> &'static str {
@@ -849,11 +844,10 @@ impl<'c> Sender<'_, 'c> {
 
     /// The tenants' batches of *uuids*.
     fn batches(&self, platform: &str, uuids: &[String]) -> Result<Vec<Batch>, Raised> {
-        let tables = plan::tenants(&self.compile.config.clone(), &PlatformKey::new(platform))
-            .into_iter()
-            .cloned()
-            .collect::<Vec<CJson>>();
-        let refs: Vec<&CJson> = tables.iter().collect();
+        let refs: Vec<&opentide_compile::config::Tenant> =
+            plan::tenants(self.compile.config, &PlatformKey::new(platform))
+                .iter()
+                .collect();
         batches(
             platform,
             uuids,
@@ -1323,6 +1317,39 @@ impl<'c> Sender<'_, 'c> {
         }
     }
 
+    /// A deployed rule's [`StateChange`], applied to deployment state, each
+    /// refusal reported on the rule. The only place a sender records or
+    /// forgets an id.
+    fn apply_state(
+        &mut self,
+        result: &mut RuleResult,
+        platform: &str,
+        tenant: &str,
+        change: StateChange,
+    ) {
+        match change {
+            StateChange::None | StateChange::Keep => {}
+            StateChange::Forget => self.record_deleted(result, platform, tenant),
+            StateChange::Record(id) => {
+                let id = match id {
+                    RemoteId::Text(text) => ExternalId::Text(text),
+                    RemoteId::Int(number) => ExternalId::Int(number),
+                };
+                self.record_created(result, platform, tenant, &id);
+            }
+            // A create must give its id: without it the rule cannot be
+            // updated or deleted later.
+            StateChange::NoId => self.rule_error(
+                result,
+                &format!("{platform} created the rule without an id to record"),
+            ),
+            StateChange::NotANumber(id) => self.rule_error(
+                result,
+                &format!("{platform} created the rule with an id that is not a number: {id}"),
+            ),
+        }
+    }
+
     /// `record_deleted`, its refusal reported on the rule.
     fn record_deleted(&mut self, result: &mut RuleResult, platform: &str, tenant: &str) {
         let root = self.workspace.root().to_path_buf();
@@ -1408,7 +1435,7 @@ impl<'c> Sender<'_, 'c> {
         &mut self,
         kind: StatePlatform,
         platform: &str,
-        table: &CJson,
+        table: &opentide_compile::config::Tenant,
         tenant: &str,
         context: TenantContext<'_>,
         deployer: &dyn Deployer,

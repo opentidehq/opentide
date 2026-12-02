@@ -415,9 +415,7 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
                 continue;
             };
             for (tenant, id) in recorded {
-                let configured = tables
-                    .iter()
-                    .any(|table| opentide_compile::deploy::tenant_name(table).trim() == tenant);
+                let configured = tables.iter().any(|table| table.name.trim() == tenant);
                 if !configured {
                     found.warnings.push(format!(
                         "rule {} has no file and deployment state records it on {platform} \
@@ -449,13 +447,10 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
         if matches!(strategy, StatusStrategy::Inert | StatusStrategy::Deletion) {
             continue;
         }
-        let tenants: Vec<plan::Tenant> =
-            tables.iter().map(|t| plan::Tenant::from_json(t)).collect();
+        let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
         for tenant in plan::rule_tenants(&tenants, block, strategy, &DEPLOYABLE, false) {
-            let table = tables
-                .iter()
-                .find(|table| opentide_compile::deploy::tenant_name(table) == tenant.name);
-            let request = stateless_request(&platform, orphan, block, table.copied());
+            let table = tables.iter().find(|table| table.name == tenant.name);
+            let request = stateless_request(&platform, orphan, block, table);
             found.retirements.push(row(&tenant.name, request));
         }
     }
@@ -466,7 +461,7 @@ fn stateless_request(
     platform: &str,
     orphan: &Orphan,
     block: &CJson,
-    table: Option<&CJson>,
+    table: Option<&opentide_compile::config::Tenant>,
 ) -> Request {
     let delete = |rule_id: String, body: Vec<u8>| Request::Delete {
         rule_id,
@@ -540,7 +535,10 @@ mod tests {
     #[test]
     fn a_splunk_retirement_names_the_saved_search_and_marks_the_rule() {
         let block = json(r#"{"status": "PRODUCTION"}"#);
-        let table = json(r#"{"name": "es", "setup": {"enterprise_security": true}}"#);
+        let table = opentide_compile::config::Tenant::from_json(&json(
+            r#"{"name": "es", "setup": {"enterprise_security": true}}"#,
+        ))
+        .unwrap();
         let request = stateless_request("splunk", &orphan(" Gone ", "Old."), &block, Some(&table));
         let Request::Delete {
             rule_id,

@@ -222,15 +222,8 @@ pub fn apply(modifiers: &[Json], platform: &PlatformKey, block: &Json, tenant: &
 }
 
 /// The platform's `[[modifiers]]` in the resolved configuration `config`.
-pub fn of_platform(config: &Json, platform: &PlatformKey) -> Vec<Json> {
-    match config
-        .get("platforms")
-        .and_then(|platforms| platforms.get(platform.as_str()))
-        .and_then(|table| table.get("modifiers"))
-    {
-        Some(Json::Array(items)) => items.clone(),
-        _ => Vec::new(),
-    }
+pub fn of_platform<'c>(config: &'c crate::config::Config, platform: &PlatformKey) -> &'c [Json] {
+    config.modifiers(platform.as_str())
 }
 
 /// `rule` as a deploy to `tenant` sends it: its `platform` block with the

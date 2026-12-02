@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use opentide_compile::{CompileCode, CompileError, Json, Owned, Rule, carbon_black};
+use opentide_compile::{CompileCode, CompileError, Owned, Rule, carbon_black};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
@@ -38,13 +38,14 @@ const TENANT: &str = r#"{"name":"t","setup":{"url":"https://cbc.example/","org_k
 fn with_rule<T>(
     text: &str,
     tenant: &str,
-    f: impl FnOnce(&opentide_compile::Context<'_>, &Rule, &Json) -> T,
+    f: impl FnOnce(&opentide_compile::Context<'_>, &Rule, &opentide_compile::config::Tenant) -> T,
 ) -> T {
     let workspace = workspace(text);
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let uuid = text
@@ -53,7 +54,9 @@ fn with_rule<T>(
         .unwrap();
     let object = index.get("rule", uuid).unwrap();
     let rule = Rule::new(object.root().unwrap(), None);
-    let tenant: Json = serde_json::from_str(tenant).unwrap();
+    let tenant =
+        opentide_compile::config::Tenant::from_json(&serde_json::from_str(tenant).unwrap())
+            .unwrap();
     f(&cx, &rule, &tenant)
 }
 

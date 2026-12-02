@@ -7,6 +7,7 @@ use opentide_schema::objects::platform::sentinel_one::{
 };
 
 use crate::Context;
+use crate::config::Tenant;
 use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
@@ -90,7 +91,7 @@ pub fn without_nulls(value: Json) -> Json {
 /// The block is read by `SentinelOneConfig`, the model `opentide validate`
 /// checks it with (#1951): a block the model refuses
 /// fails with `compile_failed` at the field it names.
-pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, CompileError> {
+pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, CompileError> {
     let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Err(bare());
     };
@@ -234,7 +235,7 @@ fn condition_fields(
 }
 
 /// The tenant's `filter`: its site, else its account.
-fn target_filter(tenant: &Json) -> Result<Object, CompileError> {
+fn target_filter(tenant: &Tenant) -> Result<Object, CompileError> {
     let mut filter = Object::new();
     if let Some(site) = deploy::setup(tenant, "site_id").filter(|site| site.is_filled()) {
         filter.insert("accountIds".into(), Json::Null);
@@ -275,7 +276,7 @@ fn numeric(id: &str) -> Result<i64, CompileError> {
 pub fn compile(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: &Json,
+    tenant: &Tenant,
     known: Option<&str>,
 ) -> Result<Vec<Write>, CompileError> {
     use crate::compiler::{Compiler, SentinelOne};

@@ -756,6 +756,12 @@ jobs:
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask check-toml-values
 
+      # The old YAML node tree's uses only fall, per crate (xtask/node_uses.txt,
+      # #1595, ADR 0019). It reads the sources only.
+      - name: Node tree migration
+        if: steps.bins.outputs.xtask == 'true'
+        run: target/debug/xtask check-node-uses
+
       # Every query language has the artefacts of the add-language checklist,
       # but the gaps xtask/src/languages.rs grandfathers (#2237). It reads the
       # files only.

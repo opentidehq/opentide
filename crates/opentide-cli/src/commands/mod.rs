@@ -556,6 +556,21 @@ pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace,
     Err(Box::new(report))
 }
 
+/// The failed report of a workspace whose configuration holds a key of the
+/// wrong type: `schema_validation`, naming the file and the key, as
+/// `opentide validate` reports the same fault. Every command that reads the
+/// typed configuration reports it this way.
+pub(crate) fn config_invalid(
+    command: &str,
+    error: &opentide_compile::config::ConfigError,
+) -> Report {
+    Report::failed(
+        command,
+        ExitCode::Failure,
+        Failure::new(error.code(), error.to_string()),
+    )
+}
+
 /// An [`open_for`] refusal as the parts a command that builds its own
 /// envelope carries: the failure code, the message and the `diagnostics`.
 pub(crate) fn refusal_parts(report: &Report) -> (String, String, Option<Json>) {

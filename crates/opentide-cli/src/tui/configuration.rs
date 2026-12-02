@@ -1104,7 +1104,11 @@ fn platform_cards(resolved: &Node, rules: &[(String, &Node)], env: &Env) -> Vec<
                     .iter()
                     .map(|item| scalar_text(&item.value).to_uppercase())
                     .collect(),
-                _ => Vec::new(),
+                // `strategies = "PREVIEW"`: the one strategy.
+                Some(other) => other
+                    .as_str()
+                    .map_or_else(Vec::new, |one| vec![one.to_uppercase()]),
+                None => Vec::new(),
             };
             let manual = matches!(
                 tenant.get("manual").map(|node| &node.value),

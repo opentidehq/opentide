@@ -340,19 +340,12 @@ pub(super) fn targets(
         let configured: Vec<Configured> = tables
             .iter()
             .map(|table| Configured {
-                name: opentide_compile::deploy::tenant_name(table).to_owned(),
-                setup: table
-                    .get("setup")
-                    .and_then(CJson::as_object)
-                    .cloned()
-                    .unwrap_or_default(),
+                name: table.name.clone(),
+                setup: table.setup.as_object().cloned().unwrap_or_default(),
             })
             .collect();
         log_unset(&configured, cx.env, "a deploy");
-        let tenants: Vec<plan::Tenant> = tables
-            .iter()
-            .map(|table| plan::Tenant::from_json(table))
-            .collect();
+        let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
         let mut per_tenant: IndexMap<String, Vec<String>> = IndexMap::new();
         for uuid in uuids {
             let Some(rule) = index.get("rule", uuid).and_then(|object| object.root()) else {

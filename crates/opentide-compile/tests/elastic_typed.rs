@@ -52,7 +52,8 @@ fn compile(block: &str, setup: &elastic::Setup) -> Result<String, CompileError> 
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", UUID).unwrap();

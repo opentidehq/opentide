@@ -4,9 +4,9 @@
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer, Operation,
-    TenantState,
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, Operation, TenantState,
 };
+use opentide_connectors::deploy::outcome::{Plan, RuleOutcome, keeps, settle};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
@@ -14,7 +14,6 @@ use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
     coded_rule_text,
 };
-use crate::commands::deploy_state::{ExternalId, StateError};
 
 impl Sender<'_, '_> {
     /// Graylog: the version is read once per tenant (a vulnerable one warned
@@ -137,15 +136,13 @@ impl Sender<'_, '_> {
         rule: &opentide_compile::Rule,
         tenant: &str,
         error: &DeployError,
-        recreate_refusal: Option<&StateError>,
+        refused: bool,
     ) {
         if let Some(done) = &error.partial {
             self.graylog_done(&rule.uuid, tenant, done);
         }
         let failure = &error.failure;
-        // The state's refusal is logged as the request it
-        // stopped, as before.
-        let refused = recreate_refusal.is_some_and(|refusal| refusal.code == failure.code);
+        // The state's refusal is logged as the request it stopped, as before.
         let code = if refused {
             tenant_codes::GRAYLOG.request_failed
         } else {
@@ -285,41 +282,49 @@ impl Sender<'_, '_> {
                 }
             };
         request = request.with_state(state.clone());
-        let recreate_refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
-        if let Some(refusal) = &recreate_refusal {
-            request = request
-                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
+        let refusal = self
+            .recreate_refusal(&rule.uuid, PLATFORM, &tenant)
+            .map(|refusal| DeployFailure::new(refusal.code, refusal.message));
+        if let Some(refusal) = &refusal {
+            request = request.refusing_recreate(refusal.clone());
         }
         let context = self.context(connection);
         let sent = self
             .block(async { Ok(deployer.deploy(context, &request).await) })
             .unwrap_or_else(|error| Err(DeployError::from(error)));
-        match sent {
-            Ok(done) => {
+        let plan = Plan {
+            stored,
+            keeps: keeps(PlatformId::Graylog),
+            refusal: refusal.as_ref(),
+        };
+        match settle(sent, &plan) {
+            RuleOutcome::Done {
+                done,
+                state: change,
+                ..
+            } => {
                 self.graylog_done(&rule.uuid, &tenant, &done);
-                match done.remote_id.as_deref() {
-                    None => self.record_deleted(&mut result, PLATFORM, &tenant),
-                    Some(id) if Some(id) != stored => self.record_created(
-                        &mut result,
-                        PLATFORM,
-                        &tenant,
-                        &ExternalId::Text(id.to_owned()),
-                    ),
-                    Some(_) => {}
-                }
+                self.apply_state(&mut result, PLATFORM, &tenant, change);
                 log.finished(result);
             }
-            Err(error) if error.scope == DeployScope::Rule => {
-                self.graylog_rule_failed(
-                    &mut result,
-                    rule,
-                    &tenant,
-                    &error,
-                    recreate_refusal.as_ref(),
-                );
+            RuleOutcome::RuleFailed {
+                error,
+                state: change,
+            } => {
+                self.apply_state(&mut result, PLATFORM, &tenant, change);
+                self.graylog_rule_failed(&mut result, rule, &tenant, &error, false);
                 log.finished(result);
             }
-            Err(error) => {
+            RuleOutcome::Refused {
+                error,
+                state: change,
+            } => {
+                self.apply_state(&mut result, PLATFORM, &tenant, change);
+                self.graylog_rule_failed(&mut result, rule, &tenant, &error, true);
+                log.finished(result);
+            }
+            // An interrupt stops the run, below, as the tenant's failure.
+            RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
                 let before_any = self.before_any_rule(connection, PLATFORM, &tenant, log);
                 let error = error.into_connector();
                 let text = error.text();

@@ -76,7 +76,8 @@ fn compiled(
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", &uuid_of(text)).unwrap();
@@ -225,7 +226,8 @@ fn refused(text: &str) -> opentide_compile::CompileError {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", &uuid_of(text)).unwrap();
@@ -419,7 +421,8 @@ fn a_dry_run_shows_the_first_call() {
         let owned = Owned::new(
             &Vocabularies::bundled(),
             &workspace.configuration().resolved,
-        );
+        )
+        .unwrap();
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let object = index.get("rule", &uuid_of(&text)).unwrap();

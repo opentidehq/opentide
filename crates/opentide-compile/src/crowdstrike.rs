@@ -4,6 +4,7 @@
 use opentide_schema::objects::platform::crowdstrike::CrowdstrikeConfig;
 
 use crate::Context;
+use crate::config::Tenant;
 use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
@@ -63,7 +64,7 @@ fn member(value: Option<&String>) -> Json {
 /// The block is read by `CrowdstrikeConfig`, the model `opentide validate`
 /// checks it with (#1951): a block the model refuses fails with
 /// `compile_failed` at the field it names.
-pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, CompileError> {
+pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, CompileError> {
     let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Err(CompileError::failed(DISPLAY, "Missing Crowdstrike Section"));
     };
@@ -154,7 +155,7 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, Compil
 pub fn compile(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: &Json,
+    tenant: &Tenant,
     known: Option<&str>,
 ) -> Result<Vec<Write>, CompileError> {
     use crate::compiler::{Compiler, Crowdstrike};
