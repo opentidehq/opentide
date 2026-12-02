@@ -1,8 +1,11 @@
-//! The deployment state shards, read only: one `<uuid>.json` per rule under
+//! The deployment state shards: one `<uuid>.json` per rule under
 //! `.opentide/states/deployment/`, each `(platform, tenant)` bound to the id
-//! the platform gave the rule. A shard that fails a check of `parse` (its
-//! schema, its `object_uuid`, a platform that keeps ids, each tenant and id
-//! in shape) is skipped here as a whole; `validate` reports it.
+//! the platform gave the rule. [`bindings`] reads them for the catalogue's
+//! `deployment`: a shard that fails a check of `parse` (its schema, its
+//! `object_uuid`, a platform that keeps ids, each tenant and id in shape) is
+//! skipped there as a whole; `validate` reports it. [`shard`] models one
+//! shard for a run that changes it, and [`record_created`] and
+//! [`record_deleted`] write it back.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -13,6 +16,9 @@ use serde::Serialize;
 use crate::fs::{EntryKind, FileSystem};
 
 pub mod shard;
+mod write;
+
+pub use write::{record_created, record_deleted};
 
 /// The `schema` a shard declares.
 pub const SCHEMA_ID: &str = "deployment.state::1.0";
