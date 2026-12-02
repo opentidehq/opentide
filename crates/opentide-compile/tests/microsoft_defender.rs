@@ -269,6 +269,40 @@ fn a_removed_lookback_is_sent_as_the_one_defender_applies_on_update_only() {
     );
 }
 
+/// #1891: a rule on Microsoft Sentinel data sets its own lookback, so a
+/// removed one is not pinned to the Defender XDR value: the update omits it.
+#[test]
+fn a_sentinel_only_rule_gets_no_default_lookback() {
+    for query in [
+        "SecurityEvent | take 1",
+        // A `let` alias named like an XDR table over a Sentinel table.
+        "let DeviceEvents = SecurityEvent; DeviceEvents | take 1",
+        // `IdentityInfo` is a Sentinel table too.
+        "IdentityInfo | take 1",
+    ] {
+        let text = minimal("", "")
+            .replace("frequency: NRT", "frequency: 1H")
+            .replace("DeviceProcessEvents | take 1", query);
+        assert_ne!(text, minimal("", ""), "{query}");
+        let (update, create) = both(&text);
+        assert_eq!(at(&update, &["schedule", "lookback"]), None, "{query}");
+        assert_eq!(at(&create, &["schedule", "lookback"]), None, "{query}");
+    }
+    // One the block sets goes to both, whatever the query reads.
+    let text = minimal("", "")
+        .replace("frequency: NRT", "frequency: 1H\n      lookback: 8H")
+        .replace("DeviceProcessEvents | take 1", "SecurityEvent | take 1");
+    let (update, create) = both(&text);
+    assert_eq!(
+        at(&update, &["schedule", "lookback"]),
+        Some(r#""PT8H""#.into())
+    );
+    assert_eq!(
+        at(&create, &["schedule", "lookback"]),
+        Some(r#""PT8H""#.into())
+    );
+}
+
 /// #1891, `alert.custom_details`: unset, an update sends `{}`.
 #[test]
 fn removed_custom_details_are_sent_empty_on_update_only() {

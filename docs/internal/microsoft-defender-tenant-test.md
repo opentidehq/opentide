@@ -127,7 +127,8 @@ The [`alertTemplate`](https://learn.microsoft.com/en-us/graph/api/resources/secu
 page names `alertPerEvent` as `eventGroupingKind`'s default. So an update sends an explicit value for
 every property a key of the block can set (#1891, `body_with_warnings`): `isExcludedFromIncidentCorrelation`
 `false`, `alertPerEvent`, the lookback Defender applies to the frequency (`PT4H` at `PT1H`, `PT12H`,
-`PT48H`, `PT720H`; none at NRT or a custom frequency), `customDetails` `{}`, `deviceGroups` `[]`, and `[]` for
+`PT48H`, `PT720H`; only for a query that reads Defender XDR data, none for a Sentinel-only
+query, at NRT or at a custom frequency), `customDetails` `{}`, `deviceGroups` `[]`, and `[]` for
 every entity mapping and automated action kind the block does not set. A create omits them. This is right
 whether Graph replaces or merges, except that a merged dictionary or collection may ignore an empty
 value: this check says which.

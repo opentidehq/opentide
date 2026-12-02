@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use opentide_schema::objects::platform::microsoft_defender::{
     ACTIONS, DEVICE_GROUPS, DefenderAlert, DefenderGrouping, Duration, ENTITY_KINDS, Kind,
     MicrosoftDefenderConfig, PLATFORM,
+    required_columns::{DEFENDER_XDR_LOOKBACKS, reads_defender_xdr},
 };
 
 use crate::Context;
@@ -213,19 +214,15 @@ fn kinds_of(block: &Json, key: &str, table: &[Kind], update: bool) -> Option<Jso
     (update || !out.is_empty()).then_some(Json::Object(out))
 }
 
-/// The lookback Defender applies to a rule that runs every `frequency` and
-/// reads Defender XDR data, from Microsoft's custom detection docs: four
-/// hours at `1H`, 12 at `3H`, 48 at `12H`, 30 days at `24H`. `None` for
-/// `NRT`, which takes none, and for a frequency the docs name no lookback
-/// for (a rule on Microsoft Sentinel data sets its own).
-fn default_lookback(frequency_hours: u64) -> Option<&'static str> {
-    Some(match frequency_hours {
-        1 => "PT4H",
-        3 => "PT12H",
-        12 => "PT48H",
-        24 => "PT720H",
-        _ => return None,
-    })
+/// The lookback Defender applies to a rule that runs every `frequency_hours`
+/// and reads Defender XDR data (`DEFENDER_XDR_LOOKBACKS`, from Microsoft's
+/// custom detection docs), as Graph's ISO 8601 duration; `None` for a
+/// frequency the docs name none for.
+fn default_lookback(frequency_hours: u64) -> Option<String> {
+    DEFENDER_XDR_LOOKBACKS
+        .iter()
+        .find(|(every, _)| *every == frequency_hours)
+        .map(|(_, lookback)| format!("PT{lookback}H"))
 }
 
 /// The Graph `status` of a deployment status: `enabled`, or `disabled` for
@@ -411,11 +408,15 @@ fn body_of(
         "frequency".into(),
         duration(&block.schedule.frequency, "frequency")?.into(),
     );
-    // Unset is the lookback Defender applies to the frequency, where the
-    // docs name one: an update that left it out would keep a removed key's.
+    // Unset is the lookback Defender applies to the frequency, but only for
+    // a query that reads Defender XDR data and a frequency the docs name one
+    // for: a rule on Microsoft Sentinel data sets its own, and sending one
+    // would pin what Defender derives. An update that left it out would keep
+    // a removed key's.
     if let Some(lookback) = set(block.schedule.lookback.as_ref()) {
         timing.insert("lookback".into(), duration(lookback, "lookback")?.into());
     } else if update
+        && reads_defender_xdr(&block.query)
         && let Some(lookback) = Duration::parse(&block.schedule.frequency)
             .and_then(Duration::hours)
             .and_then(default_lookback)
