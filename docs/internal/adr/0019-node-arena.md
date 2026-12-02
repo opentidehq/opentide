@@ -87,10 +87,12 @@ What the tree has to keep doing:
    them; the point is that a limit is an error, never a wrap.
 2. **The document is the tree.** `Tree` also owns the source text and the line tables that
    `Document` owns today (`lines`, and the `OnceLock` per-line character cache, the only interior
-   mutability and `Sync`), and `Document` is a thin wrapper of `Arc<Tree>`. The handles therefore
-   resolve spans, ranges and `yaml_line` on their own: `Node::span()` and `Node::line()` replace
-   the `(source, node)` pairs consumers pass today (`analysis::tide::index_value(path, source,
-   node)`, the LSP index), and `object.root()` is one hop. The cost is that a retained handle pins
+   mutability and `Sync`), and `Document` is a thin wrapper of `Arc<Tree>`. A handle therefore
+   reaches the source (`Node::source()`) and the document's span and line lookups, so the
+   `(source, node)` pairs consumers pass today (`analysis::tide::index_value(path, source, node)`,
+   the LSP index) can lose the `source` argument; that is an optional cleanup after slice 3, not a
+   step the migration waits for, since a signature that takes `source` keeps working. `object.root()`
+   is one hop. The cost is that a retained handle pins
    its document's source and line tables as well as its nodes, which it pins anyway as the one
    `Arc<Tree>` (a tree is one allocation unit; a subtree cannot be freed alone, as an `Arc<Node>`
    subtree could).
@@ -103,7 +105,7 @@ What the tree has to keep doing:
      contend on one reference count; the index stores handles once, at load, and every pass over
      them borrows a `Node<'a>`, so the count is not touched on the read path.
    - `Items<'a>` and `Entries<'a>` are slice-like: `len`, `is_empty`, `get(i)`, `first`, `last`,
-     `iter` (`ExactSizeIterator + DoubleEndedIterator`), `Index<usize>` and `IntoIterator`, so a
+     `iter` (`ExactSizeIterator + DoubleEndedIterator`) and `IntoIterator`, but not `Index<usize>`, which must return a reference (`get(i)` and `first()` take its place), so a
      `Value::Seq(items)` arm's body keeps its `len()`, indexing, `zip` and `rev`.
      `Entry<'a>` is a `Copy` pair of `key: Node<'a>` and `value: Node<'a>` by value, because the
      arena has no `Entry` to borrow.
@@ -190,11 +192,13 @@ What the tree has to keep doing:
   `semver-breaking` for each, with a Breaking fragment per crate. The `opentide` facade does not
   expose the tree (`crates/opentide/src` has no `node`).
 - **The dual API is bounded.** Slices 1 to 4 leave two public APIs for their length, so:
-  - slice 1 marks the old public items (`node::Node`, `Entry`, `Value`, `Document::root`,
-    `Document::with_root`) `#[deprecated]` from its first commit, and adds a `cargo xtask` check
-    that counts their remaining uses outside `opentide-core` (`xtask/node_uses.txt`, the way
-    `check-languages` keeps its exceptions): the count may only fall, a PR that raises it fails,
-    and it must be zero before slice 4;
+  - slice 1 adds `cargo xtask check-node-uses`, which counts the lines that still read the old
+    storage (`Arc<Node>`, `Value::Map` and the other variants, `Node { .. }`, `Entry { .. }`, in a
+    file that names `node::`) per crate against `xtask/node_uses.txt`: a count may only fall, a PR
+    that raises it fails, one that lowers it must commit the lower number, and it must be zero
+    before slice 4. `#[deprecated]` is not used: every crate builds with `-D warnings`, so
+    deprecating the old items would need an `allow` in each of about thirty files, the same
+    count with worse tooling. Today's record: 1,043 lines in eight crates;
   - slices 1 to 4 land inside one release train: no release carries both APIs undeprecated, and
     if that cannot be promised the release notes tell integrators the migration (`tree::` for
     `node::`);
