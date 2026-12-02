@@ -1,0 +1,5 @@
+---
+source: crates/opentide-falco/tests/tree_verdicts.rs
+expression: digest(lines)
+---
+250561 texts, FNV-1a 17ae093257e67803

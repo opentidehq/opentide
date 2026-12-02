@@ -1583,7 +1583,7 @@ pub(crate) mod tests {
         assert_eq!(names(&batch), names(&one));
     }
 
-    /// The union as one pass per conflict merged it: the oracle of
+    /// The union as one pass per conflict merged it: the reference result of
     /// `union_conflicts_as_one_at_a_time`.
     fn one_at_a_time(legs: &[Schema]) -> Schema {
         use foldhash::HashMap;

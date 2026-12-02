@@ -228,7 +228,7 @@ struct Compared<'a> {
     order: Vec<&'a str>,
 }
 
-/// Reads each case with the Rust models and compares it with the oracle,
+/// Reads each case with the Rust models and compares it with the recorded table,
 /// collecting what disagrees in `failures`.
 fn compare_cases<'a>(
     cases: &'a Cases,

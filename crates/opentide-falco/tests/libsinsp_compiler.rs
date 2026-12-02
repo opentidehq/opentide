@@ -14,7 +14,7 @@
 
 use opentide_falco::Catalog;
 use opentide_falco::compile::{Compiler, Level};
-use opentide_falco::parser::parse;
+use opentide_falco::debug_lower;
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -49,11 +49,11 @@ fn every_libsinsp_compiler_verdict_agrees() {
         let filter = unmock(fx["filter"].as_str().unwrap());
         let at = format!("{}:{}", fx["test"].as_str().unwrap(), fx["line"]);
         let expect_fail = fx["fail"].as_bool().unwrap();
-        let ast = match parse(&filter) {
+        let ast = match debug_lower(&filter, true) {
             Ok(ast) => ast,
             Err(e) => {
                 if !expect_fail {
-                    failures.push(format!("{at}: {filter:?} does not parse: {}", e.message));
+                    failures.push(format!("{at}: {filter:?} does not parse: {}", e.0));
                 }
                 continue;
             }

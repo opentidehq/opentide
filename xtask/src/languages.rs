@@ -433,8 +433,8 @@ fn describe_role(role: &'static str) -> String {
 /// A role of [`LAYOUT`] that one language keeps at another path under its
 /// crate, by decision (ADR 0017 section 4a): `(language, role, path)`. The
 /// check looks for the role at that path only. Falco's grammar is `cst.rs`;
-/// its `parser.rs` is the public port of libsinsp's parser, a different
-/// thing that the role's canonical path would otherwise accept.
+/// its `parser.rs` was the public port of libsinsp's parser, a different
+/// thing, until #1612 deleted it.
 pub const RELOCATED: &[(&str, &str, &str)] = &[("falco", "parser", "src/cst.rs")];
 
 /// The path of `slot` under the crate of `language`: the role's own, or where
@@ -465,12 +465,6 @@ pub struct Exception {
 /// The grandfathered gaps. Remove an entry with the change that closes it; a
 /// new language gets none.
 pub const EXCEPTIONS: &[Exception] = &[
-    Exception {
-        language: "exabeam",
-        artefact: Artefact::Ungram,
-        owner: "#1612",
-        why: "a ported reference checker beside a rowan tree that only highlights",
-    },
     Exception {
         language: "kuery",
         artefact: Artefact::Ungram,

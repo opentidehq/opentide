@@ -5,7 +5,7 @@
 //! domain module of ADR 0017: it holds what the loader knows, and `check.rs`
 //! runs it.
 
-use crate::{Catalog, Context, cut, parser};
+use crate::{Catalog, Context, cut, expr};
 use std::collections::BTreeMap;
 
 /// The placeholder for the tuned rule's condition a tuning is appended to.
@@ -17,6 +17,9 @@ pub(crate) struct Expanded {
     pub(crate) text: String,
     map: Vec<usize>,
     map_end: Vec<usize>,
+    /// The lists whose names the text held, by their place in Falco's
+    /// load order: those resolved.
+    resolved: Vec<usize>,
 }
 
 impl Expanded {
@@ -25,11 +28,12 @@ impl Expanded {
             text: text.to_string(),
             map: (0..text.len()).collect(),
             map_end: (1..=text.len()).collect(),
+            resolved: Vec::new(),
         }
     }
 
     /// The span of the original text a span of this one stands for.
-    pub(crate) fn original(&self, span: parser::Span) -> (usize, usize) {
+    pub(crate) fn original(&self, span: expr::Span) -> (usize, usize) {
         let len = self.text.len();
         let at = |i: usize| {
             if i < len {
@@ -172,10 +176,62 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
     expanded
 }
 
-/// Each list's name and items, in Falco's load order.
-type Lists = Vec<(String, Vec<String>)>;
+/// Each list's name and items, in Falco's load order; beside each, the
+/// values libsinsp reads its items as where they stand in for its name among
+/// a list's items, unless they name a list expanded after it
+/// ([`expand_in_ast`]).
+struct Lists {
+    order: Vec<(String, Vec<String>)>,
+    /// Worked out the first time the list's name is resolved in a text.
+    read: Vec<std::sync::OnceLock<Option<Vec<String>>>>,
+}
+
+impl std::ops::Deref for Lists {
+    type Target = [(String, Vec<String>)];
+    fn deref(&self) -> &Self::Target {
+        &self.order
+    }
+}
+
+impl Lists {
+    fn new(order: Vec<(String, Vec<String>)>) -> Self {
+        let read = order.iter().map(|_| std::sync::OnceLock::new()).collect();
+        Lists { order, read }
+    }
+
+    /// The values libsinsp reads list `i`'s items as, where they stand in
+    /// for its name among a list's items; `None` where one reads otherwise
+    /// or names a list expanded after it.
+    fn read(&self, i: usize) -> Option<&[String]> {
+        let later = self.order.get(i + 1..)?;
+        let (_, items) = self.order.get(i)?;
+        self.read
+            .get(i)?
+            .get_or_init(|| {
+                items
+                    .iter()
+                    .map(|item| {
+                        let (value, bare) = read_back(item)?;
+                        let named_later = if bare {
+                            // A bare item holds no delimiter: it names a
+                            // list when it is the name.
+                            later.iter().any(|(n, _)| n == item)
+                        } else {
+                            later.iter().any(|(n, _)| mentions(item, n))
+                        };
+                        (!named_later).then_some(value)
+                    })
+                    .collect()
+            })
+            .as_deref()
+    }
+}
 
 fn expand_lists_in_order(ctx: &Context) -> Lists {
+    Lists::new(expand_lists_order(ctx))
+}
+
+fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
     // Falco's rule loader (`compile_list_infos`, then `resolve_list` in load
     // order): the default lists in their load order, then the block's in block
     // order (a block list of a default's name replaces it in place). An item
@@ -222,12 +278,159 @@ fn expand_lists_in_order(ctx: &Context) -> Lists {
 
 pub(crate) fn expand_lists(text: &str, ctx: &Context) -> Expanded {
     let mut t = Expanded::new(text);
-    for (name, items) in lists_in_order(ctx).iter() {
+    for (i, (name, items)) in lists_in_order(ctx).iter().enumerate() {
         if t.text.contains(name.as_str()) {
+            t.resolved.push(i);
             resolve_list(&mut t, name, items);
         }
     }
     t
+}
+
+/// What libsinsp reads from Falco's list expansion of `text`, read off
+/// `ast`, the AST of `text` itself (#1612): the AST of the expanded text,
+/// its spans in `text` (`Expanded::original` of the parse's), without a
+/// second parse. `None` where the expansion does more than put a list's
+/// items in place of its name among a list's items: a name that stands
+/// elsewhere (in a quoted string, as a value, as a macro), an item libsinsp
+/// would read back otherwise than as itself (a quote, a backslash, a space
+/// that is no plain space, an empty one), or an item that names a list the
+/// expansion reaches after it. The caller then parses the expanded text.
+pub(crate) fn expand_in_ast(
+    ast: &expr::Expr,
+    text: &str,
+    expanded: &Expanded,
+    ctx: &Context,
+) -> Option<expr::Expr> {
+    let lists = lists_in_order(ctx);
+    // Each name the expansion rewrites, at each place, with its items. A
+    // name only the expansion wrote is an item of a list that is not
+    // `in_place`.
+    let mut at: BTreeMap<(usize, usize), &[String]> = BTreeMap::new();
+    for &i in &expanded.resolved {
+        let (name, _) = lists.get(i)?;
+        if name.is_empty() {
+            continue;
+        }
+        let places = delimited(text, name);
+        if places.is_empty() {
+            continue;
+        }
+        let items = lists.read(i)?;
+        // A list with no items takes a comma with its name, which only
+        // blanks may part from it.
+        if items.is_empty() && !places.iter().all(|&place| comma_goes(text, place)) {
+            return None;
+        }
+        for place in places {
+            at.insert(place, items);
+        }
+    }
+    let mut items_seen = 0;
+    let expanded = put_items(ast, text, &at, &mut items_seen);
+    // Every place is a list's item.
+    (items_seen == at.len()).then_some(expanded)
+}
+
+/// Where `name` stands between delimiters in `text`, as `resolve_list`
+/// finds it.
+fn delimited(text: &str, name: &str) -> Vec<(usize, usize)> {
+    const DELIMS: &[u8] = b" \t\n\r(),=";
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(found) = text.get(from..).and_then(|rest| rest.find(name)) {
+        let (s, e) = (from + found, from + found + name.len());
+        if (s == 0 || DELIMS.contains(&b[s - 1])) && (e >= b.len() || DELIMS.contains(&b[e])) {
+            out.push((s, e));
+        }
+        from = text.ceil_char_boundary(s + 1);
+    }
+    out
+}
+
+/// Whether `resolve_list` takes a comma away with the name at `(s, e)`, a
+/// list's item, or the name is the list's only item: the blanks it reads
+/// around the name, then a `,` before it or after it.
+fn comma_goes(text: &str, (s, e): (usize, usize)) -> bool {
+    const BLANKS: &[u8] = b" \t\n\r";
+    let b = text.as_bytes();
+    let before = b[..s].iter().rev().find(|c| !BLANKS.contains(c));
+    let after = b[e..].iter().find(|c| !BLANKS.contains(c));
+    before == Some(&b',') || after == Some(&b',') || (before == Some(&b'(') && after == Some(&b')'))
+}
+
+/// What libsinsp reads `item` as, written into a list by `quote_item`,
+/// when it reads one item from it, and whether that item is a bare string:
+/// a bare string, a quoted string that is the whole item (unescaped), or,
+/// with a space, the item in `"` with nothing to unescape.
+fn read_back(item: &str) -> Option<(String, bool)> {
+    let posix = |c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r');
+    let b = item.as_bytes();
+    if let Some(&q) = b.first().filter(|q| matches!(q, b'"' | b'\'')) {
+        // `lex_quoted_str`: the first delimiter no backslash comes before,
+        // past the opening one, closes the string; it must end the item.
+        let close = (1..b.len()).find(|&k| b[k] == q && b[k - 1] != b'\\')?;
+        let value = (close == b.len() - 1).then(|| expr::unescape_str(b).ok())??;
+        return Some((String::from_utf8_lossy(&value).into_owned(), false));
+    }
+    if item.contains(' ') {
+        (!item.contains(['"', '\\'])).then(|| (item.to_owned(), false))
+    } else {
+        (!item.is_empty() && !item.contains(|c: char| posix(c) || "()\"'=,".contains(c)))
+            .then(|| (item.to_owned(), true))
+    }
+}
+
+/// Whether `item`, a quoted one, written into the text (`quote_item`),
+/// holds `name` between delimiters, where a later expansion finds it.
+fn mentions(item: &str, name: &str) -> bool {
+    !name.is_empty() && item.contains(name) && !delimited(&quote_item(item), name).is_empty()
+}
+
+/// `e` with each list item at a place of `at` replaced by that list's items,
+/// each spanning the place; `seen` counts the places met.
+fn put_items(
+    e: &expr::Expr,
+    text: &str,
+    at: &BTreeMap<(usize, usize), &[String]>,
+    seen: &mut usize,
+) -> expr::Expr {
+    use expr::Expr;
+    let mut go = |c: &Expr| put_items(c, text, at, seen);
+    match e {
+        Expr::And(c, s) => Expr::And(c.iter().map(&mut go).collect(), *s),
+        Expr::Or(c, s) => Expr::Or(c.iter().map(&mut go).collect(), *s),
+        Expr::Not(c, s) => Expr::Not(Box::new(go(c)), *s),
+        Expr::Binary {
+            left,
+            op,
+            op_span,
+            right,
+            span,
+        } => Expr::Binary {
+            left: left.clone(),
+            op: op.clone(),
+            op_span: *op_span,
+            right: Box::new(go(right)),
+            span: *span,
+        },
+        Expr::List(values, span) if at.is_empty() => Expr::List(values.clone(), *span),
+        Expr::List(values, span) => {
+            let mut out = Vec::with_capacity(values.len());
+            for (v, s) in values {
+                match at.get(&(s.start, s.end)) {
+                    Some(items) if cut(text, s.start, s.end) == v => {
+                        *seen += 1;
+                        out.extend(items.iter().map(|i| (i.clone(), *s)));
+                    }
+                    _ => out.push((v.clone(), *s)),
+                }
+            }
+            Expr::List(out, *span)
+        }
+        other => other.clone(),
+    }
 }
 
 /// Length of a leading `and` / `or` (after blanks) that a tuning starts with.
@@ -248,12 +451,12 @@ pub(crate) fn leading_bool_op(text: &str) -> Option<(usize, usize)> {
 /// as the value of a scalar operator, or after a list operator without
 /// parentheses, in `ast`, the condition before expansion.
 pub(crate) fn misplaced_lists(
-    ast: &parser::Expr,
+    ast: &expr::Expr,
     ctx: &Context,
-) -> Option<Vec<(parser::Span, String)>> {
+) -> Option<Vec<(expr::Span, String)>> {
     let mut out = Vec::new();
-    fn walk(e: &parser::Expr, ctx: &Context, out: &mut Vec<(parser::Span, String)>) {
-        use parser::Expr;
+    fn walk(e: &expr::Expr, ctx: &Context, out: &mut Vec<(expr::Span, String)>) {
+        use expr::Expr;
         match e {
             Expr::And(c, _) | Expr::Or(c, _) => c.iter().for_each(|x| walk(x, ctx, out)),
             Expr::Not(c, _) => walk(c, ctx, out),
@@ -293,7 +496,7 @@ fn list_len(ctx: &Context, name: &str) -> usize {
 /// context's lists are expanded as Falco does. `None` when it does not parse.
 pub fn check_position_names(text: &str, ctx: &Context) -> Option<Vec<String>> {
     let expanded = expand_lists(text, ctx);
-    let ast = parser::parse(&expanded.text).ok()?;
+    let ast = crate::lower::parse_plain(&expanded.text).ok()?;
     let mut out = Vec::new();
     collect_identifiers(&ast, &mut out);
     Some(out.into_iter().map(|(name, _)| name).collect())
@@ -321,8 +524,8 @@ pub fn occurs_delimited(text: &str, name: &str) -> bool {
     false
 }
 
-pub(crate) fn collect_identifiers(e: &parser::Expr, out: &mut Vec<(String, parser::Span)>) {
-    use parser::Expr;
+pub(crate) fn collect_identifiers(e: &expr::Expr, out: &mut Vec<(String, expr::Span)>) {
+    use expr::Expr;
     match e {
         Expr::And(c, _) | Expr::Or(c, _) => c.iter().for_each(|x| collect_identifiers(x, out)),
         Expr::Not(c, _) => collect_identifiers(c, out),
@@ -333,13 +536,13 @@ pub(crate) fn collect_identifiers(e: &parser::Expr, out: &mut Vec<(String, parse
 
 /// A list operator's right side that is a bare name (no parentheses): after
 /// list expansion it is not a known list, so libsinsp compares the name itself.
-pub(crate) fn collect_list_identifiers(e: &parser::Expr, out: &mut Vec<(String, parser::Span)>) {
-    use parser::Expr;
+pub(crate) fn collect_list_identifiers(e: &expr::Expr, out: &mut Vec<(String, expr::Span)>) {
+    use expr::Expr;
     match e {
         Expr::And(c, _) | Expr::Or(c, _) => c.iter().for_each(|x| collect_list_identifiers(x, out)),
         Expr::Not(c, _) => collect_list_identifiers(c, out),
         Expr::Binary { op, right, .. } => {
-            let list_op = parser::LIST_OPERATORS.contains(&op.as_str()) || op.contains(' ');
+            let list_op = expr::LIST_OPERATORS.contains(&op.as_str()) || op.contains(' ');
             if list_op && let Expr::Value(v, span) = &**right {
                 out.push((v.clone(), *span));
             }

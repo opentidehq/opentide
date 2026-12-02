@@ -4,8 +4,10 @@
 //!
 //! The verdicts follow the sources Falco itself runs, not documentation:
 //!
-//! - [`parser`] is a port of libsinsp's filter parser, step for step; libs' own
-//!   parser tests (`crates/testdata/conformance/libsinsp/parser.json`) all agree;
+//! - the grammar (`cst`) follows libsinsp's filter parser to its verdict,
+//!   message and cursor, and the checks read libsinsp's AST ([`expr`]) off its
+//!   tree; libs' own parser tests (`crates/testdata/conformance/libsinsp/parser.json`)
+//!   all agree;
 //! - [`compile`] is what libsinsp's filter compiler checks next: field
 //!   resolution and arguments, operator and type, values, transformers,
 //!   right-hand side fields, compile warnings; libs' compiler tests
@@ -55,7 +57,7 @@ pub mod catalog;
 mod catalog_model;
 pub mod compile;
 pub mod exceptions;
-pub mod parser;
+pub mod expr;
 
 #[doc(hidden)]
 pub use assist::hover_target;
@@ -264,7 +266,7 @@ pub fn debug_lex(source: &str) -> Vec<(SyntaxKind, std::ops::Range<usize>)> {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError>, usize) {
-    let (root, parse) = cst::parse(source);
+    let (root, parse, _) = cst::parse(source);
     (root.to_string(), parse.errors, parse.depth)
 }
 
@@ -274,12 +276,73 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError
 pub const MAX_DEPTH: u32 = cst::MAX_DEPTH;
 
 /// libsinsp's AST of `source` read off its tree, as the analysis reads it,
-/// or `None` where the analysis runs libsinsp's parser instead: what
-/// `tests/lowering.rs` holds to [`parser::parse`]. Not part of the API.
+/// or its refusal (message and cursor): what `tests/lowering.rs` holds to
+/// libsinsp's parser. A tuning's fragment is read after the tuned rule's
+/// condition, unless `plain`. Not part of the API.
+#[doc(hidden)]
+pub fn debug_lower(source: &str, plain: bool) -> Result<expr::Expr, (String, usize)> {
+    if plain {
+        lower::parse_plain(source)
+    } else {
+        lower::parse(source)
+    }
+    .map_err(|r| (r.message, r.offset))
+}
+
+/// Falco's list expansion of `source` under the block lists `lists`, read
+/// off the AST of `source` (`loader::expand_in_ast`), and the AST of the
+/// expanded text parsed, its spans in `source`: what `tests/list_expansion.rs`
+/// holds equal. `None` where no list expands or `source` does not parse;
+/// the first `None` where the expansion is not read off the AST. Not part of
+/// the API.
 #[doc(hidden)]
 #[must_use]
-pub fn debug_lower(source: &str) -> Option<parser::Expr> {
-    lower::lower(&cst::parse(source), source)
+pub fn debug_expansion(
+    source: &str,
+    lists: &[(String, Vec<String>)],
+) -> Option<(Option<expr::Expr>, Result<expr::Expr, String>)> {
+    let ctx = Context {
+        lists: lists.iter().cloned().collect(),
+        list_order: lists.iter().map(|(n, _)| n.clone()).collect(),
+        ..Context::default()
+    };
+    let ast = lower::parse_plain(source).ok()?;
+    let expanded = loader::expand_lists(source, &ctx);
+    if expanded.text == source {
+        return None;
+    }
+    let in_place = loader::expand_in_ast(&ast, source, &expanded, &ctx);
+    let parsed = lower::parse_plain(&expanded.text)
+        .map(|e| {
+            e.map_spans(&|s| {
+                let (start, end) = expanded.original(s);
+                expr::Span { start, end }
+            })
+        })
+        .map_err(|e| e.message);
+    Some((in_place, parsed))
+}
+
+/// The field or transformer libsinsp's formatter reads at the start of
+/// `source`, and the bytes it read, off the tree: what
+/// `tests/output_operands.rs` holds to libsinsp's parser. Not part of the
+/// API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_operand(source: &str) -> Option<(expr::Expr, usize)> {
+    lower::operand(source)
+}
+
+/// libsinsp's refusal of `source`, read off its parse: its message and its
+/// cursor, or `None` where libsinsp accepts the text. A tuning's fragment is
+/// judged after the tuned rule's condition, its offset in `source`. What
+/// `tests/tree_verdicts.rs` holds to libsinsp's parser. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn debug_refusal(source: &str) -> Option<(String, usize)> {
+    cst::parse_memo(source)
+        .2
+        .map(|r| (r.message(source), r.offset))
 }
 
 /// Where the tree of `source` departs from `falco.ungram`, one line each

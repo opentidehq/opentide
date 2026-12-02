@@ -19,7 +19,7 @@
 
 use crate::compile::{Compiler, Level};
 use crate::loader::expand_lists;
-use crate::{Catalog, Context, parser};
+use crate::{Catalog, Context, expr};
 use opentide_core::codes;
 
 /// A YAML string or list of strings (`fields`, `comps`).
@@ -58,7 +58,7 @@ pub struct ExceptionFinding {
 }
 
 fn is_operator(op: &str) -> bool {
-    parser::OPERATORS.contains(&op)
+    expr::OPERATORS.contains(&op)
 }
 
 /// `is_str_operator_with_modifier`.
@@ -66,7 +66,7 @@ fn is_modifier_op(op: &str) -> bool {
     let Some((base, modifier)) = op.split_once(' ') else {
         return false;
     };
-    parser::MODIFIERS.contains(&modifier)
+    expr::MODIFIERS.contains(&modifier)
         && matches!(
             base,
             "=" | "=="
@@ -84,7 +84,7 @@ fn is_modifier_op(op: &str) -> bool {
 }
 
 fn is_list_op(op: &str) -> bool {
-    parser::LIST_OPERATORS.contains(&op) || is_modifier_op(op)
+    expr::LIST_OPERATORS.contains(&op) || is_modifier_op(op)
 }
 
 /// Falco's `normalize_comp`.
@@ -127,8 +127,8 @@ impl LhsError {
 fn valid_lhs(field: &str, source: &str) -> Result<(), LhsError> {
     let catalog = Catalog::cached();
     if field.contains('(') {
-        let ast =
-            parser::parse(&format!("{field} exists")).map_err(|e| LhsError::Invalid(e.message))?;
+        let ast = crate::lower::parse_plain(&format!("{field} exists"))
+            .map_err(|e| LhsError::Invalid(e.message))?;
         let mut compiler = Compiler::new(catalog, source);
         compiler.condition(&ast);
         return match compiler.findings.iter().find(|f| f.level == Level::Error) {
@@ -155,17 +155,27 @@ fn valid_lhs(field: &str, source: &str) -> Result<(), LhsError> {
 
 /// Check the block's exceptions; *ctx* gives the source and the lists Falco
 /// expands in the text.
+#[expect(
+    clippy::too_many_lines,
+    reason = "kept whole while #1612 moves the Falco checks onto the tree; split there"
+)]
 pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
     let mut out = Vec::new();
-    let known_source = Catalog::cached().source(ctx.source()).is_some();
+    let source = ctx.source();
+    let known_source = Catalog::cached().source(source).is_some();
     let mut seen = std::collections::BTreeSet::new();
     for (index, ex) in exceptions.iter().enumerate() {
-        let mut sink = Sink {
-            out: &mut out,
-            index,
+        let mut push = |key: &'static str, code: &'static str, level: Level, message: String| {
+            out.push(ExceptionFinding {
+                index,
+                key,
+                code,
+                level,
+                message,
+            });
         };
         if !seen.insert(ex.name.clone()) {
-            sink.push(
+            push(
                 "name",
                 codes::FALCO_EXCEPTION,
                 Level::Warning,
@@ -178,272 +188,200 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
         let Some(fields) = &ex.fields else {
             continue;
         };
-        check_exception(&mut sink, ex, fields, ctx, known_source);
-    }
-    out
-}
-
-/// Where the findings of exception number `index` go.
-struct Sink<'a> {
-    out: &'a mut Vec<ExceptionFinding>,
-    index: usize,
-}
-
-impl Sink<'_> {
-    fn push(&mut self, key: &'static str, code: &'static str, level: Level, message: String) {
-        self.out.push(ExceptionFinding {
-            index: self.index,
-            key,
-            code,
-            level,
-            message,
-        });
-    }
-}
-
-/// One exception that names its `fields`: its operators, its fields, and the
-/// text Falco builds from its values.
-fn check_exception(
-    sink: &mut Sink<'_>,
-    ex: &Exception,
-    fields: &Strs,
-    ctx: &Context,
-    known_source: bool,
-) {
-    // Validate, as validate_exception_info.
-    let Some(comps) = exception_comps(sink, fields, ex.comps.as_ref()) else {
-        return;
-    };
-    let field_list: Vec<&str> = match fields {
-        Strs::Many(fs) => fs.iter().map(String::as_str).collect(),
-        Strs::One(f) => vec![f.as_str()],
-    };
-    if let Strs::Many(fs) = fields
-        && fs.len() != comps.len()
-    {
-        sink.push(
-            "comps",
-            codes::FALCO_EXCEPTION,
-            Level::Error,
-            "Fields and comps lists must have equal length".into(),
-        );
-        return;
-    }
-    if bad_operators_or_fields(sink, fields, &comps, &field_list, ctx, known_source) {
-        return;
-    }
-    let Some(icond) = exception_text(sink, ex, fields, &comps) else {
-        return;
-    };
-    // Compile the exception's text as Falco does, inside the rule.
-    let expanded = expand_lists(&icond, ctx);
-    match parser::parse(&expanded.text) {
-        Err(e) => sink.push(
-            "values",
-            codes::FALCO_EXCEPTION,
-            Level::Error,
-            format!(
-                "the exception writes `{icond}` into the condition, which does not parse: {} (libsinsp)",
-                e.message
-            ),
-        ),
-        Ok(ast) => {
-            if !known_source {
-                return;
-            }
-            let mut compiler = Compiler::new(Catalog::cached(), ctx.source());
-            compiler.condition(&ast);
-            for f in compiler.findings {
-                if f.level == Level::Error {
-                    sink.push(
-                        "values",
-                        codes::FALCO_EXCEPTION,
-                        Level::Error,
-                        format!("{} (in `{icond}`)", f.message),
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// The comparison operators of an exception, one per field; `None` when
-/// `fields` and `comps` do not fit together (reported).
-fn exception_comps(
-    sink: &mut Sink<'_>,
-    fields: &Strs,
-    comps: Option<&Strs>,
-) -> Option<Vec<String>> {
-    Some(match (fields, comps) {
-        (Strs::Many(fs), None) => vec!["=".to_string(); fs.len()],
-        (Strs::Many(fs), Some(Strs::Many(cs))) => {
-            if fs.len() != cs.len() {
-                sink.push(
-                    "comps",
-                    codes::FALCO_EXCEPTION,
-                    Level::Error,
-                    "Fields and comps lists must have equal length".into(),
-                );
-                return None;
-            }
-            cs.iter().map(|c| normalize(c)).collect()
-        }
-        (Strs::Many(_), Some(Strs::One(c))) => {
-            // Falco reads a scalar `comps` with list `fields` as one item.
-            vec![normalize(c)]
-        }
-        (Strs::One(_), None) => vec!["in".to_string()],
-        (Strs::One(_), Some(Strs::Many(_))) => {
-            sink.push(
-                "comps",
-                codes::FALCO_EXCEPTION,
-                Level::Error,
-                "Fields and comps must both be strings".into(),
-            );
-            return None;
-        }
-        (Strs::One(_), Some(Strs::One(c))) => vec![normalize(c)],
-    })
-}
-
-/// Report an operator or a field that Falco refuses; true if there is one.
-fn bad_operators_or_fields(
-    sink: &mut Sink<'_>,
-    fields: &Strs,
-    comps: &[String],
-    field_list: &[&str],
-    ctx: &Context,
-    known_source: bool,
-) -> bool {
-    let mut bad = false;
-    match fields {
-        Strs::Many(_) => {
-            for c in comps {
-                if !is_operator(c) && !is_modifier_op(c) {
-                    sink.push(
+        // Validate, as validate_exception_info.
+        let comps: Vec<String> = match (fields, &ex.comps) {
+            (Strs::Many(fs), None) => vec!["=".to_string(); fs.len()],
+            (Strs::Many(fs), Some(Strs::Many(cs))) => {
+                if fs.len() != cs.len() {
+                    push(
                         "comps",
                         codes::FALCO_EXCEPTION,
                         Level::Error,
-                        format!("'{c}' is not a supported comparison operator"),
+                        "Fields and comps lists must have equal length".into(),
+                    );
+                    continue;
+                }
+                cs.iter().map(|c| normalize(c)).collect()
+            }
+            (Strs::Many(_), Some(Strs::One(c))) => {
+                // Falco reads a scalar `comps` with list `fields` as one item.
+                vec![normalize(c)]
+            }
+            (Strs::One(_), None) => vec!["in".to_string()],
+            (Strs::One(_), Some(Strs::Many(_))) => {
+                push(
+                    "comps",
+                    codes::FALCO_EXCEPTION,
+                    Level::Error,
+                    "Fields and comps must both be strings".into(),
+                );
+                continue;
+            }
+            (Strs::One(_), Some(Strs::One(c))) => vec![normalize(c)],
+        };
+        let field_list: Vec<&str> = match fields {
+            Strs::Many(fs) => fs.iter().map(String::as_str).collect(),
+            Strs::One(f) => vec![f.as_str()],
+        };
+        if let Strs::Many(fs) = fields
+            && fs.len() != comps.len()
+        {
+            push(
+                "comps",
+                codes::FALCO_EXCEPTION,
+                Level::Error,
+                "Fields and comps lists must have equal length".into(),
+            );
+            continue;
+        }
+        let mut bad = false;
+        match fields {
+            Strs::Many(_) => {
+                for c in &comps {
+                    if !is_operator(c) && !is_modifier_op(c) {
+                        push(
+                            "comps",
+                            codes::FALCO_EXCEPTION,
+                            Level::Error,
+                            format!("'{c}' is not a supported comparison operator"),
+                        );
+                        bad = true;
+                    }
+                }
+            }
+            Strs::One(_) => {
+                let c = &comps[0];
+                if !matches!(c.as_str(), "in" | "pmatch" | "intersects") && !is_modifier_op(c) {
+                    push(
+                        "comps",
+                        codes::FALCO_EXCEPTION,
+                        Level::Error,
+                        "When fields is a single value, comps must be one of (in, pmatch, intersects) or a modifier operator (e.g. startswith oneof)".into(),
                     );
                     bad = true;
                 }
             }
         }
-        Strs::One(_) => {
-            let c = &comps[0];
-            if !matches!(c.as_str(), "in" | "pmatch" | "intersects") && !is_modifier_op(c) {
-                sink.push(
-                    "comps",
-                    codes::FALCO_EXCEPTION,
-                    Level::Error,
-                    "When fields is a single value, comps must be one of (in, pmatch, intersects) or a modifier operator (e.g. startswith oneof)".into(),
-                );
-                bad = true;
-            }
-        }
-    }
-    if known_source {
-        for f in field_list {
-            if let Err(error) = valid_lhs(f, ctx.source()) {
-                let (code, message) = error.finding();
-                sink.push("fields", code, Level::Error, message);
-                bad = true;
-            }
-        }
-    }
-    bad
-}
-
-/// The text Falco writes into the condition for an exception, as
-/// build_rule_exception_infos; `None` when it writes nothing (an exception
-/// with no values, or one with malformed values, reported).
-fn exception_text(
-    sink: &mut Sink<'_>,
-    ex: &Exception,
-    fields: &Strs,
-    comps: &[String],
-) -> Option<String> {
-    match fields {
-        Strs::One(field) => {
-            let mut items = Vec::new();
-            let mut scalar = true;
-            for v in &ex.values {
-                match v {
-                    Item::Scalar(s) => items.push(quote_item(s)),
-                    Item::List(_) => scalar = false,
+        if known_source {
+            for f in &field_list {
+                if let Err(error) = valid_lhs(f, source) {
+                    let (code, message) = error.finding();
+                    push("fields", code, Level::Error, message);
+                    bad = true;
                 }
             }
-            if !scalar {
-                sink.push(
-                    "values",
-                    codes::FALCO_EXCEPTION,
-                    Level::Error,
-                    "Expected values array to contain a list of strings".into(),
-                );
-                return None;
-            }
-            if items.is_empty() {
-                return None;
-            }
-            Some(format!("({field} {} ({}))", comps[0], items.join(", ")))
         }
-        Strs::Many(fs) => {
-            let mut rows = Vec::new();
-            let mut broken = false;
-            for row in &ex.values {
-                let Item::List(items) = row else {
-                    broken = true;
-                    break;
-                };
-                if items.len() != fs.len() {
-                    broken = true;
-                    break;
+        if bad {
+            continue;
+        }
+        // Build the text, as build_rule_exception_infos.
+        let icond = match fields {
+            Strs::One(field) => {
+                let mut items = Vec::new();
+                let mut scalar = true;
+                for v in &ex.values {
+                    match v {
+                        Item::Scalar(s) => items.push(quote_item(s)),
+                        Item::List(_) => scalar = false,
+                    }
                 }
-                rows.push(exception_row(fs, comps, items));
+                if !scalar {
+                    push(
+                        "values",
+                        codes::FALCO_EXCEPTION,
+                        Level::Error,
+                        "Expected values array to contain a list of strings".into(),
+                    );
+                    continue;
+                }
+                if items.is_empty() {
+                    continue;
+                }
+                format!("({field} {} ({}))", comps[0], items.join(", "))
             }
-            if broken {
-                sink.push(
-                    "values",
-                    codes::FALCO_EXCEPTION,
-                    Level::Error,
-                    "Fields and values lists must have equal length".into(),
-                );
-                return None;
-            }
-            if rows.is_empty() {
-                return None;
-            }
-            Some(format!("({})", rows.join(" or ")))
-        }
-    }
-}
-
-/// One row of values of an exception on several fields.
-fn exception_row(fs: &[String], comps: &[String], items: &[Item]) -> String {
-    let parts: Vec<String> = fs
-        .iter()
-        .zip(comps)
-        .zip(items)
-        .map(|((f, c), item)| {
-            let value = match item {
-                Item::List(vs) => format!(
-                    "({})",
-                    vs.iter()
-                        .map(|v| match v {
-                            Item::Scalar(s) => quote_item(s),
-                            Item::List(_) => String::new(),
+            Strs::Many(fs) => {
+                let mut rows = Vec::new();
+                let mut broken = false;
+                for row in &ex.values {
+                    let Item::List(items) = row else {
+                        broken = true;
+                        break;
+                    };
+                    if items.len() != fs.len() {
+                        broken = true;
+                        break;
+                    }
+                    let parts: Vec<String> = fs
+                        .iter()
+                        .zip(&comps)
+                        .zip(items)
+                        .map(|((f, c), item)| {
+                            let value = match item {
+                                Item::List(vs) => format!(
+                                    "({})",
+                                    vs.iter()
+                                        .map(|v| match v {
+                                            Item::Scalar(s) => quote_item(s),
+                                            Item::List(_) => String::new(),
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                ),
+                                Item::Scalar(s) if is_list_op(c) => paren_item(s),
+                                Item::Scalar(s) => quote_item(s),
+                            };
+                            format!(" {f} {c} {value}")
                         })
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                        .collect();
+                    rows.push(format!("({})", parts.join(" and ")));
+                }
+                if broken {
+                    push(
+                        "values",
+                        codes::FALCO_EXCEPTION,
+                        Level::Error,
+                        "Fields and values lists must have equal length".into(),
+                    );
+                    continue;
+                }
+                if rows.is_empty() {
+                    continue;
+                }
+                format!("({})", rows.join(" or "))
+            }
+        };
+        // Compile the exception's text as Falco does, inside the rule.
+        let expanded = expand_lists(&icond, ctx);
+        match crate::lower::parse_plain(&expanded.text) {
+            Err(e) => push(
+                "values",
+                codes::FALCO_EXCEPTION,
+                Level::Error,
+                format!(
+                    "the exception writes `{icond}` into the condition, which does not parse: {} (libsinsp)",
+                    e.message
                 ),
-                Item::Scalar(s) if is_list_op(c) => paren_item(s),
-                Item::Scalar(s) => quote_item(s),
-            };
-            format!(" {f} {c} {value}")
-        })
-        .collect();
-    format!("({})", parts.join(" and "))
+            ),
+            Ok(ast) => {
+                if !known_source {
+                    continue;
+                }
+                let mut compiler = Compiler::new(Catalog::cached(), source);
+                compiler.condition(&ast);
+                for f in compiler.findings {
+                    if f.level == Level::Error {
+                        push(
+                            "values",
+                            codes::FALCO_EXCEPTION,
+                            Level::Error,
+                            format!("{} (in `{icond}`)", f.message),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
