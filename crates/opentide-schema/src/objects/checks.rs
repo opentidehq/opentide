@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, PydanticType};
 use crate::from_node::{Context, FromNode, messages};
 use crate::node::{Node, Value};
 use crate::pins::Pins;
@@ -333,7 +333,7 @@ pub fn reviewed(node: &Node, cx: &mut Context) -> Option<Option<String>> {
 pub fn vocab_names(node: &Node, cx: &mut Context) -> Option<Vec<String>> {
     let Value::Seq(items) = &node.value else {
         cx.error(
-            ErrorKind::InvalidType("list_type"),
+            ErrorKind::InvalidType(PydanticType::ListType),
             messages::LIST_TYPE,
             node,
         );
@@ -385,7 +385,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
         Value::Map(entries) => entries,
         _ => {
             cx.error(
-                ErrorKind::InvalidType("dict_type"),
+                ErrorKind::InvalidType(PydanticType::DictType),
                 messages::DICT_TYPE,
                 node,
             );
@@ -404,7 +404,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 Value::Int(number) => Some(*number),
                 Value::Str(text) => text.parse::<i64>().ok().or_else(|| {
                     cx.error(
-                        ErrorKind::InvalidType("int_parsing"),
+                        ErrorKind::InvalidType(PydanticType::IntParsing),
                         "Input should be a valid integer, unable to parse string as an integer",
                         &entry.key,
                     );
@@ -412,7 +412,7 @@ pub fn public_references(node: &Node, cx: &mut Context) -> Option<Option<BTreeMa
                 }),
                 _ => {
                     cx.error(
-                        ErrorKind::InvalidType("int_type"),
+                        ErrorKind::InvalidType(PydanticType::IntType),
                         messages::INT_TYPE,
                         &entry.key,
                     );

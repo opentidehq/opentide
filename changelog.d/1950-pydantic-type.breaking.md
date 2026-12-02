@@ -1,0 +1,2 @@
+- **`ErrorKind::InvalidType` takes a `PydanticType`** ([#1950](https://github.com/opentidehq/opentide/issues/1950)). In the Rust SDK, the `kind` of an `opentide::models::SchemaError` of the wrong-type family holds a `PydanticType` (`StringType`, `ListType`, ...) instead of a `&'static str`; `PydanticType::as_str` and `ErrorKind::pydantic_type` give the same `type` text as before, so `errors()` and every JSON output are unchanged.
+  - Match `ErrorKind::InvalidType(PydanticType::ListType)` where you compared the text `"list_type"`
