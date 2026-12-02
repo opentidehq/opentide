@@ -40,6 +40,8 @@ struct Described {
     class: &'static str,
     fields: &'static [(&'static str, &'static str)],
     types: &'static [&'static str],
+    doc: &'static str,
+    field_docs: &'static [&'static str],
     identifier: Identifier,
     rule: bool,
 }
@@ -50,6 +52,8 @@ fn row<T: Model>(identifier: Identifier, rule: bool) -> Described {
         class: T::CLASS,
         fields: T::FIELDS,
         types: T::FIELD_TYPES,
+        doc: T::DOC,
+        field_docs: T::FIELD_DOCS,
         identifier,
         rule,
     }
@@ -451,9 +455,10 @@ pub fn generate() -> Result<String> {
         writeln!(out, "py_model! {{")?;
         writeln!(
             out,
-            "    {wrapper} = {}, {:?};",
+            "    {wrapper} = {}, {:?}, {:?};",
             short(&model.path),
-            model.class
+            model.class,
+            model.doc
         )?;
         match model.identifier {
             Identifier::No => writeln!(out, "    identifier = ;")?,
@@ -474,12 +479,17 @@ pub fn generate() -> Result<String> {
         if model.fields.len() != model.types.len() {
             bail!("{what}: FIELDS and FIELD_TYPES differ in length");
         }
-        for ((attribute, serialised), ty) in model.fields.iter().zip(model.types) {
+        if model.fields.len() != model.field_docs.len() {
+            bail!("{what}: FIELDS and FIELD_DOCS differ in length");
+        }
+        for (((attribute, serialised), ty), doc) in
+            model.fields.iter().zip(model.types).zip(model.field_docs)
+        {
             let ty = resolve(ty, module, &known, &format!("{what}.{attribute}"))?;
             if *serialised == "schema" && attribute != serialised {
                 alias = format!("{}: {ty}", ident(attribute));
             }
-            writeln!(fields, "        {}: {ty},", ident(attribute))?;
+            writeln!(fields, "        {}: {ty} = {doc:?},", ident(attribute))?;
         }
         writeln!(out, "    schema_alias = {alias};")?;
         writeln!(out, "    rule = {};", if model.rule { "rule" } else { "" })?;

@@ -27,7 +27,7 @@ mod errors;
 mod generated;
 mod lift;
 mod methods;
-mod read;
+pub(crate) mod read;
 
 #[allow(
     unused_imports,

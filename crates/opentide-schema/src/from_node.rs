@@ -267,9 +267,18 @@ pub trait Model {
     const FIELDS: &'static [(&'static str, &'static str)];
     /// Each field's Rust type as the struct writes it (`quote!`'s token
     /// text: `Option < Vec < String > >`), in the order of [`Model::FIELDS`].
-    /// Reflection for the generators of a host's classes
-    /// (`cargo xtask pymodels`); nothing in the engine reads it.
+    /// Reflection for the generators of a host's classes (`cargo xtask
+    /// codegen`): only the `reflect` feature, which only xtask turns on,
+    /// compiles it in, so no build of the engine carries these strings.
+    #[cfg(feature = "reflect")]
     const FIELD_TYPES: &'static [&'static str];
+    /// The struct's doc comment, as rustdoc reads it (`reflect` only).
+    #[cfg(feature = "reflect")]
+    const DOC: &'static str;
+    /// Each field's doc comment, in the order of [`Model::FIELDS`]
+    /// (`reflect` only).
+    #[cfg(feature = "reflect")]
+    const FIELD_DOCS: &'static [&'static str];
 }
 
 /// Converts a document's root into `T`, with every error placed (span and

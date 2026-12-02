@@ -56,7 +56,7 @@ pub(super) fn json_to_py<'py>(
 }
 
 /// A serde value as a Python value, through its JSON form.
-pub(super) fn serde_to_py<'py, T: Serialize + ?Sized>(
+pub(crate) fn serde_to_py<'py, T: Serialize + ?Sized>(
     py: Python<'py>,
     value: &T,
 ) -> PyResult<Bound<'py, PyAny>> {

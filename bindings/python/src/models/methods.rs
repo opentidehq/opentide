@@ -6,13 +6,14 @@ use std::hash::{Hash, Hasher};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyType};
+use pyo3::types::{PyDict, PyType};
 use serde::Serialize;
 
 use opentide_schema::from_node::{Context, FromNode, Model};
 
 use super::MODULE;
 use super::errors::raise;
+use super::lift::Dump;
 use super::read::{Reader, json_to_py};
 
 /// A wrapper class: the model it holds, behind an `Arc` (a frozen class is
@@ -21,7 +22,7 @@ pub trait Wrapper:
     pyo3::PyClass<Frozen = pyo3::pyclass::boolean_struct::True> + Sync + Clone
 {
     /// The model crate's type.
-    type Core: FromNode + Model + Serialize + schemars::JsonSchema + Clone;
+    type Core: FromNode + Model + Dump + Serialize + schemars::JsonSchema + Clone;
 
     /// The model.
     fn core(&self) -> &Self::Core;
@@ -31,52 +32,19 @@ pub trait Wrapper:
 }
 
 /// `model_dump`: every field by attribute name (by serialised name with
-/// `by_alias`), nested models dumped, `None` kept unless `exclude_none`.
+/// `by_alias`), nested models dumped, `None` kept unless `exclude_none`,
+/// walked from the Rust value ([`Dump`]).
 pub fn dump<'py, W: Wrapper>(
     this: &Bound<'py, PyAny>,
     by_alias: bool,
     exclude_none: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let py = this.py();
-    let dict = PyDict::new(py);
-    for (attribute, serialised) in <W::Core as Model>::FIELDS {
-        let value = this.getattr(*attribute)?;
-        if exclude_none && value.is_none() {
-            continue;
-        }
-        let key = if by_alias { serialised } else { attribute };
-        dict.set_item(*key, dump_value(&value, by_alias, exclude_none)?)?;
-    }
-    Ok(dict)
-}
-
-fn dump_value<'py>(
-    value: &Bound<'py, PyAny>,
-    by_alias: bool,
-    exclude_none: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let py = value.py();
-    if value.get_type().module()?.to_str()? == MODULE && value.hasattr("model_dump")? {
-        let options = PyDict::new(py);
-        options.set_item("by_alias", by_alias)?;
-        options.set_item("exclude_none", exclude_none)?;
-        return value.call_method("model_dump", (), Some(&options));
-    }
-    if let Ok(list) = value.cast::<PyList>() {
-        let out = PyList::empty(py);
-        for item in list.iter() {
-            out.append(dump_value(&item, by_alias, exclude_none)?)?;
-        }
-        return Ok(out.into_any());
-    }
-    if let Ok(dict) = value.cast::<PyDict>() {
-        let out = PyDict::new(py);
-        for (key, item) in dict.iter() {
-            out.set_item(key, dump_value(&item, by_alias, exclude_none)?)?;
-        }
-        return Ok(out.into_any());
-    }
-    Ok(value.clone())
+    let wrapper = this.cast::<W>()?;
+    Ok(wrapper
+        .get()
+        .core()
+        .dump(this.py(), by_alias, exclude_none)?
+        .cast_into::<PyDict>()?)
 }
 
 /// `ClassName(field=value, ...)`, each value's `repr`, as Pydantic writes it.
@@ -188,11 +156,11 @@ pub fn json_schema_options(by_alias: bool, mode: &str) -> PyResult<()> {
 ///
 /// ```ignore
 /// py_model! {
-///     RuleV1_1 = schema::objects::rule::RuleV1_1, "DetectionRule_v1_1";
+///     RuleV1_1 = schema::objects::rule::RuleV1_1, "DetectionRule_v1_1", "A rule.";
 ///     identifier = schema::objects::rule::RuleV1_1::SCHEMA_IDENTIFIER;
 ///     schema_alias = ;
 ///     rule = rule;
-///     fields { name: String, metadata: schema::objects::metadata::RuleMetadata, }
+///     fields { name: String = "Display name.", metadata: schema::objects::metadata::RuleMetadata = "", }
 /// }
 /// ```
 ///
@@ -203,13 +171,13 @@ pub fn json_schema_options(by_alias: bool, mode: &str) -> PyResult<()> {
 /// `alert_severity`, `platform_configs()`).
 macro_rules! py_model {
     (
-        $wrapper:ident = $core:ty, $class:literal;
+        $wrapper:ident = $core:ty, $class:literal, $class_doc:literal;
         identifier = $($identifier:expr)?;
         schema_alias = $($alias_field:ident : $alias_ty:ty)?;
         rule = $($rule:ident)?;
-        fields { $($field:ident : $field_ty:ty,)* }
+        fields { $($field:ident : $field_ty:ty = $field_doc:literal,)* }
     ) => {
-        #[doc = concat!("`", $class, "`: a frozen wrapper of [`", stringify!($core), "`].")]
+        #[doc = $class_doc]
         #[::pyo3::pyclass(frozen, eq, name = $class, module = "opentide._native.models")]
         #[derive(Clone, PartialEq)]
         pub struct $wrapper(pub ::std::sync::Arc<$core>);
@@ -223,6 +191,29 @@ macro_rules! py_model {
 
             fn wrap(core: $core) -> Self {
                 Self(::std::sync::Arc::new(core))
+            }
+        }
+
+        impl $crate::models::lift::Dump for $core {
+            fn dump<'py>(
+                &self,
+                py: ::pyo3::Python<'py>,
+                by_alias: bool,
+                exclude_none: bool,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::PyAny>> {
+                let out = ::pyo3::types::PyDict::new(py);
+                let mut names = <$core as ::opentide_schema::from_node::Model>::FIELDS.iter();
+                $(
+                    if let Some(&(attribute, serialised)) = names.next()
+                        && !(exclude_none && $crate::models::lift::Dump::is_null(&self.$field))
+                    {
+                        out.set_item(
+                            if by_alias { serialised } else { attribute },
+                            $crate::models::lift::Dump::dump(&self.$field, py, by_alias, exclude_none)?,
+                        )?;
+                    }
+                )*
+                Ok(out.into_any())
             }
         }
 
@@ -310,6 +301,7 @@ macro_rules! py_model {
             )?
 
             $(
+                #[doc = $field_doc]
                 #[getter]
                 fn $field(&self) -> <$field_ty as $crate::models::lift::Lift>::Out {
                     <$field_ty as $crate::models::lift::Lift>::lift(&self.0.$field)
