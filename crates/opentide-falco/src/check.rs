@@ -152,8 +152,8 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
 
     let expanded = expand_lists(&full, ctx);
     // Falco parses the text after expansion; when no list expanded, that is
-    // the text already read.
-    let after = (expanded.text != full).then(|| lower::parse_plain(&expanded.text));
+    // the text already read. libsinsp's parser reads this second text.
+    let after = (expanded.text != full).then(|| parser::parse(&expanded.text));
     let ast = match after.as_ref().unwrap_or(&original) {
         Ok(ast) => ast,
         Err(e) => {

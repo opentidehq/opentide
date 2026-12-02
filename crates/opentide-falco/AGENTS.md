@@ -33,9 +33,9 @@ foundation, tier 2: depends on opentide-core, -highlight, -parse. Used by openti
   libsinsp's AST, a tuning's fragment after the tuned rule's condition. Where libsinsp refuses a
   text, the parse records its refusal (`cst::Refusal`): libsinsp's message and cursor, byte for
   byte, which `check.rs` reports (`tests/tree_verdicts.rs`). Every reader of a condition (the
-  checks, the event types of a macro, an exception, the loader) goes through `lower::parse`;
-  `parser` runs in no analysis, and `tests/lowering.rs` holds the lowering to it. A text list
-  expansion rewrote is a second text, as in Falco, and a second tree.
+  checks, the event types of a macro, an exception, the loader) goes through `lower::parse`, and
+  `tests/lowering.rs` holds the lowering to `parser`, which reads one text only: the one a list
+  expansion rewrote, a second text as in Falco.
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
 - Falco findings are `opentide_core::Diagnostic`s with codes from `opentide_core::codes`; no error enum of its own.
 - `parser` follows libsinsp's `parser.cpp` step for step, error messages included; libs' own parser and compiler tests (`crates/testdata/conformance/libsinsp/`) all agree.
