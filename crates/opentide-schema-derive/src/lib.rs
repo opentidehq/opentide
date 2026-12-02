@@ -258,6 +258,7 @@ fn expand_struct(
     let mut bindings = Vec::new();
     let mut lets = Vec::new();
     let mut described = Vec::new();
+    let mut written = Vec::new();
     for (index, field) in declared.named.iter().enumerate() {
         let Some(ident) = &field.ident else {
             return Err(syn::Error::new(field.span(), "a named field"));
@@ -298,6 +299,7 @@ fn expand_struct(
         let attribute = ident.to_string().trim_start_matches("r#").to_owned();
         let serialised = &names[0];
         described.push(quote!((#attribute, #serialised)));
+        written.push(quote!(#ty).to_string());
         names.extend(aliases);
         let mut field_before = quote!(::core::option::Option::None);
         let mut convert =
@@ -377,6 +379,7 @@ fn expand_struct(
         impl ::opentide_schema::from_node::Model for #name {
             const CLASS: &'static str = #class_name;
             const FIELDS: &'static [(&'static str, &'static str)] = &[#(#described),*];
+            const FIELD_TYPES: &'static [&'static str] = &[#(#written),*];
         }
     })
 }

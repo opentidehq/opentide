@@ -16,6 +16,7 @@ pub mod languages;
 pub mod layers;
 pub mod lsp;
 pub mod parallel;
+pub mod pymodels;
 pub(crate) mod recorded;
 #[cfg(unix)]
 pub mod script;

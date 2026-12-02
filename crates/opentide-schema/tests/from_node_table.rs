@@ -16,6 +16,8 @@
     reason = "helpers of the tests: a fixture that does not parse fails them"
 )]
 
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -188,7 +190,7 @@ fn convert(model: &str, document: &node::Document) -> Result<Json, Vec<SchemaErr
 
 fn error_json(error: &SchemaError) -> Json {
     json!({
-        "type": opentide_schema::python::sdk_error_type(error.kind),
+        "type": support::sdk_error_type(error.kind),
         "field_path": error.field_path(),
         "msg": error.message,
         "input": error.input,

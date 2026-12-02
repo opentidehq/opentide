@@ -25,6 +25,8 @@
 # - xtask is Tooling, the top layer: it may read any crate, and no crate may
 #   depend on it.
 # - bindings/python is the package `opentide-native` (the plan's bindings/python, UC-5.2, #837).
+#   It also depends on opentide-schema, whose models its classes wrap (ADR 0018):
+#   `also_may_depend_on`. No engine crate has PyO3 (`forbid_external`).
 # - bindings/node is the package `opentide-node` (UC-5.3, #838), compiled into
 #   the npm package @opentide/opentide: it depends on the facade alone.
 # - opentide-schema (UC-1.1, #807) is the top foundation tier: the plan's
@@ -81,6 +83,7 @@
 
 [[layer]]
 name = "foundation"
+forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 tiers = [
     ["opentide-core", "opentide-dataset", "opentide-schema-derive", "opentide-cassette"],
     ["opentide-parse", "opentide-highlight", "opentide-ecs"],
@@ -93,6 +96,7 @@ tiers = [
 
 [[layer]]
 name = "domain"
+forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 tiers = [
     ["opentide-workspace"],
     ["opentide-analysis", "opentide-compile"],
@@ -101,6 +105,7 @@ tiers = [
 
 [[layer]]
 name = "application"
+forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 tiers = [
     ["opentide-lsp"],
     ["opentide-cli"],
@@ -111,6 +116,7 @@ tiers = [
 # (`queries`, `cli`) and opentide-lsp (`lsp`), so it sits above both.
 [[layer]]
 name = "facade"
+forbid_external = ["pyo3", "pyo3-*", "pyo3_*"]
 tiers = [
     ["opentide"],
 ]
@@ -125,6 +131,9 @@ tiers = [
     ["opentide-native", "opentide-wasm", "opentide-node"],
 ]
 may_depend_on = ["opentide"]
+# bindings/python wraps the Tide models class by class (ADR 0018), and the
+# facade re-exports only the part of the model crate its own API names.
+also_may_depend_on = { opentide-native = ["opentide-schema"] }
 
 [[layer]]
 name = "tooling"

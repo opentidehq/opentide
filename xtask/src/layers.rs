@@ -42,6 +42,17 @@ pub struct Layer {
     /// of a lower place will do.
     #[serde(default)]
     pub may_depend_on: Option<Vec<String>>,
+    /// Workspace crates a crate of a layer that narrows the downward rule may
+    /// depend on besides `may_depend_on`, by crate (`opentide-native =
+    /// ["opentide-schema"]`): an exception of one crate, not of the layer.
+    #[serde(default)]
+    pub also_may_depend_on: BTreeMap<String, Vec<String>>,
+    /// Dependencies outside the workspace no crate of this layer may declare,
+    /// of any kind: a package name, or a prefix ending in `*` (`pyo3*`). The
+    /// engine's layers forbid the bindings' build tooling, so no host's shape
+    /// comes back into them (ADR 0018).
+    #[serde(default)]
+    pub forbid_external: Vec<String>,
 }
 
 impl LayerTable {
@@ -211,6 +222,17 @@ pub enum Violation {
         /// The workspace crates the layer may depend on.
         allowed: Vec<String>,
     },
+    /// A dependency of a crate whose layer forbids it (`forbid_external`).
+    Forbidden {
+        /// The crate that declares the dependency.
+        from: String,
+        /// The layer `from` is in.
+        layer: String,
+        /// The package depended on.
+        to: String,
+        /// The dependency's kind.
+        kind: DepKind,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -266,6 +288,17 @@ impl fmt::Display for Violation {
                      it needs to the facade's API instead"
                 )
             }
+            Self::Forbidden {
+                from,
+                layer,
+                to,
+                kind,
+            } => write!(
+                f,
+                "`{from}` ({layer}) has a {kind} dependency on `{to}`, which no crate of the \
+                 {layer} layer may have: a host's binding belongs in bindings/ (ADR 0018), \
+                 never in an engine crate"
+            ),
         }
     }
 }
@@ -290,6 +323,13 @@ impl Report {
     }
 }
 
+/// Whether `name` is `pattern`, or starts with it when it ends in `*`.
+fn matches_name(pattern: &str, name: &str) -> bool {
+    pattern
+        .strip_suffix('*')
+        .map_or(pattern == name, |prefix| name.starts_with(prefix))
+}
+
 /// Checks the workspace that `metadata` describes against `table`.
 pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
     let mut report = Report {
@@ -306,7 +346,8 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
     report.crates = members.len();
 
     let mut places: BTreeMap<&str, Place> = BTreeMap::new();
-    let mut only: BTreeMap<&str, &[String]> = BTreeMap::new();
+    let mut only: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut forbidden: BTreeMap<&str, &[String]> = BTreeMap::new();
     for (layer_index, layer) in table.layer.iter().enumerate() {
         for (tier_index, tier) in layer.tiers.iter().enumerate() {
             for krate in tier {
@@ -316,7 +357,14 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
                     tier: tier_index,
                 };
                 if let Some(allowed) = &layer.may_depend_on {
+                    let mut allowed = allowed.clone();
+                    if let Some(also) = layer.also_may_depend_on.get(krate) {
+                        allowed.extend(also.iter().cloned());
+                    }
                     only.insert(krate.as_str(), allowed);
+                }
+                if !layer.forbid_external.is_empty() {
+                    forbidden.insert(krate.as_str(), &layer.forbid_external);
                 }
                 if places.insert(krate.as_str(), place).is_some() {
                     report.violations.push(Violation::Duplicate {
@@ -340,6 +388,17 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
 
     for (name, package) in &members {
         for dependency in &package.dependencies {
+            if let Some(patterns) = forbidden.get(name)
+                && patterns.iter().any(|pattern| matches_name(pattern, &dependency.name))
+                && let Some(from_place) = places.get(name)
+            {
+                report.violations.push(Violation::Forbidden {
+                    from: (*name).to_string(),
+                    layer: from_place.layer_name.clone(),
+                    to: dependency.name.clone(),
+                    kind: DepKind::of(dependency),
+                });
+            }
             // Only dependencies on workspace members are edges of the table;
             // crates.io and git dependencies are not placed.
             if !members.contains_key(dependency.name.as_str()) {
@@ -374,7 +433,7 @@ pub fn check(table: &LayerTable, metadata: &Metadata) -> Report {
                     layer: from_place.layer_name.clone(),
                     to: dependency.name.clone(),
                     kind: DepKind::of(dependency),
-                    allowed: allowed.to_vec(),
+                    allowed: allowed.clone(),
                 });
             }
         }

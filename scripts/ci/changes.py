@@ -266,7 +266,7 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     ),
     # `cargo xtask stubs --check` (the `stubs` job): the committed stubs of
     # opentide._native against the extension's introspection, generated from
-    # the binding and opentide-schema's classes (through the facade).
+    # the binding's classes, which wrap opentide-schema's models.
     "stubs": (
         "bindings/python/*",
         "crates/opentide-schema/*",
@@ -308,22 +308,13 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
     # The website sync guard (the `website` job): opentidehq/website's own
     # `pnpm check:upstream` on this tree's docs/, which it publishes.
     "website": ("docs/*",),
-    # opentide-schema's compile-fail cases (trybuild): the derive, the crate,
-    # the cases (the lockfile and the toolchain are in EVERYTHING).
-    "schema_ui": (
-        "crates/opentide-schema-derive/*",
-        "crates/opentide-schema/src/*",
-        "crates/opentide-schema/tests/ui*",
-        "crates/opentide-schema/Cargo.toml",
-    ),
 }
 
-#: The facade's features and opentide-schema's `python`, which the tests build
-#: with (the facade crate's job builds every feature).
+#: The facade's features, which the tests build with (the facade crate's job
+#: builds every feature).
 FEATURES: Mapping[str, str] = {
     "opentide": "opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,"
-    "opentide/plugins,opentide/python,opentide/queries",
-    "opentide-schema": "opentide-schema/python",
+    "opentide/plugins,opentide/queries",
 }
 
 #: Built with the affected crates on a pull request, never run unless

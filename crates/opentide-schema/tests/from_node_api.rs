@@ -8,6 +8,8 @@
     reason = "a test helper: a panic is how the test fails"
 )]
 
+mod support;
+
 use opentide_schema::FromNode;
 use opentide_schema::from_node::{self, Context, Invalid};
 use opentide_schema::node::{self, Entry, Mark, Node, Value};
@@ -240,7 +242,7 @@ fn a_closed_model_tolerates_only_the_keys_it_names() {
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert_eq!(errors[0].kind, ErrorKind::UnknownKey);
     assert_eq!(
-        opentide_schema::python::sdk_error_type(errors[0].kind),
+        support::sdk_error_type(errors[0].kind),
         Some("extra_forbidden")
     );
     assert_eq!(errors[0].field_path(), ["other"]);

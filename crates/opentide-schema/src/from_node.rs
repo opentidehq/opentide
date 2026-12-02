@@ -265,6 +265,11 @@ pub trait Model {
     /// Each field's attribute name and serialised name, in declaration order
     /// (`("schema_id", "schema")`).
     const FIELDS: &'static [(&'static str, &'static str)];
+    /// Each field's Rust type as the struct writes it (`quote!`'s token
+    /// text: `Option < Vec < String > >`), in the order of [`Model::FIELDS`].
+    /// Reflection for the generators of a host's classes
+    /// (`cargo xtask pymodels`); nothing in the engine reads it.
+    const FIELD_TYPES: &'static [&'static str];
 }
 
 /// Converts a document's root into `T`, with every error placed (span and

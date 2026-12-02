@@ -9,9 +9,7 @@
 //! - `garde::Validate`, with the [`Pins`] context: constraints and custom
 //!   validators;
 //! - `schemars::JsonSchema` (JSON Schema 2020-12): the schema, with the
-//!   `tide.*` metadata keys ([`keys`]) as `#[schemars(extend(...))]`;
-//! - `#[pyclass(frozen, get_all)]` behind the `python` feature: the Python
-//!   class.
+//!   `tide.*` metadata keys ([`keys`]) as `#[schemars(extend(...))]`.
 //!
 //! Errors are [`SchemaError`]s, mapped to the CLI's diagnostic codes.
 //!
@@ -40,11 +38,15 @@ pub mod node;
 pub mod objects;
 pub mod pins;
 pub mod platforms;
-pub mod python;
 mod revision;
 pub mod revisions;
 pub mod sample;
 pub mod vocab;
+
+/// The retired Pydantic models' error names, for the oracle tests.
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
 
 pub use error::{ErrorKind, ExpectedType, PathSegment, SchemaError, Surface, ValueRule};
 pub use from_node::FromNode;

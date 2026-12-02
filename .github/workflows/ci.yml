@@ -151,7 +151,6 @@ jobs:
       licence: ${{ steps.plan.outputs.licence }}
       vocab: ${{ steps.plan.outputs.vocab }}
       fields: ${{ steps.plan.outputs.fields }}
-      schema_ui: ${{ steps.plan.outputs.schema_ui }}
       stubs: ${{ steps.plan.outputs.stubs }}
       wiring: ${{ steps.plan.outputs.wiring }}
       throughput: ${{ steps.plan.outputs.throughput }}
@@ -379,16 +378,17 @@ jobs:
         if: needs.changes.outputs.wasm == 'true'
         run: bash scripts/engine/build-wasm.sh clippy
 
-      # opentide-schema for the hosts the workspace run does not lint
-      # (UC-1.1): its `stubs` feature (PyO3's introspection, as `native`'s
-      # stubs check builds it) and the browser target, when
-      # opentide-schema is affected. The workspace run already unifies its
-      # `python` feature on (the binding turns it on).
-      - name: clippy on opentide-schema (stubs, wasm32)
-        if: contains(format(' {0} ', needs.changes.outputs.crates), ' opentide-schema ')
+      # The hosts the workspace run does not lint: opentide-schema for the
+      # browser target (UC-1.1), and the Python binding with its `stubs`
+      # feature (PyO3's introspection, as `native`'s stubs check builds it),
+      # when either is affected. opentide-schema carries no PyO3 (ADR 0018).
+      - name: clippy on opentide-schema (wasm32) and the binding (stubs)
+        if: >-
+          contains(format(' {0} ', needs.changes.outputs.crates), ' opentide-schema ')
+          || contains(format(' {0} ', needs.changes.outputs.crates), ' opentide-native ')
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo clippy --locked -p opentide-schema --all-targets --features stubs -- -D warnings
+          cargo clippy --locked -p opentide-native --all-targets --features stubs -- -D warnings
           cargo clippy --locked -p opentide-schema --target wasm32-unknown-unknown -- -D warnings
 
       - name: Save the compiler cache
@@ -845,7 +845,7 @@ jobs:
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
           cargo nextest run --locked --profile ci "${pkg_args[@]}" "${feature_args[@]}" \
-            --no-tests=pass -E "(${FILTER}) and not binary_id(/^opentide-schema::ui\$/)"
+            --no-tests=pass -E "${FILTER}"
 
       # nextest runs no doctests.
       - name: Doctests
@@ -853,19 +853,6 @@ jobs:
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
           cargo test --locked --doc "${pkg_args[@]}" "${feature_args[@]}"
-
-      # opentide-schema's compile-fail cases (trybuild) compile at test time,
-      # so they run here, where the dependencies are: when their inputs (the
-      # derive, the crate, the cases, the lockfile, the toolchain) change
-      # (`schema_ui`: scripts/ci/changes.py), and on every push and nightly.
-      - name: opentide-schema's compile-fail cases
-        if: needs.changes.outputs.schema_ui == 'true'
-        # The build's own packages and features (opentide-schema is among them
-        # whenever a case's input changed): nothing is built again.
-        run: |
-          read -ra pkg_args <<< "${PACKAGES}"
-          read -ra feature_args <<< "${FEATURES}"
-          cargo nextest run --locked --profile ci "${pkg_args[@]}" "${feature_args[@]}" -E 'binary_id(opentide-schema::ui)'
 
       - name: The checks and tests left the checkout as they found it
         run: |

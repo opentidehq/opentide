@@ -686,17 +686,6 @@ macro_rules! columns {
         #[serde(deny_unknown_fields)]
         #[garde(context(Pins))]
         #[garde(allow_unvalidated)]
-        #[cfg_attr(
-            feature = "python",
-            pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-        )]
-        #[cfg_attr(
-            feature = "python",
-            expect(
-                clippy::unsafe_derive_deserialize,
-                reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-            )
-        )]
         pub struct $name {
             $(
                 $(#[$field_doc])*
@@ -1023,17 +1012,6 @@ impl DefenderGrouping {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderIsolationTarget", description = "")]
 #[from_node(model = "DefenderIsolationTarget")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderIsolationTarget {
     /// Column holding the device id (`deviceIdColumn`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1051,17 +1029,6 @@ pub struct DefenderIsolationTarget {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderFileTarget", description = "")]
 #[from_node(model = "DefenderFileTarget")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderFileTarget {
     /// Column holding the file's SHA-1 (`sha1Column`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1082,17 +1049,6 @@ pub struct DefenderFileTarget {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderSchedule", description = "")]
 #[from_node(model = "DefenderSchedule")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderSchedule {
     /// `NRT`, `<n>H`, or `<n>D`, `n` a positive integer without a leading zero.
     #[schemars(extend("examples" = ["1H", "NRT", "1D"]))]
@@ -1110,17 +1066,6 @@ pub struct DefenderSchedule {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderAlert", description = "")]
 #[from_node(model = "DefenderAlert")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderAlert {
     /// Alert title. No Graph constraint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1158,17 +1103,6 @@ pub struct DefenderAlert {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderEntities", description = "")]
 #[from_node(model = "DefenderEntities")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderEntities {
     /// Devices (`hosts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1231,17 +1165,6 @@ pub struct DefenderEntities {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderActions", description = "")]
 #[from_node(model = "DefenderActions")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderActions {
     /// Isolate the devices (`isolateDevices`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1300,17 +1223,6 @@ pub struct DefenderActions {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderScope", description = "")]
 #[from_node(model = "DefenderScope")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderScope {
     /// Device group names.
     pub device_groups: Vec<String>,
@@ -1323,17 +1235,6 @@ pub struct DefenderScope {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderIncident", description = "")]
 #[from_node(model = "DefenderIncident")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderIncident {
     /// `true`: each alert opens its own single-alert incident. `false`: alerts may be correlated
     /// with related alerts (Defender's default).
@@ -1347,17 +1248,6 @@ pub struct DefenderIncident {
 #[garde(allow_unvalidated)]
 #[schemars(rename = "DefenderExclusion", description = "")]
 #[from_node(model = "DefenderExclusion")]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, get_all, eq, module = "opentide._native.models")
-)]
-#[cfg_attr(
-    feature = "python",
-    expect(
-        clippy::unsafe_derive_deserialize,
-        reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"
-    )
-)]
 pub struct DefenderExclusion {
     /// KQL fragment appended after the base query. The key is required. An empty string is
     /// accepted.
@@ -1430,8 +1320,6 @@ platform_block! {
     #[garde(custom(garde_block))]
     #[schemars(rename = "MicrosoftDefenderConfig", description = "")]
     #[from_node(model = "MicrosoftDefenderConfig", before = "raw_block")]
-    #[cfg_attr(feature = "python", pyo3::pyclass(frozen, get_all, eq, name = "MicrosoftDefenderConfig", module = "opentide._native.models"))]
-    #[cfg_attr(feature = "python", expect(clippy::unsafe_derive_deserialize, reason = "the `unsafe` is PyO3's FFI glue, which relies on no invariant of the fields"))]
     pub struct MicrosoftDefenderConfig ["platform::microsoft_defender::1.0"] {
         /// KQL. Multiline. Compiled with matching `exclusions` before deploy.
         #[schemars(extend("tide.template.multiline" = true, "tide.template.spacer" = true))]
