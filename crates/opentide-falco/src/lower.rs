@@ -13,7 +13,6 @@
 //! - a word operator with no blank after it;
 //! - a field argument longer than libsinsp lexes it;
 //! - `or(` before an `and`, which libsinsp's `or` loop does not read;
-//! - a number operator's value that is not one number;
 //! - a tuning's fragment, and nesting past [`MAX_NESTING`].
 //!
 //! Each step stands for the function of `parser.rs` it names and moves the
@@ -477,8 +476,8 @@ impl Lower<'_> {
         let start = self.pos;
         match operand {
             ast::Operand::BareString(b) => {
+                // The tree holds one number after a number operator.
                 let text = b.syntax().text().to_string();
-                is_number(text.as_bytes()).then_some(())?;
                 self.node(b)?;
                 Some(Expr::Value(text, self.span(start)))
             }

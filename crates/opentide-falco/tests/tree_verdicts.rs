@@ -15,11 +15,7 @@ use std::collections::BTreeMap;
 
 /// libsinsp refuses, the tree accepts: libsinsp's first message, its quoted
 /// parts left out.
-const TREE_ACCEPTS: &[&str] = &[
-    "expected a number value or a field with a valid transformer: '_', '_', '_', '_', '_', '_', '_', '_', '_'",
-    "expected a valid check operator",
-    "unexpected token after '_', expecting '_', '_'",
-];
+const TREE_ACCEPTS: &[&str] = &["expected a valid check operator"];
 
 /// libsinsp accepts, the tree refuses.
 const TREE_REFUSES: &[&str] = &[
