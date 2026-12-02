@@ -5147,3 +5147,44 @@ fn an_unchanged_workspace_pull_visits_no_file() {
         "as a fresh server reports"
     );
 }
+
+/// #2502: a workspace pull that finds a message already waiting stands aside
+/// before it does anything, however small the workspace: a pull shorter than
+/// the time a running pull needs before it may yield (20 ms) still lets a
+/// completion sent as it began go first.
+#[test]
+fn a_workspace_pull_yields_at_its_start_to_a_waiting_completion() {
+    let scratch = rules_workspace("pull-yields-at-start", 3);
+    let root = &scratch.0;
+    let (mut lsp, _) =
+        start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(root) }));
+    let register = lsp.read();
+    lsp.write(&json!({ "jsonrpc": "2.0", "id": register["id"], "result": null }));
+    let uri = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    open(&mut lsp, &uri, "opentide-yaml", &fixture(RULE));
+    let release = root.join("released");
+    pulls_paused_until(&mut lsp, &uri, &release);
+    send(
+        &mut lsp,
+        3,
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": 0 },
+                "context": { "triggerKind": 1 } }),
+    );
+    std::fs::write(&release, "").unwrap();
+    let seen = until_response(&mut lsp, 2);
+    let answered: Vec<i64> = seen
+        .iter()
+        .filter(|message| message.get("method").is_none())
+        .filter_map(|message| message["id"].as_i64())
+        .collect();
+    let at = |id: i64| answered.iter().position(|seen| *seen == id).unwrap();
+    assert!(
+        at(3) < at(2),
+        "the completion waited for the pull: {answered:?}"
+    );
+    let yields = lsp.request("opentide/__stats", Value::Null)["result"]["pullYields"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(yields, 1);
+}

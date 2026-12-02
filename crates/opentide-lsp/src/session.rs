@@ -1952,6 +1952,23 @@ impl Session {
         waiting
     }
 
+    /// Whether a workspace pull that has done nothing yet should stand aside
+    /// for the messages the client already sent: asked once as the attempt
+    /// begins, with none of [`should_yield`](Self::should_yield)'s waiting,
+    /// since nothing is lost by stopping (#2502). A completion sent as the
+    /// pull began was answered after all of it (about 25 ms at 5,000 rules).
+    pub(crate) fn should_yield_at_start(&self) -> bool {
+        if self.yielded.get() {
+            return true;
+        }
+        let (Some(probe), true) = (self.input_probe.as_ref(), self.may_yield.get()) else {
+            return false;
+        };
+        let waiting = probe();
+        self.yielded.set(waiting);
+        waiting
+    }
+
     /// A new batch: without a file watcher the disk is read again, and an
     /// analysis is not reused across batches (a configuration file may have
     /// changed under it).

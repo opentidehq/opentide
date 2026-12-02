@@ -1469,6 +1469,13 @@ fn handle_workspace_diagnostics(
         .into_iter()
         .map(|p| (p.uri.as_str().to_string(), p.value))
         .collect();
+    // A pull that has done nothing yet gives way to a message already sent
+    // (#2502), before it reads the disk or checks a file.
+    if session.should_yield_at_start() {
+        return lsp::WorkspaceDiagnosticReportResult::Report(lsp::WorkspaceDiagnosticReport {
+            items: Vec::new(),
+        });
+    }
     // `host` first: it reads the disk again for a client that does not watch
     // it, and installs the catalogs, either of which moves the state key.
     for root in 0..session.roots.len() {
