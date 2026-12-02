@@ -56,7 +56,7 @@ pub const ALLOCATION_SLACK: u64 = 2;
 pub const PROFILES: &str = "target/throughput";
 
 /// The file in [`PROFILES`] that `--check` leaves behind: every count beside
-/// the budget it was held to ([`counts_json`]). CI keeps it from each push to
+/// the budget it was held to (`counts_json`). CI keeps it from each push to
 /// the base branch, and `scripts/ci/throughput_drift.py` reads the last few
 /// (ADR 0014, "Drift").
 pub const COUNTS_FILE: &str = "counts.json";
