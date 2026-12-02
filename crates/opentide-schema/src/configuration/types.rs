@@ -569,4 +569,22 @@ mod tests {
             "a tenant strategy must be PREVIEW or RELEASE"
         );
     }
+
+    #[test]
+    fn a_tenants_strategies_are_one_string_or_a_list_and_nothing_else() {
+        use crate::configuration::models::Strategies;
+        assert!(errors::<Strategies>("\"PREVIEW\"").is_empty());
+        assert!(errors::<Strategies>("[\"PREVIEW\", \"RELEASE\"]").is_empty());
+        for refused in [
+            "5",
+            "true",
+            "[]",
+            "[5]",
+            "\"STAGING\"",
+            "[\"STAGING\"]",
+            "{ a = 1 }",
+        ] {
+            assert!(!errors::<Strategies>(refused).is_empty(), "{refused}");
+        }
+    }
 }
