@@ -134,6 +134,15 @@ enum Listing {
     Other(IgnoredAny),
 }
 
+/// A policies listing read from a body: it must be JSON as `Json` reads it
+/// (so a lone surrogate, a number out of range or nesting past the depth is
+/// not JSON, and the last of a repeated key wins), then the listing is read
+/// from that value, re-encoded, as `read` does for an object.
+fn listing_of(body: &[u8]) -> Option<Listing> {
+    let json: Json = serde_json::from_slice(body).ok()?;
+    serde_json::from_slice(&serde_json::to_vec(&json).ok()?).ok()
+}
+
 /// The members of a [`Listing`] object that may hold the list.
 #[derive(Default, Deserialize)]
 struct Wrapper {
@@ -362,7 +371,7 @@ impl<'a> Client<'a> {
         if answer.status >= 300 {
             return Ok(Err(http_failure(action, &answer)));
         }
-        let Ok(listing) = serde_json::from_slice::<Listing>(&answer.body) else {
+        let Some(listing) = listing_of(&answer.body) else {
             return Ok(Err(http_failure(action, &answer)));
         };
         Ok(policies_in(listing, action))
@@ -954,16 +963,13 @@ mod tests {
     #[test]
     fn policies_are_the_objects_of_a_list_or_of_its_wrapper() {
         let policies = |body: &str| {
-            policies_in(
-                serde_json::from_str::<Listing>(body).unwrap(),
-                "list policies",
-            )
-            .map(|list| {
-                list.iter()
-                    .map(|policy| Json::Object(policy.clone()).to_compact())
-                    .collect::<Vec<_>>()
-            })
-            .map_err(|error| error.message)
+            policies_in(listing_of(body.as_bytes()).unwrap(), "list policies")
+                .map(|list| {
+                    list.iter()
+                        .map(|policy| Json::Object(policy.clone()).to_compact())
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| error.message)
         };
         let one = Ok(vec![r#"{"id":1,"name":"a"}"#.to_owned()]);
         for body in [
@@ -996,6 +1002,60 @@ mod tests {
             "true",
         ] {
             assert_eq!(policies(body), refused, "{body}");
+        }
+    }
+
+    /// What `Json` refuses is not JSON to the listing, and a key given twice
+    /// is its last value, as the chains over `Json` read it.
+    #[test]
+    fn a_listing_is_read_as_json_reads_it() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for body in [
+            r#"{"policies":[{"id":1}],"x":1e999}"#,
+            r#"{"policies":[{"id":"\ud800"}]}"#,
+            r#"[{"id":1e999}]"#,
+            deep.as_str(),
+            "",
+            "<html>",
+        ] {
+            assert!(serde_json::from_str::<Json>(body).is_err(), "{body}");
+            assert!(listing_of(body.as_bytes()).is_none(), "{body}");
+        }
+        let ids = |body: &str| {
+            policies_in(listing_of(body.as_bytes()).unwrap(), "list policies").map(|list| {
+                list.iter()
+                    .map(|policy| Json::Object(policy.clone()).to_compact())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let two = Ok(vec![r#"{"id":2}"#.to_owned()]);
+        for body in [
+            r#"{"policies":[{"id":1}],"policies":[{"id":2}]}"#,
+            r#"{"data":[{"id":1}],"data":[{"id":2}]}"#,
+            r#"{"policies":null,"policies":[{"id":2}]}"#,
+            r#"{"data":[{"id":1}],"policies":[{"id":2}],"policies":[{"id":2}]}"#,
+        ] {
+            assert_eq!(ids(body).map_err(|error| error.message), two, "{body}");
+        }
+        // The last `policies` is not a list: the listing is refused, though an
+        // earlier one was.
+        assert!(ids(r#"{"policies":[{"id":1}],"policies":null}"#).is_err());
+    }
+
+    #[test]
+    fn a_refusal_is_read_as_json_reads_it() {
+        for (body, expected) in [
+            (r#"{"message":"a","message":"b"}"#, "b"),
+            (r#"{"message":"","message":"b"}"#, "b"),
+            (r#"{"message":"a","error":"x","error":"y"}"#, "a"),
+        ] {
+            assert_eq!(api_error(&answer(400, body)), expected, "{body}");
+        }
+        for body in [
+            r#"{"x":"\ud800","message":"m"}"#,
+            r#"{"x":1e999,"message":"m"}"#,
+        ] {
+            assert_eq!(api_error(&answer(400, body)), body, "{body}");
         }
     }
 
