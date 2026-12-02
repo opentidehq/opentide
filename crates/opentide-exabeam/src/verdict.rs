@@ -2,7 +2,7 @@
 //! parser over the text that follows the reference checker of
 //! opentidehq/specifications step for step, reporting every code as it reads.
 //! The checks now read the tree ([`crate::check`](mod@crate::check)); this parser stays, as it
-//! was, as the oracle of `tests/one_walk.rs`, which holds the walk's findings
+//! was, as the reference of `tests/one_walk.rs`, which holds the walk's findings
 //! and tokens to its own, until it goes. Not part of the API.
 
 use crate::catalog::{Catalog, FieldKind, ValueField};
