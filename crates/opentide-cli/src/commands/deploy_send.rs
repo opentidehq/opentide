@@ -23,7 +23,6 @@ use std::time::Instant;
 
 use super::interrupt::watched;
 use indexmap::IndexMap;
-use opentide_compile::Json as CJson;
 use opentide_compile::plan;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployError, Deployer, TenantContext};
