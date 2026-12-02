@@ -542,9 +542,18 @@ impl Lower<'_> {
         let start = self.pos;
         let mut values = Vec::new();
         self.token(list.l_paren_token())?;
-        for e in kids(list.syntax()).skip(1) {
+        for (i, e) in kids(list.syntax()).skip(1).enumerate() {
             self.blank();
             let item = match e {
+                // libsinsp catches the first item's failure, past the string
+                // `lex_quoted_str` read: the list is empty (the tree takes
+                // this only with the `)` touching the string).
+                NodeOrToken::Token(t)
+                    if i == 0 && t.kind() == K::QuotedString && unescaped(&t).is_none() =>
+                {
+                    self.token(Some(t))?;
+                    continue;
+                }
                 NodeOrToken::Token(t) if t.kind() == K::Comma => {
                     self.token(Some(t))?;
                     continue;

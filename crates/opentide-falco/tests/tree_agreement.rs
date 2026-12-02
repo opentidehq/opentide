@@ -80,7 +80,10 @@ fn a_field_argument_has_no_blank_inside_its_brackets() {
 }
 
 /// A quoted string whose escapes libsinsp's `unescape_str` cannot read is an
-/// error, wherever a quoted string stands (#1612).
+/// error, wherever a quoted string stands (#1612), but for one place:
+/// libsinsp's `try_parse_list_expr` catches the failure of a list's first
+/// item, after `lex_quoted_str` moved past the string, so a `)` touching it
+/// closes an empty list. A blank or a `,` after it is still an error.
 #[test]
 fn a_quoted_string_with_an_escape_libsinsp_refuses_is_an_error() {
     for (text, refused) in [
@@ -96,6 +99,16 @@ fn a_quoted_string_with_an_escape_libsinsp_refuses_is_an_error() {
         (r#"test.str in ("a", "b\q")"#, true),
         (r#"tolower("a\q") = b"#, true),
         (r#"test.str = tolower(("a\q"))"#, true),
+        (r"test.str in ('a\q')", false),
+        (r#"proc.name in ('a\"b')"#, false),
+        (r#"proc.name in ("a\'b")"#, false),
+        (r#"proc.name in ( "a\x4")"#, false),
+        (r#"proc.name = anyof ("a\q")"#, false),
+        (r#"proc.name in ("a\q" )"#, true),
+        (r#"proc.name in ("a\q", c)"#, true),
+        (r#"proc.name in (c, "a\q")"#, true),
+        (r#"proc.name in ("a\q",)"#, true),
+        (r#"test.str = join(",", ("a\q"))"#, true),
     ] {
         assert_eq!(
             opentide_falco::parser::parse(text).is_err(),
@@ -203,4 +216,21 @@ fn an_operator_is_a_prefix_of_the_word_libsinsp_lexes() {
         );
         assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
     }
+}
+
+/// `and` or `or` first is a tuning's fragment only with a blank or a `(` after
+/// it (`check.rs`'s `leading_bool_op`); alone, it is a macro's name, as
+/// libsinsp's `parse_check` reads it (#1612).
+#[test]
+fn an_and_alone_is_a_macro() {
+    for (text, refused) in [("and", false), ("or", false), ("andx", false)] {
+        assert_eq!(
+            opentide_falco::parser::parse(text).is_err(),
+            refused,
+            "libsinsp: {text:?}"
+        );
+        assert_eq!(opentide_falco::tree_has_error(text), refused, "{text:?}");
+    }
+    assert!(opentide_falco::debug_parse("and").contains("macro_reference"));
+    assert!(opentide_falco::debug_parse("and a").contains("append_fragment"));
 }

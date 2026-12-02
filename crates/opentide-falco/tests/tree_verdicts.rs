@@ -1,7 +1,7 @@
 //! The tree's verdict is libsinsp's (#1612): a text has an error in the tree
 //! exactly when `parser::parse` refuses it. Held over libs' parser and
 //! compiler tests, the corpus and the public Falco rules, each text with every
-//! prefix and every one-character deletion and insertion (about 550,000 texts).
+//! prefix and every one-character deletion and insertion (more than 550,000 texts).
 //! An empty condition and a tuning's fragment are decided before the parser
 //! (`check.rs`) and are left out.
 //!
@@ -13,14 +13,21 @@ mod common;
 use common::all_texts;
 use opentide_falco::{parser::parse, tree_has_error};
 
+/// Whether `check.rs` reads `text` as a tuning's fragment (`leading_bool_op`):
+/// `and` or `or` first, then a blank or a `(`.
+fn is_fragment(text: &str) -> bool {
+    let head = text.trim_start();
+    ["and", "or"].iter().any(|kw| {
+        head.strip_prefix(kw)
+            .is_some_and(|rest| rest.starts_with([' ', '\t', '\n', '\r', '(']))
+    })
+}
+
 /// The texts `texts` the tree and the parser disagree on.
 fn disagreements(texts: &[String]) -> Vec<String> {
     texts
         .iter()
-        .filter(|text| {
-            let head = text.trim_start();
-            !(head.is_empty() || head.starts_with("and") || head.starts_with("or"))
-        })
+        .filter(|text| !(text.trim().is_empty() || is_fragment(text)))
         .filter(|text| parse(text).is_err() != tree_has_error(text))
         .cloned()
         .collect()
@@ -37,7 +44,8 @@ fn the_tree_refuses_what_libsinsp_refuses() {
             .map(|c| s.spawn(|| disagreements(c)))
             .collect();
         runs.into_iter()
-            .flat_map(|r| r.join().unwrap_or_default())
+            // A worker that panicked fails the test.
+            .flat_map(|r| r.join().unwrap())
             .collect()
     });
     assert!(

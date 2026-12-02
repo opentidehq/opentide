@@ -157,8 +157,10 @@ fn end_of_current(p: &Parser<'_>) -> TextSize {
 fn source_file(p: &mut Parser<'_>) {
     let m = p.start();
     if !p.at_eof() {
-        if word(p, "and") || word(p, "or") {
-            // A tuning's condition is a fragment that starts with `and` or `or`.
+        if (word(p, "and") || word(p, "or")) && (blank_follows(p) || paren_touches(p)) {
+            // A tuning's condition is a fragment that starts with `and` or `or`
+            // and a blank or a `(` (`check.rs`'s `leading_bool_op`); `and`
+            // alone is a macro's name, as libsinsp reads it.
             let f = p.start();
             let kw = if word(p, "and") { K::AndKw } else { K::OrKw };
             p.bump_as(kw.raw());
@@ -204,13 +206,15 @@ fn chain(p: &mut Parser<'_>, text: &str, kw: K, node: K, operand: fn(&mut Parser
 /// blank or a `(` right after it, and as a macro's name otherwise (`a and
 /// not` is `a and <the macro not>`).
 fn not_keyword(p: &Parser<'_>) -> bool {
-    word(p, "not")
-        && (blank_follows(p)
-            || p.current_range()
-                .zip(p.nth_range(1))
-                .is_some_and(|(this, next)| {
-                    p.nth(1) == K::LParen.raw() && next.start() == this.end()
-                }))
+    word(p, "not") && (blank_follows(p) || paren_touches(p))
+}
+
+/// Whether a `(` touches the end of the current token.
+fn paren_touches(p: &Parser<'_>) -> bool {
+    p.nth(1) == K::LParen.raw()
+        && p.current_range()
+            .zip(p.nth_range(1))
+            .is_some_and(|(this, next)| next.start() == this.end())
 }
 
 /// `not` (any number) then a check, as one node.
@@ -523,7 +527,12 @@ fn list_value(p: &mut Parser<'_>, transformers: bool) {
 fn value_list(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump();
-    if !at(p, K::RParen) {
+    if refused_first_item_closes(p) {
+        // libsinsp's `try_parse_list_expr` catches the failure of the first
+        // item, and `lex_quoted_str` has moved past the string before
+        // `unescape_str` threw: the `)` that touches it closes an empty list.
+        p.bump();
+    } else if !at(p, K::RParen) {
         loop {
             list_item(p);
             if !p.eat(K::Comma.raw()) {
@@ -533,6 +542,18 @@ fn value_list(p: &mut Parser<'_>) {
     }
     p.expect(K::RParen.raw(), "missing `)`");
     m.complete(p, K::ValueList.raw());
+}
+
+/// Whether the current token, a list's first item, is a quoted string whose
+/// escapes libsinsp refuses, and a `)` touches it: no blank, as libsinsp lexes
+/// none between its catch and the `)`.
+fn refused_first_item_closes(p: &Parser<'_>) -> bool {
+    at(p, K::QuotedString)
+        && p.nth(1) == K::RParen.raw()
+        && p.current_range()
+            .zip(p.nth_range(1))
+            .is_some_and(|(this, next)| next.start() == this.end())
+        && unescape_str(p.current_text().as_bytes()).is_err()
 }
 
 fn list_item(p: &mut Parser<'_>) {

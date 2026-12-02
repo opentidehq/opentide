@@ -74,7 +74,8 @@ pub fn falco_files(dir: &Path, out: &mut Vec<(String, String)>) {
 /// million texts) agreed when the lowering was written; this one keeps the
 /// test to seconds.
 pub fn neighbours(text: &str) -> Vec<String> {
-    const INSERTED: [&str; 4] = [" ", "(", "\"", "="];
+    // A backslash and a `'` reach the escapes `unescape_str` refuses.
+    const INSERTED: [&str; 6] = [" ", "(", "\"", "=", "\\", "'"];
     let mut out = vec![text.to_owned()];
     for (i, c) in text.char_indices() {
         // `i` is a character's start.
