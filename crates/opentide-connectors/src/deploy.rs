@@ -77,7 +77,7 @@ pub enum BuildError {
 pub fn graylog_request(
     compile: &opentide_compile::Context<'_>,
     rule: &opentide_compile::Rule,
-    table: &Json,
+    table: &opentide_compile::config::Tenant,
     version: Version,
     action: &Planned,
     operation: Operation,

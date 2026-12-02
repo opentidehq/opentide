@@ -10,8 +10,7 @@
 //!
 //! What is read is the structure the readers rely on:
 //!
-//! - `deployment.toml`: `default_responders`, `[deployment] max_changed_rules`
-//!   and `[promotion]`;
+//! - `deployment.toml`: `[deployment] max_changed_rules` and `[promotion]`;
 //! - each platform file: `[platform] enabled`, the `[[tenants]]` (`name`,
 //!   `strategies`, `manual` and `setup`) and the `[[modifiers]]`.
 //!
@@ -20,6 +19,11 @@
 //! keys, a plugin's and a key added later keep working. A key this model does
 //! not name is left to `opentide validate`'s `schema` check, which holds the
 //! full models: a platform file with an unknown key loads.
+//!
+//! A platform file that is not enabled is not read strictly: one with a key of
+//! the wrong type is left out (the platform is off, as it would be without the
+//! file), so a run on another platform is not stopped by it. `validate`'s
+//! `configuration` check still reports it.
 
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -38,6 +42,14 @@ pub struct ConfigError {
     pub key: String,
     /// What is wrong with the value.
     pub message: String,
+}
+
+impl ConfigError {
+    /// The diagnostic code every command reports it under: the one of
+    /// `opentide validate`'s `schema` check for the same fault.
+    pub fn code(&self) -> &'static str {
+        opentide_schema::configuration::codes::SCHEMA_VALIDATION
+    }
 }
 
 /// The `strategies` of a tenant, as the file holds them (`Strategies` of
@@ -102,8 +114,6 @@ pub struct Promotion {
 /// What a compile and a deploy read of `deployment.toml`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Deployment {
-    /// `default_responders`.
-    pub default_responders: String,
     /// `[deployment] max_changed_rules`, when the file sets it.
     pub max_changed_rules: Option<u64>,
     /// `[promotion]`.
@@ -151,7 +161,18 @@ impl Config {
         }
         if let Some(Json::Object(platforms)) = tree.get("platforms") {
             for (id, file) in platforms {
-                config.platforms.insert(id.clone(), platform(id, file)?);
+                match platform(id, file) {
+                    Ok(read) => {
+                        config.platforms.insert(id.clone(), read);
+                    }
+                    // A platform that is not enabled is not deployed to: its
+                    // file is `opentide validate`'s to report, and it does not
+                    // stop a run on another platform.
+                    Err(error) if enabled_in(file) || error.key.starts_with("platform") => {
+                        return Err(error);
+                    }
+                    Err(_) => {}
+                }
             }
         }
         Ok(config)
@@ -199,6 +220,14 @@ impl Config {
         self.platform(id)
             .map_or(&[][..], |platform| platform.modifiers.as_slice())
     }
+}
+
+/// Whether the platform file `file` enables its platform, read as the
+/// readers always read it: `platform.enabled` is the boolean `true`.
+fn enabled_in(file: &Json) -> bool {
+    file.get("platform")
+        .and_then(|identity| identity.get("enabled"))
+        .is_some_and(Json::is_true)
 }
 
 /// `value` read as `T`, or the error naming `file` and `key`.
@@ -255,9 +284,6 @@ fn deployment(file: &Json) -> Result<Deployment, ConfigError> {
     const FILE: &str = "deployment.toml";
     let table = object(FILE, "", file)?;
     let mut out = Deployment::default();
-    if let Some(value) = member(table, "default_responders") {
-        out.default_responders = read(FILE, "default_responders", value)?;
-    }
     if let Some(value) = member(table, "deployment") {
         let settings = object(FILE, "deployment", value)?;
         if let Some(limit) = member(settings, "max_changed_rules") {

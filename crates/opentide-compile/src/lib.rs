@@ -91,9 +91,6 @@ pub struct Owned {
     pub statuses: strategy::Statuses,
     /// The resolved configuration, typed.
     pub config: config::Config,
-    /// The resolved configuration as an untyped document, for the readers
-    /// that have not moved to [`Owned::config`] yet (#2494).
-    pub tree: Json,
 }
 
 impl Owned {
@@ -108,12 +105,10 @@ impl Owned {
         vocabularies: &Vocabularies,
         resolved: &opentide_schema::configuration::resolve::Resolved,
     ) -> Result<Self, config::ConfigError> {
-        let tree = Json::from_node(&resolved.tree);
         Ok(Self {
             attack: attack::Attack::new(vocabularies),
             statuses: strategy::Statuses::from_resolved(resolved),
-            config: config::Config::from_tree(&tree)?,
-            tree,
+            config: config::Config::from_resolved(resolved)?,
         })
     }
 

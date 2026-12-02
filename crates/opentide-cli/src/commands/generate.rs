@@ -594,9 +594,13 @@ pub fn docs(args: &DocsArgs, cx: &Context<'_>) -> Report {
         Err(report) => return *report,
     };
     let root = workspace.root().to_path_buf();
+    let config = match docs_config(&command, &workspace, cx) {
+        Ok(config) => config,
+        Err(report) => return *report,
+    };
     let mut run = DocsRun::default();
     let phase = run_phase("docs", cx.cwd, &root, |changes| {
-        let raised = docs_phase(args, &workspace, cx, &mut run, changes);
+        let raised = docs_phase(args, &workspace, &config, cx, &mut run, changes);
         with_logged(raised, &workspace)
     });
     let mut warnings: Vec<String> = nested_warning(&workspace).into_iter().collect();
@@ -628,6 +632,28 @@ pub fn docs(args: &DocsArgs, cx: &Context<'_>) -> Report {
     report
 }
 
+/// The typed configuration the docs phase reads, or the failed `docs` phase
+/// of a file that holds a key of the wrong type (`schema_validation`, with the
+/// file and the key).
+fn docs_config(
+    command: &str,
+    workspace: &Workspace,
+    cx: &Context<'_>,
+) -> Result<opentide_compile::config::Config, Box<Report>> {
+    opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved).map_err(
+        |error| {
+            let detail = error.to_string();
+            let ran = run_phase("docs", cx.cwd, workspace.root(), |_| Err(detail));
+            let detail = ran.error.clone().unwrap_or_default();
+            let mut report = phase_failed(command, "docs", &detail, Object::new(), vec![ran.step]);
+            if let Some(failure) = report.outcome.failure.as_mut() {
+                failure.code = error.code().to_owned();
+            }
+            Box::new(report)
+        },
+    )
+}
+
 /// The folder a relative docs output is under: the repository root, not the
 /// Tide workspace, which `OPENTIDE_TIDE_WORKSPACE` can place elsewhere (#931).
 /// Resolved as the workspace is, so the two compare when they are one folder.
@@ -641,6 +667,7 @@ fn output_base(workspace: &Workspace) -> PathBuf {
 fn docs_phase(
     args: &DocsArgs,
     workspace: &Workspace,
+    typed: &opentide_compile::config::Config,
     cx: &Context<'_>,
     run: &mut DocsRun,
     changes: &mut Changes,
@@ -680,9 +707,7 @@ fn docs_phase(
     // What deploy would do with each rule: the statuses, the enabled
     // platforms, their tenants (never their credentials) and the state's ids.
     let config = opentide_compile::Json::from_node(&resolved.tree);
-    let typed =
-        opentide_compile::config::Config::from_tree(&config).map_err(|error| error.to_string())?;
-    let enabled = opentide_compile::plan::enabled_with(&typed, &crate::plugins::plugin_ids());
+    let enabled = opentide_compile::plan::enabled_with(typed, &crate::plugins::plugin_ids());
     let deployment = DeploymentFacts::read(
         &config,
         &enabled,
@@ -1481,10 +1506,21 @@ fn pipeline(cx: &Context<'_>, version: &str) -> Report {
         Err(report) => return *report,
     };
     let root = workspace.root().to_path_buf();
+    let config = match docs_config(command, &workspace, cx) {
+        Ok(config) => config,
+        Err(report) => return *report,
+    };
     let mut steps = Vec::new();
     let mut run = DocsRun::default();
     let docs = run_phase("docs", cx.cwd, &root, |changes| {
-        let raised = docs_phase(&DocsArgs::default(), &workspace, cx, &mut run, changes);
+        let raised = docs_phase(
+            &DocsArgs::default(),
+            &workspace,
+            &config,
+            cx,
+            &mut run,
+            changes,
+        );
         with_logged(raised, &workspace)
     });
     steps.push(docs.step);

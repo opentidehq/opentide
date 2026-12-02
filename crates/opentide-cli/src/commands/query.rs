@@ -437,17 +437,19 @@ pub(crate) struct Configured {
 
 /// A platform's configured tenants, in file order, and its configuration
 /// file as advice names it.
-fn configured(cx: &Context<'_>, platform: &str) -> (Vec<Configured>, String) {
+fn configured(
+    cx: &Context<'_>,
+    platform: &str,
+) -> Result<(Vec<Configured>, String), opentide_compile::config::ConfigError> {
     let shown = format!(".opentide/configurations/platforms/{platform}.toml");
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let Ok(workspace) = open(options) else {
-        return (Vec::new(), shown);
+        return Ok((Vec::new(), shown));
     };
-    // A configuration that does not load names no tenant: the command reports
-    // that none is configured, and `opentide validate` names the key.
     let config =
-        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
-            .unwrap_or_default();
+        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved);
+    crate::app::release(workspace);
+    let config = config?;
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))
         .iter()
         .map(|tenant| Configured {
@@ -455,8 +457,7 @@ fn configured(cx: &Context<'_>, platform: &str) -> (Vec<Configured>, String) {
             setup: tenant.setup.as_object().cloned().unwrap_or_default(),
         })
         .collect();
-    crate::app::release(workspace);
-    (tenants, shown)
+    Ok((tenants, shown))
 }
 
 /// Why `--tenant` selects nothing: the message, the value at fault and the
@@ -906,7 +907,14 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         refused.outcome.data = Object::from([("platform".to_owned(), Json::str(platform))]);
         return refused;
     }
-    let (available, config_path) = configured(cx, platform);
+    let (available, config_path) = match configured(cx, platform) {
+        Ok(found) => found,
+        Err(error) => {
+            let mut refused = super::config_invalid(COMMAND, &error);
+            refused.outcome.data = Object::from([("platform".to_owned(), Json::str(platform))]);
+            return refused;
+        }
+    };
     log_unset(&available, cx.env, "a query");
     let selected = match select(platform, &args.tenants, &available, &config_path) {
         Ok(selected) => selected,

@@ -56,10 +56,16 @@ type Outcome = Result<Object, String>;
 /// configuration reports it, not the importer's `command_failed`.
 pub(crate) fn config_refusal(platform: &str, cx: &Context<'_>) -> Option<Report> {
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    match super::open_for(&format!("generate extract {platform}"), options) {
+    let command = format!("generate extract {platform}");
+    match super::open_for(&command, options) {
         Ok(workspace) => {
+            let typed = opentide_compile::config::Config::from_resolved(
+                &workspace.configuration().resolved,
+            );
             crate::app::release(workspace);
-            None
+            typed
+                .err()
+                .map(|error| super::config_invalid(&command, &error))
         }
         Err(refused) => Some(*refused),
     }

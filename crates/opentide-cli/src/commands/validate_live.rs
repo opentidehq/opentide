@@ -467,11 +467,9 @@ fn owned_of(
         &workspace.configuration().resolved,
     )
     .map_err(|error| {
-        Box::new(failed(
-            Some(platform),
-            &error.to_string(),
-            ExitCode::Failure,
-        ))
+        Box::new(
+            failed(Some(platform), &error.to_string(), ExitCode::Failure).with_code(error.code()),
+        )
     })
 }
 

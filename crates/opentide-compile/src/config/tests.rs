@@ -15,9 +15,6 @@ fn refused(text: &str) -> (String, String) {
 }
 
 const DEPLOYMENT: &str = r#"
-[deployment]
-default_responders = "soc"
-
 [deployment.deployment]
 max_changed_rules = 7
 
@@ -51,7 +48,6 @@ enabled = false
 #[test]
 fn a_configuration_is_read_once_into_its_typed_parts() {
     let config = load(DEPLOYMENT).unwrap();
-    assert_eq!(config.deployment.default_responders, "soc");
     assert_eq!(config.deployment.max_changed_rules, Some(7));
     assert!(config.deployment.promotion.enabled);
     assert_eq!(config.deployment.promotion.target, Json::str("PRODUCTION"));
@@ -129,37 +125,37 @@ fn a_key_of_the_wrong_type_is_refused_with_its_file_and_key() {
             "platform.enabled",
         ),
         (
-            "[platforms.splunk]\ntenants = \"lab\"\n",
+            "[platforms.splunk.platform]\nenabled = true\n[platforms.splunk]\ntenants = \"lab\"\n",
             "platforms/splunk.toml",
             "tenants",
         ),
         (
-            "[platforms.splunk]\ntenants = [1]\n",
+            "[platforms.splunk.platform]\nenabled = true\n[platforms.splunk]\ntenants = [1]\n",
             "platforms/splunk.toml",
             "tenants.0",
         ),
         (
-            "[[platforms.splunk.tenants]]\nname = \"a\"\n[[platforms.splunk.tenants]]\nname = 4\n",
+            "[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nname = \"a\"\n[[platforms.splunk.tenants]]\nname = 4\n",
             "platforms/splunk.toml",
             "tenants.1.name",
         ),
         (
-            "[[platforms.splunk.tenants]]\nmanual = \"no\"\nname = \"a\"\n",
+            "[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nmanual = \"no\"\nname = \"a\"\n",
             "platforms/splunk.toml",
             "tenants.0.manual",
         ),
         (
-            "[[platforms.splunk.tenants]]\nname = \"a\"\nsetup = \"x\"\n",
+            "[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nname = \"a\"\nsetup = \"x\"\n",
             "platforms/splunk.toml",
             "tenants.0.setup",
         ),
         (
-            "[[platforms.splunk.tenants]]\nname = \"a\"\nstrategies = [1]\n",
+            "[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nname = \"a\"\nstrategies = [1]\n",
             "platforms/splunk.toml",
             "tenants.0.strategies",
         ),
         (
-            "[platforms.splunk]\nmodifiers = [1]\n",
+            "[platforms.splunk.platform]\nenabled = true\n[platforms.splunk]\nmodifiers = [1]\n",
             "platforms/splunk.toml",
             "modifiers.0",
         ),
@@ -172,7 +168,9 @@ fn a_key_of_the_wrong_type_is_refused_with_its_file_and_key() {
 
 #[test]
 fn a_tenant_in_a_file_has_a_name() {
-    let (file, key) = refused("[[platforms.splunk.tenants]]\nsetup = {}\n");
+    let (file, key) = refused(
+        "[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nsetup = {}\n",
+    );
     assert_eq!(
         (file.as_str(), key.as_str()),
         ("platforms/splunk.toml", "tenants.0.name")
@@ -202,4 +200,22 @@ fn a_setup_value_that_is_null_is_not_set() {
     assert!(tenant.setup_value("a").is_none());
     assert!(tenant.setup_value("c").is_none());
     assert_eq!(tenant.setup_value("b"), Some(&Json::str("x")));
+}
+
+#[test]
+fn a_platform_that_is_off_does_not_stop_the_load() {
+    let config = load(
+        "[platforms.splunk]\ntenants = \"lab\"\n\
+         [platforms.elastic.platform]\nenabled = true\n",
+    )
+    .unwrap();
+    // The faulty file of a platform that is not enabled is left out.
+    assert!(config.platform("splunk").is_none());
+    assert!(config.platform_enabled("elastic"));
+    // Its own `enabled` of the wrong type is a fault, whatever it meant.
+    let (file, key) = refused("[platforms.splunk.platform]\nenabled = \"yes\"\n");
+    assert_eq!(
+        (file.as_str(), key.as_str()),
+        ("platforms/splunk.toml", "platform.enabled")
+    );
 }

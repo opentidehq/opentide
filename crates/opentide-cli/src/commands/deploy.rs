@@ -238,7 +238,7 @@ fn owned_of(workspace: &opentide_workspace::Workspace) -> Result<Owned, Box<DryR
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
     )
-    .map_err(|error| Box::new(failed(error.to_string())))
+    .map_err(|error| Box::new(failed_with(error.code(), error.to_string())))
 }
 
 /// Runs `deploy --dry-run`.
@@ -611,10 +611,15 @@ fn refused(message: String, failure_code: &str, argument: &str) -> DryRun {
 
 /// A run that stopped on an error of its own (the workspace did not open).
 fn failed(message: String) -> DryRun {
+    failed_with(COMMAND_FAILED, message)
+}
+
+/// A run that stopped on an error of its own, under `code`.
+fn failed_with(code: &str, message: String) -> DryRun {
     let outcome = Outcome::failed(
         COMMAND,
         ExitCode::Failure,
-        Failure::new(COMMAND_FAILED, message.clone()),
+        Failure::new(code, message.clone()),
     );
     DryRun {
         result: Json::object([
