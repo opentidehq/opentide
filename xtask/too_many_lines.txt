@@ -9,10 +9,6 @@ crates/opentide-analysis/tests/kql_declared_tables.rs declared_tables_are_known_
 crates/opentide-cassette/src/proxy.rs handle
 crates/opentide-cassette/tests/cassette.rs identity_headers_are_ignored_and_meaningful_ones_compared
 crates/opentide-cassette/tests/cassette.rs replay_serves_in_order_checks_bodies_and_repeats_whole_passes
-crates/opentide-cli/src/app.rs dispatch
-crates/opentide-cli/src/app/report.rs emit_report
-crates/opentide-cli/src/app/tests.rs framework_small_behaviours
-crates/opentide-cli/src/app/setup.rs setup_skills_catalogue
 crates/opentide-cli/src/commands/deploy.rs plan_view
 crates/opentide-cli/src/commands/deploy_promote.rs plan
 crates/opentide-cli/src/commands/deploy_state.rs from_file

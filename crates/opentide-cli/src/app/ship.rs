@@ -2,17 +2,41 @@
 //! `share` with its subcommands.
 
 use super::Run;
+use super::dispatch::Line;
 use crate::commands::result::ExitCode;
 use crate::envelope::{Failure, INTERRUPTED_EXIT_CODE, Outcome, code};
 use crate::json::document_text;
 use crate::mode::Mode;
 use crate::render::outcome::OutcomeKind;
 use crate::render::text::Text;
+use crate::tree::RootCommand;
 use anstyle::Style;
 use clap::parser::ValueSource;
 use std::io::Write;
 
 impl Run<'_> {
+    /// Runs `deploy` or `share`; the exit code, `None` where `command` is
+    /// neither.
+    pub(super) fn ship_command(
+        &self,
+        command: &RootCommand,
+        line: &Line,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> std::io::Result<Option<i32>> {
+        match command {
+            RootCommand::Deploy(deploy) => self.run_deploy(deploy, out, err).map(Some),
+            RootCommand::Share(share) => {
+                match self.share(share, &line.matches, &line.words.join(" ")) {
+                    Ok(report) => self.emit_report(&report, out, err),
+                    Err(failure) => self.refuse(&line.words, *failure, out, err),
+                }
+                .map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// `opentide deploy --dry-run`, from its parsed arguments.
     fn deploy(&self, args: &crate::tree::DeployArgs) -> crate::commands::deploy::DryRun {
         let parsed = crate::commands::deploy::Args::from(args);
