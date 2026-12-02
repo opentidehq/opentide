@@ -15,6 +15,7 @@
 
 use opentide_schema::platforms::PlatformId;
 
+use crate::config::Tenant;
 use crate::json::Json;
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
@@ -73,7 +74,7 @@ pub struct TenantView<'t> {
     /// The tenant's name.
     pub name: &'t str,
     /// Its table in the configuration, `None` when it names none.
-    pub table: Option<&'t Json>,
+    pub table: Option<&'t Tenant>,
     /// What the deployers' bodies depend on besides the rule and the tenant.
     pub inputs: &'t preview::Inputs,
 }
@@ -123,7 +124,7 @@ pub struct GraylogTarget<'t> {
     /// `notification_ids` resolve the block's aliases. `None` in a dry run
     /// that reaches no tenant: the aliases are left out and listed in
     /// [`graylog::CompiledDefinition::unresolved`].
-    pub tenant: Option<&'t Json>,
+    pub tenant: Option<&'t Tenant>,
 }
 
 /// Graylog: the event definition for one server version and tenant.
@@ -170,14 +171,14 @@ impl Compiler for Exabeam {
 
     /// The tenant's table. `None` in a dry run that reaches no tenant:
     /// `testMode` is then the block's, else `false`.
-    type Target<'t> = Option<&'t Json>;
+    type Target<'t> = Option<&'t Tenant>;
 
     type Compiled = exabeam::ExabeamRule;
 
     fn compile(
         cx: &Context<'_>,
         rule: &Rule,
-        tenant: Option<&Json>,
+        tenant: Option<&Tenant>,
     ) -> Result<exabeam::ExabeamRule, CompileError> {
         exabeam::compile_deployment(cx, rule, tenant)
     }
@@ -207,7 +208,7 @@ impl Compiler for Datadog {
     /// The tenant's table. `None` in a dry run that reaches no tenant: an
     /// alias is shown as `<tenant:notifications.ALIAS>` and the tenant's tags
     /// are left out.
-    type Target<'t> = Option<&'t Json>;
+    type Target<'t> = Option<&'t Tenant>;
 
     type Compiled = datadog::DatadogRule;
 
@@ -217,7 +218,7 @@ impl Compiler for Datadog {
     fn compile(
         cx: &Context<'_>,
         rule: &Rule,
-        tenant: Option<&Json>,
+        tenant: Option<&Tenant>,
     ) -> Result<datadog::DatadogRule, CompileError> {
         let strategy = datadog::strategy(cx, rule)?;
         let tenant = tenant.filter(|_| strategy != StatusStrategy::Disablement);
@@ -286,14 +287,14 @@ impl Compiler for Sysdig {
 
     /// The tenant's table. `None` in a dry run that reaches no tenant: the
     /// tenant's tags are left out.
-    type Target<'t> = Option<&'t Json>;
+    type Target<'t> = Option<&'t Tenant>;
 
     type Compiled = sysdig::SysdigRule;
 
     fn compile(
         cx: &Context<'_>,
         rule: &Rule,
-        tenant: Option<&Json>,
+        tenant: Option<&Tenant>,
     ) -> Result<sysdig::SysdigRule, CompileError> {
         sysdig::compile_deployment(cx, rule, tenant)
     }
@@ -325,14 +326,14 @@ impl Compiler for Bitdefender {
     /// The tenant's table. `None` in a dry run that reaches no tenant: the
     /// targets, the tenant's tags and `companyId` are left out
     /// ([`bitdefender::unresolved_targets`] names the targets' aliases).
-    type Target<'t> = Option<&'t Json>;
+    type Target<'t> = Option<&'t Tenant>;
 
     type Compiled = bitdefender::GravityZoneRule;
 
     fn compile(
         cx: &Context<'_>,
         rule: &Rule,
-        tenant: Option<&Json>,
+        tenant: Option<&Tenant>,
     ) -> Result<bitdefender::GravityZoneRule, CompileError> {
         let strategy = bitdefender::strategy(cx, rule)?;
         bitdefender::compile_rule(cx, rule, strategy, tenant)
@@ -378,14 +379,14 @@ impl Compiler for Elastic {
     /// The tenant's table. `None` in a dry run that reaches no tenant (and
     /// `validate`'s compile check): no `index` or `tags` of its own, and
     /// suppression on ([`elastic::Setup::none`]).
-    type Target<'t> = Option<&'t Json>;
+    type Target<'t> = Option<&'t Tenant>;
 
     type Compiled = elastic::ElasticRule;
 
     fn compile(
         cx: &Context<'_>,
         rule: &Rule,
-        tenant: Option<&Json>,
+        tenant: Option<&Tenant>,
     ) -> Result<elastic::ElasticRule, CompileError> {
         let setup = tenant.map_or_else(elastic::Setup::none, elastic::Setup::from_tenant);
         Ok(elastic::ElasticRule {
@@ -453,7 +454,7 @@ impl Compiler for MicrosoftDefender {
 pub struct SplunkTarget<'t> {
     /// The tenant's table: its `setup` (the app, the actions it allows,
     /// whether it runs Enterprise Security) and the name its modifiers match.
-    pub tenant: &'t Json,
+    pub tenant: &'t Tenant,
     /// The minute and hour a frequency schedule runs at. `None` in a dry
     /// run: a schedule read at send time is written with placeholders
     /// ([`splunk::compile`]).
@@ -515,11 +516,11 @@ impl Compiler for SentinelOne {
     const PLATFORM: PlatformId = PlatformId::SentinelOne;
 
     /// The tenant's table, its variables resolved in a deploy.
-    type Target<'t> = &'t Json;
+    type Target<'t> = &'t Tenant;
 
     type Compiled = Json;
 
-    fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, CompileError> {
+    fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, CompileError> {
         sentinel_one::body(cx, rule, tenant)
     }
 
@@ -549,11 +550,11 @@ impl Compiler for Crowdstrike {
     const PLATFORM: PlatformId = PlatformId::Crowdstrike;
 
     /// The tenant's table, its variables resolved in a deploy.
-    type Target<'t> = &'t Json;
+    type Target<'t> = &'t Tenant;
 
     type Compiled = Json;
 
-    fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Json) -> Result<Json, CompileError> {
+    fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, CompileError> {
         crowdstrike::body(cx, rule, tenant)
     }
 
@@ -584,14 +585,14 @@ impl Compiler for Harfanglab {
     const PLATFORM: PlatformId = PlatformId::Harfanglab;
 
     /// The tenant's table, its variables resolved in a deploy.
-    type Target<'t> = &'t Json;
+    type Target<'t> = &'t Tenant;
 
     type Compiled = harfanglab::Compiled;
 
     fn compile(
         cx: &Context<'_>,
         rule: &Rule,
-        tenant: &Json,
+        tenant: &Tenant,
     ) -> Result<harfanglab::Compiled, CompileError> {
         Ok(harfanglab::Compiled {
             kind: harfanglab::Kind::of(rule),
@@ -626,14 +627,14 @@ impl Compiler for CarbonBlack {
     const PLATFORM: PlatformId = PlatformId::CarbonBlackCloud;
 
     /// The tenant's table, its variables resolved in a deploy.
-    type Target<'t> = &'t Json;
+    type Target<'t> = &'t Tenant;
 
     type Compiled = carbon_black::Compiled;
 
     fn compile(
         cx: &Context<'_>,
         rule: &Rule,
-        tenant: &Json,
+        tenant: &Tenant,
     ) -> Result<carbon_black::Compiled, CompileError> {
         carbon_black::report(cx, rule, tenant)
     }
@@ -654,14 +655,14 @@ impl Compiler for CarbonBlack {
     }
 }
 
-/// An empty tenant table.
-fn empty_table() -> Json {
-    Json::Object(crate::json::Object::new())
+/// A tenant that sets nothing.
+fn empty_table() -> Tenant {
+    Tenant::default()
 }
 
 /// A deployer's tenant table (an empty one when the tenant names none) and
 /// Splunk's clock.
-fn deployer_inputs(tenant: Option<TenantView<'_>>) -> (Json, Option<splunk::Clock>) {
+fn deployer_inputs(tenant: Option<TenantView<'_>>) -> (Tenant, Option<splunk::Clock>) {
     let config = tenant
         .and_then(|tenant| tenant.table)
         .cloned()

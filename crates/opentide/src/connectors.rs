@@ -197,6 +197,18 @@ impl Workspace {
     /// assert_eq!(tenants[0].name(), "prod");
     /// assert!(ws.tenants("elastic")?.is_empty());
     /// assert_eq!(ws.tenants("splunck").unwrap_err().code(), "usage_invalid_choice");
+    ///
+    /// // A tenant's `manual` of the wrong type is refused, naming the file and the key.
+    /// let faulty = opentide::Workspace::from_files(
+    ///     "/ws",
+    ///     [(
+    ///         ".opentide/configurations/platforms/splunk.toml",
+    ///         "[platform]\nenabled = true\n[[tenants]]\nname = \"prod\"\nmanual = \"no\"\n",
+    ///     )],
+    /// )?;
+    /// let refused = faulty.tenants("splunk").unwrap_err();
+    /// assert_eq!(refused.code(), "schema_validation");
+    /// assert!(refused.to_string().starts_with("platforms/splunk.toml: tenants.0.manual:"));
     /// # Ok::<(), opentide::Error>(())
     /// ```
     ///
@@ -204,10 +216,17 @@ impl Workspace {
     ///
     /// [`Error::Usage`] (`usage_invalid_choice`) for a `platform` the command
     /// line's `--platform` refuses: neither built in nor a loaded platform
-    /// plugin's.
+    /// plugin's. [`Error::Configuration`] (`schema_validation`) when a
+    /// configuration file holds a key of the wrong type, naming the file and
+    /// the key.
     pub fn tenants(&self, platform: &str) -> Result<Vec<TenantConfig>, Error> {
         crate::workspace::known_platform(platform)?;
-        let config = opentide_compile::Json::from_node(&self.inner().configuration().resolved.tree);
+        let config =
+            opentide_compile::config::Config::from_resolved(&self.inner().configuration().resolved)
+                .map_err(|error| Error::Configuration {
+                    code: error.code(),
+                    message: error.to_string(),
+                })?;
         Ok(opentide_connectors::tenant::configured(&config, platform)
             .into_iter()
             .map(|(name, setup)| TenantConfig {

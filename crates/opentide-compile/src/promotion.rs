@@ -49,20 +49,12 @@ pub struct Settings {
 impl Settings {
     /// The settings of the resolved configuration `config` (its
     /// `deployment.promotion`) and its `statuses`.
-    pub fn new(config: &Json, statuses: &Statuses) -> Self {
-        let promotion = config.get("deployment").and_then(|d| d.get("promotion"));
+    pub fn new(config: &crate::config::Config, statuses: &Statuses) -> Self {
+        let promotion = &config.deployment.promotion;
         Self {
-            enabled: promotion
-                .and_then(|p| p.get("enabled"))
-                .is_some_and(Json::is_true),
-            target: promotion
-                .and_then(|p| p.get("promotion_target"))
-                .and_then(Json::as_str)
-                .map(str::to_owned),
-            target_value: promotion
-                .and_then(|p| p.get("promotion_target"))
-                .cloned()
-                .unwrap_or(Json::Null),
+            enabled: promotion.enabled,
+            target: promotion.target.as_str().map(str::to_owned),
+            target_value: promotion.target.clone(),
             valid: statuses.0.iter().map(|(name, _)| name.clone()).collect(),
             non_promotable: statuses
                 .0
@@ -720,19 +712,20 @@ mod tests {
             ],
             None,
         );
-        let config = Json::from_node(
+        let config = crate::config::Config::from_tree(&Json::from_node(
             node::load(
                 "deployment:\n  promotion:\n    enabled: true\n    promotion_target: LIVE\n",
             )
             .unwrap()
             .root()
             .unwrap(),
-        );
+        ))
+        .unwrap();
         let settings = Settings::new(&config, &statuses);
         assert!(settings.enabled);
         assert_eq!(settings.valid_target(), None);
         assert_eq!(settings.non_promotable, ["PRODUCTION", "REMOVED"]);
-        let off = Settings::new(&Json::Null, &statuses);
+        let off = Settings::new(&crate::config::Config::default(), &statuses);
         assert!(!off.enabled);
         assert_eq!(off.target, None);
     }

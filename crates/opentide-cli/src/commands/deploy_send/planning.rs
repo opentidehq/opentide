@@ -6,7 +6,6 @@ use indexmap::IndexMap;
 use opentide_compile::Json as CJson;
 use opentide_compile::plan::{self, Change};
 use opentide_compile::strategy::{self, StatusStrategy};
-use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{OsFs, Workspace, root};
 
 use super::super::placement;
@@ -138,16 +137,12 @@ fn report_skipped(
     strategies: &[String],
 ) {
     let (_, in_status) = left_out(skipped);
-    let owned = opentide_compile::Owned::new(
-        &Vocabularies::bundled(),
-        &workspace.configuration().resolved,
-    );
+    let statuses = strategy::Statuses::from_resolved(&workspace.configuration().resolved);
     // The result's `strategies`, else `--strategy`'s: a run that planned
     // nothing for its `--platform` names the platform instead (#1662, D11).
     let mut runs = run_strategies(&result.data);
     if runs.is_empty() {
-        runs = strategy::parse_strategies(strategies, &owned.statuses, "--strategy")
-            .unwrap_or_default();
+        runs = strategy::parse_strategies(strategies, &statuses, "--strategy").unwrap_or_default();
     }
     let run_names = if runs.is_empty() {
         "this run".to_owned()
@@ -190,7 +185,7 @@ fn report_skipped(
     let deployable = if runs.is_empty() {
         Vec::new()
     } else {
-        owned.statuses.deployed_by(&runs)
+        statuses.deployed_by(&runs)
     };
     let listed = match deployable.as_slice() {
         [] => String::new(),

@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::Context;
 use crate::attack::{TACTIC_ORDER, non_enterprise, tactic, techniques};
+use crate::config::Tenant;
 use crate::deploy;
 use crate::duration;
 use crate::json::{Json, Object};
@@ -268,9 +269,8 @@ impl Setup {
     /// The setup of a configured tenant (`[[tenants]]` of
     /// `platforms/elastic.toml`): `index` and `tags` when lists of strings,
     /// `suppression` unless `false`.
-    pub fn from_tenant(tenant: &Json) -> Self {
-        let setup = tenant.get("setup");
-        let list = |key: &str| match setup.and_then(|setup| setup.get(key)) {
+    pub fn from_tenant(tenant: &Tenant) -> Self {
+        let list = |key: &str| match tenant.setup.get(key) {
             Some(Json::Array(items)) => Some(
                 items
                     .iter()
@@ -282,10 +282,7 @@ impl Setup {
         Self {
             index: list("index"),
             tags: list("tags").unwrap_or_default(),
-            suppression: !matches!(
-                setup.and_then(|setup| setup.get("suppression")),
-                Some(Json::Bool(false))
-            ),
+            suppression: !matches!(tenant.setup.get("suppression"), Some(Json::Bool(false))),
         }
     }
 

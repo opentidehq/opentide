@@ -10,6 +10,7 @@
 use opentide_schema::objects::platform::carbon_black::CarbonBlackConfig;
 
 use crate::Context;
+use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
@@ -68,7 +69,7 @@ pub struct Report {
 pub fn report(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: &Json,
+    tenant: &Tenant,
 ) -> Result<Option<Report>, CompileError> {
     let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Ok(None);
@@ -161,7 +162,7 @@ pub fn deploy_body(compiled: &Compiled) -> Json {
 pub fn compile(
     cx: &Context<'_>,
     rule: &Rule,
-    tenant: &Json,
+    tenant: &Tenant,
     timestamp: Option<i64>,
 ) -> Result<Vec<Write>, CompileError> {
     use crate::compiler::{CarbonBlack, Compiler};
@@ -175,7 +176,7 @@ pub fn compile(
 /// failure when no watchlist names where it goes.
 fn writes(
     report: &Report,
-    tenant: &Json,
+    tenant: &Tenant,
     timestamp: Option<i64>,
 ) -> Result<Vec<Write>, CompileError> {
     if report.watchlist.is_empty() {
@@ -289,7 +290,7 @@ mod tests {
     /// tags (trimmed); none when it is retired; a failure with no watchlist.
     #[test]
     fn the_writes_are_the_reports() {
-        let tenant = Json::Null;
+        let tenant = Tenant::default();
         let written = writes(&report(), &tenant, Some(7)).unwrap();
         assert_eq!(written.len(), 2);
         let body = &written[0].body;

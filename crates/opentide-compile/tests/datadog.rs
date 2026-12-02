@@ -57,7 +57,8 @@ fn with_rule<T>(text: &str, f: impl FnOnce(&opentide_compile::Context<'_>, &Rule
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let object = index.get("rule", &uuid_of(text)).unwrap();
@@ -65,16 +66,19 @@ fn with_rule<T>(text: &str, f: impl FnOnce(&opentide_compile::Context<'_>, &Rule
     f(&cx, &rule)
 }
 
-fn tenant() -> Json {
-    serde_json::from_value::<Json>(serde_json::json!({
-        "name": "datadog-eu",
-        "setup": {
-            "site": "datadoghq.eu",
-            "tags": ["managed-by:opentide"],
-            "notifications": {"soc": "@slack-soc-alerts"},
-        },
-    }))
-    .unwrap()
+fn tenant() -> opentide_compile::config::Tenant {
+    let table: Json = {
+        serde_json::from_value::<Json>(serde_json::json!({
+            "name": "datadog-eu",
+            "setup": {
+                "site": "datadoghq.eu",
+                "tags": ["managed-by:opentide"],
+                "notifications": {"soc": "@slack-soc-alerts"},
+            },
+        }))
+        .unwrap()
+    };
+    opentide_compile::config::Tenant::from_json(&table).unwrap()
 }
 
 fn json(value: &Json) -> serde_json::Value {
@@ -85,7 +89,11 @@ fn keys(value: &Json) -> Vec<String> {
     value.as_object().unwrap().keys().cloned().collect()
 }
 
-fn body(text: &str, strategy: StatusStrategy, tenant: Option<&Json>) -> Json {
+fn body(
+    text: &str,
+    strategy: StatusStrategy,
+    tenant: Option<&opentide_compile::config::Tenant>,
+) -> Json {
     with_rule(text, |cx, rule| {
         compile_rule(cx, rule, strategy, tenant).unwrap().body
     })
@@ -110,10 +118,13 @@ fn the_complete_block_compiles_to_the_rfc_s_request() {
     let text = fixture("rule-datadog-threshold-1.0.yaml");
     let golden: Json =
         serde_json::from_str(&fixture("rule-datadog-threshold-1.0.create.api.json")).unwrap();
-    let tenant: Json = serde_json::from_value(serde_json::json!({
-        "name": "datadog-eu",
-        "setup": {"site": "datadoghq.eu", "notifications": {"soc": "@slack-soc-alerts"}},
-    }))
+    let tenant = opentide_compile::config::Tenant::from_json(
+        &serde_json::from_value(serde_json::json!({
+            "name": "datadog-eu",
+            "setup": {"site": "datadoghq.eu", "notifications": {"soc": "@slack-soc-alerts"}},
+        }))
+        .unwrap(),
+    )
     .unwrap();
     let request = with_rule(&text, |cx, rule| {
         let compiled = datadog::compile_deployment(cx, rule, Some(&tenant)).unwrap();
@@ -176,6 +187,7 @@ fn an_alias_the_tenant_lacks_fails_and_a_dry_run_shows_a_placeholder() {
         "name": "datadog-us", "setup": {"site": "datadoghq.com"},
     }))
     .unwrap();
+    let other = opentide_compile::config::Tenant::from_json(&other).unwrap();
     let error = with_rule(&text, |cx, rule| {
         compile_rule(cx, rule, StatusStrategy::Release, Some(&other)).unwrap_err()
     });
@@ -256,9 +268,12 @@ fn a_block_tag_a_modifier_could_have_written_is_checked_as_sent() {
 #[test]
 fn a_tenant_tag_datadog_would_rewrite_fails() {
     let text = fixture("rule-datadog-minimal-1.0.yaml");
-    let tenant: Json = serde_json::from_value(serde_json::json!({
-        "name": "t", "setup": {"tags": ["Managed-By:opentide"]},
-    }))
+    let tenant = opentide_compile::config::Tenant::from_json(
+        &serde_json::from_value(serde_json::json!({
+            "name": "t", "setup": {"tags": ["Managed-By:opentide"]},
+        }))
+        .unwrap(),
+    )
     .unwrap();
     let error = with_rule(&text, |cx, rule| {
         compile_rule(cx, rule, StatusStrategy::Release, Some(&tenant)).unwrap_err()

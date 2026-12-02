@@ -389,6 +389,18 @@ impl Document {
         self.root.as_ref()
     }
 
+    /// The root node, as a handle (ADR 0019).
+    #[must_use]
+    pub fn root_node(&self) -> Option<crate::tree::Node<'_>> {
+        self.root.as_ref().map(crate::tree::Node::new)
+    }
+
+    /// The root node, as an owning handle that outlives the document.
+    #[must_use]
+    pub fn root_ref(&self) -> Option<crate::tree::NodeRef> {
+        self.root.clone().map(crate::tree::NodeRef::from_storage)
+    }
+
     /// The text the document was read from, without its BOM.
     pub fn source(&self) -> &str {
         &self.source

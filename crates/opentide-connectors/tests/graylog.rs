@@ -106,7 +106,8 @@ fn compiled(version: Version) -> CompiledDefinition {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
-    );
+    )
+    .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
     let uuid = "00000000-0000-4000-8003-000000000060";

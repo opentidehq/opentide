@@ -410,7 +410,8 @@ impl Context {
         let Some(config) = self.workspace().config.as_ref() else {
             return Vec::new();
         };
-        let tree = opentide_compile::Json::from_node(&config.resolved.tree);
+        let tree =
+            opentide_compile::config::Config::from_resolved(&config.resolved).unwrap_or_default();
         let platforms = if self.platforms.is_empty() {
             self.enabled_platforms()
         } else {
@@ -420,13 +421,11 @@ impl Context {
         let mut found = Vec::new();
         for platform in &platforms {
             for tenant in opentide_compile::plan::tenants(&tree, &PlatformKey::new(platform)) {
-                let name = opentide_compile::deploy::tenant_name(tenant);
+                let name = tenant.name.as_str();
                 if name.is_empty() || !name.starts_with(current) || !seen.insert(name) {
                     continue;
                 }
-                let help = tenant
-                    .get("description")
-                    .and_then(opentide_compile::Json::as_str)
+                let help = Some(tenant.description.as_str())
                     .filter(|text| !text.is_empty())
                     .map_or_else(|| platform.clone(), str::to_owned);
                 let value = if self.bash {
