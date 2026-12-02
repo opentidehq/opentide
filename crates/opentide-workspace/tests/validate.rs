@@ -2088,6 +2088,90 @@ mod validate {
         assert_eq!(note.message, "acme: note is deprecated");
     }
 
+    /// A plugin's check owns only the blocks of the platforms it names that
+    /// are not built in: a built-in block (`AcmeBlocks` names `sentinel` too)
+    /// and a block of a platform nobody owns keep the schema's findings, and
+    /// the plugin is not asked about either (`AcmeBlocks::check` asserts it
+    /// is only asked about `acme`).
+    #[test]
+    fn a_plugin_is_not_asked_about_a_built_in_or_an_unowned_block() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sentinel:\n    bogus_key: 1\n  zzz:\n    severity: 1\n",
+                rule(U1, "A")
+            ),
+        );
+        let without = run(&fs, &Options::default());
+        let with = run(
+            &fs,
+            &Options {
+                platform_configurations: Some(&AcmeBlocks),
+                ..Options::default()
+            },
+        );
+        assert!(
+            without
+                .report
+                .issues
+                .iter()
+                .any(|d| d.field_path.first().map(String::as_str) == Some("configurations")),
+            "the blocks do have findings of their own"
+        );
+        let own = |v: &Validation| -> Vec<(String, Vec<String>, String)> {
+            v.report
+                .issues
+                .iter()
+                .map(|d| (d.code.clone(), d.field_path.clone(), d.message.clone()))
+                .collect()
+        };
+        assert_eq!(own(&with), own(&without));
+    }
+
+    /// Making way for a plugin's findings removes only the schema's finding
+    /// on that block, in that rule's file: another finding of the same file
+    /// stays, and so does the same block's finding in another rule's file
+    /// that the plugin has not been asked about yet.
+    #[test]
+    fn a_plugin_block_replaces_only_its_own_blocks_schema_finding() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}bogus_top_level_key: 1\nconfigurations:\n  acme:\n    severity: 1\n",
+                rule(U1, "A")
+            ),
+        );
+        let without = run(&fs, &Options::default());
+        let with = run(
+            &fs,
+            &Options {
+                platform_configurations: Some(&AcmeBlocks),
+                ..Options::default()
+            },
+        );
+        let at = |v: &Validation, first: &str| {
+            v.report
+                .issues
+                .iter()
+                .filter(|d| d.field_path.first().map(String::as_str) == Some(first))
+                .count()
+        };
+        assert_eq!(at(&without, "bogus_top_level_key"), 1, "{without:?}");
+        assert_eq!(
+            at(&with, "bogus_top_level_key"),
+            1,
+            "the other finding stays"
+        );
+        assert_eq!(at(&without, "configurations"), 1);
+        assert_eq!(
+            at(&with, "configurations"),
+            0,
+            "the plugin's block check replaces it"
+        );
+    }
+
     /// A rule with one platform block, `block` indented under it.
     fn rule_with(uuid: &str, name: &str, platform: &str, block: &str) -> String {
         format!(

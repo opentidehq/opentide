@@ -679,7 +679,14 @@ impl Validation {
 /// more than there are items; `0` when it runs on one thread (one core, or
 /// at most one item).
 fn workers(items: usize) -> usize {
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    workers_on(
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+        items,
+    )
+}
+
+/// [`workers`] on a machine with `cores` cores.
+fn workers_on(cores: usize, items: usize) -> usize {
     if cores < 2 || items < 2 {
         0
     } else {
@@ -2233,6 +2240,30 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_phase_runs_on_one_thread_per_core_but_never_more_than_it_has_items() {
+        // (cores, items, workers): 0 means the phase runs on one thread.
+        for (cores, items, expected) in [
+            (1, 100, 0),
+            (2, 0, 0),
+            (2, 1, 0),
+            (2, 2, 2),
+            (2, 100, 2),
+            (8, 2, 2),
+            (8, 5, 5),
+            (8, 8, 8),
+            (8, 100, 8),
+        ] {
+            assert_eq!(
+                workers_on(cores, items),
+                expected,
+                "{cores} cores, {items} items"
+            );
+        }
+        let here = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        assert_eq!(workers(1_000), workers_on(here, 1_000));
+    }
+
     use super::*;
 
     /// #1950: `model_codes` reads a coded model's codes from the finding's
