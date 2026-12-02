@@ -21,7 +21,8 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/bitdefender")
 }
 
-/// Runs *check* with the fixture Bitdefender rule, its tenant's table and a
+/// Runs *check* with the fixture Bitdefender rule (every platform tested here
+/// uses it: a builder that needs a rule of its own needs its own fixture), its tenant's table and a
 /// compile context over the workspace that holds it.
 fn with_rule(check: impl FnOnce(&opentide_compile::Context<'_>, &Rule, &Json)) {
     let text =
