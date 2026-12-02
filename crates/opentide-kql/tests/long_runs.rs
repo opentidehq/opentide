@@ -165,3 +165,11 @@ fn long_valid_inputs_are_linear() {
         grows_linearly(name, build);
     }
 }
+
+/// A `union` of `n` legs: each leg's columns are merged into the union's schema (#2402).
+#[test]
+fn many_union_legs_are_linear() {
+    grows_linearly("many union legs", |n| {
+        format!("union {}", vec!["SecurityEvent"; n].join(", "))
+    });
+}
