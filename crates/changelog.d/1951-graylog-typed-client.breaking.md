@@ -1,0 +1,3 @@
+#### `opentide-connectors`
+- **Graylog's client returns typed answers** ([opentide#1951](https://github.com/opentidehq/opentide/issues/1951)). `graylog::Client::validate_query` returns a `Verdict` (`errors`, `warnings`), `search_messages` returns `Rows` (`columns`, `rows`) and `create` returns `Option<Created>` (`id`), where each returned the answer's `Json`. `read_verdict`, `read_rows`, `returned_id` and `explanation_text`, which read those `Json` values, are removed. The requests it sends and what a deploy, a live check and a query report are unchanged.
+  - the crate is internal (the supported API is `opentide`); callers of `graylog::Client` outside the workspace read the new types in place of the `Json`
