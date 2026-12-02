@@ -16,6 +16,8 @@
 //! bytes. HarfangLab keeps no deployment state: a rule is known by its UUID.
 
 use opentide_compile::Json;
+use opentide_compile::json::Object;
+use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -24,6 +26,7 @@ use crate::connector::{
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
+use crate::reply::{Lenient, Member, lenient};
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
@@ -315,24 +318,12 @@ impl<'a> Client<'a> {
                 detail,
             ));
         }
-        let Some(body) = answer.json() else {
+        let Some((rows, count)) = search_of(&answer) else {
             return Err(refused(
                 self.cx,
                 format!("HarfangLab did not answer the telemetry search on {tenant} with JSON"),
                 answer.not_json_detail(),
             ));
-        };
-        let rows: Vec<Row> = match body.get("results") {
-            Some(Json::Array(results)) => results
-                .iter()
-                .filter_map(Json::as_object)
-                .map(flatten)
-                .collect(),
-            _ => Vec::new(),
-        };
-        let count = match body.get("count") {
-            Some(Json::Int(count)) => usize::try_from(*count).ok(),
-            _ => None,
         };
         let truncated =
             rows.len() > request.limit || count.is_some_and(|count| count > request.limit);
@@ -345,6 +336,35 @@ impl<'a> Client<'a> {
             ..QueryOutcome::default()
         })
     }
+}
+
+/// What a telemetry search answers.
+#[derive(Default, Deserialize)]
+struct Search {
+    /// The events found, the objects among them.
+    #[serde(default, deserialize_with = "lenient")]
+    results: Vec<Lenient<Option<Object>>>,
+    /// How many there are in all.
+    #[serde(default)]
+    count: Member,
+}
+
+/// What a telemetry search answers: its `results` (the objects among them,
+/// flattened into rows) and the `count` of everything it found when it is a
+/// non-negative integer; `None` when the answer is not JSON.
+fn search_of(answer: &Answer) -> Option<(Vec<Row>, Option<usize>)> {
+    let search: Search = answer.read()?;
+    let rows = search
+        .results
+        .iter()
+        .filter_map(|result| result.0.as_ref())
+        .map(flatten)
+        .collect();
+    let count = match search.count.get() {
+        Some(Json::Int(count)) => usize::try_from(*count).ok(),
+        _ => None,
+    };
+    Some((rows, count))
 }
 
 /// Why a telemetry query is refused: its text is the refusal a query run
@@ -557,6 +577,49 @@ impl Platform for HarfangLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search answer's rows and count: the objects of `results`, flattened,
+    /// and a `count` that is a non-negative integer; nothing for the rest.
+    #[test]
+    fn a_search_answer_reads_its_results_and_its_count() {
+        let search = |body: &str| {
+            let mut answer = crate::answer::answer_to_bearer(body);
+            answer.status = 200;
+            search_of(&answer).map(|(rows, count)| {
+                (
+                    rows.into_iter()
+                        .map(|row| Json::Object(row).to_compact())
+                        .collect::<Vec<_>>(),
+                    count,
+                )
+            })
+        };
+        assert_eq!(
+            search(r#"{"count":5,"results":[{"a":{"b":1},"c":[2]},"x",null,{"d":3}]}"#),
+            Some((
+                vec![r#"{"a.b":1,"c":[2]}"#.to_owned(), r#"{"d":3}"#.to_owned()],
+                Some(5)
+            ))
+        );
+        for count in ["-1", "1.5", "null", r#""5""#, "true", "[1]", "{}"] {
+            assert_eq!(
+                search(&format!(r#"{{"count":{count},"results":[]}}"#)),
+                Some((Vec::new(), None)),
+                "{count}"
+            );
+        }
+        for body in [
+            r#"{"results":"x"}"#,
+            r#"{"results":{"a":1}}"#,
+            r#"{"results":null}"#,
+            "{}",
+            "[1]",
+            "null",
+        ] {
+            assert_eq!(search(body), Some((Vec::new(), None)), "{body}");
+        }
+        assert_eq!(search("<html>"), None);
+    }
 
     fn pairs(words: &[(&str, &str)]) -> Vec<(String, String)> {
         words
