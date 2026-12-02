@@ -402,6 +402,48 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     persist_over(temporary, &target)
 }
 
+/// Replaces `path` with `bytes` atomically and flushes them to disk before
+/// returning: [`write_atomically`], then the folder is flushed, so the
+/// replace survives a crash. A missing folder is created. On failure the
+/// temporary file is removed and `path` is left as it was.
+///
+/// # Errors
+///
+/// The folder or the file cannot be written.
+pub fn write_durable(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    write_atomically(path, bytes.as_ref())?;
+    sync_dir(parent);
+    Ok(())
+}
+
+/// Removes the file `path` and flushes its folder, so the removal survives a
+/// crash. A path that is not there is already removed.
+///
+/// # Errors
+///
+/// The file cannot be removed.
+pub fn remove_durable(path: &Path) -> io::Result<()> {
+    if path.exists() {
+        std::fs::remove_file(path)?;
+        if let Some(parent) = path.parent() {
+            sync_dir(parent);
+        }
+    }
+    Ok(())
+}
+
+/// Persists a rename or an unlink; not every platform can open a folder.
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(handle) = std::fs::File::open(dir) {
+        let _ = handle.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 /// Renames `temporary` over `target`.
 ///
 /// On Windows the replace (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`)

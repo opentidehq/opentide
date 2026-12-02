@@ -1,7 +1,7 @@
 //! `opentide validate`: the checks of `opentide-workspace`, the
 //! queries check on the query engines ([`crate::queries::EngineQueries`]),
 //! `--fix` and `--dry-run` as text splices, `--format`/`--output` reports,
-//! the CI sinks and `--watch` ([`super::watch`]).
+//! the CI sinks and `--watch` (`super::watch`).
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;

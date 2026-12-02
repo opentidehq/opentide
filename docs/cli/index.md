@@ -110,4 +110,4 @@ Completion also fills in object UUIDs, object files, ATT&CK techniques, platform
 
 ## Source
 
-Command definitions: `crates/opentide-cli/src/tree.rs` (the command tree and the global options, in clap), `crates/opentide-cli/src/app.rs` (the dispatch) and `crates/opentide-cli/src/commands/`.
+Command definitions: `crates/opentide-cli/src/tree.rs` (the command tree and the global options, in clap), `crates/opentide-cli/src/app.rs` and `crates/opentide-cli/src/app/` (the dispatch) and `crates/opentide-cli/src/commands/`.

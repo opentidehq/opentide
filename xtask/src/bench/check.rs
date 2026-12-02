@@ -362,7 +362,6 @@ fn settle(
 
 impl Budgets {
     /// Parses `budgets.toml` and checks its version and its numbers.
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     pub fn parse(text: &str) -> Result<Self> {
         let budgets: Self = toml::from_str(text)?;
         if budgets.schema_version != BUDGETS_SCHEMA_VERSION {
@@ -371,136 +370,25 @@ impl Budgets {
                 budgets.schema_version
             );
         }
-        let policy = &budgets.policy;
-        for (name, value) in [
-            ("policy.regression", policy.regression),
-            ("policy.noise_floor_s", policy.noise_floor_s),
-            ("policy.noise_floor_rss_mib", policy.noise_floor_rss_mib),
-            ("policy.cross_cpu_regression", policy.cross_cpu_regression),
-        ] {
-            if !(value.is_finite() && value >= 0.0) {
-                bail!("{name} must be a number >= 0, not {value}");
-            }
-        }
-        if policy.reference_unix.is_some() != policy.reference_run.is_some() {
-            bail!("policy.reference_unix and policy.reference_run go together");
-        }
-        if let Some(unix) = policy.reference_unix
-            && unix < ACCEPTED_FLOOR_UNIX
-        {
-            bail!(
-                "policy.reference_unix {unix} is before 2020: seconds since the Unix epoch, \
-                 the reference report's created_unix"
-            );
-        }
+        check_policy(&budgets.policy)?;
         for (id, budget) in &budgets.commands {
-            for (name, value) in [
-                ("baseline_s", budget.baseline_s),
-                ("baseline_rss_mib", budget.baseline_rss_mib),
-                ("target_s", budget.target_s),
-                ("target_rss_mib", budget.target_rss_mib),
-                ("rust_baseline_s", budget.rust_baseline_s),
-            ] {
-                if let Some(value) = value
-                    && !(value.is_finite() && value > 0.0)
-                {
-                    bail!("commands.{id}.{name} must be a number > 0, not {value}");
-                }
-            }
-            for (name, value) in [
-                ("waived_s", budget.waived_s),
-                ("waived_rss_mib", budget.waived_rss_mib),
-            ] {
-                if let Some(value) = value
-                    && !(value.is_finite() && value > 0.0)
-                {
-                    bail!("commands.{id}.{name} must be a number > 0, not {value}");
-                }
-            }
-            for (name, waiver) in [
-                ("target_waiver", &budget.target_waiver),
-                ("time_waiver", &budget.time_waiver),
-                ("rss_waiver", &budget.rss_waiver),
-                ("accepted", &budget.accepted),
-            ] {
-                if let Some(waiver) = waiver
-                    && !names_an_issue(waiver)
-                {
-                    bail!(
-                        "commands.{id}.{name} must name the issue that closes it (#123), \
-                         not `{waiver}`"
-                    );
-                }
-            }
-            for (waiver, waived, names) in [
-                (
-                    &budget.time_waiver,
-                    budget.waived_s,
-                    "time_waiver and waived_s",
-                ),
-                (
-                    &budget.rss_waiver,
-                    budget.waived_rss_mib,
-                    "rss_waiver and waived_rss_mib",
-                ),
-            ] {
-                if waiver.is_some() != waived.is_some() {
-                    bail!("commands.{id}: {names} go together");
-                }
-            }
-            let acceptance = [
-                budget.accepted.is_some(),
-                budget.accepted_engine.is_some(),
-                budget.accepted_unix.is_some(),
-                budget.accepted_s.is_some(),
-                budget.accepted_rss_mib.is_some(),
-            ];
-            if acceptance.contains(&true) && acceptance.contains(&false) {
-                bail!(
-                    "commands.{id}: accepted, accepted_engine, accepted_unix, accepted_s and \
-                     accepted_rss_mib go together"
-                );
-            }
-            if let Some(engine) = &budget.accepted_engine
-                && !matches!(engine.as_str(), "python" | "rust")
-            {
-                bail!("commands.{id}.accepted_engine is python or rust, not {engine}");
-            }
-            if let Some(unix) = budget.accepted_unix
-                && unix < ACCEPTED_FLOOR_UNIX
-            {
-                bail!(
-                    "commands.{id}.accepted_unix {unix} is before 2020: seconds since the \
-                     Unix epoch, the change's merge"
-                );
-            }
-            for (name, value) in [
-                ("accepted_s", budget.accepted_s),
-                ("accepted_rss_mib", budget.accepted_rss_mib),
-            ] {
-                if let Some(value) = value
-                    && !(value.is_finite() && value > 0.0)
-                {
-                    bail!("commands.{id}.{name} must be a number > 0, not {value}");
-                }
-            }
-            if budget.target_waiver.is_some()
-                && (budget.target_s.is_none() || budget.rust_baseline_s.is_none())
-            {
-                bail!(
-                    "commands.{id}.target_waiver needs the target_s it waives and the \
-                     rust_baseline_s that holds the rust engine meanwhile"
-                );
-            }
+            check_command(id, budget)?;
         }
-        for (index, entry) in budgets.cpu_baseline.iter().enumerate() {
+        budgets.check_cpu_baseline()?;
+        Ok(budgets)
+    }
+
+    /// Each `[[cpu_baseline]]` entry: a known engine, once for each CPU model,
+    /// with a positive median for each command it names.
+    fn check_cpu_baseline(&self) -> Result<()> {
+        for (index, entry) in self.cpu_baseline.iter().enumerate() {
             if !matches!(entry.engine.as_str(), "python" | "rust") {
                 bail!(
                     "cpu_baseline[{index}].engine is python or rust, not {}",
                     entry.engine
                 );
             }
-            if budgets.cpu_baseline[..index]
+            if self.cpu_baseline[..index]
                 .iter()
                 .any(|b| b.engine == entry.engine && b.cpu_model == entry.cpu_model)
             {
@@ -511,7 +399,7 @@ impl Budgets {
                 );
             }
             for (id, value) in &entry.median_s {
-                if !budgets.commands.contains_key(id) {
+                if !self.commands.contains_key(id) {
                     bail!("cpu_baseline[{index}].median_s.{id}: no such command");
                 }
                 if !(value.is_finite() && *value > 0.0) {
@@ -519,8 +407,157 @@ impl Budgets {
                 }
             }
         }
-        Ok(budgets)
+        Ok(())
     }
+}
+
+/// The policy's numbers are finite and not negative, and its reference run
+/// is named whole and after 2020.
+fn check_policy(policy: &Policy) -> Result<()> {
+    for (name, value) in [
+        ("policy.regression", policy.regression),
+        ("policy.noise_floor_s", policy.noise_floor_s),
+        ("policy.noise_floor_rss_mib", policy.noise_floor_rss_mib),
+        ("policy.cross_cpu_regression", policy.cross_cpu_regression),
+    ] {
+        if !(value.is_finite() && value >= 0.0) {
+            bail!("{name} must be a number >= 0, not {value}");
+        }
+    }
+    if policy.reference_unix.is_some() != policy.reference_run.is_some() {
+        bail!("policy.reference_unix and policy.reference_run go together");
+    }
+    if let Some(unix) = policy.reference_unix
+        && unix < ACCEPTED_FLOOR_UNIX
+    {
+        bail!(
+            "policy.reference_unix {unix} is before 2020: seconds since the Unix epoch, \
+             the reference report's created_unix"
+        );
+    }
+    Ok(())
+}
+
+/// One command's budget: its numbers, its waivers and its acceptance.
+fn check_command(id: &str, budget: &CommandBudget) -> Result<()> {
+    check_command_numbers(id, budget)?;
+    check_command_waivers(id, budget)?;
+    check_command_acceptance(id, budget)?;
+    if budget.target_waiver.is_some()
+        && (budget.target_s.is_none() || budget.rust_baseline_s.is_none())
+    {
+        bail!(
+            "commands.{id}.target_waiver needs the target_s it waives and the \
+             rust_baseline_s that holds the rust engine meanwhile"
+        );
+    }
+    Ok(())
+}
+
+/// The baselines, targets and waived numbers of a command are numbers > 0.
+fn check_command_numbers(id: &str, budget: &CommandBudget) -> Result<()> {
+    for (name, value) in [
+        ("baseline_s", budget.baseline_s),
+        ("baseline_rss_mib", budget.baseline_rss_mib),
+        ("target_s", budget.target_s),
+        ("target_rss_mib", budget.target_rss_mib),
+        ("rust_baseline_s", budget.rust_baseline_s),
+    ] {
+        if let Some(value) = value
+            && !(value.is_finite() && value > 0.0)
+        {
+            bail!("commands.{id}.{name} must be a number > 0, not {value}");
+        }
+    }
+    for (name, value) in [
+        ("waived_s", budget.waived_s),
+        ("waived_rss_mib", budget.waived_rss_mib),
+    ] {
+        if let Some(value) = value
+            && !(value.is_finite() && value > 0.0)
+        {
+            bail!("commands.{id}.{name} must be a number > 0, not {value}");
+        }
+    }
+    Ok(())
+}
+
+/// A waiver names the issue that closes it, and goes with the number it waives.
+fn check_command_waivers(id: &str, budget: &CommandBudget) -> Result<()> {
+    for (name, waiver) in [
+        ("target_waiver", &budget.target_waiver),
+        ("time_waiver", &budget.time_waiver),
+        ("rss_waiver", &budget.rss_waiver),
+        ("accepted", &budget.accepted),
+    ] {
+        if let Some(waiver) = waiver
+            && !names_an_issue(waiver)
+        {
+            bail!(
+                "commands.{id}.{name} must name the issue that closes it (#123), \
+                 not `{waiver}`"
+            );
+        }
+    }
+    for (waiver, waived, names) in [
+        (
+            &budget.time_waiver,
+            budget.waived_s,
+            "time_waiver and waived_s",
+        ),
+        (
+            &budget.rss_waiver,
+            budget.waived_rss_mib,
+            "rss_waiver and waived_rss_mib",
+        ),
+    ] {
+        if waiver.is_some() != waived.is_some() {
+            bail!("commands.{id}: {names} go together");
+        }
+    }
+    Ok(())
+}
+
+/// The fields of an acceptance go together: an engine that is python or
+/// rust, a time after 2020 and numbers > 0.
+fn check_command_acceptance(id: &str, budget: &CommandBudget) -> Result<()> {
+    let acceptance = [
+        budget.accepted.is_some(),
+        budget.accepted_engine.is_some(),
+        budget.accepted_unix.is_some(),
+        budget.accepted_s.is_some(),
+        budget.accepted_rss_mib.is_some(),
+    ];
+    if acceptance.contains(&true) && acceptance.contains(&false) {
+        bail!(
+            "commands.{id}: accepted, accepted_engine, accepted_unix, accepted_s and \
+             accepted_rss_mib go together"
+        );
+    }
+    if let Some(engine) = &budget.accepted_engine
+        && !matches!(engine.as_str(), "python" | "rust")
+    {
+        bail!("commands.{id}.accepted_engine is python or rust, not {engine}");
+    }
+    if let Some(unix) = budget.accepted_unix
+        && unix < ACCEPTED_FLOOR_UNIX
+    {
+        bail!(
+            "commands.{id}.accepted_unix {unix} is before 2020: seconds since the \
+             Unix epoch, the change's merge"
+        );
+    }
+    for (name, value) in [
+        ("accepted_s", budget.accepted_s),
+        ("accepted_rss_mib", budget.accepted_rss_mib),
+    ] {
+        if let Some(value) = value
+            && !(value.is_finite() && value > 0.0)
+        {
+            bail!("commands.{id}.{name} must be a number > 0, not {value}");
+        }
+    }
+    Ok(())
 }
 
 /// Parses a report and refuses a schema this code does not know.
@@ -740,18 +777,12 @@ pub fn check_with(
     outcome
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) -> Outcome {
     let policy = &budgets.policy;
     let mut notes = Vec::new();
     let mut failures = Vec::new();
 
-    let baseline_applies = report.engine == budgets.baseline.engine
-        && report.scale == budgets.baseline.scale
-        && report.seed == Some(budgets.baseline.seed)
-        && report.oracle.as_deref() == Some(budgets.baseline.oracle.as_str())
-        && (report.runs, report.warmup) == (budgets.baseline.runs, budgets.baseline.warmup)
-        && report.workspace_digest.as_deref() == Some(budgets.baseline.digest.as_str());
+    let baseline_applies = baseline_applies(budgets, report);
     let cpu = report.host.cpu_model.as_deref();
     let other_cpu = !budgets.knows_cpu(&report.engine, cpu);
     if other_cpu && (baseline_applies || report.engine == "rust") {
@@ -766,8 +797,59 @@ fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) 
             budgets.spread(&report.engine).unwrap_or(1.0) * (1.0 + policy.cross_cpu_regression)
         ));
     }
+    let reference = reference_label(budgets, report, baseline_applies, other_cpu, &mut notes);
+    let previous = comparable_previous(policy, report, previous, &mut notes, &mut failures);
+    let previous_label = previous.map(|previous| {
+        let sha = previous.git_sha.as_deref().unwrap_or("unknown commit");
+        format!("commit {}", short(sha))
+    });
+
+    let mut rows = Vec::new();
+    for result in &report.results {
+        rows.push(check_result(
+            budgets,
+            report,
+            result,
+            previous,
+            baseline_applies,
+            &mut notes,
+            &mut failures,
+        ));
+    }
+    rows.extend(rows_of_missing_results(budgets, report, &mut failures));
+
+    Outcome {
+        rows,
+        notes,
+        failures,
+        reference,
+        previous: previous_label,
+    }
+}
+
+/// Whether the report was measured as the oracle baseline was: the same
+/// engine, scale, workspace, oracle and run count.
+fn baseline_applies(budgets: &Budgets, report: &Report) -> bool {
+    report.engine == budgets.baseline.engine
+        && report.scale == budgets.baseline.scale
+        && report.seed == Some(budgets.baseline.seed)
+        && report.oracle.as_deref() == Some(budgets.baseline.oracle.as_str())
+        && (report.runs, report.warmup) == (budgets.baseline.runs, budgets.baseline.warmup)
+        && report.workspace_digest.as_deref() == Some(budgets.baseline.digest.as_str())
+}
+
+/// What the report's times are held to, as the table's header names it; a
+/// note where no absolute budget applies.
+fn reference_label(
+    budgets: &Budgets,
+    report: &Report,
+    baseline_applies: bool,
+    other_cpu: bool,
+    notes: &mut Vec<String>,
+) -> String {
+    let policy = &budgets.policy;
     let heavy = report.seed == Some(SEED_OF_TARGETS);
-    let reference = match report.engine.as_str() {
+    match report.engine.as_str() {
         "rust" if report.scale == 1 && heavy => format!(
             "plan section 11 target (time budget = target + {:.0}%, runners of one CPU \
              model differ by that much)",
@@ -819,8 +901,19 @@ fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) 
             ));
             "none (another engine, scale or seed than the baseline)".to_owned()
         }
-    };
+    }
+}
 
+/// The base branch's last result, if it can be compared with `report`: a
+/// note where it is not the same kind of run or predates the reference, a
+/// failure where the reference is after this run.
+fn comparable_previous<'a>(
+    policy: &Policy,
+    report: &Report,
+    previous: Option<&'a Report>,
+    notes: &mut Vec<String>,
+    failures: &mut Vec<String>,
+) -> Option<&'a Report> {
     let previous = previous.and_then(|previous| match incomparable(report, previous) {
         Some(why) => {
             notes.push(format!(
@@ -841,7 +934,7 @@ fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) 
             report.created_unix
         ));
     }
-    let previous = previous.and_then(|previous| match policy.reference_unix {
+    previous.and_then(|previous| match policy.reference_unix {
         Some(unix) if previous.created_unix < unix => {
             notes.push(format!(
                 "{} predates the recorded reference ({}): no regression check against it; \
@@ -852,59 +945,76 @@ fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) 
             None
         }
         _ => Some(previous),
-    });
-    let previous_label = previous.map(|previous| {
-        let sha = previous.git_sha.as_deref().unwrap_or("unknown commit");
-        format!("commit {}", short(sha))
-    });
+    })
+}
 
-    let mut rows = Vec::new();
-    for result in &report.results {
-        let budget = budgets.commands.get(&result.id);
-        if let Some(budget) = budget
-            && budget.accepts(&report.engine)
-            && let Some(unix) = budget.accepted_unix
-            && unix > report.created_unix
-        {
-            // A typo'd or future time would turn the relative gate off for
-            // as long as it stays.
-            failures.push(format!(
-                "{}: accepted_unix {unix} is after this run ({}): refused",
-                result.id, report.created_unix
-            ));
-        }
-        let accepted = budget.filter(|budget| {
-            previous.is_some_and(|previous| budget.predates_acceptance(&report.engine, previous))
-        });
-        if let Some(budget) = accepted {
-            notes.push(format!(
-                "{}: {} predates an accepted change ({}); held to the accepted numbers",
-                result.id,
-                last_result(),
-                budget.accepted.as_deref().unwrap_or_default()
-            ));
-        }
-        let prior = previous
-            .filter(|_| accepted.is_none())
-            .and_then(|p| p.results.iter().find(|r| r.id == result.id));
-        let mut row = check_one(
-            report,
-            result,
-            budget,
-            prior,
-            policy,
-            Applies {
-                baseline: baseline_applies,
-                time: budgets.time_reference(&report.engine, &result.id, cpu),
-                oracle_time: budgets.time_reference(&budgets.baseline.engine, &result.id, cpu),
-            },
-            &mut failures,
-        );
-        if let Some(budget) = accepted {
-            hold_to_accepted(budget, result, policy, &mut row, &mut failures);
-        }
-        rows.push(row);
+/// One command's row: its budget, the last result and an accepted change
+/// that came after it.
+fn check_result(
+    budgets: &Budgets,
+    report: &Report,
+    result: &CommandResult,
+    previous: Option<&Report>,
+    baseline_applies: bool,
+    notes: &mut Vec<String>,
+    failures: &mut Vec<String>,
+) -> Row {
+    let policy = &budgets.policy;
+    let cpu = report.host.cpu_model.as_deref();
+    let budget = budgets.commands.get(&result.id);
+    if let Some(budget) = budget
+        && budget.accepts(&report.engine)
+        && let Some(unix) = budget.accepted_unix
+        && unix > report.created_unix
+    {
+        // A typo'd or future time would turn the relative gate off for
+        // as long as it stays.
+        failures.push(format!(
+            "{}: accepted_unix {unix} is after this run ({}): refused",
+            result.id, report.created_unix
+        ));
     }
+    let accepted = budget.filter(|budget| {
+        previous.is_some_and(|previous| budget.predates_acceptance(&report.engine, previous))
+    });
+    if let Some(budget) = accepted {
+        notes.push(format!(
+            "{}: {} predates an accepted change ({}); held to the accepted numbers",
+            result.id,
+            last_result(),
+            budget.accepted.as_deref().unwrap_or_default()
+        ));
+    }
+    let prior = previous
+        .filter(|_| accepted.is_none())
+        .and_then(|p| p.results.iter().find(|r| r.id == result.id));
+    let mut row = check_one(
+        report,
+        result,
+        budget,
+        prior,
+        policy,
+        Applies {
+            baseline: baseline_applies,
+            time: budgets.time_reference(&report.engine, &result.id, cpu),
+            oracle_time: budgets.time_reference(&budgets.baseline.engine, &result.id, cpu),
+        },
+        failures,
+    );
+    if let Some(budget) = accepted {
+        hold_to_accepted(budget, result, policy, &mut row, failures);
+    }
+    row
+}
+
+/// The failing rows of the commands that have a budget but are not in the
+/// report.
+fn rows_of_missing_results(
+    budgets: &Budgets,
+    report: &Report,
+    failures: &mut Vec<String>,
+) -> Vec<Row> {
+    let mut rows = Vec::new();
     for (id, budget) in &budgets.commands {
         if !report.results.iter().any(|r| &r.id == id) {
             let why = format!("{id}: has a budget but is not in the report");
@@ -923,14 +1033,7 @@ fn check_against(budgets: &Budgets, report: &Report, previous: Option<&Report>) 
             });
         }
     }
-
-    Outcome {
-        rows,
-        notes,
-        failures,
-        reference,
-        previous: previous_label,
-    }
+    rows
 }
 
 /// While a stale last result is skipped ([`CommandBudget::accepted`]), the
@@ -987,7 +1090,6 @@ struct Applies {
     oracle_time: Option<(f64, bool)>,
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn check_one(
     report: &Report,
     result: &CommandResult,
@@ -997,50 +1099,36 @@ fn check_one(
     applies: Applies,
     failures: &mut Vec<String>,
 ) -> Row {
-    let Applies {
-        baseline: baseline_applies,
-        time,
-        oracle_time,
-    } = applies;
-    let tolerance = |same_cpu: bool| {
-        if same_cpu {
-            policy.regression
-        } else {
-            policy.cross_cpu_regression
-        }
-    };
     let id = &result.id;
-    let mut row = Row {
-        id: id.clone(),
-        label: budget.map_or_else(|| id.clone(), |b| b.label.clone()),
-        median_s: result.median_s,
-        peak_rss_bytes: result.peak_rss_bytes,
-        budget_s: None,
-        budget_rss_bytes: None,
-        delta_reference: None,
-        delta_previous: None,
-        verdict: Verdict::Pass,
-        reasons: Vec::new(),
-    };
-    let mut fail = |row: &mut Row, why: String| {
-        failures.push(format!("{id}: {why}"));
-        row.reasons.push(why);
-        row.verdict = Verdict::Fail;
+    let mut check = RowCheck {
+        row: Row {
+            id: id.clone(),
+            label: budget.map_or_else(|| id.clone(), |b| b.label.clone()),
+            median_s: result.median_s,
+            peak_rss_bytes: result.peak_rss_bytes,
+            budget_s: None,
+            budget_rss_bytes: None,
+            delta_reference: None,
+            delta_previous: None,
+            verdict: Verdict::Pass,
+            reasons: Vec::new(),
+        },
+        failures,
     };
 
     if result.status == Status::NotImplemented {
-        row.verdict = Verdict::NotImplemented;
-        row.reasons.push(
+        check.row.verdict = Verdict::NotImplemented;
+        check.row.reasons.push(
             result
                 .note
                 .clone()
                 .unwrap_or_else(|| "not implemented".into()),
         );
-        return row;
+        return check.row;
     }
     let (Some(median), Some(rss)) = (result.median_s, result.peak_rss_bytes) else {
-        fail(&mut row, "measured, but the report has no median".into());
-        return row;
+        check.fail("measured, but the report has no median".into());
+        return check.row;
     };
     #[expect(
         clippy::cast_precision_loss,
@@ -1048,194 +1136,298 @@ fn check_one(
     )]
     let rss = rss as f64;
     let Some(budget) = budget else {
-        fail(
-            &mut row,
-            "no budget: add [commands.<id>] to the budgets file".into(),
-        );
-        return row;
+        check.fail("no budget: add [commands.<id>] to the budgets file".into());
+        return check.row;
     };
+    let measured = Measured { median, rss };
 
-    let floor_rss = policy.noise_floor_rss_mib * MIB;
     if report.engine == "rust" {
         if report.scale == 1 && report.seed == Some(SEED_OF_TARGETS) {
-            // The absolute misses, settled against the command's waivers below.
-            let mut time_misses: Vec<String> = Vec::new();
-            let mut rss_misses: Vec<String> = Vec::new();
-            row.budget_s = budget.target_s;
-            row.budget_rss_bytes = budget.target_rss_mib.map(|mib| mib * MIB);
-            if let Some(target) = budget.target_s {
-                row.delta_reference = fraction(median, target);
-                match (&budget.target_waiver, time) {
-                    (Some(waiver), Some((baseline, same_cpu))) => {
-                        let rust_time_tolerance = tolerance(same_cpu);
-                        row.budget_s = Some(
-                            baseline + (baseline * rust_time_tolerance).max(policy.noise_floor_s),
-                        );
-                        if rust_time_tolerance > policy.regression {
-                            row.reasons.push(format!(
-                                "the Rust baseline is from another CPU: held to + {:.0}%",
-                                rust_time_tolerance * 100.0
-                            ));
-                        }
-                        if regressed(median, baseline, rust_time_tolerance, policy.noise_floor_s) {
-                            time_misses.push(format!(
-                                "median {median:.3} s is {:+.1}% against the Rust baseline \
-                                     {baseline:.3} s (more than {:.0}%)",
-                                (median / baseline - 1.0) * 100.0,
-                                rust_time_tolerance * 100.0
-                            ));
-                        }
-                        // Met as the unwaived check below would meet it: within the
-                        // target + policy.regression.
-                        row.reasons
-                            .push(if median > target * (1.0 + policy.regression) {
-                                format!("over the plan target {target:.3} s, waived until {waiver}")
-                            } else {
-                                format!(
-                                    "meets the plan target {target:.3} s: remove its target_waiver"
-                                )
-                            });
-                    }
-                    _ => {
-                        // The target is a fixed line, but the median it is held to is
-                        // not: two runners with one CPU model differ by up to about
-                        // 10% (see the budgets' [[cpu_baseline]] notes), so a command
-                        // a few percent under its target failed on the slower one with
-                        // no change at all (validate_file, 0.088 s and 0.100 s against
-                        // 0.100 s on two EPYC 7763 runners one hour apart). A miss is a
-                        // median more than policy.regression above the target, the
-                        // relative tolerance of the other time budgets; one within it
-                        // passes and says so. Without their noise floor: a 20 ms floor
-                        // would more than double the 20 and 30 ms start targets.
-                        let ceiling = target * (1.0 + policy.regression);
-                        row.budget_s = Some(ceiling);
-                        if median > ceiling {
-                            time_misses.push(format!(
-                                "median {median:.3} s is over the target {target:.3} s + {:.0}%",
-                                policy.regression * 100.0
-                            ));
-                        } else if median > target {
-                            row.reasons.push(format!(
-                                "{:+.1}% over the target {target:.3} s, within the {:.0}% \
-                                 between runners",
-                                (median / target - 1.0) * 100.0,
-                                policy.regression * 100.0
-                            ));
-                        }
-                    }
-                }
-            } else if let Some((oracle, same_cpu)) = oracle_time {
-                // No plan target: never slower than the oracle on this CPU.
-                let ceiling = if same_cpu {
-                    oracle
-                } else {
-                    oracle * (1.0 + policy.cross_cpu_regression)
-                };
-                row.budget_s = Some(ceiling);
-                row.delta_reference = fraction(median, oracle);
-                row.reasons.push(if same_cpu {
-                    format!("no plan target: held to the oracle's median {oracle:.3} s")
-                } else {
-                    format!(
-                        "no plan target: held to the slowest recorded oracle median \
-                         {oracle:.3} s + {:.0}%",
-                        policy.cross_cpu_regression * 100.0
-                    )
-                });
-                if median > ceiling {
-                    time_misses.push(format!(
-                        "median {median:.3} s is over the oracle's {ceiling:.3} s: \
-                         slower than the implementation it replaces"
-                    ));
-                }
-            }
-            if let Some(target) = row.budget_rss_bytes
-                && rss > target
-            {
-                rss_misses.push(format!(
-                    "peak RSS {:.1} MiB is over the target {:.1} MiB",
-                    rss / MIB,
-                    target / MIB
-                ));
-            }
-            for (misses, waiver, waived, value, unit) in [
-                (
-                    time_misses,
-                    budget.time_waiver.as_deref(),
-                    budget.waived_s,
-                    median,
-                    "s",
-                ),
-                (
-                    rss_misses,
-                    budget.rss_waiver.as_deref(),
-                    budget.waived_rss_mib,
-                    rss / MIB,
-                    "MiB",
-                ),
-            ] {
-                match settle(&misses, waiver, waived, value, unit, policy.regression) {
-                    Settled::Met(Some(note)) => row.reasons.push(note),
-                    Settled::Met(None) => {}
-                    Settled::Waived(notes) => {
-                        row.reasons.extend(notes);
-                        if row.verdict == Verdict::Pass {
-                            row.verdict = Verdict::Waived;
-                        }
-                    }
-                    Settled::Missed(whys) => {
-                        for why in whys {
-                            fail(&mut row, why);
-                        }
-                    }
-                }
-            }
+            check_rust_targets(&mut check, budget, measured, policy, applies);
         }
-    } else if baseline_applies {
-        match time {
-            Some((baseline, same_cpu)) => {
-                let time_tolerance = tolerance(same_cpu);
-                row.budget_s =
-                    Some(baseline + (baseline * time_tolerance).max(policy.noise_floor_s));
-                row.delta_reference = fraction(median, baseline);
-                if regressed(median, baseline, time_tolerance, policy.noise_floor_s) {
-                    fail(
-                        &mut row,
-                        format!(
-                            "median {median:.3} s is {:+.1}% against the oracle baseline \
-                             {baseline:.3} s (more than {:.0}%)",
-                            (median / baseline - 1.0) * 100.0,
-                            time_tolerance * 100.0
-                        ),
-                    );
+    } else if applies.baseline {
+        check_oracle_baseline(&mut check, budget, measured, policy, applies.time);
+    }
+    if let Some(prior) = prior {
+        check_against_previous(&mut check, prior, measured, policy);
+    }
+    check.row
+}
+
+/// A command's measured median time (seconds) and peak RSS (bytes).
+#[derive(Clone, Copy)]
+struct Measured {
+    median: f64,
+    rss: f64,
+}
+
+/// A row being checked, and the failures it adds to the run's.
+struct RowCheck<'a> {
+    row: Row,
+    failures: &'a mut Vec<String>,
+}
+
+impl RowCheck<'_> {
+    /// Fails the row, and the run, for `why`.
+    fn fail(&mut self, why: String) {
+        self.failures.push(format!("{}: {why}", self.row.id));
+        self.row.reasons.push(why);
+        self.row.verdict = Verdict::Fail;
+    }
+}
+
+/// The relative tolerance of a time held to a baseline recorded on the same
+/// CPU as the run's, or on the slowest recorded one.
+fn tolerance(policy: &Policy, same_cpu: bool) -> f64 {
+    if same_cpu {
+        policy.regression
+    } else {
+        policy.cross_cpu_regression
+    }
+}
+
+/// The rust engine on the heavy workspace at scale 1: its time against the
+/// plan's target, or the oracle's where there is none, and its RSS against
+/// the target; the misses settled against the command's waivers.
+fn check_rust_targets(
+    check: &mut RowCheck<'_>,
+    budget: &CommandBudget,
+    measured: Measured,
+    policy: &Policy,
+    applies: Applies,
+) {
+    let Measured { median, rss } = measured;
+    // The absolute misses, settled against the command's waivers below.
+    let mut time_misses: Vec<String> = Vec::new();
+    let mut rss_misses: Vec<String> = Vec::new();
+    check.row.budget_s = budget.target_s;
+    check.row.budget_rss_bytes = budget.target_rss_mib.map(|mib| mib * MIB);
+    if let Some(target) = budget.target_s {
+        check.row.delta_reference = fraction(median, target);
+        time_misses.extend(rust_time_against_target(
+            &mut check.row,
+            budget,
+            target,
+            median,
+            policy,
+            applies.time,
+        ));
+    } else if let Some((oracle, same_cpu)) = applies.oracle_time {
+        time_misses.extend(rust_time_against_oracle(
+            &mut check.row,
+            oracle,
+            same_cpu,
+            median,
+            policy,
+        ));
+    }
+    if let Some(target) = check.row.budget_rss_bytes
+        && rss > target
+    {
+        rss_misses.push(format!(
+            "peak RSS {:.1} MiB is over the target {:.1} MiB",
+            rss / MIB,
+            target / MIB
+        ));
+    }
+    for (misses, waiver, waived, value, unit) in [
+        (
+            time_misses,
+            budget.time_waiver.as_deref(),
+            budget.waived_s,
+            median,
+            "s",
+        ),
+        (
+            rss_misses,
+            budget.rss_waiver.as_deref(),
+            budget.waived_rss_mib,
+            rss / MIB,
+            "MiB",
+        ),
+    ] {
+        match settle(&misses, waiver, waived, value, unit, policy.regression) {
+            Settled::Met(Some(note)) => check.row.reasons.push(note),
+            Settled::Met(None) => {}
+            Settled::Waived(notes) => {
+                check.row.reasons.extend(notes);
+                if check.row.verdict == Verdict::Pass {
+                    check.row.verdict = Verdict::Waived;
                 }
             }
-            None => fail(&mut row, "the budgets record no baseline_s".into()),
-        }
-        match budget.baseline_rss_mib.map(|mib| mib * MIB) {
-            Some(baseline) => {
-                row.budget_rss_bytes =
-                    Some(baseline + (baseline * policy.regression).max(floor_rss));
-                if regressed(rss, baseline, policy.regression, floor_rss) {
-                    fail(
-                        &mut row,
-                        format!(
-                            "peak RSS {:.1} MiB is {:+.1}% against the oracle baseline \
-                             {:.1} MiB (more than {:.0}%)",
-                            rss / MIB,
-                            (rss / baseline - 1.0) * 100.0,
-                            baseline / MIB,
-                            policy.regression * 100.0
-                        ),
-                    );
+            Settled::Missed(whys) => {
+                for why in whys {
+                    check.fail(why);
                 }
             }
-            None => fail(&mut row, "the budgets record no baseline_rss_mib".into()),
         }
     }
+}
 
-    if let Some(prior) = prior
-        && prior.status == Status::Measured
+/// The rust engine's median against the plan's `target`: held to the Rust
+/// baseline where the target is waived, else to the target + the policy's
+/// tolerance. The miss, if there is one.
+fn rust_time_against_target(
+    row: &mut Row,
+    budget: &CommandBudget,
+    target: f64,
+    median: f64,
+    policy: &Policy,
+    time: Option<(f64, bool)>,
+) -> Option<String> {
+    match (&budget.target_waiver, time) {
+        (Some(waiver), Some((baseline, same_cpu))) => {
+            let mut miss = None;
+            let rust_time_tolerance = tolerance(policy, same_cpu);
+            row.budget_s =
+                Some(baseline + (baseline * rust_time_tolerance).max(policy.noise_floor_s));
+            if rust_time_tolerance > policy.regression {
+                row.reasons.push(format!(
+                    "the Rust baseline is from another CPU: held to + {:.0}%",
+                    rust_time_tolerance * 100.0
+                ));
+            }
+            if regressed(median, baseline, rust_time_tolerance, policy.noise_floor_s) {
+                miss = Some(format!(
+                    "median {median:.3} s is {:+.1}% against the Rust baseline \
+                         {baseline:.3} s (more than {:.0}%)",
+                    (median / baseline - 1.0) * 100.0,
+                    rust_time_tolerance * 100.0
+                ));
+            }
+            // Met as the unwaived check below would meet it: within the
+            // target + policy.regression.
+            row.reasons
+                .push(if median > target * (1.0 + policy.regression) {
+                    format!("over the plan target {target:.3} s, waived until {waiver}")
+                } else {
+                    format!("meets the plan target {target:.3} s: remove its target_waiver")
+                });
+            miss
+        }
+        _ => {
+            // The target is a fixed line, but the median it is held to is
+            // not: two runners with one CPU model differ by up to about
+            // 10% (see the budgets' [[cpu_baseline]] notes), so a command
+            // a few percent under its target failed on the slower one with
+            // no change at all (validate_file, 0.088 s and 0.100 s against
+            // 0.100 s on two EPYC 7763 runners one hour apart). A miss is a
+            // median more than policy.regression above the target, the
+            // relative tolerance of the other time budgets; one within it
+            // passes and says so. Without their noise floor: a 20 ms floor
+            // would more than double the 20 and 30 ms start targets.
+            let ceiling = target * (1.0 + policy.regression);
+            row.budget_s = Some(ceiling);
+            if median > ceiling {
+                Some(format!(
+                    "median {median:.3} s is over the target {target:.3} s + {:.0}%",
+                    policy.regression * 100.0
+                ))
+            } else {
+                if median > target {
+                    row.reasons.push(format!(
+                        "{:+.1}% over the target {target:.3} s, within the {:.0}% \
+                         between runners",
+                        (median / target - 1.0) * 100.0,
+                        policy.regression * 100.0
+                    ));
+                }
+                None
+            }
+        }
+    }
+}
+
+/// The rust engine's median where the plan has no target: never slower than
+/// the oracle's on this CPU. The miss, if there is one.
+fn rust_time_against_oracle(
+    row: &mut Row,
+    oracle: f64,
+    same_cpu: bool,
+    median: f64,
+    policy: &Policy,
+) -> Option<String> {
+    let ceiling = if same_cpu {
+        oracle
+    } else {
+        oracle * (1.0 + policy.cross_cpu_regression)
+    };
+    row.budget_s = Some(ceiling);
+    row.delta_reference = fraction(median, oracle);
+    row.reasons.push(if same_cpu {
+        format!("no plan target: held to the oracle's median {oracle:.3} s")
+    } else {
+        format!(
+            "no plan target: held to the slowest recorded oracle median \
+             {oracle:.3} s + {:.0}%",
+            policy.cross_cpu_regression * 100.0
+        )
+    });
+    (median > ceiling).then(|| {
+        format!(
+            "median {median:.3} s is over the oracle's {ceiling:.3} s: \
+             slower than the implementation it replaces"
+        )
+    })
+}
+
+/// A report that is the oracle baseline's kind: its time and RSS against
+/// the baseline's + the policy's tolerance.
+fn check_oracle_baseline(
+    check: &mut RowCheck<'_>,
+    budget: &CommandBudget,
+    measured: Measured,
+    policy: &Policy,
+    time: Option<(f64, bool)>,
+) {
+    let Measured { median, rss } = measured;
+    let floor_rss = policy.noise_floor_rss_mib * MIB;
+    match time {
+        Some((baseline, same_cpu)) => {
+            let time_tolerance = tolerance(policy, same_cpu);
+            check.row.budget_s =
+                Some(baseline + (baseline * time_tolerance).max(policy.noise_floor_s));
+            check.row.delta_reference = fraction(median, baseline);
+            if regressed(median, baseline, time_tolerance, policy.noise_floor_s) {
+                check.fail(format!(
+                    "median {median:.3} s is {:+.1}% against the oracle baseline \
+                     {baseline:.3} s (more than {:.0}%)",
+                    (median / baseline - 1.0) * 100.0,
+                    time_tolerance * 100.0
+                ));
+            }
+        }
+        None => check.fail("the budgets record no baseline_s".into()),
+    }
+    match budget.baseline_rss_mib.map(|mib| mib * MIB) {
+        Some(baseline) => {
+            check.row.budget_rss_bytes =
+                Some(baseline + (baseline * policy.regression).max(floor_rss));
+            if regressed(rss, baseline, policy.regression, floor_rss) {
+                check.fail(format!(
+                    "peak RSS {:.1} MiB is {:+.1}% against the oracle baseline \
+                     {:.1} MiB (more than {:.0}%)",
+                    rss / MIB,
+                    (rss / baseline - 1.0) * 100.0,
+                    baseline / MIB,
+                    policy.regression * 100.0
+                ));
+            }
+        }
+        None => check.fail("the budgets record no baseline_rss_mib".into()),
+    }
+}
+
+/// The measured median and RSS against the base branch's last result.
+fn check_against_previous(
+    check: &mut RowCheck<'_>,
+    prior: &CommandResult,
+    measured: Measured,
+    policy: &Policy,
+) {
+    let Measured { median, rss } = measured;
+    let floor_rss = policy.noise_floor_rss_mib * MIB;
+    if prior.status == Status::Measured
         && let (Some(prior_median), Some(prior_rss)) = (prior.median_s, prior.peak_rss_bytes)
     {
         #[expect(
@@ -1243,39 +1435,32 @@ fn check_one(
             reason = "an RSS in bytes is far below 2^52"
         )]
         let prior_rss = prior_rss as f64;
-        row.delta_previous = fraction(median, prior_median);
+        check.row.delta_previous = fraction(median, prior_median);
         if regressed(
             median,
             prior_median,
             policy.regression,
             policy.noise_floor_s,
         ) {
-            fail(
-                &mut row,
-                format!(
-                    "median {median:.3} s is {:+.1}% against {} {prior_median:.3} s \
-                     (more than {:.0}%)",
-                    (median / prior_median - 1.0) * 100.0,
-                    last_result(),
-                    policy.regression * 100.0
-                ),
-            );
+            check.fail(format!(
+                "median {median:.3} s is {:+.1}% against {} {prior_median:.3} s \
+                 (more than {:.0}%)",
+                (median / prior_median - 1.0) * 100.0,
+                last_result(),
+                policy.regression * 100.0
+            ));
         }
         if regressed(rss, prior_rss, policy.regression, floor_rss) {
-            fail(
-                &mut row,
-                format!(
-                    "peak RSS {:.1} MiB is {:+.1}% against {} {:.1} MiB (more than {:.0}%)",
-                    rss / MIB,
-                    (rss / prior_rss - 1.0) * 100.0,
-                    last_result(),
-                    prior_rss / MIB,
-                    policy.regression * 100.0
-                ),
-            );
+            check.fail(format!(
+                "peak RSS {:.1} MiB is {:+.1}% against {} {:.1} MiB (more than {:.0}%)",
+                rss / MIB,
+                (rss / prior_rss - 1.0) * 100.0,
+                last_result(),
+                prior_rss / MIB,
+                policy.regression * 100.0
+            ));
         }
     }
-    row
 }
 
 /// How a report names its workspace.

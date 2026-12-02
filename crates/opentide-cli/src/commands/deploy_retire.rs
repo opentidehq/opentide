@@ -28,7 +28,7 @@ use opentide_compile::Json as CJson;
 use opentide_compile::plan::{self, Change};
 use opentide_compile::strategy::{DEPLOYABLE, StatusStrategy};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
-use opentide_workspace::Workspace;
+use opentide_workspace::{OsFs, Workspace};
 
 use super::deploy_state;
 use crate::env::Env;
@@ -211,7 +211,7 @@ pub fn find(search: &Search<'_>) -> Found {
             if present.is_empty() {
                 // An empty or misplaced rules folder would make every shard
                 // an orphan: never prune from nothing.
-                let shards = deploy_state::recorded_uuids(&root);
+                let shards = deploy_state::recorded_uuids(&OsFs, &root);
                 if !shards.is_empty() {
                     found.warnings.push(format!(
                         "the workspace holds no rule, so the {} in .opentide/states/deployment/ \
@@ -333,7 +333,7 @@ fn deleted_orphans(
                 .and_then(CJson::as_str)
                 .map(str::to_owned)
         };
-        let shard = deploy_state::Shard::load(&root, &uuid)
+        let shard = deploy_state::Shard::load(&OsFs, &root, &uuid)
             .ok()
             .filter(|shard| shard.exists);
         orphans.push(Orphan {
@@ -352,11 +352,11 @@ fn deleted_orphans(
 
 /// The deployment state shards whose rule no file holds.
 fn state_orphans(root: &Path, present: &HashSet<String>) -> Vec<Orphan> {
-    deploy_state::recorded_uuids(root)
+    deploy_state::recorded_uuids(&OsFs, root)
         .into_iter()
         .filter(|uuid| !present.contains(uuid))
         .filter_map(|uuid| {
-            let shard = deploy_state::Shard::load(root, &uuid).ok()?;
+            let shard = deploy_state::Shard::load(&OsFs, root, &uuid).ok()?;
             Some(Orphan {
                 name: uuid.clone(),
                 description: String::new(),
