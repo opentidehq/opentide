@@ -12,10 +12,10 @@
 //! output: every string is redacted with the blocks' keys.
 
 pub mod config;
-pub mod document;
-pub mod engine;
-pub mod event;
-pub mod ledger;
+
+pub use opentide_connectors::share::{
+    Mode, OBJECT_FAMILIES, TLP_ORDER, document, engine, event, ledger,
+};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,21 +36,6 @@ use crate::render::outcome::OutcomeKind;
 use crate::render::progress::{columns, plural};
 use crate::render::text::Text;
 use anstyle::{AnsiColor, Style};
-
-/// The share subcommand a run is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    /// `share push` (and `share`).
-    Push,
-    /// `share preview`.
-    Preview,
-    /// `share status`.
-    Status,
-    /// `share retract`.
-    Retract,
-    /// `share targets`.
-    Targets,
-}
 
 /// A share run's options.
 #[expect(
@@ -199,10 +184,6 @@ pub struct Context<'a> {
     pub version: &'a str,
 }
 
-/// The object families sharing knows (`OBJECT_FAMILIES`).
-pub const OBJECT_FAMILIES: [&str; 3] = ["threat", "objective", "rule"];
-/// The TLP ceiling's order (`TLP_ORDER`).
-pub const TLP_ORDER: [&str; 5] = ["clear", "green", "amber", "amber+strict", "red"];
 /// What replaces a secret (`REDACTION_MARKER`).
 pub const REDACTION_MARKER: &str = "[REDACTED]";
 
@@ -1116,15 +1097,6 @@ fn rows(records: &[Record], words: Rows, names: &BTreeMap<String, String>) -> Ve
         body.push(BodyBlock::Hanging(vec![(Text::plain(""), 0)]));
     }
     body
-}
-
-/// The documents of the catalogue, for tests.
-#[cfg(test)]
-pub(crate) fn documents_for_test(texts: &[(&str, &str)]) -> Vec<document::TideDocument> {
-    texts
-        .iter()
-        .map(|(path, text)| document::load(text.as_bytes(), Some(PathBuf::from(path))))
-        .collect()
 }
 
 #[cfg(test)]

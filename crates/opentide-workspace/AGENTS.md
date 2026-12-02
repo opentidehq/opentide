@@ -20,7 +20,7 @@ source (`release-pipeline.yml` `sources`, `scripts/ci-local.sh`).
 
 | Path | What |
 | --- | --- |
-| `src/fs.rs` | `FileSystem` (every read goes through it), `OsFs` (the disk), `MemoryFs` (tests, editor buffers; counts reads by path); `WriteFs` (what `--fix` writes: `replace` only while the file holds what was read, through a temporary file renamed into place; `rename_file`), `Stamp` (`--watch`'s snapshot) |
+| `src/fs.rs` | `FileSystem` (every read goes through it), `OsFs` (the disk), `MemoryFs` (tests, editor buffers; counts reads by path); `write_atomically`, `write_durable` and `remove_durable` (the disk writes of a state shard and of `migrate`); `WriteFs` (what `--fix` writes: `replace` only while the file holds what was read, through a temporary file renamed into place; `rename_file`), `Stamp` (`--watch`'s snapshot) |
 | `src/root.rs` | `RootOptions` (`--repo`, `OPENTIDE_REPO_ROOT`, `OPENTIDE_TIDE_WORKSPACE`, the working directory: the host passes them, `from_env` reads the process's), `resolve` |
 | `src/config.rs` | The configuration folders read through the `FileSystem` and resolved once (`opentide_schema::configuration::resolve`), `paths.toml` checked, the object folders (`load`); `resolve_only`, the merged files unchecked, for what reads a configuration whose `paths.toml` its model refuses (`setup ci`'s statuses, #957) |
 | `src/discover.rs` | Object files: direct children of a family folder, `.yaml`/`.yml` case-sensitively, `.debug.*` left out; deeper files are nested; linked folders are not entered |
@@ -33,6 +33,9 @@ source (`release-pipeline.yml` `sources`, `scripts/ci-local.sh`).
 | `src/coverage.rs` | Own and inherited techniques of each rule, `info coverage`'s match |
 | `src/catalogue.rs` | `info catalog`'s document (UC-2.4): object rows, load-error rows read from the text, edges (`covers`, `implements`, `parent`, `chains`, `technique`, `logsource`), signals, the ATT&CK matrix, the summary |
 | `src/state.rs` | The deployment state shards, read only, for the catalogue's `deployment` |
+| `src/state/shard.rs` | One rule's shard as a model (#1954): `Shard` (`load`, `from_file` through the `FileSystem`, `get`, `set`, `remove`, `render`), `ExternalId` and `normalise_external_id`, `StateError` with its `code`, `recorded` and `recorded_uuids` |
+| `src/state/write.rs` | The shard's writer: `Shard::save` (durable write, or the file removed when no platform is left), `record_created` and `record_deleted` under one process lock (a deploy sends to several tenants at once, #1940); the writes are `fs::write_durable` and `fs::remove_durable`, never `std::fs` here |
+| `src/state/migrate.rs` | What `opentide deploy migrate-state` plans (#1954): the vendor ids found on one rule's YAML (`plan`: the `rule_id` keys, their lines located from the node marks, the edited text that must parse to the original minus those keys) and `check_shard` (the ids against the rule's shard, through the `FileSystem`). Reading the rule files, writing the shards and the report are the command line's |
 | `src/info.rs` | `info`: the platforms with their tenants (names of variables, never values), the vocabularies and their pins |
 | `src/review.rs` | `rules unreviewed`: the window, review instants (jiff), the RFC 0008 predicate |
 | `src/diagnostic.rs` | `Diagnostic`, `Severity`, `Fix`, `TextEdit`: the one finding type, serialised exactly as an issue of `validate --json` (keys in order); the frame's label and notes ride along unserialised |

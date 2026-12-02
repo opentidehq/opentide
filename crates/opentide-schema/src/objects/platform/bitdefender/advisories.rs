@@ -10,6 +10,7 @@ use crate::node::{Node, Value};
 
 use super::checks::{CRITERION_FIELD, RELATIONS, unknown_field_paths};
 use super::criteria::criteria;
+use super::get;
 
 /// `bitdefender_registry_full_hive`.
 pub const REGISTRY_FULL_HIVE: &str = "bitdefender_registry_full_hive";
@@ -93,10 +94,6 @@ pub fn short_hive(key: &str) -> Option<String> {
         return Some(if user_sid(rest) { "HKU" } else { "HKLU" }.to_owned());
     }
     criteria().registry_hives.get(&upper).cloned()
-}
-
-fn get<'n>(node: &'n Node, key: &str) -> Option<&'n Node> {
-    node.get(key).map(AsRef::as_ref)
 }
 
 fn strings(value: Option<&Node>, relation: &str) -> Vec<String> {

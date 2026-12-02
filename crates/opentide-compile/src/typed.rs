@@ -17,6 +17,11 @@ use crate::rule::CompileError;
 pub(crate) const REFUSED_HINT: &str =
     "run `opentide validate` and fix what its schema check reports on this block";
 
+/// A string the block sets, not empty: a missing key and `""` are none.
+pub(crate) fn set(value: Option<&String>) -> Option<&str> {
+    value.map(String::as_str).filter(|text| !text.is_empty())
+}
+
 /// `block`, the rule's `configurations.<platform>`, read by the model `T`.
 ///
 /// A refusal names the field path the rule wrote and the model's reason
@@ -144,5 +149,19 @@ pub(crate) fn json_node(value: &Json) -> Node {
         start: Mark::default(),
         end: Mark::default(),
         text: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set;
+
+    /// A text the block sets is one that is there and not empty.
+    #[test]
+    fn a_missing_and_an_empty_text_are_not_set() {
+        assert_eq!(set(None), None);
+        assert_eq!(set(Some(&String::new())), None);
+        assert_eq!(set(Some(&"é".to_owned())), Some("é"));
+        assert_eq!(set(Some(&" ".to_owned())), Some(" "));
     }
 }

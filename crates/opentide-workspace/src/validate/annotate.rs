@@ -6,12 +6,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use opentide_schema::node::{self, Document, Span, Value};
+use opentide_schema::node::{self, Document, LoadErrorKind, Span, Value};
 use opentide_schema::vocab::quote;
 
 use crate::diagnostic::{ContextValue, Diagnostic, Fix, TextEdit};
 use crate::fs::FileSystem;
 use crate::index::{Index, posix};
+use crate::load::{FailureKind, Parsed};
 
 /// Codes whose `suggestion` is a replacement for the value at fault.
 const VALUE_SUGGESTION_CODES: [&str; 4] = [
@@ -68,40 +69,27 @@ fn is_root_composition(diagnostic: &Diagnostic) -> bool {
             .starts_with(opentide_schema::from_node::messages::EXTRA_FORBIDDEN)
 }
 
-/// `yaml_parse` problems that are not syntax: the indentation hint would
-/// mislead.
-const YAML_PARSE_HELP: [(&str, &str); 7] = [
-    (
-        "is repeated (first written on line",
-        "keep one of the two: a mapping holds each key once",
-    ),
-    // saphyr raises it only for a tab in the indentation columns (saphyr-parser
-    // 0.3.3, scanner.rs: `self.mark.col < indent && peek() == '\t'`).
-    (
-        "while scanning a plain scalar, found a tab",
-        "indent with spaces: YAML does not allow a tab in indentation",
-    ),
-    (
-        "tab cannot be used as indentation",
-        "indent with spaces: YAML does not allow a tab in indentation",
-    ),
-    (
-        "tabs disallowed within this context (block indentation)",
-        "indent with spaces: YAML does not allow a tab in indentation",
-    ),
-    (
-        "found an empty file",
-        "fill it in from a template with opentide new, or delete it",
-    ),
-    (
-        "is not a valid date",
-        "write the date as YYYY-MM-DD, with a month from 01 to 12",
-    ),
-    (
-        "is not UTF-8 text",
-        "re-save it as UTF-8; most editors offer the encoding under Save As",
-    ),
-];
+/// The step for a `yaml_parse` problem that is not a syntax error of the
+/// text's indentation or quoting, where the general hint would mislead: what
+/// the file's failure ([`FailureKind`]) says, never the words it is reported
+/// in. `None` for the rest, which take the general hint.
+fn yaml_parse_help(kind: FailureKind) -> Option<&'static str> {
+    Some(match kind {
+        FailureKind::Yaml(LoadErrorKind::DuplicateKey) => {
+            "keep one of the two: a mapping holds each key once"
+        }
+        FailureKind::Yaml(LoadErrorKind::TabIndentation) => {
+            "indent with spaces: YAML does not allow a tab in indentation"
+        }
+        // A root that is not a mapping and has no line to place it on is a
+        // file with nothing in it ([`Sources::yaml_problem`] places the rest).
+        FailureKind::NotMapping => "fill it in from a template with opentide new, or delete it",
+        FailureKind::NotUtf8 => {
+            "re-save it as UTF-8; most editors offer the encoding under Save As"
+        }
+        _ => return None,
+    })
+}
 
 /// The step for a root that is not one mapping.
 const OBJECT_FILE_HELP: &str =
@@ -358,6 +346,16 @@ impl<'a> Sources<'a> {
         })
     }
 
+    /// Why the object file `path` does not load, when it does not: what
+    /// [`crate::load::parse`] makes of its bytes.
+    pub(crate) fn yaml_failure(&mut self, path: &Path) -> Option<FailureKind> {
+        let bytes = self.fs.read(path).ok()?;
+        match crate::load::parse(&bytes) {
+            Parsed::Failed(failure) => Some(failure.kind),
+            Parsed::Document(_) => None,
+        }
+    }
+
     /// The problem of a file that does not parse, with its position.
     pub(crate) fn yaml_problem(&mut self, path: &Path) -> Option<Problem> {
         let text = self.text(path)?;
@@ -556,7 +554,7 @@ fn annotate_one(
     if diagnostic.code == "schema_validation"
         && let Some((missing, parents)) = diagnostic.field_path.split_last()
     {
-        if message == "Field required" {
+        if message == opentide_schema::from_node::messages::FIELD_REQUIRED {
             let place = if parents.is_empty() {
                 String::new()
             } else {
@@ -632,14 +630,14 @@ fn annotate_one(
     }
     if help.is_none() && diagnostic.code == "yaml_parse" {
         if !notes.iter().any(|(kind, _)| kind == "help") {
+            let kind = diagnostic
+                .file_path
+                .as_deref()
+                .and_then(|file| sources.yaml_failure(file));
             help = Some(
-                YAML_PARSE_HELP
-                    .iter()
-                    .find(|(needle, _)| message.contains(needle))
-                    .map_or_else(
-                        || default_help("yaml_parse").unwrap_or_default(),
-                        |(_, text)| text,
-                    )
+                kind.and_then(yaml_parse_help)
+                    .or_else(|| default_help("yaml_parse"))
+                    .unwrap_or_default()
                     .to_owned(),
             );
         }

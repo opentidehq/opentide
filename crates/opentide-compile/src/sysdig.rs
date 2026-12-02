@@ -15,10 +15,12 @@ use opentide_schema::objects::platform::falco_text::{
     check_position_names, join_lines, substitute_macros,
 };
 
+use crate::deploy;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
+use crate::typed::set;
 use crate::{Context, attack, typed};
 use opentide_schema::node::{Node, Value};
 
@@ -409,15 +411,10 @@ fn definitions(block: &Json, list: &str, key: &str) -> Vec<(String, Json)> {
     out
 }
 
-/// The text of a field that is set: a non-empty string.
-fn filled(text: Option<&str>) -> Option<&str> {
-    text.filter(|text| !text.is_empty())
-}
-
 /// The block's priority, else `response.alert_severity`'s, else `WARNING`
 /// (`derive_priority`).
 fn derive_priority(rule: &Rule, block: &SysdigConfig) -> String {
-    if let Some(priority) = filled(block.priority.as_deref()) {
+    if let Some(priority) = set(block.priority.as_ref()) {
         let value = priority.trim().to_uppercase();
         return if value == "INFO" {
             "INFORMATIONAL".to_owned()
@@ -462,13 +459,6 @@ pub fn attack_tags(cx: &Context<'_>, techniques: &[String]) -> Vec<String> {
     tags
 }
 
-fn strings(value: Option<&Json>) -> Vec<String> {
-    match value {
-        Some(Json::Array(items)) => items.iter().map(Json::to_text).collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// The Falco rule `rule`'s Sysdig block deploys under `strategy`, with a
 /// tenant's `tenant_tags` (`compile_rule`).
 pub fn compile(
@@ -507,7 +497,7 @@ fn compile_config(
         })
         .collect::<Result<_, CompileError>>()?;
     let expander = Expander::new(&macros, &lists)?;
-    let condition = filled(config.condition.as_deref()).map(|condition| expander.expand(condition));
+    let condition = set(config.condition.as_ref()).map(|condition| expander.expand(condition));
     let mut exceptions = Vec::new();
     if let Some(Json::Array(entries)) = block.get("exceptions") {
         for entry in entries {
@@ -515,7 +505,7 @@ fn compile_config(
         }
     }
     let minimum_engine_version = config.minimum_engine_version;
-    if let Some(tuned) = filled(config.append_to_rule.as_deref()) {
+    if let Some(tuned) = set(config.append_to_rule.as_ref()) {
         return Ok(FalcoRule {
             uuid: rule.uuid.clone(),
             name: tuned.to_owned(),
@@ -530,11 +520,11 @@ fn compile_config(
             minimum_engine_version,
         });
     }
-    let name = filled(Some(&config.name)).unwrap_or(&rule.name).to_owned();
-    let source = filled(config.source.as_deref())
+    let name = set(Some(&config.name)).unwrap_or(&rule.name).to_owned();
+    let source = set(config.source.as_ref())
         .unwrap_or(DEFAULT_SOURCE)
         .to_owned();
-    let output = match filled(config.output.as_deref()) {
+    let output = match set(config.output.as_ref()) {
         Some(output) => join_lines(output),
         None => format!("{name}{}", default_output_fields(&source)),
     };
@@ -612,7 +602,7 @@ pub fn strategy(cx: &Context<'_>, rule: &Rule) -> Result<StatusStrategy, Compile
 
 /// The tags a tenant's `setup` adds.
 pub fn tenant_tags(tenant: &Json) -> Vec<String> {
-    strings(tenant.get("setup").and_then(|setup| setup.get("tags")))
+    deploy::texts(tenant.get("setup").and_then(|setup| setup.get("tags")))
 }
 
 /// The runtime policies the rule's block names (`policies`), which a deploy

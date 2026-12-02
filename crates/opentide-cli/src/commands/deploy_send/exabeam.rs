@@ -23,16 +23,16 @@ impl Sender<'_, '_> {
         batches: &[Batch],
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
-        let exabeam = opentide_connectors::exabeam::Exabeam::new();
+        let exabeam = self.deployer(opentide_compile::exabeam::PLATFORM)?;
         self.tenants(TENANTS_AT_ONCE, batches, log, |sender, batch, log| {
-            sender.exabeam_tenant(&exabeam, batch, log)
+            sender.exabeam_tenant(exabeam, batch, log)
         })
     }
 
     /// One tenant's rules of [`exabeam`](Self::exabeam).
     fn exabeam_tenant(
         &mut self,
-        exabeam: &opentide_connectors::exabeam::Exabeam,
+        exabeam: &dyn Deployer,
         batch: &Batch,
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
@@ -134,7 +134,7 @@ impl Sender<'_, '_> {
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        exabeam: &opentide_connectors::exabeam::Exabeam,
+        exabeam: &dyn Deployer,
         log: &mut DeployLog<'_>,
     ) -> Result<bool, Raised> {
         let platform = opentide_compile::exabeam::PLATFORM;

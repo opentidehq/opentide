@@ -29,17 +29,33 @@ pub const UNEXPECTED: &str = "unexpected";
 pub const MISSING_PAREN: &str = "missing `)`";
 pub const MISSING_BRACE: &str = "missing `}`";
 pub const MISSING_BRACK: &str = "missing `]`";
-pub const EXPECTED_FILTER: &str = "expected a filter";
-pub const EXPECTED_STEP: &str = "expected a step";
-pub const EXPECTED_VALUE: &str = "expected a value";
-pub const EXPECTED_EXPR: &str = "expected an expression";
-pub const EXPECTED_CALL: &str = "expected a function call";
-pub const EXPECTED_FIELD: &str = "expected a field";
-pub const EXPECTED_ARGUMENT: &str = "expected an argument";
-pub const EXPECTED_REGEX: &str = "expected a regular expression";
-pub const EXPECTED_NAME: &str = "expected a name";
-pub const EXPECTED_BRANCH: &str = "expected a match branch (`guard => pipeline`)";
+pub const NEVER_CLOSED_COMMENT: &str = "the block comment is never closed";
+pub const NEVER_CLOSED_REGEX: &str = "the regular expression is never closed";
+pub const EXPECTED_FILTER: &str = "a filter";
+pub const EXPECTED_STEP: &str = "a step";
+pub const EXPECTED_VALUE: &str = "a value";
+pub const EXPECTED_EXPR: &str = "an expression";
+pub const EXPECTED_CALL: &str = "a function call";
+pub const EXPECTED_FIELD: &str = "a field";
+pub const EXPECTED_ARGUMENT: &str = "an argument";
+pub const EXPECTED_REGEX: &str = "a regular expression";
+pub const EXPECTED_NAME: &str = "a name";
+pub const EXPECTED_BRANCH: &str = "a match branch (`guard => pipeline`)";
 pub const FILTER_AFTER_ASSIGNMENT: &str = "a filter cannot follow an assignment without a pipe";
+
+/// Whether `message` is one of the parser's "something is not closed" errors,
+/// which stand at the end of the construct and not at a token.
+#[must_use]
+pub fn is_unclosed(message: &str) -> bool {
+    [
+        MISSING_PAREN,
+        MISSING_BRACE,
+        MISSING_BRACK,
+        NEVER_CLOSED_COMMENT,
+        NEVER_CLOSED_REGEX,
+    ]
+    .contains(&message)
+}
 
 /// What can follow a pipeline step inside brackets.
 const NESTED_END: TokenSet = K::set(&[K::R_PAREN, K::R_BRACE, K::R_BRACK, K::SEMI]);
@@ -130,6 +146,21 @@ fn expect(p: &mut Parser<'_>, k: K, message: &str) -> bool {
     p.expect(k.raw(), message)
 }
 
+/// Consumes `k`, or records "expected *what*" ([`Parser::expected`]).
+fn expect_what(p: &mut Parser<'_>, k: K, what: &str) -> bool {
+    let found = p.eat(k.raw());
+    if !found {
+        expected(p, what);
+    }
+    found
+}
+
+#[cold]
+#[inline(never)]
+fn expected(p: &mut Parser<'_>, what: &str) {
+    p.expected(what);
+}
+
 /// A node `node` that wraps the current token, read as `token`.
 fn wrap(p: &mut Parser<'_>, node: K, token: K) {
     let m = p.start();
@@ -195,7 +226,7 @@ fn field(p: &mut Parser<'_>) -> bool {
         K::TAG_TOKEN => wrap(p, K::TAG, K::TAG_TOKEN),
         K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
         _ => {
-            p.error(EXPECTED_FIELD);
+            p.expected(EXPECTED_FIELD);
             return false;
         }
     }
@@ -264,7 +295,7 @@ fn pipeline_in(p: &mut Parser<'_>, top: bool, subquery: bool) {
         if run(p, top, subquery) {
             steps = true;
         } else if !(top && steps && p.at_eof()) {
-            err(p, EXPECTED_STEP);
+            expected(p, EXPECTED_STEP);
         }
         if !eat(p, K::PIPE) {
             break;
@@ -422,7 +453,7 @@ fn and_rest(p: &mut Parser<'_>, first: CompletedMarker, steps: bool) -> Complete
             break;
         }
         if or_chain(p).is_none() {
-            err(p, EXPECTED_FILTER);
+            expected(p, EXPECTED_FILTER);
             break;
         }
     }
@@ -447,7 +478,7 @@ fn or_rest(p: &mut Parser<'_>, first: CompletedMarker) -> CompletedMarker {
     while is_word(p, K::OR_KW) {
         wrap(p, K::OR, K::OR_KW);
         if unary(p).is_none() {
-            err(p, EXPECTED_FILTER);
+            expected(p, EXPECTED_FILTER);
             break;
         }
     }
@@ -463,7 +494,7 @@ fn unary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         let m = p.start();
         negation_token(p);
         if unary(p).is_none() {
-            err(p, EXPECTED_FILTER);
+            expected(p, EXPECTED_FILTER);
         }
         p.exit();
         return Some(m.complete(p, K::NOT_FILTER.raw()));
@@ -516,7 +547,7 @@ fn paren_filter(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     p.bump();
     if and_chain(p, false).is_none() {
-        err(p, EXPECTED_FILTER);
+        expected(p, EXPECTED_FILTER);
     }
     close_paren(p, false);
     p.exit();
@@ -553,9 +584,9 @@ fn free_value(p: &mut Parser<'_>) {
         K::QUESTION | K::QUESTION_L_BRACE => {
             parameter(p);
         }
-        K::WORD if reserved(p, 0).is_some() => p.error(EXPECTED_VALUE),
+        K::WORD if reserved(p, 0).is_some() => p.expected(EXPECTED_VALUE),
         k if PATTERN_TOKENS.contains(k.raw()) => unquoted_pattern(p),
-        _ => p.error(EXPECTED_VALUE),
+        _ => p.expected(EXPECTED_VALUE),
     }
 }
 
@@ -567,7 +598,7 @@ fn compare_value(p: &mut Parser<'_>) {
         K::QUESTION | K::QUESTION_L_BRACE => {
             parameter(p);
         }
-        _ => p.error(EXPECTED_VALUE),
+        _ => p.expected(EXPECTED_VALUE),
     }
 }
 
@@ -587,12 +618,12 @@ fn regex(p: &mut Parser<'_>) -> CompletedMarker {
     if at(p, K::REGEX_PATTERN_TOKEN) {
         wrap(p, K::REGEX_PATTERN, K::REGEX_PATTERN_TOKEN);
     } else {
-        p.error(EXPECTED_REGEX);
+        p.expected(EXPECTED_REGEX);
     }
     let never_closed = if comment {
-        "the block comment is never closed"
+        NEVER_CLOSED_COMMENT
     } else {
-        "the regular expression is never closed"
+        NEVER_CLOSED_REGEX
     };
     if expect(p, K::SLASH, never_closed) && at(p, K::REGEX_FLAGS_TOKEN) {
         wrap(p, K::REGEX_FLAGS, K::REGEX_FLAGS_TOKEN);
@@ -608,18 +639,18 @@ fn parameter(p: &mut Parser<'_>) -> CompletedMarker {
     p.bump();
     // `?name` and `?"name"` touch the `?`.
     if !braced && p.current_range().map(|r| r.start()) != sigil_end {
-        p.error(EXPECTED_NAME);
+        p.expected(EXPECTED_NAME);
     } else {
         parameter_name(p, braced);
     }
     if braced {
         let default = p.start();
-        expect(p, K::EQ, "expected `=` and a default value");
+        expect_what(p, K::EQ, "`=` and a default value");
         match kind(p, 0) {
             K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
-            K::WORD if reserved(p, 0).is_some() => p.error(EXPECTED_VALUE),
+            K::WORD if reserved(p, 0).is_some() => p.expected(EXPECTED_VALUE),
             k if PATTERN_TOKENS.contains(k.raw()) => unquoted_pattern(p),
-            _ => p.error(EXPECTED_VALUE),
+            _ => p.expected(EXPECTED_VALUE),
         }
         expect(p, K::R_BRACE, MISSING_BRACE);
         default.complete(p, K::PARAMETER_DEFAULT.raw());
@@ -638,7 +669,7 @@ fn parameter_name(p: &mut Parser<'_>, braced: bool) {
             p.bump_as(token);
             name.complete(p, K::PARAMETER_NAME.raw());
         }
-        _ => p.error(EXPECTED_NAME),
+        _ => p.expected(EXPECTED_NAME),
     }
 }
 
@@ -649,7 +680,7 @@ fn assignment(p: &mut Parser<'_>) {
     field(p);
     p.bump();
     if expr(p, false).is_none() {
-        err(p, EXPECTED_EXPR);
+        expected(p, EXPECTED_EXPR);
     }
     m.complete(p, K::ASSIGNMENT.raw());
 }
@@ -669,7 +700,7 @@ fn call_step(p: &mut Parser<'_>) {
     } else if negation(p) && kind(p, 1) == K::FUNCTION_NAME_TOKEN {
         negated_call(p);
     } else {
-        p.error(EXPECTED_CALL);
+        p.expected(EXPECTED_CALL);
     }
 }
 
@@ -687,7 +718,7 @@ fn link_constraint(p: &mut Parser<'_>) {
     if field_at(p, 0) {
         field(p);
     } else {
-        p.error(EXPECTED_FIELD);
+        p.expected(EXPECTED_FIELD);
     }
     m.complete(p, K::LINK_CONSTRAINT.raw());
 }
@@ -699,7 +730,7 @@ fn case_statement(p: &mut Parser<'_>) {
     }
     let m = p.start();
     p.bump_as(K::CASE_KW.raw());
-    if expect(p, K::L_BRACE, "expected `{` after `case`") && !at(p, K::R_BRACE) {
+    if expect_what(p, K::L_BRACE, "`{` after `case`") && !at(p, K::R_BRACE) {
         loop {
             let branch = p.start();
             pipeline(p, false);
@@ -722,10 +753,10 @@ fn match_statement(p: &mut Parser<'_>) {
     let m = p.start();
     field(p);
     p.bump_as(K::MATCH_KW.raw());
-    if expect(p, K::L_BRACE, "expected `{` after `match`") {
+    if expect_what(p, K::L_BRACE, "`{` after `match`") {
         // `x match { }`: one error, not a guard, a `=>` and a body missing.
         if kind(p, 0) == K::R_BRACE {
-            err(p, EXPECTED_BRANCH);
+            expected(p, EXPECTED_BRANCH);
         } else {
             loop {
                 match_branch(p);
@@ -752,7 +783,7 @@ fn match_branch(p: &mut Parser<'_>) {
         return;
     }
     if !p.eat(K::FAT_ARROW.raw()) && guard {
-        err(p, "expected `=>`");
+        expected(p, "`=>`");
         // `x match { a }`: no body either, and that is the same error.
         if ends(p) {
             m.complete(p, K::MATCH_BRANCH.raw());
@@ -790,12 +821,12 @@ fn match_guard(p: &mut Parser<'_>) -> bool {
             b.complete(p, K::BOOLEAN.raw());
         }
         K::WORD if reserved(p, 0).is_some() => {
-            p.error(EXPECTED_VALUE);
+            p.expected(EXPECTED_VALUE);
             return false;
         }
         k if PATTERN_TOKENS.contains(k.raw()) => unquoted_pattern(p),
         _ => {
-            p.error(EXPECTED_VALUE);
+            p.expected(EXPECTED_VALUE);
             return false;
         }
     }
@@ -813,13 +844,13 @@ fn saved_query(p: &mut Parser<'_>) {
     match kind(p, 0) {
         K::SAVED_QUERY_NAME_TOKEN => wrap(p, K::SAVED_QUERY_NAME, K::SAVED_QUERY_NAME_TOKEN),
         K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
-        _ => p.error(EXPECTED_NAME),
+        _ => p.expected(EXPECTED_NAME),
     }
     // The `(` must touch the name: `$name (x)` is not a saved query.
     if p.current_range().map(|r| r.start()) != name_end {
-        p.error("expected `(` directly after the saved query name");
+        p.expected("`(` directly after the saved query name");
     }
-    if expect(p, K::L_PAREN, "expected `(` after the saved query name") {
+    if expect_what(p, K::L_PAREN, "`(` after the saved query name") {
         if !at(p, K::R_PAREN) {
             loop {
                 saved_query_argument(p);
@@ -839,9 +870,9 @@ fn saved_query_argument(p: &mut Parser<'_>) {
     match kind(p, 0) {
         K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
         K::WORD if plain_word(p, 0) => wrap(p, K::ARGUMENT_NAME, K::WORD),
-        _ => p.error(EXPECTED_ARGUMENT),
+        _ => p.expected(EXPECTED_ARGUMENT),
     }
-    expect(p, K::EQ, "expected `=` after the argument name");
+    expect_what(p, K::EQ, "`=` after the argument name");
     match kind(p, 0) {
         K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
         K::QUESTION | K::QUESTION_L_BRACE => {
@@ -850,9 +881,9 @@ fn saved_query_argument(p: &mut Parser<'_>) {
         K::L_BRACK => {
             array(p, K::ARRAY);
         }
-        K::WORD if reserved(p, 0).is_some() => p.error(EXPECTED_VALUE),
+        K::WORD if reserved(p, 0).is_some() => p.expected(EXPECTED_VALUE),
         k if PATTERN_TOKENS.contains(k.raw()) => unquoted_pattern(p),
-        _ => p.error(EXPECTED_VALUE),
+        _ => p.expected(EXPECTED_VALUE),
     }
     m.complete(p, K::SAVED_QUERY_ARGUMENT.raw());
 }
@@ -872,7 +903,7 @@ fn function_call(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         }
         close_paren(p, true);
     } else {
-        err(p, "expected `(` after the function name");
+        expected(p, "`(` after the function name");
     }
     p.exit();
     Some(m.complete(p, K::FUNCTION_CALL.raw()))
@@ -894,7 +925,7 @@ fn argument(p: &mut Parser<'_>) {
     let m = p.start();
     let named = argument_name(p);
     if expr(p, true).is_none() {
-        err(
+        expected(
             p,
             if named {
                 EXPECTED_EXPR
@@ -986,7 +1017,7 @@ fn binary_rest(p: &mut Parser<'_>, first: CompletedMarker) -> CompletedMarker {
         match primary_expr(p) {
             Some(operand) => cur = operand,
             None => {
-                err(p, EXPECTED_EXPR);
+                expected(p, EXPECTED_EXPR);
                 break;
             }
         }
@@ -1006,7 +1037,7 @@ fn attribute_rest(p: &mut Parser<'_>, first: CompletedMarker) -> CompletedMarker
         wrap(p, K::IDENTIFIER, K::WORD);
         p.bump();
         if expr(p, false).is_none() {
-            err(p, EXPECTED_EXPR);
+            expected(p, EXPECTED_EXPR);
         }
         attr.complete(p, K::EXPRESSION_ATTRIBUTE.raw());
     }
@@ -1044,13 +1075,13 @@ fn unary_expr(p: &mut Parser<'_>) -> CompletedMarker {
     // The operand is not itself unary (`- - x` is an error): one error, then the operators
     // and the operand are read into this node, so `x := !!a` is not a second error too.
     if matches!(kind(p, 0), K::MINUS | K::BANG) {
-        err(p, EXPECTED_EXPR);
+        expected(p, EXPECTED_EXPR);
         while matches!(kind(p, 0), K::MINUS | K::BANG) {
             p.bump();
         }
         primary_expr(p);
     } else if primary_expr(p).is_none() {
-        err(p, EXPECTED_EXPR);
+        expected(p, EXPECTED_EXPR);
     }
     m.complete(p, K::UNARY_EXPRESSION.raw())
 }
@@ -1086,7 +1117,7 @@ fn paren_expr(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     p.bump();
     if expr(p, true).is_none() {
-        err(p, EXPECTED_EXPR);
+        expected(p, EXPECTED_EXPR);
     }
     close_paren(p, false);
     p.exit();
@@ -1130,7 +1161,7 @@ fn array(p: &mut Parser<'_>, node: K) -> Option<CompletedMarker> {
             if field_at(p, 0) && kind(p, 1) == K::COLON_EQ {
                 assignment(p);
             } else if expr(p, true).is_none() {
-                err(p, EXPECTED_EXPR);
+                expected(p, EXPECTED_EXPR);
             }
             if !p.eat(K::COMMA.raw()) {
                 break;
