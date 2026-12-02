@@ -1,7 +1,7 @@
 //! Field types of the configuration models that carry a constraint or a
-//! pre-validation step, each reporting an error `type` and message in the
-//! vocabulary the SDK's `ValidationError.errors()` documents (pydantic-core's
-//! wording, which the CLI prints as is).
+//! pre-validation step, each reporting an error kind ([`ErrorKind`]) and a
+//! message, which the CLI prints as is (the SDK's `ValidationError.errors()`
+//! maps the kind in `crate::python`).
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -10,11 +10,11 @@ use regex::Regex;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
 
-use crate::error::{ErrorKind, PydanticType};
+use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::from_node::{Context, FromNode, Shape};
 use crate::node::{Node, Value};
 
-/// `string_type`, then `string_too_short` for an empty string.
+/// `expected_string`, then `text_too_short` for an empty string.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct NonEmptyString(pub String);
@@ -24,7 +24,7 @@ impl FromNode for NonEmptyString {
         let text = String::from_node(node, cx)?;
         if text.is_empty() {
             cx.error(
-                ErrorKind::InvalidValue("string_too_short"),
+                ErrorKind::InvalidValue(ValueRule::TextTooShort),
                 "String should have at least 1 character",
                 node,
             );
@@ -52,7 +52,7 @@ impl JsonSchema for NonEmptyString {
     }
 }
 
-/// A list with at least one item: `too_short` when empty.
+/// A list with at least one item: `too_few_items` when empty.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct NonEmptyList<T>(pub Vec<T>);
@@ -62,7 +62,7 @@ impl<T: FromNode> FromNode for NonEmptyList<T> {
         let items = Vec::<T>::from_node(node, cx)?;
         if items.is_empty() {
             cx.error(
-                ErrorKind::InvalidValue("too_short"),
+                ErrorKind::InvalidValue(ValueRule::TooFewItems),
                 "List should have at least 1 item after validation, not 0",
                 node,
             );
@@ -91,7 +91,7 @@ impl<T: JsonSchema> JsonSchema for NonEmptyList<T> {
     }
 }
 
-/// A number greater than 0 (`gt=0`): `float_type`, then `greater_than`.
+/// A number greater than 0 (`gt=0`): `expected_number`, then `not_greater`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct PositiveFloat(pub f64);
@@ -103,7 +103,7 @@ impl FromNode for PositiveFloat {
             return Some(Self(number));
         }
         cx.error(
-            ErrorKind::InvalidValue("greater_than"),
+            ErrorKind::InvalidValue(ValueRule::NotGreater),
             "Input should be greater than 0",
             node,
         );
@@ -129,7 +129,7 @@ impl JsonSchema for PositiveFloat {
     }
 }
 
-/// A whole number from 0 (`ge=0`): `int_type`, then `greater_than_equal`.
+/// A whole number from 0 (`ge=0`): `expected_integer`, then `below_minimum`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct NonNegativeInt(pub i64);
@@ -141,7 +141,7 @@ impl FromNode for NonNegativeInt {
             return Some(Self(number));
         }
         cx.error(
-            ErrorKind::InvalidValue("greater_than_equal"),
+            ErrorKind::InvalidValue(ValueRule::BelowMinimum),
             "Input should be greater than or equal to 0",
             node,
         );
@@ -178,7 +178,7 @@ pub trait Pattern {
     const NON_EMPTY: bool = false;
 }
 
-/// A string checked against `P`: `string_type`, `string_too_short` (when
+/// A string checked against `P`: `expected_string`, `text_too_short` (when
 /// `P::NON_EMPTY`), then `string_pattern_mismatch`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -201,7 +201,7 @@ impl<P: Pattern> FromNode for Matching<P> {
         let text = String::from_node(node, cx)?;
         if P::NON_EMPTY && text.is_empty() {
             cx.error(
-                ErrorKind::InvalidValue("string_too_short"),
+                ErrorKind::InvalidValue(ValueRule::TextTooShort),
                 "String should have at least 1 character",
                 node,
             );
@@ -209,7 +209,7 @@ impl<P: Pattern> FromNode for Matching<P> {
         }
         if !P::regex().is_match(&text) {
             cx.error_with(
-                ErrorKind::InvalidValue("string_pattern_mismatch"),
+                ErrorKind::InvalidValue(ValueRule::PatternMismatch),
                 format!("String should match pattern {:?}", P::PATTERN),
                 node,
                 &[("pattern", P::PATTERN.to_owned())],
@@ -409,10 +409,10 @@ impl StatusStrategy {
     }
 }
 
-/// A value that is not a string is not a member (`is_instance_of`).
+/// A value that is not a string is not a member (`expected_instance`).
 fn not_a_strategy(node: &Node, cx: &mut Context) {
     cx.error_with(
-        ErrorKind::InvalidType(PydanticType::IsInstanceOf),
+        ErrorKind::InvalidType(ExpectedType::Instance),
         "Input should be an instance of StatusStrategy",
         node,
         &[("class", "StatusStrategy".to_owned())],
@@ -435,7 +435,7 @@ impl FromNode for StatusStrategyName {
         }
         let allowed: Vec<&str> = StatusStrategy::ALL.iter().map(|m| m.name()).collect();
         cx.error(
-            ErrorKind::InvalidValue("value_error"),
+            ErrorKind::InvalidValue(ValueRule::Invalid),
             format!("strategy must be one of {}", allowed.join(", ")),
             node,
         );
@@ -476,7 +476,7 @@ impl FromNode for RunStrategyName {
             }
             _ => {
                 cx.error(
-                    ErrorKind::InvalidValue("value_error"),
+                    ErrorKind::InvalidValue(ValueRule::Invalid),
                     "a tenant strategy must be PREVIEW or RELEASE",
                     node,
                 );
@@ -517,7 +517,7 @@ mod tests {
         let _ = T::from_node(doc.get("v").unwrap(), &mut cx);
         cx.into_errors()
             .into_iter()
-            .map(|e| (e.message, e.kind.pydantic_type().unwrap()))
+            .map(|e| (e.message, e.kind.name().unwrap()))
             .collect()
     }
 
@@ -527,23 +527,23 @@ mod tests {
             errors::<NonEmptyString>("\"\""),
             [(
                 "String should have at least 1 character".to_owned(),
-                "string_too_short"
+                "text_too_short"
             )]
         );
-        assert_eq!(errors::<NonEmptyList<String>>("[]")[0].1, "too_short");
-        assert_eq!(errors::<PositiveFloat>("0")[0].1, "greater_than");
+        assert_eq!(errors::<NonEmptyList<String>>("[]")[0].1, "too_few_items");
+        assert_eq!(errors::<PositiveFloat>("0")[0].1, "not_greater");
         assert!(errors::<PositiveFloat>("1").is_empty());
         assert_eq!(
             errors::<EnvPlaceholder>("\"x\""),
             [(
                 "String should match pattern \"^\\\\$\"".to_owned(),
-                "string_pattern_mismatch"
+                "pattern_mismatch"
             )]
         );
         assert!(errors::<EnvPlaceholder>("\"$X\"").is_empty());
         assert_eq!(
             errors::<Matching<HttpUrlPattern>>("\"\"")[0].1,
-            "string_too_short"
+            "text_too_short"
         );
         assert!(errors::<Matching<SslWordPattern>>("\" YES \"").is_empty());
     }
@@ -560,7 +560,7 @@ mod tests {
             errors::<StatusStrategyName>("5")[0],
             (
                 "Input should be an instance of StatusStrategy".to_owned(),
-                "is_instance_of"
+                "expected_instance"
             )
         );
         assert!(errors::<RunStrategyName>("\" release \"").is_empty());
@@ -568,5 +568,23 @@ mod tests {
             errors::<RunStrategyName>("\"DELETION\"")[0].0,
             "a tenant strategy must be PREVIEW or RELEASE"
         );
+    }
+
+    #[test]
+    fn a_tenants_strategies_are_one_string_or_a_list_and_nothing_else() {
+        use crate::configuration::models::Strategies;
+        assert!(errors::<Strategies>("\"PREVIEW\"").is_empty());
+        assert!(errors::<Strategies>("[\"PREVIEW\", \"RELEASE\"]").is_empty());
+        for refused in [
+            "5",
+            "true",
+            "[]",
+            "[5]",
+            "\"STAGING\"",
+            "[\"STAGING\"]",
+            "{ a = 1 }",
+        ] {
+            assert!(!errors::<Strategies>(refused).is_empty(), "{refused}");
+        }
     }
 }

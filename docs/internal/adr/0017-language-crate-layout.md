@@ -10,7 +10,7 @@ description: "Every opentide-<id> crate puts each part of the shared architectur
 | Status | Accepted (maintainer, 2026-11-30) |
 | Date | 2026-11-30 |
 | Decision | [#2239](https://github.com/opentidehq/opentide/issues/2239), with the refinements of §3 |
-| Issues | [#2239](https://github.com/opentidehq/opentide/issues/2239); the check is `cargo xtask check-languages` ([#2237](https://github.com/opentidehq/opentide/issues/2237)); the crates with work in flight are Falco and Exabeam ([#1612](https://github.com/opentidehq/opentide/issues/1612)) and Datadog, CQL and SPL ([#2236](https://github.com/opentidehq/opentide/issues/2236)) |
+| Issues | [#2239](https://github.com/opentidehq/opentide/issues/2239); the check is `cargo xtask check-languages` ([#2237](https://github.com/opentidehq/opentide/issues/2237)); every crate is on the layout ([#2404](https://github.com/opentidehq/opentide/pull/2404)); the one piece of work left is Exabeam's checker on the rowan tree and its `.ungram` ([#1612](https://github.com/opentidehq/opentide/issues/1612); its Falco half is done, #2250 to #2252, and Datadog, CQL and SPL's was [#2236](https://github.com/opentidehq/opentide/issues/2236)) |
 
 ## Context
 
@@ -184,8 +184,8 @@ condition, and checks it for every `LanguageId::QUERY_LANGUAGES` entry. Every cu
 an entry of its `EXCEPTIONS` table. The entry is owned by #2239 and says where the role is today
 (`src/diagnose.rs`), or that the part is missing. YARA's subset entries are owned by ADR 0012. As
 for the other artefacts, an entry that no longer waives anything fails, so the table only shrinks.
-The `.ungram` gaps of Falco and Exabeam stay #1612's, and those of kuery and Lucene stay ADR
-0012's. The check lands in its own pull request after this ADR.
+The `.ungram` gap of Exabeam stays #1612's (Falco's closed with `falco.ungram`, §4a), and those of
+kuery and Lucene stay ADR 0012's. The check lands in its own pull request after this ADR.
 
 ### 6. Migration
 
@@ -194,9 +194,12 @@ The `.ungram` gaps of Falco and Exabeam stay #1612's, and those of kuery and Luc
 3. One pull request per crate, each removing its entries: `git mv` and module paths, and the
    verbatim moves of §3.5. No logic change, `--color-moved` review, and zero snapshot change. A
    test that is missing, not misnamed, is written in a pull request of its own: a new test is
-   not a rename. A crate with work in flight moves after that work merges: Falco and Exabeam after
-   #1612, and Datadog, CQL and SPL after #2236. CQL (one deviation, `trees`) and Datadog are
-   closest to the layout; SPL, whose `syntax/` holds the whole front end, is furthest.
+   not a rename. A crate with work in flight moved after that work merged: Falco after #1612's Falco half
+   (#2250 to #2252), and Datadog, CQL and SPL after #2236. CQL (one deviation, `trees`) and Datadog
+   were closest to the layout; SPL, whose `syntax/` holds the whole front end, was furthest. Done:
+   #2236 merged, and every crate is on the layout (#2404, #2239), Exabeam's included, so
+   `EXCEPTIONS` holds only the `.ungram` gaps and YARA's subset. Exabeam's checker still parses
+   the text a second time (#1612's other half, open): that is the work left, and it is no move.
 
 ## Consequences
 
@@ -205,7 +208,7 @@ The `.ungram` gaps of Falco and Exabeam stay #1612's, and those of kuery and Luc
 - A missing test shows up as a missing file, in CI, and not only in a review.
 - The rename pull requests touch every crate. `git log --follow` and `git blame -C` keep each
   file's history across a `git mv`, and a pure rename merges cleanly over most in-flight branches.
-  The ordering of §6 keeps the three in-flight refactors out of conflict.
+  The ordering of §6 kept the three in-flight refactors out of conflict.
 - `lib.rs` loses its size. KQL's dispatch and API stay there, and its checks move to `check.rs`.
 - The exceptions table grows by about eighty entries now, and empties to YARA's subset as the
   crates move.

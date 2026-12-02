@@ -12,6 +12,7 @@ use opentide_core::duration::{Iso8601Error, SENTINEL, SENTINEL_MAX_DAYS, SENTINE
 
 use crate::FromNode;
 use crate::configuration::repr;
+use crate::error::ValueRule;
 use crate::from_node::{Context, Shape};
 use crate::node::Node;
 use crate::objects::any::Any;
@@ -440,7 +441,7 @@ pub fn check_technique(value: &str) -> Result<(), Violation> {
     let quoted = repr::quote(value);
     let hint = list.hint(value);
     Err(Violation {
-        kind: "sentinel_attack_technique",
+        kind: ValueRule::SentinelTechnique,
         message: format!(
             "{quoted} is not an ATT&CK v{VERSION} technique or sub-technique id, which is what \
              Sentinel is aligned to{hint}"
@@ -893,7 +894,7 @@ mod tests {
             "hourly", "1H", "P", "PT", "P1DT", "1x", "5", "-1h", "1h 10m",
         ] {
             let violation = check_duration(text).unwrap_err();
-            assert_eq!(violation.kind, "value_error");
+            assert_eq!(violation.kind, ValueRule::Invalid);
         }
         assert_eq!(
             check_duration("hourly").unwrap_err().message,
@@ -928,7 +929,7 @@ mod tests {
             "PT99999999999999999999999999999999999999999S",
         ] {
             let violation = check_duration(text).unwrap_err();
-            assert_eq!(violation.kind, "value_error", "{text:?}");
+            assert_eq!(violation.kind, ValueRule::Invalid, "{text:?}");
             assert!(violation.message.contains("longer than"), "{text:?}");
         }
         assert_eq!(

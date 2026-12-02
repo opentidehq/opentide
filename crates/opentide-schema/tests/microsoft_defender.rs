@@ -58,7 +58,7 @@ fn convert(block: &Node) -> (Option<MicrosoftDefenderConfig>, Vec<(String, Strin
         .map(|error| {
             let path: Vec<String> = error.path.iter().map(ToString::to_string).collect();
             (
-                error.kind.pydantic_type().unwrap_or_default().to_owned(),
+                error.kind.name().unwrap_or_default().to_owned(),
                 path.join("."),
             )
         })
@@ -98,7 +98,7 @@ fn expected_code(text: &str) -> String {
         .trim_end_matches('.')
         .to_owned();
     if named == "unknown_field" {
-        "extra_forbidden".to_owned()
+        "unknown_key".to_owned()
     } else {
         named
     }
@@ -120,8 +120,8 @@ fn each_invalid_fixture_reports_the_code_its_header_names() {
         let mut codes: BTreeSet<String> = errors.iter().map(|(code, _)| code.clone()).collect();
         // The unknown keys (`scheduling`, `impacted_entities`) stand where
         // the block's own (`schedule`) should be: that one is missing too.
-        if expected == "extra_forbidden" {
-            codes.remove("missing");
+        if expected == "unknown_key" {
+            codes.remove("missing_field");
         }
         assert_eq!(
             codes,

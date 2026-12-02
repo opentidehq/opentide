@@ -14,7 +14,10 @@ sample, no grok rule and no facet label is copied.
 ``template_variables.toml`` reads a checkout of DataDog/documentation (BSD-3-Clause), the
 "Variables" page of the security notifications
 (``hugo/content/en/security/notifications/variables.md``): the template variables and the
-conditional variables of its two tables, and the helper functions its prose shows. Facts only:
+conditional variables of its two tables, and the helper functions its prose shows; and the
+monitors' page (``hugo/content/en/monitors/notify/variables.md``), whose conditional table adds
+``is_alert``, ``is_recovery``, ``is_priority`` and the rest, and whose ``{{else}}`` it shows.
+Facts only:
 Datadog's descriptions are not copied.
 
 Usage:
@@ -41,6 +44,11 @@ INTEGRATIONS_COMMIT = "379bf522c3e5b8332e29bc2d20c097f054ac7326"
 DOCS = "DataDog/documentation"
 DOCS_COMMIT = "12f7b8d3cc0cea32358affe1ec0fe99fb09e13b0"
 VARIABLES_PAGE = "hugo/content/en/security/notifications/variables.md"
+# The monitors' notification variables page: the same template language, with more conditionals
+# (`is_alert`, `is_recovery`, ...). A security rule's message and a monitor's share one engine, so
+# a conditional either page documents is one the catalogue knows.
+MONITORS_PAGE = "hugo/content/en/monitors/notify/variables.md"
+PAGES = {"security": VARIABLES_PAGE, "monitors": MONITORS_PAGE}
 
 # The helpers the page's prose shows (`{{eval "..."}}`, `{{local_time ...}}`,
 # `{{urlencode ...}}`, `{{{{raw}}}}`). The run fails if the page stops showing one.
@@ -167,51 +175,72 @@ def render_sources(rows: list[dict[str, object]], commit: str) -> str:
     return "\n".join(out)
 
 
-def table_rows(text: str, heading: str) -> list[str]:
+def table_rows(text: str, heading: str, page: str) -> list[str]:
     """The first column of the table under the `## heading`, backticks and braces kept."""
     section = text.split(f"\n## {heading}\n", 1)
     if len(section) != 2:
-        raise SystemExit(f"{VARIABLES_PAGE}: no '## {heading}' section")
+        raise SystemExit(f"{page}: no '## {heading}' section")
     cells: list[str] = []
     for line in section[1].split("\n## ", 1)[0].splitlines():
         if line.startswith("| `{{"):
             cells.append(line.split("|")[1].strip().strip("`"))
     if not cells:
-        raise SystemExit(f"{VARIABLES_PAGE}: no variable table under '## {heading}'")
+        raise SystemExit(f"{page}: no variable table under '## {heading}'")
     return cells
 
 
-def read_variables(docs: Path) -> list[dict[str, str]]:
-    text = (docs / VARIABLES_PAGE).read_text(encoding="utf-8")
-    rows: list[dict[str, str]] = []
-    for cell in table_rows(text, "Template Variables"):
+def read_variables(docs: Path) -> list[dict[str, object]]:
+    texts = {name: (docs / page).read_text(encoding="utf-8") for name, page in PAGES.items()}
+    rows: dict[tuple[str, str], dict[str, object]] = {}
+
+    def add(name: str, kind: str, page: str, parameter: str = "") -> None:
+        row = rows.setdefault(
+            (name, kind), {"name": name, "kind": kind, "parameter": parameter, "pages": []}
+        )
+        if page not in row["pages"]:  # type: ignore[operator]
+            row["pages"].append(page)  # type: ignore[union-attr]
+
+    security = texts["security"]
+    for cell in table_rows(security, "Template Variables", VARIABLES_PAGE):
         name = cell.removeprefix("{{").removesuffix("}}")
         if "<" in name:
             # `events_matched_per_query.<name_of_the_query>`: a variable per query name.
-            base = name.split("<")[0].rstrip(".")
-            rows.append({"name": base, "kind": "variable", "parameter": "query"})
+            add(name.split("<")[0].rstrip("."), "variable", "security", "query")
         else:
-            rows.append({"name": name, "kind": "variable", "parameter": ""})
-    for cell in table_rows(text, "Conditional variables"):
-        name = cell.removeprefix("{{").removesuffix("}}")
-        rows.append({"name": name, "kind": "conditional", "parameter": ""})
+            add(name, "variable", "security")
+    for page, heading in (
+        ("security", "Conditional variables"),
+        ("monitors", "Conditional variables"),
+    ):
+        for cell in table_rows(texts[page], heading, PAGES[page]):
+            # `{{#is_priority 'value'}}`: the opening tag's name, without its arguments.
+            name = cell.removeprefix("{{").removesuffix("}}").split()[0]
+            add(name, "conditional", page)
+    if "{{else}}" not in texts["monitors"]:
+        raise SystemExit(f"{MONITORS_PAGE}: the page no longer shows `{{{{else}}}}`")
+    add("else", "conditional", "monitors")
     for name, needle in HELPERS.items():
-        if needle not in text:
+        shown = [page for page, text in texts.items() if needle in text]
+        if "security" not in shown:
             raise SystemExit(f"{VARIABLES_PAGE}: the page no longer shows the {name} helper")
-        rows.append({"name": name, "kind": "helper", "parameter": ""})
-    return rows
+        for page in shown:
+            add(name, "helper", page)
+    return list(rows.values())
 
 
-def render_variables(rows: list[dict[str, str]], commit: str) -> str:
+def render_variables(rows: list[dict[str, object]], commit: str) -> str:
     out = [
         "# Generated by scripts/engine/sync_datadog_sources.py. Do not edit.",
-        f"# Source: {DOCS}@{commit}, {VARIABLES_PAGE}",
+        f"# Source: {DOCS}@{commit}, {VARIABLES_PAGE} and {MONITORS_PAGE}",
         "# BSD-3-Clause (LICENSE-BSD-3-Clause.txt, NOTICE). Facts only: no description is copied.",
         "#",
         "# kind: `variable` (`{{severity}}`), `conditional` (`{{#is_match ...}}`: a prefix",
         "# `#` opens and `^` negates; `{{/name}}` closes) or `helper` (`{{eval ...}}`).",
         "# `parameter` is `query` for a variable that ends in a query name",
         "# (`events_matched_per_query.<name>`).",
+        "# `pages` are the notification pages that document it: `security` (a Cloud SIEM rule's",
+        "# message) and `monitors` (a monitor's, which adds `is_alert`, `is_recovery`, ...).",
+        "# `else` is the monitors page's `{{else}}`.",
         "# The `{{@attribute}}` and `{{tag.name}}` forms are syntax, not rows.",
         "",
     ]
@@ -221,6 +250,8 @@ def render_variables(rows: list[dict[str, str]], commit: str) -> str:
         out.append(f"kind = {toml_string(row['kind'])}")
         if row["parameter"]:
             out.append(f"parameter = {toml_string(row['parameter'])}")
+        pages = ", ".join(toml_string(page) for page in row["pages"])  # type: ignore[union-attr]
+        out.append(f"pages = [{pages}]")
         out.append("")
     return "\n".join(out)
 

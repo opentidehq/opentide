@@ -313,7 +313,10 @@ fn a_coded_before_validator_carries_its_codes_as_data() {
         error.codes,
         ["esql_source", "language", "suppression_shape"]
     );
-    assert_eq!(error.kind, crate::ErrorKind::InvalidValue("value_error"));
+    assert_eq!(
+        error.kind,
+        crate::ErrorKind::InvalidValue(crate::ValueRule::Invalid)
+    );
     assert!(error.message.starts_with(
         "ElasticConfig validation failed with code(s): esql_source, language, suppression_shape"
     ));
@@ -488,7 +491,7 @@ fn elastic_constraint_codes() {
 
 /// A boolean is no integer (`true` is not `1`): in
 /// `threshold.value`, `risk` or `risk.score` it is the field type's
-/// `int_type` on the value (for the `int | ElasticRisk` union, one error naming
+/// `expected_integer` on the value (for the `int | ElasticRisk` union, one error naming
 /// an integer), never read as 0 or 1 by the block's constraints.
 #[test]
 fn elastic_booleans_are_not_integers() {

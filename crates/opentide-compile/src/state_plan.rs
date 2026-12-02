@@ -217,7 +217,7 @@ mod tests {
         shard
             .set("sentinel_one", "lab", &ExternalId::Int(7))
             .unwrap();
-        shard.save().unwrap();
+        shard.save(&opentide_workspace::OsFs).unwrap();
         dir
     }
 
