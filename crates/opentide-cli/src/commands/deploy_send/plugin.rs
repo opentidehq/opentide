@@ -2,10 +2,9 @@
 //! plugin platform's rules through its `Deployer`, the body a plugin is
 //! sent and how its failures read.
 
-use opentide_compile::Json as CJson;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
+use opentide_connectors::connector::{Deployer, Operation};
 
 use super::{
     Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, raised, scoped,
@@ -89,13 +88,8 @@ impl Sender<'_, '_> {
             Planned::Update(id) => (Operation::Update, Some(id.as_str())),
             Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
         };
-        let request = DeployRequest::new(
-            rule.uuid.clone(),
-            operation,
-            plugin_body(rule, platform, stored)
-                .to_compact()
-                .into_bytes(),
-        );
+        let request =
+            opentide_connectors::deploy::plugin_request(rule, platform, operation, stored);
         let context = self.context(connection);
         // The plugin sends from Python, outside the tenant's client: what it
         // sent and what the tenant took cannot be counted, so from its first
@@ -129,24 +123,6 @@ impl Sender<'_, '_> {
         }
         Ok(())
     }
-}
-
-/// What a platform plugin's `Deployer` receives as the body (UC-4.5b): the
-/// rule's document with the tenant's modifiers applied, its block for the
-/// platform, and, for an update, a disable or a delete, the id deployment
-/// state holds. `opentide.plugins` hands the plugin `remote_id` as the
-/// request's own field.
-fn plugin_body(rule: &opentide_compile::Rule, platform: &str, stored: Option<&str>) -> CJson {
-    let mut body = opentide_compile::json::Object::new();
-    body.insert("rule".into(), rule.data.clone());
-    body.insert(
-        "configuration".into(),
-        rule.block(platform).cloned().unwrap_or(CJson::Null),
-    );
-    if let Some(id) = stored {
-        body.insert("remote_id".into(), CJson::Str(id.to_owned()));
-    }
-    CJson::Object(body)
 }
 
 /// A plugin's failure as the exception that stops the run: the tenant

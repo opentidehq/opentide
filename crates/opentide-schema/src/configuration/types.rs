@@ -1,7 +1,7 @@
 //! Field types of the configuration models that carry a constraint or a
-//! pre-validation step, each reporting an error `type` and message in the
-//! vocabulary the SDK's `ValidationError.errors()` documents (pydantic-core's
-//! wording, which the CLI prints as is).
+//! pre-validation step, each reporting an error kind ([`ErrorKind`]) and a
+//! message, which the CLI prints as is (the SDK's `ValidationError.errors()`
+//! maps the kind in `crate::python`).
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -568,5 +568,23 @@ mod tests {
             errors::<RunStrategyName>("\"DELETION\"")[0].0,
             "a tenant strategy must be PREVIEW or RELEASE"
         );
+    }
+
+    #[test]
+    fn a_tenants_strategies_are_one_string_or_a_list_and_nothing_else() {
+        use crate::configuration::models::Strategies;
+        assert!(errors::<Strategies>("\"PREVIEW\"").is_empty());
+        assert!(errors::<Strategies>("[\"PREVIEW\", \"RELEASE\"]").is_empty());
+        for refused in [
+            "5",
+            "true",
+            "[]",
+            "[5]",
+            "\"STAGING\"",
+            "[\"STAGING\"]",
+            "{ a = 1 }",
+        ] {
+            assert!(!errors::<Strategies>(refused).is_empty(), "{refused}");
+        }
     }
 }

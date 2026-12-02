@@ -7,7 +7,7 @@
 //! held to the specification's text. The check reads the Rust models' JSON
 //! Schemas (`opentide_schema::generate::schema::revision_model_schema`): each
 //! object revision's root and every model under `$defs` it reaches (the
-//! platform blocks through `configurations`), by the Pydantic name the schema
+//! platform blocks through `configurations`), by the Python class name the schema
 //! keeps (`DetectionRule`, `SentinelAlert`).
 //!
 //! A spec table describes a model when it is the first table under a

@@ -23,6 +23,8 @@ use serde_json::ser::PrettyFormatter;
 
 use crate::node::{Node, Value as NodeValue};
 
+mod de;
+
 /// An object: its members in insertion order.
 ///
 /// An [`IndexMap`] behind a pointer. A [`Json`] is as large as its largest
@@ -701,6 +703,29 @@ impl<'de> Visitor<'de> for JsonVisitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A typed read of the value is the typed read of its text.
+    #[test]
+    fn a_value_is_read_as_its_text_is() {
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        struct Row {
+            id: u32,
+            name: String,
+            #[serde(default)]
+            tags: Vec<String>,
+            ratio: Option<f64>,
+        }
+        let text = r#"{"id":7,"name":"é\n","tags":["a","b"],"ratio":1.50,"extra":{"k":[1]}}"#;
+        let json = Json::parse(text).unwrap();
+        let read: Row = json.deserialize_as().unwrap();
+        assert_eq!(read, serde_json::from_str::<Row>(text).unwrap());
+        assert_eq!(read.ratio, Some(1.5));
+        // A whole number above `u64::MAX` is a float, as the parser gives it.
+        let big = Json::parse("[340282366920938463463374607431768211455]").unwrap();
+        assert!(big.deserialize_as::<Vec<u128>>().is_err());
+        assert_eq!(big.deserialize_as::<Vec<f64>>().unwrap().len(), 1);
+        assert!(json.deserialize_as::<Vec<u32>>().is_err());
+    }
 
     /// A string is its own text, unquoted and unescaped; anything else is
     /// its compact JSON, UTF-8 as is (#1957).

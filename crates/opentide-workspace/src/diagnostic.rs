@@ -281,11 +281,13 @@ pub struct Diagnostic {
     /// them.
     #[serde(skip)]
     pub codes: Vec<String>,
-    /// Whether the finding is about a key the model does not declare
-    /// ([`opentide_schema::ErrorKind::UnknownKey`]): the frame points at the
-    /// key, not at its value. Not in the JSON.
+    /// What kind of schema error the finding is, for the findings a model
+    /// reports ([`opentide_schema::ErrorKind`]): `UnknownKey` points the
+    /// frame at the key, not at its value, `Missing` words its header. The
+    /// readers branch on this and never on the message's wording. Not in the
+    /// JSON.
     #[serde(skip)]
-    pub unknown_key: bool,
+    pub kind: Option<opentide_schema::ErrorKind>,
 }
 
 impl Diagnostic {
@@ -313,7 +315,7 @@ impl Diagnostic {
             notes: Vec::new(),
             headline: None,
             codes: Vec::new(),
-            unknown_key: false,
+            kind: None,
         }
     }
 

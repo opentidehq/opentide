@@ -17,6 +17,8 @@
 //!   body, the block serialised from opentide-schema's model.
 //! - [`rule_query`]: the queries a rule sends to a platform, which a search
 //!   runs and a tenant checks.
+//! - [`state_plan`]: what a rule does on a tenant that keeps ids, from deployment
+//!   state alone, and why a rule is refused before any request.
 //! - [`duration`], [`kql`], [`attack`]: what the compilers share.
 //!
 //! The crate does no I/O: the workspace (`opentide-workspace`) is loaded by
@@ -54,6 +56,7 @@ pub mod rule_query;
 pub mod sentinel;
 pub mod sentinel_one;
 pub mod splunk;
+pub mod state_plan;
 pub mod strategy;
 pub mod sysdig;
 mod typed;

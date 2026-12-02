@@ -7,7 +7,7 @@ description: "UC-1.9: the Tide models are frozen PyO3 classes under their Pydant
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (amended 2026-12-02: [#2486](https://github.com/opentidehq/opentide/issues/2486)) |
 | Date | 2026-11-10 |
 | Decision | UC-1.9 |
 | Issues | [#815](https://github.com/opentidehq/opentide/issues/815), epic [#790](https://github.com/opentidehq/opentide/issues/790) |
@@ -78,6 +78,15 @@ The Python CLI is still built on the Pydantic classes: 126 modules of `src/opent
 - `isinstance(rule, DetectionRule)` for a `DetectionRule_v1_1` cannot be shimmed: an `isinstance` override needs a metaclass, which a PyO3 class cannot have. It is a difference, listed above, and an **Upgrade** entry.
 - The registry (`Opentide.Rules`, `Threats`, `Objectives`) and the loaders still build the CLI's Pydantic models: `isinstance(Opentide.Rules[uuid], opentide.models.DetectionRule)` is false. The `docs/sdk` snippets that read objects through the registry read Pydantic objects with the same attributes; the ones that name a class read the Rust class. The registry builds Rust objects when the workspace moves to Rust (UC-2).
 - The stub build compiles PyO3 a second time with another feature set, in the `develop` profile `uv sync` uses, so locally only PyO3, `opentide-schema` and the extension rebuild.
+
+## Amendment (#2486): the Pydantic shape stays in the binding
+
+ADR 0011 kept Pydantic's public surface so SDK code kept working, and that compatibility leaked into the engine: it named its errors in pydantic-core's vocabulary and worded its messages the way pydantic-core does. The owner's policy since: **no legacy Python shape in the Rust core; any compatibility the Python SDK needs lives in the Python binding** (`crates/opentide-schema/src/python.rs`, `bindings/python/`, `src/opentide/`). What this ADR decided about the SDK's surface stands; what changes is where it is implemented.
+
+- **The engine has its own error codes.** `ErrorKind::name()` is opentide's code: `ExpectedType` (`expected_string`, `unparsable_integer`, ...) and `ValueRule` (`not_a_literal`, `too_few_items`, ...); a missing key is `missing_field` and an unknown one `unknown_key`, the CLI's codes.
+- **One table maps them for the SDK.** `opentide_schema::python::sdk_error_type` gives `ValidationError.errors()` the pydantic-core `type` it has always shown, so SDK output is unchanged. It is the only place that spells those names. `xtask/tests/engine_vocabulary.rs` fails on the word in `crates/*/src` outside the Python layer.
+- **The deprecation shims are gone** (decision 3's `model_fields`, `model_construct`, `model_rebuild`, `model_post_init`): they had one minor release.
+- **Still open:** the messages are the retired Python models' wording, and `errors()` reports them as `msg`; moving them to opentide's own wording, with the binding rendering the SDK's `msg`, is the rest of #2486.
 
 ## Needs a maintainer
 

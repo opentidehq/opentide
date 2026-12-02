@@ -64,9 +64,7 @@ fn is_root_composition(diagnostic: &Diagnostic) -> bool {
     diagnostic.code == "schema_validation"
         && diagnostic.object_type == "objective"
         && diagnostic.field_path == ["composition"]
-        && diagnostic
-            .message
-            .starts_with(opentide_schema::from_node::messages::EXTRA_FORBIDDEN)
+        && diagnostic.kind == Some(opentide_schema::ErrorKind::UnknownKey)
 }
 
 /// The step for a `yaml_parse` problem that is not a syntax error of the
@@ -512,7 +510,8 @@ fn annotate_one(
                 notes.extend(parse_notes);
             }
         } else if !diagnostic.field_path.is_empty() {
-            let at_key = (diagnostic.code == "schema_validation" && diagnostic.unknown_key)
+            let at_key = (diagnostic.code == "schema_validation"
+                && diagnostic.kind == Some(opentide_schema::ErrorKind::UnknownKey))
                 // A configuration key nobody reads: the key is the fault.
                 || (diagnostic.code == "unknown_key"
                     && diagnostic.object_type == "configuration");
@@ -551,7 +550,7 @@ fn annotate_one(
     if diagnostic.code == "schema_validation"
         && let Some((missing, parents)) = diagnostic.field_path.split_last()
     {
-        if message == opentide_schema::from_node::messages::FIELD_REQUIRED {
+        if diagnostic.kind == Some(opentide_schema::ErrorKind::Missing) {
             let place = if parents.is_empty() {
                 String::new()
             } else {
