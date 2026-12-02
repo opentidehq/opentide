@@ -494,22 +494,13 @@ fn signal_spellings(folder: &Path) -> HashMap<String, String> {
 
 /// The first configured deployment status whose strategy is `INERT`
 /// (`inert_status`): a new platform block starts there.
-fn inert_status(config: &Node) -> Option<String> {
-    let statuses = config.get("deployment")?.get("statuses")?;
-    let NodeValue::Seq(statuses) = &statuses.value else {
-        return None;
-    };
-    statuses.iter().find_map(|status| {
-        let strategy = status
-            .get("strategy")
-            .map(|value| value.value.to_string())?;
-        if !strategy.eq_ignore_ascii_case("INERT") {
-            return None;
-        }
-        text_of(status, "name")
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-    })
+fn inert_status(config: &opentide_compile::config::Config) -> Option<String> {
+    config
+        .deployment
+        .statuses
+        .iter()
+        .find(|status| status.strategy.eq_ignore_ascii_case("INERT") && !status.name.is_empty())
+        .map(|status| status.name.clone())
 }
 
 /// Whether `value` is a UUID in its 8-4-4-4-12 hex form, in either case
@@ -721,6 +712,12 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
         Err(report) => return *report,
     };
     let config = workspace.configuration().resolved.tree.clone();
+    let typed = match opentide_compile::config::Config::from_resolved(
+        &workspace.configuration().resolved,
+    ) {
+        Ok(typed) => typed,
+        Err(error) => return super::config_invalid(&command, &error),
+    };
     let enabled: Vec<String> = enabled_platforms(&config)
         .into_iter()
         .map(|(key, _)| key)
@@ -981,7 +978,7 @@ pub fn run(args: &NewArgs, cx: &Context<'_>) -> Report {
         status = if platforms.is_empty() {
             None
         } else {
-            inert_status(&config)
+            inert_status(&typed)
         };
         for platform in &platforms {
             let block = path(&["configurations", platform]);

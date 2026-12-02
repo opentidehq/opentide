@@ -374,12 +374,19 @@ fn platform(id: &str, file: &Json) -> Result<Platform, ConfigError> {
 }
 
 /// A tenant strategy: `PREVIEW` or `RELEASE`, in any case, spaces around
-/// ignored.
+/// ignored. Several may be written in one string, separated by commas
+/// (`"PREVIEW, RELEASE"`), and an empty one is skipped, as `--strategy`
+/// reads them ([`crate::strategy::parse_strategies`]).
 fn strategy(file: &str, key: &str, text: &str) -> Result<(), ConfigError> {
-    let name = text.trim();
-    if ["PREVIEW", "RELEASE"]
-        .iter()
-        .any(|known| name.eq_ignore_ascii_case(known))
+    let known = |name: &str| {
+        ["PREVIEW", "RELEASE"]
+            .iter()
+            .any(|known| name.eq_ignore_ascii_case(known))
+    };
+    if text
+        .split(',')
+        .map(str::trim)
+        .all(|name| name.is_empty() || known(name))
     {
         return Ok(());
     }

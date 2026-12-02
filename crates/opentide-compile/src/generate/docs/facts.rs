@@ -154,7 +154,8 @@ fn read_tenants(entries: &[config::Tenant]) -> Vec<TenantInfo> {
 fn strategies(values: &[String]) -> Vec<StatusStrategy> {
     let chosen: Vec<StatusStrategy> = values
         .iter()
-        .filter_map(|value| StatusStrategy::from_name(&value.trim().to_uppercase()))
+        .flat_map(|value| value.split(','))
+        .filter_map(|part| StatusStrategy::from_name(&part.trim().to_uppercase()))
         .collect();
     DEPLOYABLE
         .into_iter()
@@ -507,7 +508,8 @@ mod tests {
                 "platforms": {
                     "sentinel": {"tenants": [
                         {"name": "a", "strategies": "release", "manual": true, "description": "A"},
-                        {"name": "b", "strategies": ["PREVIEW", "RELEASE"]}]},
+                        {"name": "b", "strategies": ["PREVIEW, RELEASE"]},
+                        {"name": "d", "strategies": ""}]},
                     "splunk": {"platform": {"enabled": true}}}}"#,
         );
         let fs = opentide_workspace::OsFs;
@@ -535,6 +537,7 @@ mod tests {
         assert!(sentinel[0].manual);
         assert_eq!(sentinel[0].description, "A");
         assert_eq!(sentinel[1].strategies, [Preview, Release]);
+        assert!(sentinel[2].strategies.is_empty());
         assert_eq!(environment.tenants("splunk"), Some(&[][..]));
         assert_eq!(environment.tenants("harfanglab"), None);
         assert!(environment.remote_ids("u").is_none());

@@ -22,7 +22,6 @@
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use opentide_compile::Json as CJson;
 use opentide_compile::generate::Output;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{CREDENTIALS_UNAVAILABLE, DeployError, TenantContext};
@@ -155,6 +154,9 @@ struct Doctor<'a> {
     tide_workspace: Option<PathBuf>,
     /// The merged configuration, when it loads.
     config: Option<Node>,
+    /// The deploy's typed reading of it, when it loads and holds no key of
+    /// the wrong type (`opentide validate` names the key otherwise).
+    typed: Option<opentide_compile::config::Config>,
     /// What `generate schemas` would write now, when the workspace opens
     /// with the generator's own configuration: `Err` says why not.
     expected: Option<Result<Expected, String>>,
@@ -248,8 +250,8 @@ struct TenantEnv {
     /// it holds no credentials locally (only a Google Cloud host's metadata
     /// server could supply them).
     adc_missing: bool,
-    /// The tenant's table, for its setup.
-    node: Node,
+    /// The tenant's `setup` table, as written.
+    setup: opentide_compile::json::Object,
 }
 
 /// An enabled platform and its configured tenants.
@@ -285,6 +287,7 @@ impl From<&crate::tree::DoctorArgs> for DoctorMode {
 }
 
 /// Runs `opentide doctor`.
+#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
     let offline = mode == DoctorMode::Offline;
     let live = mode == DoctorMode::Live;
@@ -304,6 +307,7 @@ pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
         cwd,
         tide_workspace,
         config: None,
+        typed: None,
         expected: None,
     };
     let roots = root::resolve(&OsFs, &options_for(&options));
@@ -321,6 +325,8 @@ pub fn run(mode: DoctorMode, cx: &Context<'_>) -> Report {
     let configuration_failed = configuration.status == "fail";
     checks.push(configuration);
     if let Ok(configuration) = loaded {
+        doctor.typed =
+            opentide_compile::config::Config::from_resolved(&configuration.resolved).ok();
         doctor.config = Some(configuration.resolved.tree);
     }
     let skipped = |code: &'static str| {
@@ -1063,11 +1069,15 @@ impl Doctor<'_> {
     }
 
     /// The built-in platforms whose merged `[platform] enabled` is `true`
-    /// ([`opentide_schema::configuration::resolve::enabled_platforms`]).
+    /// ([`opentide_compile::config::Config::platform_enabled`]).
     fn enabled_platforms(&self) -> Vec<&'static str> {
-        opentide_schema::configuration::resolve::enabled_platforms(self.node(&["platforms"]))
+        let Some(config) = &self.typed else {
+            return Vec::new();
+        };
+        PlatformId::ALL
             .into_iter()
             .map(PlatformId::as_str)
+            .filter(|id| config.platform_enabled(id))
             .collect()
     }
 
@@ -1095,35 +1105,24 @@ impl Doctor<'_> {
     fn tenants(&self) -> Vec<PlatformTenants> {
         let mut found = Vec::new();
         for platform in self.enabled_platforms() {
-            let tenants: Vec<&Node> = match self
-                .node(&["platforms", platform, "tenants"])
-                .map(|node| &node.value)
-            {
-                Some(Value::Seq(items)) => items
-                    .iter()
-                    .map(AsRef::as_ref)
-                    .filter(|tenant| matches!(tenant.value, Value::Map(_)))
-                    .collect(),
-                _ => Vec::new(),
-            };
+            let configured = self
+                .typed
+                .as_ref()
+                .map_or(&[][..], |config| config.tenants(platform));
             let mut listed = Vec::new();
-            for (index, tenant) in tenants.iter().enumerate() {
-                let name = match tenant.get("name").map(|node| &node.value) {
-                    Some(Value::Str(name)) if !name.is_empty() => name.to_string(),
-                    Some(Value::Null | Value::Bool(false)) | None => {
-                        format!("tenant {}", index + 1)
-                    }
-                    Some(Value::Str(_)) => format!("tenant {}", index + 1),
-                    Some(other) => other.to_string(),
+            for (index, tenant) in configured.iter().enumerate() {
+                let name = if tenant.name.is_empty() {
+                    format!("tenant {}", index + 1)
+                } else {
+                    tenant.name.clone()
                 };
+                let setup = tenant.setup.as_object().cloned().unwrap_or_default();
                 let mut variables: Vec<String> = Vec::new();
-                if let Some(Value::Map(entries)) = tenant.get("setup").map(|node| &node.value) {
-                    for entry in entries {
-                        if let Some(name) = entry.value.value.as_str().and_then(env_reference)
-                            && !variables.iter().any(|known| known == name)
-                        {
-                            variables.push(name.to_owned());
-                        }
+                for (_, value) in &setup {
+                    if let Some(name) = value.as_str().and_then(env_reference)
+                        && !variables.iter().any(|known| known == name)
+                    {
+                        variables.push(name.to_owned());
                     }
                 }
                 let unset = variables
@@ -1136,10 +1135,7 @@ impl Doctor<'_> {
                     })
                     .cloned()
                     .collect();
-                let names_credentials = tenant
-                    .get("setup")
-                    .and_then(|setup| setup.get("credentials"))
-                    .is_some_and(|node| !matches!(node.value, Value::Null));
+                let names_credentials = tenant.setup_value("credentials").is_some();
                 let adc_missing = platform == "google_secops"
                     && !names_credentials
                     && !opentide_connectors::google_secops::auth::has_local_default_credentials(
@@ -1151,7 +1147,7 @@ impl Doctor<'_> {
                     variables,
                     unset,
                     adc_missing,
-                    node: (*tenant).clone(),
+                    setup,
                 });
             }
             found.push(PlatformTenants {
@@ -1306,15 +1302,10 @@ impl Doctor<'_> {
         prober: &dyn opentide_connectors::connector::Prober,
         environment: &opentide_connectors::Environment,
     ) -> Result<(), DeployError> {
-        let setup = CJson::from_node(&tenant.node)
-            .get("setup")
-            .and_then(CJson::as_object)
-            .cloned()
-            .unwrap_or_default();
         opentide_connectors::deploy_connection(
             platform,
             &tenant.name,
-            &setup,
+            &tenant.setup,
             environment,
             Resolve::Required,
             self.cx.proxy,
@@ -2292,6 +2283,12 @@ mod tests {
                 explicit: false,
                 cwd: dir.path().to_path_buf(),
                 tide_workspace: None,
+                typed: Some(
+                    opentide_compile::config::Config::from_tree(
+                        &opentide_compile::Json::from_node(&tree),
+                    )
+                    .unwrap(),
+                ),
                 config: Some(tree),
                 expected: None,
             };
@@ -2408,6 +2405,7 @@ mod tests {
             cwd: dir.path().to_path_buf(),
             tide_workspace: None,
             config: None,
+            typed: None,
             expected: None,
         };
         assert_eq!(doctor.lsp_catalog().status, "pass");
@@ -2433,6 +2431,7 @@ mod tests {
             cwd: dir.to_path_buf(),
             tide_workspace: None,
             config: None,
+            typed: None,
             expected: None,
         };
         doctor.gitlab_resource_group(offline)
@@ -2617,6 +2616,7 @@ mod tests {
                 cwd: dir.path().to_path_buf(),
                 tide_workspace: None,
                 config: None,
+                typed: None,
                 expected: None,
             };
             std::fs::write(
@@ -2646,6 +2646,7 @@ mod tests {
             cwd: dir.path().to_path_buf(),
             tide_workspace: None,
             config: None,
+            typed: None,
             expected: None,
         };
         let check = doctor.proxy(false);
@@ -2974,6 +2975,7 @@ mod tests {
             cwd: dir.path().to_path_buf(),
             tide_workspace: None,
             config: None,
+            typed: None,
             expected: None,
         };
         doctor.proxy(false)
