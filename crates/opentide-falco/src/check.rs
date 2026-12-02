@@ -129,14 +129,21 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     };
 
     // libsinsp's AST of the text before list expansion: read off the tree
-    // where it can be, parsed otherwise (`lower`).
-    let original = match prefix
-        .is_empty()
-        .then(|| lower::lower(tree, text))
-        .flatten()
-    {
-        Some(ast) => Ok(ast),
-        None => parser::parse(&full),
+    // where it can be, parsed otherwise (`lower`). Where libsinsp refuses the
+    // text, the tree holds its message and cursor (`cst::Refusal`).
+    let original = match (
+        &tree.2,
+        prefix
+            .is_empty()
+            .then(|| lower::lower(tree, text))
+            .flatten(),
+    ) {
+        (Some(refusal), _) => Err(parser::ParseError {
+            message: refusal.message.clone(),
+            offset: refusal.offset + prefix.len(),
+        }),
+        (None, Some(ast)) => Ok(ast),
+        (None, None) => parser::parse(&full),
     };
     if let Some(misplaced) = original
         .as_ref()

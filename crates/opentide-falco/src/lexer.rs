@@ -16,10 +16,11 @@ const TRANSFORMERS: [&str; 9] = [
 ];
 
 /// The lexer. Whitespace is the grammar's `extras`: the blanks libsinsp
-/// reads, plus the form feed.
+/// reads, plus the vertical tab and the form feed, POSIX spaces where
+/// libsinsp's cursor stops (`cst.rs` follows it there).
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 enum Token {
-    #[regex(r"[ \t\r\n\x0c\x08]+")]
+    #[regex(r"[ \t\r\n\x0b\x0c\x08]+")]
     Whitespace,
     #[token("\"", |lex| quoted(lex, b'"'))]
     #[token("'", |lex| quoted(lex, b'\''))]
@@ -43,7 +44,7 @@ enum Token {
     Comma,
     #[token("=")]
     Eq,
-    #[regex("[^ \t\r\n\x0c\x08\"'()\\[\\],=A-Za-z0-9]")]
+    #[regex("[^ \t\r\n\x0b\x0c\x08\"'()\\[\\],=A-Za-z0-9]")]
     Other,
 }
 
@@ -200,7 +201,7 @@ fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
                 kind: K::LParen.raw(),
                 range: rowan::TextRange::new(paren, l.range.end()),
             });
-        } else if l.kind == K::Identifier.raw()
+        } else if (l.kind == K::Identifier.raw() || l.kind == K::FieldName.raw())
             && out
                 .iter()
                 .rev()
@@ -217,13 +218,15 @@ fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
         {
             let cut = l.range.start() + rowan::TextSize::try_from(op.len()).unwrap_or_default();
             out.push(Lexeme {
-                kind: l.kind,
+                kind: K::Identifier.raw(),
                 range: rowan::TextRange::new(l.range.start(), cut),
             });
             let rest = rowan::TextRange::new(cut, l.range.end());
             // `inval(`: the operator and a transformer.
             let paren = lexemes.next_if(|next| {
-                next.kind == K::LParen.raw() && next.range.start() == l.range.end()
+                l.kind == K::Identifier.raw()
+                    && next.kind == K::LParen.raw()
+                    && next.range.start() == l.range.end()
             });
             match paren {
                 Some(paren)
@@ -239,10 +242,15 @@ fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
                     });
                 }
                 paren => {
-                    out.push(Lexeme {
-                        kind: l.kind,
-                        range: rest,
-                    });
+                    // The rest is lexed on its own: `x`, `x.y`, `1` and `e`,
+                    // `_` and `a`.
+                    let piece = source
+                        .get(std::ops::Range::<usize>::from(rest))
+                        .unwrap_or("");
+                    out.extend(lex(piece).into_iter().map(|inner| Lexeme {
+                        kind: inner.kind,
+                        range: inner.range + cut,
+                    }));
                     out.extend(paren);
                 }
             }
