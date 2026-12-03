@@ -768,10 +768,6 @@ impl Builder {
         found
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the node builder's single pass over the parsed document, kept whole; split when next touched"
-    )]
     fn run(mut self, source: &str) -> Result<Tree, LoadError> {
         if let Some((character, mark)) = non_printable(source) {
             return Err(LoadError::at(
@@ -810,67 +806,10 @@ impl Builder {
                     }
                 }
                 Event::Scalar(text, style, anchor, tag) => {
-                    // A plain scalar's text is written once: it is the string's own text, or
-                    // the written text of a null, a boolean or a number.
-                    let written = if style == ScalarStyle::Plain {
-                        Some(self.writer.push_text(&text).map_err(|_| too_large(start))?)
-                    } else {
-                        None
-                    };
-                    let value = scalar_value(text, style, tag.as_deref())
-                        .map_err(|refusal| refusal.at(start))?;
-                    let made = match &value {
-                        Parsed::Str(text) => {
-                            let mut text: &str = text;
-                            if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded)
-                                && unterminated_content
-                                && end.index() == length
-                            {
-                                text = text.strip_suffix('\n').unwrap_or(text);
-                            }
-                            match written {
-                                Some(range) if self.writer.text(range) == text => {
-                                    self.writer.string_at(range, start, end)
-                                }
-                                _ => self.writer.scalar(TreeScalar::Str(text), start, end, None),
-                            }
-                        }
-                        Parsed::Null => self.writer.scalar(TreeScalar::Null, start, end, written),
-                        Parsed::Bool(flag) => {
-                            self.writer
-                                .scalar(TreeScalar::Bool(*flag), start, end, written)
-                        }
-                        Parsed::Int(integer) => {
-                            self.writer
-                                .scalar(TreeScalar::Int(*integer), start, end, written)
-                        }
-                        Parsed::Float(float) => {
-                            self.writer
-                                .scalar(TreeScalar::Float(*float), start, end, written)
-                        }
-                    };
-                    let id = made.map_err(|_| too_large(start))?;
-                    self.finish(id, start, anchor, 1)?;
+                    let ends_unterminated = unterminated_content && end.index() == length;
+                    self.scalar((text, style, anchor, tag), (start, end), ends_unterminated)?;
                 }
-                Event::Alias(id) => {
-                    let Some(&node) = self.anchors.get(&id) else {
-                        return Err(LoadError::at(
-                            LoadErrorKind::RecursiveAlias,
-                            "an alias cannot refer to the node that contains it",
-                            start,
-                        ));
-                    };
-                    let size = self.anchor_sizes.get(&id).copied().unwrap_or(1);
-                    if self
-                        .heaviest_alias
-                        .is_none_or(|(heaviest, _)| size > heaviest)
-                    {
-                        self.heaviest_alias = Some((size, start));
-                    }
-                    self.written += 1;
-                    self.writer.share(node);
-                    self.attach(node, start, size)?;
-                }
+                Event::Alias(id) => self.alias(id, start)?,
                 Event::SequenceStart(anchor, tag) => {
                     collection_tag_fits(tag.as_ref(), "seq")
                         .map_err(|refusal| refusal.at(start))?;
@@ -881,18 +820,7 @@ impl Builder {
                         .map_err(|refusal| refusal.at(start))?;
                     self.open(anchor, start, true)?;
                 }
-                Event::SequenceEnd | Event::MappingEnd => {
-                    // The parser pairs every end with its start.
-                    let Some(frame) = self.frames.pop() else {
-                        continue;
-                    };
-                    let id = self
-                        .writer
-                        .close(frame.map.is_some(), frame.base, frame.start, end)
-                        .map_err(|_| too_large(frame.start))?;
-                    let children = self.sizes.pop().unwrap_or_default();
-                    self.finish(id, frame.start, frame.anchor, children.saturating_add(1))?;
-                }
+                Event::SequenceEnd | Event::MappingEnd => self.close(end)?,
             }
         }
         let limit = MAX_EXPANDED_NODES.max(self.written.saturating_mul(EXPANSION_FACTOR));
@@ -907,6 +835,92 @@ impl Builder {
             ));
         }
         Ok(self.writer.finish(self.root))
+    }
+
+    /// A scalar event: its resolved value, the text as written for a plain
+    /// number, bool or null, and the chomping fix for an unterminated block
+    /// scalar at the end of the file.
+    fn scalar(
+        &mut self,
+        (text, style, anchor, tag): (Cow<'_, str>, ScalarStyle, usize, Option<Cow<'_, Tag>>),
+        (start, end): (Mark, Mark),
+        ends_unterminated: bool,
+    ) -> Result<(), LoadError> {
+        // A plain scalar's text is written once: it is the string's own text, or
+        // the written text of a null, a boolean or a number.
+        let written = if style == ScalarStyle::Plain {
+            Some(self.writer.push_text(&text).map_err(|_| too_large(start))?)
+        } else {
+            None
+        };
+        let value =
+            scalar_value(text, style, tag.as_deref()).map_err(|refusal| refusal.at(start))?;
+        let made = match &value {
+            Parsed::Str(text) => {
+                let mut text: &str = text;
+                if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded) && ends_unterminated
+                {
+                    text = text.strip_suffix('\n').unwrap_or(text);
+                }
+                match written {
+                    Some(range) if self.writer.text(range) == text => {
+                        self.writer.string_at(range, start, end)
+                    }
+                    _ => self.writer.scalar(TreeScalar::Str(text), start, end, None),
+                }
+            }
+            Parsed::Null => self.writer.scalar(TreeScalar::Null, start, end, written),
+            Parsed::Bool(flag) => self
+                .writer
+                .scalar(TreeScalar::Bool(*flag), start, end, written),
+            Parsed::Int(integer) => {
+                self.writer
+                    .scalar(TreeScalar::Int(*integer), start, end, written)
+            }
+            Parsed::Float(float) => {
+                self.writer
+                    .scalar(TreeScalar::Float(*float), start, end, written)
+            }
+        };
+        let id = made.map_err(|_| too_large(start))?;
+        self.finish(id, start, anchor, 1)
+    }
+
+    /// An alias event: the anchored node again, shared, and counted at its
+    /// expanded size.
+    fn alias(&mut self, id: usize, start: Mark) -> Result<(), LoadError> {
+        let Some(&node) = self.anchors.get(&id) else {
+            return Err(LoadError::at(
+                LoadErrorKind::RecursiveAlias,
+                "an alias cannot refer to the node that contains it",
+                start,
+            ));
+        };
+        let size = self.anchor_sizes.get(&id).copied().unwrap_or(1);
+        if self
+            .heaviest_alias
+            .is_none_or(|(heaviest, _)| size > heaviest)
+        {
+            self.heaviest_alias = Some((size, start));
+        }
+        self.written += 1;
+        self.writer.share(node);
+        self.attach(node, start, size)
+    }
+
+    /// The end of a sequence or a mapping: the collection is written and
+    /// finished.
+    fn close(&mut self, end: Mark) -> Result<(), LoadError> {
+        // The parser pairs every end with its start.
+        let Some(frame) = self.frames.pop() else {
+            return Ok(());
+        };
+        let id = self
+            .writer
+            .close(frame.map.is_some(), frame.base, frame.start, end)
+            .map_err(|_| too_large(frame.start))?;
+        let children = self.sizes.pop().unwrap_or_default();
+        self.finish(id, frame.start, frame.anchor, children.saturating_add(1))
     }
 
     fn open(&mut self, anchor: usize, start: Mark, map: bool) -> Result<(), LoadError> {

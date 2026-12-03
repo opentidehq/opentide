@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use opentide_compile::validate::Compilers;
-use opentide_workspace::fix::{apply_reason, fix_command, fix_phrase, plural, validate_command};
+use opentide_workspace::fix::{
+    FixRun, apply_reason, fix_command, fix_phrase, plural, validate_command,
+};
 use opentide_workspace::validate::{
     Check, Options, QueriesMode, STRICT_EXEMPT_WARNINGS, Selection, Validation,
 };
@@ -412,27 +414,18 @@ fn change_json(change: &opentide_workspace::fix::FixChange) -> Json {
     super::json(change)
 }
 
-/// `opentide validate`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the command's phases in order, read top to bottom"
-)]
-pub fn run(args: &Args, cx: &Context<'_>) -> Report {
-    let started = Instant::now();
-    let terminal = cx.terminal;
-    if let Some(report) = refuse(args, terminal.mode) {
-        return report;
-    }
-    let format = args.format;
+/// The workspace, its validation and, with `--fix`, the fix's plan and what
+/// it wrote.
+fn open_and_validate(
+    args: &Args,
+    cx: &Context<'_>,
+) -> Result<(opentide_workspace::Workspace, Validation, Option<FixRun>), Box<Report>> {
     let queries = args.queries.unwrap_or_default();
     let (_, root_options) = placement(cx.repo, cx.env, cx.cwd);
-    let mut ws = match super::open_for(COMMAND, root_options) {
-        Ok(ws) => ws,
-        Err(report) => return *report,
-    };
+    let mut ws = super::open_for(COMMAND, root_options)?;
     let cve = match online_cve(args, &ws, cx) {
         Ok(cve) => cve,
-        Err(message) => return Report::error(COMMAND, message),
+        Err(message) => return Err(Box::new(Report::error(COMMAND, message))),
     };
     let options = Options {
         check: args.check,
@@ -449,8 +442,6 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         memo: None,
         stop: None,
     };
-    let check_name = args.check.map(Check::name);
-    let rerun_fix = fix_command(check_name, queries_flag(queries), &args.selection);
     // `--fix`: the plan of the first run, what was written, the second run.
     let mut fix_run = None;
     let validation = if args.fix {
@@ -460,72 +451,66 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
                 fix_run = Some(run);
                 validation
             }
-            Err(error) => return Report::error(COMMAND, error.to_string()),
+            Err(error) => return Err(Box::new(Report::error(COMMAND, error.to_string()))),
         }
     } else {
         // The run reads no more objects: their trees are freed before the
         // queries check (#1071).
         ws.validate_releasing(&options)
     };
-    let root = ws.root().to_path_buf();
-    tracing::debug!(
-        objects = validation.summary.objects,
-        errors = validation.summary.errors,
-        warnings = validation.summary.warnings,
-        queries = validation.summary.queries.unwrap_or_default(),
-        "Validated the workspace"
-    );
-    let run = run_of(validation, &root);
-    let validation = &run.validation;
-    let summary = validation.summary;
-    let failed = validation.failed;
-    let scope_full = args.selection.is_empty();
-    let empty = !failed && args.check.is_none() && scope_full && summary.objects == 0;
-    // `--strict` fails a run that checked nothing: a CI job pointed at the
-    // wrong folder would otherwise pass every commit.
-    // `--allow-empty` passes a workspace with no object yet (a new one, as
-    // the commit hook setup writes sees it), never a folder that is not one.
-    let strict_empty =
-        empty && args.strict && !(args.allow_empty && root::is_workspace_root(&OsFs, &root));
-    let message = if failed {
+    Ok((ws, validation, fix_run))
+}
+
+/// The outcome message of a run.
+fn verdict_message(
+    failed: bool,
+    strict_empty: bool,
+    empty: bool,
+    root: &Path,
+    cwd: &Path,
+) -> String {
+    if failed {
         "Validation failed".to_owned()
     } else if strict_empty {
         format!(
             "Validation failed: no detection objects were found under {}, and --strict \
              requires at least one",
-            shown_directory(&root, cx.cwd)
+            shown_directory(root, cwd)
         )
     } else if empty {
         format!(
             "Validation passed, but no detection objects were found under {}",
-            shown_directory(&root, cx.cwd)
+            shown_directory(root, cwd)
         )
     } else {
         "Validation passed".to_owned()
-    };
-    let mut data = Object::from([
-        ("checks".into(), checks_json(validation)),
-        ("report".into(), super::json(&validation.report)),
-    ]);
-    if let Some(name) = check_name {
-        data.insert("check".into(), Json::str(name));
     }
-    data.insert("workspace".into(), Json::str(root.to_string_lossy()));
-    let mut warnings = Vec::new();
-    if validation.warned {
-        warnings.push("Validation reported warnings".to_owned());
-    }
-    warnings.extend(exempt_lines(validation));
-    warnings.extend(crate::plugins::workspace_warnings(
-        ws.configuration().resolved.get("platforms"),
-    ));
-    // The workspace is not read after this. Freeing its index (every
-    // object's nodes) was the largest serial step left in `validate --file`
-    // on the heavy workspace; a worker frees it while the report is built,
-    // and a command line that exits first leaves it to the system (#817).
-    rayon::spawn(move || drop(ws));
+}
+
+/// Whether a run found no object, and where.
+struct Emptiness<'a> {
+    /// No object, though nothing was selected.
+    empty: bool,
+    /// `--strict` fails that run.
+    strict_empty: bool,
+    /// The workspace's folder.
+    root: &'a Path,
+}
+
+/// What to do next after a run.
+fn next_actions(
+    args: &Args,
+    validation: &Validation,
+    emptiness: &Emptiness<'_>,
+    rerun_fix: &str,
+) -> Vec<NextAction> {
     let mut next = Vec::new();
-    if empty && !root::is_workspace_root(&OsFs, &root) {
+    let (empty, strict_empty) = (emptiness.empty, emptiness.strict_empty);
+    let failed = validation.failed;
+    let summary = validation.summary;
+    let check_name = args.check.map(Check::name);
+    let queries = args.queries.unwrap_or_default();
+    if empty && !root::is_workspace_root(&OsFs, emptiness.root) {
         next.push(NextAction::new(
             "opentide setup",
             "no workspace here: create one",
@@ -563,42 +548,53 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     if summary.fixable > 0 {
         next.insert(
             0,
-            NextAction::new(rerun_fix.clone(), apply_reason(summary.fixable)),
+            NextAction::new(rerun_fix.to_owned(), apply_reason(summary.fixable)),
         );
     }
-    let mut summary_json = match super::json(&summary) {
-        Json::Object(members) => members,
-        _ => Object::new(),
-    };
-    let mut fix_phrase_text = None;
-    let mut unwritten_lines = Vec::new();
-    let mut body = Vec::new();
-    if let Some(fix) = &fix_run {
+    next
+}
+
+/// The parts of a report that `--fix` adds to.
+struct Draft {
+    data: Object,
+    next: Vec<NextAction>,
+    warnings: Vec<String>,
+    summary_json: Object,
+    /// The fix's words in the outcome line.
+    fix_phrase: Option<String>,
+    /// One warning per fix that could not be written.
+    unwritten: Vec<String>,
+}
+
+impl Draft {
+    /// What `--fix` planned (`--dry-run`) or wrote, in the report.
+    fn apply_fix(&mut self, args: &Args, fix: &FixRun, failed: bool, rerun_fix: &str) {
         let changes = Json::Array(fix.changes.iter().map(change_json).collect());
         if args.dry_run {
-            data.insert("would_fix".into(), changes);
-            data.insert(
+            self.data.insert("would_fix".into(), changes);
+            self.data.insert(
                 "diff".into(),
                 Json::str(fix.diff.clone().unwrap_or_default()),
             );
             if !fix.changes.is_empty() {
-                next = vec![NextAction::new(
-                    rerun_fix.clone(),
+                self.next = vec![NextAction::new(
+                    rerun_fix.to_owned(),
                     apply_reason(fix.changes.len()),
                 )];
             }
         } else {
-            drop_fix_action(&mut next, fix.changes.len(), fix.unwritten_fixes);
+            drop_fix_action(&mut self.next, fix.changes.len(), fix.unwritten_fixes);
             for line in &fix.unwritten {
                 let warning = format!("Could not write the fix to {line}");
-                warnings.push(warning.clone());
-                unwritten_lines.push(warning);
+                self.warnings.push(warning.clone());
+                self.unwritten.push(warning);
             }
-            summary_json.insert("fixed".into(), Json::from(fix.changes.len()));
-            data.insert("fixed".into(), changes);
+            self.summary_json
+                .insert("fixed".into(), Json::from(fix.changes.len()));
+            self.data.insert("fixed".into(), changes);
         }
         if !fix.changes.is_empty() || fix.unwritten_fixes > 0 || failed {
-            fix_phrase_text = Some(fix_phrase(
+            self.fix_phrase = Some(fix_phrase(
                 fix.changes.len(),
                 fix.files,
                 args.dry_run,
@@ -606,91 +602,107 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             ));
         }
     }
-    let exit_code = if strict_empty {
-        ExitCode::Failure
-    } else {
-        ExitCode::of_service(validation.exit_code())
-    };
-    let mut report = Report::completed(COMMAND, data);
-    report.outcome.status = if failed || strict_empty {
-        Status::Failed
-    } else {
-        Status::Passed
-    };
-    report.outcome.message.clone_from(&message);
-    report.outcome.exit_code = exit_code;
-    report.outcome.summary = summary_json.into_iter().collect();
-    report.outcome.next_actions = next;
-    if failed || strict_empty {
-        report.outcome.failure = Some(Failure::new(ISSUES_FOUND, message.clone()));
+}
+
+/// The data and warnings every report starts with.
+fn base_data(
+    validation: &Validation,
+    ws: &opentide_workspace::Workspace,
+    check_name: Option<&str>,
+    root: &Path,
+) -> (Object, Vec<String>) {
+    let mut data = Object::from([
+        ("checks".into(), checks_json(validation)),
+        ("report".into(), super::json(&validation.report)),
+    ]);
+    if let Some(name) = check_name {
+        data.insert("check".into(), Json::str(name));
     }
-    report.stderr_first = progress_lines(cx.env, &summary);
+    data.insert("workspace".into(), Json::str(root.to_string_lossy()));
+    let mut warnings = Vec::new();
+    if validation.warned {
+        warnings.push("Validation reported warnings".to_owned());
+    }
+    warnings.extend(exempt_lines(validation));
+    warnings.extend(crate::plugins::workspace_warnings(
+        ws.configuration().resolved.get("platforms"),
+    ));
+    (data, warnings)
+}
+
+/// The report file `--format` and `--output` ask for, written whatever the
+/// mode; `Err` is the report that ends the run, in place of the run's own.
+fn write_findings_report(
+    args: &Args,
+    cx: &Context<'_>,
+    run: &Run,
+    mut report: Report,
+    strict_empty: bool,
+) -> Result<Report, Box<Report>> {
+    let format = args.format;
+    let terminal = cx.terminal;
     // The report file, written whatever the mode.
     if format != ReportFormat::Text {
         let text = findings::report(format, &run.diagnostics, COMMAND, cx.version, cx.env)
             .unwrap_or_default();
         if let Some(output) = &args.output {
             if let Err(error) = findings::write_report(output, cx.cwd, &text) {
-                return Report::error(
+                return Err(Box::new(Report::error(
                     COMMAND,
                     format!("Could not write {}: {error}", output.display()),
-                );
+                )));
             }
         } else if terminal.text() {
             // The report holds no finding that says why the run failed.
             if strict_empty {
-                report.stderr_first.push_str(&message);
+                report.stderr_first.push_str(&report.outcome.message);
                 report.stderr_first.push('\n');
             }
             report.whole_stdout = Some(text);
-            return report;
+            return Err(Box::new(report));
         }
     }
-    if !terminal.text() {
-        report.warnings = warnings;
-        return report;
-    }
+    Ok(report)
+}
+
+/// What the text modes show of a run.
+struct Rendered<'a> {
+    run: &'a Run,
+    fix_run: Option<&'a FixRun>,
+    /// One warning per fix that could not be written.
+    unwritten: &'a [String],
+    empty: bool,
+    message: String,
+    failed: bool,
+    exit_code: ExitCode,
+    started: Instant,
+    fix_phrase: Option<String>,
+}
+
+/// The report with the frames, the fix's blocks and the CI sinks the text
+/// modes show.
+fn render_text(mut report: Report, shown: &Rendered<'_>, args: &Args, cx: &Context<'_>) -> Report {
+    let Rendered {
+        run,
+        fix_run,
+        unwritten,
+        empty,
+        ref message,
+        failed,
+        exit_code,
+        started,
+        ref fix_phrase,
+    } = *shown;
+    let terminal = cx.terminal;
+    let summary = run.validation.summary;
+    let mut body = Vec::new();
     let frames = terminal.frames(cx.cwd, cx.env);
     let mut shown: Vec<Diagnostic> = run.diagnostics.clone();
-    if let Some(fix) = &fix_run {
-        if args.dry_run {
-            if let Some(diff) = &fix.diff {
-                body.push(Block::Raw(render_diff(diff, terminal.stdout.colour)));
-            }
-            let planned: Vec<(PathBuf, usize, usize)> = fix
-                .changes
-                .iter()
-                .map(|change| (change.file_path.clone(), change.line, change.column))
-                .collect();
-            shown.retain(|item| {
-                !item.file_path.as_ref().is_some_and(|path| {
-                    planned.iter().any(|(file, line, column)| {
-                        file == path && Some(*line) == item.line && Some(*column) == item.column
-                    })
-                })
-            });
-        } else if !terminal.quiet {
-            let values: Vec<FixedValue> = fix
-                .changes
-                .iter()
-                .map(|change| FixedValue {
-                    file_path: change.file_path.clone(),
-                    path: change.path.clone(),
-                    line: change.line,
-                    column: change.column,
-                    before: change.before.clone(),
-                    after: change.after.clone(),
-                })
-                .collect();
-            body.push(Block::Raw(render_fixed(
-                &values,
-                cx.cwd,
-                terminal.stdout.colour,
-            )));
-        }
+    if let Some(fix) = fix_run {
+        body.extend(fix_blocks(args, fix, cx, &mut shown));
     }
-    if !unwritten_lines.is_empty() && !terminal.quiet {
-        body.push(Block::Stderr(terminal.stderr.warnings(&unwritten_lines)));
+    if !unwritten.is_empty() && !terminal.quiet {
+        body.push(Block::Stderr(terminal.stderr.warnings(unwritten)));
     }
     let (text, hidden) = frames.render_notes(
         &shown,
@@ -700,13 +712,13 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     );
     body.push(Block::Raw(text));
     let line = if empty {
-        message
+        message.clone()
     } else {
         outcome_line(
             &summary,
             failed,
             started.elapsed().as_secs_f64(),
-            fix_phrase_text.as_deref(),
+            fix_phrase.as_deref(),
         )
     };
     let published = findings::publish(
@@ -728,6 +740,188 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     report.outcome_line = Some(line);
     terminal.hidden_notes_step(&mut report.outcome.next_actions, hidden);
     report
+}
+
+/// The report of a run, before any rendering.
+fn outcome_report(
+    data: Object,
+    summary_json: Object,
+    next: Vec<NextAction>,
+    validation: &Validation,
+    strict_empty: bool,
+    message: &str,
+) -> Report {
+    let failed = validation.failed;
+    let exit_code = if strict_empty {
+        ExitCode::Failure
+    } else {
+        ExitCode::of_service(validation.exit_code())
+    };
+    let mut report = Report::completed(COMMAND, data);
+    report.outcome.status = if failed || strict_empty {
+        Status::Failed
+    } else {
+        Status::Passed
+    };
+    message.clone_into(&mut report.outcome.message);
+    report.outcome.exit_code = exit_code;
+    report.outcome.summary = summary_json.into_iter().collect();
+    report.outcome.next_actions = next;
+    if failed || strict_empty {
+        report.outcome.failure = Some(Failure::new(ISSUES_FOUND, message.to_owned()));
+    }
+    report
+}
+
+/// The blocks that show `--fix`'s diff or fixed values, and the findings
+/// the dry run's plan already covers taken out of `shown`.
+fn fix_blocks(
+    args: &Args,
+    fix: &FixRun,
+    cx: &Context<'_>,
+    shown: &mut Vec<Diagnostic>,
+) -> Vec<Block> {
+    let terminal = cx.terminal;
+    let mut body = Vec::new();
+    if args.dry_run {
+        if let Some(diff) = &fix.diff {
+            body.push(Block::Raw(render_diff(diff, terminal.stdout.colour)));
+        }
+        let planned: Vec<(PathBuf, usize, usize)> = fix
+            .changes
+            .iter()
+            .map(|change| (change.file_path.clone(), change.line, change.column))
+            .collect();
+        shown.retain(|item| {
+            !item.file_path.as_ref().is_some_and(|path| {
+                planned.iter().any(|(file, line, column)| {
+                    file == path && Some(*line) == item.line && Some(*column) == item.column
+                })
+            })
+        });
+    } else if !terminal.quiet {
+        let values: Vec<FixedValue> = fix
+            .changes
+            .iter()
+            .map(|change| FixedValue {
+                file_path: change.file_path.clone(),
+                path: change.path.clone(),
+                line: change.line,
+                column: change.column,
+                before: change.before.clone(),
+                after: change.after.clone(),
+            })
+            .collect();
+        body.push(Block::Raw(render_fixed(
+            &values,
+            cx.cwd,
+            terminal.stdout.colour,
+        )));
+    }
+    body
+}
+
+/// `opentide validate`.
+pub fn run(args: &Args, cx: &Context<'_>) -> Report {
+    let started = Instant::now();
+    let terminal = cx.terminal;
+    if let Some(report) = refuse(args, terminal.mode) {
+        return report;
+    }
+    let queries = args.queries.unwrap_or_default();
+    let (ws, validation, fix_run) = match open_and_validate(args, cx) {
+        Ok(opened) => opened,
+        Err(report) => return *report,
+    };
+    let check_name = args.check.map(Check::name);
+    let rerun_fix = fix_command(check_name, queries_flag(queries), &args.selection);
+    let root = ws.root().to_path_buf();
+    tracing::debug!(
+        objects = validation.summary.objects,
+        errors = validation.summary.errors,
+        warnings = validation.summary.warnings,
+        queries = validation.summary.queries.unwrap_or_default(),
+        "Validated the workspace"
+    );
+    let run = run_of(validation, &root);
+    let validation = &run.validation;
+    let summary = validation.summary;
+    let failed = validation.failed;
+    let scope_full = args.selection.is_empty();
+    let empty = !failed && args.check.is_none() && scope_full && summary.objects == 0;
+    // `--strict` fails a run that checked nothing: a CI job pointed at the
+    // wrong folder would otherwise pass every commit.
+    // `--allow-empty` passes a workspace with no object yet (a new one, as
+    // the commit hook setup writes sees it), never a folder that is not one.
+    let strict_empty =
+        empty && args.strict && !(args.allow_empty && root::is_workspace_root(&OsFs, &root));
+    let message = verdict_message(failed, strict_empty, empty, &root, cx.cwd);
+    let (data, warnings) = base_data(validation, &ws, check_name, &root);
+    // The workspace is not read after this. Freeing its index (every
+    // object's nodes) was the largest serial step left in `validate --file`
+    // on the heavy workspace; a worker frees it while the report is built,
+    // and a command line that exits first leaves it to the system (#817).
+    rayon::spawn(move || drop(ws));
+    let next = next_actions(
+        args,
+        validation,
+        &Emptiness {
+            empty,
+            strict_empty,
+            root: &root,
+        },
+        &rerun_fix,
+    );
+    let summary_json = match super::json(&summary) {
+        Json::Object(members) => members,
+        _ => Object::new(),
+    };
+    let mut draft = Draft {
+        data,
+        next,
+        warnings,
+        summary_json,
+        fix_phrase: None,
+        unwritten: Vec::new(),
+    };
+    if let Some(fix) = &fix_run {
+        draft.apply_fix(args, fix, failed, &rerun_fix);
+    }
+    let Draft {
+        data,
+        next,
+        warnings,
+        summary_json,
+        fix_phrase: fix_phrase_text,
+        unwritten: unwritten_lines,
+    } = draft;
+    let mut report = outcome_report(data, summary_json, next, validation, strict_empty, &message);
+    let exit_code = report.outcome.exit_code;
+    report.stderr_first = progress_lines(cx.env, &summary);
+    let mut report = match write_findings_report(args, cx, &run, report, strict_empty) {
+        Ok(report) => report,
+        Err(done) => return *done,
+    };
+    if !terminal.text() {
+        report.warnings = warnings;
+        return report;
+    }
+    render_text(
+        report,
+        &Rendered {
+            run: &run,
+            fix_run: fix_run.as_ref(),
+            unwritten: &unwritten_lines,
+            empty,
+            message,
+            failed,
+            exit_code,
+            started,
+            fix_phrase: fix_phrase_text,
+        },
+        args,
+        cx,
+    )
 }
 
 /// Once `--fix` wrote its `changed` values or could not write `unwritten`

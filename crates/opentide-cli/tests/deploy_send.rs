@@ -5136,30 +5136,38 @@ type Case = (&'static str, Setup, Vec<(String, String)>);
 
 /// Each platform's tenant setup and one rule it deploys, for
 /// `a_tenant_failing_before_any_rule_leaves_each_of_its_rules_not_attempted`.
-#[expect(clippy::too_many_lines, reason = "one row per platform, as a table")]
 fn first_request_cases() -> Vec<Case> {
-    let fixture = |file: &str| {
-        let text = std::fs::read_to_string(repo().join(format!(
-            "tests/golden/fixtures/deploy-tenants/objects/rules/{file}"
-        )))
-        .unwrap();
-        vec![(file.to_owned(), text)]
-    };
-    let own = |platform: &str, block: &str| {
-        vec![(
-            format!("{platform}.yaml"),
-            rule(
-                &format!("{platform} rule"),
-                "00000000-0000-4000-8099-000000000901",
-                "A rule.",
-                block,
-            ),
-        )]
-    };
-    let secops = std::fs::read_to_string(
-        repo().join("tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml"),
-    )
+    let mut cases = first_request_cases_of_the_first_platforms();
+    cases.extend(first_request_cases_of_the_middle_platforms());
+    cases.extend(first_request_cases_of_the_last_platforms());
+    cases
+}
+
+/// The rule file `file` of the `deploy-tenants` fixture.
+fn deploy_tenants_rule(file: &str) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(repo().join(format!(
+        "tests/golden/fixtures/deploy-tenants/objects/rules/{file}"
+    )))
     .unwrap();
+    vec![(file.to_owned(), text)]
+}
+
+/// A rule of `platform` with the configuration `block`.
+fn own_platform_rule(platform: &str, block: &str) -> Vec<(String, String)> {
+    vec![(
+        format!("{platform}.yaml"),
+        rule(
+            &format!("{platform} rule"),
+            "00000000-0000-4000-8099-000000000901",
+            "A rule.",
+            block,
+        ),
+    )]
+}
+
+/// Sentinel to HarfangLab.
+fn first_request_cases_of_the_first_platforms() -> Vec<Case> {
+    let fixture = deploy_tenants_rule;
     vec![
         (
             "sentinel",
@@ -5199,6 +5207,14 @@ fn first_request_cases() -> Vec<Case> {
             },
             fixture("harfanglab-a-sigma.yaml"),
         ),
+    ]
+}
+
+/// Carbon Black Cloud to Sysdig.
+fn first_request_cases_of_the_middle_platforms() -> Vec<Case> {
+    let fixture = deploy_tenants_rule;
+    let own = own_platform_rule;
+    vec![
         (
             "carbon_black_cloud",
             |credential, address| {
@@ -5229,6 +5245,17 @@ fn first_request_cases() -> Vec<Case> {
             },
             fixture("sysdig-a-create.yaml"),
         ),
+    ]
+}
+
+/// Bitdefender to Google SecOps.
+fn first_request_cases_of_the_last_platforms() -> Vec<Case> {
+    let own = own_platform_rule;
+    let secops = std::fs::read_to_string(
+        repo().join("tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml"),
+    )
+    .unwrap();
+    vec![
         (
             "bitdefender",
             |credential, address| format!("url = \"{address}\"\napi_key = \"{credential}\"\n"),
@@ -7126,6 +7153,44 @@ fn an_elastic_gateway_error_on_the_first_lookup_fails_before_any_rule() {
     );
     let statuses: Vec<String> = rows(&sent).into_iter().map(|(status, _)| status).collect();
     assert_eq!(statuses, ["not_attempted"], "{text}");
+}
+
+/// A tenant that refuses the key on its first request is listed with the
+/// connector's own words, not the row's described ones (`elastic tenant`
+/// before them): the run's `failures` keep what they said.
+#[test]
+fn an_elastic_tenant_refusing_the_key_is_listed_in_the_connectors_words() {
+    use wiremock::matchers::method;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(401))
+            .mount(&server),
+    );
+    let ws = elastic_workspace(
+        &server.uri(),
+        &[(
+            "a.yaml",
+            "First rule",
+            "00000000-0000-4000-8099-000000000962",
+            elastic_block("STAGING", ""),
+        )],
+    );
+    let env = Env::from_pairs([("ELASTIC_API_KEY".to_owned(), "key".to_owned())]);
+    let (sent, text) = deploy(
+        ws.path(),
+        "elastic",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let Json::Array(failures) = value(&sent, "failures") else {
+        panic!("no failures: {text}")
+    };
+    let error = failures[0].get("error").and_then(Json::as_str).unwrap();
+    assert!(error.contains("auth error: HTTP 401"), "{error}");
+    assert!(!error.starts_with("elastic tenant"), "{error}");
 }
 
 /// A rule that has a skipped row (its Splunk block, which no tenant takes)

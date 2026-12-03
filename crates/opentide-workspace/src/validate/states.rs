@@ -254,7 +254,6 @@ fn shown(value: &Json) -> String {
 }
 
 /// One shard file, checked.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn read_shard(fs: &dyn FileSystem, path: &Path, expected: Option<&str>) -> Result<(), StateError> {
     let name = path
         .file_name()
@@ -319,57 +318,63 @@ fn read_shard(fs: &dyn FileSystem, path: &Path, expected: Option<&str>) -> Resul
         return Err(StateError::shape(path, "has no platforms object"));
     };
     for (platform, tenants) in platforms {
-        if !crate::state::stores_ids(platform) {
-            return Err(StateError::new(
-                "deployment_state_platform",
-                format!(
-                    "{} names platform {}; only {} store external ids",
-                    path.display(),
-                    quote(platform),
-                    crate::state::state_platforms().join(", ")
-                ),
-                path,
-            ));
-        }
-        let Json::Object(tenants) = tenants else {
+        check_platform(path, platform, tenants)?;
+    }
+    Ok(())
+}
+
+/// One platform's entry of a shard: the tenants and their external ids.
+fn check_platform(path: &Path, platform: &str, tenants: &Json) -> Result<(), StateError> {
+    if !crate::state::stores_ids(platform) {
+        return Err(StateError::new(
+            "deployment_state_platform",
+            format!(
+                "{} names platform {}; only {} store external ids",
+                path.display(),
+                quote(platform),
+                crate::state::state_platforms().join(", ")
+            ),
+            path,
+        ));
+    }
+    let Json::Object(tenants) = tenants else {
+        return Err(StateError::shape(
+            path,
+            &format!("platforms.{platform} is not an object"),
+        ));
+    };
+    for (tenant, external_id) in tenants {
+        let Json::String(external_id) = external_id else {
             return Err(StateError::shape(
                 path,
-                &format!("platforms.{platform} is not an object"),
+                &format!(
+                    "platforms.{platform}.{tenant} is {}, not a string",
+                    json_kind(external_id)
+                ),
             ));
         };
-        for (tenant, external_id) in tenants {
-            let Json::String(external_id) = external_id else {
-                return Err(StateError::shape(
-                    path,
-                    &format!(
-                        "platforms.{platform}.{tenant} is {}, not a string",
-                        json_kind(external_id)
-                    ),
-                ));
-            };
-            if tenant.trim().is_empty() {
-                return Err(StateError::shape(
-                    path,
-                    &format!("platforms.{platform} has an empty tenant name"),
-                ));
-            }
-            if tenant != tenant.trim() {
-                return Err(StateError::shape(
-                    path,
-                    &format!(
-                        "platforms.{platform} tenant {} has surrounding whitespace; the key must \
-                         be the tenant name exactly ({})",
-                        quote(tenant),
-                        quote(tenant.trim())
-                    ),
-                ));
-            }
-            if let Some(problem) = external_id_problem(platform, external_id) {
-                return Err(StateError::shape(
-                    path,
-                    &format!("platforms.{platform}.{tenant}: {problem}"),
-                ));
-            }
+        if tenant.trim().is_empty() {
+            return Err(StateError::shape(
+                path,
+                &format!("platforms.{platform} has an empty tenant name"),
+            ));
+        }
+        if tenant != tenant.trim() {
+            return Err(StateError::shape(
+                path,
+                &format!(
+                    "platforms.{platform} tenant {} has surrounding whitespace; the key must \
+                     be the tenant name exactly ({})",
+                    quote(tenant),
+                    quote(tenant.trim())
+                ),
+            ));
+        }
+        if let Some(problem) = external_id_problem(platform, external_id) {
+            return Err(StateError::shape(
+                path,
+                &format!("platforms.{platform}.{tenant}: {problem}"),
+            ));
         }
     }
     Ok(())
@@ -578,5 +583,37 @@ mod tests {
     fn a_shard_stem_keeps_its_multi_byte_text() {
         assert_eq!(stem_of("é😀.json"), "é😀");
         assert_eq!(stem_of("é😀.JSON"), "é😀");
+    }
+
+    /// A directory named like a shard is no shard: `check_shard` passes it
+    /// over, as it does a missing one, rather than reading it as a file.
+    #[test]
+    fn a_folder_named_like_a_shard_is_not_read_as_one() {
+        let fs = MemoryFs::new();
+        fs.create_dir(deployment_state_dir(Path::new("/w")).join(format!("{UUID}.json")));
+        assert_eq!(check_shard(&fs, Path::new("/w"), UUID), Ok(()));
+    }
+
+    /// `scan` does not enter a linked folder: a shard behind a link is not
+    /// reported as stray, since the link's target is not the state folder.
+    #[cfg(unix)]
+    #[test]
+    fn scan_does_not_enter_a_linked_folder() {
+        use crate::fs::OsFs;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let states = deployment_state_dir(root);
+        std::fs::create_dir_all(&states).unwrap();
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("x.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, states.join("linked")).unwrap();
+        assert!(scan(&OsFs, root).is_empty());
+        // The same file in a real subfolder is entered, and is stray.
+        std::fs::create_dir_all(states.join("real")).unwrap();
+        std::fs::write(states.join("real/x.json"), "{}").unwrap();
+        let errors = scan(&OsFs, root);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].message.contains("is not directly in"));
     }
 }

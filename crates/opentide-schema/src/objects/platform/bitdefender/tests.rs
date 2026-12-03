@@ -175,8 +175,7 @@ fn omitted_status_is_the_missing_field_not_a_code() {
     assert_eq!(found, [("missing_field".to_owned(), path(&["status"]))]);
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn each_constraint_case() -> Vec<(&'static str, Json)> {
+fn rule_kind_and_target_cases() -> Vec<(&'static str, Json)> {
     let mut with_target = process();
     with_target["target"] = json!("flow");
     let mut bitbucket = process();
@@ -203,6 +202,11 @@ fn each_constraint_case() -> Vec<(&'static str, Json)> {
             block(&json!({"detection": bitbucket})),
         ),
         ("bitdefender_target", block(&json!({"detection": upper}))),
+    ]
+}
+
+fn criterion_cases() -> Vec<(&'static str, Json)> {
+    vec![
         (
             "bitdefender_criterion_shape",
             block(&json!({"detection": detection("process", &json!([
@@ -267,6 +271,11 @@ fn each_constraint_case() -> Vec<(&'static str, Json)> {
                 {"field": "Connection.SourcePort", "is": "443"}
             ]))})),
         ),
+    ]
+}
+
+fn criteria_combination_cases() -> Vec<(&'static str, Json)> {
+    vec![
         (
             "bitdefender_criteria_combination",
             block(&json!({"detection": detection("file", &json!([
@@ -300,6 +309,11 @@ fn each_constraint_case() -> Vec<(&'static str, Json)> {
                 "alert": "Suspicious download"
             }})),
         ),
+    ]
+}
+
+fn action_scope_targets_and_severity_cases() -> Vec<(&'static str, Json)> {
+    vec![
         (
             "bitdefender_action_scope",
             block(&json!({
@@ -341,6 +355,14 @@ fn each_constraint_case() -> Vec<(&'static str, Json)> {
             block(&json!({"detection": process(), "severity": "high"})),
         ),
     ]
+}
+
+fn each_constraint_case() -> Vec<(&'static str, Json)> {
+    let mut cases = rule_kind_and_target_cases();
+    cases.extend(criterion_cases());
+    cases.extend(criteria_combination_cases());
+    cases.extend(action_scope_targets_and_severity_cases());
+    cases
 }
 
 #[test]
@@ -417,10 +439,11 @@ fn unknown_keys_fail() {
     );
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn the_specification_1_1_rules() {
-    for (code, criteria, target, alert) in [
+/// A 1.1 specification rule's case: the code, criteria, target and alert it has.
+type SpecCase = (&'static str, Json, &'static str, Option<&'static str>);
+
+fn specification_1_1_cases() -> Vec<SpecCase> {
+    vec![
         (
             "bitdefender_criterion_relation",
             json!([
@@ -519,7 +542,12 @@ fn the_specification_1_1_rules() {
             "email",
             Some("x"),
         ),
-    ] {
+    ]
+}
+
+#[test]
+fn the_specification_1_1_rules() {
+    for (code, criteria, target, alert) in specification_1_1_cases() {
         let mut detection = detection(target, &criteria);
         if let Some(alert) = alert {
             detection["alert"] = json!(alert);

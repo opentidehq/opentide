@@ -681,7 +681,14 @@ impl Validation {
 /// more than there are items; `0` when it runs on one thread (one core, or
 /// at most one item).
 fn workers(items: usize) -> usize {
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    workers_on(
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+        items,
+    )
+}
+
+/// [`workers`] on a machine with `cores` cores.
+fn workers_on(cores: usize, items: usize) -> usize {
     if cores < 2 || items < 2 {
         0
     } else {
@@ -1438,7 +1445,6 @@ struct QueryJob {
 struct Prepared {
     started: Option<Instant>,
     checks: BTreeSet<Check>,
-    root: PathBuf,
     scope_full: bool,
     issues: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
@@ -1452,18 +1458,14 @@ struct Prepared {
 /// The checks of `validate` before the queries check, in the order they
 /// run; `None` when [`Options::stop`] said to stop. `release`: the index
 /// is released before [`finish`], so nothing prepared may need it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the run's phases in the order they run, read top to bottom"
-)]
 fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepared> {
     let started = clock_start();
     let fs = ws.fs().as_ref();
     let index = ws.index();
-    let root = ws.root().to_path_buf();
+    let root = ws.root();
     let default_selection = Selection::default();
     let selection = options.selection.unwrap_or(&default_selection);
-    let scope = Scope::narrow(fs, selection, &[root.clone(), ws.cwd().to_path_buf()]);
+    let scope = Scope::narrow(fs, selection, &[root.to_path_buf(), ws.cwd().to_path_buf()]);
     let checks: BTreeSet<Check> = match options.check {
         Some(check) => BTreeSet::from([check]),
         None => Check::DEFAULT
@@ -1471,7 +1473,16 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
             .filter(|check| *check != Check::Queries || options.queries != QueriesMode::Off)
             .collect(),
     };
-    let has = |check: Check| checks.contains(&check);
+    let run = Run {
+        ws,
+        options,
+        fs,
+        index,
+        root,
+        scope,
+        listed: ListedPaths::new(fs, ws.links()),
+        checks,
+    };
     let resolved = &ws.configuration().resolved;
 
     let mut graph = Graph::with_objects(
@@ -1481,34 +1492,9 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     );
     graph.graylog_tenants =
         opentide_schema::objects::platform::graylog::configured_tenants(resolved.get("platforms"));
-    let listed = ListedPaths::new(fs, ws.links());
-    let work: Vec<Subject<'_>> = index
-        .objects
-        .iter()
-        .filter(|(family, _)| opentide_schema::vocab::OBJECT_TYPES.contains(&family.as_str()))
-        .flat_map(|(_, objects)| objects.values())
-        .filter(|object| {
-            let resolve = || listed.resolve(&object.path);
-            if listed.keeps_name(&object.path) {
-                scope.includes_listed_object_with(
-                    &object.uuid,
-                    &object.family,
-                    &object.path,
-                    resolve,
-                )
-            } else {
-                scope.includes_object_with(&object.uuid, &object.family, &object.path, resolve)
-            }
-        })
-        .map(|object| Subject {
-            uuid: &object.uuid,
-            family: &object.family,
-            path: &object.path,
-            document: &object.document,
-        })
-        .collect();
+    let work = run.work();
     let object_workers = workers(work.len());
-    let id_workers = if has(Check::IdUniqueness) {
+    let id_workers = if run.has(Check::IdUniqueness) {
         workers(index.sources.len() + index.load_errors.len())
     } else {
         0
@@ -1517,262 +1503,25 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     let mut issues: Vec<Diagnostic> = Vec::new();
     let mut warnings: Vec<Diagnostic> = Vec::new();
 
-    let reads_files = has(Check::Schema) || has(Check::Queries);
-    let parse_issues: Vec<Diagnostic> = if reads_files {
-        index
-            .load_errors
-            .iter()
-            .filter(|error| {
-                scope.is_full()
-                    || (!scope.excludes_type(&error.family)
-                        && (!scope.has_targets()
-                            || scope
-                                .matches_file_with(&error.path, || listed.resolve(&error.path))))
-            })
-            .map(|error| {
-                Diagnostic::error(error.code, error.message())
-                    .object("", error.family.as_str())
-                    .file(&error.path)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let parse_issues = run.parse_issues();
     issues.extend(parse_issues.iter().cloned());
 
-    let object_checks = has(Check::UuidFormat) || has(Check::Schema);
-    let scoped_checks = object_checks || has(Check::Queries);
-    let missing = if scoped_checks {
-        scope.missing_file_targets(fs)
-    } else {
-        Vec::new()
-    };
-    if scope.has_filter() && scoped_checks && work.is_empty() && parse_issues.is_empty() {
-        issues.extend(missing.iter().map(|target| file_not_found(target)));
-        if scope.selects_beyond(&missing) {
-            issues.push(
-                Diagnostic::error(
-                    "scope_no_match",
-                    "No objects matched the validation scope (check --file, --uuid, --type)",
-                )
-                .with("targets", scope.targets())
-                .with("object_types", scope.object_types()),
-            );
-        }
-    } else if scoped_checks && scope.has_file_targets() {
-        let selected: Vec<&Path> = work
-            .iter()
-            .map(|subject| subject.path)
-            .chain(
-                parse_issues
-                    .iter()
-                    .filter_map(|issue| issue.file_path.as_deref()),
-            )
-            .collect();
-        for target in scope.unmatched_file_targets(fs, &selected) {
-            if missing.contains(&target) {
-                issues.push(file_not_found(&target));
-                continue;
-            }
-            issues.push(
-                Diagnostic::error(
-                    "scope_no_match",
-                    format!(
-                        "--file {} matched no object, so it was not validated",
-                        opentide_schema::vocab::quote(&target)
-                    ),
-                )
-                .with("targets", vec![target])
-                .with("object_types", Vec::<String>::new()),
-            );
-        }
-    }
+    let object_checks = run.has(Check::UuidFormat) || run.has(Check::Schema);
+    run.scope_issues(&work, &parse_issues, &mut issues);
 
-    if has(Check::IdUniqueness) {
-        issues.extend(id_uniqueness(index, &scope, ws));
+    if run.has(Check::IdUniqueness) {
+        issues.extend(id_uniqueness(index, &run.scope, ws));
     }
-
-    if has(Check::Cve)
-        && let Some(lookup) = options.cve_check
-    {
-        for threat in index.family("threat") {
-            if !scope.includes_object_with(&threat.uuid, &threat.family, &threat.path, || {
-                listed.resolve(&threat.path)
-            }) {
-                continue;
-            }
-            for diagnostic in cve_findings(threat, lookup) {
-                if diagnostic.is_error() {
-                    issues.push(diagnostic);
-                } else {
-                    warnings.push(diagnostic);
-                }
-            }
-        }
-    }
-
-    for nested in &index.nested {
-        if !scope.is_full() {
-            if scope.excludes_type(&nested.family) {
-                continue;
-            }
-            if scope.has_file_targets() && !scope.matches_file(fs, &nested.path) {
-                continue;
-            }
-            if !scope.has_file_targets() && scope.object_types().is_empty() {
-                continue;
-            }
-        }
-        let shown = annotate::relative_path(fs, &nested.path, &root);
-        let folder = annotate::relative_path(fs, &nested.folder, &root);
-        warnings.push(
-            Diagnostic::warning("nested_object_file", nested_message(&shown, &folder))
-                .object("", nested.family.as_str())
-                .file(&nested.path),
-        );
-    }
-
-    if has(Check::SharingConfig) {
-        for finding in sharing_findings(ws) {
-            // `_sharing_config_issues`: no object type.
-            let diagnostic = configuration_diagnostic(finding).object("", "");
-            if diagnostic.is_error() {
-                issues.push(diagnostic);
-            } else {
-                warnings.push(diagnostic);
-            }
-        }
-    }
-
-    if has(Check::Configuration) && (scope.is_full() || checks.len() == 1) {
-        for finding in resolved.issues() {
-            let mut diagnostic = configuration_diagnostic(finding);
-            // A finding names its file by key (`deployment.toml`): point it at
-            // the workspace's own file, when there is one, so it has a path
-            // and, from the key's position in it, a line and column (#1659).
-            if diagnostic.file_path.is_none()
-                && let Some(key) = diagnostic
-                    .context
-                    .get("file")
-                    .and_then(ContextValue::as_str)
-            {
-                let file = root.join(".opentide/configurations").join(key);
-                if fs.is_file(&file) {
-                    diagnostic.file_path = Some(file);
-                }
-            }
-            if diagnostic.is_error() {
-                issues.push(diagnostic);
-            } else {
-                warnings.push(diagnostic);
-            }
-        }
-    }
+    run.cve_findings(&mut issues, &mut warnings);
+    run.nested_warnings(&mut warnings);
+    run.sharing_findings(&mut issues, &mut warnings);
+    run.configuration_findings(&mut issues, &mut warnings);
 
     if object_checks {
-        if has(Check::Schema) && work.iter().any(|subject| subject.family == "rule") {
-            let (enabled, misspelled) = enabled_platforms(resolved.get("platforms"));
-            graph.enabled = Some(enabled);
-            for platform in misspelled.keys() {
-                let file = root
-                    .join(".opentide/configurations/platforms")
-                    .join(format!("{platform}.toml"));
-                let shown = if fs.is_file(&file) {
-                    annotate::relative_path(fs, &file, &root)
-                } else {
-                    format!(".opentide/configurations/platforms/{platform}.toml")
-                };
-                graph.platform_files.insert(platform.clone(), shown);
-            }
-            graph.misspelled_enabled = misspelled;
-        }
-        let checks = ObjectChecks {
-            uuid_format: has(Check::UuidFormat),
-            schema: has(Check::Schema),
-            check_shard: !scope.is_full(),
-        };
-        let found: Vec<objects::Found> = match (options.memo, options.stop) {
-            (Some(memo), Some(stop)) => {
-                check_in_batches(&work, memo, stop, &graph, checks, fs, &root)?
-            }
-            _ => work
-                .par_iter()
-                .map(|subject| objects::check_object(subject, &graph, checks, fs, &root))
-                .collect(),
-        };
-        for one in found {
-            issues.extend(one.issues);
-            warnings.extend(one.warnings);
-        }
-        if checks.schema
-            && let Some(plugins) = options.platform_configurations
-        {
-            plugin_blocks(plugins, &work, &mut issues, &mut warnings);
-        }
-        // The rules grouped by name are the workspace's: made on the first
-        // run that checks a rule, and kept (`Workspace::name_groups`).
-        // The rules in scope that a later file with their UUID displaced
-        // count as checked (#2317).
-        let displaced: Vec<&std::sync::Arc<opentide_schema::node::Document>> = index
-            .duplicates
-            .iter()
-            .filter(|duplicate| {
-                duplicate.family == "rule"
-                    && scope.includes_object_with(
-                        &duplicate.uuid,
-                        &duplicate.family,
-                        &duplicate.path,
-                        || listed.resolve(&duplicate.path),
-                    )
-            })
-            .map(|duplicate| &duplicate.document)
-            .collect();
-        if checks.schema
-            && (!displaced.is_empty() || work.iter().any(|subject| subject.family == "rule"))
-        {
-            let groups = ws.name_groups();
-            warnings.extend(title_duplicates(index, groups, &work));
-            issues.extend(exabeam_names(index, groups, &work, &displaced));
-            issues.extend(name_duplicates(index, groups, &work));
-        }
-        // Every file that writes an invalid UUID is reported, also one whose
-        // object a later file with the same UUID displaced (KG-04).
-        if checks.uuid_format {
-            let uuid_only = ObjectChecks {
-                uuid_format: true,
-                schema: false,
-                check_shard: false,
-            };
-            for duplicate in &index.duplicates {
-                if !scope.includes_object_with(
-                    &duplicate.uuid,
-                    &duplicate.family,
-                    &duplicate.path,
-                    || listed.resolve(&duplicate.path),
-                ) {
-                    continue;
-                }
-                let subject = Subject {
-                    uuid: &duplicate.uuid,
-                    family: &duplicate.family,
-                    path: &duplicate.path,
-                    document: &duplicate.document,
-                };
-                issues.extend(objects::check_object(&subject, &graph, uuid_only, fs, &root).issues);
-            }
-        }
-        // What a deploy would compile must compile (#660), checked only once
-        // nothing else failed: a malformed rule, or one naming an object
-        // that failed to load, is reported once, for its cause (KG-10).
-        if let (Some(compile), Some(enabled)) = (options.compile_check, graph.enabled.as_ref())
-            && !enabled.is_empty()
-            && issues.is_empty()
-        {
-            issues.extend(compile_findings(ws, compile, &work, enabled));
-        }
+        run.object_findings(&work, &mut graph, &mut issues, &mut warnings)?;
     }
     let stats = Stats {
-        objects_checked: if object_checks || has(Check::Queries) {
+        objects_checked: if object_checks || run.has(Check::Queries) {
             work.len()
         } else {
             0
@@ -1784,41 +1533,16 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
         queries_checked: None,
         wall_ms: 0.0,
     };
-    // The documents annotation reads, once the index is released: those of
-    // the files with a finding so far. The queries check adds only findings
-    // the engine placed, which annotation leaves as they are, and the state
-    // scan files no object.
-    let documents = release.then(|| {
-        let named: BTreeSet<&Path> = issues
-            .iter()
-            .chain(&warnings)
-            .filter_map(|issue| issue.file_path.as_deref())
-            .collect();
-        annotate::documents(index, &|path| named.contains(path))
-    });
-    let queries = if has(Check::Queries) && options.query_check.is_some() {
-        work.iter()
-            .map(|subject| QueryJob {
-                path: subject.path.to_path_buf(),
-                uuid: subject.uuid.to_owned(),
-                family: subject.family.to_owned(),
-                text: match &documents {
-                    // A document kept for annotation stays: its text is shared.
-                    Some(kept) if !kept.contains_key(subject.path) => {
-                        QueryText::Owned(subject.document.source().to_owned())
-                    }
-                    _ => QueryText::Shared(Arc::clone(subject.document)),
-                },
-            })
-            .collect()
+    let documents = release.then(|| released_documents(index, &issues, &warnings));
+    let queries = if run.has(Check::Queries) && options.query_check.is_some() {
+        query_jobs(&work, documents.as_ref())
     } else {
         Vec::new()
     };
     Some(Prepared {
         started,
-        checks,
-        root,
-        scope_full: scope.is_full(),
+        scope_full: run.scope.is_full(),
+        checks: run.checks,
         issues,
         warnings,
         stats,
@@ -1827,8 +1551,48 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     })
 }
 
-/// The queries check over `queries`: its findings join `issues` and
-/// `warnings`, as `validate` reports them; how many queries it checked.
+/// The documents annotation reads once the index is released: those of the
+/// files with a finding so far. The queries check adds only findings the
+/// engine placed, which annotation leaves as they are, and the state scan
+/// files no object.
+fn released_documents(
+    index: &Index,
+    issues: &[Diagnostic],
+    warnings: &[Diagnostic],
+) -> HashMap<PathBuf, Option<Arc<Document>>> {
+    let named: BTreeSet<&Path> = issues
+        .iter()
+        .chain(warnings)
+        .filter_map(|issue| issue.file_path.as_deref())
+        .collect();
+    annotate::documents(index, &|path| named.contains(path))
+}
+
+/// What the queries check reads of each of `work`'s objects: a document kept
+/// for annotation, or every one when the index stays, is shared; the text of
+/// any other is copied, so the index can be released.
+fn query_jobs(
+    work: &[Subject<'_>],
+    kept: Option<&HashMap<PathBuf, Option<Arc<Document>>>>,
+) -> Vec<QueryJob> {
+    work.iter()
+        .map(|subject| QueryJob {
+            path: subject.path.to_path_buf(),
+            uuid: subject.uuid.to_owned(),
+            family: subject.family.to_owned(),
+            text: match kept {
+                Some(kept) if !kept.contains_key(subject.path) => {
+                    QueryText::Owned(subject.document.source().to_owned())
+                }
+                _ => QueryText::Shared(Arc::clone(subject.document)),
+            },
+        })
+        .collect()
+}
+
+/// The queries check over `queries`, by the engine the host brings: its
+/// findings join `issues` and `warnings`, as `validate` reports them; how
+/// many queries it checked.
 fn check_queries(
     ws: &Workspace,
     options: &Options<'_>,
@@ -1877,7 +1641,6 @@ fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validati
     let Prepared {
         started,
         checks,
-        root,
         scope_full,
         mut issues,
         mut warnings,
@@ -1886,13 +1649,13 @@ fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validati
         documents,
     } = prepared;
     let fs = ws.fs().as_ref();
-    let has = |check: Check| checks.contains(&check);
-    if has(Check::Queries) {
+    let root = ws.root();
+    if checks.contains(&Check::Queries) {
         stats.queries_checked = check_queries(ws, options, &queries, &mut issues, &mut warnings);
     }
 
-    if has(Check::Schema) && scope_full {
-        issues.extend(state_issues(fs, &root));
+    if checks.contains(&Check::Schema) && scope_full {
+        issues.extend(state_issues(fs, root));
     }
 
     issues.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
@@ -1900,18 +1663,401 @@ fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validati
         Some(documents) => annotate::Sources::with_documents(fs, documents),
         None => annotate::Sources::new(fs, ws.index()),
     };
-    annotate::annotate(&mut issues, &mut sources, &root);
-    annotate::annotate(&mut warnings, &mut sources, &root);
+    annotate::annotate(&mut issues, &mut sources, root);
+    annotate::annotate(&mut warnings, &mut sources, root);
     stats.wall_ms = started.map_or(0.0, |started| {
         (started.elapsed().as_secs_f64() * 100_000.0).round() / 100.0
     });
+    validation(
+        options,
+        &checks,
+        fs,
+        Report {
+            ok: issues.is_empty(),
+            issues,
+            warnings,
+            stats,
+        },
+    )
+}
 
-    let report = Report {
-        ok: issues.is_empty(),
-        issues,
-        warnings,
-        stats,
-    };
+/// What one [`validate_resumable`] run reads from.
+struct Run<'a> {
+    ws: &'a Workspace,
+    options: &'a Options<'a>,
+    fs: &'a dyn FileSystem,
+    index: &'a Index,
+    root: &'a Path,
+    scope: Scope,
+    listed: ListedPaths<'a>,
+    checks: BTreeSet<Check>,
+}
+
+impl<'a> Run<'a> {
+    fn has(&self, check: Check) -> bool {
+        self.checks.contains(&check)
+    }
+
+    /// The objects the scope selects.
+    fn work(&self) -> Vec<Subject<'a>> {
+        let (index, listed, scope) = (self.index, &self.listed, &self.scope);
+        index
+            .objects
+            .iter()
+            .filter(|(family, _)| opentide_schema::vocab::OBJECT_TYPES.contains(&family.as_str()))
+            .flat_map(|(_, objects)| objects.values())
+            .filter(|object| {
+                let resolve = || listed.resolve(&object.path);
+                if listed.keeps_name(&object.path) {
+                    scope.includes_listed_object_with(
+                        &object.uuid,
+                        &object.family,
+                        &object.path,
+                        resolve,
+                    )
+                } else {
+                    scope.includes_object_with(&object.uuid, &object.family, &object.path, resolve)
+                }
+            })
+            .map(|object| Subject {
+                uuid: &object.uuid,
+                family: &object.family,
+                path: &object.path,
+                document: &object.document,
+            })
+            .collect()
+    }
+
+    /// The files that did not load, in scope, as findings.
+    fn parse_issues(&self) -> Vec<Diagnostic> {
+        let (index, listed, scope) = (self.index, &self.listed, &self.scope);
+        let reads_files = self.has(Check::Schema) || self.has(Check::Queries);
+        if !reads_files {
+            return Vec::new();
+        }
+        index
+            .load_errors
+            .iter()
+            .filter(|error| {
+                scope.is_full()
+                    || (!scope.excludes_type(&error.family)
+                        && (!scope.has_targets()
+                            || scope
+                                .matches_file_with(&error.path, || listed.resolve(&error.path))))
+            })
+            .map(|error| {
+                Diagnostic::error(error.code, error.message())
+                    .object("", error.family.as_str())
+                    .file(&error.path)
+            })
+            .collect()
+    }
+
+    /// The findings of a scope that selects nothing, or a `--file` that
+    /// matched no object.
+    fn scope_issues(
+        &self,
+        work: &[Subject<'_>],
+        parse_issues: &[Diagnostic],
+        issues: &mut Vec<Diagnostic>,
+    ) {
+        let (fs, scope) = (self.fs, &self.scope);
+        let object_checks = self.has(Check::UuidFormat) || self.has(Check::Schema);
+        let scoped_checks = object_checks || self.has(Check::Queries);
+        let missing = if scoped_checks {
+            scope.missing_file_targets(fs)
+        } else {
+            Vec::new()
+        };
+        if scope.has_filter() && scoped_checks && work.is_empty() && parse_issues.is_empty() {
+            issues.extend(missing.iter().map(|target| file_not_found(target)));
+            if scope.selects_beyond(&missing) {
+                issues.push(
+                    Diagnostic::error(
+                        "scope_no_match",
+                        "No objects matched the validation scope (check --file, --uuid, --type)",
+                    )
+                    .with("targets", scope.targets())
+                    .with("object_types", scope.object_types()),
+                );
+            }
+        } else if scoped_checks && scope.has_file_targets() {
+            let selected: Vec<&Path> = work
+                .iter()
+                .map(|subject| subject.path)
+                .chain(
+                    parse_issues
+                        .iter()
+                        .filter_map(|issue| issue.file_path.as_deref()),
+                )
+                .collect();
+            for target in scope.unmatched_file_targets(fs, &selected) {
+                if missing.contains(&target) {
+                    issues.push(file_not_found(&target));
+                    continue;
+                }
+                issues.push(
+                    Diagnostic::error(
+                        "scope_no_match",
+                        format!(
+                            "--file {} matched no object, so it was not validated",
+                            opentide_schema::vocab::quote(&target)
+                        ),
+                    )
+                    .with("targets", vec![target])
+                    .with("object_types", Vec::<String>::new()),
+                );
+            }
+        }
+    }
+
+    /// The `cve` check: the CVE ids of the threats in scope.
+    fn cve_findings(&self, issues: &mut Vec<Diagnostic>, warnings: &mut Vec<Diagnostic>) {
+        if !self.has(Check::Cve) {
+            return;
+        }
+        let Some(lookup) = self.options.cve_check else {
+            return;
+        };
+        for threat in self.index.family("threat") {
+            if !self
+                .scope
+                .includes_object_with(&threat.uuid, &threat.family, &threat.path, || {
+                    self.listed.resolve(&threat.path)
+                })
+            {
+                continue;
+            }
+            for diagnostic in cve_findings(threat, lookup) {
+                if diagnostic.is_error() {
+                    issues.push(diagnostic);
+                } else {
+                    warnings.push(diagnostic);
+                }
+            }
+        }
+    }
+
+    /// A warning for each YAML file in a subfolder of an object folder.
+    fn nested_warnings(&self, warnings: &mut Vec<Diagnostic>) {
+        let (fs, scope) = (self.fs, &self.scope);
+        for nested in &self.index.nested {
+            if !scope.is_full() {
+                if scope.excludes_type(&nested.family) {
+                    continue;
+                }
+                if scope.has_file_targets() && !scope.matches_file(fs, &nested.path) {
+                    continue;
+                }
+                if !scope.has_file_targets() && scope.object_types().is_empty() {
+                    continue;
+                }
+            }
+            let shown = annotate::relative_path(fs, &nested.path, self.root);
+            let folder = annotate::relative_path(fs, &nested.folder, self.root);
+            warnings.push(
+                Diagnostic::warning("nested_object_file", nested_message(&shown, &folder))
+                    .object("", nested.family.as_str())
+                    .file(&nested.path),
+            );
+        }
+    }
+
+    /// The `sharing-config` check.
+    fn sharing_findings(&self, issues: &mut Vec<Diagnostic>, warnings: &mut Vec<Diagnostic>) {
+        if !self.has(Check::SharingConfig) {
+            return;
+        }
+        for finding in sharing_findings(self.ws) {
+            // `_sharing_config_issues`: no object type.
+            let diagnostic = configuration_diagnostic(finding).object("", "");
+            if diagnostic.is_error() {
+                issues.push(diagnostic);
+            } else {
+                warnings.push(diagnostic);
+            }
+        }
+    }
+
+    /// The `configuration` check.
+    fn configuration_findings(&self, issues: &mut Vec<Diagnostic>, warnings: &mut Vec<Diagnostic>) {
+        if !(self.has(Check::Configuration) && (self.scope.is_full() || self.checks.len() == 1)) {
+            return;
+        }
+        let (fs, root) = (self.fs, self.root);
+        for finding in self.ws.configuration().resolved.issues() {
+            let mut diagnostic = configuration_diagnostic(finding);
+            // A finding names its file by key (`deployment.toml`): point it at
+            // the workspace's own file, when there is one, so it has a path
+            // and, from the key's position in it, a line and column (#1659).
+            if diagnostic.file_path.is_none()
+                && let Some(key) = diagnostic
+                    .context
+                    .get("file")
+                    .and_then(ContextValue::as_str)
+            {
+                let file = root.join(".opentide/configurations").join(key);
+                if fs.is_file(&file) {
+                    diagnostic.file_path = Some(file);
+                }
+            }
+            if diagnostic.is_error() {
+                issues.push(diagnostic);
+            } else {
+                warnings.push(diagnostic);
+            }
+        }
+    }
+
+    /// The platforms the workspace enables, for the rules' checks, and the
+    /// files that misspell them.
+    fn enable_platforms(&self, graph: &mut Graph<'_>, work: &[Subject<'_>]) {
+        if !(self.has(Check::Schema) && work.iter().any(|subject| subject.family == "rule")) {
+            return;
+        }
+        let (fs, root) = (self.fs, self.root);
+        let (enabled, misspelled) =
+            enabled_platforms(self.ws.configuration().resolved.get("platforms"));
+        graph.enabled = Some(enabled);
+        for platform in misspelled.keys() {
+            let file = root
+                .join(".opentide/configurations/platforms")
+                .join(format!("{platform}.toml"));
+            let shown = if fs.is_file(&file) {
+                annotate::relative_path(fs, &file, root)
+            } else {
+                format!(".opentide/configurations/platforms/{platform}.toml")
+            };
+            graph.platform_files.insert(platform.clone(), shown);
+        }
+        graph.misspelled_enabled = misspelled;
+    }
+
+    /// The `uuid-format` and `schema` checks, and what follows from them.
+    /// `None` when the run was asked to stop.
+    fn object_findings(
+        &self,
+        work: &[Subject<'_>],
+        graph: &mut Graph<'_>,
+        issues: &mut Vec<Diagnostic>,
+        warnings: &mut Vec<Diagnostic>,
+    ) -> Option<()> {
+        let (options, fs, root) = (self.options, self.fs, self.root);
+        self.enable_platforms(graph, work);
+        let checks = ObjectChecks {
+            uuid_format: self.has(Check::UuidFormat),
+            schema: self.has(Check::Schema),
+            check_shard: !self.scope.is_full(),
+        };
+        let found: Vec<objects::Found> = match (options.memo, options.stop) {
+            (Some(memo), Some(stop)) => {
+                check_in_batches(work, memo, stop, graph, checks, fs, root)?
+            }
+            _ => work
+                .par_iter()
+                .map(|subject| objects::check_object(subject, graph, checks, fs, root))
+                .collect(),
+        };
+        for one in found {
+            issues.extend(one.issues);
+            warnings.extend(one.warnings);
+        }
+        if checks.schema
+            && let Some(plugins) = options.platform_configurations
+        {
+            plugin_blocks(plugins, work, issues, warnings);
+        }
+        if checks.schema {
+            self.name_findings(work, issues, warnings);
+        }
+        // Every file that writes an invalid UUID is reported, also one whose
+        // object a later file with the same UUID displaced (KG-04).
+        if checks.uuid_format {
+            self.displaced_uuid_issues(graph, issues);
+        }
+        // What a deploy would compile must compile (#660), checked only once
+        // nothing else failed: a malformed rule, or one naming an object
+        // that failed to load, is reported once, for its cause (KG-10).
+        if let (Some(compile), Some(enabled)) = (options.compile_check, graph.enabled.as_ref())
+            && !enabled.is_empty()
+            && issues.is_empty()
+        {
+            issues.extend(compile_findings(self.ws, compile, work, enabled));
+        }
+        Some(())
+    }
+
+    /// The rules that share a name or a title.
+    fn name_findings(
+        &self,
+        work: &[Subject<'_>],
+        issues: &mut Vec<Diagnostic>,
+        warnings: &mut Vec<Diagnostic>,
+    ) {
+        let (index, listed, scope) = (self.index, &self.listed, &self.scope);
+        // The rules grouped by name are the workspace's: made on the first
+        // run that checks a rule, and kept (`Workspace::name_groups`).
+        // The rules in scope that a later file with their UUID displaced
+        // count as checked (#2317).
+        let displaced: Vec<&std::sync::Arc<opentide_schema::node::Document>> = index
+            .duplicates
+            .iter()
+            .filter(|duplicate| {
+                duplicate.family == "rule"
+                    && scope.includes_object_with(
+                        &duplicate.uuid,
+                        &duplicate.family,
+                        &duplicate.path,
+                        || listed.resolve(&duplicate.path),
+                    )
+            })
+            .map(|duplicate| &duplicate.document)
+            .collect();
+        if !displaced.is_empty() || work.iter().any(|subject| subject.family == "rule") {
+            let groups = self.ws.name_groups();
+            warnings.extend(title_duplicates(index, groups, work));
+            issues.extend(exabeam_names(index, groups, work, &displaced));
+            issues.extend(name_duplicates(index, groups, work));
+        }
+    }
+
+    /// The UUID-format findings of the files an object with the same UUID
+    /// displaced.
+    fn displaced_uuid_issues(&self, graph: &Graph<'_>, issues: &mut Vec<Diagnostic>) {
+        let uuid_only = ObjectChecks {
+            uuid_format: true,
+            schema: false,
+            check_shard: false,
+        };
+        for duplicate in &self.index.duplicates {
+            if !self.scope.includes_object_with(
+                &duplicate.uuid,
+                &duplicate.family,
+                &duplicate.path,
+                || self.listed.resolve(&duplicate.path),
+            ) {
+                continue;
+            }
+            let subject = Subject {
+                uuid: &duplicate.uuid,
+                family: &duplicate.family,
+                path: &duplicate.path,
+                document: &duplicate.document,
+            };
+            issues.extend(
+                objects::check_object(&subject, graph, uuid_only, self.fs, self.root).issues,
+            );
+        }
+    }
+}
+
+/// The report as the validation a run returns.
+fn validation(
+    options: &Options<'_>,
+    checks: &BTreeSet<Check>,
+    fs: &dyn FileSystem,
+    report: Report,
+) -> Validation {
     let check_list: Vec<(Check, &'static str)> = match options.check {
         Some(check) => vec![check],
         None => Check::DEFAULT
@@ -2383,6 +2529,30 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_phase_runs_on_one_thread_per_core_but_never_more_than_it_has_items() {
+        // (cores, items, workers): 0 means the phase runs on one thread.
+        for (cores, items, expected) in [
+            (1, 100, 0),
+            (2, 0, 0),
+            (2, 1, 0),
+            (2, 2, 2),
+            (2, 100, 2),
+            (8, 2, 2),
+            (8, 5, 5),
+            (8, 8, 8),
+            (8, 100, 8),
+        ] {
+            assert_eq!(
+                workers_on(cores, items),
+                expected,
+                "{cores} cores, {items} items"
+            );
+        }
+        let here = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        assert_eq!(workers(1_000), workers_on(here, 1_000));
+    }
+
     use super::*;
 
     /// #1950: `model_codes` reads a coded model's codes from the finding's
@@ -2589,6 +2759,333 @@ mod tests {
         assert_eq!(work.1, 2, "the duplicate's name and its original's");
     }
 
+    /// The workspace and the edits of the keystroke test below.
+    mod keystroke {
+        use std::sync::Arc;
+
+        use super::*;
+        use crate::fs::{FileSystem, MemoryFs};
+        use crate::root::RootOptions;
+        use crate::workspace::{Change, Invalidation, Options as WorkspaceOptions, Workspace};
+
+        const KEY_RULES: usize = 40;
+        const KEY_OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
+        const KEY_BLOCKS: &str = "  graylog:\n    enabled: true\n  exabeam:\n    enabled: true\n  \
+                                  google_secops:\n    enabled: true\n";
+
+        type Found = (Vec<Diagnostic>, Vec<Diagnostic>);
+
+        fn key_rule_with(i: usize, name: &str, blocks: &str) -> String {
+            format!(
+                "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{i:012}\n  \
+                 schema: rule::1.1\ndescription: typed\nconfigurations:\n{blocks}"
+            )
+        }
+
+        fn key_rule(i: usize) -> String {
+            // The open rule's Graylog title is `7`; rule 3's name is the number 7.
+            let r0_blocks = KEY_BLOCKS.replace(
+                "  graylog:\n    enabled: true\n",
+                "  graylog:\n    enabled: true\n    name: \"7\"\n",
+            );
+            match i {
+                0 => key_rule_with(0, "Règle é😀 0", &r0_blocks),
+                3 => key_rule_with(3, "7", KEY_BLOCKS),
+                _ => key_rule_with(i, &format!("Règle é😀 {i}"), KEY_BLOCKS),
+            }
+        }
+
+        fn key_path(i: usize) -> String {
+            format!("/ws/objects/rules/r{i}.yaml")
+        }
+
+        fn key_write(i: usize, text: String) -> (Vec<(String, Option<String>)>, Vec<Change>) {
+            (
+                vec![(key_path(i), Some(text))],
+                vec![Change::changed(key_path(i))],
+            )
+        }
+
+        fn key_codes(found: &Found) -> BTreeSet<String> {
+            found
+                .0
+                .iter()
+                .chain(&found.1)
+                .map(|d| d.code.clone())
+                .filter(|code| code.contains("duplicate"))
+                .collect()
+        }
+
+        fn key_set(names: &[&str]) -> BTreeSet<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        }
+
+        fn key_options() -> WorkspaceOptions {
+            WorkspaceOptions {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            }
+        }
+
+        /// A kept workspace over a file system the test edits.
+        struct Keystroke {
+            fs: Arc<MemoryFs>,
+            ws: Workspace,
+            selection: Selection,
+        }
+
+        impl Keystroke {
+            fn open() -> Self {
+                let fs = Arc::new(MemoryFs::new());
+                fs.create_dir("/ws/.opentide/configurations");
+                fs.write("/ws/objects/objectives/o.yaml", KEY_OBJECTIVE);
+                for i in 0..KEY_RULES {
+                    fs.write(key_path(i), key_rule(i));
+                }
+                let ws =
+                    Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, key_options()).unwrap();
+                Self {
+                    fs,
+                    ws,
+                    selection: Selection {
+                        files: vec![key_path(0)],
+                        ..Selection::default()
+                    },
+                }
+            }
+
+            fn narrowed(&self, ws: &Workspace) -> Found {
+                let run = validate(
+                    ws,
+                    &Options {
+                        selection: Some(&self.selection),
+                        ..Options::default()
+                    },
+                );
+                (run.report.issues, run.report.warnings)
+            }
+
+            fn fresh(&self) -> Workspace {
+                Workspace::open(Arc::clone(&self.fs) as Arc<dyn FileSystem>, key_options()).unwrap()
+            }
+
+            /// The rules the cross-rule checks looked at, each rule grouped and
+            /// each one asked about counting one.
+            fn counted(&self, ws: &Workspace) -> (Found, usize) {
+                let before = CROSS_RULE_STEPS.get();
+                let found = self.narrowed(ws);
+                (found, CROSS_RULE_STEPS.get() - before)
+            }
+
+            /// Each edit is checked against a fresh workspace; it returns the
+            /// invalidation, what the open rule reports, and the steps.
+            fn edit(
+                &mut self,
+                what: &str,
+                writes: &[(String, Option<String>)],
+                changes: &[Change],
+            ) -> (Invalidation, Found, usize) {
+                for (path, text) in writes {
+                    match text {
+                        Some(text) => self.fs.write(path, text.clone()),
+                        None => assert!(self.fs.remove(path), "{path}"),
+                    }
+                }
+                let done: Invalidation = self.ws.invalidate(changes).unwrap();
+                let (found, steps) = self.counted(&self.ws);
+                let fresh = self.fresh();
+                assert_eq!(found, self.narrowed(&fresh), "{what}");
+                assert!(
+                    self.ws.name_groups() == fresh.name_groups(),
+                    "{what}: the groups are stale"
+                );
+                (done, found, steps)
+            }
+        }
+
+        fn keystrokes(k: &mut Keystroke) {
+            // Keystrokes in the open rule and in another: one step per check.
+            let (writes, changes) = key_write(0, key_rule(0).replace("typed", "typed é"));
+            let (_, found, steps) = k.edit("a keystroke in the open rule", &writes, &changes);
+            assert_eq!(
+                (steps, key_codes(&found)),
+                (3, key_set(&[])),
+                "a keystroke in the open rule"
+            );
+            let (writes, changes) = key_write(1, key_rule(1).replace("typed", "typed é"));
+            let (done, _, steps) = k.edit("a keystroke in another rule", &writes, &changes);
+            assert_eq!(steps, 3, "a keystroke in another rule");
+            assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+        }
+
+        fn renames(k: &mut Keystroke) {
+            // Another rule renamed to the open rule's name: Exabeam's and Google
+            // SecOps' names, which fall back on it, are the open rule's.
+            let (writes, changes) = key_write(1, key_rule_with(1, "Règle é😀 0", KEY_BLOCKS));
+            let (_, found, steps) = k.edit("a rename", &writes, &changes);
+            assert!(steps > 2 * KEY_RULES, "a rename groups the rules again");
+            assert_eq!(
+                key_codes(&found),
+                key_set(&["exabeam_name_duplicate", "google_secops_name_duplicate"])
+            );
+            let (writes, changes) = key_write(1, key_rule(1));
+            let (_, found, _) = k.edit("the rename undone", &writes, &changes);
+            assert_eq!(key_codes(&found), key_set(&[]));
+        }
+
+        fn platform_blocks(k: &mut Keystroke) {
+            // A platform block: rule 2's Exabeam name, then its Google SecOps
+            // name, then its Graylog block turned off and on.
+            let exabeam = KEY_BLOCKS.replace(
+                "  exabeam:\n    enabled: true\n",
+                "  exabeam:\n    enabled: true\n    name: RÈGLE É😀 0\n",
+            );
+            let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &exabeam));
+            let (done, found, _) = k.edit("an Exabeam name", &writes, &changes);
+            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert_eq!(key_codes(&found), key_set(&["exabeam_name_duplicate"]));
+            let google = KEY_BLOCKS.replace(
+                "  google_secops:\n    enabled: true\n",
+                "  google_secops:\n    enabled: true\n    name: r_gle_0\n",
+            );
+            let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &google));
+            let (_, found, _) = k.edit("a Google SecOps name", &writes, &changes);
+            assert_eq!(
+                key_codes(&found),
+                key_set(&["google_secops_name_duplicate"])
+            );
+            let graylog = |enabled: bool| {
+                KEY_BLOCKS.replace(
+                    "  graylog:\n    enabled: true\n",
+                    &format!("  graylog:\n    enabled: {enabled}\n    name: \"7\"\n"),
+                )
+            };
+            let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &graylog(true)));
+            let (_, found, _) = k.edit("a Graylog title", &writes, &changes);
+            assert_eq!(key_codes(&found), key_set(&["graylog_title_duplicate"]));
+            let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &graylog(false)));
+            let (_, found, _) = k.edit("a Graylog block turned off", &writes, &changes);
+            assert_eq!(key_codes(&found), key_set(&[]));
+        }
+
+        fn text_names(k: &mut Keystroke) {
+            // Rule 3's name, the number 7, becomes the text "7": it is the
+            // fallback of its Graylog title, which is now the open rule's. Its
+            // name is written `7` either way, and its blocks are the same.
+            let (writes, changes) = key_write(3, key_rule_with(3, "\"7\"", KEY_BLOCKS));
+            let (done, found, _) = k.edit("a name that becomes text", &writes, &changes);
+            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert_eq!(key_codes(&found), key_set(&["graylog_title_duplicate"]));
+            let (writes, changes) = key_write(3, key_rule(3));
+            k.edit("the name a number again", &writes, &changes);
+        }
+
+        fn uuids_and_yaml(k: &mut Keystroke) {
+            // UUIDs: rule 1 takes another, then the open rule's, then its own.
+            let uuid =
+                |text: String, to: &str| text.replace("00000000-0000-4000-8003-000000000001", to);
+            let (writes, changes) =
+                key_write(1, uuid(key_rule(1), "00000000-0000-4000-8003-000000009999"));
+            k.edit("another UUID", &writes, &changes);
+            let (writes, changes) =
+                key_write(1, uuid(key_rule(1), "00000000-0000-4000-8003-000000000000"));
+            let (_, found, _) = k.edit("the open rule's UUID", &writes, &changes);
+            assert!(key_codes(&found).contains("duplicate_id"), "{found:#?}");
+            let (writes, changes) = key_write(1, key_rule(1));
+            k.edit("its own UUID", &writes, &changes);
+
+            // A file that stops parsing, then parses again.
+            let (writes, changes) = key_write(1, "name: [\n".to_owned());
+            k.edit("broken YAML", &writes, &changes);
+            let (writes, changes) = key_write(1, key_rule(1));
+            k.edit("the YAML mended", &writes, &changes);
+        }
+
+        fn files(k: &mut Keystroke) {
+            // A file created with the open rule's name, renamed, deleted.
+            let new = "/ws/objects/rules/new.yaml".to_owned();
+            let moved = "/ws/objects/rules/moved.yaml".to_owned();
+            let created = key_rule_with(KEY_RULES, "Règle é😀 0", KEY_BLOCKS);
+            let (_, found, _) = k.edit(
+                "a file created",
+                &[(new.clone(), Some(created.clone()))],
+                &[Change::created(&new)],
+            );
+            assert!(!key_codes(&found).is_empty(), "{found:#?}");
+            k.edit(
+                "a file renamed",
+                &[(new.clone(), None), (moved.clone(), Some(created))],
+                &Change::renamed(&new, &moved),
+            );
+            let (_, found, _) = k.edit(
+                "a file deleted",
+                &[(moved.clone(), None)],
+                &[Change::deleted(&moved)],
+            );
+            assert_eq!(key_codes(&found), key_set(&[]));
+        }
+
+        fn configuration(k: &mut Keystroke) {
+            // The configuration (a Graylog tenant), and a path outside the
+            // workspace, which loads it again.
+            let graylog_toml = "/ws/.opentide/configurations/platforms/graylog.toml".to_owned();
+            k.edit(
+                "a Graylog tenant",
+                &[(
+                    graylog_toml.clone(),
+                    Some("[[tenants]]\nname = \"main\"\n".to_owned()),
+                )],
+                &[Change::created(&graylog_toml)],
+            );
+            k.edit(
+                "a path outside",
+                &[],
+                &[Change::changed("/elsewhere/notes.txt")],
+            );
+        }
+
+        fn objective(k: &mut Keystroke) {
+            // Two edits that assemble the index again and change no name: the
+            // objective's, and a keystroke while another copy holds the index.
+            let objective = "/ws/objects/objectives/o.yaml".to_owned();
+            let (_, _, steps) = k.edit(
+                "an objective",
+                &[(
+                    objective.clone(),
+                    Some(KEY_OBJECTIVE.replace("Detect credential", "Detect é credential")),
+                )],
+                &[Change::changed(&objective)],
+            );
+            assert_eq!(steps, 3, "an objective's edit groups no rule");
+            let held = k.ws.clone();
+            let (writes, changes) = key_write(5, key_rule(5).replace("typed", "typed again"));
+            let (_, _, steps) = k.edit("a keystroke while the index is held", &writes, &changes);
+            assert_eq!(steps, 3, "a keystroke while the index is held");
+            drop(held);
+        }
+
+        pub(super) fn run() {
+            let mut k = Keystroke::open();
+            let (_, first) = k.counted(&k.ws);
+            assert!(
+                first > 2 * KEY_RULES,
+                "the first run groups the rules: {first}"
+            );
+            let k = &mut k;
+            keystrokes(k);
+            renames(k);
+            platform_blocks(k);
+            text_names(k);
+            uuids_and_yaml(k);
+            files(k);
+            configuration(k);
+            objective(k);
+        }
+    }
+
     /// #2122: a run narrowed to one rule after an edit that changes no
     /// rule's name, UUID or compared block (a keystroke) groups no rule by
     /// name again: it asks the workspace's kept groups about the one rule.
@@ -2600,263 +3097,8 @@ mod tests {
     /// copy holds), the kept workspace reports what a fresh one does and
     /// holds the groups a fresh one makes.
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one edit after another, each checked"
-    )]
     fn a_keystroke_s_run_groups_no_rule_and_the_kept_groups_are_a_fresh_workspace_s() {
-        use std::sync::Arc;
-
-        use crate::fs::{FileSystem, MemoryFs};
-        use crate::root::RootOptions;
-        use crate::workspace::{Change, Invalidation, Options as WorkspaceOptions, Workspace};
-
-        const RULES: usize = 40;
-        const OBJECTIVE: &str = include_str!("../../../testdata/objects/objective-1.0.yaml");
-        const BLOCKS: &str = "  graylog:\n    enabled: true\n  exabeam:\n    enabled: true\n  \
-                              google_secops:\n    enabled: true\n";
-        let rule_with = |i: usize, name: &str, blocks: &str| {
-            format!(
-                "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{i:012}\n  \
-                 schema: rule::1.1\ndescription: typed\nconfigurations:\n{blocks}"
-            )
-        };
-        // The open rule's Graylog title is `7`; rule 3's name is the number 7.
-        let r0_blocks = BLOCKS.replace(
-            "  graylog:\n    enabled: true\n",
-            "  graylog:\n    enabled: true\n    name: \"7\"\n",
-        );
-        let rule = |i: usize| match i {
-            0 => rule_with(0, "Règle é😀 0", &r0_blocks),
-            3 => rule_with(3, "7", BLOCKS),
-            _ => rule_with(i, &format!("Règle é😀 {i}"), BLOCKS),
-        };
-        let path = |i: usize| format!("/ws/objects/rules/r{i}.yaml");
-        let fs = Arc::new(MemoryFs::new());
-        fs.create_dir("/ws/.opentide/configurations");
-        fs.write("/ws/objects/objectives/o.yaml", OBJECTIVE);
-        for i in 0..RULES {
-            fs.write(path(i), rule(i));
-        }
-        let options = || WorkspaceOptions {
-            roots: RootOptions {
-                repo: Some(PathBuf::from("/ws")),
-                cwd: PathBuf::from("/ws"),
-                ..RootOptions::default()
-            },
-        };
-        let mut ws = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
-        let selection = Selection {
-            files: vec![path(0)],
-            ..Selection::default()
-        };
-        let narrowed = |ws: &Workspace| {
-            let run = validate(
-                ws,
-                &Options {
-                    selection: Some(&selection),
-                    ..Options::default()
-                },
-            );
-            (run.report.issues, run.report.warnings)
-        };
-        let fresh = || Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
-        // The rules the cross-rule checks looked at, each rule grouped and
-        // each one asked about counting one.
-        let counted = |ws: &Workspace| {
-            let before = CROSS_RULE_STEPS.get();
-            let found = narrowed(ws);
-            (found, CROSS_RULE_STEPS.get() - before)
-        };
-        let (_, first) = counted(&ws);
-        assert!(first > 2 * RULES, "the first run groups the rules: {first}");
-        // Each edit is checked against a fresh workspace; it returns the
-        // invalidation, what the open rule reports, and the steps.
-        let edit = |ws: &mut Workspace,
-                    what: &str,
-                    writes: &[(String, Option<String>)],
-                    changes: &[Change]| {
-            for (path, text) in writes {
-                match text {
-                    Some(text) => fs.write(path, text.clone()),
-                    None => assert!(fs.remove(path), "{path}"),
-                }
-            }
-            let done: Invalidation = ws.invalidate(changes).unwrap();
-            let (found, steps) = counted(ws);
-            let fresh = fresh();
-            assert_eq!(found, narrowed(&fresh), "{what}");
-            assert!(
-                ws.name_groups() == fresh.name_groups(),
-                "{what}: the groups are stale"
-            );
-            (done, found, steps)
-        };
-        let codes = |found: &(Vec<Diagnostic>, Vec<Diagnostic>)| -> BTreeSet<String> {
-            found
-                .0
-                .iter()
-                .chain(&found.1)
-                .map(|d| d.code.clone())
-                .filter(|code| code.contains("duplicate"))
-                .collect()
-        };
-        let write =
-            |i: usize, text: String| (vec![(path(i), Some(text))], vec![Change::changed(path(i))]);
-        let set = |names: &[&str]| -> BTreeSet<String> {
-            names.iter().map(|name| (*name).to_owned()).collect()
-        };
-
-        // Keystrokes in the open rule and in another: one step per check.
-        let (writes, changes) = write(0, rule(0).replace("typed", "typed é"));
-        let (_, found, steps) = edit(&mut ws, "a keystroke in the open rule", &writes, &changes);
-        assert_eq!(
-            (steps, codes(&found)),
-            (3, set(&[])),
-            "a keystroke in the open rule"
-        );
-        let (writes, changes) = write(1, rule(1).replace("typed", "typed é"));
-        let (done, _, steps) = edit(&mut ws, "a keystroke in another rule", &writes, &changes);
-        assert_eq!(steps, 3, "a keystroke in another rule");
-        assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
-
-        // Another rule renamed to the open rule's name: Exabeam's and Google
-        // SecOps' names, which fall back on it, are the open rule's.
-        let (writes, changes) = write(1, rule_with(1, "Règle é😀 0", BLOCKS));
-        let (_, found, steps) = edit(&mut ws, "a rename", &writes, &changes);
-        assert!(steps > 2 * RULES, "a rename groups the rules again");
-        assert_eq!(
-            codes(&found),
-            set(&["exabeam_name_duplicate", "google_secops_name_duplicate"])
-        );
-        let (writes, changes) = write(1, rule(1));
-        let (_, found, _) = edit(&mut ws, "the rename undone", &writes, &changes);
-        assert_eq!(codes(&found), set(&[]));
-
-        // A platform block: rule 2's Exabeam name, then its Google SecOps
-        // name, then its Graylog block turned off and on.
-        let exabeam = BLOCKS.replace(
-            "  exabeam:\n    enabled: true\n",
-            "  exabeam:\n    enabled: true\n    name: RÈGLE É😀 0\n",
-        );
-        let (writes, changes) = write(2, rule_with(2, "Règle é😀 2", &exabeam));
-        let (done, found, _) = edit(&mut ws, "an Exabeam name", &writes, &changes);
-        assert!(!done.identity_changed && done.cross_changed, "{done:?}");
-        assert_eq!(codes(&found), set(&["exabeam_name_duplicate"]));
-        let google = BLOCKS.replace(
-            "  google_secops:\n    enabled: true\n",
-            "  google_secops:\n    enabled: true\n    name: r_gle_0\n",
-        );
-        let (writes, changes) = write(2, rule_with(2, "Règle é😀 2", &google));
-        let (_, found, _) = edit(&mut ws, "a Google SecOps name", &writes, &changes);
-        assert_eq!(codes(&found), set(&["google_secops_name_duplicate"]));
-        let graylog = |enabled: bool| {
-            BLOCKS.replace(
-                "  graylog:\n    enabled: true\n",
-                &format!("  graylog:\n    enabled: {enabled}\n    name: \"7\"\n"),
-            )
-        };
-        let (writes, changes) = write(2, rule_with(2, "Règle é😀 2", &graylog(true)));
-        let (_, found, _) = edit(&mut ws, "a Graylog title", &writes, &changes);
-        assert_eq!(codes(&found), set(&["graylog_title_duplicate"]));
-        let (writes, changes) = write(2, rule_with(2, "Règle é😀 2", &graylog(false)));
-        let (_, found, _) = edit(&mut ws, "a Graylog block turned off", &writes, &changes);
-        assert_eq!(codes(&found), set(&[]));
-
-        // Rule 3's name, the number 7, becomes the text "7": it is the
-        // fallback of its Graylog title, which is now the open rule's. Its
-        // name is written `7` either way, and its blocks are the same.
-        let (writes, changes) = write(3, rule_with(3, "\"7\"", BLOCKS));
-        let (done, found, _) = edit(&mut ws, "a name that becomes text", &writes, &changes);
-        assert!(!done.identity_changed && done.cross_changed, "{done:?}");
-        assert_eq!(codes(&found), set(&["graylog_title_duplicate"]));
-        let (writes, changes) = write(3, rule(3));
-        edit(&mut ws, "the name a number again", &writes, &changes);
-
-        // UUIDs: rule 1 takes another, then the open rule's, then its own.
-        let uuid =
-            |text: String, to: &str| text.replace("00000000-0000-4000-8003-000000000001", to);
-        let (writes, changes) = write(1, uuid(rule(1), "00000000-0000-4000-8003-000000009999"));
-        edit(&mut ws, "another UUID", &writes, &changes);
-        let (writes, changes) = write(1, uuid(rule(1), "00000000-0000-4000-8003-000000000000"));
-        let (_, found, _) = edit(&mut ws, "the open rule's UUID", &writes, &changes);
-        assert!(codes(&found).contains("duplicate_id"), "{found:#?}");
-        let (writes, changes) = write(1, rule(1));
-        edit(&mut ws, "its own UUID", &writes, &changes);
-
-        // A file that stops parsing, then parses again.
-        let (writes, changes) = write(1, "name: [\n".to_owned());
-        edit(&mut ws, "broken YAML", &writes, &changes);
-        let (writes, changes) = write(1, rule(1));
-        edit(&mut ws, "the YAML mended", &writes, &changes);
-
-        // A file created with the open rule's name, renamed, deleted.
-        let new = "/ws/objects/rules/new.yaml".to_owned();
-        let moved = "/ws/objects/rules/moved.yaml".to_owned();
-        let created = rule_with(RULES, "Règle é😀 0", BLOCKS);
-        let (_, found, _) = edit(
-            &mut ws,
-            "a file created",
-            &[(new.clone(), Some(created.clone()))],
-            &[Change::created(&new)],
-        );
-        assert!(!codes(&found).is_empty(), "{found:#?}");
-        edit(
-            &mut ws,
-            "a file renamed",
-            &[(new.clone(), None), (moved.clone(), Some(created))],
-            &Change::renamed(&new, &moved),
-        );
-        let (_, found, _) = edit(
-            &mut ws,
-            "a file deleted",
-            &[(moved.clone(), None)],
-            &[Change::deleted(&moved)],
-        );
-        assert_eq!(codes(&found), set(&[]));
-
-        // The configuration (a Graylog tenant), and a path outside the
-        // workspace, which loads it again.
-        let graylog_toml = "/ws/.opentide/configurations/platforms/graylog.toml".to_owned();
-        edit(
-            &mut ws,
-            "a Graylog tenant",
-            &[(
-                graylog_toml.clone(),
-                Some("[[tenants]]\nname = \"main\"\n".to_owned()),
-            )],
-            &[Change::created(&graylog_toml)],
-        );
-        edit(
-            &mut ws,
-            "a path outside",
-            &[],
-            &[Change::changed("/elsewhere/notes.txt")],
-        );
-
-        // Two edits that assemble the index again and change no name: the
-        // objective's, and a keystroke while another copy holds the index.
-        let objective = "/ws/objects/objectives/o.yaml".to_owned();
-        let (_, _, steps) = edit(
-            &mut ws,
-            "an objective",
-            &[(
-                objective.clone(),
-                Some(OBJECTIVE.replace("Detect credential", "Detect é credential")),
-            )],
-            &[Change::changed(&objective)],
-        );
-        assert_eq!(steps, 3, "an objective's edit groups no rule");
-        let held = ws.clone();
-        let (writes, changes) = write(5, rule(5).replace("typed", "typed again"));
-        let (_, _, steps) = edit(
-            &mut ws,
-            "a keystroke while the index is held",
-            &writes,
-            &changes,
-        );
-        assert_eq!(steps, 3, "a keystroke while the index is held");
-        drop(held);
+        keystroke::run();
     }
 
     /// #2122: a run places its findings from the index's documents, looked

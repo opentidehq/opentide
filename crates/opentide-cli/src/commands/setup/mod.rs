@@ -318,9 +318,69 @@ pub(crate) struct PromotionOverride {
 /// The flags' names, as the refusals name them.
 const PROMOTION_TARGET_FLAG: &str = "--promotion-target";
 
+/// The text of `deployment.toml` (empty when absent) and its parse; a file
+/// that cannot be read or parsed is refused.
+fn read_deployment(
+    path: &Path,
+    relative: &str,
+    hint: &[&str],
+) -> Result<(String, toml::Table), Box<Report>> {
+    // A file that cannot be read is refused: read as empty, the override
+    // would replace everything in it.
+    let existing = if path.is_file() {
+        std::fs::read_to_string(path).map_err(|error| {
+            bad_parameter(
+                &format!("{relative} cannot be read ({error}); fix it, then re-run setup."),
+                hint,
+                None,
+            )
+        })?
+    } else {
+        String::new()
+    };
+    let parsed = match existing.parse::<toml::Table>() {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            let reason = error.message().to_owned();
+            return Err(bad_parameter(
+                &format!("{relative} is not valid TOML ({reason}); fix it, then re-run setup."),
+                hint,
+                None,
+            ));
+        }
+    };
+    Ok((existing, parsed))
+}
+
+/// Refuses a `--promotion-target` that is not a status of the repository.
+fn check_promotion_target(
+    root: &Path,
+    status: &str,
+    statuses: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<(), Box<Report>> {
+    let known = statuses().map_err(|problem| {
+        bad_parameter(
+            &format!("cannot read the statuses of {}: {problem}", root.display()),
+            &[PROMOTION_TARGET_FLAG],
+            None,
+        )
+    })?;
+    if !known.iter().any(|known| known == status) {
+        return Err(bad_parameter(
+            &format!(
+                "{} is not a status in this repository's deployment.toml; use one of: {}",
+                repr(status),
+                known.join(", ")
+            ),
+            &[PROMOTION_TARGET_FLAG],
+            None,
+        ));
+    }
+    Ok(())
+}
+
 /// What `.opentide/configurations/deployment.toml` needs so `deploy`
 /// promotes as asked.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub(crate) fn promotion_override(
     root: &Path,
     promotion: Option<bool>,
@@ -350,49 +410,9 @@ pub(crate) fn promotion_override(
     }
     let relative = ".opentide/configurations/deployment.toml";
     let path = root.join(relative);
-    // A file that cannot be read is refused: read as empty, the override
-    // would replace everything in it.
-    let existing = if path.is_file() {
-        std::fs::read_to_string(&path).map_err(|error| {
-            bad_parameter(
-                &format!("{relative} cannot be read ({error}); fix it, then re-run setup."),
-                &hint,
-                None,
-            )
-        })?
-    } else {
-        String::new()
-    };
-    let parsed = match existing.parse::<toml::Table>() {
-        Ok(parsed) => parsed,
-        Err(error) => {
-            let reason = error.message().to_owned();
-            return Err(bad_parameter(
-                &format!("{relative} is not valid TOML ({reason}); fix it, then re-run setup."),
-                &hint,
-                None,
-            ));
-        }
-    };
+    let (existing, parsed) = read_deployment(&path, relative, &hint)?;
     if let Some(status) = promotion_target {
-        let known = statuses().map_err(|problem| {
-            bad_parameter(
-                &format!("cannot read the statuses of {}: {problem}", root.display()),
-                &[PROMOTION_TARGET_FLAG],
-                None,
-            )
-        })?;
-        if !known.iter().any(|known| known == status) {
-            return Err(bad_parameter(
-                &format!(
-                    "{} is not a status in this repository's deployment.toml; use one of: {}",
-                    repr(status),
-                    known.join(", ")
-                ),
-                &[PROMOTION_TARGET_FLAG],
-                None,
-            ));
-        }
+        check_promotion_target(root, status, statuses)?;
     }
     match parsed.get("promotion") {
         None => {
@@ -1104,39 +1124,12 @@ pub fn is_supported_python(version: &str, provider: Provider) -> bool {
 }
 
 /// `opentide setup ci <provider>`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn ci(args: &CiArgs, cx: &Context<'_>) -> Report {
     if let Err(report) = check_pipeline_values(args) {
         return *report;
     }
-    if !args.group_only.is_empty() {
-        let verb = if args.group_only.len() == 1 {
-            "configures"
-        } else {
-            "configure"
-        };
-        return *bad_parameter(
-            &format!(
-                "{} {verb} `opentide setup` itself and would be ignored by `opentide setup ci`.",
-                args.group_only.join(", ")
-            ),
-            &[],
-            None,
-        );
-    }
-    if args.stdout && cx.mode == Mode::Json {
-        return *bad_parameter(
-            "--stdout prints the pipeline as text, which --json cannot carry; drop one of them",
-            &["--stdout"],
-            Some("--stdout"),
-        );
-    }
-    if args.stdout && args.plan {
-        return *bad_parameter(
-            "--stdout and --plan cannot be combined: --plan lists the files, --stdout prints the pipeline",
-            &["--stdout"],
-            Some("--stdout"),
-        );
+    if let Err(report) = check_ci_flags(args, cx) {
+        return *report;
     }
     let shown = match target(args, cx) {
         Ok(shown) => shown,
@@ -1165,6 +1158,49 @@ pub fn ci(args: &CiArgs, cx: &Context<'_>) -> Report {
     if args.plan {
         return plan(&root, &run);
     }
+    if let Err(report) = write_ci_files(&root, &run) {
+        return *report;
+    }
+    ci_report(args, &root, cx, run)
+}
+
+/// The flag combinations `setup ci` refuses before it does anything.
+fn check_ci_flags(args: &CiArgs, cx: &Context<'_>) -> Result<(), Box<Report>> {
+    if !args.group_only.is_empty() {
+        let verb = if args.group_only.len() == 1 {
+            "configures"
+        } else {
+            "configure"
+        };
+        return Err(bad_parameter(
+            &format!(
+                "{} {verb} `opentide setup` itself and would be ignored by `opentide setup ci`.",
+                args.group_only.join(", ")
+            ),
+            &[],
+            None,
+        ));
+    }
+    if args.stdout && cx.mode == Mode::Json {
+        return Err(bad_parameter(
+            "--stdout prints the pipeline as text, which --json cannot carry; drop one of them",
+            &["--stdout"],
+            Some("--stdout"),
+        ));
+    }
+    if args.stdout && args.plan {
+        return Err(bad_parameter(
+            "--stdout and --plan cannot be combined: --plan lists the files, --stdout prints the pipeline",
+            &["--stdout"],
+            Some("--stdout"),
+        ));
+    }
+    Ok(())
+}
+
+/// Writes the files of `run` under `root`; the first failure is the
+/// report.
+fn write_ci_files(root: &Path, run: &Run) -> Result<(), Box<Report>> {
     for (relative, bytes, _) in &run.files {
         let Some(bytes) = bytes else { continue };
         let path = root.join(relative);
@@ -1173,9 +1209,17 @@ pub fn ci(args: &CiArgs, cx: &Context<'_>) -> Report {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&path, bytes));
         if let Err(error) = written {
-            return Report::error(COMMAND, format!("{}: {error}", path.display()));
+            return Err(Box::new(Report::error(
+                COMMAND,
+                format!("{}: {error}", path.display()),
+            )));
         }
     }
+    Ok(())
+}
+
+/// The report of a `setup ci` run whose files are written.
+fn ci_report(args: &CiArgs, root: &Path, cx: &Context<'_>, run: Run) -> Report {
     let files: Vec<String> = run
         .files
         .iter()

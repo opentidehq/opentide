@@ -85,6 +85,10 @@ pub(crate) fn visits() -> usize {
     VISITS.get()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "kept whole while #1612 moves the Falco checks onto the tree; split there"
+)]
 fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if text.trim().is_empty() {
@@ -420,6 +424,10 @@ const OUTPUT_PLACEHOLDERS: &[&str] = &["container.info"];
 #[expect(
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "kept whole while #1612 moves the Falco checks onto the tree; split there"
 )]
 pub(crate) fn analyze_output_lines(text: &str, ctx: &Context) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");

@@ -742,19 +742,47 @@ fn int_within(node: Option<Node<'_>>, range: &RangeInclusive<i64>) -> bool {
 /// Every constraint code of `elastic_rule_shape` on a raw block, sorted; empty when the block passes, is not a mapping, or has
 /// no `status` (left to the field: a missing status is "missing required field", as
 /// on every platform).
-#[expect(
-    clippy::too_many_lines,
-    reason = "one check per constraint, read top to bottom"
-)]
 pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
     let mut codes = BTreeSet::new();
     if !is_map(Some(raw)) || !present(get(Some(raw), "status")) || !super::within_budget(raw) {
         return codes;
     }
-    let field = |key: &str| get(Some(raw), key);
-    let rule_type = field("type").and_then(|node| node.as_str());
-    let is_type = |wanted: &str| rule_type == Some(wanted);
+    let block = Block {
+        raw,
+        rule_type: get(Some(raw), "type").and_then(|node| node.as_str()),
+    };
+    type_block_codes(&block, &mut codes);
+    language_and_source_codes(&block, &mut codes);
+    filter_codes(&block, &mut codes);
+    exception_and_action_codes(&block, &mut codes);
+    suppression_codes(&block, &mut codes);
+    new_terms_and_threshold_codes(&block, &mut codes);
+    severity_risk_and_duration_codes(&block, &mut codes);
+    codes
+}
 
+/// A raw rule block and its `type`, what the constraint checks read.
+struct Block<'a> {
+    raw: Node<'a>,
+    rule_type: Option<&'a str>,
+}
+
+impl<'a> Block<'a> {
+    fn field(&self, key: &str) -> Option<Node<'a>> {
+        get(Some(self.raw), key)
+    }
+
+    fn is_type(&self, wanted: &str) -> bool {
+        self.rule_type == Some(wanted)
+    }
+}
+
+/// The `type_block` constraints: the type and its own block.
+fn type_block_codes(block: &Block, codes: &mut BTreeSet<&'static str>) {
+    let field = |key: &str| block.field(key);
+    let is_type = |wanted: &str| block.is_type(wanted);
+    let rule_type = block.rule_type;
+    let raw = block.raw;
     if !rule_type.is_some_and(|value| RULE_TYPES.contains(&value))
         || keys(raw).iter().any(|key| REMOVED_FLAT.contains(key))
     {
@@ -797,6 +825,13 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
     if !is_type("machine_learning") && !filled(field("query")) {
         codes.insert("type_block");
     }
+}
+
+/// The `language`, `esql_source` and index constraints.
+fn language_and_source_codes(block: &Block, codes: &mut BTreeSet<&'static str>) {
+    let field = |key: &str| block.field(key);
+    let is_type = |wanted: &str| block.is_type(wanted);
+    let threat = field("threat");
     if ["eql", "esql", "machine_learning"]
         .iter()
         .any(|kind| is_type(kind))
@@ -825,6 +860,12 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
     {
         codes.insert("index_list");
     }
+}
+
+/// The `filter_shape` constraint, on the rule's and the threat match's filters.
+fn filter_codes(block: &Block, codes: &mut BTreeSet<&'static str>) {
+    let field = |key: &str| block.field(key);
+    let threat = field("threat");
     let threat_filters = if is_map(threat) {
         get(threat, "filters")
     } else {
@@ -858,6 +899,11 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
             }
         }
     }
+}
+
+/// The `exception_type`, `type_block` (actions) and `response_action` constraints.
+fn exception_and_action_codes(block: &Block, codes: &mut BTreeSet<&'static str>) {
+    let field = |key: &str| block.field(key);
     // Each item of `exceptions.lists`, when there is such a list.
     for item in items(get(field("exceptions"), "lists")) {
         let ok = is_map(Some(item))
@@ -882,6 +928,12 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
         }
         _ => {}
     }
+}
+
+/// The `suppression_shape` constraint.
+fn suppression_codes(block: &Block, codes: &mut BTreeSet<&'static str>) {
+    let field = |key: &str| block.field(key);
+    let is_type = |wanted: &str| block.is_type(wanted);
     let mut suppression = field("suppression").filter(|node| present(Some(*node)));
     if suppression.is_some() && !is_map(suppression) {
         codes.insert("suppression_shape");
@@ -914,6 +966,12 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
             }
         }
     }
+}
+
+/// The `new_terms_fields` and `threshold_fields` constraints.
+fn new_terms_and_threshold_codes(block: &Block, codes: &mut BTreeSet<&'static str>) {
+    let field = |key: &str| block.field(key);
+    let new_terms = field("new_terms");
     if is_map(new_terms)
         && let Some(fields) = get(new_terms, "fields")
         && !matches!(&fields.value(), Value::Seq(items) if (1..=3).contains(&items.len()))
@@ -933,6 +991,12 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
             codes.insert("threshold_fields");
         }
     }
+}
+
+/// The `severity`, `risk_score` and `duration` constraints.
+fn severity_risk_and_duration_codes(block: &Block, codes: &mut BTreeSet<&'static str>) {
+    let raw = block.raw;
+    let field = |key: &str| block.field(key);
     let severity = field("severity");
     let level = if is_map(severity) {
         get(severity, "default")
@@ -961,7 +1025,6 @@ pub fn block_codes(raw: Node<'_>) -> BTreeSet<&'static str> {
     if !bad_durations(raw).is_empty() {
         codes.insert("duration");
     }
-    codes
 }
 
 /// The block's durations that do not parse, or are longer than

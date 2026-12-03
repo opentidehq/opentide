@@ -432,7 +432,6 @@ pub fn match_keyword(kind: &str) -> Option<&'static str> {
 }
 
 /// `yaral_match_shape` and `yaral_match_window` (yara-l-1.0, YaraLMatch).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn match_findings(node: Node<'_>) -> Vec<Finding> {
     if !matches!(node.value(), Value::Map(_)) {
         return vec![Finding::new(
@@ -453,6 +452,19 @@ pub fn match_findings(node: Node<'_>) -> Vec<Finding> {
             .map(|(_, value)| *value)
     };
     let mut found = Vec::new();
+    match_unknown_keys(&entries, &mut found);
+    match_group_by(&get, &mut found);
+    let (kind, known_kind) = match_type(&get, &mut found);
+    match_pivot(&get, kind, &mut found);
+    match_window_findings(&get, kind, known_kind, &mut found);
+    found
+}
+
+/// A present (non-null) `match` entry by key.
+type MatchEntry<'a> = dyn Fn(&str) -> Option<Node<'a>> + 'a;
+
+/// `match` keys outside [`MATCH_FIELDS`].
+fn match_unknown_keys(entries: &[(String, Node<'_>)], found: &mut Vec<Finding>) {
     let mut unknown: Vec<&str> = entries
         .iter()
         .map(|(key, _)| key.as_str())
@@ -469,6 +481,10 @@ pub fn match_findings(node: Node<'_>) -> Vec<Finding> {
             ),
         ));
     }
+}
+
+/// `match.group_by`: a non-empty list of distinct placeholders.
+fn match_group_by(get: &MatchEntry<'_>, found: &mut Vec<Finding>) {
     let group_by_ok = get("group_by").is_some_and(|group_by| match group_by.value() {
         Value::Seq(items) if !items.is_empty() => {
             let names: Vec<Option<&str>> = items.iter().map(|item| item.as_str()).collect();
@@ -487,6 +503,13 @@ pub fn match_findings(node: Node<'_>) -> Vec<Finding> {
             "group_by is a non-empty list of distinct placeholders, each $name",
         ));
     }
+}
+
+/// `match.type`, with its value and the known keyword's type, when it has one.
+fn match_type<'a>(
+    get: &MatchEntry<'a>,
+    found: &mut Vec<Finding>,
+) -> (Option<&'a str>, Option<&'a str>) {
     let kind_node = get("type");
     let kind = kind_node.map_or(Some("hop"), |node| node.as_str());
     let known_kind = kind.filter(|kind| match_keyword(kind).is_some());
@@ -498,6 +521,11 @@ pub fn match_findings(node: Node<'_>) -> Vec<Finding> {
             format!("type {shown} is not hop, tumbling or sliding"),
         ));
     }
+    (kind, known_kind)
+}
+
+/// `match.pivot` and `match.direction`: for a sliding window, and only there.
+fn match_pivot(get: &MatchEntry<'_>, kind: Option<&str>, found: &mut Vec<Finding>) {
     let pivot = get("pivot");
     let direction = get("direction");
     if kind == Some("sliding") {
@@ -529,6 +557,15 @@ pub fn match_findings(node: Node<'_>) -> Vec<Finding> {
             "pivot and direction belong to a sliding window (type: sliding)",
         ));
     }
+}
+
+/// `match.window`: a duration within its type's bound.
+fn match_window_findings(
+    get: &MatchEntry<'_>,
+    kind: Option<&str>,
+    known_kind: Option<&str>,
+    found: &mut Vec<Finding>,
+) {
     let window = get("window");
     match window
         .and_then(|node| node.as_str())
@@ -564,7 +601,6 @@ pub fn match_findings(node: Node<'_>) -> Vec<Finding> {
             ));
         }
     }
-    found
 }
 
 /// The `match:` line deploy writes from a block's `match`, or `None` when it

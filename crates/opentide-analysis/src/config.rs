@@ -805,7 +805,6 @@ pub fn configuration_hover(
 /// Completion in the configuration file at `path`: keys of the table at the
 /// cursor (not those already set), table names in a header, and allowed
 /// values after `=`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn configuration_completions(
     schemas: &ConfigurationSchemas,
     path: &str,
@@ -819,113 +818,135 @@ pub fn configuration_completions(
         return Vec::new();
     };
     let walker = Walker { root };
-    let item = |name: &str, node: &Value| {
-        let mut item = CompletionItem::new(name, "property");
-        if let Some(kind) = walker.type_label(node) {
-            item = item.with_detail(kind);
-        }
-        if let Some(description) = walker.first(node, "description").and_then(Value::as_str) {
-            item = item.with_docs(description);
-        }
-        item
-    };
     match cursor(text, offset) {
-        Cursor::Header { array, parent } => {
-            let Some(node) = walker.at(&parent) else {
-                return Vec::new();
-            };
-            walker
-                .properties(node)
-                .into_iter()
-                .filter(|(_, schema)| {
-                    if array {
-                        walker.is_array_of_tables(schema)
-                    } else {
-                        walker.is_table(schema)
-                    }
-                })
-                .map(|(name, schema)| item(name, schema))
-                .collect()
-        }
-        Cursor::Key { table, parent } => {
-            let (line_start, _, _) = line_at(text, offset);
-            let Some((_, body_start)) = table_at(text, line_start) else {
-                return Vec::new();
-            };
-            let present = if parent.is_empty() {
-                present_keys(text, body_start)
-            } else {
-                Vec::new()
-            };
-            let path: Vec<String> = table.into_iter().chain(parent).collect();
-            let Some(node) = walker.at(&path) else {
-                return Vec::new();
-            };
-            walker
-                .properties(node)
-                .into_iter()
-                .filter(|(name, schema)| {
-                    !present.iter().any(|key| key == name)
-                        && !walker.is_table(schema)
-                        && !walker.is_array_of_tables(schema)
-                })
-                .map(|(name, schema)| item(name, schema))
-                .collect()
-        }
+        Cursor::Header { array, parent } => header_completions(&walker, array, &parent),
+        Cursor::Key { table, parent } => key_completions(&walker, text, offset, table, parent),
         Cursor::Value {
             path,
             in_array,
             quoted,
-        } => {
-            let Some(mut node) = walker.at(&path) else {
-                return Vec::new();
-            };
-            if in_array {
-                match walker
-                    .branches(node)
-                    .into_iter()
-                    .find_map(|b| b.get("items"))
-                {
-                    Some(items) => node = items,
-                    None => return Vec::new(),
-                }
-            }
-            let mut values: Vec<String> = walker
-                .values(node)
-                .into_iter()
-                .map(|value| match value {
-                    Value::String(text) if quoted => text.clone(),
-                    other => toml_value(other),
-                })
-                .collect();
-            if values.is_empty() && !in_array && walker.is_boolean(node) {
-                values = vec!["true".to_string(), "false".to_string()];
-            }
-            let detail = walker.type_label(node);
-            let docs = walker
-                .first(node, "description")
-                .or_else(|| {
-                    walker
-                        .at(&path)
-                        .and_then(|field| walker.first(field, "description"))
-                })
-                .and_then(Value::as_str);
-            values
-                .into_iter()
-                .map(|value| {
-                    let mut item = CompletionItem::new(value, "enum");
-                    if let Some(detail) = &detail {
-                        item = item.with_detail(detail.clone());
-                    }
-                    if let Some(docs) = docs {
-                        item = item.with_docs(docs);
-                    }
-                    item
-                })
-                .collect()
-        }
+        } => value_completions(&walker, &path, in_array, quoted),
         Cursor::Nothing => Vec::new(),
     }
+}
+
+/// A property completion item: the name, its type label and its description.
+fn property_item(walker: &Walker<'_>, name: &str, node: &Value) -> CompletionItem {
+    let mut item = CompletionItem::new(name, "property");
+    if let Some(kind) = walker.type_label(node) {
+        item = item.with_detail(kind);
+    }
+    if let Some(description) = walker.first(node, "description").and_then(Value::as_str) {
+        item = item.with_docs(description);
+    }
+    item
+}
+
+/// Completion of table names in a `[header]` or `[[header]]`.
+fn header_completions(walker: &Walker<'_>, array: bool, parent: &[String]) -> Vec<CompletionItem> {
+    let Some(node) = walker.at(parent) else {
+        return Vec::new();
+    };
+    walker
+        .properties(node)
+        .into_iter()
+        .filter(|(_, schema)| {
+            if array {
+                walker.is_array_of_tables(schema)
+            } else {
+                walker.is_table(schema)
+            }
+        })
+        .map(|(name, schema)| property_item(walker, name, schema))
+        .collect()
+}
+
+/// Completion of the keys of the table at the cursor that are not set yet.
+fn key_completions(
+    walker: &Walker<'_>,
+    text: &str,
+    offset: usize,
+    table: Vec<String>,
+    parent: Vec<String>,
+) -> Vec<CompletionItem> {
+    let (line_start, _, _) = line_at(text, offset);
+    let Some((_, body_start)) = table_at(text, line_start) else {
+        return Vec::new();
+    };
+    let present = if parent.is_empty() {
+        present_keys(text, body_start)
+    } else {
+        Vec::new()
+    };
+    let path: Vec<String> = table.into_iter().chain(parent).collect();
+    let Some(node) = walker.at(&path) else {
+        return Vec::new();
+    };
+    walker
+        .properties(node)
+        .into_iter()
+        .filter(|(name, schema)| {
+            !present.iter().any(|key| key == name)
+                && !walker.is_table(schema)
+                && !walker.is_array_of_tables(schema)
+        })
+        .map(|(name, schema)| property_item(walker, name, schema))
+        .collect()
+}
+
+/// Completion of the allowed values after `=`.
+fn value_completions(
+    walker: &Walker<'_>,
+    path: &[String],
+    in_array: bool,
+    quoted: bool,
+) -> Vec<CompletionItem> {
+    let Some(mut node) = walker.at(path) else {
+        return Vec::new();
+    };
+    if in_array {
+        match walker
+            .branches(node)
+            .into_iter()
+            .find_map(|b| b.get("items"))
+        {
+            Some(items) => node = items,
+            None => return Vec::new(),
+        }
+    }
+    let mut values: Vec<String> = walker
+        .values(node)
+        .into_iter()
+        .map(|value| match value {
+            Value::String(text) if quoted => text.clone(),
+            other => toml_value(other),
+        })
+        .collect();
+    if values.is_empty() && !in_array && walker.is_boolean(node) {
+        values = vec!["true".to_string(), "false".to_string()];
+    }
+    let detail = walker.type_label(node);
+    let docs = walker
+        .first(node, "description")
+        .or_else(|| {
+            walker
+                .at(path)
+                .and_then(|field| walker.first(field, "description"))
+        })
+        .and_then(Value::as_str);
+    values
+        .into_iter()
+        .map(|value| {
+            let mut item = CompletionItem::new(value, "enum");
+            if let Some(detail) = &detail {
+                item = item.with_detail(detail.clone());
+            }
+            if let Some(docs) = docs {
+                item = item.with_docs(docs);
+            }
+            item
+        })
+        .collect()
 }
 
 #[cfg(test)]

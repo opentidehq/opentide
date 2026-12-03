@@ -297,73 +297,8 @@ impl<'s> Checker<'s> {
     /// The checks of one rule, or one search stage.
     fn body(&mut self, sections: &[Section], anchor: At) {
         let profile = self.profile;
-        // Order, repeats, profile.
-        let mut seen: BTreeSet<&str> = BTreeSet::new();
-        let mut last = 0u8;
-        let mut last_name = "";
-        for s in sections {
-            if !in_profile(s.name, profile) {
-                let message = match profile {
-                    Profile::Rule => format!(
-                        "`{}` is a search section: a rule has meta, setup, events, match, outcome, condition, options and export",
-                        s.name
-                    ),
-                    Profile::Search => format!(
-                        "`{}` is not part of a search: setup and options are rule sections",
-                        s.name
-                    ),
-                };
-                self.error(codes::YARAL_SECTION_UNAVAILABLE, message, s.label);
-                continue;
-            }
-            let rank = section_rank(s.name);
-            if !seen.insert(s.name) {
-                self.error(
-                    codes::YARAL_SECTION_ORDER,
-                    format!("`{}` appears twice: each section appears once", s.name),
-                    s.label,
-                );
-            } else if rank < last {
-                let hint = if s.name == "options" && last_name == "export" {
-                    "; `export` is the last section"
-                } else {
-                    ""
-                };
-                self.error(
-                    codes::YARAL_SECTION_ORDER,
-                    format!(
-                        "`{}` comes after `{last_name}`: write it before{hint}",
-                        s.name
-                    ),
-                    s.label,
-                );
-            }
-            if rank >= last {
-                last = rank;
-                last_name = s.name;
-            }
-        }
-        let has = |name: &str| sections.iter().any(|s| s.name == name);
-        let mut required: Vec<&str> = Vec::new();
-        if profile == Profile::Rule {
-            if self.meta_required {
-                required.push("meta");
-            }
-            required.extend(["events", "condition"]);
-        } else if !self.reads_stages(sections) {
-            // A stage or root query that reads only earlier stages
-            // (`$stage.field`) has no `events` of its own.
-            required.push("events");
-        }
-        for name in required {
-            if !has(name) {
-                self.error(
-                    codes::YARAL_SECTION_MISSING,
-                    format!("a {} needs a `{name}` section", profile.noun()),
-                    anchor,
-                );
-            }
-        }
+        self.section_order(sections);
+        self.required_sections(sections, anchor);
 
         let find = |name: &str| sections.iter().find(|s| s.name == name).cloned();
         // Meta: a search's is ignored.
@@ -421,33 +356,7 @@ impl<'s> Checker<'s> {
         if profile == Profile::Rule
             && let Some(condition) = &condition
         {
-            let used = self.condition_names(&condition.node);
-            // Google's condition-syntax: an event variable appears in
-            // `condition`, or a placeholder assigned from it does; Google's
-            // own examples also condition on an outcome read from it
-            // (`$daily_failed_login_count > 5`).
-            let through_placeholder = |event: &str| {
-                used.iter().any(|u| {
-                    scope
-                        .assigned
-                        .get(u)
-                        .or_else(|| scope.outcome_events.get(u))
-                        .is_some_and(|events| events.contains(event))
-                })
-            };
-            let mut missing = Vec::new();
-            for (name, at) in &scope.events {
-                if !used.contains(name) && !through_placeholder(name) {
-                    missing.push((name.clone(), *at));
-                }
-            }
-            for (name, at) in missing {
-                self.error(
-                    codes::YARAL_UNDEFINED_VARIABLE,
-                    format!("event variable `{name}` of `events` does not appear in `condition`, nor does a placeholder or outcome read from it"),
-                    at,
-                );
-            }
+            self.events_in_condition(&condition.node, &scope);
         }
         // Options.
         if let Some(options) = find("options") {
@@ -472,19 +381,131 @@ impl<'s> Checker<'s> {
         {
             self.unfiltered(&events.node, &scope);
         }
-        // `cross join` joins the stages of a multi-stage search: a rule has none.
-        if profile == Profile::Rule {
-            let mut joins = Vec::new();
-            for s in sections {
-                joins.extend(self.under(&s.node).filter(|n| n.kind() == K::CROSS_JOIN));
+        self.cross_joins(sections);
+    }
+
+    /// The sections' profile, repeats and order.
+    fn section_order(&mut self, sections: &[Section]) {
+        let profile = self.profile;
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut last = 0u8;
+        let mut last_name = "";
+        for s in sections {
+            if !in_profile(s.name, profile) {
+                let message = match profile {
+                    Profile::Rule => format!(
+                        "`{}` is a search section: a rule has meta, setup, events, match, outcome, condition, options and export",
+                        s.name
+                    ),
+                    Profile::Search => format!(
+                        "`{}` is not part of a search: setup and options are rule sections",
+                        s.name
+                    ),
+                };
+                self.error(codes::YARAL_SECTION_UNAVAILABLE, message, s.label);
+                continue;
             }
-            for join in joins {
+            let rank = section_rank(s.name);
+            if !seen.insert(s.name) {
                 self.error(
-                    codes::YARAL_PARSE_ERROR,
-                    "`cross join` belongs to a multi-stage search; a rule joins events through placeholders".to_string(),
-                    at(&join),
+                    codes::YARAL_SECTION_ORDER,
+                    format!("`{}` appears twice: each section appears once", s.name),
+                    s.label,
+                );
+            } else if rank < last {
+                let hint = if s.name == "options" && last_name == "export" {
+                    "; `export` is the last section"
+                } else {
+                    ""
+                };
+                self.error(
+                    codes::YARAL_SECTION_ORDER,
+                    format!(
+                        "`{}` comes after `{last_name}`: write it before{hint}",
+                        s.name
+                    ),
+                    s.label,
                 );
             }
+            if rank >= last {
+                last = rank;
+                last_name = s.name;
+            }
+        }
+    }
+
+    /// A section the profile needs and the body lacks.
+    fn required_sections(&mut self, sections: &[Section], anchor: At) {
+        let profile = self.profile;
+        let has = |name: &str| sections.iter().any(|s| s.name == name);
+        let mut required: Vec<&str> = Vec::new();
+        if profile == Profile::Rule {
+            if self.meta_required {
+                required.push("meta");
+            }
+            required.extend(["events", "condition"]);
+        } else if !self.reads_stages(sections) {
+            // A stage or root query that reads only earlier stages
+            // (`$stage.field`) has no `events` of its own.
+            required.push("events");
+        }
+        for name in required {
+            if !has(name) {
+                self.error(
+                    codes::YARAL_SECTION_MISSING,
+                    format!("a {} needs a `{name}` section", profile.noun()),
+                    anchor,
+                );
+            }
+        }
+    }
+
+    /// Every event variable of `events` appears in `condition`, or through a placeholder.
+    fn events_in_condition(&mut self, condition: &SyntaxNode, scope: &Scope) {
+        let used = self.condition_names(condition);
+        // Google's condition-syntax: an event variable appears in
+        // `condition`, or a placeholder assigned from it does; Google's
+        // own examples also condition on an outcome read from it
+        // (`$daily_failed_login_count > 5`).
+        let through_placeholder = |event: &str| {
+            used.iter().any(|u| {
+                scope
+                    .assigned
+                    .get(u)
+                    .or_else(|| scope.outcome_events.get(u))
+                    .is_some_and(|events| events.contains(event))
+            })
+        };
+        let mut missing = Vec::new();
+        for (name, at) in &scope.events {
+            if !used.contains(name) && !through_placeholder(name) {
+                missing.push((name.clone(), *at));
+            }
+        }
+        for (name, at) in missing {
+            self.error(
+                codes::YARAL_UNDEFINED_VARIABLE,
+                format!("event variable `{name}` of `events` does not appear in `condition`, nor does a placeholder or outcome read from it"),
+                at,
+            );
+        }
+    }
+
+    /// `cross join` joins the stages of a multi-stage search: a rule has none.
+    fn cross_joins(&mut self, sections: &[Section]) {
+        if self.profile != Profile::Rule {
+            return;
+        }
+        let mut joins = Vec::new();
+        for s in sections {
+            joins.extend(self.under(&s.node).filter(|n| n.kind() == K::CROSS_JOIN));
+        }
+        for join in joins {
+            self.error(
+                codes::YARAL_PARSE_ERROR,
+                "`cross join` belongs to a multi-stage search; a rule joins events through placeholders".to_string(),
+                at(&join),
+            );
         }
     }
 
@@ -713,6 +734,28 @@ impl<'s> Checker<'s> {
             .children()
             .filter(|n| n.kind() != K::MATCH_WINDOW)
             .collect();
+        self.match_keys(keys, scope);
+        let window = clause
+            .children()
+            .find(|n| n.kind() == K::MATCH_WINDOW)
+            .and_then(MatchWindow::cast);
+        let Some(window) = window else {
+            if self.profile == Profile::Rule {
+                self.error(
+                    codes::YARAL_MATCH_WINDOW,
+                    "a rule's `match` needs a window: `over <duration>` or `by <duration>`".into(),
+                    at(&clause),
+                );
+            }
+            return None;
+        };
+        self.window_extras(&window, scope);
+        let (max, what) = self.window_limit(&window, joined);
+        self.window_length(&window, max, what)
+    }
+
+    /// The grouping keys of a `match` clause.
+    fn match_keys(&mut self, keys: Vec<SyntaxNode>, scope: &Scope) {
         for key in keys {
             if key.kind() == K::VARIABLE {
                 let name = self.text(&key);
@@ -737,25 +780,10 @@ impl<'s> Checker<'s> {
                 );
             }
         }
-        let window = clause
-            .children()
-            .find(|n| n.kind() == K::MATCH_WINDOW)
-            .and_then(MatchWindow::cast);
-        let Some(window) = window else {
-            if self.profile == Profile::Rule {
-                self.error(
-                    codes::YARAL_MATCH_WINDOW,
-                    "a rule's `match` needs a window: `over <duration>` or `by <duration>`".into(),
-                    at(&clause),
-                );
-            }
-            return None;
-        };
-        let kind = window
-            .kind()
-            .map(|k| k.text().to_ascii_lowercase())
-            .unwrap_or_default();
-        let sliding = window.direction().is_some();
+    }
+
+    /// A rule's search-window words, and a sliding window's pivot.
+    fn window_extras(&mut self, window: &MatchWindow, scope: &Scope) {
         if self.profile == Profile::Rule {
             for extra in [window.every_token(), window.first_token()]
                 .into_iter()
@@ -781,11 +809,20 @@ impl<'s> Checker<'s> {
                 );
             }
         }
+    }
+
+    /// The longest window the profile allows, and what it is called.
+    fn window_limit(&self, window: &MatchWindow, joined: bool) -> (u64, &'static str) {
+        let kind = window
+            .kind()
+            .map(|k| k.text().to_ascii_lowercase())
+            .unwrap_or_default();
+        let sliding = window.direction().is_some();
         let tumbling = kind == "by";
         // yara-l-1.0 1.1 `match`: rule hop and sliding 1m-14d, tumbling
         // 1m-72h; search hop and sliding 1m-48h, tumbling 1m-30d, or 48h
         // with a join.
-        let (max, what) = match (self.profile, tumbling) {
+        match (self.profile, tumbling) {
             (Profile::Rule, true) => (72 * 60, "a tumbling (`by`) window"),
             (Profile::Rule, false) if sliding => (14 * DAY, "a sliding window"),
             (Profile::Rule, false) => (14 * DAY, "a hop (`over`) window"),
@@ -795,7 +832,11 @@ impl<'s> Checker<'s> {
             (Profile::Search, true) => (30 * DAY, "a search's tumbling (`by`) window"),
             (Profile::Search, false) if sliding => (48 * 60, "a search's sliding window"),
             (Profile::Search, false) => (48 * 60, "a search's hop (`over`) window"),
-        };
+        }
+    }
+
+    /// Measures a window's length against `max`.
+    fn window_length(&mut self, window: &MatchWindow, max: u64, what: &str) -> Option<Window> {
         let mut minutes = None;
         // `by 2 week` puts the count and the unit apart: the unit (or a
         // duration) is what is measured.
@@ -1133,54 +1174,8 @@ impl<'s> Checker<'s> {
         }
     }
 
-    fn condition(&mut self, node: &SyntaxNode, scope: &Scope, window: Option<&Window>) {
-        let statements: Vec<SyntaxNode> = node.children().collect();
-        self.references(node, scope, "condition");
-        if self.profile == Profile::Rule && statements.len() > 1 {
-            // Two juxtaposed terms: Google reads a comma or nothing between them as an error.
-            self.error(
-                codes::YARAL_CONDITION_SHAPE,
-                "`condition` is one boolean expression: join its terms with `and` or `or`".into(),
-                at(&statements[1]),
-            );
-        }
-        let mut terms: Vec<(String, Bound)> = Vec::new();
-        let mut not_terms: Vec<SyntaxNode> = Vec::new();
-        let mut or_groups: Vec<SyntaxNode> = Vec::new();
-        for statement in &statements {
-            for n in self.under(statement) {
-                // `$e` under `!` is the `!$e` term, not a term of its own.
-                let negated = n.kind() == K::VARIABLE
-                    && n.parent().is_some_and(|p| p.kind() == K::UNARY_EXPR);
-                if !negated && let Some(t) = self.term(&n, scope) {
-                    terms.push(t);
-                }
-                if n.kind() == K::NOT_EXPR
-                    && n.children()
-                        .next()
-                        .is_some_and(|o| self.term(&o, scope).is_some())
-                {
-                    not_terms.push(n.clone());
-                }
-                if n.kind() == K::OR_EXPR
-                    && !n
-                        .ancestors()
-                        .skip(1)
-                        .take_while(|a| matches!(a.kind(), K::PAREN_EXPR | K::OR_EXPR))
-                        .any(|a| a.kind() == K::OR_EXPR)
-                {
-                    or_groups.push(n);
-                }
-            }
-        }
-        for n in not_terms {
-            self.error(
-                codes::YARAL_CONDITION_SHAPE,
-                "negate an event or placeholder term with `!`, not `not` (`!$e`, `#e = 0`)".into(),
-                at(&n),
-            );
-        }
-        let unbounded = terms.iter().any(|(_, b)| *b == Bound::Unbounded);
+    /// An `or` among event terms: at most the profile's limit, and none beside an unbounded term.
+    fn or_groups(&mut self, or_groups: Vec<SyntaxNode>, scope: &Scope, unbounded: bool) {
         let limit = match self.profile {
             Profile::Rule => 2,
             Profile::Search => 3,
@@ -1229,6 +1224,57 @@ impl<'s> Checker<'s> {
                 );
             }
         }
+    }
+
+    fn condition(&mut self, node: &SyntaxNode, scope: &Scope, window: Option<&Window>) {
+        let statements: Vec<SyntaxNode> = node.children().collect();
+        self.references(node, scope, "condition");
+        if self.profile == Profile::Rule && statements.len() > 1 {
+            // Two juxtaposed terms: Google reads a comma or nothing between them as an error.
+            self.error(
+                codes::YARAL_CONDITION_SHAPE,
+                "`condition` is one boolean expression: join its terms with `and` or `or`".into(),
+                at(&statements[1]),
+            );
+        }
+        let mut terms: Vec<(String, Bound)> = Vec::new();
+        let mut not_terms: Vec<SyntaxNode> = Vec::new();
+        let mut or_groups: Vec<SyntaxNode> = Vec::new();
+        for statement in &statements {
+            for n in self.under(statement) {
+                // `$e` under `!` is the `!$e` term, not a term of its own.
+                let negated = n.kind() == K::VARIABLE
+                    && n.parent().is_some_and(|p| p.kind() == K::UNARY_EXPR);
+                if !negated && let Some(t) = self.term(&n, scope) {
+                    terms.push(t);
+                }
+                if n.kind() == K::NOT_EXPR
+                    && n.children()
+                        .next()
+                        .is_some_and(|o| self.term(&o, scope).is_some())
+                {
+                    not_terms.push(n.clone());
+                }
+                if n.kind() == K::OR_EXPR
+                    && !n
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|a| matches!(a.kind(), K::PAREN_EXPR | K::OR_EXPR))
+                        .any(|a| a.kind() == K::OR_EXPR)
+                {
+                    or_groups.push(n);
+                }
+            }
+        }
+        for n in not_terms {
+            self.error(
+                codes::YARAL_CONDITION_SHAPE,
+                "negate an event or placeholder term with `!`, not `not` (`!$e`, `#e = 0`)".into(),
+                at(&n),
+            );
+        }
+        let unbounded = terms.iter().any(|(_, b)| *b == Bound::Unbounded);
+        self.or_groups(or_groups, scope, unbounded);
         if unbounded {
             let windowed = window.is_some();
             let bounded_event = terms

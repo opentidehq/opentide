@@ -97,108 +97,10 @@ fn ecs_diagnostics_lines(source: &str) -> Vec<Diagnostic> {
 }
 
 fn check(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
-    let at = |n: &SyntaxNode| range(source, span(n));
     match node.kind() {
-        K::FIELD => {
-            let Some((name, optional)) =
-                ast::Field::cast(node.clone()).and_then(|f| field_name(&f, source))
-            else {
-                return;
-            };
-            // `?x` is written for a field that may be missing: not a typo.
-            if optional {
-                return;
-            }
-            if let Some(d) = opentide_ecs::unknown_field_diagnostic(&name, || at(node)) {
-                out.push(d);
-            } else if opentide_ecs::is_object(&name) {
-                out.push(Diagnostic::error(
-                    codes::ECS_TYPE_MISMATCH,
-                    format!(
-                        "`{name}` is an object in ECS {}: Elasticsearch EQL reads only its subfields",
-                        opentide_ecs::version()
-                    ),
-                    at(node),
-                ));
-            }
-        }
-        K::PREDICATE_EXPRESSION => {
-            let Some(predicate) = ast::PredicateExpression::cast(node.clone()) else {
-                return;
-            };
-            let operator = predicate
-                .operator()
-                .map(|o| o.text().to_owned())
-                .unwrap_or_default();
-            let mut exprs = predicate.exprs();
-            let Some(subject) = exprs.next() else {
-                return;
-            };
-            let Some(name) = as_field(subject.syntax(), source) else {
-                return;
-            };
-            match operator.as_str() {
-                ":" | "like" | "like~" | "regex" | "regex~" => {
-                    if let Some(type_name) = mismatch(Want::Str, &name) {
-                        out.push(opentide_ecs::type_mismatch(
-                            &name,
-                            type_name,
-                            &format!("`{operator}`, which compares strings,"),
-                            at(subject.syntax()),
-                        ));
-                    }
-                }
-                "in" => {
-                    let values: Vec<ast::Expr> = exprs.collect();
-                    let is_string = opentide_ecs::field_type(&name)
-                        .is_some_and(|(t, _)| t == ValueType::String);
-                    if is_string
-                        && !values.is_empty()
-                        && values.iter().all(|v| is_number(v.syntax()))
-                    {
-                        let type_name = opentide_ecs::field_type(&name).map_or("", |(_, t)| t);
-                        out.push(opentide_ecs::type_mismatch(
-                            &name,
-                            type_name,
-                            "an `in` list of numbers (quote them)",
-                            at(node),
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-        K::FUNCTION_CALL => {
-            let Some(call) = ast::FunctionCall::cast(node.clone()) else {
-                return;
-            };
-            let name = function_name(&call, source);
-            let Some((params, variadic)) = parameters(&name) else {
-                return;
-            };
-            let display = call.name().map_or("", |n| text(n.syntax(), source));
-            for (i, arg) in call.exprs().enumerate() {
-                let want = match params.get(i) {
-                    Some(w) => *w,
-                    None if variadic => params[params.len() - 1],
-                    None => break,
-                };
-                let Some(field) = as_field(arg.syntax(), source) else {
-                    continue;
-                };
-                if let Some(type_name) = mismatch(want, &field) {
-                    out.push(opentide_ecs::type_mismatch(
-                        &field,
-                        type_name,
-                        &format!(
-                            "it as an argument of `{display}`, which takes {}",
-                            want_name(want)
-                        ),
-                        at(arg.syntax()),
-                    ));
-                }
-            }
-        }
+        K::FIELD => check_field(node, source, out),
+        K::PREDICATE_EXPRESSION => check_predicate(node, source, out),
+        K::FUNCTION_CALL => check_call(node, source, out),
         // Each level of a run of arithmetic, the outermost first, as Elasticsearch's builder
         // nests it.
         K::BINARY_EXPRESSION => {
@@ -225,6 +127,112 @@ fn check(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
             }
         }
         _ => {}
+    }
+}
+
+/// A field ECS does not know, or one it maps as an object.
+fn check_field(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
+    let at = |n: &SyntaxNode| range(source, span(n));
+    let Some((name, optional)) =
+        ast::Field::cast(node.clone()).and_then(|f| field_name(&f, source))
+    else {
+        return;
+    };
+    // `?x` is written for a field that may be missing: not a typo.
+    if optional {
+        return;
+    }
+    if let Some(d) = opentide_ecs::unknown_field_diagnostic(&name, || at(node)) {
+        out.push(d);
+    } else if opentide_ecs::is_object(&name) {
+        out.push(Diagnostic::error(
+            codes::ECS_TYPE_MISMATCH,
+            format!(
+                "`{name}` is an object in ECS {}: Elasticsearch EQL reads only its subfields",
+                opentide_ecs::version()
+            ),
+            at(node),
+        ));
+    }
+}
+
+/// A predicate (`:`, `like`, `regex`, `in`) whose subject ECS types against its values.
+fn check_predicate(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
+    let at = |n: &SyntaxNode| range(source, span(n));
+    let Some(predicate) = ast::PredicateExpression::cast(node.clone()) else {
+        return;
+    };
+    let operator = predicate
+        .operator()
+        .map(|o| o.text().to_owned())
+        .unwrap_or_default();
+    let mut exprs = predicate.exprs();
+    let Some(subject) = exprs.next() else {
+        return;
+    };
+    let Some(name) = as_field(subject.syntax(), source) else {
+        return;
+    };
+    match operator.as_str() {
+        ":" | "like" | "like~" | "regex" | "regex~" => {
+            if let Some(type_name) = mismatch(Want::Str, &name) {
+                out.push(opentide_ecs::type_mismatch(
+                    &name,
+                    type_name,
+                    &format!("`{operator}`, which compares strings,"),
+                    at(subject.syntax()),
+                ));
+            }
+        }
+        "in" => {
+            let values: Vec<ast::Expr> = exprs.collect();
+            let is_string =
+                opentide_ecs::field_type(&name).is_some_and(|(t, _)| t == ValueType::String);
+            if is_string && !values.is_empty() && values.iter().all(|v| is_number(v.syntax())) {
+                let type_name = opentide_ecs::field_type(&name).map_or("", |(_, t)| t);
+                out.push(opentide_ecs::type_mismatch(
+                    &name,
+                    type_name,
+                    "an `in` list of numbers (quote them)",
+                    at(node),
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A function call whose field arguments ECS maps as the wrong type.
+fn check_call(node: &SyntaxNode, source: &str, out: &mut Vec<Diagnostic>) {
+    let at = |n: &SyntaxNode| range(source, span(n));
+    let Some(call) = ast::FunctionCall::cast(node.clone()) else {
+        return;
+    };
+    let name = function_name(&call, source);
+    let Some((params, variadic)) = parameters(&name) else {
+        return;
+    };
+    let display = call.name().map_or("", |n| text(n.syntax(), source));
+    for (i, arg) in call.exprs().enumerate() {
+        let want = match params.get(i) {
+            Some(w) => *w,
+            None if variadic => params[params.len() - 1],
+            None => break,
+        };
+        let Some(field) = as_field(arg.syntax(), source) else {
+            continue;
+        };
+        if let Some(type_name) = mismatch(want, &field) {
+            out.push(opentide_ecs::type_mismatch(
+                &field,
+                type_name,
+                &format!(
+                    "it as an argument of `{display}`, which takes {}",
+                    want_name(want)
+                ),
+                at(arg.syntax()),
+            ));
+        }
     }
 }
 

@@ -403,7 +403,6 @@ pub fn placed(findings: &[&Finding]) -> Vec<Finding> {
 /// findings, an annotation gives each one's code, message and help. The
 /// finding `current` (`n`/`p`) is marked `▶`. A long line folds inside the
 /// source column, and an underline stays on its own characters.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn source_view(
     path: Option<&Path>,
     findings: &[&Finding],
@@ -441,7 +440,18 @@ pub fn source_view(
     )
     .then_some(LanguageId::TideYaml);
     let mut lines = highlighted(&code, language);
-    for item in &findings {
+    underline_findings(&mut lines, &findings);
+    let (lines, marked_row) = numbered_rows(&lines, &findings, current, width);
+    Source {
+        lines,
+        findings,
+        marked_row,
+    }
+}
+
+/// Tints each finding's span with its severity, on the line it is on.
+fn underline_findings(lines: &mut [Vec<(char, Style)>], findings: &[Finding]) {
+    for item in findings {
         let (Some(number), Some(column)) = (item.line, item.column) else {
             continue;
         };
@@ -460,6 +470,17 @@ pub fn source_view(
             slot.1 = slot.1.patch(span_style(&item.severity));
         }
     }
+}
+
+/// The lines with a gutter (number and severity mark), folded at `width`,
+/// each followed by the annotations of its findings; and the row of the
+/// finding `current`.
+fn numbered_rows(
+    lines: &[Vec<(char, Style)>],
+    findings: &[Finding],
+    current: Option<usize>,
+    width: usize,
+) -> (Vec<Line<'static>>, Option<usize>) {
     let number_width = lines.len().max(1).to_string().len();
     let source_width = width.saturating_sub(number_width + 3).max(10);
     let mut out = Vec::new();
@@ -510,11 +531,7 @@ pub fn source_view(
             }
         }
     }
-    Source {
-        lines: out,
-        findings,
-        marked_row,
-    }
+    (out, marked_row)
 }
 
 fn badge(text: String, foreground: Color, background: Color) -> Span<'static> {
@@ -651,43 +668,13 @@ fn query_panel(row: &FieldRow, language: Option<&str>, width: usize) -> Vec<Line
 /// An object as a page at `width` cells: a header, a section per top-level
 /// field, queries in panels; a field with a finding is marked under its
 /// value, as the file marks its line.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn object_page(
     view: &ObjectView,
     findings: &[&Finding],
     languages: &BTreeMap<String, String>,
     width: usize,
 ) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let mut facts = Vec::new();
-    if let Some(version) = view.header.get("version") {
-        facts.push(Span::styled(format!("v{version}"), bold()));
-    }
-    for label in ["created", "modified"] {
-        if let Some(value) = view.header.get(label) {
-            facts.push(Span::styled(format!("  {label} {value}"), dim()));
-        }
-    }
-    if let Some(tlp) = view.header.get("tlp") {
-        facts.push(Span::raw("  "));
-        facts.push(tlp_badge(tlp));
-        if !view.tlp_meaning.is_empty() {
-            facts.push(Span::styled(
-                format!("  {}", view.tlp_meaning),
-                dim().add_modifier(Modifier::ITALIC),
-            ));
-        }
-    }
-    lines.extend(fold_line(&Line::from(facts), width));
-    if let Some(schema) = view.header.get("schema") {
-        lines.push(Line::styled(schema.clone(), dim()));
-    }
-    if let Some(unknown) = &view.unknown_schema {
-        lines.extend(fold_line(
-            &Line::styled(unknown.clone(), Style::new().fg(Color::Yellow)),
-            width,
-        ));
-    }
+    let mut lines = page_header(view, width);
     let mut by_path: HashMap<String, Vec<&Finding>> = HashMap::new();
     for item in findings {
         if !item.field_path.is_empty() {
@@ -725,7 +712,6 @@ pub fn object_page(
             .min(36);
         let mut queries = Vec::new();
         for row in &section.rows {
-            let indent = "  ".repeat(row.depth);
             if row.kind == RowKind::Value
                 && (languages.contains_key(&row.path)
                     || (row.path.starts_with("configurations.")
@@ -741,35 +727,83 @@ pub fn object_page(
                 }
                 continue;
             }
-            let (left, right) = match row.kind {
-                RowKind::Group => (
-                    Line::styled(format!("{indent}{}", row.title), bold()),
-                    vec![Line::styled(
-                        row.description.clone(),
-                        dim().add_modifier(Modifier::ITALIC),
-                    )],
-                ),
-                RowKind::Item => (
-                    Line::styled(format!("{indent}{}", row.title), bold().fg(Color::Cyan)),
-                    vec![Line::default()],
-                ),
-                RowKind::Value => (
-                    Line::styled(format!("{indent}{}", row.title), bold()),
-                    value_lines(row),
-                ),
-            };
-            lines.extend(grid_row(&left, &right, left_width, 2, width));
-            for item in by_path.get(&row.path).into_iter().flatten() {
-                lines.extend(grid_row(
-                    &Line::default(),
-                    &[annotation(item, false)],
-                    left_width,
-                    2,
-                    width,
-                ));
-            }
+            lines.extend(field_rows(row, &by_path, left_width, width));
         }
         lines.extend(queries);
+    }
+    lines
+}
+
+/// The page's first lines: version, dates and TLP, the schema, and a warning
+/// for an unknown schema.
+fn page_header(view: &ObjectView, width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut facts = Vec::new();
+    if let Some(version) = view.header.get("version") {
+        facts.push(Span::styled(format!("v{version}"), bold()));
+    }
+    for label in ["created", "modified"] {
+        if let Some(value) = view.header.get(label) {
+            facts.push(Span::styled(format!("  {label} {value}"), dim()));
+        }
+    }
+    if let Some(tlp) = view.header.get("tlp") {
+        facts.push(Span::raw("  "));
+        facts.push(tlp_badge(tlp));
+        if !view.tlp_meaning.is_empty() {
+            facts.push(Span::styled(
+                format!("  {}", view.tlp_meaning),
+                dim().add_modifier(Modifier::ITALIC),
+            ));
+        }
+    }
+    lines.extend(fold_line(&Line::from(facts), width));
+    if let Some(schema) = view.header.get("schema") {
+        lines.push(Line::styled(schema.clone(), dim()));
+    }
+    if let Some(unknown) = &view.unknown_schema {
+        lines.extend(fold_line(
+            &Line::styled(unknown.clone(), Style::new().fg(Color::Yellow)),
+            width,
+        ));
+    }
+    lines
+}
+
+/// One field of a section as a grid row, with the annotations of its findings.
+fn field_rows(
+    row: &FieldRow,
+    by_path: &HashMap<String, Vec<&Finding>>,
+    left_width: usize,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let indent = "  ".repeat(row.depth);
+    let (left, right) = match row.kind {
+        RowKind::Group => (
+            Line::styled(format!("{indent}{}", row.title), bold()),
+            vec![Line::styled(
+                row.description.clone(),
+                dim().add_modifier(Modifier::ITALIC),
+            )],
+        ),
+        RowKind::Item => (
+            Line::styled(format!("{indent}{}", row.title), bold().fg(Color::Cyan)),
+            vec![Line::default()],
+        ),
+        RowKind::Value => (
+            Line::styled(format!("{indent}{}", row.title), bold()),
+            value_lines(row),
+        ),
+    };
+    let mut lines = grid_row(&left, &right, left_width, 2, width);
+    for item in by_path.get(&row.path).into_iter().flatten() {
+        lines.extend(grid_row(
+            &Line::default(),
+            &[annotation(item, false)],
+            left_width,
+            2,
+            width,
+        ));
     }
     lines
 }

@@ -89,12 +89,16 @@ CustomRisk = { type = "int", description = "Risk from the Contoso pipeline." }
 ResultType = { type = "int", description = "Declared as a number." }
 "#;
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn declared_tables_are_known_and_undeclared_ones_warn_once_a_workspace_declares_any() {
-    let warning = |code: &str| vec![(code.to_string(), "Warning".to_string())];
-    let error = |code: &str| vec![(code.to_string(), "Error".to_string())];
+fn warning(code: &str) -> Vec<(String, String)> {
+    vec![(code.to_string(), "Warning".to_string())]
+}
 
+fn error(code: &str) -> Vec<(String, String)> {
+    vec![(code.to_string(), "Error".to_string())]
+}
+
+/// What a workspace without Sentinel declarations, or with others', does (#111).
+fn no_declarations_and_foreign_ones() {
     // No declarations: #111.
     declare(None);
     assert_eq!(
@@ -145,7 +149,10 @@ tables = ["Custom_CL"]
         findings("sentinel", "Custom_CL | take 1"),
         warning(codes::KQL_UNKNOWN_TABLE)
     );
+}
 
+/// Tables declared by name only, and columns declared on a pattern.
+fn declared_by_name_and_on_patterns() {
     declare(Some(SENTINEL));
     // Declared by name only: known, and its columns are not checked.
     assert!(findings("sentinel", "Custom_CL | where AnyColumn == 1 | take 1").is_empty());
@@ -213,7 +220,10 @@ tables = ["Custom_CL"]
     )
     .unwrap();
     assert!(md.contains("Severity as the proxy writes it."), "{md}");
+}
 
+/// Undeclared tables, near misses and names that are never checked.
+fn undeclared_tables_once_a_workspace_declares_any() {
     // Undeclared and built in: a warning.
     assert_eq!(
         findings("sentinel", "AuditLogs | take 1"),
@@ -291,7 +301,10 @@ tables = ["Custom_CL"]
             findings("sentinel", query)
         );
     }
+}
 
+/// Declared columns, checked, hovered and completed.
+fn declared_columns() {
     // Declared columns are checked as a documented table's: a near miss is
     // an unknown column, an operator the declared type lacks a mismatch.
     assert!(
@@ -365,7 +378,10 @@ tables = ["Custom_CL"]
         .find(|i| i.label == "Actor_s")
         .unwrap_or_else(|| panic!("{items:?}"));
     assert_eq!(actor.detail.as_deref(), Some("Contoso_Audit_CL (string)"));
+}
 
+/// Defender, which a Sentinel declaration does not opt in.
+fn defender_opted_in() {
     // Sentinel's declarations are not Defender's: Defender keeps #111.
     assert!(findings("microsoft_defender", "DeviceProcessEvents | take 1").is_empty());
 
@@ -404,4 +420,13 @@ system = "microsoft_defender"
         findings("sentinel", "SigninLogs | where ResultType > 5"),
         error(codes::KQL_TYPE_MISMATCH)
     );
+}
+
+#[test]
+fn declared_tables_are_known_and_undeclared_ones_warn_once_a_workspace_declares_any() {
+    no_declarations_and_foreign_ones();
+    declared_by_name_and_on_patterns();
+    undeclared_tables_once_a_workspace_declares_any();
+    declared_columns();
+    defender_opted_in();
 }

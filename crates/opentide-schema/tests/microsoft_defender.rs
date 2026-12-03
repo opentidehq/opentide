@@ -153,10 +153,11 @@ fn codes_at(yaml: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "one row per constraint, as a table")]
-fn each_constraint_is_reported_by_its_code_at_its_path() {
-    let cases: [(&str, (&str, &str)); 20] = [
+/// A block's YAML and the code and path it is reported at.
+type ConstraintCase = (&'static str, (&'static str, &'static str));
+
+fn constraint_cases() -> [ConstraintCase; 20] {
+    [
         (
             "schema: platform::microsoft_defender::2.0\n",
             ("microsoft_defender_schema", "schema"),
@@ -249,7 +250,12 @@ fn each_constraint_is_reported_by_its_code_at_its_path() {
             "scope:\n  device_groups: ['']\n",
             ("microsoft_defender_scope", "scope"),
         ),
-    ];
+    ]
+}
+
+#[test]
+fn each_constraint_is_reported_by_its_code_at_its_path() {
+    let cases = constraint_cases();
     for (yaml, (code, path)) in cases {
         let found = if yaml.starts_with("schedule:") {
             block_findings((load(&format!("status: STAGING\nquery: Q\n{yaml}"))).node())

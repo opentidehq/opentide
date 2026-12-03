@@ -35,6 +35,8 @@ const RULE: &str = "7f0c2a51-3a9e-4d7e-9d6b-2f1a8c0e5a01";
 const ROUTED: &str = "7f0c2a51-3a9e-4d7e-9d6b-2f1a8c0e5a07";
 /// The rule the fake platform creates without answering an id.
 const SILENT: &str = "7f0c2a51-3a9e-4d7e-9d6b-2f1a8c0e5a03";
+/// A rule whose plugin answers another operation (severity 7).
+const ANSWERED: &str = "7f0c2a51-3a9e-4d7e-9d6b-2f1a8c0e5a09";
 
 /// What the plugin was sent: the operation and the request's body.
 static SENT: Mutex<Vec<(Operation, String, Value)>> = Mutex::new(Vec::new());
@@ -98,6 +100,10 @@ impl Deployer for Acme {
                     message: "Acme answered 422".into(),
                     detail: Some("severity 9 is out of range".into()),
                 });
+            }
+            if body["configuration"]["severity"] == json!(7) {
+                // Answers another operation, and no id.
+                return Ok(DeployOutcome::new(None, Operation::Update));
             }
             let remote_id = match request.operation {
                 Operation::Create if request.rule_id == SILENT => None,
@@ -346,6 +352,21 @@ fn a_plugin_create_without_an_id_or_refused_fails_the_run() {
         error,
         "PlatformRefused: Acme answered 422: severity 9 is out of range"
     );
+}
+
+/// Deployment state follows the operation the deploy asked for, not the one
+/// a plugin answers with: a create answered as an update with no id is still
+/// a create that gave none.
+#[test]
+fn a_plugin_that_answers_another_operation_does_not_change_what_state_does() {
+    let (_scratch, ws) = workspace();
+    edit(&ws, RULE, ANSWERED);
+    edit(&ws, "severity: 3", "severity: 7");
+    let (code, document) = deploy(&ws, "PREVIEW");
+    assert_eq!(code, 1, "{document}");
+    let error = document["results"][0]["error"].as_str().unwrap();
+    assert!(error.contains("returned no remote_id"), "{error}");
+    assert!(!shard(&ws, ANSWERED).exists());
 }
 
 /// A plugin sends its own requests, so the command line cannot count what

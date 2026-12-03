@@ -239,22 +239,15 @@ fn docs(attrs: &[Attribute]) -> String {
         .join("\n")
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn expand_struct(
-    input: &DeriveInput,
-    data: &syn::DataStruct,
-    serde: &[Item],
-    own: &[Item],
-) -> syn::Result<TokenStream2> {
-    let name = &input.ident;
-    let Fields::Named(declared) = &data.fields else {
-        return Err(syn::Error::new(
-            data.fields.span(),
-            "a FromNode model has named fields",
-        ));
-    };
-    let closed = serde.iter().any(|item| item.key == "deny_unknown_fields");
-    let class_docs = docs(&input.attrs);
+/// What a struct's own `#[from_node(...)]` attributes say.
+struct StructOptions {
+    class_name: String,
+    before: Option<syn::Path>,
+    after: Option<syn::Path>,
+    tolerate: TokenStream2,
+}
+
+fn struct_options(name: &syn::Ident, own: &[Item]) -> syn::Result<StructOptions> {
     let mut class_name = name.to_string();
     let mut before = None;
     let mut after = None;
@@ -276,6 +269,110 @@ fn expand_struct(
             }
         }
     }
+    Ok(StructOptions {
+        class_name,
+        before,
+        after,
+        tolerate,
+    })
+}
+
+/// A field's serialised name (first), its aliases and what a missing key does,
+/// from its `#[serde(...)]` attributes.
+fn field_serde_options(
+    ident: &syn::Ident,
+    ty: &syn::Type,
+    field_serde: &[Item],
+) -> syn::Result<(Vec<String>, Vec<String>, TokenStream2)> {
+    let mut names = vec![ident.to_string().trim_start_matches("r#").to_owned()];
+    let mut aliases = Vec::new();
+    let mut missing = quote!(::opentide_schema::from_node::Missing::Required);
+    for item in field_serde {
+        match item.key.as_str() {
+            "rename" => names[0] = string_of(item)?,
+            "alias" => aliases.push(string_of(item)?),
+            "default" => {
+                missing = match &item.value {
+                    None => quote!(::opentide_schema::from_node::Missing::Default(
+                        <#ty as ::core::default::Default>::default
+                    )),
+                    Some(_) => {
+                        let path = path_of(item)?;
+                        quote!(::opentide_schema::from_node::Missing::Default(#path))
+                    }
+                };
+            }
+            _ => {}
+        }
+    }
+    Ok((names, aliases, missing))
+}
+
+/// A field's `before` hook and its conversion, from `#[from_node(...)]`.
+fn field_from_node_options(
+    ty: &syn::Type,
+    field_own: &[Item],
+) -> syn::Result<(TokenStream2, TokenStream2)> {
+    let mut field_before = quote!(::core::option::Option::None);
+    let mut convert = quote!(<#ty as ::opentide_schema::from_node::FromNode>::from_node(__n, __cx));
+    for item in field_own {
+        match item.key.as_str() {
+            "before" => {
+                let path = path_of(item)?;
+                field_before = quote!(::core::option::Option::Some(#path));
+            }
+            "with" => {
+                let path = path_of(item)?;
+                convert = quote!(#path(__n, __cx));
+            }
+            other => {
+                return Err(syn::Error::new(
+                    item.span,
+                    format!("unknown #[from_node({other})] on a field"),
+                ));
+            }
+        }
+    }
+    Ok((field_before, convert))
+}
+
+/// The expression that builds the model from its bound fields.
+fn built_value(after: Option<syn::Path>, bindings: &[TokenStream2]) -> TokenStream2 {
+    match after {
+        // An `after` validator runs only on a model whose fields all
+        // validated, extra keys included.
+        Some(path) => quote! {
+            let __value = Self { #(#bindings),* };
+            if __cx.error_count() > __errors_before || !#path(&__value, __node, __cx) {
+                return ::core::option::Option::None;
+            }
+            ::core::option::Option::Some(__value)
+        },
+        None => quote!(::core::option::Option::Some(Self { #(#bindings),* })),
+    }
+}
+
+fn expand_struct(
+    input: &DeriveInput,
+    data: &syn::DataStruct,
+    serde: &[Item],
+    own: &[Item],
+) -> syn::Result<TokenStream2> {
+    let name = &input.ident;
+    let Fields::Named(declared) = &data.fields else {
+        return Err(syn::Error::new(
+            data.fields.span(),
+            "a FromNode model has named fields",
+        ));
+    };
+    let closed = serde.iter().any(|item| item.key == "deny_unknown_fields");
+    let class_docs = docs(&input.attrs);
+    let StructOptions {
+        class_name,
+        before,
+        after,
+        tolerate,
+    } = struct_options(name, own)?;
     let mut bindings = Vec::new();
     let mut lets = Vec::new();
     let mut described = Vec::new();
@@ -289,27 +386,7 @@ fn expand_struct(
         let field_serde = items(&field.attrs, "serde")?;
         refuse(&field_serde, SERDE_FIELD_REFUSED)?;
         let field_own = items(&field.attrs, "from_node")?;
-        let mut names = vec![ident.to_string().trim_start_matches("r#").to_owned()];
-        let mut aliases = Vec::new();
-        let mut missing = quote!(::opentide_schema::from_node::Missing::Required);
-        for item in &field_serde {
-            match item.key.as_str() {
-                "rename" => names[0] = string_of(item)?,
-                "alias" => aliases.push(string_of(item)?),
-                "default" => {
-                    missing = match &item.value {
-                        None => quote!(::opentide_schema::from_node::Missing::Default(
-                            <#ty as ::core::default::Default>::default
-                        )),
-                        Some(_) => {
-                            let path = path_of(item)?;
-                            quote!(::opentide_schema::from_node::Missing::Default(#path))
-                        }
-                    };
-                }
-                _ => {}
-            }
-        }
+        let (mut names, aliases, missing) = field_serde_options(ident, ty, &field_serde)?;
         if is_option(ty) && !field_serde.iter().any(|item| item.key == "default") {
             // serde reads a missing `Option` as `None`; the conversion would
             // report "missing required field". Saying which is meant keeps them one.
@@ -324,27 +401,7 @@ fn expand_struct(
         written.push(quote!(#ty).to_string());
         field_docs.push(docs(&field.attrs));
         names.extend(aliases);
-        let mut field_before = quote!(::core::option::Option::None);
-        let mut convert =
-            quote!(<#ty as ::opentide_schema::from_node::FromNode>::from_node(__n, __cx));
-        for item in &field_own {
-            match item.key.as_str() {
-                "before" => {
-                    let path = path_of(item)?;
-                    field_before = quote!(::core::option::Option::Some(#path));
-                }
-                "with" => {
-                    let path = path_of(item)?;
-                    convert = quote!(#path(__n, __cx));
-                }
-                other => {
-                    return Err(syn::Error::new(
-                        item.span,
-                        format!("unknown #[from_node({other})] on a field"),
-                    ));
-                }
-            }
-        }
+        let (field_before, convert) = field_from_node_options(ty, &field_own)?;
         let binding = format_ident!("__field_{}", index);
         lets.push(quote! {
             let #binding: ::core::option::Option<#ty> = __fields.field(
@@ -365,18 +422,7 @@ fn expand_struct(
             }
         }
     });
-    let built = match after {
-        // An `after` validator runs only on a model whose fields all
-        // validated, extra keys included.
-        Some(path) => quote! {
-            let __value = Self { #(#bindings),* };
-            if __cx.error_count() > __errors_before || !#path(&__value, __node, __cx) {
-                return ::core::option::Option::None;
-            }
-            ::core::option::Option::Some(__value)
-        },
-        None => quote!(::core::option::Option::Some(Self { #(#bindings),* })),
-    };
+    let built = built_value(after, &bindings);
     Ok(quote! {
         #[automatically_derived]
         impl ::opentide_schema::from_node::FromNode for #name {

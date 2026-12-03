@@ -242,114 +242,15 @@ impl Row<'_> {
 }
 
 /// The visibility report.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn report(index: &Index, inputs: &Inputs) -> Json {
     let empty = Vec::new();
     let declared = inputs.declared.as_ref().unwrap_or(&empty);
-    // objective → [(signal uuid, name, [log source names])]
-    let mut signal_sources: IndexMap<String, Vec<(String, String, Vec<String>)>> = IndexMap::new();
-    for object in index.family("objective") {
-        let Some(root) = object.root() else {
-            continue;
-        };
-        let section = root.get("objective");
-        for signal in as_list(section.and_then(|section| section.get("signals"))) {
-            if !matches!(signal.value(), Value::Map(_)) {
-                continue;
-            }
-            let data = signal
-                .get("data")
-                .filter(|data| matches!(data.value(), Value::Map(_)));
-            let names = as_list(data.and_then(|data| data.get("logsources")))
-                .into_iter()
-                .filter_map(|name| name.as_str().map(str::to_owned))
-                .collect();
-            signal_sources
-                .entry(object.uuid.clone())
-                .or_default()
-                .push((
-                    or_empty(signal.get("uuid")),
-                    or_empty(signal.get("name")),
-                    names,
-                ));
-        }
-    }
-    let mut implementers: IndexMap<String, Vec<String>> = IndexMap::new();
-    for rule in index.family("rule") {
-        if let Some(Value::Str(target)) = rule
-            .root()
-            .and_then(|root| root.get("detection_model"))
-            .map(Node::value)
-        {
-            implementers
-                .entry(target.to_string())
-                .or_default()
-                .push(rule.uuid.clone());
-        }
-    }
+    let signal_sources = signal_sources_of(index);
+    let implementers = implementers_of(index);
     let reads = &inputs.reads;
     let named: Vec<String> = declared.iter().map(|s| s.name.to_lowercase()).collect();
-    let mut rows: Vec<Row<'_>> = Vec::new();
-    for source in declared {
-        let read_by = unique(
-            reads
-                .iter()
-                .filter(|read| {
-                    read.system == source.system && covers(&source.system, &source.name, &read.name)
-                })
-                .map(|read| read.rule.clone()),
-        );
-        let lowered = source.name.to_lowercase();
-        let mut objectives = Vec::new();
-        let mut signals = Vec::new();
-        let mut signal_rules = Vec::new();
-        for (owner, owned) in &signal_sources {
-            for (signal, name, names) in owned {
-                if !names.iter().any(|n| n.to_lowercase() == lowered) {
-                    continue;
-                }
-                objectives.push(owner.clone());
-                signals.push((owner.clone(), signal.clone(), name.clone()));
-                signal_rules.extend(implementers.get(signal).into_iter().flatten().cloned());
-                signal_rules.extend(implementers.get(owner).into_iter().flatten().cloned());
-            }
-        }
-        rows.push(Row {
-            source,
-            read_by,
-            objectives: unique(objectives),
-            signals,
-            signal_rules: unique(signal_rules),
-        });
-    }
-    let declaring: Vec<&str> = declared.iter().map(|s| s.system.as_str()).collect();
-    let mut missing: IndexMap<(String, String), Vec<String>> = IndexMap::new();
-    for read in reads {
-        let covered = declared
-            .iter()
-            .any(|s| s.system == read.system && covers(&s.system, &s.name, &read.name));
-        if !covered {
-            missing
-                .entry((read.system.clone(), read.name.clone()))
-                .or_default()
-                .push(read.rule.clone());
-        }
-    }
-    missing.sort_keys();
-    let undeclared: Vec<Json> = missing
-        .into_iter()
-        .map(|((system, name), rules)| {
-            let mut entry = Object::new();
-            entry.insert("system".into(), Json::from(system.as_str()));
-            entry.insert("name".into(), Json::Str(name));
-            entry.insert("rules".into(), strings(&unique(rules)));
-            entry.insert(
-                "system_declares".into(),
-                Json::Bool(declaring.contains(&system.as_str())),
-            );
-            Json::Object(entry)
-        })
-        .collect();
+    let mut rows = source_rows(declared, reads, &signal_sources, &implementers);
+    let undeclared = undeclared_json(declared, reads);
     let mut unknown: IndexMap<String, Vec<String>> = IndexMap::new();
     for (owner, owned) in &signal_sources {
         for (_, _, names) in owned {
@@ -431,6 +332,137 @@ pub fn report(index: &Index, inputs: &Inputs) -> Json {
         ),
     );
     Json::Object(out)
+}
+
+/// objective → [(signal uuid, name, [log source names])]
+type SignalSources = IndexMap<String, Vec<(String, String, Vec<String>)>>;
+
+/// The signals of each objective, with the log sources each names.
+fn signal_sources_of(index: &Index) -> SignalSources {
+    let mut signal_sources: SignalSources = IndexMap::new();
+    for object in index.family("objective") {
+        let Some(root) = object.root() else {
+            continue;
+        };
+        let section = root.get("objective");
+        for signal in as_list(section.and_then(|section| section.get("signals"))) {
+            if !matches!(signal.value(), Value::Map(_)) {
+                continue;
+            }
+            let data = signal
+                .get("data")
+                .filter(|data| matches!(data.value(), Value::Map(_)));
+            let names = as_list(data.and_then(|data| data.get("logsources")))
+                .into_iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect();
+            signal_sources
+                .entry(object.uuid.clone())
+                .or_default()
+                .push((
+                    or_empty(signal.get("uuid")),
+                    or_empty(signal.get("name")),
+                    names,
+                ));
+        }
+    }
+    signal_sources
+}
+
+/// The rules each detection model (a signal or an objective) is implemented
+/// by.
+fn implementers_of(index: &Index) -> IndexMap<String, Vec<String>> {
+    let mut implementers: IndexMap<String, Vec<String>> = IndexMap::new();
+    for rule in index.family("rule") {
+        if let Some(Value::Str(target)) = rule
+            .root()
+            .and_then(|root| root.get("detection_model"))
+            .map(Node::value)
+        {
+            implementers
+                .entry(target.to_string())
+                .or_default()
+                .push(rule.uuid.clone());
+        }
+    }
+    implementers
+}
+
+/// One row per declared log source: the rules reading it and the objectives
+/// and signals naming it.
+fn source_rows<'d>(
+    declared: &'d [Declared],
+    reads: &[DatasetRead],
+    signal_sources: &SignalSources,
+    implementers: &IndexMap<String, Vec<String>>,
+) -> Vec<Row<'d>> {
+    let mut rows: Vec<Row<'_>> = Vec::new();
+    for source in declared {
+        let read_by = unique(
+            reads
+                .iter()
+                .filter(|read| {
+                    read.system == source.system && covers(&source.system, &source.name, &read.name)
+                })
+                .map(|read| read.rule.clone()),
+        );
+        let lowered = source.name.to_lowercase();
+        let mut objectives = Vec::new();
+        let mut signals = Vec::new();
+        let mut signal_rules = Vec::new();
+        for (owner, owned) in signal_sources {
+            for (signal, name, names) in owned {
+                if !names.iter().any(|n| n.to_lowercase() == lowered) {
+                    continue;
+                }
+                objectives.push(owner.clone());
+                signals.push((owner.clone(), signal.clone(), name.clone()));
+                signal_rules.extend(implementers.get(signal).into_iter().flatten().cloned());
+                signal_rules.extend(implementers.get(owner).into_iter().flatten().cloned());
+            }
+        }
+        rows.push(Row {
+            source,
+            read_by,
+            objectives: unique(objectives),
+            signals,
+            signal_rules: unique(signal_rules),
+        });
+    }
+    rows
+}
+
+/// The datasets rules read that no declared log source covers, with the
+/// rules reading each.
+fn undeclared_json(declared: &[Declared], reads: &[DatasetRead]) -> Vec<Json> {
+    let declaring: Vec<&str> = declared.iter().map(|s| s.system.as_str()).collect();
+    let mut missing: IndexMap<(String, String), Vec<String>> = IndexMap::new();
+    for read in reads {
+        let covered = declared
+            .iter()
+            .any(|s| s.system == read.system && covers(&s.system, &s.name, &read.name));
+        if !covered {
+            missing
+                .entry((read.system.clone(), read.name.clone()))
+                .or_default()
+                .push(read.rule.clone());
+        }
+    }
+    missing.sort_keys();
+    missing
+        .into_iter()
+        .map(|((system, name), rules)| {
+            let mut entry = Object::new();
+            entry.insert("system".into(), Json::from(system.as_str()));
+            entry.insert("name".into(), Json::Str(name));
+            entry.insert("rules".into(), strings(&unique(rules)));
+            entry.insert(
+                "system_declares".into(),
+                Json::Bool(declaring.contains(&system.as_str())),
+            );
+            Json::Object(entry)
+        })
+        .collect()
 }
 
 fn opt(text: Option<&str>) -> Json {

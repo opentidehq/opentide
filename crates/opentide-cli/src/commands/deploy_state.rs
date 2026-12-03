@@ -6,7 +6,6 @@ pub use opentide_workspace::state::shard::{
     ExternalId, Shard, StateError, canonical, normalise_external_id, recorded, recorded_uuids,
     state_dir,
 };
-pub use opentide_workspace::state::{record_created, record_deleted};
 
 /// The ignore line `opentide setup` writes, which a workspace that ignores
 /// deployment state should use instead, and the refusal that names it

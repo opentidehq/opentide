@@ -32,7 +32,6 @@ fn text(node: Option<Node<'_>>) -> Option<String> {
     node.filter(|node| node.value() != Value::Null)
         .map(|node| node.to_string())
 }
-
 /// The vocabulary of each family's objects in `index`, in [`OBJECT_TYPES`]'
 /// order, named as the resolved configuration's `[documentation.object_names]`
 /// names the family (`config`); a family with no objects has an empty one. An
@@ -48,70 +47,7 @@ pub fn object_vocabularies(index: &Index, config: Node<'_>) -> Vec<Vocabulary> {
             .into_iter()
             .flat_map(|objects| objects.values())
         {
-            let Some(root) = object.root() else {
-                continue;
-            };
-            let Some(name) =
-                text(root.get("name")).filter(|name| !name.is_empty() && name != "false")
-            else {
-                continue;
-            };
-            let Some(metadata) = root
-                .get("metadata")
-                .filter(|metadata| matches!(metadata.value(), Value::Map(_)))
-            else {
-                continue;
-            };
-            let mut entry = Object::new();
-            entry.insert("id".to_owned(), Json::Str(object.uuid.clone()));
-            entry.insert("name".to_owned(), Json::Str(name.replace("\n ", " ")));
-            put(&mut entry, "tlp", metadata.get("tlp"));
-            put(&mut entry, "criticality", root.get("criticality"));
-            if let Some(actor) = root.get("actor") {
-                put(&mut entry, "aliases", actor.get("aliases"));
-            }
-            let body = match family {
-                "threat" => root.get("threat"),
-                "objective" => root.get("objective"),
-                _ => None,
-            };
-            let description = match family {
-                "rule" => root.get("description"),
-                _ => body.and_then(|body| body.get("description")),
-            };
-            if family == "objective" {
-                put(&mut entry, "priority", body.and_then(|b| b.get("priority")));
-            }
-            put(&mut entry, "description", description);
-            keys.push(Json::Object(entry));
-            if family != "objective" {
-                continue;
-            }
-            let signals = body
-                .and_then(|body| body.get("signals"))
-                .and_then(Node::items)
-                .unwrap_or_default();
-            for signal in signals {
-                let uuid = text(signal.get("uuid")).filter(|u| !u.is_empty());
-                let signal_name = text(signal.get("name")).filter(|n| !n.is_empty());
-                let (Some(uuid), Some(signal_name)) = (uuid, signal_name) else {
-                    continue;
-                };
-                let mut entry = Object::new();
-                entry.insert("id".to_owned(), Json::Str(uuid));
-                entry.insert(
-                    "name".to_owned(),
-                    Json::Str(format!("{name}::{signal_name}").replace("\n ", " ")),
-                );
-                entry.insert(
-                    opentide_schema::keys::OBJECT_PARENT.to_owned(),
-                    Json::Str(object.uuid.clone()),
-                );
-                put(&mut entry, "tlp", metadata.get("tlp"));
-                put(&mut entry, "severity", signal.get("severity"));
-                put(&mut entry, "description", signal.get("description"));
-                keys.push(Json::Object(entry));
-            }
+            push_object_entries(family, object, &mut keys);
         }
         let mut table = Object::new();
         let display = config
@@ -129,6 +65,86 @@ pub fn object_vocabularies(index: &Index, config: Node<'_>) -> Vec<Vocabulary> {
         }
     }
     out
+}
+
+/// One object's entry in its family's vocabulary, and an objective's signals
+/// after it; nothing for an object without a usable name or metadata.
+fn push_object_entries(family: &str, object: &crate::index::Object, keys: &mut Vec<Json>) {
+    let Some(root) = object.root() else {
+        return;
+    };
+    let Some(name) = text(root.get("name")).filter(|name| !name.is_empty() && name != "false")
+    else {
+        return;
+    };
+    let Some(metadata) = root
+        .get("metadata")
+        .filter(|metadata| matches!(metadata.value(), Value::Map(_)))
+    else {
+        return;
+    };
+    let mut entry = Object::new();
+    entry.insert("id".to_owned(), Json::Str(object.uuid.clone()));
+    entry.insert("name".to_owned(), Json::Str(name.replace("\n ", " ")));
+    put(&mut entry, "tlp", metadata.get("tlp"));
+    put(&mut entry, "criticality", root.get("criticality"));
+    if let Some(actor) = root.get("actor") {
+        put(&mut entry, "aliases", actor.get("aliases"));
+    }
+    let body = match family {
+        "threat" => root.get("threat"),
+        "objective" => root.get("objective"),
+        _ => None,
+    };
+    let description = match family {
+        "rule" => root.get("description"),
+        _ => body.and_then(|body| body.get("description")),
+    };
+    if family == "objective" {
+        put(&mut entry, "priority", body.and_then(|b| b.get("priority")));
+    }
+    put(&mut entry, "description", description);
+    keys.push(Json::Object(entry));
+    if family != "objective" {
+        return;
+    }
+    let signals = match body.and_then(|body| body.get("signals")).map(Node::value) {
+        Some(Value::Seq(signals)) => signals.iter().collect(),
+        _ => Vec::new(),
+    };
+    for signal in signals {
+        push_signal_entry(&object.uuid, &name, metadata, signal, keys);
+    }
+}
+
+/// An objective's signal as an entry named `<objective>::<signal>`, under the
+/// objective `parent`; nothing for a signal without a UUID or a name.
+fn push_signal_entry(
+    parent: &str,
+    name: &str,
+    metadata: Node<'_>,
+    signal: Node<'_>,
+    keys: &mut Vec<Json>,
+) {
+    let uuid = text(signal.get("uuid")).filter(|u| !u.is_empty());
+    let signal_name = text(signal.get("name")).filter(|n| !n.is_empty());
+    let (Some(uuid), Some(signal_name)) = (uuid, signal_name) else {
+        return;
+    };
+    let mut entry = Object::new();
+    entry.insert("id".to_owned(), Json::Str(uuid));
+    entry.insert(
+        "name".to_owned(),
+        Json::Str(format!("{name}::{signal_name}").replace("\n ", " ")),
+    );
+    entry.insert(
+        opentide_schema::keys::OBJECT_PARENT.to_owned(),
+        Json::Str(parent.to_owned()),
+    );
+    put(&mut entry, "tlp", metadata.get("tlp"));
+    put(&mut entry, "severity", signal.get("severity"));
+    put(&mut entry, "description", signal.get("description"));
+    keys.push(Json::Object(entry));
 }
 
 #[cfg(test)]

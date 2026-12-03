@@ -63,70 +63,8 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
             .map(|p| complete_item(p.name.clone(), "plugin", p.docs.clone(), p.docs.clone()))
             .collect();
     }
-    if let Some((call, index)) = innermost_call(before) {
-        let named = before.trim_end().to_ascii_lowercase();
-        if let Some(opt) = catalog.options.iter().find(|opt| {
-            opt.operator.eq_ignore_ascii_case(&call)
-                && !opt.values.is_empty()
-                && named.ends_with(&format!("{}=", opt.name.to_ascii_lowercase()))
-        }) {
-            return opt
-                .values
-                .iter()
-                .map(|value| {
-                    complete_item(
-                        value.clone(),
-                        "keyword",
-                        Some(format!("{call} {}", opt.name)),
-                        opt.docs.clone(),
-                    )
-                })
-                .collect();
-        }
-        let argument_options: Vec<&OperatorOption> = catalog
-            .options
-            .iter()
-            .filter(|o| {
-                o.operator.eq_ignore_ascii_case(&call)
-                    && o.parameter_index == Some(index)
-                    && !o.values.is_empty()
-            })
-            .collect();
-        if !argument_options.is_empty() {
-            return argument_options
-                .iter()
-                .flat_map(|opt| {
-                    opt.values.iter().map(|value| {
-                        complete_item(
-                            value.clone(),
-                            "keyword",
-                            Some(format!("{call} {}", opt.name)),
-                            opt.docs.clone(),
-                        )
-                    })
-                })
-                .collect();
-        }
-    }
-    if let Some(op) = last_operator(before) {
-        let opts = catalog.options_for(&op);
-        if !opts.is_empty() {
-            let after = text_after_operator(before, &op);
-            if let Some(opt) = trailing_equals_option(after, &opts) {
-                return opt
-                    .values
-                    .iter()
-                    .map(|value| {
-                        complete_item(
-                            value.clone(),
-                            "keyword",
-                            Some(format!("{op} {}", opt.name)),
-                            opt.docs.clone(),
-                        )
-                    })
-                    .collect();
-            }
-        }
+    if let Some(items) = option_value_completions(catalog, before) {
+        return items;
     }
     if before.trim_end().ends_with('|') || before.ends_with("| ") {
         return catalog
@@ -135,48 +73,8 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
             .map(|o| complete_item(o.name.clone(), "operator", o.docs.clone(), o.docs.clone()))
             .collect();
     }
-    if let Some(op) = last_operator(before)
-        && COLUMN_OPERATORS.iter().any(|n| *n == op)
-    {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut items = Vec::new();
-        let mentioned = catalog.mentioned_tables(source);
-        let rows: Vec<&ColumnRow> = if mentioned.is_empty() {
-            // No table named yet: the hand-written columns, not the whole
-            // reference.
-            catalog
-                .columns
-                .iter()
-                .filter(|c| c.hand_written())
-                .collect()
-        } else {
-            mentioned
-                .iter()
-                .flat_map(|t| catalog.columns_for_table(&t.name))
-                .collect()
-        };
-        for col in rows {
-            if seen.insert(col.name.clone()) {
-                let detail = format!(
-                    "{} ({})",
-                    col.table,
-                    col.type_name.as_deref().unwrap_or("column")
-                );
-                items.push(complete_item(
-                    col.name.to_string(),
-                    "column",
-                    Some(detail),
-                    col.docs.as_deref().map(str::to_owned),
-                ));
-            }
-        }
-        if !items.is_empty() {
-            let opts = catalog.options_for(&op);
-            if !opts.is_empty() && text_after_operator(before, &op).trim().is_empty() {
-                items.extend(prefix_option_items(&op, &opts));
-            }
-            return items;
-        }
+    if let Some(items) = column_completions(catalog, source, before) {
+        return items;
     }
     let mut items: Vec<CompletionItem> = catalog
         .functions
@@ -223,6 +121,134 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
         }
     }
     items
+}
+
+/// The values of an option the cursor is completing (`kind=` and the
+/// like), or `None` when it completes none.
+fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<CompletionItem>> {
+    if let Some((call, index)) = innermost_call(before) {
+        let named = before.trim_end().to_ascii_lowercase();
+        if let Some(opt) = catalog.options.iter().find(|opt| {
+            opt.operator.eq_ignore_ascii_case(&call)
+                && !opt.values.is_empty()
+                && named.ends_with(&format!("{}=", opt.name.to_ascii_lowercase()))
+        }) {
+            return Some(
+                opt.values
+                    .iter()
+                    .map(|value| {
+                        complete_item(
+                            value.clone(),
+                            "keyword",
+                            Some(format!("{call} {}", opt.name)),
+                            opt.docs.clone(),
+                        )
+                    })
+                    .collect(),
+            );
+        }
+        let argument_options: Vec<&OperatorOption> = catalog
+            .options
+            .iter()
+            .filter(|o| {
+                o.operator.eq_ignore_ascii_case(&call)
+                    && o.parameter_index == Some(index)
+                    && !o.values.is_empty()
+            })
+            .collect();
+        if !argument_options.is_empty() {
+            return Some(
+                argument_options
+                    .iter()
+                    .flat_map(|opt| {
+                        opt.values.iter().map(|value| {
+                            complete_item(
+                                value.clone(),
+                                "keyword",
+                                Some(format!("{call} {}", opt.name)),
+                                opt.docs.clone(),
+                            )
+                        })
+                    })
+                    .collect(),
+            );
+        }
+    }
+    if let Some(op) = last_operator(before) {
+        let opts = catalog.options_for(&op);
+        if !opts.is_empty() {
+            let after = text_after_operator(before, &op);
+            if let Some(opt) = trailing_equals_option(after, &opts) {
+                return Some(
+                    opt.values
+                        .iter()
+                        .map(|value| {
+                            complete_item(
+                                value.clone(),
+                                "keyword",
+                                Some(format!("{op} {}", opt.name)),
+                                opt.docs.clone(),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+        }
+    }
+    None
+}
+
+/// The columns offered after a column operator, or `None` when the cursor
+/// is not after one or no column is known.
+fn column_completions(
+    catalog: &Catalog,
+    source: &str,
+    before: &str,
+) -> Option<Vec<CompletionItem>> {
+    let op = last_operator(before)?;
+    if !COLUMN_OPERATORS.iter().any(|n| *n == op) {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut items = Vec::new();
+    let mentioned = catalog.mentioned_tables(source);
+    let rows: Vec<&ColumnRow> = if mentioned.is_empty() {
+        // No table named yet: the hand-written columns, not the whole
+        // reference.
+        catalog
+            .columns
+            .iter()
+            .filter(|c| c.hand_written())
+            .collect()
+    } else {
+        mentioned
+            .iter()
+            .flat_map(|t| catalog.columns_for_table(&t.name))
+            .collect()
+    };
+    for col in rows {
+        if seen.insert(col.name.clone()) {
+            let detail = format!(
+                "{} ({})",
+                col.table,
+                col.type_name.as_deref().unwrap_or("column")
+            );
+            items.push(complete_item(
+                col.name.to_string(),
+                "column",
+                Some(detail),
+                col.docs.as_deref().map(str::to_owned),
+            ));
+        }
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let opts = catalog.options_for(&op);
+    if !opts.is_empty() && text_after_operator(before, &op).trim().is_empty() {
+        items.extend(prefix_option_items(&op, &opts));
+    }
+    Some(items)
 }
 
 pub(crate) fn text_after_operator<'a>(before: &'a str, op: &str) -> &'a str {
@@ -321,7 +347,13 @@ pub fn hover(source: &str, offset: usize, profile: Dialect) -> Option<String> {
     if let Some(parser) = catalog.asim_parser(&word) {
         return Some(asim_hover(parser));
     }
-    if let Some(op) = catalog.operator(&word) {
+    catalog_hover(catalog, source, &word)
+}
+
+/// The hover of a catalog entry named `word`: operator, function, table,
+/// plugin, type, join kind or column.
+fn catalog_hover(catalog: &Catalog, source: &str, word: &str) -> Option<String> {
+    if let Some(op) = catalog.operator(word) {
         let mut md = format!(
             "**{}** (tabular operator)\n\n{}",
             op.name,
@@ -335,7 +367,7 @@ pub fn hover(source: &str, offset: usize, profile: Dialect) -> Option<String> {
     if let Some(op) = catalog
         .scalar_operators
         .iter()
-        .find(|o| o.name.eq_ignore_ascii_case(&word))
+        .find(|o| o.name.eq_ignore_ascii_case(word))
     {
         let mut md = format!(
             "**{}** (scalar operator)\n\n{}",
@@ -347,7 +379,7 @@ pub fn hover(source: &str, offset: usize, profile: Dialect) -> Option<String> {
         }
         return Some(md);
     }
-    if let Some(f) = catalog.function(&word) {
+    if let Some(f) = catalog.function(word) {
         let mut md = format!(
             "**{}** {}\n\n{}",
             f.name,
@@ -359,7 +391,12 @@ pub fn hover(source: &str, offset: usize, profile: Dialect) -> Option<String> {
         }
         return Some(md);
     }
-    if let Some(t) = catalog.table(&word) {
+    table_or_other_hover(catalog, source, word)
+}
+
+/// The hover of a table, plugin, type, join kind or column named `word`.
+fn table_or_other_hover(catalog: &Catalog, source: &str, word: &str) -> Option<String> {
+    if let Some(t) = catalog.table(word) {
         let cols = catalog.columns_for_table(&t.name);
         let mut md = format!(
             "**{}** table\n\n{}",
@@ -388,7 +425,7 @@ pub fn hover(source: &str, offset: usize, profile: Dialect) -> Option<String> {
         }
         return Some(md);
     }
-    if let Some(p) = catalog.plugin(&word) {
+    if let Some(p) = catalog.plugin(word) {
         let mut md = format!(
             "**{}** (evaluate plugin)\n\n{}",
             p.name,
@@ -402,15 +439,15 @@ pub fn hover(source: &str, offset: usize, profile: Dialect) -> Option<String> {
         }
         return Some(md);
     }
-    if catalog.types.iter().any(|t| t.eq_ignore_ascii_case(&word)) {
+    if catalog.types.iter().any(|t| t.eq_ignore_ascii_case(word)) {
         return Some(format!("**{word}** (KQL scalar type)"));
     }
-    if catalog.is_join_kind(&word) {
+    if catalog.is_join_kind(word) {
         return Some(format!(
             "**{word}** (`join kind=`)\n\nJoin flavor. See [join operator](https://learn.microsoft.com/kusto/query/join-operator)."
         ));
     }
-    if let Some(col) = catalog.resolve_column(source, &word) {
+    if let Some(col) = catalog.resolve_column(source, word) {
         let mut md = format!(
             "**{}** column on `{}` (`{}`)\n\n{}",
             col.name,

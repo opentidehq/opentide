@@ -2,17 +2,15 @@
 //! methods that deploy the rules of `--platform bitdefender`.
 
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-};
+use opentide_connectors::connector::{DeployFailure, DeployRequest};
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::OsFs;
 
 use super::{
-    Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
+    Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
     operation_of,
 };
-use crate::commands::deploy_state::{self, ExternalId, StateError};
+use crate::commands::deploy_state::{self, StateError};
 
 impl Sender<'_, '_> {
     /// Bitdefender GravityZone: each rule planned from deployment state,
@@ -43,13 +41,18 @@ impl Sender<'_, '_> {
         // naming the key; a deletion compiles nothing and sends no actions.
         let automatic =
             opentide_compile::bitdefender::automatic_actions_on(&batch.table).unwrap_or(true);
-        for (rule, action) in planned {
-            connection.rule_begins();
-            if self.bitdefender_rule(&connection, batch, rule, &action, automatic, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            PLATFORM,
+            &batch.tenant.name,
+            &connection,
+            deployer,
+            planned,
+            log,
+            false,
+            &mut |sender, _, log, (rule, action)| {
+                sender.bitdefender_prepare(batch, rule, action, automatic, log)
+            },
+        )
     }
 
     /// The request a Bitdefender rule sends: a delete names the recorded id
@@ -74,17 +77,16 @@ impl Sender<'_, '_> {
         )
     }
 
-    /// One Bitdefender rule: compiled, sent, and its result logged. `true` when
-    /// the tenant failed and the rest of its rules are left out.
-    fn bitdefender_rule(
+    /// One Bitdefender rule's request: compiled for the tenant. The rule is
+    /// reported when it has none.
+    fn bitdefender_prepare(
         &mut self,
-        connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
         automatic: bool,
         log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
+    ) -> Result<Prep, Raised> {
         const PLATFORM: &str = PlatformId::Bitdefender.as_str();
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(PLATFORM, Some(&tenant), &rule.uuid, &rule.name);
@@ -92,11 +94,11 @@ impl Sender<'_, '_> {
             Ok(strategy) => strategy,
             Err(raised) => {
                 self.close(log, result, Err(raised.clone()))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
         let (_, stored) = operation_of(action, strategy);
-        let mut request = match self.bitdefender_request(batch, rule, action, strategy, automatic) {
+        let request = match self.bitdefender_request(batch, rule, action, strategy, automatic) {
             Ok(request) => request,
             Err(error) => {
                 let message = format!("{}: {}", error.code, error.reason);
@@ -111,102 +113,25 @@ impl Sender<'_, '_> {
                 );
                 self.rule_error(&mut result, &message);
                 log.finished(result);
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
-        let recreate_refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
-        if let Some(refusal) = &recreate_refusal {
-            request = request
-                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
-        }
-        let context = self.context(connection);
-        let engine = self.deployer(PLATFORM)?;
-        let deployed = self
-            .block(async { Ok(engine.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error)));
-        match deployed {
-            Ok(done) => {
-                self.bitdefender_done(&rule.uuid, &tenant, &done);
-                match done.remote_id.as_deref() {
-                    None => self.record_deleted(&mut result, PLATFORM, &tenant),
-                    Some(id) if Some(id) != stored => self.record_created(
-                        &mut result,
-                        PLATFORM,
-                        &tenant,
-                        &ExternalId::Text(id.to_owned()),
-                    ),
-                    Some(_) => {}
-                }
-                log.finished(result);
+        let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
+        let request = match &refusal {
+            Some(refusal) => {
+                request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
             }
-            Err(error) if error.scope == DeployScope::Rule => {
-                if let Some(done) = &error.partial {
-                    self.bitdefender_done(&rule.uuid, &tenant, done);
-                }
-                let failure = &error.failure;
-                if let Some(refusal) = recreate_refusal
-                    .as_ref()
-                    .filter(|refusal| refusal.code == failure.code)
-                {
-                    self.report_failure(refusal, &rule.uuid, PLATFORM, &tenant);
-                    self.failed = true;
-                    result.fail(&refusal.message);
-                } else {
-                    tracing::error!(
-                        code = failure.code,
-                        uuid = rule.uuid.as_str(),
-                        tenant = tenant.as_str(),
-                        error = failure.message.as_str(),
-                        detail = failure.field("detail").unwrap_or_default(),
-                        "{}",
-                        failure.code
-                    );
-                    self.rule_error(
-                        &mut result,
-                        &format!("{}: {}", failure.code, failure.message),
-                    );
-                }
-                log.finished(result);
-            }
-            Err(error) => {
-                self.tenant_deploy_failed(
-                    connection,
-                    PlatformId::Bitdefender.as_str(),
-                    "bitdefender_tenant_deployment_failed",
-                    &tenant,
-                    error,
-                    result,
-                    log,
-                )?;
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// What a Bitdefender deploy did, failed or not: its warnings (the
-    /// unraised ones only said), then what was done.
-    fn bitdefender_done(&mut self, uuid: &str, tenant: &str, done: &DeployOutcome) {
-        for warning in &done.warnings {
-            if warning.raised {
-                self.warned = true;
-            }
-            tracing::warn!(
-                uuid,
-                tenant,
-                detail = warning.message.as_str(),
-                "{}",
-                warning.code
-            );
-        }
-        for event in &done.events {
-            match event.fields.iter().find(|(key, _)| key == "rule_id") {
-                Some((_, rule_id)) => {
-                    tracing::info!(uuid, rule_id = rule_id.as_str(), "{}", event.name);
-                }
-                None => tracing::info!(uuid, "{}", event.name),
-            }
-        }
+            None => request,
+        };
+        Ok(Prep::Send(Box::new(Outgoing {
+            result,
+            request,
+            stored: stored.map(str::to_owned),
+            refusal,
+            absent_on_not_found: false,
+            names_rule: false,
+            verb: "",
+        })))
     }
 
     /// GravityZone's cap on YARA rules per company: when the YARA rules

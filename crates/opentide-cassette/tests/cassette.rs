@@ -1,5 +1,10 @@
 //! Redaction, the cassette format and wiremock replay.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "an integration test file's helpers outside `#[test]`"
+)]
+
 use opentide_cassette::cassette::{Request, Response};
 use opentide_cassette::replay::{compare, optional, same_body, same_form, same_url, verify};
 use opentide_cassette::{Body, Cassette, Interaction, Redaction, Replay};
@@ -107,7 +112,6 @@ fn a_cassette_is_recorded_never_edited() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn replay_serves_in_order_checks_bodies_and_repeats_whole_passes() {
     let cassette = Cassette::new(
         "s",
@@ -131,47 +135,62 @@ fn replay_serves_in_order_checks_bodies_and_repeats_whole_passes() {
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let send = |replay: &Replay, method: &str, path: &str, body: &str| {
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let url = format!("{}{path}", replay.uri());
-        let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
-        runtime.block_on(async {
-            let answer = client
-                .request(method, url)
-                .header("content-type", "application/json")
-                .body(body.to_owned())
-                .send()
-                .await
-                .unwrap();
-            (answer.status().as_u16(), answer.text().await.unwrap())
-        })
-    };
     let origin = Some("https://t.invalid".to_owned());
-    let replay = runtime.block_on(Replay::start(
-        cassette.clone(),
-        Redaction::default(),
-        origin.clone(),
-    ));
-    // Two passes, as compare mode's two runs send them.
+    let start = |cassette: Cassette| {
+        runtime.block_on(Replay::start(
+            cassette,
+            Redaction::default(),
+            origin.clone(),
+        ))
+    };
+    replay_two_passes(&runtime, &start(cassette.clone()));
+    replay_out_of_order(&runtime, &start(cassette.clone()));
+    replay_same_json_in_another_layout(&runtime, &start);
+    replay_changed_value(&runtime, &start(cassette.clone()));
+    replay_cut_short(&runtime, &start(cassette));
+}
+
+/// One request to a replay: its status and body text.
+fn replay_send(
+    runtime: &tokio::runtime::Runtime,
+    replay: &Replay,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (u16, String) {
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("{}{path}", replay.uri());
+    let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+    runtime.block_on(async {
+        let answer = client
+            .request(method, url)
+            .header("content-type", "application/json")
+            .body(body.to_owned())
+            .send()
+            .await
+            .unwrap();
+        (answer.status().as_u16(), answer.text().await.unwrap())
+    })
+}
+
+/// Two passes, as compare mode's two runs send them.
+fn replay_two_passes(runtime: &tokio::runtime::Runtime, replay: &Replay) {
     for _ in 0..2 {
         assert_eq!(
-            send(&replay, "POST", "/rules", "{\"a\": 1}"),
+            replay_send(runtime, replay, "POST", "/rules", "{\"a\": 1}"),
             (201, "{\"id\": \"r-1\"}".into())
         );
         assert_eq!(
-            send(&replay, "GET", "/rules/r-1", ""),
+            replay_send(runtime, replay, "GET", "/rules/r-1", ""),
             (200, "{\"ok\": true}".into())
         );
     }
     assert_eq!(runtime.block_on(replay.verify()), Vec::new());
+}
 
-    // Out of order: the cassette's answer is not served, and verify says why.
-    let replay = runtime.block_on(Replay::start(
-        cassette.clone(),
-        Redaction::default(),
-        origin.clone(),
-    ));
-    assert_eq!(send(&replay, "GET", "/rules/r-1", "").0, 599);
+/// Out of order: the cassette's answer is not served, and verify says why.
+fn replay_out_of_order(runtime: &tokio::runtime::Runtime, replay: &Replay) {
+    assert_eq!(replay_send(runtime, replay, "GET", "/rules/r-1", "").0, 599);
     let mismatches = runtime.block_on(replay.verify());
     assert_eq!(mismatches[0].index, 0);
     assert!(
@@ -179,26 +198,28 @@ fn replay_serves_in_order_checks_bodies_and_repeats_whole_passes() {
             .detail
             .starts_with("method POST was recorded, GET sent")
     );
+}
 
-    // The same JSON in another layout: keys reordered, no spaces, non-ASCII
-    // as UTF-8 rather than escaped. It is the same data, so it matches.
-    let replay = runtime.block_on(Replay::start(
-        Cassette::new(
-            "s",
-            vec![],
-            vec![interaction(
-                "POST",
-                "https://t.invalid/rules",
-                "{\"a\": 1, \"b\": [\"caf\\u00e9\", {\"c\": null}]}",
-                201,
-                "{}",
-            )],
-        ),
-        Redaction::default(),
-        origin.clone(),
+/// The same JSON in another layout: keys reordered, no spaces, non-ASCII
+/// as UTF-8 rather than escaped. It is the same data, so it matches.
+fn replay_same_json_in_another_layout(
+    runtime: &tokio::runtime::Runtime,
+    start: &dyn Fn(Cassette) -> Replay,
+) {
+    let replay = start(Cassette::new(
+        "s",
+        vec![],
+        vec![interaction(
+            "POST",
+            "https://t.invalid/rules",
+            "{\"a\": 1, \"b\": [\"caf\\u00e9\", {\"c\": null}]}",
+            201,
+            "{}",
+        )],
     ));
     assert_eq!(
-        send(
+        replay_send(
+            runtime,
             &replay,
             "POST",
             "/rules",
@@ -208,22 +229,24 @@ fn replay_serves_in_order_checks_bodies_and_repeats_whole_passes() {
         201
     );
     assert_eq!(runtime.block_on(replay.verify()), Vec::new());
+}
 
-    // A value changed in a body.
-    let replay = runtime.block_on(Replay::start(
-        cassette.clone(),
-        Redaction::default(),
-        origin.clone(),
-    ));
-    assert_eq!(send(&replay, "POST", "/rules", "{\"a\": 2}").0, 599);
+/// A value changed in a body.
+fn replay_changed_value(runtime: &tokio::runtime::Runtime, replay: &Replay) {
+    assert_eq!(
+        replay_send(runtime, replay, "POST", "/rules", "{\"a\": 2}").0,
+        599
+    );
     let mismatches = runtime.block_on(replay.verify());
     assert_eq!(
         mismatches[0].detail,
         "bodies differ at byte 6: recorded \"{\\\"a\\\": 1}\", sent \"{\\\"a\\\": 2}\""
     );
-    // A pass cut short.
-    let replay = runtime.block_on(Replay::start(cassette, Redaction::default(), origin));
-    send(&replay, "POST", "/rules", "{\"a\": 1}");
+}
+
+/// A pass cut short.
+fn replay_cut_short(runtime: &tokio::runtime::Runtime, replay: &Replay) {
+    replay_send(runtime, replay, "POST", "/rules", "{\"a\": 1}");
     let mismatches = runtime.block_on(replay.verify());
     assert_eq!(mismatches.len(), 1);
     assert_eq!(
@@ -391,18 +414,17 @@ fn request(method: &str, url: &str, headers: &[(&str, &str)], body: &str) -> Req
     }
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn identity_headers_are_ignored_and_meaningful_ones_compared() {
-    const URL: &str = "https://login.microsoftonline.com/tenant/oauth2/v2.0/token";
-    const ACCEPT: (&str, &str) = ("accept", "application/json");
-    const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
-    const BODY: &str =
-        "client_id=app&client_secret=REDACTED&scope=https%3A%2F%2Fx.invalid%2F.default";
-    // What MSAL.Python sent, as recorded.
-    let recorded = request(
+const TOKEN_URL: &str = "https://login.microsoftonline.com/tenant/oauth2/v2.0/token";
+const ACCEPT: (&str, &str) = ("accept", "application/json");
+const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+const TOKEN_BODY: &str =
+    "client_id=app&client_secret=REDACTED&scope=https%3A%2F%2Fx.invalid%2F.default";
+
+/// What MSAL.Python sent, as recorded.
+fn msal_recorded() -> Request {
+    request(
         "POST",
-        URL,
+        TOKEN_URL,
         &[
             ACCEPT,
             ("client-request-id", "00000000-0000-4000-8000-000000000003"),
@@ -418,13 +440,31 @@ fn identity_headers_are_ignored_and_meaningful_ones_compared() {
             ),
             ("x-ms-lib-capability", "retry-after, h429"),
         ],
-        BODY,
-    );
-    let differs = |headers: &[(&str, &str)], body: &str| {
-        compare(&[&recorded], &[request("POST", URL, headers, body)])
-            .first()
-            .map(|mismatch| mismatch.detail.clone())
-    };
+        TOKEN_BODY,
+    )
+}
+
+/// The mismatch, if any, of a request to the token endpoint against `recorded`.
+fn token_differs(recorded: &Request, headers: &[(&str, &str)], body: &str) -> Option<String> {
+    compare(&[recorded], &[request("POST", TOKEN_URL, headers, body)])
+        .first()
+        .map(|mismatch| mismatch.detail.clone())
+}
+
+#[test]
+fn identity_headers_are_ignored_and_meaningful_ones_compared() {
+    let recorded = msal_recorded();
+    let differs = |headers: &[(&str, &str)], body: &str| token_differs(&recorded, headers, body);
+    identity_headers_left_out(&differs);
+    token_endpoint_leaves_accept_and_client_info_out(&differs);
+    client_info_only_at_entra_token_endpoint();
+    meaningful_headers_and_fields_compared(&differs);
+    query_and_method(&request("GET", "https://t.invalid/s?q=a+b%2A&n=1", &[], ""));
+}
+
+type Differs<'a> = dyn Fn(&[(&str, &str)], &str) -> Option<String> + 'a;
+
+fn identity_headers_left_out(differs: &Differs) {
     // A plain client: no identity headers, its own encoding and field order.
     assert_eq!(
         differs(
@@ -442,18 +482,20 @@ fn identity_headers_are_ignored_and_meaningful_ones_compared() {
                 FORM,
                 ("x-client-sku", "some-other-client"),
             ],
-            BODY
+            TOKEN_BODY
         ),
         None
     );
-    // A meaningful header missing, changed or added: a mismatch.
-    let header_mismatch = |headers: &[(&str, &str)]| {
-        differs(headers, BODY).is_some_and(|detail| detail.starts_with("headers "))
-    };
+}
+
+fn token_endpoint_leaves_accept_and_client_info_out(differs: &Differs) {
     // `Accept` at a token endpoint: it answers JSON whatever is asked
     // (RFC 6749 §5.1), so the header is left out on both sides.
-    assert_eq!(differs(&[FORM], BODY), None);
-    assert_eq!(differs(&[("accept", "application/xml"), FORM], BODY), None);
+    assert_eq!(differs(&[FORM], TOKEN_BODY), None);
+    assert_eq!(
+        differs(&[("accept", "application/xml"), FORM], TOKEN_BODY),
+        None
+    );
     // Anywhere else it is compared.
     let elsewhere = request("GET", "https://api.invalid/rules", &[ACCEPT], "");
     assert!(
@@ -467,26 +509,29 @@ fn identity_headers_are_ignored_and_meaningful_ones_compared() {
     // MSAL's `client_info=1` is left out of a form on both sides; any other
     // field is not.
     assert_eq!(
-        differs(&[ACCEPT, FORM], &format!("{BODY}&client_info=1")),
+        differs(&[ACCEPT, FORM], &format!("{TOKEN_BODY}&client_info=1")),
         None
     );
     assert!(
-        differs(&[ACCEPT, FORM], &format!("{BODY}&client_extra=1"))
+        differs(&[ACCEPT, FORM], &format!("{TOKEN_BODY}&client_extra=1"))
             .is_some_and(|detail| detail.starts_with("bodies differ"))
     );
-    // Only at Entra ID's token endpoint: another host's token endpoint, or
-    // another Entra path, compares `client_info` like any field.
+}
+
+/// Only at Entra ID's token endpoint: another host's token endpoint, or
+/// another Entra path, compares `client_info` like any field.
+fn client_info_only_at_entra_token_endpoint() {
     for elsewhere in [
         "https://api.crowdstrike.invalid/oauth2/token",
         "https://login.microsoftonline.com.evil.invalid/tenant/oauth2/v2.0/token",
         "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize",
     ] {
-        let want = request("POST", elsewhere, &[ACCEPT, FORM], BODY);
+        let want = request("POST", elsewhere, &[ACCEPT, FORM], TOKEN_BODY);
         let got = request(
             "POST",
             elsewhere,
             &[ACCEPT, FORM],
-            &format!("{BODY}&client_info=1"),
+            &format!("{TOKEN_BODY}&client_info=1"),
         );
         assert!(
             compare(&[&want], &[got])
@@ -495,6 +540,13 @@ fn identity_headers_are_ignored_and_meaningful_ones_compared() {
             "{elsewhere}"
         );
     }
+}
+
+fn meaningful_headers_and_fields_compared(differs: &Differs) {
+    // A meaningful header missing, changed or added: a mismatch.
+    let header_mismatch = |headers: &[(&str, &str)]| {
+        differs(headers, TOKEN_BODY).is_some_and(|detail| detail.starts_with("headers "))
+    };
     assert!(header_mismatch(&[
         ACCEPT,
         ("content-type", "application/json")
@@ -512,9 +564,11 @@ fn identity_headers_are_ignored_and_meaningful_ones_compared() {
         )
         .is_some_and(|detail| detail.starts_with("bodies differ"))
     );
+}
+
+fn query_and_method(want: &Request) {
     // A query encoded otherwise matches; a query value changed does not.
-    let want = request("GET", "https://t.invalid/s?q=a+b%2A&n=1", &[], "");
-    let sent = |url: &str| compare(&[&want], &[request("GET", url, &[], "")]);
+    let sent = |url: &str| compare(&[want], &[request("GET", url, &[], "")]);
     assert_eq!(sent("https://t.invalid/s?n=1&q=a%20b*"), []);
     assert!(
         sent("https://t.invalid/s?n=2&q=a%20b*")[0]
@@ -524,7 +578,7 @@ fn identity_headers_are_ignored_and_meaningful_ones_compared() {
     // The method stays strict.
     assert!(
         compare(
-            &[&want],
+            &[want],
             &[request("POST", "https://t.invalid/s?q=a+b%2A&n=1", &[], "")]
         )[0]
         .detail

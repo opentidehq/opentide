@@ -302,6 +302,21 @@ pub(crate) fn syntax_gates(node: &SyntaxNode, source: &str) -> Vec<Gate> {
     }
 }
 
+/// What the gates of one node read: its parts, the nodes among them, its span.
+struct NodeParts<'a> {
+    node: &'a SyntaxNode,
+    source: &'a str,
+    parts: Vec<SyntaxElement>,
+    span: ByteSpan,
+}
+
+impl NodeParts<'_> {
+    /// The nodes among the parts, in order.
+    fn nodes(&self) -> Vec<&SyntaxNode> {
+        self.parts.iter().filter_map(|p| p.as_node()).collect()
+    }
+}
+
 /// The gates of one node, of any kind.
 fn gates_of(node: &SyntaxNode, source: &str) -> Vec<Gate> {
     // RERANK has only its option gate: answered before the parts below are
@@ -320,111 +335,30 @@ fn gates_of(node: &SyntaxNode, source: &str) -> Vec<Gate> {
             .collect();
     }
     let mut out = Vec::new();
-    let span = span_of(node);
-    let parts = parts(node);
-    let nodes: Vec<&SyntaxNode> = parts.iter().filter_map(|p| p.as_node()).collect();
+    let c = NodeParts {
+        node,
+        source,
+        parts: parts(node),
+        span: span_of(node),
+    };
+    let (span, parts) = (c.span, &c.parts);
     match node.kind() {
-        K::RENAME_CLAUSE if first_token(&parts, &[K::EQ]).is_some() => {
-            let mut gate = Gate::new("`RENAME new = old`", NOT_9_0, span)
-                .note("`RENAME old AS new` works everywhere");
-            // `old AS new`, or `new = old`.
-            let as_first = first_token(&parts, &[K::AS_KW]).is_some();
-            if let (Some(a), Some(b)) = (nodes.first(), nodes.get(1)) {
-                let (old, new) = if as_first { (a, b) } else { (b, a) };
-                gate = gate.suggest(format!(
-                    "{} AS {}",
-                    text_of(old, source),
-                    text_of(new, source)
-                ));
-            }
-            out.push(gate);
-        }
-        K::LIKE_EXPRESSION => {
-            let op = first_token(&parts, &[K::LIKE_KW, K::RLIKE_KW]);
-            let rlike = op.is_some_and(|at| parts[at].kind() == K::RLIKE_KW);
-            let word = if rlike { "RLIKE" } else { "LIKE" };
-            if first_token(&parts, &[K::L_PAREN]).is_some() {
-                let available = if rlike {
-                    Availability::since_9(2)
-                } else {
-                    NOT_9_0
-                };
-                out.push(
-                    Gate::new(format!("a `{word} (…)` pattern list"), available, span).note(
-                        format!("`x {word} \"a\" OR x {word} \"b\"` works everywhere"),
-                    ),
-                );
-            }
-            // The patterns follow the operator; the parser reads the operand
-            // before it (`expressions.rs`, `Infix::Like`).
-            let patterns = op.map(|at| nodes_after(&parts, at)).into_iter().flatten();
-            for pattern in patterns {
-                match pattern.kind() {
-                    K::STRING => {}
-                    K::PARAMETER => out.push(Gate::new(
-                        format!("a parameter as a {word} pattern"),
-                        Availability::since_9(3),
-                        span_of(pattern),
-                    )),
-                    _ => out.push(Gate::new(
-                        format!("a {word} pattern that is not a string literal"),
-                        Availability::since_9(6),
-                        span_of(pattern),
-                    )),
-                }
-            }
-        }
-        K::INDEX_PATTERN => {
-            let pattern = ast::IndexPattern::cast(node.clone());
-            if let Some(selector) = pattern.as_ref().and_then(ast::IndexPattern::selector) {
-                if pattern
-                    .as_ref()
-                    .and_then(ast::IndexPattern::cluster)
-                    .is_some()
-                {
-                    out.push(Gate::new(
-                        "a `cluster:index::selector` pattern",
-                        Availability::since_9(4),
-                        span,
-                    ));
-                } else {
-                    out.push(Gate::new(
-                        format!("the `::{}` selector", text_of(selector.syntax(), source)),
-                        NOT_9_0,
-                        span_of(selector.syntax()),
-                    ));
-                }
-            }
-        }
+        K::RENAME_CLAUSE => rename_gate(&c, &mut out),
+        K::LIKE_EXPRESSION => like_gates(&c, &mut out),
+        K::INDEX_PATTERN => index_pattern_gate(&c, &mut out),
         K::PARAMETER if text_of(node, source).starts_with("??") => {
             out.push(Gate::new("a `??` identifier parameter", NOT_9_0, span));
         }
-        K::QUALIFIED_INTERVAL => {
-            if let Some(unit) = nodes.iter().find(|n| n.kind() != K::NUMBER)
-                && text_of(unit, source).eq_ignore_ascii_case("m")
-            {
-                // EsqlDataTypeConverter.INTERVALS gains `M` on 9.3; earlier
-                // lines reject `5 m` and `5m` ("Unexpected temporal unit").
-                out.push(
-                    Gate::new(
-                        "the minute unit `m`",
-                        Availability::since_9(3),
-                        span_of(unit),
-                    )
-                    .note("`min` or `minute` works everywhere")
-                    .suggest("min"),
-                );
-            }
-        }
-        K::SOURCE_SUBQUERY => out.extend(subquery_gate(node, &nodes)),
+        K::QUALIFIED_INTERVAL => interval_gate(&c, &mut out),
+        K::SOURCE_SUBQUERY => out.extend(subquery_gate(node, &c.nodes())),
         K::IN_TUPLE => out.push(Gate::new(
             "an `(a, b) IN (subquery)` tuple",
             Availability::since_9(6),
             span,
         )),
         K::LIMIT_COMMAND
-            if first_token(&parts, &[K::BY_KW])
-                .is_some_and(|by| nodes_after(&parts, by).next().is_some()) =>
+            if first_token(parts, &[K::BY_KW])
+                .is_some_and(|by| nodes_after(parts, by).next().is_some()) =>
         {
             out.push(Gate::new(
                 "`LIMIT … BY`",
@@ -432,7 +366,7 @@ fn gates_of(node: &SyntaxNode, source: &str) -> Vec<Gate> {
                 super::keyword_span_of(node),
             ));
         }
-        K::GROK_COMMAND if nodes.len() > 2 => {
+        K::GROK_COMMAND if c.nodes().len() > 2 => {
             out.push(Gate::new(
                 "`GROK` with several patterns",
                 Availability::since_9(3),
@@ -440,8 +374,8 @@ fn gates_of(node: &SyntaxNode, source: &str) -> Vec<Gate> {
             ));
         }
         K::CHANGE_POINT_COMMAND
-            if first_token(&parts, &[K::BY_KW])
-                .is_some_and(|by| nodes_after(&parts, by).next().is_some()) =>
+            if first_token(parts, &[K::BY_KW])
+                .is_some_and(|by| nodes_after(parts, by).next().is_some()) =>
         {
             out.push(Gate::new(
                 "`CHANGE_POINT … BY`",
@@ -449,114 +383,240 @@ fn gates_of(node: &SyntaxNode, source: &str) -> Vec<Gate> {
                 span,
             ));
         }
-        K::JOIN_COMMAND => {
-            // `LOOKUP JOIN index AS qualifier`: the grammar the catalog is
-            // generated from (elastic/elasticsearch@2c85bbdf) parses it, but
-            // 9.5.6, the newest release, rejects it ("no viable alternative
-            // at input"): 9.6 at the earliest, as DEDUP and HIGHLIGHT.
-            // Only a qualifier `ON` follows: in `LOOKUP JOIN ON source.ip`
-            // recovery reads `ON` as the index and `source.ip` as a qualifier,
-            // and the parse error says all there is to say.
-            let on = first_token(&parts, &[K::ON_KW]);
-            let qualifier = parts.iter().enumerate().find_map(|(i, p)| {
-                p.as_node()
-                    .filter(|n| n.kind() == K::JOIN_QUALIFIER && on.is_some_and(|on| on > i))
-            });
-            if let Some(qualifier) = qualifier {
-                out.push(Gate::new(
-                    "a `LOOKUP JOIN … AS` qualifier",
-                    Availability::since_9(6),
-                    span_of(qualifier),
-                ));
-            }
-            // The conditions follow `ON`; the parser reads the index before it
-            // (`processing.rs`, `join`).
-            let conditions: Vec<&SyntaxNode> = first_token(&parts, &[K::ON_KW])
-                .map(|on| nodes_after(&parts, on).collect())
-                .unwrap_or_default();
-            let simple = conditions.len() == 1 && conditions[0].kind() == K::QUALIFIED_NAME;
-            if !simple && !conditions.is_empty() {
-                // One field only through 9.1 ("JOIN ON clause only supports one
-                // field"); fields lists and expressions from 9.2.
-                out.push(Gate::new(
-                    "a `LOOKUP JOIN` condition with several fields or an expression",
-                    Availability::since_9(2),
-                    span,
-                ));
-            }
-        }
+        K::JOIN_COMMAND => join_gates(&c, &mut out),
         // A map recovery made up where `{` is missing (`WITH` at the end) is
         // not one the query wrote: no gate on it.
-        K::MAP_EXPRESSION if span.start < span.end => {
-            let nested = node.parent().is_some_and(|p| p.kind() == K::MAP_ENTRY);
-            let entries: Vec<&&SyntaxNode> =
-                nodes.iter().filter(|c| c.kind() == K::MAP_ENTRY).collect();
-            // An entry's value is its second node (`key: value`).
-            let has_nested = entries.iter().any(|e| {
-                e.children()
-                    .nth(1)
-                    .is_some_and(|v| v.kind() == K::MAP_EXPRESSION)
-            });
-            if !nested && (entries.is_empty() || has_nested) {
-                out.push(Gate::new(
-                    "an empty or nested map",
-                    Availability::since_9(2),
-                    span,
-                ));
-            }
-        }
-        K::COMPLETION_COMMAND => {
-            // 8.19 and 9.1: `COMPLETION prompt WITH endpoint`; the first node
-            // after `WITH` that is not the `{…}` map. A target (`x =`) comes
-            // before `WITH` (`processing.rs`, `completion`).
-            let endpoint = first_token(&parts, &[K::WITH_KW])
-                .and_then(|with| nodes_after(&parts, with).find(|n| n.kind() != K::MAP_EXPRESSION));
-            if let Some(endpoint) = endpoint {
-                let id = text_of(endpoint, source).trim_matches('`');
-                out.push(
-                    Gate::new(
-                        "`COMPLETION … WITH endpoint`",
-                        Availability::from_versions(&["8.19", "9.1"]),
-                        span_of(endpoint),
-                    )
-                    .note(format!(
-                        "9.2 and later take `WITH {{\"inference_id\": \"{id}\"}}`"
-                    )),
-                );
-            } else if node
-                .children()
-                .filter(|c| c.kind() == K::NAMED_PARAMETERS)
-                .any(|n| n.children().any(|m| m.kind() == K::MAP_EXPRESSION))
-            {
-                out.push(Gate::new(
-                    "`COMPLETION … WITH {…}`",
-                    Availability::since_9(2),
-                    span,
-                ));
-                if let Some(entry) = timeout_option(node, source) {
-                    out.push(Gate::new(
-                        "the `COMPLETION` option `timeout`",
-                        Availability::since_9(5),
-                        span_of(&entry),
-                    ));
-                }
-            }
-        }
-        K::METADATA if first_token(&parts, &[K::L_BRACK]).is_some() => {
-            let fields: Vec<&str> = nodes
-                .iter()
-                .filter(|n| n.kind() == K::METADATA_FIELD)
-                .map(|f| text_of(f, source))
-                .collect();
-            out.push(
-                Gate::new("`[METADATA …]` in brackets", Availability::ONLY_8_19, span)
-                    .note("drop the brackets")
-                    .suggest(format!("METADATA {}", fields.join(", "))),
-            );
-        }
+        K::MAP_EXPRESSION if span.start < span.end => map_gate(&c, &mut out),
+        K::COMPLETION_COMMAND => completion_gates(&c, &mut out),
+        K::METADATA => metadata_gate(&c, &mut out),
         _ => {}
     }
     out
+}
+
+/// `RENAME new = old`, which 9.0 does not take.
+fn rename_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
+    let parts = &c.parts;
+    if first_token(parts, &[K::EQ]).is_none() {
+        return;
+    }
+    let mut gate = Gate::new("`RENAME new = old`", NOT_9_0, c.span)
+        .note("`RENAME old AS new` works everywhere");
+    // `old AS new`, or `new = old`.
+    let as_first = first_token(parts, &[K::AS_KW]).is_some();
+    let nodes = c.nodes();
+    if let (Some(a), Some(b)) = (nodes.first(), nodes.get(1)) {
+        let (old, new) = if as_first { (a, b) } else { (b, a) };
+        gate = gate.suggest(format!(
+            "{} AS {}",
+            text_of(old, c.source),
+            text_of(new, c.source)
+        ));
+    }
+    out.push(gate);
+}
+
+/// A `LIKE`/`RLIKE` pattern list, a parameter or a non-literal pattern.
+fn like_gates(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
+    let parts = &c.parts;
+    let op = first_token(parts, &[K::LIKE_KW, K::RLIKE_KW]);
+    let rlike = op.is_some_and(|at| parts[at].kind() == K::RLIKE_KW);
+    let word = if rlike { "RLIKE" } else { "LIKE" };
+    if first_token(parts, &[K::L_PAREN]).is_some() {
+        let available = if rlike {
+            Availability::since_9(2)
+        } else {
+            NOT_9_0
+        };
+        out.push(
+            Gate::new(format!("a `{word} (…)` pattern list"), available, c.span).note(format!(
+                "`x {word} \"a\" OR x {word} \"b\"` works everywhere"
+            )),
+        );
+    }
+    // The patterns follow the operator; the parser reads the operand
+    // before it (`expressions.rs`, `Infix::Like`).
+    let patterns = op.map(|at| nodes_after(parts, at)).into_iter().flatten();
+    for pattern in patterns {
+        match pattern.kind() {
+            K::STRING => {}
+            K::PARAMETER => out.push(Gate::new(
+                format!("a parameter as a {word} pattern"),
+                Availability::since_9(3),
+                span_of(pattern),
+            )),
+            _ => out.push(Gate::new(
+                format!("a {word} pattern that is not a string literal"),
+                Availability::since_9(6),
+                span_of(pattern),
+            )),
+        }
+    }
+}
+
+/// A `::selector` or `cluster:index::selector` index pattern.
+fn index_pattern_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
+    let pattern = ast::IndexPattern::cast(c.node.clone());
+    if let Some(selector) = pattern.as_ref().and_then(ast::IndexPattern::selector) {
+        if pattern
+            .as_ref()
+            .and_then(ast::IndexPattern::cluster)
+            .is_some()
+        {
+            out.push(Gate::new(
+                "a `cluster:index::selector` pattern",
+                Availability::since_9(4),
+                c.span,
+            ));
+        } else {
+            out.push(Gate::new(
+                format!("the `::{}` selector", text_of(selector.syntax(), c.source)),
+                NOT_9_0,
+                span_of(selector.syntax()),
+            ));
+        }
+    }
+}
+
+/// The minute unit `m`.
+fn interval_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
+    let nodes = c.nodes();
+    if let Some(unit) = nodes.iter().find(|n| n.kind() != K::NUMBER)
+        && text_of(unit, c.source).eq_ignore_ascii_case("m")
+    {
+        // EsqlDataTypeConverter.INTERVALS gains `M` on 9.3; earlier
+        // lines reject `5 m` and `5m` ("Unexpected temporal unit").
+        out.push(
+            Gate::new(
+                "the minute unit `m`",
+                Availability::since_9(3),
+                span_of(unit),
+            )
+            .note("`min` or `minute` works everywhere")
+            .suggest("min"),
+        );
+    }
+}
+
+/// A `LOOKUP JOIN` qualifier, and conditions beyond one field.
+fn join_gates(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
+    let parts = &c.parts;
+    // `LOOKUP JOIN index AS qualifier`: the grammar the catalog is
+    // generated from (elastic/elasticsearch@2c85bbdf) parses it, but
+    // 9.5.6, the newest release, rejects it ("no viable alternative
+    // at input"): 9.6 at the earliest, as DEDUP and HIGHLIGHT.
+    // Only a qualifier `ON` follows: in `LOOKUP JOIN ON source.ip`
+    // recovery reads `ON` as the index and `source.ip` as a qualifier,
+    // and the parse error says all there is to say.
+    let on = first_token(parts, &[K::ON_KW]);
+    let qualifier = parts.iter().enumerate().find_map(|(i, p)| {
+        p.as_node()
+            .filter(|n| n.kind() == K::JOIN_QUALIFIER && on.is_some_and(|on| on > i))
+    });
+    if let Some(qualifier) = qualifier {
+        out.push(Gate::new(
+            "a `LOOKUP JOIN … AS` qualifier",
+            Availability::since_9(6),
+            span_of(qualifier),
+        ));
+    }
+    // The conditions follow `ON`; the parser reads the index before it
+    // (`processing.rs`, `join`).
+    let conditions: Vec<&SyntaxNode> = first_token(parts, &[K::ON_KW])
+        .map(|on| nodes_after(parts, on).collect())
+        .unwrap_or_default();
+    let simple = conditions.len() == 1 && conditions[0].kind() == K::QUALIFIED_NAME;
+    if !simple && !conditions.is_empty() {
+        // One field only through 9.1 ("JOIN ON clause only supports one
+        // field"); fields lists and expressions from 9.2.
+        out.push(Gate::new(
+            "a `LOOKUP JOIN` condition with several fields or an expression",
+            Availability::since_9(2),
+            c.span,
+        ));
+    }
+}
+
+/// An empty or nested map.
+fn map_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
+    let nested = c.node.parent().is_some_and(|p| p.kind() == K::MAP_ENTRY);
+    let nodes = c.nodes();
+    let entries: Vec<&&SyntaxNode> = nodes.iter().filter(|c| c.kind() == K::MAP_ENTRY).collect();
+    // An entry's value is its second node (`key: value`).
+    let has_nested = entries.iter().any(|e| {
+        e.children()
+            .nth(1)
+            .is_some_and(|v| v.kind() == K::MAP_EXPRESSION)
+    });
+    if !nested && (entries.is_empty() || has_nested) {
+        out.push(Gate::new(
+            "an empty or nested map",
+            Availability::since_9(2),
+            c.span,
+        ));
+    }
+}
+
+/// `COMPLETION`'s `WITH endpoint`, `WITH {…}` and `timeout` forms.
+fn completion_gates(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
+    let (node, source, span) = (c.node, c.source, c.span);
+    // 8.19 and 9.1: `COMPLETION prompt WITH endpoint`; the first node
+    // after `WITH` that is not the `{…}` map. A target (`x =`) comes
+    // before `WITH` (`processing.rs`, `completion`).
+    let endpoint = first_token(&c.parts, &[K::WITH_KW])
+        .and_then(|with| nodes_after(&c.parts, with).find(|n| n.kind() != K::MAP_EXPRESSION));
+    if let Some(endpoint) = endpoint {
+        let id = text_of(endpoint, source).trim_matches('`');
+        out.push(
+            Gate::new(
+                "`COMPLETION … WITH endpoint`",
+                Availability::from_versions(&["8.19", "9.1"]),
+                span_of(endpoint),
+            )
+            .note(format!(
+                "9.2 and later take `WITH {{\"inference_id\": \"{id}\"}}`"
+            )),
+        );
+    } else if node
+        .children()
+        .filter(|c| c.kind() == K::NAMED_PARAMETERS)
+        .any(|n| n.children().any(|m| m.kind() == K::MAP_EXPRESSION))
+    {
+        out.push(Gate::new(
+            "`COMPLETION … WITH {…}`",
+            Availability::since_9(2),
+            span,
+        ));
+        if let Some(entry) = timeout_option(node, source) {
+            out.push(Gate::new(
+                "the `COMPLETION` option `timeout`",
+                Availability::since_9(5),
+                span_of(&entry),
+            ));
+        }
+    }
+}
+
+/// `[METADATA …]` in brackets.
+fn metadata_gate(c: &NodeParts<'_>, out: &mut Vec<Gate>) {
+    if first_token(&c.parts, &[K::L_BRACK]).is_none() {
+        return;
+    }
+    let nodes = c.nodes();
+    let fields: Vec<&str> = nodes
+        .iter()
+        .filter(|n| n.kind() == K::METADATA_FIELD)
+        .map(|f| text_of(f, c.source))
+        .collect();
+    out.push(
+        Gate::new(
+            "`[METADATA …]` in brackets",
+            Availability::ONLY_8_19,
+            c.span,
+        )
+        .note("drop the brackets")
+        .suggest(format!("METADATA {}", fields.join(", "))),
+    );
 }
 
 /// FROM subqueries are 9.4 (snapshot-only on 9.3); a ROW or TS subquery is
@@ -719,9 +779,17 @@ mod tests {
     /// its target, a map entry's value beside its key.
     #[test]
     fn each_gate_reads_its_own_children() {
-        let one = |s: &str, at: &'static str, sug: Option<&str>| {
-            vec![(s.to_string(), at, sug.map(ToString::to_string))]
-        };
+        rename_completion_map_children();
+        like_option_children();
+        join_limit_metadata_children();
+    }
+
+    /// One expected gate: its subject, the text of its span, its suggestion.
+    fn one<'a>(s: &str, at: &'a str, sug: Option<&str>) -> Vec<(String, &'a str, Option<String>)> {
+        vec![(s.to_string(), at, sug.map(ToString::to_string))]
+    }
+
+    fn rename_completion_map_children() {
         let rename = "`RENAME new = old`";
         assert_eq!(
             gates("ROW a = 1 | RENAME b = a"),
@@ -748,6 +816,9 @@ mod tests {
         );
         assert_eq!(gates("FROM a | FUSE linear WITH {\"a\": 1}"), []);
         assert_eq!(gates("FROM a | FUSE linear WITH {}"), one(map, "{}", None));
+    }
+
+    fn like_option_children() {
         assert_eq!(gates("ROW a = \"x\" | WHERE a LIKE \"x\""), []);
         assert_eq!(
             gates("ROW a = \"x\" | WHERE a LIKE ?p"),
@@ -799,6 +870,9 @@ mod tests {
                 .iter()
                 .any(|g| g.0 == "the `COMPLETION` option `timeout`")
         );
+    }
+
+    fn join_limit_metadata_children() {
         assert_eq!(gates("FROM a | LOOKUP JOIN t ON x"), []);
         // `AS` is optional before the qualifier, and a join inside FORK is
         // its own command.

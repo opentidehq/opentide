@@ -106,7 +106,6 @@ fn check_runners(parsed: &ConformanceArgs) -> Result<()> {
 /// # Errors
 ///
 /// A usage error, or a corpus or runner that could not be set up (status 2).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn run(args: &ConformanceArgs) -> Result<u8> {
     if let Err(error) = check_runners(args) {
         eprintln!("xtask conformance: {error:#}");
@@ -161,130 +160,25 @@ pub fn run(args: &ConformanceArgs) -> Result<u8> {
         started.elapsed().as_millis()
     );
 
-    // The stand-in tenants, started once: every runner talks to the same ones.
-    let families: BTreeSet<&str> = laid_out
-        .iter()
-        .filter_map(|(name, _)| name.split('/').next())
-        .collect();
-    let on_tenants = manifest.operations.iter().any(|operation| {
-        TENANT_CALLS.contains(&operation.call.as_str())
-            && operation
-                .corpora
-                .as_ref()
-                .is_none_or(|only| only.iter().any(|c| families.contains(c.as_str())))
-    });
-    let stand_ins = if on_tenants {
-        start_stand_ins(&repo, &manifest)?
-    } else {
-        Vec::new()
-    };
-    let urls: serde_json::Map<String, serde_json::Value> = stand_ins
-        .iter()
-        .map(|running| (running.name.clone(), running.url.clone().into()))
-        .collect();
-
-    let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&manifest_path)?)?;
-    let plan = serde_json::json!({
-        "corpora": laid_out
-            .iter()
-            .map(|(name, root)| serde_json::json!({"name": name, "root": root.to_string_lossy()}))
-            .collect::<Vec<_>>(),
-        "operations": raw["operations"],
-        "tenants": raw.get("tenants").cloned().unwrap_or_else(|| serde_json::json!([])),
-        "urls": urls,
-    });
-    let plan_path = out.join("plan.json");
-    std::fs::write(&plan_path, serde_json::to_string_pretty(&plan)?)?;
+    let stand_ins = start_needed_stand_ins(&repo, &manifest, &laid_out)?;
+    let plan_path = write_plan(&manifest_path, &out, &laid_out, &stand_ins)?;
 
     for runner in &args.runners {
-        for running in &stand_ins {
-            reset(&running.url).with_context(|| {
-                format!(
-                    "cannot reset the {} stand-in before the {runner} runner",
-                    running.name
-                )
-            })?;
-        }
-        let documents = out.join("documents").join(runner);
-        std::fs::create_dir_all(&documents)?;
-        let diverge = args.diverge.as_deref() == Some(runner.as_str());
-        let begun = Instant::now();
-        let mut command = runner_command(&repo, runner, &out)?;
-        command.current_dir(&repo);
-        for name in CLEARED {
-            command.env_remove(name);
-        }
-        for name in opentide_cli::mode::AGENT_VARIABLES {
-            command.env_remove(name);
-        }
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("OPENTIDE_") {
-                command.env_remove(&name);
-            }
-        }
-        command
-            .env("OPENTIDE_CONFORMANCE_PLAN", &plan_path)
-            .env("OPENTIDE_CONFORMANCE_OUT", &documents);
-        if diverge {
-            command.env("OPENTIDE_CONFORMANCE_DIVERGE", "1");
-        }
-        eprintln!("xtask conformance: runner {runner}: {command:?}");
-        let status = command
-            .status()
-            .with_context(|| format!("cannot start the {runner} runner"))?;
-        if !status.success() {
-            eprintln!(
-                "xtask conformance: the {runner} runner failed ({status}); {}",
-                hint(runner)
-            );
+        if !run_runner(args, &repo, &out, runner, &plan_path, &stand_ins)? {
             return Ok(1);
         }
-        eprintln!(
-            "xtask conformance: runner {runner} wrote its documents in {} ms",
-            begun.elapsed().as_millis()
-        );
     }
 
     let names: Vec<String> = laid_out.iter().map(|(name, _)| name.clone()).collect();
     let expected = documents(&manifest.operations, &names);
-    let reference = &args.runners[0];
-    let mut mismatches = Vec::new();
-    let mut approved: Vec<(String, String)> = Vec::new();
-    let mut used = BTreeSet::new();
-    for document in &expected {
-        let read =
-            |runner: &str| std::fs::read(out.join("documents").join(runner).join(document)).ok();
-        let Some(base) = read(reference) else {
-            eprintln!("xtask conformance: the reference runner {reference} wrote no {document}");
-            return Ok(1);
-        };
-        for runner in &args.runners[1..] {
-            let difference = match read(runner) {
-                Some(bytes) => first_difference(&base, &bytes),
-                None => {
-                    mismatches.push(Mismatch {
-                        document: document.clone(),
-                        runner: runner.clone(),
-                        difference: None,
-                    });
-                    continue;
-                }
-            };
-            if let Some(difference) = difference {
-                let bytes = read(runner).unwrap_or_default();
-                if let Some(entries) = explained(&base, &bytes, document, runner, &known) {
-                    used.extend(entries);
-                    approved.push((document.clone(), runner.clone()));
-                    continue;
-                }
-                mismatches.push(Mismatch {
-                    document: document.clone(),
-                    runner: runner.clone(),
-                    difference: Some(difference),
-                });
-            }
-        }
-    }
+    let Some(compared) = compare_documents(args, &out, &expected, &known) else {
+        return Ok(1);
+    };
+    let Compared {
+        mismatches,
+        approved,
+        used,
+    } = compared;
 
     // An entry this run could have needed and did not: the difference is gone.
     let stale: Vec<&Known> = known
@@ -316,6 +210,176 @@ pub fn run(args: &ConformanceArgs) -> Result<u8> {
         remove(&out.join("pytest"))?;
     }
     Ok(u8::from(!ok))
+}
+
+/// The stand-in tenants, started once: every runner talks to the same ones.
+/// None are started when no operation of the laid-out corpora calls a tenant.
+fn start_needed_stand_ins(
+    repo: &Path,
+    manifest: &Manifest,
+    laid_out: &[(String, PathBuf)],
+) -> Result<Vec<Running>> {
+    let families: BTreeSet<&str> = laid_out
+        .iter()
+        .filter_map(|(name, _)| name.split('/').next())
+        .collect();
+    let on_tenants = manifest.operations.iter().any(|operation| {
+        TENANT_CALLS.contains(&operation.call.as_str())
+            && operation
+                .corpora
+                .as_ref()
+                .is_none_or(|only| only.iter().any(|c| families.contains(c.as_str())))
+    });
+    if on_tenants {
+        start_stand_ins(repo, manifest)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// Writes `plan.json`, what every runner reads, and returns its path.
+fn write_plan(
+    manifest_path: &Path,
+    out: &Path,
+    laid_out: &[(String, PathBuf)],
+    stand_ins: &[Running],
+) -> Result<PathBuf> {
+    let urls: serde_json::Map<String, serde_json::Value> = stand_ins
+        .iter()
+        .map(|running| (running.name.clone(), running.url.clone().into()))
+        .collect();
+
+    let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(manifest_path)?)?;
+    let plan = serde_json::json!({
+        "corpora": laid_out
+            .iter()
+            .map(|(name, root)| serde_json::json!({"name": name, "root": root.to_string_lossy()}))
+            .collect::<Vec<_>>(),
+        "operations": raw["operations"],
+        "tenants": raw.get("tenants").cloned().unwrap_or_else(|| serde_json::json!([])),
+        "urls": urls,
+    });
+    let plan_path = out.join("plan.json");
+    std::fs::write(&plan_path, serde_json::to_string_pretty(&plan)?)?;
+    Ok(plan_path)
+}
+
+/// Runs one runner on the plan; false when it failed.
+fn run_runner(
+    args: &ConformanceArgs,
+    repo: &Path,
+    out: &Path,
+    runner: &str,
+    plan_path: &Path,
+    stand_ins: &[Running],
+) -> Result<bool> {
+    for running in stand_ins {
+        reset(&running.url).with_context(|| {
+            format!(
+                "cannot reset the {} stand-in before the {runner} runner",
+                running.name
+            )
+        })?;
+    }
+    let documents = out.join("documents").join(runner);
+    std::fs::create_dir_all(&documents)?;
+    let diverge = args.diverge.as_deref() == Some(runner);
+    let begun = Instant::now();
+    let mut command = runner_command(repo, runner, out)?;
+    command.current_dir(repo);
+    for name in CLEARED {
+        command.env_remove(name);
+    }
+    for name in opentide_cli::mode::AGENT_VARIABLES {
+        command.env_remove(name);
+    }
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("OPENTIDE_") {
+            command.env_remove(&name);
+        }
+    }
+    command
+        .env("OPENTIDE_CONFORMANCE_PLAN", plan_path)
+        .env("OPENTIDE_CONFORMANCE_OUT", &documents);
+    if diverge {
+        command.env("OPENTIDE_CONFORMANCE_DIVERGE", "1");
+    }
+    eprintln!("xtask conformance: runner {runner}: {command:?}");
+    let status = command
+        .status()
+        .with_context(|| format!("cannot start the {runner} runner"))?;
+    if !status.success() {
+        eprintln!(
+            "xtask conformance: the {runner} runner failed ({status}); {}",
+            hint(runner)
+        );
+        return Ok(false);
+    }
+    eprintln!(
+        "xtask conformance: runner {runner} wrote its documents in {} ms",
+        begun.elapsed().as_millis()
+    );
+    Ok(true)
+}
+
+/// What comparing the runners' documents with the reference's found.
+struct Compared {
+    mismatches: Vec<Mismatch>,
+    approved: Vec<(String, String)>,
+    used: BTreeSet<usize>,
+}
+
+/// Compares every runner's documents with the reference's; None when the
+/// reference wrote no document it should have.
+fn compare_documents(
+    args: &ConformanceArgs,
+    out: &Path,
+    expected: &[String],
+    known: &[Known],
+) -> Option<Compared> {
+    let reference = &args.runners[0];
+    let mut mismatches = Vec::new();
+    let mut approved: Vec<(String, String)> = Vec::new();
+    let mut used = BTreeSet::new();
+    for document in expected {
+        let read =
+            |runner: &str| std::fs::read(out.join("documents").join(runner).join(document)).ok();
+        let Some(base) = read(reference) else {
+            eprintln!("xtask conformance: the reference runner {reference} wrote no {document}");
+            return None;
+        };
+        for runner in &args.runners[1..] {
+            let difference = match read(runner) {
+                Some(bytes) => first_difference(&base, &bytes),
+                None => {
+                    mismatches.push(Mismatch {
+                        document: document.clone(),
+                        runner: runner.clone(),
+                        difference: None,
+                    });
+                    continue;
+                }
+            };
+            if let Some(difference) = difference {
+                let bytes = read(runner).unwrap_or_default();
+                if let Some(entries) = explained(&base, &bytes, document, runner, known) {
+                    used.extend(entries);
+                    approved.push((document.clone(), runner.clone()));
+                    continue;
+                }
+                mismatches.push(Mismatch {
+                    document: document.clone(),
+                    runner: runner.clone(),
+                    difference: Some(difference),
+                });
+            }
+        }
+    }
+    Some(Compared {
+        mismatches,
+        approved,
+        used,
+    })
 }
 
 fn hint(runner: &str) -> &'static str {

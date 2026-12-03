@@ -231,89 +231,8 @@ fn extract_filter(entry: &Json) -> Json {
     Json::Object(raw)
 }
 
-/// An exported Kibana rule as an opentide rule.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one block of the rule after another, kept in one place"
-)]
-pub fn document(rule: &Json, make_custom: bool) -> Object {
-    let rule_type = match rule.get("type") {
-        None => Json::Str("query".into()),
-        Some(kind) => kind.clone(),
-    };
-    let kind = rule_type.as_str().unwrap_or_default();
-    let prebuilt = is_prebuilt(rule);
-    let raw_rule_id = given(rule, "rule_id")
-        .or_else(|| given(rule, "id"))
-        .map(text_of)
-        .unwrap_or_default();
-    let rule_id = if make_custom && prebuilt {
-        uuid::Uuid::new_v5(&migration_namespace(), raw_rule_id.as_bytes()).to_string()
-    } else {
-        raw_rule_id
-    };
-    let mut rule_name = rule
-        .get("name")
-        .map_or_else(|| "Unnamed Rule".to_owned(), text_of);
-    if make_custom && prebuilt {
-        rule_name.push_str(" (Custom)");
-    }
-    let description = rule
-        .get("description")
-        .map(text_of)
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    let (author, contributors): (String, Vec<Json>) = match rule.get("author") {
-        Some(Json::Array(authors)) if !authors.is_empty() => (
-            text_of(&authors[0]),
-            authors[1..].iter().map(|a| Json::Str(text_of(a))).collect(),
-        ),
-        Some(Json::Str(author)) => (author.clone(), Vec::new()),
-        None => ("Elastic Security".to_owned(), Vec::new()),
-        Some(_) => ("Elastic Security".to_owned(), Vec::new()),
-    };
-    let created_text = rule.get("created_at").map(text_of).unwrap_or_default();
-    let created = Some(
-        created_text
-            .split('T')
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-    )
-    .filter(|text| !text.is_empty())
-    .unwrap_or_else(|| "2026-01-01".to_owned());
-    let modified_text = rule.get("updated_at").map(text_of).unwrap_or_default();
-    let modified = Some(
-        modified_text
-            .split('T')
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-    )
-    .filter(|text| !text.is_empty())
-    .unwrap_or_else(|| created.clone());
-    let techniques = extract_techniques(rule.get("threat"));
-    let severity = rule
-        .get("severity")
-        .map_or_else(|| "medium".to_owned(), text_of)
-        .to_lowercase();
-    let alert_severity = match severity.as_str() {
-        "low" => "Low",
-        "high" => "High",
-        "critical" => "Critical",
-        _ => "Medium",
-    };
-    let status = if flag(rule, "enabled") {
-        "PRODUCTION"
-    } else {
-        "DISABLED"
-    };
-    let mut block = Object::new();
-    block.insert("enabled".into(), Json::Bool(true));
-    block.insert("schema".into(), Json::Str("platform::elastic::1.0".into()));
-    block.insert("status".into(), Json::Str(status.into()));
-    block.insert("type".into(), rule_type.clone());
+/// The rule's query, its language and where it reads (an index or a data view).
+fn insert_query_and_index(block: &mut Object, rule: &Json, kind: &str) {
     if matches!(
         kind,
         "query" | "eql" | "esql" | "threshold" | "new_terms" | "threat_match"
@@ -335,6 +254,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
             block.insert("index".into(), string_list(index));
         }
     }
+}
+
+/// The rule's schedule: its interval, the lookback it makes of `from` and the alert cap.
+fn insert_scheduling(block: &mut Object, rule: &Json) {
     let interval = rule
         .get("interval")
         .cloned()
@@ -377,6 +300,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
         scheduling.insert("max_alerts".into(), max.clone());
     }
     block.insert("scheduling".into(), Json::Object(scheduling));
+}
+
+/// The severity and risk mappings.
+fn insert_severity_and_risk(block: &mut Object, rule: &Json, alert_severity: &str) {
     if let Some(Json::Array(mapping)) = given(rule, "severity_mapping") {
         block.insert(
             "severity".into(),
@@ -418,6 +345,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
             }
         }
     }
+}
+
+/// The alert suppression.
+fn insert_suppression(block: &mut Object, rule: &Json, kind: &str) {
     if let Some(suppression) = given(rule, "alert_suppression") {
         let mut out = Object::new();
         if kind != "threshold"
@@ -450,6 +381,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
             block.insert("suppression".into(), Json::Object(out));
         }
     }
+}
+
+/// The filters, the highlighted, required and integration fields.
+fn insert_filters_and_fields(block: &mut Object, rule: &Json, kind: &str) {
     if let Some(Json::Array(filters)) = given(rule, "filters")
         && kind != "esql"
         && kind != "machine_learning"
@@ -520,6 +455,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
             block.insert("integration".into(), Json::Array(out));
         }
     }
+}
+
+/// The guide, the false positives, the tags and the overrides.
+fn insert_guide_tags_and_overrides(block: &mut Object, rule: &Json) {
     let mut guide = Object::new();
     if let Some(note) = given(rule, "note") {
         guide.insert(
@@ -565,6 +504,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
     if !overrides.is_empty() {
         block.insert("overrides".into(), Json::Object(overrides));
     }
+}
+
+/// The actions: notifications, response actions and the timeline.
+fn insert_actions(block: &mut Object, rule: &Json, rule_name: &str) {
     let mut actions = Object::new();
     if let Some(notify) = given(rule, "actions") {
         actions.insert("notify".into(), notify.clone());
@@ -589,7 +532,7 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
                     });
                     if !known {
                         tracing::warn!(
-                            rule = rule_name.as_str(),
+                            rule = rule_name,
                             command = command.map(text_of).as_deref(),
                             "skipping_unsupported_endpoint_response_action"
                         );
@@ -612,7 +555,7 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
                         out.push(object(vec![("osquery", params.clone())]));
                     } else {
                         tracing::warn!(
-                            rule = rule_name.as_str(),
+                            rule = rule_name,
                             reason =
                                 "osquery response action has no inline query (pack/saved query)",
                             "skipping_unsupported_osquery_response_action"
@@ -643,6 +586,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
     if !actions.is_empty() {
         block.insert("actions".into(), Json::Object(actions));
     }
+}
+
+/// The exception lists.
+fn insert_exceptions(block: &mut Object, rule: &Json) {
     if let Some(Json::Array(exceptions)) = given(rule, "exceptions_list") {
         let endpoint = exceptions
             .iter()
@@ -691,6 +638,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
             );
         }
     }
+}
+
+/// The blocks of the threshold, new-terms and EQL rule types.
+fn insert_threshold_terms_and_eql(block: &mut Object, rule: &Json, kind: &str) {
     if kind == "threshold"
         && let Some(threshold) = given(rule, "threshold")
     {
@@ -758,6 +709,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
             block.insert("eql".into(), Json::Object(eql));
         }
     }
+}
+
+/// The block of the indicator match rule type.
+fn insert_threat_match(block: &mut Object, rule: &Json, kind: &str) {
     if kind == "threat_match" {
         let mapping: Vec<Json> = match given(rule, "threat_mapping") {
             Some(Json::Array(groups)) => groups
@@ -833,6 +788,10 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
             ]),
         );
     }
+}
+
+/// The block of the machine learning rule type, and the building block flag.
+fn insert_machine_learning(block: &mut Object, rule: &Json, kind: &str) {
     if kind == "machine_learning" {
         let threshold = match rule.get("anomaly_threshold") {
             Some(Json::Int(number)) => *number,
@@ -861,7 +820,11 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
     if rule.get("building_block_type").and_then(Json::as_str) == Some("default") {
         block.insert("building_block".into(), Json::Bool(true));
     }
-    let references = match given(rule, "references") {
+}
+
+/// The rule's references, numbered.
+fn references_of(rule: &Json) -> Json {
+    match given(rule, "references") {
         Some(Json::Array(items)) => {
             let public: Object = items
                 .iter()
@@ -871,7 +834,128 @@ pub fn document(rule: &Json, make_custom: bool) -> Object {
             object(vec![("public", Json::Object(public))])
         }
         _ => Json::Null,
+    }
+}
+
+/// The rule's author and its contributors.
+fn authors_of(rule: &Json) -> (String, Vec<Json>) {
+    match rule.get("author") {
+        Some(Json::Array(authors)) if !authors.is_empty() => (
+            text_of(&authors[0]),
+            authors[1..].iter().map(|a| Json::Str(text_of(a))).collect(),
+        ),
+        Some(Json::Str(author)) => (author.clone(), Vec::new()),
+        None => ("Elastic Security".to_owned(), Vec::new()),
+        Some(_) => ("Elastic Security".to_owned(), Vec::new()),
+    }
+}
+
+/// The day the rule was created and the day it was last modified.
+fn dates_of(rule: &Json) -> (String, String) {
+    let created_text = rule.get("created_at").map(text_of).unwrap_or_default();
+    let created = Some(
+        created_text
+            .split('T')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+    )
+    .filter(|text| !text.is_empty())
+    .unwrap_or_else(|| "2026-01-01".to_owned());
+    let modified_text = rule.get("updated_at").map(text_of).unwrap_or_default();
+    let modified = Some(
+        modified_text
+            .split('T')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+    )
+    .filter(|text| !text.is_empty())
+    .unwrap_or_else(|| created.clone());
+    (created, modified)
+}
+
+/// The rule's severity as an alert severity.
+fn alert_severity_of(rule: &Json) -> &'static str {
+    let severity = rule
+        .get("severity")
+        .map_or_else(|| "medium".to_owned(), text_of)
+        .to_lowercase();
+    match severity.as_str() {
+        "low" => "Low",
+        "high" => "High",
+        "critical" => "Critical",
+        _ => "Medium",
+    }
+}
+
+/// The `elastic` block of the rule.
+fn build_block(
+    rule: &Json,
+    kind: &str,
+    rule_type: &Json,
+    alert_severity: &str,
+    rule_name: &str,
+) -> Object {
+    let status = if flag(rule, "enabled") {
+        "PRODUCTION"
+    } else {
+        "DISABLED"
     };
+    let mut block = Object::new();
+    block.insert("enabled".into(), Json::Bool(true));
+    block.insert("schema".into(), Json::Str("platform::elastic::1.0".into()));
+    block.insert("status".into(), Json::Str(status.into()));
+    block.insert("type".into(), rule_type.clone());
+    insert_query_and_index(&mut block, rule, kind);
+    insert_scheduling(&mut block, rule);
+    insert_severity_and_risk(&mut block, rule, alert_severity);
+    insert_suppression(&mut block, rule, kind);
+    insert_filters_and_fields(&mut block, rule, kind);
+    insert_guide_tags_and_overrides(&mut block, rule);
+    insert_actions(&mut block, rule, rule_name);
+    insert_exceptions(&mut block, rule);
+    insert_threshold_terms_and_eql(&mut block, rule, kind);
+    insert_threat_match(&mut block, rule, kind);
+    insert_machine_learning(&mut block, rule, kind);
+    block
+}
+
+/// An exported Kibana rule as an opentide rule.
+pub fn document(rule: &Json, make_custom: bool) -> Object {
+    let rule_type = match rule.get("type") {
+        None => Json::Str("query".into()),
+        Some(kind) => kind.clone(),
+    };
+    let kind = rule_type.as_str().unwrap_or_default();
+    let prebuilt = is_prebuilt(rule);
+    let raw_rule_id = given(rule, "rule_id")
+        .or_else(|| given(rule, "id"))
+        .map(text_of)
+        .unwrap_or_default();
+    let rule_id = if make_custom && prebuilt {
+        uuid::Uuid::new_v5(&migration_namespace(), raw_rule_id.as_bytes()).to_string()
+    } else {
+        raw_rule_id
+    };
+    let mut rule_name = rule
+        .get("name")
+        .map_or_else(|| "Unnamed Rule".to_owned(), text_of);
+    if make_custom && prebuilt {
+        rule_name.push_str(" (Custom)");
+    }
+    let description = rule
+        .get("description")
+        .map(text_of)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let (author, contributors) = authors_of(rule);
+    let (created, modified) = dates_of(rule);
+    let techniques = extract_techniques(rule.get("threat"));
+    let alert_severity = alert_severity_of(rule);
+    let block = build_block(rule, kind, &rule_type, alert_severity, &rule_name);
+    let references = references_of(rule);
     let mut configurations = Object::new();
     configurations.insert("elastic".into(), Json::Object(clean_empty(&block)));
     let document = object(vec![

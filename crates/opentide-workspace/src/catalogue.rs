@@ -634,7 +634,6 @@ pub fn build(workspace: &Workspace) -> Catalogue {
 /// The catalogue of an index: `deployment` is the resolved
 /// `deployment.toml`, `root` the workspace folder (paths are shown from it,
 /// and the deployment state is read under it).
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn build_from(
     fs: &dyn FileSystem,
     index: &Index,
@@ -643,8 +642,6 @@ pub fn build_from(
     vocabularies: &Vocabularies,
 ) -> Catalogue {
     let (matrix, stage_of) = attack_matrix(vocabularies);
-    let strategies = status_strategies(deployment);
-    let bindings = state::bindings(fs, root);
     let tactic_order: HashMap<&str, usize> = matrix
         .tactics
         .iter()
@@ -661,6 +658,16 @@ pub fn build_from(
             (uuid, actors)
         })
         .collect();
+    let reader = RowReader {
+        fs,
+        index,
+        root,
+        stage_of: &stage_of,
+        tactic_order: &tactic_order,
+        threat_actors: &threat_actors,
+        strategies: status_strategies(deployment),
+        bindings: state::bindings(fs, root),
+    };
     let mut builder = Builder {
         index,
         edges: Vec::new(),
@@ -669,109 +676,12 @@ pub fn build_from(
     for family in FAMILIES {
         let mut rows: Vec<ObjectRow> = Vec::new();
         for (uuid, body) in bucket(index, family) {
-            let own = role_values(body, FieldRole::Techniques);
-            let own_ids: Vec<String> = own.iter().map(|(_, t)| t.clone()).collect();
-            let inherited: Vec<String> = inherited_techniques(family, body, index)
-                .into_iter()
-                .filter(|t| !own_ids.contains(t))
-                .collect();
-            let tactic_names: BTreeSet<&str> = own_ids
-                .iter()
-                .chain(&inherited)
-                .flat_map(|t| stage_of.get(t).into_iter().flatten())
-                .map(String::as_str)
-                .collect();
-            let mut tactics: Vec<&str> = tactic_names.into_iter().collect();
-            tactics.sort_by_key(|name| {
-                tactic_order
-                    .get(name)
-                    .copied()
-                    .unwrap_or(tactic_order.len())
-            });
-            let mut actors: Vec<String> = Vec::new();
-            for threat in parent_threats(uuid, family, body, index) {
-                for actor in threat_actors.get(threat).into_iter().flatten() {
-                    if !actors.contains(actor) {
-                        actors.push(actor.clone());
-                    }
-                }
-            }
-            let file = index.file_paths.get(uuid);
-            let (path, file_path) = paths(fs, file.map(AsRef::as_ref), root);
-            let object = index.objects.get(family).and_then(|o| o.get(uuid));
-            // The line is read from the file `file_paths` names, which is
-            // another family's when two families share the UUID.
-            let line = match (object, file) {
-                (Some(object), Some(file)) if object.path == *file => {
-                    name_line(object.document.source())
-                }
-                (_, Some(file)) => read_text(fs, file).as_deref().map_or(1, name_line),
-                _ => 1,
-            };
-            let metadata = mapping(body, "metadata");
-            let meta = |key: &str| text(metadata.and_then(|m| get(m, key)));
-            rows.push(ObjectRow {
-                uuid: uuid.to_owned(),
-                family: family.to_owned(),
-                schema: meta("schema"),
-                name: text(get(body, "name")).unwrap_or_default(),
-                path,
-                file_path,
-                line,
-                tlp: meta("tlp"),
-                author: meta("author"),
-                created: meta("created"),
-                modified: meta("modified"),
-                reviewed: meta("reviewed"),
-                techniques: Techniques {
-                    own: own_ids.clone(),
-                    inherited,
-                },
-                tactics: tactics.into_iter().map(str::to_owned).collect(),
-                actors,
-                platforms: if family == "rule" {
-                    platform_blocks(body, &strategies)
-                } else {
-                    Vec::new()
-                },
-                deployment: bindings
-                    .get(&uuid.trim().to_lowercase())
-                    .cloned()
-                    .unwrap_or_default(),
-                load_error: None,
-            });
+            let (row, own) = reader.object_row(family, uuid, body);
+            rows.push(row);
             for (field_path, technique) in &own {
                 builder.edge(uuid, technique, "technique", field_path, None, false);
             }
-            match family {
-                "threat" => {
-                    if let Some(chains) = index.chaining.get(uuid) {
-                        for (relation, targets) in chains {
-                            for target in targets {
-                                let missing = !builder.has("threat", target);
-                                builder.edge(
-                                    uuid,
-                                    target,
-                                    "chains",
-                                    "threat.chaining",
-                                    Some(relation),
-                                    missing,
-                                );
-                            }
-                        }
-                    }
-                }
-                "objective" => builder.objective_edges(uuid, body),
-                _ => {
-                    if let Some(Value::Str(target)) = get(body, "detection_model").map(Node::value)
-                        && !target.trim().is_empty()
-                    {
-                        let missing = !builder.has("objective", target)
-                            && !index.signals.contains_key(target);
-                        builder.edge(uuid, target, "implements", "detection_model", None, missing);
-                    }
-                }
-            }
+            family_edges(&mut builder, family, uuid, body);
         }
         // Stable: rows with the same path keep the index's order.
         rows.sort_by(|a, b| {
@@ -783,6 +693,169 @@ pub fn build_from(
         objects.extend(rows.into_iter().map(|row| Row::Object(Box::new(row))));
     }
 
+    let load_errors = load_error_rows(fs, index, root);
+    let load_error_count = load_errors.len();
+    objects.extend(
+        load_errors
+            .into_iter()
+            .map(|row| Row::LoadError(Box::new(row))),
+    );
+
+    let signals = signal_rows(index);
+    let count = |family: &str| index.objects.get(family).map_or(0, IndexMap::len);
+    let summary = Summary {
+        objects: objects.len(),
+        threats: count("threat"),
+        objectives: count("objective"),
+        rules: count("rule"),
+        signals: signals.len(),
+        edges: builder.edges.len(),
+        load_errors: load_error_count,
+    };
+    Catalogue {
+        objects,
+        edges: builder.edges,
+        signals,
+        attack: matrix,
+        summary,
+    }
+}
+
+/// What [`build_from`] reads an object's row from.
+struct RowReader<'a> {
+    fs: &'a dyn FileSystem,
+    index: &'a Index,
+    root: &'a Path,
+    stage_of: &'a HashMap<String, Vec<String>>,
+    tactic_order: &'a HashMap<&'a str, usize>,
+    threat_actors: &'a HashMap<&'a str, Vec<String>>,
+    strategies: HashMap<String, String>,
+    bindings: HashMap<String, Vec<Binding>>,
+}
+
+impl RowReader<'_> {
+    /// The row of the object `uuid` of `family`, and the technique references
+    /// it makes itself (field path and technique).
+    fn object_row(
+        &self,
+        family: &str,
+        uuid: &str,
+        body: Node<'_>,
+    ) -> (ObjectRow, Vec<(String, String)>) {
+        let (fs, index, root) = (self.fs, self.index, self.root);
+        let own = role_values(body, FieldRole::Techniques);
+        let own_ids: Vec<String> = own.iter().map(|(_, t)| t.clone()).collect();
+        let inherited: Vec<String> = inherited_techniques(family, body, index)
+            .into_iter()
+            .filter(|t| !own_ids.contains(t))
+            .collect();
+        let tactic_names: BTreeSet<&str> = own_ids
+            .iter()
+            .chain(&inherited)
+            .flat_map(|t| self.stage_of.get(t).into_iter().flatten())
+            .map(String::as_str)
+            .collect();
+        let mut tactics: Vec<&str> = tactic_names.into_iter().collect();
+        tactics.sort_by_key(|name| {
+            self.tactic_order
+                .get(name)
+                .copied()
+                .unwrap_or(self.tactic_order.len())
+        });
+        let mut actors: Vec<String> = Vec::new();
+        for threat in parent_threats(uuid, family, body, index) {
+            for actor in self.threat_actors.get(threat).into_iter().flatten() {
+                if !actors.contains(actor) {
+                    actors.push(actor.clone());
+                }
+            }
+        }
+        let file = index.file_paths.get(uuid);
+        let (path, file_path) = paths(fs, file.map(AsRef::as_ref), root);
+        let object = index.objects.get(family).and_then(|o| o.get(uuid));
+        // The line is read from the file `file_paths` names, which is
+        // another family's when two families share the UUID.
+        let line = match (object, file) {
+            (Some(object), Some(file)) if object.path == *file => {
+                name_line(object.document.source())
+            }
+            (_, Some(file)) => read_text(fs, file).as_deref().map_or(1, name_line),
+            _ => 1,
+        };
+        let metadata = mapping(body, "metadata");
+        let meta = |key: &str| text(metadata.and_then(|m| get(m, key)));
+        let row = ObjectRow {
+            uuid: uuid.to_owned(),
+            family: family.to_owned(),
+            schema: meta("schema"),
+            name: text(get(body, "name")).unwrap_or_default(),
+            path,
+            file_path,
+            line,
+            tlp: meta("tlp"),
+            author: meta("author"),
+            created: meta("created"),
+            modified: meta("modified"),
+            reviewed: meta("reviewed"),
+            techniques: Techniques {
+                own: own_ids.clone(),
+                inherited,
+            },
+            tactics: tactics.into_iter().map(str::to_owned).collect(),
+            actors,
+            platforms: if family == "rule" {
+                platform_blocks(body, &self.strategies)
+            } else {
+                Vec::new()
+            },
+            deployment: self
+                .bindings
+                .get(&uuid.trim().to_lowercase())
+                .cloned()
+                .unwrap_or_default(),
+            load_error: None,
+        };
+        (row, own)
+    }
+}
+
+/// The edges an object makes by its family: a threat's chaining, an
+/// objective's signals, a rule's detection model.
+fn family_edges(builder: &mut Builder<'_>, family: &str, uuid: &str, body: Node<'_>) {
+    let index = builder.index;
+    match family {
+        "threat" => {
+            if let Some(chains) = index.chaining.get(uuid) {
+                for (relation, targets) in chains {
+                    for target in targets {
+                        let missing = !builder.has("threat", target);
+                        builder.edge(
+                            uuid,
+                            target,
+                            "chains",
+                            "threat.chaining",
+                            Some(relation),
+                            missing,
+                        );
+                    }
+                }
+            }
+        }
+        "objective" => builder.objective_edges(uuid, body),
+        _ => {
+            if let Some(Value::Str(target)) = get(body, "detection_model").map(Node::value)
+                && !target.trim().is_empty()
+            {
+                let missing =
+                    !builder.has("objective", target) && !index.signals.contains_key(target);
+                builder.edge(uuid, target, "implements", "detection_model", None, missing);
+            }
+        }
+    }
+}
+
+/// The rows of the files that did not load and of the duplicates.
+fn load_error_rows(fs: &dyn FileSystem, index: &Index, root: &Path) -> Vec<LoadErrorRow> {
     let mut load_errors = Vec::new();
     for error in &index.load_errors {
         let text = read_text(fs, &error.path);
@@ -807,14 +880,12 @@ pub fn build_from(
             Some(duplicate.document.source()),
         ));
     }
-    let load_error_count = load_errors.len();
-    objects.extend(
-        load_errors
-            .into_iter()
-            .map(|row| Row::LoadError(Box::new(row))),
-    );
+    load_errors
+}
 
-    let signals: Vec<SignalRow> = index
+/// The rows of the objectives' signals.
+fn signal_rows(index: &Index) -> Vec<SignalRow> {
+    index
         .signals
         .values()
         .filter(|signal| matches!(signal.node.node().value(), Value::Map(_)))
@@ -824,24 +895,7 @@ pub fn build_from(
             objective: Some(signal.owner.clone()).filter(|owner| !owner.trim().is_empty()),
             parent: string(get(signal.node.node(), "parent")),
         })
-        .collect();
-    let count = |family: &str| index.objects.get(family).map_or(0, IndexMap::len);
-    let summary = Summary {
-        objects: objects.len(),
-        threats: count("threat"),
-        objectives: count("objective"),
-        rules: count("rule"),
-        signals: signals.len(),
-        edges: builder.edges.len(),
-        load_errors: load_error_count,
-    };
-    Catalogue {
-        objects,
-        edges: builder.edges,
-        signals,
-        attack: matrix,
-        summary,
-    }
+        .collect()
 }
 
 /// A file's text, without a byte order mark; `None` when it cannot be read

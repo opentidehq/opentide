@@ -399,7 +399,6 @@ pub fn shard_issue(
 }
 
 /// Every check of one object.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn check_object(
     subject: &Subject<'_>,
     graph: &Graph<'_>,
@@ -411,204 +410,239 @@ pub fn check_object(
     let Some(root) = subject.document.root_node() else {
         return found;
     };
-    let mut issues = Vec::new();
-    let mut warnings = Vec::new();
-    let new = |code: &str, message: String| {
-        Diagnostic::error(code, message)
-            .object(subject.uuid, subject.family)
-            .file(subject.path)
-    };
     if checks.uuid_format {
-        let raw = root
-            .get("uuid")
-            .filter(|node| holds_name(*node))
-            .or_else(|| {
-                root.get("metadata")
-                    .filter(|m| matches!(m.value(), Value::Map(_)))
-                    .and_then(|m| m.get("uuid"))
-            });
-        if !raw.is_some_and(|node| is_uuid_v4(node)) {
-            let shown = raw.map_or_else(|| "null".to_owned(), |node| scalar_shown(node));
-            let name = root
-                .get("name")
-                .map_or_else(String::new, |name| name.to_string());
-            issues.push(
-                new(
-                    "invalid_uuid",
-                    format!("UUID {shown} is not a valid UUIDv4"),
-                )
-                .at(["metadata", "uuid"])
-                .with("name", name),
-            );
-        }
+        found.issues.extend(uuid_format_issue(subject, root));
     }
     if checks.schema {
-        let mut shape_rejections: BTreeSet<(Vec<String>, String)> = BTreeSet::new();
-        let mut schema = None;
-        match dispatch::read(subject.document, subject.family) {
-            Ok(read) => {
-                if let Selection::Registered(revision) = &read.selection {
-                    schema = revision_schema(revision.identifier);
-                }
-                if let Err(errors) = read.result {
-                    for error in errors {
-                        if let Some(input) = &error.input
-                            && error.kind.is_vocabulary_layout()
-                        {
-                            shape_rejections
-                                .insert((without_indexes(&error.field_path()), input.clone()));
-                        }
-                        if is_superseded_extra_key(&error) {
-                            continue;
-                        }
-                        issues.push(schema_issue(&error, subject, graph));
-                    }
-                }
-            }
-            Err(Rejection::MetadataNotAMapping(error)) => {
-                issues.push(schema_issue(&error, subject, graph));
-            }
-            Err(rejection) => {
-                issues
-                    .push(new(rejection.code(), rejection.to_string()).at(["metadata", "schema"]));
-            }
-        }
-        if let Some(schema) = schema {
-            let mut vocab = Vec::new();
-            let walk = Walk { graph };
-            walk_vocab(root, schema, schema, &mut Vec::new(), &walk, &mut vocab);
-            let seen: BTreeSet<Vec<String>> = vocab.iter().map(|(path, _)| path.clone()).collect();
-            vocab.extend(
-                platform_status_issues(root, graph)
-                    .into_iter()
-                    .filter(|(path, _)| !seen.contains(path)),
-            );
-            for (field_path, diagnostic) in vocab {
-                if let Some(value) = diagnostic.value()
-                    && shape_rejections.contains(&(without_indexes(&field_path), value.to_owned()))
-                {
-                    continue;
-                }
-                issues.push(
-                    diagnostic
-                        .object(subject.uuid, subject.family)
-                        .file(subject.path)
-                        .at(field_path),
-                );
-            }
-            warnings.extend(deprecated_warnings(subject, root, schema));
-        }
-        if subject.family == "rule"
-            && let Some(enabled) = &graph.enabled
-        {
-            warnings.extend(
-                platform_not_enabled(root, enabled, graph)
-                    .into_iter()
-                    .map(|d| d.object(subject.uuid, "rule").file(subject.path)),
-            );
-        }
+        schema_checks(subject, graph, root, &mut found);
         if subject.family == "rule" {
-            let graylog_tenants: Vec<_> = graph
-                .graylog_tenants
-                .iter()
-                .map(opentide_schema::objects::platform::graylog::ConfiguredTenant::view)
-                .collect();
-            warnings.extend(
-                opentide_schema::objects::platform::block_advisories(root, &graylog_tenants)
-                    .into_iter()
-                    .map(|advisory| {
-                        Diagnostic::warning(advisory.code, advisory.message)
-                            .object(subject.uuid, "rule")
-                            .file(subject.path)
-                            .at(advisory.field_path)
-                    }),
-            );
-            if let Some(anchored) =
-                opentide_schema::objects::platform::harfanglab::yara::aliased_signature(root)
-            {
-                let path = opentide_schema::objects::platform::harfanglab::yara::SIGNATURE_PATH;
-                let mut issue = new(
-                    "yara_signature_alias",
-                    format!(
-                        "{} is a YAML alias; what the block deploys must be written in the \
-                             block",
-                        path.join(".")
-                    ),
-                )
-                .at(path.map(str::to_owned));
-                // Where the aliased text is written: the anchor's node.
-                issue.yaml_line = anchored.start().line().checked_sub(1);
-                issues.push(issue);
-            }
-            for (platform, key) in states::legacy_external_id_keys(root) {
-                issues.push(
-                    new(
-                        "external_id_in_rule",
-                        format!(
-                            "Vendor rule id key {} is not allowed on the {platform} block; \
-                             external ids live in .opentide/states/deployment/<uuid>.json",
-                            quote(&key)
-                        ),
-                    )
-                    .at(["configurations".to_owned(), platform, key])
-                    .suggest(Some(states::MIGRATE_SUGGESTION.to_owned())),
-                );
-            }
-            if checks.check_shard {
-                issues.extend(shard_issue(subject, fs, workspace));
-            }
-            for (platform, anchored) in
-                opentide_schema::objects::platform::bitdefender::checks::signature_aliases(root)
-            {
-                let mut issue = new(
-                    opentide_core::codes::YARA_SIGNATURE_ALIAS,
-                    format!(
-                        "configurations.{platform}.yara.signature is a YAML alias; \
-                         write the YARA signature out in the block"
-                    ),
-                )
-                .at([
-                    "configurations".to_owned(),
-                    platform.to_owned(),
-                    "yara".to_owned(),
-                    "signature".to_owned(),
-                ])
-                .suggest(Some(
-                    "Replace the alias (*name) with the signature text".to_owned(),
-                ));
-                // Where the aliased text is written: the anchor's node, as
-                // HarfangLab's above.
-                issue.yaml_line = anchored.start().line().checked_sub(1);
-                issues.push(issue);
-            }
+            rule_checks(subject, graph, checks, fs, workspace, &mut found);
         }
         if subject.family == "rule" {
             use opentide_schema::objects::platform::google_secops::advisories::{
                 SECTION_ALIAS, aliased_sections,
             };
-            issues.extend(aliased_sections(root).into_iter().map(|alias| {
-                let mut diagnostic = new(SECTION_ALIAS, alias.message())
-                    .at(alias.field_path())
-                    .suggest(Some(alias.suggestion()));
-                diagnostic.yaml_line = Some(alias.yaml_line);
-                diagnostic
-            }));
+            found
+                .issues
+                .extend(aliased_sections(root).into_iter().map(|alias| {
+                    let mut diagnostic = new_issue(subject, SECTION_ALIAS, alias.message())
+                        .at(alias.field_path())
+                        .suggest(Some(alias.suggestion()));
+                    diagnostic.yaml_line = Some(alias.yaml_line);
+                    diagnostic
+                }));
         }
-        issues.extend(references(subject, root, graph));
+        found.issues.extend(references(subject, root, graph));
         if subject.family == "threat" {
-            issues.extend(chaining(subject, root, graph));
+            found.issues.extend(chaining(subject, root, graph));
         }
     }
-    let mut issues = merge_reference_findings(issues);
+    let mut issues = merge_reference_findings(found.issues);
+    let mut warnings = found.warnings;
     let locator = subject.document.locator();
     for issue in issues.iter_mut().chain(warnings.iter_mut()) {
         if issue.yaml_line.is_none() {
             issue.yaml_line = locator.yaml_line(&issue.field_path);
         }
     }
-    found.issues = issues;
-    found.warnings = warnings;
-    found
+    Found { issues, warnings }
+}
+
+/// An error on `subject`'s object file.
+fn new_issue(subject: &Subject<'_>, code: &str, message: String) -> Diagnostic {
+    Diagnostic::error(code, message)
+        .object(subject.uuid, subject.family)
+        .file(subject.path)
+}
+
+/// `invalid_uuid`, when the object's UUID is not a version 4 UUID.
+fn uuid_format_issue(subject: &Subject<'_>, root: Node<'_>) -> Option<Diagnostic> {
+    let raw = root
+        .get("uuid")
+        .filter(|node| holds_name(*node))
+        .or_else(|| {
+            root.get("metadata")
+                .filter(|m| matches!(m.value(), Value::Map(_)))
+                .and_then(|m| m.get("uuid"))
+        });
+    if raw.is_some_and(|node| is_uuid_v4(node)) {
+        return None;
+    }
+    let shown = raw.map_or_else(|| "null".to_owned(), |node| scalar_shown(node));
+    let name = root
+        .get("name")
+        .map_or_else(String::new, |name| name.to_string());
+    Some(
+        new_issue(
+            subject,
+            "invalid_uuid",
+            format!("UUID {shown} is not a valid UUIDv4"),
+        )
+        .at(["metadata", "uuid"])
+        .with("name", name),
+    )
+}
+
+/// The `schema` check: the model's errors, the vocabulary and platform
+/// findings, and the deprecation and platform warnings.
+fn schema_checks(subject: &Subject<'_>, graph: &Graph<'_>, root: Node<'_>, found: &mut Found) {
+    let mut shape_rejections: BTreeSet<(Vec<String>, String)> = BTreeSet::new();
+    let mut schema = None;
+    match dispatch::read(subject.document, subject.family) {
+        Ok(read) => {
+            if let Selection::Registered(revision) = &read.selection {
+                schema = revision_schema(revision.identifier);
+            }
+            if let Err(errors) = read.result {
+                for error in errors {
+                    if let Some(input) = &error.input
+                        && error.kind.is_vocabulary_layout()
+                    {
+                        shape_rejections
+                            .insert((without_indexes(&error.field_path()), input.clone()));
+                    }
+                    if is_superseded_extra_key(&error) {
+                        continue;
+                    }
+                    found.issues.push(schema_issue(&error, subject, graph));
+                }
+            }
+        }
+        Err(Rejection::MetadataNotAMapping(error)) => {
+            found.issues.push(schema_issue(&error, subject, graph));
+        }
+        Err(rejection) => {
+            found.issues.push(
+                new_issue(subject, rejection.code(), rejection.to_string())
+                    .at(["metadata", "schema"]),
+            );
+        }
+    }
+    if let Some(schema) = schema {
+        let mut vocab = Vec::new();
+        let walk = Walk { graph };
+        walk_vocab(root, schema, schema, &mut Vec::new(), &walk, &mut vocab);
+        let seen: BTreeSet<Vec<String>> = vocab.iter().map(|(path, _)| path.clone()).collect();
+        vocab.extend(
+            platform_status_issues(root, graph)
+                .into_iter()
+                .filter(|(path, _)| !seen.contains(path)),
+        );
+        for (field_path, diagnostic) in vocab {
+            if let Some(value) = diagnostic.value()
+                && shape_rejections.contains(&(without_indexes(&field_path), value.to_owned()))
+            {
+                continue;
+            }
+            found.issues.push(
+                diagnostic
+                    .object(subject.uuid, subject.family)
+                    .file(subject.path)
+                    .at(field_path),
+            );
+        }
+        found
+            .warnings
+            .extend(deprecated_warnings(subject, root, schema));
+    }
+    if subject.family == "rule"
+        && let Some(enabled) = &graph.enabled
+    {
+        found.warnings.extend(
+            platform_not_enabled(root, enabled, graph)
+                .into_iter()
+                .map(|d| d.object(subject.uuid, "rule").file(subject.path)),
+        );
+    }
+}
+
+/// The `schema` check's findings that only a rule has: the platform blocks'
+/// advisories and YAML aliases, the legacy vendor ids and the state shard.
+fn rule_checks(
+    subject: &Subject<'_>,
+    graph: &Graph<'_>,
+    checks: ObjectChecks,
+    fs: &dyn FileSystem,
+    workspace: &Path,
+    found: &mut Found,
+) {
+    let Some(root) = subject.document.root_node() else {
+        return;
+    };
+    let new = |code: &str, message: String| new_issue(subject, code, message);
+    let graylog_tenants: Vec<_> = graph
+        .graylog_tenants
+        .iter()
+        .map(opentide_schema::objects::platform::graylog::ConfiguredTenant::view)
+        .collect();
+    found.warnings.extend(
+        opentide_schema::objects::platform::block_advisories(root, &graylog_tenants)
+            .into_iter()
+            .map(|advisory| {
+                Diagnostic::warning(advisory.code, advisory.message)
+                    .object(subject.uuid, "rule")
+                    .file(subject.path)
+                    .at(advisory.field_path)
+            }),
+    );
+    if let Some(anchored) =
+        opentide_schema::objects::platform::harfanglab::yara::aliased_signature(root)
+    {
+        let path = opentide_schema::objects::platform::harfanglab::yara::SIGNATURE_PATH;
+        let mut issue = new(
+            "yara_signature_alias",
+            format!(
+                "{} is a YAML alias; what the block deploys must be written in the \
+                     block",
+                path.join(".")
+            ),
+        )
+        .at(path.map(str::to_owned));
+        // Where the aliased text is written: the anchor's node.
+        issue.yaml_line = anchored.start().line().checked_sub(1);
+        found.issues.push(issue);
+    }
+    for (platform, key) in states::legacy_external_id_keys(root) {
+        found.issues.push(
+            new(
+                "external_id_in_rule",
+                format!(
+                    "Vendor rule id key {} is not allowed on the {platform} block; \
+                     external ids live in .opentide/states/deployment/<uuid>.json",
+                    quote(&key)
+                ),
+            )
+            .at(["configurations".to_owned(), platform, key])
+            .suggest(Some(states::MIGRATE_SUGGESTION.to_owned())),
+        );
+    }
+    if checks.check_shard {
+        found.issues.extend(shard_issue(subject, fs, workspace));
+    }
+    for (platform, anchored) in
+        opentide_schema::objects::platform::bitdefender::checks::signature_aliases(root)
+    {
+        let mut issue = new(
+            opentide_core::codes::YARA_SIGNATURE_ALIAS,
+            format!(
+                "configurations.{platform}.yara.signature is a YAML alias; \
+                 write the YARA signature out in the block"
+            ),
+        )
+        .at([
+            "configurations".to_owned(),
+            platform.to_owned(),
+            "yara".to_owned(),
+            "signature".to_owned(),
+        ])
+        .suggest(Some(
+            "Replace the alias (*name) with the signature text".to_owned(),
+        ));
+        // Where the aliased text is written: the anchor's node, as
+        // HarfangLab's above.
+        issue.yaml_line = anchored.start().line().checked_sub(1);
+        found.issues.push(issue);
+    }
 }
 
 /// A `deprecated_field` warning for every deprecated field `root` sets, by

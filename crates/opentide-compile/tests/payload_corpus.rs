@@ -576,7 +576,6 @@ fn fault_approvals() -> Vec<(String, String)> {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn the_compile_corpus_compiles_as_recorded() {
     let corpus = dunce::canonicalize(repo().join("tests/golden/payloads/corpus")).unwrap();
     let record: Value = serde_json::from_str(
@@ -601,172 +600,48 @@ fn the_compile_corpus_compiles_as_recorded() {
     .unwrap();
     let index = workspace.index().clone();
     let cx = owned.context(&index);
-    let ws = corpus.to_string_lossy().into_owned();
-    let approved = approved();
-    let classes = dump_classes();
-    let rewritten = rewrites();
-    let rewrites_here = |class: &str, platform: &str| {
-        rewritten.iter().any(|(rule, platforms)| {
-            rule == class && platforms.iter().any(|known| known == platform)
-        })
+    let approvals = Approvals {
+        classes: dump_classes(),
+        faults: fault_approvals(),
+        writes_classes: classes_of("writes"),
+        writes_preview: preview::deployers()
+            .into_iter()
+            .map(PlatformId::as_str)
+            .collect::<Vec<_>>(),
     };
-    let faults = fault_approvals();
-    let mut faulted = 0;
-    let writes_classes = classes_of("writes");
-    let writes_preview = preview::deployers()
-        .into_iter()
-        .map(PlatformId::as_str)
-        .collect::<Vec<_>>();
-    let mut send_time = 0;
-    let mut used = vec![false; approved.len()];
-    let mut compared = 0;
-    let mut differences = Vec::new();
+    let approved = approved();
+    let mut ledger = Ledger {
+        ws: corpus.to_string_lossy().into_owned(),
+        used: vec![false; approved.len()],
+        approved,
+        rewritten: rewrites(),
+        faulted: 0,
+        send_time: 0,
+        compared: 0,
+        differences: Vec::new(),
+    };
     let rules = record["rules"].as_array().unwrap();
     assert!(
         rules.len() >= 40,
         "the record holds every rule of the corpus"
     );
     assert!(record["unloadable"].as_array().unwrap().is_empty());
+    let probe = Probe {
+        cx: &cx,
+        corpus: &corpus,
+        approvals: &approvals,
+    };
     for entry in rules {
-        let uuid = entry["uuid"].as_str().unwrap();
-        let platform = entry["platform"].as_str().unwrap();
-        let object = index.get("rule", uuid).unwrap();
-        // A message names the rule by its file in the corpus.
-        let file = corpus_file(&object.path);
-        let rule = Rule::new(
-            object.root().unwrap(),
-            Some(object.path.to_string_lossy().into_owned()),
-        );
-        let mut check = |what: String, recorded: String, mine: String| {
-            compared += 1;
-            let mine = in_workspace(&mine, &ws);
-            // The writes as opentide sends them since #1657, when approved;
-            // an approved difference's recorded is read the same way.
-            let rewrite = |text: &str| match what.strip_prefix("tenant:") {
-                Some(_) if rewrites_here("splunk_as_written", platform) => {
-                    splunk_as_written(text, uuid).unwrap_or_else(|| text.to_owned())
-                }
-                _ => text.to_owned(),
-            };
-            let recorded = rewrite(&recorded);
-            if let Some(at) = approved.iter().position(|[u, p, w, o, c]| {
-                u == uuid && p == platform && *w == what && rewrite(o) == recorded && *c == mine
-            }) {
-                used[at] = true;
-            } else if recorded != mine
-                && !(what == "preview"
-                    && dump_class(&recorded, &mine).is_some_and(|class| {
-                        classes.iter().any(|(rule, platforms)| {
-                            rule == class && platforms.iter().any(|known| known == platform)
-                        })
-                    }))
-            {
-                differences.push(format!(
-                    "{uuid} {platform} {what}\n  recorded:    {recorded}\n  candidate: {mine}"
-                ));
-            }
-        };
-        // The corpus holds built-in platforms only: parsed once, here.
-        let platform_id = PlatformId::parse(platform)
-            .unwrap_or_else(|| panic!("{file}: {platform} is not built in"));
-        if let Some(compiled) = preview::compile_offline(&cx, platform_id, &rule) {
-            check(
-                "compile".into(),
-                describe(&entry["compile"]),
-                candidate(compiled),
-            );
-        }
-        let mut sent: Vec<(String, Result<Json, CompileError>)> = Vec::new();
-        for tenant in entry["tenants"].as_array().unwrap() {
-            let name = tenant["tenant"].as_str().unwrap();
-            // The recorded own client failed and the probe worked around it:
-            // the failure is an approved intended difference.
-            if let Some(fault) = tenant.get("fault").and_then(Value::as_str) {
-                faulted += 1;
-                assert!(
-                    faults
-                        .iter()
-                        .any(|(p, error)| p == platform && error == fault),
-                    "{uuid} {platform} {name}: the recording fails ({fault}) with no [[fault]] approval"
-                );
-            }
-            let inputs = Inputs {
-                known: opentide_compile::plan::state_id(&OsFs, &corpus, uuid, platform, name),
-                clock: Some(PROBE_CLOCK),
-                timestamp: Some(PROBE_TIMESTAMP),
-            };
-            let compiled = preview::compile_tenant(&cx, platform_id, &rule, name, &inputs);
-            let mut mine = candidate(compiled.clone());
-            // The `[[writes]]` classes: the writes as the recording's probe
-            // recorded them.
-            if let Ok(writes) = &compiled {
-                let class = |rule: &str| {
-                    writes_classes.iter().any(|(class, platforms)| {
-                        class == rule && platforms.iter().any(|known| known == platform)
-                    })
-                };
-                let mut recorded = writes.clone();
-                if class("url") {
-                    let table =
-                        opentide_compile::deploy::tenant(&cx, &PlatformKey::new(platform), name)
-                            .unwrap();
-                    recorded = recorded_urls(&recorded, platform, table)
-                        .unwrap_or_else(|| panic!("{file} {platform} {name}: {mine}"));
-                }
-                if class("search") {
-                    recorded = without_update_search(&recorded)
-                        .unwrap_or_else(|| panic!("{file} {platform} {name}: {mine}"));
-                }
-                if class("watchlist") {
-                    recorded = without_watchlist_write(&recorded)
-                        .unwrap_or_else(|| panic!("{file} {platform} {name}: {mine}"));
-                }
-                mine = recorded.to_compact();
-            }
-            check(format!("tenant:{name}"), describe(tenant), mine);
-            // What a deploy at the probe's time sends: a drawn Splunk
-            // schedule is the rule's own minute and hour (#1711), where the
-            // probe pinned 7 and 7.
-            let deployed = Inputs {
-                clock: Some(splunk::Clock {
-                    random: splunk::rule_minute_and_hour(uuid),
-                    ..PROBE_CLOCK
-                }),
-                ..inputs
-            };
-            let compiled = preview::compile_tenant(&cx, platform_id, &rule, name, &deployed);
-            sent.push((name.to_owned(), compiled));
-        }
-        if writes_preview.contains(&platform) {
-            // The recording showed the block; the dry run shows the writes the
-            // first tenant receives (#1712), held to them here, and they to
-            // the recorded above.
-            compared += 1;
-            assert!(
-                classes.iter().any(|(class, platforms)| class == "request"
-                    && platforms.iter().any(|known| known == platform)),
-                "{platform}: no [[dump]] request approval"
-            );
-            let names: Vec<String> = sent.iter().map(|(name, _)| name.clone()).collect();
-            let known = |tenant: &str| {
-                opentide_compile::plan::state_id(&OsFs, &corpus, uuid, platform, tenant)
-            };
-            let shown =
-                preview::preview_planned(&cx, &PlatformKey::new(platform), &rule, &names, &known);
-            if let Some(problem) = request_problem(&shown, &rule, &sent, &mut send_time) {
-                differences.push(format!(
-                    "{uuid} {platform} preview: {problem}\n  candidate: {}",
-                    shown.to_compact()
-                ));
-            }
-            continue;
-        }
-        check(
-            "preview".into(),
-            entry["preview"].as_str().unwrap().to_owned(),
-            preview::preview(&cx, &PlatformKey::new(platform), &rule).to_compact(),
-        );
+        compare_rule(&probe, &mut ledger, entry);
     }
+    let Ledger {
+        differences,
+        send_time,
+        used,
+        compared,
+        faulted,
+        ..
+    } = ledger;
     assert!(differences.is_empty(), "{}", differences.join("\n"));
     // Splunk's schedule minute and Carbon Black's timestamp are met.
     assert!(send_time >= 2, "{send_time} send-time placeholders");
@@ -778,6 +653,240 @@ fn the_compile_corpus_compiles_as_recorded() {
     // Every HarfangLab body the corpus sends (four Sigma or YARA writes and
     // a delete) is one the 0.23.0 client never sent.
     assert!(faulted >= 5, "{faulted} recorded faults");
+}
+
+/// The approvals the comparison reads besides the ledger.
+struct Approvals {
+    classes: Vec<(String, Vec<String>)>,
+    faults: Vec<(String, String)>,
+    writes_classes: Vec<(String, Vec<String>)>,
+    writes_preview: Vec<&'static str>,
+}
+
+/// What the comparison reads of the corpus.
+struct Probe<'a> {
+    cx: &'a opentide_compile::Context<'a>,
+    corpus: &'a Path,
+    approvals: &'a Approvals,
+}
+
+/// What the comparison keeps while it runs: the approvals met and the
+/// differences found.
+struct Ledger {
+    ws: String,
+    approved: Vec<[String; 5]>,
+    used: Vec<bool>,
+    rewritten: Vec<(String, Vec<String>)>,
+    faulted: usize,
+    send_time: usize,
+    compared: usize,
+    differences: Vec<String>,
+}
+
+impl Ledger {
+    /// Holds `mine` against `recorded` for the rule `uuid` on `platform`.
+    fn check(
+        &mut self,
+        classes: &[(String, Vec<String>)],
+        (uuid, platform): (&str, &str),
+        what: String,
+        recorded: String,
+        mine: String,
+    ) {
+        let rewrites_here = |class: &str, platform: &str| {
+            self.rewritten.iter().any(|(rule, platforms)| {
+                rule == class && platforms.iter().any(|known| known == platform)
+            })
+        };
+        self.compared += 1;
+        let mine = in_workspace(&mine, &self.ws);
+        // The writes as opentide sends them since #1657, when approved;
+        // an approved difference's recorded is read the same way.
+        let rewrite = |text: &str| match what.strip_prefix("tenant:") {
+            Some(_) if rewrites_here("splunk_as_written", platform) => {
+                splunk_as_written(text, uuid).unwrap_or_else(|| text.to_owned())
+            }
+            _ => text.to_owned(),
+        };
+        let recorded = rewrite(&recorded);
+        if let Some(at) = self.approved.iter().position(|[u, p, w, o, c]| {
+            u == uuid && p == platform && *w == what && rewrite(o) == recorded && *c == mine
+        }) {
+            self.used[at] = true;
+        } else if recorded != mine
+            && !(what == "preview"
+                && dump_class(&recorded, &mine).is_some_and(|class| {
+                    classes.iter().any(|(rule, platforms)| {
+                        rule == class && platforms.iter().any(|known| known == platform)
+                    })
+                }))
+        {
+            self.differences.push(format!(
+                "{uuid} {platform} {what}\n  recorded:    {recorded}\n  candidate: {mine}"
+            ));
+        }
+    }
+}
+
+/// One rule of the record, held against what compiles now: its compile, each
+/// tenant's writes and its preview.
+fn compare_rule(probe: &Probe<'_>, ledger: &mut Ledger, entry: &Value) {
+    let Probe {
+        cx,
+        corpus,
+        approvals,
+    } = *probe;
+    let classes = &approvals.classes;
+    let uuid = entry["uuid"].as_str().unwrap();
+    let platform = entry["platform"].as_str().unwrap();
+    let object = cx.index.get("rule", uuid).unwrap();
+    // A message names the rule by its file in the corpus.
+    let file = corpus_file(&object.path);
+    let rule = Rule::new(
+        object.root().unwrap(),
+        Some(object.path.to_string_lossy().into_owned()),
+    );
+    // The corpus holds built-in platforms only: parsed once, here.
+    let platform_id =
+        PlatformId::parse(platform).unwrap_or_else(|| panic!("{file}: {platform} is not built in"));
+    if let Some(compiled) = preview::compile_offline(cx, platform_id, &rule) {
+        ledger.check(
+            classes,
+            (uuid, platform),
+            "compile".into(),
+            describe(&entry["compile"]),
+            candidate(compiled),
+        );
+    }
+    let mut sent: Vec<(String, Result<Json, CompileError>)> = Vec::new();
+    for tenant in entry["tenants"].as_array().unwrap() {
+        let name = tenant["tenant"].as_str().unwrap();
+        let compiled = compare_tenant(probe, ledger, (&file, &rule, platform_id), tenant);
+        sent.push((name.to_owned(), compiled));
+    }
+    if approvals.writes_preview.contains(&platform) {
+        // The recording showed the block; the dry run shows the writes the
+        // first tenant receives (#1712), held to them here, and they to
+        // the recorded above.
+        ledger.compared += 1;
+        assert!(
+            classes.iter().any(|(class, platforms)| class == "request"
+                && platforms.iter().any(|known| known == platform)),
+            "{platform}: no [[dump]] request approval"
+        );
+        let names: Vec<String> = sent.iter().map(|(name, _)| name.clone()).collect();
+        let known =
+            |tenant: &str| opentide_compile::plan::state_id(&OsFs, corpus, uuid, platform, tenant);
+        let shown =
+            preview::preview_planned(cx, &PlatformKey::new(platform), &rule, &names, &known);
+        if let Some(problem) = request_problem(&shown, &rule, &sent, &mut ledger.send_time) {
+            ledger.differences.push(format!(
+                "{uuid} {platform} preview: {problem}\n  candidate: {}",
+                shown.to_compact()
+            ));
+        }
+        return;
+    }
+    ledger.check(
+        classes,
+        (uuid, platform),
+        "preview".into(),
+        entry["preview"].as_str().unwrap().to_owned(),
+        preview::preview(cx, &PlatformKey::new(platform), &rule).to_compact(),
+    );
+}
+
+/// One tenant of a rule's record held against what compiles now. Returns
+/// what a deploy at the probe's time sends.
+fn compare_tenant(
+    probe: &Probe<'_>,
+    ledger: &mut Ledger,
+    (file, rule, platform_id): (&str, &Rule, PlatformId),
+    tenant: &Value,
+) -> Result<Json, CompileError> {
+    let Probe {
+        cx,
+        corpus,
+        approvals,
+    } = *probe;
+    let uuid = rule.uuid.as_str();
+    let platform = platform_id.as_str();
+    let name = tenant["tenant"].as_str().unwrap();
+    // The recorded own client failed and the probe worked around it:
+    // the failure is an approved intended difference.
+    if let Some(fault) = tenant.get("fault").and_then(Value::as_str) {
+        ledger.faulted += 1;
+        assert!(
+            approvals
+                .faults
+                .iter()
+                .any(|(p, error)| p == platform && error == fault),
+            "{uuid} {platform} {name}: the recording fails ({fault}) with no [[fault]] approval"
+        );
+    }
+    let inputs = Inputs {
+        known: opentide_compile::plan::state_id(&OsFs, corpus, uuid, platform, name),
+        clock: Some(PROBE_CLOCK),
+        timestamp: Some(PROBE_TIMESTAMP),
+    };
+    let compiled = preview::compile_tenant(cx, platform_id, rule, name, &inputs);
+    let mut mine = candidate(compiled.clone());
+    // The `[[writes]]` classes: the writes as the recording's probe
+    // recorded them.
+    if let Ok(writes) = &compiled {
+        mine = recorded_writes(probe, (file, platform, name), writes, &mine);
+    }
+    ledger.check(
+        &approvals.classes,
+        (uuid, platform),
+        format!("tenant:{name}"),
+        describe(tenant),
+        mine,
+    );
+    // What a deploy at the probe's time sends: a drawn Splunk
+    // schedule is the rule's own minute and hour (#1711), where the
+    // probe pinned 7 and 7.
+    let deployed = Inputs {
+        clock: Some(splunk::Clock {
+            random: splunk::rule_minute_and_hour(uuid),
+            ..PROBE_CLOCK
+        }),
+        ..inputs
+    };
+    preview::compile_tenant(cx, platform_id, rule, name, &deployed)
+}
+
+/// The `[[writes]]` classes applied to `writes`: the writes as the recording's
+/// probe recorded them, compact. `mine` is the candidate, for a panic's
+/// message.
+fn recorded_writes(
+    probe: &Probe<'_>,
+    (file, platform, name): (&str, &str, &str),
+    writes: &Json,
+    mine: &str,
+) -> String {
+    let Probe { cx, approvals, .. } = *probe;
+    let class = |rule: &str| {
+        approvals.writes_classes.iter().any(|(class, platforms)| {
+            class == rule && platforms.iter().any(|known| known == platform)
+        })
+    };
+    let mut recorded = writes.clone();
+    if class("url") {
+        let table =
+            opentide_compile::deploy::tenant(cx, &PlatformKey::new(platform), name).unwrap();
+        recorded = recorded_urls(&recorded, platform, table)
+            .unwrap_or_else(|| panic!("{file} {platform} {name}: {mine}"));
+    }
+    if class("search") {
+        recorded = without_update_search(&recorded)
+            .unwrap_or_else(|| panic!("{file} {platform} {name}: {mine}"));
+    }
+    if class("watchlist") {
+        recorded = without_watchlist_write(&recorded)
+            .unwrap_or_else(|| panic!("{file} {platform} {name}: {mine}"));
+    }
+    recorded.to_compact()
 }
 
 /// Every `<tenant:KEY>` placeholder in `value`, by key.

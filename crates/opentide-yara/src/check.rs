@@ -12,8 +12,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use yara_x_parser::Span;
 use yara_x_parser::ast::{
-    AST, Expr, HexSubPattern, HexToken, Ident, Iterable, MatchAnchor, MetaValue, OfItems, Pattern,
-    PatternModifier, PatternSet, Quantifier, Rule, RuleFlags, WithSpan,
+    AST, BinaryExpr, Expr, ForIn, ForOf, HexSubPattern, HexToken, Ident, IdentWithIndex, Iterable,
+    MatchAnchor, MetaValue, NAryExpr, Of, OfItems, Pattern, PatternModifier, PatternSet,
+    Quantifier, Rule, RuleFlags, UnaryExpr, With, WithSpan,
 };
 
 /// The integer readers libyara and YARA-X build in (`u?int(8|16|32)(be)?`).
@@ -1029,20 +1030,7 @@ impl<'a> Checker<'a> {
         match e {
             Expr::True { .. } | Expr::False { .. } => Ty::Bool,
             Expr::Filesize { .. } => Ty::Int,
-            Expr::Entrypoint { .. } => {
-                self.warn(
-                    codes::YARA_ENTRYPOINT_DEPRECATED,
-                    "`entrypoint` is deprecated in libyara and refused by YARA-X: use `pe.entry_point` or `elf.entry_point`".to_string(),
-                    at,
-                );
-                self.error(
-                    codes::YARA_UNDEFINED_IDENTIFIER,
-                    "`entrypoint` is unsupported: use `pe.entry_point` or `elf.entry_point`"
-                        .to_string(),
-                    at,
-                );
-                Ty::Int
-            }
+            Expr::Entrypoint { .. } => self.entrypoint(at),
             Expr::LiteralString(s) => {
                 if s.literal.starts_with("\"\"\"") {
                     self.yara_x_only("A `\"\"\"` string", at);
@@ -1079,87 +1067,12 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Int
             }
-            Expr::PatternOffset(p) | Expr::PatternLength(p) => {
-                self.use_pattern(&p.identifier);
-                if let Some(index) = &p.index {
-                    let ty = self.primary(index);
-                    self.yara_x_number(index, "as a string index");
-                    self.expect(
-                        &ty,
-                        ty.is_int(),
-                        "a string index is an integer",
-                        span(&index.span()),
-                    );
-                    if let Some(v) = self.folds.bits(index).filter(|&v| v < 1) {
-                        self.error(
-                            codes::YARA_NUMBER_OUT_OF_RANGE,
-                            format!("a string's matches are numbered from 1; `{v}` is no index"),
-                            span(&index.span()),
-                        );
-                    }
-                }
-                Ty::Int
-            }
+            Expr::PatternOffset(p) | Expr::PatternLength(p) => self.pattern_offset(p),
             Expr::Lookup(lookup) => {
                 let base = self.expr(&lookup.primary);
                 self.index(base, &lookup.index, at)
             }
-            Expr::FieldAccess(access) => {
-                let mut operands = access.operands();
-                let mut ty = match operands.next() {
-                    Some(first) => self.expr(first),
-                    None => Ty::Unknown,
-                };
-                for operand in operands {
-                    ty = match operand {
-                        Expr::Ident(ident) => self.member(ty, ident.name, span(&ident.span())),
-                        // `pe.signatures[0].valid_on(0)`: the call is on the
-                        // value the access has reached.
-                        Expr::FuncCall(call) if call.object.is_none() => {
-                            self.call_on(Some(ty), call, span(&call.span()))
-                        }
-                        Expr::Lookup(lookup) => match &lookup.primary {
-                            Expr::Ident(ident) => {
-                                let base = self.member(ty, ident.name, span(&ident.span()));
-                                self.index(
-                                    base,
-                                    &lookup.index,
-                                    span(&lookup.primary.span().combine(&lookup.index.span())),
-                                )
-                            }
-                            other => {
-                                self.expr(other);
-                                Ty::Unknown
-                            }
-                        },
-                        other => {
-                            self.expr(other);
-                            Ty::Unknown
-                        }
-                    };
-                }
-                // The access is what its last part is: a field or a call
-                // YARA-X types as boolean.
-                let last_call_bool = match access.operands().last() {
-                    Some(Expr::FuncCall(call)) => self.yara_x_bool.contains(&span(&call.span())),
-                    _ => false,
-                };
-                if self.last_member_yara_x_bool || last_call_bool {
-                    self.yara_x_bool.insert(key);
-                }
-                if let Ty::Func { path, .. } = &ty {
-                    // A function named, not called (`pe.imphash`): "wrong
-                    // usage of identifier".
-                    let name = path.rsplit('.').next().unwrap_or(path);
-                    self.error(
-                        codes::YARA_UNDEFINED_IDENTIFIER,
-                        format!("wrong usage of identifier `{name}`: it is a function, call it"),
-                        at,
-                    );
-                    return Ty::Unknown;
-                }
-                ty
-            }
+            Expr::FieldAccess(access) => self.field_access(access, key, at),
             Expr::FuncCall(call) => self.call(call, at),
             Expr::Defined(u) => {
                 self.operand(&u.operand, false);
@@ -1175,155 +1088,17 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Bool
             }
-            Expr::Minus(u) => {
-                self.fold(e, at);
-                let ty = self.primary(&u.operand);
-                self.yara_x_bool_arithmetic(&u.operand);
-                self.expect(
-                    &ty,
-                    ty.is_numeric(),
-                    "`-` takes a number",
-                    span(&u.operand.span()),
-                );
-                if ty == Ty::Float { Ty::Float } else { Ty::Int }
-            }
-            Expr::BitwiseNot(u) => {
-                let ty = self.primary(&u.operand);
-                self.yara_x_bool_arithmetic(&u.operand);
-                self.expect(
-                    &ty,
-                    ty.is_int(),
-                    "`~` takes an integer",
-                    span(&u.operand.span()),
-                );
-                Ty::Int
-            }
-            Expr::Add(n) | Expr::Sub(n) | Expr::Mul(n) | Expr::Div(n) => {
-                self.fold(e, at);
-                let mut float = false;
-                for operand in n.operands() {
-                    let ty = self.primary(operand);
-                    self.yara_x_bool_arithmetic(operand);
-                    float |= ty == Ty::Float;
-                    self.expect(
-                        &ty,
-                        ty.is_numeric(),
-                        "arithmetic takes numbers",
-                        span(&operand.span()),
-                    );
-                }
-                if float { Ty::Float } else { Ty::Int }
-            }
-            Expr::Mod(n) => {
-                self.fold(e, at);
-                for operand in n.operands() {
-                    let ty = self.primary(operand);
-                    self.yara_x_bool_arithmetic(operand);
-                    self.expect(
-                        &ty,
-                        ty.is_int(),
-                        "`%` takes integers",
-                        span(&operand.span()),
-                    );
-                }
-                Ty::Int
-            }
+            Expr::Minus(u) => self.minus(e, u, at),
+            Expr::BitwiseNot(u) => self.bitwise_not(u),
+            Expr::Add(n) | Expr::Sub(n) | Expr::Mul(n) | Expr::Div(n) => self.arithmetic(e, n, at),
+            Expr::Mod(n) => self.modulo(e, n, at),
             Expr::Shl(b)
             | Expr::Shr(b)
             | Expr::BitwiseAnd(b)
             | Expr::BitwiseOr(b)
-            | Expr::BitwiseXor(b) => {
-                self.fold(e, at);
-                for operand in [&b.lhs, &b.rhs] {
-                    let ty = self.primary(operand);
-                    self.yara_x_bool_arithmetic(operand);
-                    self.expect(
-                        &ty,
-                        ty.is_int(),
-                        "bitwise operators take integers",
-                        span(&operand.span()),
-                    );
-                }
-                Ty::Int
-            }
+            | Expr::BitwiseXor(b) => self.bitwise(e, b, at),
             Expr::Eq(b) | Expr::Ne(b) | Expr::Lt(b) | Expr::Gt(b) | Expr::Le(b) | Expr::Ge(b) => {
-                let (l, r) = (self.primary(&b.lhs), self.primary(&b.rhs));
-                let op = match e {
-                    Expr::Eq(_) => Cmp::Eq,
-                    Expr::Ne(_) => Cmp::Ne,
-                    Expr::Lt(_) => Cmp::Lt,
-                    Expr::Gt(_) => Cmp::Gt,
-                    Expr::Le(_) => Cmp::Le,
-                    _ => Cmp::Ge,
-                };
-                // A YARA-X literal (`1_000`) is reported on its own.
-                let separators = [&b.lhs, &b.rhs]
-                    .iter()
-                    .any(|e| self.text(span(&e.span())).contains('_'));
-                if let Some(always) = constant_comparison(&self.folds, op, &b.lhs, &b.rhs)
-                    && !separators
-                {
-                    self.warn(
-                        codes::YARA_SUSPICIOUS_EXPRESSION,
-                        if always {
-                            "this comparison is always true: it does not depend on the scanned data"
-                                .to_string()
-                        } else {
-                            "this comparison is always false: the rule can never match through it"
-                                .to_string()
-                        },
-                        at,
-                    );
-                }
-                let comparable = (l.is_numeric() && r.is_numeric())
-                    || (l.is_str() && r.is_str())
-                    || l == Ty::Unknown
-                    || r == Ty::Unknown
-                    || (l == Ty::Bool && r == Ty::Bool);
-                // A member YARA-X types as boolean (`pe.is_dll()`) is one here.
-                let (lx, rx) = (
-                    self.yara_x_bool.contains(&span(&b.lhs.span())),
-                    self.yara_x_bool.contains(&span(&b.rhs.span())),
-                );
-                let (lb, rb) = (l == Ty::Bool || lx, r == Ty::Bool || rx);
-                // YARA-X types the member as boolean: it orders no boolean,
-                // has no `!=` on one, and compares one with no float.
-                let float = l == Ty::Float || r == Ty::Float;
-                let place = match op {
-                    Cmp::Lt | Cmp::Gt | Cmp::Le | Cmp::Ge => Some("in an ordering"),
-                    Cmp::Ne => Some("in `!=`"),
-                    Cmp::Eq if float => Some("compared with a float"),
-                    Cmp::Eq => None,
-                };
-                // Once per comparison, as YARA-X reports it.
-                if let Some(place) = place
-                    && !self.yara_x_number(&b.lhs, place)
-                {
-                    self.yara_x_number(&b.rhs, place);
-                }
-                // An ordering on one is refused above, not also suspicious.
-                let refused = (lx || rx) && matches!(op, Cmp::Lt | Cmp::Gt | Cmp::Le | Cmp::Ge);
-                if !refused
-                    && ((lb && !rb && r.is_numeric() && r != Ty::Unknown)
-                        || (rb && !lb && l.is_numeric() && l != Ty::Unknown))
-                {
-                    // yara-1.0: an integer (or float) compared with a boolean.
-                    self.warn(
-                        codes::YARA_SUSPICIOUS_EXPRESSION,
-                        format!(
-                            "{} compared with a boolean",
-                            if float { "a float" } else { "an integer" }
-                        ),
-                        at,
-                    );
-                } else if !comparable {
-                    self.error(
-                        codes::YARA_TYPE,
-                        format!("type mismatch: {} compared with {}", l.name(), r.name()),
-                        at,
-                    );
-                }
-                Ty::Bool
+                self.comparison(e, b, at)
             }
             Expr::Contains(b)
             | Expr::IContains(b)
@@ -1331,207 +1106,501 @@ impl<'a> Checker<'a> {
             | Expr::IStartsWith(b)
             | Expr::EndsWith(b)
             | Expr::IEndsWith(b)
-            | Expr::IEquals(b) => {
-                for operand in [&b.lhs, &b.rhs] {
-                    let ty = self.primary(operand);
-                    self.expect(
-                        &ty,
-                        ty.is_str(),
-                        "string operators take strings",
-                        span(&operand.span()),
-                    );
+            | Expr::IEquals(b) => self.string_operator(b),
+            Expr::Matches(b) => self.matches_expr(b),
+            Expr::Of(of) => self.of_expr(of),
+            Expr::ForOf(f) => self.for_of(f),
+            Expr::ForIn(f) => self.for_in(f),
+            Expr::With(w) => self.with_expr(w, key, at),
+        }
+    }
+
+    /// Unary `~`.
+    fn bitwise_not(&mut self, u: &UnaryExpr<'_>) -> Ty {
+        let ty = self.primary(&u.operand);
+        self.yara_x_bool_arithmetic(&u.operand);
+        self.expect(
+            &ty,
+            ty.is_int(),
+            "`~` takes an integer",
+            span(&u.operand.span()),
+        );
+        Ty::Int
+    }
+
+    /// `contains`, `startswith`, `endswith`, `iequals` and their case-insensitive forms.
+    fn string_operator(&mut self, b: &BinaryExpr<'_>) -> Ty {
+        for operand in [&b.lhs, &b.rhs] {
+            let ty = self.primary(operand);
+            self.expect(
+                &ty,
+                ty.is_str(),
+                "string operators take strings",
+                span(&operand.span()),
+            );
+        }
+        Ty::Bool
+    }
+
+    /// `matches`.
+    fn matches_expr(&mut self, b: &BinaryExpr<'_>) -> Ty {
+        let l = self.primary(&b.lhs);
+        self.expect(
+            &l,
+            l.is_str(),
+            "`matches` takes a string on its left",
+            span(&b.lhs.span()),
+        );
+        let r = self.expr(&b.rhs);
+        self.expect(
+            &r,
+            matches!(r, Ty::Regexp | Ty::Unknown),
+            "`matches` takes a regular expression on its right",
+            span(&b.rhs.span()),
+        );
+        Ty::Bool
+    }
+
+    /// `for n of (...): (...)`.
+    fn for_of(&mut self, f: &ForOf<'_>) -> Ty {
+        if let Quantifier::Percentage(e) = &f.quantifier {
+            self.yara_x_only("A percentage in `for … of`", span(&e.span()));
+        }
+        let size = self.pattern_set(&f.pattern_set);
+        self.quantifier(&f.quantifier, Some(size));
+        self.in_for_of += 1;
+        self.boolean_operand(&f.body);
+        self.in_for_of -= 1;
+        Ty::Bool
+    }
+
+    /// `entrypoint`: deprecated in libyara, refused by YARA-X.
+    fn entrypoint(&mut self, at: (usize, usize)) -> Ty {
+        self.warn(
+            codes::YARA_ENTRYPOINT_DEPRECATED,
+            "`entrypoint` is deprecated in libyara and refused by YARA-X: use `pe.entry_point` or `elf.entry_point`".to_string(),
+            at,
+        );
+        self.error(
+            codes::YARA_UNDEFINED_IDENTIFIER,
+            "`entrypoint` is unsupported: use `pe.entry_point` or `elf.entry_point`".to_string(),
+            at,
+        );
+        Ty::Int
+    }
+
+    /// `!s[i]` and `@s[i]`: the offset or length of a string's match.
+    fn pattern_offset(&mut self, p: &IdentWithIndex<'_>) -> Ty {
+        self.use_pattern(&p.identifier);
+        if let Some(index) = &p.index {
+            let ty = self.primary(index);
+            self.yara_x_number(index, "as a string index");
+            self.expect(
+                &ty,
+                ty.is_int(),
+                "a string index is an integer",
+                span(&index.span()),
+            );
+            if let Some(v) = self.folds.bits(index).filter(|&v| v < 1) {
+                self.error(
+                    codes::YARA_NUMBER_OUT_OF_RANGE,
+                    format!("a string's matches are numbered from 1; `{v}` is no index"),
+                    span(&index.span()),
+                );
+            }
+        }
+        Ty::Int
+    }
+
+    /// A dotted access: a module's member, an index or a call on it.
+    fn field_access(
+        &mut self,
+        access: &NAryExpr<'_>,
+        key: (usize, usize),
+        at: (usize, usize),
+    ) -> Ty {
+        let mut operands = access.operands();
+        let mut ty = match operands.next() {
+            Some(first) => self.expr(first),
+            None => Ty::Unknown,
+        };
+        for operand in operands {
+            ty = match operand {
+                Expr::Ident(ident) => self.member(ty, ident.name, span(&ident.span())),
+                // `pe.signatures[0].valid_on(0)`: the call is on the
+                // value the access has reached.
+                Expr::FuncCall(call) if call.object.is_none() => {
+                    self.call_on(Some(ty), call, span(&call.span()))
                 }
-                Ty::Bool
-            }
-            Expr::Matches(b) => {
-                let l = self.primary(&b.lhs);
-                self.expect(
-                    &l,
-                    l.is_str(),
-                    "`matches` takes a string on its left",
-                    span(&b.lhs.span()),
-                );
-                let r = self.expr(&b.rhs);
-                self.expect(
-                    &r,
-                    matches!(r, Ty::Regexp | Ty::Unknown),
-                    "`matches` takes a regular expression on its right",
-                    span(&b.rhs.span()),
-                );
-                Ty::Bool
-            }
-            Expr::Of(of) => {
-                let size = match &of.items {
-                    OfItems::PatternSet(set) => Some(self.pattern_set(set)),
-                    OfItems::BoolExprTuple(items) => {
-                        for item in items {
-                            self.of_item(item);
-                        }
-                        Some(items.len())
+                Expr::Lookup(lookup) => match &lookup.primary {
+                    Expr::Ident(ident) => {
+                        let base = self.member(ty, ident.name, span(&ident.span()));
+                        self.index(
+                            base,
+                            &lookup.index,
+                            span(&lookup.primary.span().combine(&lookup.index.span())),
+                        )
                     }
-                };
-                if let (Quantifier::Percentage(e), Some(_)) = (&of.quantifier, &of.anchor) {
-                    self.yara_x_only("A percentage with `at` or `in`", span(&e.span()));
+                    other => {
+                        self.expr(other);
+                        Ty::Unknown
+                    }
+                },
+                other => {
+                    self.expr(other);
+                    Ty::Unknown
                 }
-                self.quantifier(&of.quantifier, size);
-                if let Some(MatchAnchor::At(a)) = &of.anchor {
-                    let many = match &of.quantifier {
-                        Quantifier::All { .. } => size.is_some_and(|s| s > 1),
-                        Quantifier::Expr(Expr::LiteralInteger(i)) => i.value > 1,
-                        _ => false,
-                    };
-                    if many {
-                        self.warn(
-                            codes::YARA_SUSPICIOUS_EXPRESSION,
-                            "multiple strings at an offset is usually false".to_string(),
-                            span(&a.expr.span()),
+            };
+        }
+        // The access is what its last part is: a field or a call
+        // YARA-X types as boolean.
+        let last_call_bool = match access.operands().last() {
+            Some(Expr::FuncCall(call)) => self.yara_x_bool.contains(&span(&call.span())),
+            _ => false,
+        };
+        if self.last_member_yara_x_bool || last_call_bool {
+            self.yara_x_bool.insert(key);
+        }
+        if let Ty::Func { path, .. } = &ty {
+            // A function named, not called (`pe.imphash`): "wrong
+            // usage of identifier".
+            let name = path.rsplit('.').next().unwrap_or(path);
+            self.error(
+                codes::YARA_UNDEFINED_IDENTIFIER,
+                format!("wrong usage of identifier `{name}`: it is a function, call it"),
+                at,
+            );
+            return Ty::Unknown;
+        }
+        ty
+    }
+
+    /// Unary `-`.
+    fn minus(&mut self, e: &Expr, u: &UnaryExpr<'_>, at: (usize, usize)) -> Ty {
+        self.fold(e, at);
+        let ty = self.primary(&u.operand);
+        self.yara_x_bool_arithmetic(&u.operand);
+        self.expect(
+            &ty,
+            ty.is_numeric(),
+            "`-` takes a number",
+            span(&u.operand.span()),
+        );
+        if ty == Ty::Float { Ty::Float } else { Ty::Int }
+    }
+
+    /// `+`, `-`, `*` and `/`.
+    fn arithmetic(&mut self, e: &Expr, n: &NAryExpr<'_>, at: (usize, usize)) -> Ty {
+        self.fold(e, at);
+        let mut float = false;
+        for operand in n.operands() {
+            let ty = self.primary(operand);
+            self.yara_x_bool_arithmetic(operand);
+            float |= ty == Ty::Float;
+            self.expect(
+                &ty,
+                ty.is_numeric(),
+                "arithmetic takes numbers",
+                span(&operand.span()),
+            );
+        }
+        if float { Ty::Float } else { Ty::Int }
+    }
+
+    /// `%`.
+    fn modulo(&mut self, e: &Expr, n: &NAryExpr<'_>, at: (usize, usize)) -> Ty {
+        self.fold(e, at);
+        for operand in n.operands() {
+            let ty = self.primary(operand);
+            self.yara_x_bool_arithmetic(operand);
+            self.expect(
+                &ty,
+                ty.is_int(),
+                "`%` takes integers",
+                span(&operand.span()),
+            );
+        }
+        Ty::Int
+    }
+
+    /// Shifts and the bitwise operators.
+    fn bitwise(&mut self, e: &Expr, b: &BinaryExpr<'_>, at: (usize, usize)) -> Ty {
+        self.fold(e, at);
+        for operand in [&b.lhs, &b.rhs] {
+            let ty = self.primary(operand);
+            self.yara_x_bool_arithmetic(operand);
+            self.expect(
+                &ty,
+                ty.is_int(),
+                "bitwise operators take integers",
+                span(&operand.span()),
+            );
+        }
+        Ty::Int
+    }
+
+    /// `==`, `!=`, `<`, `>`, `<=` and `>=`.
+    fn comparison(&mut self, e: &Expr, b: &BinaryExpr<'_>, at: (usize, usize)) -> Ty {
+        let (l, r) = (self.primary(&b.lhs), self.primary(&b.rhs));
+        let op = match e {
+            Expr::Eq(_) => Cmp::Eq,
+            Expr::Ne(_) => Cmp::Ne,
+            Expr::Lt(_) => Cmp::Lt,
+            Expr::Gt(_) => Cmp::Gt,
+            Expr::Le(_) => Cmp::Le,
+            _ => Cmp::Ge,
+        };
+        // A YARA-X literal (`1_000`) is reported on its own.
+        let separators = [&b.lhs, &b.rhs]
+            .iter()
+            .any(|e| self.text(span(&e.span())).contains('_'));
+        if let Some(always) = constant_comparison(&self.folds, op, &b.lhs, &b.rhs)
+            && !separators
+        {
+            self.warn(
+                codes::YARA_SUSPICIOUS_EXPRESSION,
+                if always {
+                    "this comparison is always true: it does not depend on the scanned data"
+                        .to_string()
+                } else {
+                    "this comparison is always false: the rule can never match through it"
+                        .to_string()
+                },
+                at,
+            );
+        }
+        let comparable = (l.is_numeric() && r.is_numeric())
+            || (l.is_str() && r.is_str())
+            || l == Ty::Unknown
+            || r == Ty::Unknown
+            || (l == Ty::Bool && r == Ty::Bool);
+        // A member YARA-X types as boolean (`pe.is_dll()`) is one here.
+        let (lx, rx) = (
+            self.yara_x_bool.contains(&span(&b.lhs.span())),
+            self.yara_x_bool.contains(&span(&b.rhs.span())),
+        );
+        let (lb, rb) = (l == Ty::Bool || lx, r == Ty::Bool || rx);
+        // YARA-X types the member as boolean: it orders no boolean,
+        // has no `!=` on one, and compares one with no float.
+        let float = l == Ty::Float || r == Ty::Float;
+        let place = match op {
+            Cmp::Lt | Cmp::Gt | Cmp::Le | Cmp::Ge => Some("in an ordering"),
+            Cmp::Ne => Some("in `!=`"),
+            Cmp::Eq if float => Some("compared with a float"),
+            Cmp::Eq => None,
+        };
+        // Once per comparison, as YARA-X reports it.
+        if let Some(place) = place
+            && !self.yara_x_number(&b.lhs, place)
+        {
+            self.yara_x_number(&b.rhs, place);
+        }
+        // An ordering on one is refused above, not also suspicious.
+        let refused = (lx || rx) && matches!(op, Cmp::Lt | Cmp::Gt | Cmp::Le | Cmp::Ge);
+        if !refused
+            && ((lb && !rb && r.is_numeric() && r != Ty::Unknown)
+                || (rb && !lb && l.is_numeric() && l != Ty::Unknown))
+        {
+            // yara-1.0: an integer (or float) compared with a boolean.
+            self.warn(
+                codes::YARA_SUSPICIOUS_EXPRESSION,
+                format!(
+                    "{} compared with a boolean",
+                    if float { "a float" } else { "an integer" }
+                ),
+                at,
+            );
+        } else if !comparable {
+            self.error(
+                codes::YARA_TYPE,
+                format!("type mismatch: {} compared with {}", l.name(), r.name()),
+                at,
+            );
+        }
+        Ty::Bool
+    }
+
+    /// `n of (...)`.
+    fn of_expr(&mut self, of: &Of<'_>) -> Ty {
+        let size = match &of.items {
+            OfItems::PatternSet(set) => Some(self.pattern_set(set)),
+            OfItems::BoolExprTuple(items) => {
+                for item in items {
+                    self.of_item(item);
+                }
+                Some(items.len())
+            }
+        };
+        if let (Quantifier::Percentage(e), Some(_)) = (&of.quantifier, &of.anchor) {
+            self.yara_x_only("A percentage with `at` or `in`", span(&e.span()));
+        }
+        self.quantifier(&of.quantifier, size);
+        if let Some(MatchAnchor::At(a)) = &of.anchor {
+            let many = match &of.quantifier {
+                Quantifier::All { .. } => size.is_some_and(|s| s > 1),
+                Quantifier::Expr(Expr::LiteralInteger(i)) => i.value > 1,
+                _ => false,
+            };
+            if many {
+                self.warn(
+                    codes::YARA_SUSPICIOUS_EXPRESSION,
+                    "multiple strings at an offset is usually false".to_string(),
+                    span(&a.expr.span()),
+                );
+            }
+        }
+        self.anchor(of.anchor.as_ref());
+        Ty::Bool
+    }
+
+    /// The types a `for … in` loop binds, and whether its variables are what
+    /// YARA-X types as boolean.
+    fn for_in_bound(&mut self, iterable: &Iterable<'_>, vars: usize) -> (Vec<Ty>, bool) {
+        let mut bool_vars = false;
+        let bound: Vec<Ty> = match iterable {
+            Iterable::Range(range) => {
+                self.range(range);
+                vec![Ty::Int]
+            }
+            Iterable::ExprTuple(items) => {
+                let mut ty = Ty::Unknown;
+                for item in items {
+                    let t = self.primary(item);
+                    self.expect(
+                        &t,
+                        t.is_numeric() || t.is_str(),
+                        "a loop enumerates integers, floats or strings",
+                        span(&item.span()),
+                    );
+                    // YARA-X's E003: one type for every item.
+                    if t != Ty::Unknown && ty != Ty::Unknown && t != ty {
+                        self.error(
+                            codes::YARA_TYPE,
+                            format!(
+                                "a loop enumerates values of one type: this is {}, the first is {}",
+                                t.name(),
+                                ty.name()
+                            ),
+                            span(&item.span()),
                         );
                     }
-                }
-                self.anchor(of.anchor.as_ref());
-                Ty::Bool
-            }
-            Expr::ForOf(f) => {
-                if let Quantifier::Percentage(e) = &f.quantifier {
-                    self.yara_x_only("A percentage in `for … of`", span(&e.span()));
-                }
-                let size = self.pattern_set(&f.pattern_set);
-                self.quantifier(&f.quantifier, Some(size));
-                self.in_for_of += 1;
-                self.boolean_operand(&f.body);
-                self.in_for_of -= 1;
-                Ty::Bool
-            }
-            Expr::ForIn(f) => {
-                if let Quantifier::Percentage(e) = &f.quantifier {
-                    self.yara_x_only("A percentage in `for … in`", span(&e.span()));
-                }
-                self.quantifier(&f.quantifier, None);
-                let mut scope = BTreeMap::new();
-                let vars: Vec<&Ident> = f.variables.iter().collect();
-                // The variables are what YARA-X types as boolean.
-                let mut bool_vars = false;
-                let bound: Vec<Ty> = match &f.iterable {
-                    Iterable::Range(range) => {
-                        self.range(range);
-                        vec![Ty::Int]
+                    if ty == Ty::Unknown {
+                        ty = t;
                     }
-                    Iterable::ExprTuple(items) => {
-                        let mut ty = Ty::Unknown;
-                        for item in items {
-                            let t = self.primary(item);
-                            self.expect(
-                                &t,
-                                t.is_numeric() || t.is_str(),
-                                "a loop enumerates integers, floats or strings",
-                                span(&item.span()),
-                            );
-                            // YARA-X's E003: one type for every item.
-                            if t != Ty::Unknown && ty != Ty::Unknown && t != ty {
-                                self.error(
-                                    codes::YARA_TYPE,
-                                    format!("a loop enumerates values of one type: this is {}, the first is {}", t.name(), ty.name()),
-                                    span(&item.span()),
-                                );
-                            }
-                            if ty == Ty::Unknown {
-                                ty = t;
-                            }
-                        }
-                        // YARA-X types `pe.is_dll()` as boolean: it refuses
-                        // one among integers (E003); all booleans bind one.
-                        let booleans = items
-                            .iter()
-                            .filter(|i| self.yara_x_bool.contains(&span(&i.span())))
-                            .count();
-                        if booleans == items.len() {
-                            bool_vars = true;
-                        } else if booleans > 0 {
-                            let first = items
-                                .iter()
-                                .find(|i| self.yara_x_bool.contains(&span(&i.span())))
-                                .unwrap_or(&items[0]);
-                            self.yara_x_number(first, "among integers in an enumeration");
-                        }
-                        vec![ty]
-                    }
-                    Iterable::Expr(expr) => match self.expr(expr) {
-                        Ty::Array {
-                            module,
-                            path,
-                            element,
-                        } => vec![element_ty(module, format!("{path}[]"), element)],
-                        Ty::Dict {
-                            module,
-                            path,
-                            element,
-                        } => vec![Ty::Str, element_ty(module, format!("{path}{{}}"), element)],
-                        Ty::Unknown => vec![Ty::Unknown; vars.len()],
-                        other => {
-                            self.error(codes::YARA_TYPE, format!("a `for … in` loop iterates over an array or a dictionary, not {}", other.name()), span(&expr.span()));
-                            vec![Ty::Unknown; vars.len()]
-                        }
-                    },
-                };
-                if bound.len() != vars.len() {
+                }
+                // YARA-X types `pe.is_dll()` as boolean: it refuses
+                // one among integers (E003); all booleans bind one.
+                let booleans = items
+                    .iter()
+                    .filter(|i| self.yara_x_bool.contains(&span(&i.span())))
+                    .count();
+                if booleans == items.len() {
+                    bool_vars = true;
+                } else if booleans > 0 {
+                    let first = items
+                        .iter()
+                        .find(|i| self.yara_x_bool.contains(&span(&i.span())))
+                        .unwrap_or(&items[0]);
+                    self.yara_x_number(first, "among integers in an enumeration");
+                }
+                vec![ty]
+            }
+            Iterable::Expr(expr) => match self.expr(expr) {
+                Ty::Array {
+                    module,
+                    path,
+                    element,
+                } => vec![element_ty(module, format!("{path}[]"), element)],
+                Ty::Dict {
+                    module,
+                    path,
+                    element,
+                } => vec![Ty::Str, element_ty(module, format!("{path}{{}}"), element)],
+                Ty::Unknown => vec![Ty::Unknown; vars],
+                other => {
                     self.error(
                         codes::YARA_TYPE,
                         format!(
-                            "this loop binds {} variable(s); it has {}",
-                            bound.len(),
-                            vars.len()
+                            "a `for … in` loop iterates over an array or a dictionary, not {}",
+                            other.name()
                         ),
-                        span(&vars[0].span()),
+                        span(&expr.span()),
                     );
+                    vec![Ty::Unknown; vars]
                 }
-                for (i, var) in vars.iter().enumerate() {
-                    scope.insert(
-                        var.name.to_string(),
-                        bound.get(i).cloned().unwrap_or(Ty::Unknown),
-                    );
-                }
-                let saved = self.yara_x_bool_vars.clone();
-                for var in &vars {
-                    if bool_vars {
-                        self.yara_x_bool_vars.insert(var.name.to_string());
-                    } else {
-                        self.yara_x_bool_vars.remove(var.name);
-                    }
-                }
-                self.scopes.push(scope);
-                self.boolean_operand(&f.body);
-                self.scopes.pop();
-                self.yara_x_bool_vars = saved;
-                Ty::Bool
-            }
-            Expr::With(w) => {
-                self.yara_x_only("The `with` statement", at);
-                // Each declaration sees the ones before it. A name bound to
-                // a YARA-X module boolean stays one, as a loop variable does.
-                self.scopes.push(BTreeMap::new());
-                let saved = self.yara_x_bool_vars.clone();
-                for decl in &w.declarations {
-                    let ty = self.expr(&decl.expression);
-                    let name = decl.identifier.name.to_string();
-                    if self.yara_x_bool.contains(&span(&decl.expression.span())) {
-                        self.yara_x_bool_vars.insert(name.clone());
-                    } else {
-                        self.yara_x_bool_vars.remove(&name);
-                    }
-                    if let Some(scope) = self.scopes.last_mut() {
-                        scope.insert(name, ty);
-                    }
-                }
-                let ty = self.expr(&w.body);
-                // `with x = lnk.is_lnk : (x)` is a YARA-X boolean too.
-                if self.yara_x_bool.contains(&span(&w.body.span())) {
-                    self.yara_x_bool.insert(key);
-                }
-                self.scopes.pop();
-                self.yara_x_bool_vars = saved;
-                ty
+            },
+        };
+        (bound, bool_vars)
+    }
+
+    /// `for n x in ...: (...)`.
+    fn for_in(&mut self, f: &ForIn<'_>) -> Ty {
+        if let Quantifier::Percentage(e) = &f.quantifier {
+            self.yara_x_only("A percentage in `for … in`", span(&e.span()));
+        }
+        self.quantifier(&f.quantifier, None);
+        let mut scope = BTreeMap::new();
+        let vars: Vec<&Ident> = f.variables.iter().collect();
+        let (bound, bool_vars) = self.for_in_bound(&f.iterable, vars.len());
+        if bound.len() != vars.len() {
+            self.error(
+                codes::YARA_TYPE,
+                format!(
+                    "this loop binds {} variable(s); it has {}",
+                    bound.len(),
+                    vars.len()
+                ),
+                span(&vars[0].span()),
+            );
+        }
+        for (i, var) in vars.iter().enumerate() {
+            scope.insert(
+                var.name.to_string(),
+                bound.get(i).cloned().unwrap_or(Ty::Unknown),
+            );
+        }
+        let saved = self.yara_x_bool_vars.clone();
+        for var in &vars {
+            if bool_vars {
+                self.yara_x_bool_vars.insert(var.name.to_string());
+            } else {
+                self.yara_x_bool_vars.remove(var.name);
             }
         }
+        self.scopes.push(scope);
+        self.boolean_operand(&f.body);
+        self.scopes.pop();
+        self.yara_x_bool_vars = saved;
+        Ty::Bool
+    }
+
+    /// YARA-X's `with x = ...: (...)`.
+    fn with_expr(&mut self, w: &With<'_>, key: (usize, usize), at: (usize, usize)) -> Ty {
+        self.yara_x_only("The `with` statement", at);
+        // Each declaration sees the ones before it. A name bound to
+        // a YARA-X module boolean stays one, as a loop variable does.
+        self.scopes.push(BTreeMap::new());
+        let saved = self.yara_x_bool_vars.clone();
+        for decl in &w.declarations {
+            let ty = self.expr(&decl.expression);
+            let name = decl.identifier.name.to_string();
+            if self.yara_x_bool.contains(&span(&decl.expression.span())) {
+                self.yara_x_bool_vars.insert(name.clone());
+            } else {
+                self.yara_x_bool_vars.remove(&name);
+            }
+            if let Some(scope) = self.scopes.last_mut() {
+                scope.insert(name, ty);
+            }
+        }
+        let ty = self.expr(&w.body);
+        // `with x = lnk.is_lnk : (x)` is a YARA-X boolean too.
+        if self.yara_x_bool.contains(&span(&w.body.span())) {
+            self.yara_x_bool.insert(key);
+        }
+        self.scopes.pop();
+        self.yara_x_bool_vars = saved;
+        ty
     }
 
     fn of_item(&mut self, item: &Expr) {

@@ -1636,41 +1636,82 @@ mod tests {
         assert_eq!(family_of("name: R\nmetadata:\n  schema: 12\n"), None);
     }
 
-    /// What an edit leaves to check: the kept findings of every object, with
-    /// the files that changed checked again, are the findings a fresh run over
-    /// the workspace makes, after each kind of edit, and an edit that only
-    /// changes a file's own text checks that file alone.
-    #[test]
-    #[expect(clippy::too_many_lines, reason = "one table of edits")]
-    fn kept_findings_equal_a_fresh_run_after_each_kind_of_edit() {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
-        let root = std::env::temp_dir().join(format!("opentide-kept-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        for folder in ["rules", "objectives", "threats"] {
-            std::fs::create_dir_all(root.join("objects").join(folder)).unwrap();
+    type Edit = Box<dyn Fn() -> Vec<PathBuf>>;
+    /// An edit: what it is, whether it changes only a file's own text, and
+    /// the change itself.
+    type Step = (&'static str, bool, Edit);
+
+    fn write(path: &Path, text: String) -> impl Fn() -> Vec<PathBuf> + use<> {
+        let path = path.to_path_buf();
+        move || {
+            std::fs::write(&path, &text).unwrap();
+            vec![path.clone()]
         }
-        let rule = root.join("objects/rules/rule-1.0.yaml");
-        let objective = root.join("objects/objectives/objective-1.0.yaml");
-        let threat = root.join("objects/threats/threat-1.0.yaml");
-        std::fs::copy(source.join("rules/rule-1.0.yaml"), &rule).unwrap();
-        std::fs::copy(source.join("objective-1.0.yaml"), &objective).unwrap();
-        std::fs::copy(source.join("threat-1.0.yaml"), &threat).unwrap();
-        let rule_text = std::fs::read_to_string(&rule).unwrap();
-        let objective_text = std::fs::read_to_string(&objective).unwrap();
-        let copy = root.join("objects/rules/rule-copy.yaml");
-        let renamed = root.join("objects/rules/some-other-name.yaml");
+    }
+
+    fn remove(path: &Path) -> impl Fn() -> Vec<PathBuf> + use<> {
+        let path = path.to_path_buf();
+        move || {
+            let _ = std::fs::remove_file(&path);
+            vec![path.clone()]
+        }
+    }
+
+    /// The workspace the edits of
+    /// `kept_findings_equal_a_fresh_run_after_each_kind_of_edit` run in.
+    struct KeptFixture {
+        root: PathBuf,
+        rule: PathBuf,
+        objective: PathBuf,
+        rule_text: String,
+        objective_text: String,
+        copy: PathBuf,
+        renamed: PathBuf,
         // Two more rules whose Google SecOps blocks may share a name: a
         // finding on each, whichever is edited.
-        let second = root.join("objects/rules/rule-2.yaml");
-        let third = root.join("objects/rules/rule-3.yaml");
-        let nameless = root.join("objects/rules/no-uuid.yaml");
-        let no_uuid = |name: &str| {
-            rule_text
+        second: PathBuf,
+        third: PathBuf,
+        nameless: PathBuf,
+    }
+
+    impl KeptFixture {
+        fn new() -> Self {
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+            let root = std::env::temp_dir().join(format!("opentide-kept-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            for folder in ["rules", "objectives", "threats"] {
+                std::fs::create_dir_all(root.join("objects").join(folder)).unwrap();
+            }
+            let rule = root.join("objects/rules/rule-1.0.yaml");
+            let objective = root.join("objects/objectives/objective-1.0.yaml");
+            let threat = root.join("objects/threats/threat-1.0.yaml");
+            std::fs::copy(source.join("rules/rule-1.0.yaml"), &rule).unwrap();
+            std::fs::copy(source.join("objective-1.0.yaml"), &objective).unwrap();
+            std::fs::copy(source.join("threat-1.0.yaml"), &threat).unwrap();
+            let rule_text = std::fs::read_to_string(&rule).unwrap();
+            let objective_text = std::fs::read_to_string(&objective).unwrap();
+            Self {
+                copy: root.join("objects/rules/rule-copy.yaml"),
+                renamed: root.join("objects/rules/some-other-name.yaml"),
+                second: root.join("objects/rules/rule-2.yaml"),
+                third: root.join("objects/rules/rule-3.yaml"),
+                nameless: root.join("objects/rules/no-uuid.yaml"),
+                root,
+                rule,
+                objective,
+                rule_text,
+                objective_text,
+            }
+        }
+
+        fn no_uuid(&self, name: &str) -> String {
+            self.rule_text
                 .replace("  uuid: 00000000-0000-4000-8003-000000000001\n", "")
                 .replace("name: Sentinel KQL Rule", &format!("name: {name}"))
-        };
-        let with_block = |number: &str, name: &str| {
-            rule_text
+        }
+
+        fn with_block(&self, number: &str, name: &str) -> String {
+            self.rule_text
                 .replace("8003-000000000001", &format!("8003-00000000000{number}"))
                 .replace("name: Sentinel KQL Rule", &format!("name: Rule {number}"))
                 .replacen(
@@ -1681,24 +1722,16 @@ mod tests {
                     ),
                     1,
                 )
-        };
+        }
+    }
 
-        type Edit<'a> = Box<dyn Fn() -> Vec<PathBuf> + 'a>;
-        let write = |path: &Path, text: String| {
-            let path = path.to_path_buf();
-            move || {
-                std::fs::write(&path, &text).unwrap();
-                vec![path.clone()]
-            }
-        };
-        let remove = |path: &Path| {
-            let path = path.to_path_buf();
-            move || {
-                let _ = std::fs::remove_file(&path);
-                vec![path.clone()]
-            }
-        };
-        let steps: Vec<(&str, bool, Edit<'_>)> = vec![
+    /// The steps editing a rule and its neighbours.
+    fn edits_to_the_rule(fx: &KeptFixture) -> Vec<Step> {
+        let rule = fx.rule.clone();
+        let objective = fx.objective.clone();
+        let rule_text = &fx.rule_text;
+        let objective_text = &fx.objective_text;
+        vec![
             ("nothing changed", true, Box::new(Vec::new)),
             (
                 "a typed line in the rule",
@@ -1744,6 +1777,17 @@ mod tests {
                 false,
                 Box::new(write(&rule, rule_text.clone())),
             ),
+        ]
+    }
+
+    /// The steps editing a second file with the rule's UUID.
+    fn edits_with_a_copy(fx: &KeptFixture) -> Vec<Step> {
+        let rule = fx.rule.clone();
+        let objective = fx.objective.clone();
+        let copy = fx.copy.clone();
+        let rule_text = &fx.rule_text;
+        let objective_text = &fx.objective_text;
+        vec![
             ("the objective deleted", false, Box::new(remove(&objective))),
             (
                 "the objective again",
@@ -1793,6 +1837,14 @@ mod tests {
                 Box::new(write(&rule, rule_text.clone())),
             ),
             ("the second file deleted", false, Box::new(remove(&copy))),
+        ]
+    }
+
+    /// The steps editing a rule with no UUID.
+    fn edits_with_no_uuid(fx: &KeptFixture) -> Vec<Step> {
+        let nameless = fx.nameless.clone();
+        let no_uuid = |name: &str| fx.no_uuid(name);
+        vec![
             (
                 "a rule with no UUID",
                 false,
@@ -1818,6 +1870,15 @@ mod tests {
                 false,
                 Box::new(remove(&nameless)),
             ),
+        ]
+    }
+
+    /// The steps editing the rule's file renamed and its YAML broken.
+    fn edits_renaming_the_rule(fx: &KeptFixture) -> Vec<Step> {
+        let rule = fx.rule.clone();
+        let renamed = fx.renamed.clone();
+        let rule_text = &fx.rule_text;
+        vec![
             (
                 "the rule's file renamed",
                 false,
@@ -1852,6 +1913,15 @@ mod tests {
                 false,
                 Box::new(write(&rule, rule_text.clone())),
             ),
+        ]
+    }
+
+    /// The steps editing Google SecOps names two rules may share.
+    fn edits_to_google_secops_names(fx: &KeptFixture) -> Vec<Step> {
+        let second = fx.second.clone();
+        let third = fx.third.clone();
+        let with_block = |number: &str, name: &str| fx.with_block(number, name);
+        vec![
             (
                 "a second rule with a Google SecOps name",
                 false,
@@ -1904,6 +1974,17 @@ mod tests {
                     ),
                 )),
             ),
+        ]
+    }
+
+    /// The steps editing the rule's file renamed while another rule has its name.
+    fn edits_renaming_with_a_shared_name(fx: &KeptFixture) -> Vec<Step> {
+        let rule = fx.rule.clone();
+        let renamed = fx.renamed.clone();
+        let third = fx.third.clone();
+        let rule_text = &fx.rule_text;
+        let with_block = |number: &str, name: &str| fx.with_block(number, name);
+        vec![
             (
                 "the first rule's file renamed while the third has its name",
                 false,
@@ -1933,7 +2014,28 @@ mod tests {
                 false,
                 Box::new(write(&third, with_block("3", "other_name"))),
             ),
-        ];
+        ]
+    }
+
+    /// What an edit leaves to check: the kept findings of every object, with
+    /// the files that changed checked again, are the findings a fresh run over
+    /// the workspace makes, after each kind of edit, and an edit that only
+    /// changes a file's own text checks that file alone.
+    #[test]
+    fn kept_findings_equal_a_fresh_run_after_each_kind_of_edit() {
+        let fx = KeptFixture::new();
+        let root = fx.root.clone();
+        let steps: Vec<Step> = [
+            edits_to_the_rule(&fx),
+            edits_with_a_copy(&fx),
+            edits_with_no_uuid(&fx),
+            edits_renaming_the_rule(&fx),
+            edits_to_google_secops_names(&fx),
+            edits_renaming_with_a_shared_name(&fx),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
 
         let fresh =
             |root: &Path| RootChecks::default().all_findings(root, Buffers::default(), 0, 0);

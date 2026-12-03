@@ -155,6 +155,10 @@ fn valid_lhs(field: &str, source: &str) -> Result<(), LhsError> {
 
 /// Check the block's exceptions; *ctx* gives the source and the lists Falco
 /// expands in the text.
+#[expect(
+    clippy::too_many_lines,
+    reason = "kept whole while #1612 moves the Falco checks onto the tree; split there"
+)]
 pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
     let mut out = Vec::new();
     let source = ctx.source();

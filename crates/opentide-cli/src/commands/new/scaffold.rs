@@ -537,56 +537,51 @@ fn json_matches(value: &Value, scalar: &Scalar) -> bool {
     }
 }
 
-/// Uncomments the keys in `fill.fields`, fills their values, keeps every
-/// other line. A required field with no answer gets a
-/// placeholder; every placeholder line ends in [`PLACEHOLDER_MARKER`].
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass over the template, kept in one place"
-)]
-pub fn fill_template(template: &str, fill: &Fill<'_>) -> Scaffold {
-    let mut lines: Vec<String> = template.lines().map(str::to_owned).collect();
-    let mut entries = index_template(&lines);
-    let live_keys: HashSet<FieldPath> = entries
-        .iter()
-        .filter(|entry| entry.role == Role::Key)
-        .map(|entry| entry.path.clone())
-        .collect();
-    let mut placeholders: Vec<String> = Vec::new();
-    let mut replacements: HashMap<usize, String> = HashMap::new();
-    let mut marked_lines: BTreeSet<usize> = BTreeSet::new();
-    // Text written after a line: a block scalar's text, where the template
-    // shows its key with none.
-    let mut appended: HashMap<usize, String> = HashMap::new();
-    let fields = fill.fields;
+/// The state of one [`fill_template`] pass over the template's lines.
+struct Filler<'f, 'a> {
+    fill: &'f Fill<'a>,
+    lines: Vec<String>,
+    entries: Vec<Line>,
+    /// The keys of the template's live lines: an item or text line counts
+    /// only under one of them.
+    live_keys: HashSet<FieldPath>,
+    placeholders: Vec<String>,
+    replacements: HashMap<usize, String>,
+    marked_lines: BTreeSet<usize>,
+    /// Text written after a line: a block scalar's text, where the template
+    /// shows its key with none.
+    appended: HashMap<usize, String>,
+}
 
-    let live = |entry: &Line| match entry.role {
-        Role::Key => fields.contains_key(&entry.path),
-        _ => fields.contains_key(&entry.path) && live_keys.contains(&entry.path),
-    };
-    let uncomment = |lines: &mut Vec<String>, entry: &mut Line| {
-        if entry.commented {
-            let raw = &lines[entry.index];
-            // Without the `#` after the indent.
-            let ((head, _), (_, tail)) = (cut_at(raw, entry.indent), cut_at(raw, entry.indent + 1));
-            let text = format!("{head}{tail}");
-            lines[entry.index] = text;
-            entry.commented = false;
-            entry.column -= 1;
-        }
-    };
-
-    // Uncomment the keys this object needs, with their items and block text.
-    for entry in &mut entries {
-        if entry.commented && live(entry) {
-            uncomment(&mut lines, entry);
+impl Filler<'_, '_> {
+    /// Whether the template line is one this object needs.
+    fn is_live(&self, entry: &Line) -> bool {
+        let fields = self.fill.fields;
+        match entry.role {
+            Role::Key => fields.contains_key(&entry.path),
+            _ => fields.contains_key(&entry.path) && self.live_keys.contains(&entry.path),
         }
     }
 
-    let below = |entries: &[Line], at: usize| -> Vec<usize> {
-        let entry = &entries[at];
+    /// Removes the `#` after the indent of `entries[at]`, if it is commented.
+    fn uncomment(&mut self, at: usize) {
+        let entry = &mut self.entries[at];
+        if entry.commented {
+            let raw = &self.lines[entry.index];
+            // Without the `#` after the indent.
+            let ((head, _), (_, tail)) = (cut_at(raw, entry.indent), cut_at(raw, entry.indent + 1));
+            let text = format!("{head}{tail}");
+            self.lines[entry.index] = text;
+            entry.commented = false;
+            entry.column -= 1;
+        }
+    }
+
+    /// The entries nested under `entries[at]`.
+    fn below(&self, at: usize) -> Vec<usize> {
+        let entry = &self.entries[at];
         let mut found = Vec::new();
-        for (position, other) in entries.iter().enumerate() {
+        for (position, other) in self.entries.iter().enumerate() {
             if other.index <= entry.index {
                 continue;
             }
@@ -596,43 +591,13 @@ pub fn fill_template(template: &str, fill: &Fill<'_>) -> Scaffold {
             found.push(position);
         }
         found
-    };
-
-    // A key the template writes live although this object neither requires
-    // nor answers it is commented back out: left empty it loads as null.
-    for at in 0..entries.len() {
-        let entry = &entries[at];
-        if entry.role != Role::Key || entry.commented || fields.contains_key(&entry.path) {
-            continue;
-        }
-        if entry.path.len() > 1
-            && !fields.contains_key(&entry.path[..entry.path.len() - 1].to_vec())
-        {
-            continue;
-        }
-        let mut block = vec![at];
-        block.extend(below(&entries, at));
-        if block
-            .iter()
-            .any(|position| !entries[*position].value.is_empty())
-        {
-            continue;
-        }
-        for position in block {
-            let other = &mut entries[position];
-            if !other.commented {
-                let (head, tail) = cut_at(&lines[other.index], other.indent);
-                lines[other.index] = format!("{head}#{tail}");
-                other.commented = true;
-                other.column += 1;
-            }
-        }
     }
 
-    let items_of = |entries: &[Line], at: usize| -> Vec<usize> {
-        let entry = &entries[at];
+    /// The live list items of the key `entries[at]`.
+    fn items_of(&self, at: usize) -> Vec<usize> {
+        let entry = &self.entries[at];
         let mut found = Vec::new();
-        for (position, other) in entries.iter().enumerate() {
+        for (position, other) in self.entries.iter().enumerate() {
             if other.index <= entry.index {
                 continue;
             }
@@ -646,11 +611,13 @@ pub fn fill_template(template: &str, fill: &Fill<'_>) -> Scaffold {
             }
         }
         found
-    };
-    let children = |entries: &[Line], at: usize| -> Vec<usize> {
-        let entry = &entries[at];
+    }
+
+    /// The keys directly under `entries[at]`.
+    fn children(&self, at: usize) -> Vec<usize> {
+        let entry = &self.entries[at];
         let mut found = Vec::new();
-        for (position, other) in entries.iter().enumerate() {
+        for (position, other) in self.entries.iter().enumerate() {
             if other.index <= entry.index {
                 continue;
             }
@@ -662,33 +629,37 @@ pub fn fill_template(template: &str, fill: &Fill<'_>) -> Scaffold {
             }
         }
         found
-    };
-    let set_value = |lines: &[String],
-                     entries: &[Line],
-                     replacements: &mut HashMap<usize, String>,
-                     at: usize,
-                     value: &Scalar| {
-        let entry = &entries[at];
-        let (head, _) = cut_at(&lines[entry.index], entry.column);
+    }
+
+    /// Writes `value` on the line of `entries[at]`.
+    fn set_value(&mut self, at: usize, value: &Scalar) {
+        let entry = &self.entries[at];
+        let (head, _) = cut_at(&self.lines[entry.index], entry.column);
         if entry.role == Role::Key {
             let leaf = entry.path.last().map_or("", String::as_str);
-            replacements.insert(entry.index, format!("{head}{leaf}: {}", scalar_text(value)));
+            self.replacements
+                .insert(entry.index, format!("{head}{leaf}: {}", scalar_text(value)));
             // A scalar replaces the list form the template shows for a
             // `str | list[str]` key: drop its item lines; and the block form
             // of a `key: |`: drop its text lines.
-            for item in items_of(entries, at) {
-                replacements.insert(entries[item].index, String::new());
+            for item in self.items_of(at) {
+                self.replacements
+                    .insert(self.entries[item].index, String::new());
             }
             if entry.value == "|" {
-                for (index, _) in block_text(entries, at) {
-                    replacements.insert(index, String::new());
+                for (index, _) in block_text(&self.entries, at) {
+                    self.replacements.insert(index, String::new());
                 }
             }
         } else {
-            replacements.insert(entry.index, format!("{head}{}", scalar_text(value)));
+            self.replacements
+                .insert(entry.index, format!("{head}{}", scalar_text(value)));
         }
-    };
-    let choose = |path: &FieldPath, shape: &Shape| -> (Scalar, bool) {
+    }
+
+    /// The answer for a key with none given, and whether it is a stand-in.
+    fn choose(&self, path: &FieldPath, shape: &Shape) -> (Scalar, bool) {
+        let fill = self.fill;
         let leaf = path.last().map_or("", String::as_str);
         if let Some(default) = default_for(leaf) {
             let choices = schema_choices(fill.schema, path);
@@ -713,215 +684,310 @@ pub fn fill_template(template: &str, fill: &Fill<'_>) -> Scaffold {
             return (Scalar::from_json(first), true);
         }
         (Scalar::Text(TEXT_PLACEHOLDER.to_owned()), true)
-    };
+    }
 
-    for at in 0..entries.len() {
+    /// Uncomments the keys this object needs, with their items and block text.
+    fn uncomment_needed(&mut self) {
+        for at in 0..self.entries.len() {
+            let entry = &self.entries[at];
+            if entry.commented && self.is_live(entry) {
+                self.uncomment(at);
+            }
+        }
+    }
+
+    /// A key the template writes live although this object neither requires
+    /// nor answers it is commented back out: left empty it loads as null.
+    fn comment_out_unanswered(&mut self) {
+        let fields = self.fill.fields;
+        for at in 0..self.entries.len() {
+            let entry = &self.entries[at];
+            if entry.role != Role::Key || entry.commented || fields.contains_key(&entry.path) {
+                continue;
+            }
+            if entry.path.len() > 1
+                && !fields.contains_key(&entry.path[..entry.path.len() - 1].to_vec())
+            {
+                continue;
+            }
+            let mut block = vec![at];
+            block.extend(self.below(at));
+            if block
+                .iter()
+                .any(|position| !self.entries[*position].value.is_empty())
+            {
+                continue;
+            }
+            for position in block {
+                let other = &mut self.entries[position];
+                if !other.commented {
+                    let (head, tail) = cut_at(&self.lines[other.index], other.indent);
+                    self.lines[other.index] = format!("{head}#{tail}");
+                    other.commented = true;
+                    other.column += 1;
+                }
+            }
+        }
+    }
+
+    /// Records a stand-in: its path, and its line gets the marker.
+    fn mark(&mut self, at: usize, path: &FieldPath) {
+        self.placeholders.push(path.join("."));
+        self.marked_lines.insert(self.entries[at].index);
+    }
+
+    /// A required block whose keys are all optional: keeps the ones the
+    /// template shows with a value (their defaults), else fills one key.
+    fn fill_model(&mut self, at: usize, path: &FieldPath, shape: &Shape) {
+        let fields = self.fill.fields;
+        if !self.entries[at].value.is_empty()
+            || fields
+                .keys()
+                .any(|other| other.len() == path.len() + 1 && other.starts_with(path))
+        {
+            return;
+        }
+        let defaults: Vec<usize> = self
+            .children(at)
+            .into_iter()
+            .filter(|child| {
+                !self.entries[*child].value.is_empty() && self.entries[*child].value != "|"
+            })
+            .collect();
+        for child in &defaults {
+            self.uncomment(*child);
+        }
+        let mut filled = !defaults.is_empty();
+        if !filled {
+            filled = self.fill_one_key(at, shape);
+        }
+        if !filled {
+            let index = self.entries[at].index;
+            self.replacements.insert(
+                index,
+                format!(
+                    "{} {{}}  # delete {{}} before uncommenting a key",
+                    self.lines[index].trim_end()
+                ),
+            );
+        }
+    }
+
+    /// `key: {}` above commented keys breaks the YAML as soon as one is
+    /// uncommented, so the block gets one live, marked key; whether it did.
+    fn fill_one_key(&mut self, at: usize, shape: &Shape) -> bool {
+        let infos: HashMap<String, Shape> = shape
+            .model
+            .as_ref()
+            .map(|model| {
+                self.fill
+                    .model
+                    .fields(model)
+                    .into_iter()
+                    .map(|(key, _, shape)| (key, shape))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for child in self.children(at) {
+            let leaf = self.entries[child].path.last().cloned().unwrap_or_default();
+            let Some(info) = infos.get(&leaf) else {
+                continue;
+            };
+            if self.entries[child].value == "|" || !info.is_scalar() {
+                continue;
+            }
+            self.uncomment(child);
+            if self.entries[child].value.is_empty() {
+                let (value, _) = self.choose(&self.entries[child].path, info);
+                self.set_value(child, &value);
+            }
+            let path = self.entries[child].path.clone();
+            self.mark(child, &path);
+            return true;
+        }
+        false
+    }
+
+    /// A list key: its items are the given answers, or one chosen.
+    fn fill_list(&mut self, at: usize, path: &FieldPath, shape: &Shape, given: Option<&Scalar>) {
+        if shape.item_model.is_some() {
+            return;
+        }
+        let items = self.items_of(at);
+        let mut invented = self.fill.marked.contains(path);
+        let answers: Vec<Scalar> = if let Some(given) = given {
+            match given {
+                Scalar::List(values) => values.clone(),
+                one => vec![one.clone()],
+            }
+        } else {
+            if items
+                .first()
+                .is_some_and(|item| !self.entries[*item].value.is_empty())
+            {
+                return;
+            }
+            let (answer, made_up) = self.choose(path, shape);
+            invented = made_up;
+            vec![answer]
+        };
+        if invented {
+            self.placeholders.push(path.join("."));
+        }
+        let indent = " ".repeat(self.entries[at].indent + 2);
+        let suffix = if invented {
+            format!("  {PLACEHOLDER_MARKER}")
+        } else {
+            String::new()
+        };
+        let rendered = answers
+            .iter()
+            .map(|answer| format!("{indent}- {}{suffix}", scalar_text(answer)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Some((first, rest)) = items.split_first() {
+            self.replacements
+                .insert(self.entries[*first].index, rendered);
+            for extra in rest {
+                self.replacements
+                    .insert(self.entries[*extra].index, String::new());
+            }
+        } else {
+            let index = self.entries[at].index;
+            self.replacements.insert(
+                index,
+                format!("{}\n{rendered}", self.lines[index].trim_end()),
+            );
+        }
+    }
+
+    /// A key with a given answer.
+    fn fill_given(&mut self, at: usize, path: &FieldPath, given: &Scalar) {
+        if self.entries[at].value == "|"
+            && let Scalar::Text(body) = given
+        {
+            // A block scalar keeps its `|`: the text replaces its lines,
+            // one block line per line of the text.
+            let text = block_text(&self.entries, at);
+            let head = text.first().map_or_else(
+                || " ".repeat(self.entries[at].column + 2),
+                |(index, column)| cut_at(&self.lines[*index], *column).0.to_owned(),
+            );
+            let rendered = body
+                .lines()
+                .map(|line| format!("{head}{line}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if let Some(((first, _), rest)) = text.split_first() {
+                self.replacements.insert(*first, rendered);
+                for (index, _) in rest {
+                    self.replacements.insert(*index, String::new());
+                }
+            } else {
+                self.appended.insert(self.entries[at].index, rendered);
+            }
+        } else {
+            self.set_value(at, given);
+        }
+        if self.fill.marked.contains(path) {
+            self.mark(at, path);
+        }
+    }
+
+    /// Fills the template's live key `entries[at]`, if this object needs it.
+    fn fill_entry(&mut self, at: usize) {
         let (role, commented, path) = {
-            let entry = &entries[at];
+            let entry = &self.entries[at];
             (entry.role, entry.commented, entry.path.clone())
         };
         if role != Role::Key || commented {
-            continue;
+            return;
         }
-        let Some(shape) = fields.get(&path) else {
-            continue;
+        let Some(shape) = self.fill.fields.get(&path) else {
+            return;
         };
-        let given = fill.values.get(&path);
+        let given = self.fill.values.get(&path);
         if shape.is_model() {
-            if !entries[at].value.is_empty()
-                || fields
-                    .keys()
-                    .any(|other| other.len() == path.len() + 1 && other.starts_with(&path))
-            {
-                continue;
-            }
-            // A required block whose keys are all optional: keep the ones the
-            // template shows with a value (their defaults), else fill one key.
-            let defaults: Vec<usize> = children(&entries, at)
-                .into_iter()
-                .filter(|child| !entries[*child].value.is_empty() && entries[*child].value != "|")
-                .collect();
-            for child in &defaults {
-                let mut entry = entries[*child].clone();
-                uncomment(&mut lines, &mut entry);
-                entries[*child] = entry;
-            }
-            let mut filled = !defaults.is_empty();
-            if !filled {
-                // `key: {}` above commented keys breaks the YAML as soon as
-                // one is uncommented, so the block gets one live, marked key.
-                let infos: HashMap<String, Shape> = shape
-                    .model
-                    .as_ref()
-                    .map(|model| {
-                        fill.model
-                            .fields(model)
-                            .into_iter()
-                            .map(|(key, _, shape)| (key, shape))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for child in children(&entries, at) {
-                    let leaf = entries[child].path.last().cloned().unwrap_or_default();
-                    let Some(info) = infos.get(&leaf) else {
-                        continue;
-                    };
-                    if entries[child].value == "|" || !info.is_scalar() {
-                        continue;
-                    }
-                    let mut entry = entries[child].clone();
-                    uncomment(&mut lines, &mut entry);
-                    entries[child] = entry;
-                    if entries[child].value.is_empty() {
-                        let (value, _) = choose(&entries[child].path, info);
-                        set_value(&lines, &entries, &mut replacements, child, &value);
-                    }
-                    placeholders.push(entries[child].path.join("."));
-                    marked_lines.insert(entries[child].index);
-                    filled = true;
-                    break;
-                }
-            }
-            if !filled {
-                let index = entries[at].index;
-                replacements.insert(
-                    index,
-                    format!(
-                        "{} {{}}  # delete {{}} before uncommenting a key",
-                        lines[index].trim_end()
-                    ),
-                );
-            }
-            continue;
-        }
-        if shape.list {
-            if shape.item_model.is_some() {
-                continue;
-            }
-            let items = items_of(&entries, at);
-            let mut invented = fill.marked.contains(&path);
-            let answers: Vec<Scalar> = if let Some(given) = given {
-                match given {
-                    Scalar::List(values) => values.clone(),
-                    one => vec![one.clone()],
-                }
-            } else {
-                if items
-                    .first()
-                    .is_some_and(|item| !entries[*item].value.is_empty())
-                {
-                    continue;
-                }
-                let (answer, made_up) = choose(&path, shape);
-                invented = made_up;
-                vec![answer]
-            };
-            if invented {
-                placeholders.push(path.join("."));
-            }
-            let indent = " ".repeat(entries[at].indent + 2);
-            let suffix = if invented {
-                format!("  {PLACEHOLDER_MARKER}")
-            } else {
-                String::new()
-            };
-            let rendered = answers
-                .iter()
-                .map(|answer| format!("{indent}- {}{suffix}", scalar_text(answer)))
-                .collect::<Vec<_>>()
-                .join("\n");
-            if let Some((first, rest)) = items.split_first() {
-                replacements.insert(entries[*first].index, rendered);
-                for extra in rest {
-                    replacements.insert(entries[*extra].index, String::new());
-                }
-            } else {
-                let index = entries[at].index;
-                replacements.insert(index, format!("{}\n{rendered}", lines[index].trim_end()));
-            }
-            continue;
-        }
-        if let Some(given) = given {
-            if entries[at].value == "|"
-                && let Scalar::Text(body) = given
-            {
-                // A block scalar keeps its `|`: the text replaces its lines,
-                // one block line per line of the text.
-                let text = block_text(&entries, at);
-                let head = text.first().map_or_else(
-                    || " ".repeat(entries[at].column + 2),
-                    |(index, column)| cut_at(&lines[*index], *column).0.to_owned(),
-                );
-                let rendered = body
-                    .lines()
-                    .map(|line| format!("{head}{line}"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if let Some(((first, _), rest)) = text.split_first() {
-                    replacements.insert(*first, rendered);
-                    for (index, _) in rest {
-                        replacements.insert(*index, String::new());
-                    }
-                } else {
-                    appended.insert(entries[at].index, rendered);
-                }
-                if fill.marked.contains(&path) {
-                    placeholders.push(path.join("."));
-                    marked_lines.insert(entries[at].index);
-                }
-                continue;
-            }
-            set_value(&lines, &entries, &mut replacements, at, given);
-            if fill.marked.contains(&path) {
-                placeholders.push(path.join("."));
-                marked_lines.insert(entries[at].index);
-            }
-            continue;
-        }
-        if entries[at].value == "|" {
-            let index = entries[at].index;
-            let text: Vec<&Line> = entries
+            self.fill_model(at, &path, shape);
+        } else if shape.list {
+            self.fill_list(at, &path, shape, given);
+        } else if let Some(given) = given {
+            self.fill_given(at, &path, given);
+        } else if self.entries[at].value == "|" {
+            let index = self.entries[at].index;
+            let all_stand_in = self
+                .entries
                 .iter()
                 .filter(|other| {
                     other.role == Role::Text && other.path == path && other.index > index
                 })
-                .collect();
-            if text.iter().all(|other| other.value == TEXT_PLACEHOLDER) {
-                placeholders.push(path.join("."));
-                marked_lines.insert(index);
+                .all(|other| other.value == TEXT_PLACEHOLDER);
+            if all_stand_in {
+                self.mark(at, &path);
             }
-            continue;
-        }
-        if !entries[at].value.is_empty() && path.last().map(String::as_str) != Some("uuid") {
-            continue;
-        }
-        let (answer, invented) = choose(&path, shape);
-        set_value(&lines, &entries, &mut replacements, at, &answer);
-        if invented {
-            placeholders.push(path.join("."));
-            marked_lines.insert(entries[at].index);
+        } else if self.entries[at].value.is_empty()
+            || path.last().map(String::as_str) == Some("uuid")
+        {
+            let (answer, invented) = self.choose(&path, shape);
+            self.set_value(at, &answer);
+            if invented {
+                self.mark(at, &path);
+            }
         }
     }
 
-    let mut output: Vec<String> = Vec::new();
-    for (index, raw) in lines.iter().enumerate() {
-        let text = replacements.get(&index).unwrap_or(raw);
-        if replacements.contains_key(&index) && text.is_empty() {
-            continue;
+    /// The filled template: the replacements, markers and appended text
+    /// applied to the lines.
+    fn finish(self) -> Scaffold {
+        let mut output: Vec<String> = Vec::new();
+        for (index, raw) in self.lines.iter().enumerate() {
+            let text = self.replacements.get(&index).unwrap_or(raw);
+            if self.replacements.contains_key(&index) && text.is_empty() {
+                continue;
+            }
+            if self.marked_lines.contains(&index) {
+                output.push(format!("{}  {PLACEHOLDER_MARKER}", text.trim_end()));
+            } else {
+                output.push(text.clone());
+            }
+            if let Some(text) = self.appended.get(&index) {
+                output.push(text.clone());
+            }
         }
-        if marked_lines.contains(&index) {
-            output.push(format!("{}  {PLACEHOLDER_MARKER}", text.trim_end()));
-        } else {
-            output.push(text.clone());
-        }
-        if let Some(text) = appended.get(&index) {
-            output.push(text.clone());
+        Scaffold {
+            text: format!("{}\n", output.join("\n")),
+            placeholders: self.placeholders,
         }
     }
-    Scaffold {
-        text: format!("{}\n", output.join("\n")),
-        placeholders,
+}
+
+/// Uncomments the keys in `fill.fields`, fills their values, keeps every
+/// other line. A required field with no answer gets a
+/// placeholder; every placeholder line ends in [`PLACEHOLDER_MARKER`].
+pub fn fill_template(template: &str, fill: &Fill<'_>) -> Scaffold {
+    let lines: Vec<String> = template.lines().map(str::to_owned).collect();
+    let entries = index_template(&lines);
+    let live_keys: HashSet<FieldPath> = entries
+        .iter()
+        .filter(|entry| entry.role == Role::Key)
+        .map(|entry| entry.path.clone())
+        .collect();
+    let mut filler = Filler {
+        fill,
+        lines,
+        entries,
+        live_keys,
+        placeholders: Vec::new(),
+        replacements: HashMap::new(),
+        marked_lines: BTreeSet::new(),
+        appended: HashMap::new(),
+    };
+    filler.uncomment_needed();
+    filler.comment_out_unanswered();
+    for at in 0..filler.entries.len() {
+        filler.fill_entry(at);
     }
+    filler.finish()
 }
 
 /// Drops the commented `configurations` blocks of every platform not in

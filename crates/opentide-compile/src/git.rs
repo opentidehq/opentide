@@ -1472,7 +1472,6 @@ pub fn deleted_paths(
 
 /// The commits the run's diff spans; `None` for a local checkout with no
 /// commit yet.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn diff_range(
     workspace: &Path,
     cwd: &Path,
@@ -1481,35 +1480,23 @@ fn diff_range(
 ) -> Result<Option<Range>, GitError> {
     let platform = ci(env);
     let os = os_env(env);
-    let mut note = None;
     let variables = if source == DiffSource::LastCommit {
         None
     } else {
         ci_variables(platform)
     };
     let Some(variables) = variables else {
-        if source == DiffSource::ChangeRequest {
-            return Err(failed("A pull or merge request diff needs a CI run"));
-        }
-        let repo = open_with(workspace, &os)?;
-        let Some(head) = head_commit(&repo) else {
-            return Ok(None);
-        };
-        // A root commit (no parent) added every file it holds.
-        let base = production_base(&repo, head)?;
-        return Ok(Some(Range {
-            repo,
-            base,
-            head,
-            note: None,
-        }));
+        return local_range(workspace, &os, source);
     };
     let searched =
         set(env, variables.checkout).map_or_else(|| cwd.to_path_buf(), |dir| cwd.join(dir));
     let repo = open_with(&searched, &os)?;
     let head = head_commit(&repo);
     let tip_name = variables.trigger;
-    let mut latest = set(env, tip_name);
+    let mut tip = Tip {
+        latest: set(env, tip_name),
+        note: None,
+    };
     // A push diffs from HEAD's first parent when its event names no base: a
     // checkout without a commit has none, which a CI run never is.
     let first_parent = || -> Result<Option<ObjectId>, GitError> {
@@ -1523,123 +1510,32 @@ fn diff_range(
     } else {
         None
     };
-    let base: Option<String> = match (platform, source) {
-        (_, DiffSource::LastCommit) | (Ci::Local, _) => None,
-        (_, DiffSource::Push) if pushed_base.is_some() => pushed_base,
-        (Ci::GitHub, DiffSource::Push) => match github_push_before(&repo, env) {
-            PushBefore::Commit(before) => Some(before),
-            PushBefore::Created => {
-                return whole_tree(repo, latest.as_deref(), tip_name).map(Some);
-            }
-            PushBefore::Unknown(why) => match first_parent()? {
-                Some(base) => {
-                    note = Some(last_commit_only(&why));
-                    Some(base.to_string())
-                }
-                None => return root_changes(repo, latest.as_deref(), tip_name).map(Some),
-            },
-        },
-        (Ci::GitHub, DiffSource::ChangeRequest) => {
-            let (Some(source_branch), Some(target_branch)) =
-                (set(env, "GITHUB_HEAD_REF"), set(env, "GITHUB_BASE_REF"))
-            else {
-                return Err(failed(
-                    "Expected to find GITHUB_HEAD_REF and GITHUB_BASE_REF | Ensure this is running \
-                     in a Pull Request pipeline",
-                ));
-            };
-            let target_run = env("GITHUB_EVENT_NAME").as_deref() == Some("pull_request_target");
-            let merge_parent = if target_run {
-                None
-            } else {
-                merge_first_parent(&repo, latest.as_deref(), None)
-            };
-            let request = if target_run {
-                github_request_shas(&repo, env)
-            } else {
-                None
-            };
-            let request_base = request.as_ref().and_then(|(base, head)| {
-                merge_base(
-                    &repo,
-                    ObjectId::from_hex(base.as_bytes()).ok()?,
-                    ObjectId::from_hex(head.as_bytes()).ok()?,
-                )
-            });
-            if let Some(parent) = merge_parent {
-                Some(parent.to_string())
-            } else if let (Some((_, head)), Some(base)) = (&request, request_base) {
-                latest = Some(head.clone());
-                Some(base.to_string())
-            } else {
-                let (base, source) = origin_request(&repo, &source_branch, &target_branch)?;
-                latest = Some(source.to_string());
-                Some(base.to_string())
-            }
+    let picked = match (platform, source) {
+        (_, DiffSource::LastCommit) | (Ci::Local, _) => Picked::Base(None),
+        (_, DiffSource::Push) if pushed_base.is_some() => Picked::Base(pushed_base),
+        (Ci::GitHub, DiffSource::Push) => {
+            picked_after_push(github_push_before(&repo, env), &first_parent, &mut tip)?
         }
-        (Ci::GitLab, DiffSource::Push) => match gitlab_push_before(&repo, env) {
-            PushBefore::Commit(before) => Some(before),
-            PushBefore::Created => {
-                return whole_tree(repo, latest.as_deref(), tip_name).map(Some);
-            }
-            PushBefore::Unknown(why) => match first_parent()? {
-                Some(base) => {
-                    note = Some(last_commit_only(&why));
-                    Some(base.to_string())
-                }
-                None => return root_changes(repo, latest.as_deref(), tip_name).map(Some),
-            },
-        },
+        (Ci::GitHub, DiffSource::ChangeRequest) => {
+            Picked::Base(github_request_base(&repo, env, &mut tip)?)
+        }
+        (Ci::GitLab, DiffSource::Push) => {
+            picked_after_push(gitlab_push_before(&repo, env), &first_parent, &mut tip)?
+        }
         (Ci::GitLab, DiffSource::ChangeRequest) => {
-            let mut base = set(env, "CI_MERGE_REQUEST_DIFF_BASE_SHA");
-            if matches!(
-                env("CI_MERGE_REQUEST_EVENT_TYPE").as_deref(),
-                Some("merged_result" | "merge_train")
-            ) {
-                let source_head = set(env, "CI_MERGE_REQUEST_SOURCE_BRANCH_SHA");
-                if let Some(parent) =
-                    merge_first_parent(&repo, latest.as_deref(), source_head.as_deref())
-                {
-                    base = Some(parent.to_string());
-                } else if let Some(source_head) = source_head {
-                    latest = Some(source_head);
-                }
-            }
-            base
+            Picked::Base(gitlab_request_base(&repo, env, &mut tip))
         }
         // Azure Pipelines names no commit the branch held before the push.
-        (Ci::Azure, DiffSource::Push) => match first_parent()? {
-            Some(base) => {
-                note = Some(last_commit_only(
-                    "Azure Pipelines does not name the commit the branch held before the push \
-                     (the diff is exact for a one-commit push, and for a merge a pull request \
-                     completed on the target branch; set OPENTIDE_PUSH_BASE, or build every \
-                     commit with a branch policy, for the rest)",
-                ));
-                Some(base.to_string())
-            }
-            None => return root_changes(repo, latest.as_deref(), tip_name).map(Some),
-        },
+        (Ci::Azure, DiffSource::Push) => azure_push_pick(&first_parent, &mut tip)?,
         (Ci::Azure, DiffSource::ChangeRequest) => {
-            let (Some(source_branch), Some(target_branch)) = (
-                set(env, "SYSTEM_PULLREQUEST_SOURCEBRANCH"),
-                set(env, "SYSTEM_PULLREQUEST_TARGETBRANCHNAME"),
-            ) else {
-                return Err(failed(
-                    "Expected to find SYSTEM_PULLREQUEST_SOURCEBRANCH and \
-                     SYSTEM_PULLREQUEST_TARGETBRANCHNAME | Ensure this is running in a Pull Request \
-                     pipeline",
-                ));
-            };
-            let head = set(env, "SYSTEM_PULLREQUEST_SOURCECOMMITID");
-            if let Some(parent) = merge_first_parent(&repo, latest.as_deref(), head.as_deref()) {
-                Some(parent.to_string())
-            } else {
-                let (base, source) = origin_request(&repo, &source_branch, &target_branch)?;
-                latest = Some(source.to_string());
-                Some(base.to_string())
-            }
+            Picked::Base(azure_request_base(&repo, env, &mut tip)?)
         }
+    };
+    let Tip { latest, note } = tip;
+    let base = match picked {
+        Picked::Whole => return whole_tree(repo, latest.as_deref(), tip_name).map(Some),
+        Picked::Root => return root_changes(repo, latest.as_deref(), tip_name).map(Some),
+        Picked::Base(base) => base,
     };
     let source_commit = base
         .as_deref()
@@ -1658,6 +1554,173 @@ fn diff_range(
         head: latest,
         note,
     }))
+}
+
+/// The run's commit and the note about how its diff was drawn, which the
+/// per-platform base pickers fill in.
+struct Tip {
+    latest: Option<String>,
+    note: Option<String>,
+}
+
+/// What a platform's picker settled: the base commit to diff from, or that
+/// the diff is the whole tree or the root commit's changes.
+enum Picked {
+    Whole,
+    Root,
+    Base(Option<String>),
+}
+
+/// The diff of a checkout outside CI (or of the last commit alone): HEAD
+/// against its first parent.
+fn local_range(
+    workspace: &Path,
+    os: OsEnv<'_>,
+    source: DiffSource,
+) -> Result<Option<Range>, GitError> {
+    if source == DiffSource::ChangeRequest {
+        return Err(failed("A pull or merge request diff needs a CI run"));
+    }
+    let repo = open_with(workspace, os)?;
+    let Some(head) = head_commit(&repo) else {
+        return Ok(None);
+    };
+    // A root commit (no parent) added every file it holds.
+    let base = production_base(&repo, head)?;
+    Ok(Some(Range {
+        repo,
+        base,
+        head,
+        note: None,
+    }))
+}
+
+/// A GitHub or GitLab push's base from the event's `before`.
+fn picked_after_push(
+    before: PushBefore,
+    first_parent: &dyn Fn() -> Result<Option<ObjectId>, GitError>,
+    tip: &mut Tip,
+) -> Result<Picked, GitError> {
+    Ok(match before {
+        PushBefore::Commit(before) => Picked::Base(Some(before)),
+        PushBefore::Created => Picked::Whole,
+        PushBefore::Unknown(why) => match first_parent()? {
+            Some(base) => {
+                tip.note = Some(last_commit_only(&why));
+                Picked::Base(Some(base.to_string()))
+            }
+            None => Picked::Root,
+        },
+    })
+}
+
+/// A GitHub pull request's base.
+fn github_request_base(
+    repo: &Repo,
+    env: Env<'_>,
+    tip: &mut Tip,
+) -> Result<Option<String>, GitError> {
+    let (Some(source_branch), Some(target_branch)) =
+        (set(env, "GITHUB_HEAD_REF"), set(env, "GITHUB_BASE_REF"))
+    else {
+        return Err(failed(
+            "Expected to find GITHUB_HEAD_REF and GITHUB_BASE_REF | Ensure this is running \
+             in a Pull Request pipeline",
+        ));
+    };
+    let target_run = env("GITHUB_EVENT_NAME").as_deref() == Some("pull_request_target");
+    let merge_parent = if target_run {
+        None
+    } else {
+        merge_first_parent(repo, tip.latest.as_deref(), None)
+    };
+    let request = if target_run {
+        github_request_shas(repo, env)
+    } else {
+        None
+    };
+    let request_base = request.as_ref().and_then(|(base, head)| {
+        merge_base(
+            repo,
+            ObjectId::from_hex(base.as_bytes()).ok()?,
+            ObjectId::from_hex(head.as_bytes()).ok()?,
+        )
+    });
+    if let Some(parent) = merge_parent {
+        Ok(Some(parent.to_string()))
+    } else if let (Some((_, head)), Some(base)) = (&request, request_base) {
+        tip.latest = Some(head.clone());
+        Ok(Some(base.to_string()))
+    } else {
+        let (base, source) = origin_request(repo, &source_branch, &target_branch)?;
+        tip.latest = Some(source.to_string());
+        Ok(Some(base.to_string()))
+    }
+}
+
+/// A GitLab merge request's base.
+fn gitlab_request_base(repo: &Repo, env: Env<'_>, tip: &mut Tip) -> Option<String> {
+    let mut base = set(env, "CI_MERGE_REQUEST_DIFF_BASE_SHA");
+    if matches!(
+        env("CI_MERGE_REQUEST_EVENT_TYPE").as_deref(),
+        Some("merged_result" | "merge_train")
+    ) {
+        let source_head = set(env, "CI_MERGE_REQUEST_SOURCE_BRANCH_SHA");
+        if let Some(parent) =
+            merge_first_parent(repo, tip.latest.as_deref(), source_head.as_deref())
+        {
+            base = Some(parent.to_string());
+        } else if let Some(source_head) = source_head {
+            tip.latest = Some(source_head);
+        }
+    }
+    base
+}
+
+/// An Azure Pipelines push's base: it names no commit the branch held
+/// before the push.
+fn azure_push_pick(
+    first_parent: &dyn Fn() -> Result<Option<ObjectId>, GitError>,
+    tip: &mut Tip,
+) -> Result<Picked, GitError> {
+    Ok(match first_parent()? {
+        Some(base) => {
+            tip.note = Some(last_commit_only(
+                "Azure Pipelines does not name the commit the branch held before the push \
+                 (the diff is exact for a one-commit push, and for a merge a pull request \
+                 completed on the target branch; set OPENTIDE_PUSH_BASE, or build every \
+                 commit with a branch policy, for the rest)",
+            ));
+            Picked::Base(Some(base.to_string()))
+        }
+        None => Picked::Root,
+    })
+}
+
+/// An Azure Pipelines pull request's base.
+fn azure_request_base(
+    repo: &Repo,
+    env: Env<'_>,
+    tip: &mut Tip,
+) -> Result<Option<String>, GitError> {
+    let (Some(source_branch), Some(target_branch)) = (
+        set(env, "SYSTEM_PULLREQUEST_SOURCEBRANCH"),
+        set(env, "SYSTEM_PULLREQUEST_TARGETBRANCHNAME"),
+    ) else {
+        return Err(failed(
+            "Expected to find SYSTEM_PULLREQUEST_SOURCEBRANCH and \
+             SYSTEM_PULLREQUEST_TARGETBRANCHNAME | Ensure this is running in a Pull Request \
+             pipeline",
+        ));
+    };
+    let head = set(env, "SYSTEM_PULLREQUEST_SOURCECOMMITID");
+    if let Some(parent) = merge_first_parent(repo, tip.latest.as_deref(), head.as_deref()) {
+        Ok(Some(parent.to_string()))
+    } else {
+        let (base, source) = origin_request(repo, &source_branch, &target_branch)?;
+        tip.latest = Some(source.to_string());
+        Ok(Some(base.to_string()))
+    }
 }
 
 /// A push that created its branch (an all-zero `before`): every file
@@ -2680,7 +2743,6 @@ struct WorkTree {
 }
 
 impl WorkTree {
-    #[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
     fn open(top: &Path, git_dir: &Path, env: OsEnv<'_>) -> Self {
         let common = match gix_discover::path::from_plain_file_relative_to_file(
             &git_dir.join("commondir"),
@@ -2688,106 +2750,20 @@ impl WorkTree {
             Some(Ok(common)) => common,
             _ => git_dir.to_path_buf(),
         };
-        let kind = gix_hash::Kind::Sha1;
-        // No index (nothing staged yet) reads as an empty one, as git reads it.
-        let index = gix_index::File::at(
-            git_dir.join("index"),
-            kind,
-            false,
-            gix_index::decode::Options::default(),
-        )
-        .unwrap_or_else(|_| {
-            gix_index::File::from_state(gix_index::State::new(kind), git_dir.join("index"))
-        });
+        let index = read_index(git_dir);
         let config = full_config(git_dir, env);
         let config = config.as_ref();
-        let flag = |key: &str| {
-            config
-                .and_then(|config| config.boolean(key).ok().flatten())
-                .unwrap_or(false)
-        };
-        let setting = |key: &str| {
-            config
-                .and_then(|config| config.string(key))
-                .map(|value| value.to_str_lossy().to_lowercase())
-        };
         let mut buf = Vec::new();
-        let ignore_globals = gix_ignore::Search::from_git_dir(
-            &common,
-            config_path(config, "core.excludesFile", "ignore", env),
-            &mut buf,
-            gix_ignore::search::Ignore::default(),
-        )
-        .unwrap_or_default();
-        let ignore = gix_worktree::stack::state::Ignore::new(
-            gix_ignore::Search::default(),
-            ignore_globals,
-            None,
-            gix_worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
-            gix_ignore::search::Ignore::default(),
-        );
-        let mut collection = gix_attributes::search::MetadataCollection::default();
-        let attribute_globals = gix_attributes::Search::new_globals(
-            config_path(config, "core.attributesFile", "attributes", env),
-            &mut buf,
-            &mut collection,
-        )
-        .unwrap_or_default();
-        let attributes = gix_worktree::stack::state::Attributes::new(
-            attribute_globals,
-            Some(common.join("info").join("attributes")),
-            gix_worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
-            collection,
-        );
+        let ignore = ignore_state(&common, config, env, &mut buf);
+        let attributes = attributes_state(&common, config, env, &mut buf);
         let stack = gix_worktree::Stack::from_state_and_ignore_case(
             top,
-            flag("core.ignoreCase"),
+            config_flag(config, "core.ignoreCase"),
             gix_worktree::stack::State::for_add(attributes, ignore),
             &index,
             index.path_backing(),
         );
-        let auto_crlf = match setting("core.autocrlf").as_deref() {
-            Some("input") => gix_filter::eol::AutoCrlf::Input,
-            _ if flag("core.autocrlf") => gix_filter::eol::AutoCrlf::Enabled,
-            _ => gix_filter::eol::AutoCrlf::Disabled,
-        };
-        let eol = match setting("core.eol").as_deref() {
-            Some("lf") => Some(gix_filter::eol::Mode::Lf),
-            Some("crlf") => Some(gix_filter::eol::Mode::CrLf),
-            _ => None,
-        };
-        let drivers = config
-            .and_then(|config| config.sections_by_name("filter"))
-            .into_iter()
-            .flatten()
-            .filter_map(|section| {
-                let name = section.header().subsection_name()?.to_owned();
-                let body = section.body();
-                Some(gix_filter::Driver {
-                    name,
-                    clean: body.value("clean"),
-                    smudge: body.value("smudge"),
-                    process: body.value("process"),
-                    required: body.value("required").is_some_and(|value| {
-                        gix_config::Boolean::try_from(value.as_bstr()).is_ok_and(|b| b.0)
-                    }),
-                })
-            })
-            .collect();
-        let pipeline = gix_filter::Pipeline::new(
-            gix_command::Context {
-                git_dir: Some(git_dir.to_path_buf()),
-                worktree_dir: Some(top.to_path_buf()),
-                ..Default::default()
-            },
-            kind,
-            gix_filter::pipeline::Options {
-                drivers,
-                eol_config: gix_filter::eol::Configuration { auto_crlf, eol },
-                crlf_roundtrip_check: gix_filter::pipeline::CrlfRoundTripCheck::Skip,
-                ..Default::default()
-            },
-        );
+        let pipeline = clean_pipeline(top, git_dir, config);
         Self {
             index,
             stack,
@@ -2854,6 +2830,131 @@ impl WorkTree {
             }
         }
     }
+}
+
+/// The index at `git_dir`; none (nothing staged yet) reads as an empty one,
+/// as git reads it.
+fn read_index(git_dir: &Path) -> gix_index::File {
+    let kind = gix_hash::Kind::Sha1;
+    gix_index::File::at(
+        git_dir.join("index"),
+        kind,
+        false,
+        gix_index::decode::Options::default(),
+    )
+    .unwrap_or_else(|_| {
+        gix_index::File::from_state(gix_index::State::new(kind), git_dir.join("index"))
+    })
+}
+
+/// A boolean setting `key`, false when unset.
+fn config_flag(config: Option<&gix_config::File>, key: &str) -> bool {
+    config
+        .and_then(|config| config.boolean(key).ok().flatten())
+        .unwrap_or(false)
+}
+
+/// A string setting `key`, lower-cased.
+fn config_setting(config: Option<&gix_config::File>, key: &str) -> Option<String> {
+    config
+        .and_then(|config| config.string(key))
+        .map(|value| value.to_str_lossy().to_lowercase())
+}
+
+/// The exclude files a work tree's ignore stack reads.
+fn ignore_state(
+    common: &Path,
+    config: Option<&gix_config::File>,
+    env: OsEnv<'_>,
+    buf: &mut Vec<u8>,
+) -> gix_worktree::stack::state::Ignore {
+    let ignore_globals = gix_ignore::Search::from_git_dir(
+        common,
+        config_path(config, "core.excludesFile", "ignore", env),
+        buf,
+        gix_ignore::search::Ignore::default(),
+    )
+    .unwrap_or_default();
+    gix_worktree::stack::state::Ignore::new(
+        gix_ignore::Search::default(),
+        ignore_globals,
+        None,
+        gix_worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+        gix_ignore::search::Ignore::default(),
+    )
+}
+
+/// The attribute files a work tree's stack reads.
+fn attributes_state(
+    common: &Path,
+    config: Option<&gix_config::File>,
+    env: OsEnv<'_>,
+    buf: &mut Vec<u8>,
+) -> gix_worktree::stack::state::Attributes {
+    let mut collection = gix_attributes::search::MetadataCollection::default();
+    let attribute_globals = gix_attributes::Search::new_globals(
+        config_path(config, "core.attributesFile", "attributes", env),
+        buf,
+        &mut collection,
+    )
+    .unwrap_or_default();
+    gix_worktree::stack::state::Attributes::new(
+        attribute_globals,
+        Some(common.join("info").join("attributes")),
+        gix_worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+        collection,
+    )
+}
+
+/// The clean filters the configuration chooses (`core.autocrlf`,
+/// `core.eol`, `filter.<driver>.*`).
+fn clean_pipeline(
+    top: &Path,
+    git_dir: &Path,
+    config: Option<&gix_config::File>,
+) -> gix_filter::Pipeline {
+    let auto_crlf = match config_setting(config, "core.autocrlf").as_deref() {
+        Some("input") => gix_filter::eol::AutoCrlf::Input,
+        _ if config_flag(config, "core.autocrlf") => gix_filter::eol::AutoCrlf::Enabled,
+        _ => gix_filter::eol::AutoCrlf::Disabled,
+    };
+    let eol = match config_setting(config, "core.eol").as_deref() {
+        Some("lf") => Some(gix_filter::eol::Mode::Lf),
+        Some("crlf") => Some(gix_filter::eol::Mode::CrLf),
+        _ => None,
+    };
+    let drivers = config
+        .and_then(|config| config.sections_by_name("filter"))
+        .into_iter()
+        .flatten()
+        .filter_map(|section| {
+            let name = section.header().subsection_name()?.to_owned();
+            let body = section.body();
+            Some(gix_filter::Driver {
+                name,
+                clean: body.value("clean"),
+                smudge: body.value("smudge"),
+                process: body.value("process"),
+                required: body.value("required").is_some_and(|value| {
+                    gix_config::Boolean::try_from(value.as_bstr()).is_ok_and(|b| b.0)
+                }),
+            })
+        })
+        .collect();
+    gix_filter::Pipeline::new(
+        gix_command::Context {
+            git_dir: Some(git_dir.to_path_buf()),
+            worktree_dir: Some(top.to_path_buf()),
+            ..Default::default()
+        },
+        gix_hash::Kind::Sha1,
+        gix_filter::pipeline::Options {
+            drivers,
+            eol_config: gix_filter::eol::Configuration { auto_crlf, eol },
+            crlf_roundtrip_check: gix_filter::pipeline::CrlfRoundTripCheck::Skip,
+            ..Default::default()
+        },
+    )
 }
 
 /// The files directly in each of `folders` that differ from the default
@@ -3051,46 +3152,14 @@ const STATE_PROBES: [&str; 4] = [
 /// and the configuration are found through `env` (`GIT_DIR`,
 /// `GIT_WORK_TREE`, `GIT_CEILING_DIRECTORIES`, `HOME`, `XDG_CONFIG_HOME`,
 /// `GIT_CONFIG_*`), never the process's environment.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn state_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
     let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    // The work tree is the nearest folder holding `.git`, not looking into a
-    // `GIT_CEILING_DIRECTORIES` entry above the workspace (#2279): a checkout
-    // above a ceiling is not this workspace's. `top` stays in `root`'s own
-    // spelling (verbatim on Windows), which the probes' prefix is cut from.
-    let ceilings = env("GIT_CEILING_DIRECTORIES")
-        .map(|dirs| ceiling_dirs(&dirs))
-        .unwrap_or_default();
-    let checkout_top = root
-        .ancestors()
-        .take_while(|candidate| {
-            *candidate == root.as_path() || !ceilings.contains(&simple((*candidate).to_path_buf()))
-        })
-        .find(|candidate| candidate.join(".git").exists())
-        .map(Path::to_path_buf);
+    let checkout_top = nearest_checkout(&root, env);
     let top = checkout_top.clone().unwrap_or_else(|| root.clone());
-    let mut buf = Vec::new();
     let globals = if checkout_top.is_some() {
         // Found from the top level, as before: a relative `GIT_DIR` is read
         // against it, and git's own variables steer the rest.
-        discover_with(&top, env)
-            .map(|(_, git_dir)| {
-                let common = match gix_discover::path::from_plain_file_relative_to_file(
-                    &git_dir.join("commondir"),
-                ) {
-                    Some(Ok(common)) => common,
-                    _ => git_dir.clone(),
-                };
-                let config = full_config(&git_dir, env);
-                gix_ignore::Search::from_git_dir(
-                    &common,
-                    config_path(config.as_ref(), "core.excludesFile", "ignore", env),
-                    &mut buf,
-                    gix_ignore::search::Ignore::default(),
-                )
-                .unwrap_or_default()
-            })
-            .unwrap_or_default()
+        checkout_globals(&top, env)
     } else {
         gix_ignore::Search::default()
     };
@@ -3119,82 +3188,123 @@ pub fn state_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
     } else {
         format!("{prefix}/")
     };
-    let chain: Vec<String> = STATE_PROBES
+    let results: Vec<Option<Decided>> = STATE_PROBES
         .iter()
         .map(|probe| format!("{prefix}{probe}"))
+        .map(|path| decided_pattern(&mut stack, &path))
         .collect();
-    // Each probe's deciding pattern: whether it excludes, its text, its
-    // file and its line.
-    let mut matched = |path: &str| -> Option<Decided> {
-        let directory = path.ends_with('/');
-        let relative = path.trim_end_matches('/');
-        let mode = if directory {
-            gix_index::entry::Mode::DIR
-        } else {
-            gix_index::entry::Mode::FILE
-        };
-        let platform = stack
-            .at_path(Path::new(relative), Some(mode), &gix_object::find::Never)
-            .ok()?;
-        let found = platform.matching_exclude_pattern()?;
-        Some(Decided {
-            excluded: !found.pattern.is_negative(),
-            pattern: found.pattern.to_string(),
-            source: found.source.map(Path::to_path_buf),
-            line: found.sequence_number,
-        })
-    };
     let ignored = |found: &Option<Decided>| found.as_ref().is_some_and(|found| found.excluded);
-    let results: Vec<_> = chain.iter().map(|path| matched(path)).collect();
     if !(ignored(&results[2]) || ignored(&results[3])) {
         return None;
     }
-    for found in &results {
-        if !ignored(found) {
-            continue;
-        }
-        let Some(Decided {
-            pattern,
-            source,
-            line,
-            ..
-        }) = found
-        else {
-            continue;
-        };
-        let written = source
-            .as_ref()
-            .and_then(|source| std::fs::read_to_string(source).ok())
-            .and_then(|text| {
-                text.lines()
-                    .nth(line.saturating_sub(1))
-                    .map(|text| text.trim().to_owned())
-            })
-            .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| pattern.clone());
-        // Named only when the file is the work tree's or `info/exclude`;
-        // `core.excludesFile` is outside both.
-        let located = source.as_ref().and_then(|source| {
-            // `top` is canonical, which on Windows is a verbatim path
-            // (`\\?\C:\...`); `info/exclude` comes by the git dir
-            // discovery found, which is not: compare both simplified.
-            let relative = dunce::simplified(source)
-                .strip_prefix(dunce::simplified(&top))
-                .ok()?;
-            let text = relative.to_string_lossy().replace('\\', "/");
-            (text.ends_with(".gitignore") || text == ".git/info/exclude").then_some(text)
-        });
-        return Some(IgnoreRule {
-            pattern: written,
-            line: located.as_ref().map(|_| *line),
-            source: located,
-        });
+    if let Some(decided) = results.iter().flatten().find(|decided| decided.excluded) {
+        return Some(rule_of(decided, &top));
     }
     Some(IgnoreRule {
         pattern: ".opentide/states/deployment/".to_owned(),
         source: None,
         line: None,
     })
+}
+
+/// The work tree is the nearest folder holding `.git`, not looking into a
+/// `GIT_CEILING_DIRECTORIES` entry above the workspace (#2279): a checkout
+/// above a ceiling is not this workspace's. The folder stays in `root`'s own
+/// spelling (verbatim on Windows), which the probes' prefix is cut from.
+fn nearest_checkout(root: &Path, env: OsEnv<'_>) -> Option<PathBuf> {
+    let ceilings = env("GIT_CEILING_DIRECTORIES")
+        .map(|dirs| ceiling_dirs(&dirs))
+        .unwrap_or_default();
+    root.ancestors()
+        .take_while(|candidate| {
+            *candidate == root || !ceilings.contains(&simple((*candidate).to_path_buf()))
+        })
+        .find(|candidate| candidate.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+/// The global exclude files (`info/exclude`, `core.excludesFile`) of the
+/// checkout at `top`.
+fn checkout_globals(top: &Path, env: OsEnv<'_>) -> gix_ignore::Search {
+    let mut buf = Vec::new();
+    discover_with(top, env)
+        .map(|(_, git_dir)| {
+            let common = match gix_discover::path::from_plain_file_relative_to_file(
+                &git_dir.join("commondir"),
+            ) {
+                Some(Ok(common)) => common,
+                _ => git_dir.clone(),
+            };
+            let config = full_config(&git_dir, env);
+            gix_ignore::Search::from_git_dir(
+                &common,
+                config_path(config.as_ref(), "core.excludesFile", "ignore", env),
+                &mut buf,
+                gix_ignore::search::Ignore::default(),
+            )
+            .unwrap_or_default()
+        })
+        .unwrap_or_default()
+}
+
+/// A probe's deciding pattern: whether it excludes, its text, its file and
+/// its line.
+fn decided_pattern(stack: &mut gix_worktree::Stack, path: &str) -> Option<Decided> {
+    let directory = path.ends_with('/');
+    let relative = path.trim_end_matches('/');
+    let mode = if directory {
+        gix_index::entry::Mode::DIR
+    } else {
+        gix_index::entry::Mode::FILE
+    };
+    let platform = stack
+        .at_path(Path::new(relative), Some(mode), &gix_object::find::Never)
+        .ok()?;
+    let found = platform.matching_exclude_pattern()?;
+    Some(Decided {
+        excluded: !found.pattern.is_negative(),
+        pattern: found.pattern.to_string(),
+        source: found.source.map(Path::to_path_buf),
+        line: found.sequence_number,
+    })
+}
+
+/// The rule a probe's deciding pattern states: the line as written, and its
+/// file when the work tree's or `info/exclude`.
+fn rule_of(decided: &Decided, top: &Path) -> IgnoreRule {
+    let Decided {
+        pattern,
+        source,
+        line,
+        ..
+    } = decided;
+    let written = source
+        .as_ref()
+        .and_then(|source| std::fs::read_to_string(source).ok())
+        .and_then(|text| {
+            text.lines()
+                .nth(line.saturating_sub(1))
+                .map(|text| text.trim().to_owned())
+        })
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| pattern.clone());
+    // Named only when the file is the work tree's or `info/exclude`;
+    // `core.excludesFile` is outside both.
+    let located = source.as_ref().and_then(|source| {
+        // `top` is canonical, which on Windows is a verbatim path
+        // (`\\?\C:\...`); `info/exclude` comes by the git dir
+        // discovery found, which is not: compare both simplified.
+        let relative = dunce::simplified(source)
+            .strip_prefix(dunce::simplified(top))
+            .ok()?;
+        let text = relative.to_string_lossy().replace('\\', "/");
+        (text.ends_with(".gitignore") || text == ".git/info/exclude").then_some(text)
+    });
+    IgnoreRule {
+        pattern: written,
+        line: located.as_ref().map(|_| *line),
+        source: located,
+    }
 }
 
 #[cfg(test)]

@@ -1,19 +1,16 @@
 //! Google Security Operations' sender: the [`Sender`]
 //! methods that deploy the rules of `--platform google_secops`.
 
-use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployScope, Deployer,
-};
+use opentide_connectors::connector::{DeployError, DeployFailure, Deployer};
 use opentide_connectors::deploy::BuildError;
 use opentide_connectors::google_secops::auth::{CREDENTIALS_MISSING, TENANT_UNAUTHORIZED};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
+    Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
     operation_of,
 };
-use crate::commands::deploy_state::{ExternalId, StateError};
 
 impl Sender<'_, '_> {
     /// Google Security Operations: each rule verified, created, updated,
@@ -74,72 +71,29 @@ impl Sender<'_, '_> {
                 return Ok(());
             }
         }
-        for (rule, action) in planned {
-            connection.rule_begins();
-            if self.google_secops_rule(&connection, batch, rule, &action, deployer, log)? {
-                break;
-            }
-        }
-        Ok(())
+        self.run_tenant(
+            platform,
+            &tenant,
+            &connection,
+            deployer,
+            planned,
+            log,
+            false,
+            &mut |sender, _, log, (rule, action)| {
+                sender.google_secops_prepare(batch, rule, action, log)
+            },
+        )
     }
 
-    /// A Google SecOps rule the tenant refused: what the deploy did before
-    /// the failure, then each failure, a refused re-creation as its own.
-    fn google_secops_rule_failed(
+    /// One Google SecOps rule's request: the payload compiled. The rule is
+    /// reported when it has none.
+    fn google_secops_prepare(
         &mut self,
-        result: &mut RuleResult,
-        rule: &opentide_compile::Rule,
-        tenant: &str,
-        stored: Option<&str>,
-        error: &DeployError,
-        recreate_refusal: Option<&StateError>,
-    ) {
-        let platform = PlatformId::GoogleSecops.as_str();
-        if let Some(done) = &error.partial {
-            self.google_secops_done(result, &rule.uuid, tenant, done, stored);
-            // A rule to retire that the tenant lost: its id
-            // is forgotten, before the failure that preceded it.
-            if done
-                .warnings
-                .iter()
-                .any(|warning| warning.code == "google_secops_rule_missing")
-            {
-                self.record_deleted(result, platform, tenant);
-            }
-        }
-        for failure in std::iter::once(&error.failure).chain(&error.more) {
-            match recreate_refusal.filter(|refusal| refusal.code == failure.code) {
-                Some(refusal) => {
-                    self.report_failure(refusal, &rule.uuid, platform, tenant);
-                    result.fail(&refusal.message);
-                }
-                None => {
-                    tracing::error!(
-                        uuid = rule.uuid.as_str(),
-                        tenant = tenant,
-                        name = rule.name.as_str(),
-                        code = failure.code,
-                        error = failure.message.as_str(),
-                        "{}",
-                        failure.code
-                    );
-                    self.rule_error(result, &format!("{}: {}", failure.code, failure.message));
-                }
-            }
-        }
-    }
-
-    /// One Google SecOps rule: compiled, sent, and its result logged. `true`
-    /// when the tenant failed and the rest of its rules are left out.
-    fn google_secops_rule(
-        &mut self,
-        connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
-        deployer: &dyn Deployer,
         log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
+    ) -> Result<Prep, Raised> {
         let platform = PlatformId::GoogleSecops.as_str();
         let tenant = batch.tenant.name.clone();
         let mut result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
@@ -147,13 +101,13 @@ impl Sender<'_, '_> {
             Ok(strategy) => strategy,
             Err(raised) => {
                 self.close(log, result, Err(raised))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
         // The plan's payload: the text, and the run state, run
         // frequency and sections the deploy reads beside it. The dry run's
         // compile ([`Compiler`]), so it shows this payload.
-        let mut request = match opentide_connectors::deploy::google_secops_request(
+        let request = match opentide_connectors::deploy::google_secops_request(
             self.compile,
             rule,
             action,
@@ -176,101 +130,26 @@ impl Sender<'_, '_> {
                 };
                 self.rule_error(&mut result, &format!("compile_failed: {reason}"));
                 log.finished(result);
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
-        let recreate_refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
+        let refusal = self.recreate_refusal(&rule.uuid, platform, &tenant);
         let (_, stored) = operation_of(action, strategy);
-        if let Some(refusal) = &recreate_refusal {
-            request = request
-                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
-        }
-        let context = self.context(connection);
-        let sent = self
-            .block(async { Ok(deployer.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error)));
-        match sent {
-            Ok(done) => {
-                self.google_secops_done(&mut result, &rule.uuid, &tenant, &done, stored);
-                if done.remote_id.is_none() {
-                    self.record_deleted(&mut result, platform, &tenant);
-                }
-                log.finished(result);
+        let request = match &refusal {
+            Some(refusal) => {
+                request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
             }
-            Err(error) if error.scope == DeployScope::Rule => {
-                self.google_secops_rule_failed(
-                    &mut result,
-                    rule,
-                    &tenant,
-                    stored,
-                    &error,
-                    recreate_refusal.as_ref(),
-                );
-                log.finished(result);
-            }
-            Err(error) => {
-                // Refused credentials or an unreachable instance fail every rule on it.
-                let before_any = self.before_any_rule(connection, platform, &tenant, log);
-                // The connector's `tenant_failure` put Google SecOps's code
-                // on the failure when the error named one.
-                let code = [CREDENTIALS_MISSING, TENANT_UNAUTHORIZED]
-                    .into_iter()
-                    .find(|code| *code == error.failure.code);
-                let text = error.into_connector().text();
-                self.google_secops_tenant_failed(&tenant, code, &text);
-                if before_any {
-                    // The sign-in or the connection failed on the tenant's
-                    // first request: no rule was sent (#1701).
-                    self.unused(platform, &tenant, log, &text);
-                    return Ok(true);
-                }
-                result.fail(&text);
-                log.finished(result);
-                // An interrupt stops the run, not the tenant.
-                if self.interrupted() {
-                    return Err(Raised::new("interrupted").stopping(Stops::Run));
-                }
-                self.stop_tenant(PlatformId::GoogleSecops.as_str(), &tenant, log);
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// What a Google SecOps deploy did, failed or not: its warnings, then the
-    /// id of a rule it created (`google_secops_rule_created`), recorded when
-    /// it is not the `stored` one.
-    fn google_secops_done(
-        &mut self,
-        result: &mut RuleResult,
-        uuid: &str,
-        tenant: &str,
-        done: &DeployOutcome,
-        stored: Option<&str>,
-    ) {
-        const PLATFORM: &str = PlatformId::GoogleSecops.as_str();
-        for warning in &done.warnings {
-            self.warned = true;
-            tracing::warn!(
-                uuid,
-                tenant,
-                code = warning.code.as_str(),
-                detail = warning.message.as_str(),
-                "{}",
-                warning.code
-            );
-        }
-        for event in &done.events {
-            let rule_id = event
-                .fields
-                .iter()
-                .find(|(key, _)| key == "rule_id")
-                .map_or("", |(_, id)| id.as_str());
-            tracing::info!(uuid, rule_id, "{}", event.name);
-        }
-        if let Some(id) = done.remote_id.as_deref().filter(|id| Some(*id) != stored) {
-            self.record_created(result, PLATFORM, tenant, &ExternalId::Text(id.to_owned()));
-        }
+            None => request,
+        };
+        Ok(Prep::Send(Box::new(Outgoing {
+            result,
+            request,
+            stored: stored.map(str::to_owned),
+            refusal,
+            absent_on_not_found: false,
+            names_rule: true,
+            verb: "",
+        })))
     }
 
     /// A Google SecOps tenant no rule can deploy to: its

@@ -6,12 +6,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use opentide_schema::vocab::Vocabularies;
-use opentide_workspace::Index;
 use opentide_workspace::catalogue::{self, EDGE_KINDS};
 use opentide_workspace::coverage::{match_technique, rule_technique_index};
 use opentide_workspace::fields::{get, platforms as object_platforms};
 use opentide_workspace::index::holds_name;
 use opentide_workspace::info::{self as data, PlatformInfo};
+use opentide_workspace::{Index, RootOptions, Workspace};
 
 use super::{
     Block, ISSUES_FOUND, Report, USAGE_INVALID_CHOICE, USAGE_INVALID_VALUE, USAGE_MISSING_OPTION,
@@ -80,14 +80,12 @@ pub struct Context<'a> {
 
 const COMMAND: &str = "info";
 
-/// Runs `opentide info`.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-pub fn run(args: &Args, cx: &Context<'_>) -> Report {
-    let section = args.section.as_deref();
+/// The arguments that do not go together, as the usage error they make.
+fn argument_error(args: &Args, section: Option<&str>) -> Option<Report> {
     if let Some(section) = section
         && !SECTIONS.contains(&section)
     {
-        return Report::usage(
+        return Some(Report::usage(
             COMMAND,
             format!(
                 "Unknown info section: {section}. Choose {}.",
@@ -97,22 +95,22 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             "section",
             Some(section),
             &SECTIONS,
-        );
+        ));
     }
     if section == Some("coverage") && args.technique.as_deref().is_none_or(str::is_empty) {
-        return Report::usage(
+        return Some(Report::usage(
             COMMAND,
             "The coverage section requires --technique",
             USAGE_MISSING_OPTION,
             "--technique",
             None,
             &[],
-        );
+        ));
     }
     if let Some(name) = &args.name
         && section != Some("vocab")
     {
-        return Report::usage(
+        return Some(Report::usage(
             COMMAND,
             format!(
                 "Only the vocab section takes a name; got {name:?} after {}",
@@ -122,10 +120,10 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             "name",
             None,
             &[],
-        );
+        ));
     }
     if let (Some(platform), Some(section)) = (&args.platform, section) {
-        return Report::usage(
+        return Some(Report::usage(
             COMMAND,
             format!(
                 "--platform filters the platform table of `info` without a section; got {platform:?} after {section:?}"
@@ -134,12 +132,17 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             "--platform",
             None,
             &[],
-        );
+        ));
     }
-    let (repo, options) = placement(cx.repo, cx.env, cx.cwd);
+    None
+}
+
+/// The workspace, its catalogue warmed in a thread when the section is the
+/// catalogue.
+fn open_workspace(section: Option<&str>, options: RootOptions) -> Result<Workspace, Box<Report>> {
     // The catalogue's ATT&CK matrix and field roles are parsed while the
     // workspace loads: both are cached for the run.
-    let opened = if crate::threads::AVAILABLE {
+    if crate::threads::AVAILABLE {
         std::thread::scope(|scope| {
             if section == Some("catalog") {
                 scope.spawn(catalogue::warm);
@@ -149,13 +152,120 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     } else {
         // Without threads (WASI) the catalogue warms after the load.
         super::open_for(COMMAND, options)
+    }
+}
+
+/// What a section adds to the document, the summary and the text body.
+struct Parts {
+    out: Object,
+    summary: Object,
+    body: Vec<Block>,
+}
+
+/// A family's section: its objects' uuids and a table of them.
+fn family_section(parts: &mut Parts, index: &Index, family: &str) {
+    let uuids = uuids(index, singular(family));
+    parts.out.insert(family.to_owned(), json(&uuids));
+    parts.body.push(if uuids.is_empty() {
+        Block::Lines(vec![Text::plain(&format!("No {family} found"))])
+    } else {
+        Block::Table(objects_table(index, family, &uuids))
+    });
+}
+
+/// The catalogue section.
+fn catalog_section(parts: &mut Parts, workspace: &Workspace, text: bool) {
+    let catalogue = catalogue::build(workspace);
+    parts.out.insert("objects".into(), json(&catalogue.objects));
+    parts.out.insert("edges".into(), json(&catalogue.edges));
+    parts.out.insert("signals".into(), json(&catalogue.signals));
+    parts.out.insert("attack".into(), json(&catalogue.attack));
+    if let Json::Object(members) = json(&catalogue.summary) {
+        for (key, value) in members {
+            parts.summary.insert(key, value);
+        }
+    }
+    if text {
+        parts.body.push(Block::Lines(catalogue_lines(&catalogue)));
+    }
+    crate::app::release(catalogue);
+}
+
+/// The coverage section: the rules that cover the technique.
+fn coverage_section(parts: &mut Parts, args: &Args, index: &Index) {
+    let technique = args.technique.clone().unwrap_or_default();
+    let found = match_technique(&technique, &rule_technique_index(index));
+    parts.out.insert("coverage".into(), json(&found));
+    let split = if found.count > 0 {
+        format!(
+            " ({} own, {} inherited)",
+            found.own.len(),
+            found.inherited.len()
+        )
+    } else {
+        String::new()
     };
-    let workspace = match opened {
+    parts.body.push(Block::Lines(vec![Text::plain(&format!(
+        "Coverage for {}: {} rule{}{split}",
+        found.technique,
+        found.count,
+        if found.count == 1 { "" } else { "s" }
+    ))]));
+    if !found.rules.is_empty() {
+        parts
+            .body
+            .push(Block::Table(objects_table(index, "rules", &found.rules)));
+    }
+}
+
+/// The vocabulary section: the list, or one vocabulary's detail (a usage
+/// error for a name that is none).
+fn vocab_section(parts: &mut Parts, args: &Args, workspace: &Workspace) -> Option<Report> {
+    let vocabularies = Vocabularies::bundled();
+    let files = data::file_vocabularies(&vocabularies, &workspace.configuration().families);
+    match &args.name {
+        None => {
+            let rows: Vec<data::VocabOverview> = files.iter().map(|v| data::overview(v)).collect();
+            parts.out.insert("vocabularies".into(), json(&rows));
+            parts.body.push(Block::Table(vocab_list_table(&rows)));
+        }
+        Some(name) => {
+            let Some(vocabulary) = files.iter().find(|v| v.field() == name) else {
+                let available: Vec<&str> = files.iter().map(|v| v.field()).collect();
+                return Some(Report::usage(
+                    COMMAND,
+                    format!(
+                        "Unknown vocabulary: {name}. Available: {}",
+                        available.join(", ")
+                    ),
+                    USAGE_INVALID_CHOICE,
+                    "name",
+                    Some(name),
+                    &available,
+                ));
+            };
+            let detail = data::detail(vocabulary);
+            parts.out.insert("vocabulary".into(), json(&detail));
+            parts
+                .body
+                .extend(vocab_detail_tables(&detail).into_iter().map(Block::Table));
+        }
+    }
+    None
+}
+
+/// Runs `opentide info`.
+pub fn run(args: &Args, cx: &Context<'_>) -> Report {
+    let section = args.section.as_deref();
+    if let Some(report) = argument_error(args, section) {
+        return report;
+    }
+    let (repo, options) = placement(cx.repo, cx.env, cx.cwd);
+    let workspace = match open_workspace(section, options) {
         Ok(workspace) => workspace,
         Err(report) => return *report,
     };
     let index = workspace.index();
-    let vocabularies = Vocabularies::bundled();
     let is_set = |name: &str| cx.env.get(name).is_some_and(|value| !value.is_empty());
     let platforms = data::platforms(
         workspace.configuration().resolved.platforms(),
@@ -180,95 +290,32 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         ("parse_error_count".into(), count_json(load_errors)),
         ("platforms".into(), json(&platforms)),
     ]);
-    let mut out = Object::new();
-    let mut summary = Object::from([
-        ("rules".into(), count_json(count("rule"))),
-        ("threats".into(), count_json(count("threat"))),
-        ("objectives".into(), count_json(count("objective"))),
-        ("load_errors".into(), count_json(load_errors)),
-    ]);
-    let mut body: Vec<Block> = Vec::new();
+    let mut parts = Parts {
+        out: Object::new(),
+        summary: Object::from([
+            ("rules".into(), count_json(count("rule"))),
+            ("threats".into(), count_json(count("threat"))),
+            ("objectives".into(), count_json(count("objective"))),
+            ("load_errors".into(), count_json(load_errors)),
+        ]),
+        body: Vec::new(),
+    };
     match section {
         Some(family @ ("rules" | "threats" | "objectives")) => {
-            let uuids = uuids(index, singular(family));
-            out.insert(family.to_owned(), json(&uuids));
-            body.push(if uuids.is_empty() {
-                Block::Lines(vec![Text::plain(&format!("No {family} found"))])
-            } else {
-                Block::Table(objects_table(index, family, &uuids))
-            });
+            family_section(&mut parts, index, family);
         }
-        Some("catalog") => {
-            let catalogue = catalogue::build(&workspace);
-            out.insert("objects".into(), json(&catalogue.objects));
-            out.insert("edges".into(), json(&catalogue.edges));
-            out.insert("signals".into(), json(&catalogue.signals));
-            out.insert("attack".into(), json(&catalogue.attack));
-            if let Json::Object(members) = json(&catalogue.summary) {
-                for (key, value) in members {
-                    summary.insert(key, value);
-                }
-            }
-            if cx.text {
-                body.push(Block::Lines(catalogue_lines(&catalogue)));
-            }
-            crate::app::release(catalogue);
-        }
-        Some("coverage") => {
-            let technique = args.technique.clone().unwrap_or_default();
-            let found = match_technique(&technique, &rule_technique_index(index));
-            out.insert("coverage".into(), json(&found));
-            let split = if found.count > 0 {
-                format!(
-                    " ({} own, {} inherited)",
-                    found.own.len(),
-                    found.inherited.len()
-                )
-            } else {
-                String::new()
-            };
-            body.push(Block::Lines(vec![Text::plain(&format!(
-                "Coverage for {}: {} rule{}{split}",
-                found.technique,
-                found.count,
-                if found.count == 1 { "" } else { "s" }
-            ))]));
-            if !found.rules.is_empty() {
-                body.push(Block::Table(objects_table(index, "rules", &found.rules)));
-            }
-        }
+        Some("catalog") => catalog_section(&mut parts, &workspace, cx.text),
+        Some("coverage") => coverage_section(&mut parts, args, index),
         Some("vocab") => {
-            let files = data::file_vocabularies(&vocabularies, &workspace.configuration().families);
-            match &args.name {
-                None => {
-                    let rows: Vec<data::VocabOverview> =
-                        files.iter().map(|v| data::overview(v)).collect();
-                    out.insert("vocabularies".into(), json(&rows));
-                    body.push(Block::Table(vocab_list_table(&rows)));
-                }
-                Some(name) => {
-                    let Some(vocabulary) = files.iter().find(|v| v.field() == name) else {
-                        let available: Vec<&str> = files.iter().map(|v| v.field()).collect();
-                        return Report::usage(
-                            COMMAND,
-                            format!(
-                                "Unknown vocabulary: {name}. Available: {}",
-                                available.join(", ")
-                            ),
-                            USAGE_INVALID_CHOICE,
-                            "name",
-                            Some(name),
-                            &available,
-                        );
-                    };
-                    let detail = data::detail(vocabulary);
-                    out.insert("vocabulary".into(), json(&detail));
-                    body.extend(vocab_detail_tables(&detail).into_iter().map(Block::Table));
-                }
+            if let Some(report) = vocab_section(&mut parts, args, &workspace) {
+                return report;
             }
         }
-        _ => body.push(Block::Lines(summary_lines(cx.version, &platforms))),
+        _ => parts
+            .body
+            .push(Block::Lines(summary_lines(cx.version, &platforms))),
     }
+    let Parts { out, summary, body } = parts;
 
     let outcome = outcome_line(
         count("rule"),

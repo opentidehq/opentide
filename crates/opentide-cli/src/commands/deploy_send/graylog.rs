@@ -3,16 +3,12 @@
 
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, Operation, TenantState,
-};
-use opentide_connectors::deploy::outcome::{Plan, RuleOutcome, keeps, settle};
+use opentide_connectors::connector::{DeployFailure, DeployRequest, Operation, TenantState};
 use opentide_connectors::tenant_codes;
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    Batch, Connection, DeployLog, Planned, Raised, RuleResult, Sender, Stops, TENANTS_AT_ONCE,
-    coded_rule_text,
+    Batch, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
 };
 
 impl Sender<'_, '_> {
@@ -118,65 +114,18 @@ impl Sender<'_, '_> {
         }
         // The version read was the tenant's opening: what follows is a rule's.
         connection.mark_opened();
-        for (rule, action) in planned {
-            connection.rule_begins();
-            if self.graylog_rule(deployer, &connection, batch, rule, &action, &state, log)? {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    /// A Graylog rule the tenant refused: what the deploy did before the
-    /// failure, then the failure; a refused re-creation is logged as the
-    /// request it stopped.
-    fn graylog_rule_failed(
-        &mut self,
-        result: &mut RuleResult,
-        rule: &opentide_compile::Rule,
-        tenant: &str,
-        error: &DeployError,
-        refused: bool,
-    ) {
-        if let Some(done) = &error.partial {
-            self.graylog_done(&rule.uuid, tenant, done);
-        }
-        let failure = &error.failure;
-        // The state's refusal is logged as the request it stopped, as before.
-        let code = if refused {
-            tenant_codes::GRAYLOG.request_failed
-        } else {
-            failure.code
-        };
-        match failure.status {
-            Some(status) => tracing::error!(
-                uuid = rule.uuid.as_str(),
-                tenant = tenant,
-                status_code = status,
-                code,
-                error = failure.message.as_str(),
-                "{}",
-                code
-            ),
-            None => tracing::error!(
-                uuid = rule.uuid.as_str(),
-                tenant = tenant,
-                code,
-                error = failure.message.as_str(),
-                detail = failure.field("detail").unwrap_or_default(),
-                "{}",
-                code
-            ),
-        }
-        // The code leads the row's error, as a rule's failure's does (#1909);
-        // a refused re-creation reads as its own message, as it does on the
-        // other platforms.
-        let text = if refused {
-            failure.message.clone()
-        } else {
-            coded_rule_text(error)
-        };
-        self.rule_error(result, &text);
+        self.run_tenant(
+            PLATFORM,
+            &tenant,
+            &connection,
+            deployer,
+            planned,
+            log,
+            false,
+            &mut |sender, _, log, (rule, action)| {
+                sender.graylog_prepare(batch, rule, action, &state, log)
+            },
+        )
     }
 
     /// The request a Graylog rule sends ([`opentide_connectors::deploy::graylog_request`]),
@@ -232,23 +181,16 @@ impl Sender<'_, '_> {
         Ok(built.request)
     }
 
-    /// One Graylog rule: compiled for the tenant's version, sent, and its
-    /// result logged. `true` when the tenant failed and the rest of its rules
-    /// are left out.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one rule's send, as the other platforms take it"
-    )]
-    fn graylog_rule(
+    /// One Graylog rule's request: compiled for the tenant's version. The rule
+    /// is reported when it has none.
+    fn graylog_prepare(
         &mut self,
-        deployer: &dyn Deployer,
-        connection: &Connection,
         batch: &Batch,
         rule: &opentide_compile::Rule,
         action: &Planned,
         state: &TenantState,
         log: &mut DeployLog<'_>,
-    ) -> Result<bool, Raised> {
+    ) -> Result<Prep, Raised> {
         const PLATFORM: &str = PlatformId::Graylog.as_str();
         // The version is read: the request carries it, and the deployer reads
         // it no more.
@@ -263,7 +205,7 @@ impl Sender<'_, '_> {
             Ok(strategy) => strategy == StatusStrategy::Disablement,
             Err(raised) => {
                 self.close(log, result, Err(raised))?;
-                return Ok(false);
+                return Ok(Prep::Next);
             }
         };
         let (operation, stored) = match &action {
@@ -272,115 +214,29 @@ impl Sender<'_, '_> {
             Planned::Update(id) => (Operation::Update, Some(id.as_str())),
             Planned::Delete(id) => (Operation::Delete, Some(id.as_str())),
         };
-        let mut request =
-            match self.graylog_request(batch, rule, action, version, operation, stored) {
-                Ok(request) => request,
-                Err(reason) => {
-                    self.rule_error(&mut result, &reason);
-                    log.finished(result);
-                    return Ok(false);
-                }
-            };
-        request = request.with_state(state.clone());
-        let refusal = self
-            .recreate_refusal(&rule.uuid, PLATFORM, &tenant)
-            .map(|refusal| DeployFailure::new(refusal.code, refusal.message));
-        if let Some(refusal) = &refusal {
-            request = request.refusing_recreate(refusal.clone());
-        }
-        let context = self.context(connection);
-        let sent = self
-            .block(async { Ok(deployer.deploy(context, &request).await) })
-            .unwrap_or_else(|error| Err(DeployError::from(error)));
-        let plan = Plan {
-            stored,
-            keeps: keeps(PlatformId::Graylog),
-            refusal: refusal.as_ref(),
+        let request = match self.graylog_request(batch, rule, action, version, operation, stored) {
+            Ok(request) => request.with_state(state.clone()),
+            Err(reason) => {
+                self.rule_error(&mut result, &reason);
+                log.finished(result);
+                return Ok(Prep::Next);
+            }
         };
-        match settle(sent, &plan) {
-            RuleOutcome::Done {
-                done,
-                state: change,
-                ..
-            } => {
-                self.graylog_done(&rule.uuid, &tenant, &done);
-                self.apply_state(&mut result, PLATFORM, &tenant, change);
-                log.finished(result);
+        let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
+        let request = match &refusal {
+            Some(refusal) => {
+                request.refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()))
             }
-            RuleOutcome::RuleFailed {
-                error,
-                state: change,
-            } => {
-                self.apply_state(&mut result, PLATFORM, &tenant, change);
-                self.graylog_rule_failed(&mut result, rule, &tenant, &error, false);
-                log.finished(result);
-            }
-            RuleOutcome::Refused {
-                error,
-                state: change,
-            } => {
-                self.apply_state(&mut result, PLATFORM, &tenant, change);
-                self.graylog_rule_failed(&mut result, rule, &tenant, &error, true);
-                log.finished(result);
-            }
-            // An interrupt stops the run, below, as the tenant's failure.
-            RuleOutcome::TenantFailed(error) | RuleOutcome::Interrupted(error) => {
-                let before_any = self.before_any_rule(connection, PLATFORM, &tenant, log);
-                let error = error.into_connector();
-                let text = error.text();
-                let code = match &error {
-                    ConnectorError::Authentication { .. } => "graylog_tenant_unauthenticated",
-                    _ => tenant_codes::GRAYLOG.unreachable,
-                };
-                self.failed = true;
-                tracing::error!(
-                    tenant = tenant.as_str(),
-                    code,
-                    error = text.as_str(),
-                    critical = true,
-                    "graylog_tenant_deployment_failed"
-                );
-                if before_any {
-                    // No write was taken yet: no rule was sent (#1701).
-                    self.unused(PLATFORM, &tenant, log, &text);
-                    return Ok(true);
-                }
-                result.fail(&text);
-                log.finished(result);
-                // An interrupt stops the run, not the tenant.
-                if self.interrupted() {
-                    return Err(Raised::new("interrupted").stopping(Stops::Run));
-                }
-                self.stop_tenant(PlatformId::Graylog.as_str(), &tenant, log);
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// What a Graylog deploy did, failed or not: its warnings, but the
-    /// version's, which the tenant warned of once; then what was done.
-    fn graylog_done(&mut self, uuid: &str, tenant: &str, done: &DeployOutcome) {
-        for warning in &done.warnings {
-            if warning.code == opentide_connectors::graylog::VERSION_VULNERABLE {
-                continue;
-            }
-            self.warned = true;
-            tracing::warn!(
-                uuid,
-                tenant,
-                detail = warning.message.as_str(),
-                "{}",
-                warning.code
-            );
-        }
-        for event in &done.events {
-            let definition_id = event
-                .fields
-                .iter()
-                .find(|(key, _)| key == "definition_id")
-                .map_or("", |(_, id)| id.as_str());
-            tracing::info!(uuid, definition_id, "{}", event.name);
-        }
+            None => request,
+        };
+        Ok(Prep::Send(Box::new(Outgoing {
+            result,
+            request,
+            stored: stored.map(str::to_owned),
+            refusal,
+            absent_on_not_found: false,
+            names_rule: false,
+            verb: "",
+        })))
     }
 }

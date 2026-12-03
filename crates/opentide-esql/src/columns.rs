@@ -143,10 +143,6 @@ fn source_columns(node: &SyntaxNode, source: &str) -> Option<Columns> {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per command, as the pipeline reads them"
-)]
 fn apply(command: &SyntaxNode, source: &str, columns: Columns) -> Option<Columns> {
     let own = parts(command);
     match command.kind() {
@@ -158,173 +154,17 @@ fn apply(command: &SyntaxNode, source: &str, columns: Columns) -> Option<Columns
         | K::DEDUP_COMMAND
         | K::FILL_NULL_COMMAND => Some(columns),
         K::KEEP_COMMAND => keep(&own, source, columns.as_deref()),
-        K::DROP_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            for pattern in name_patterns(&own, source)? {
-                let before = cols.len();
-                cols.retain(|c| !pattern.matches(c));
-                if before == cols.len() {
-                    return None;
-                }
-            }
-            Some(Some(cols))
-        }
-        K::RENAME_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            for clause in child_of(&own, K::RENAME_CLAUSE) {
-                let (old, new) = renamed(clause);
-                let old = Pattern::of(&old?, source)?.literal()?;
-                let new = Pattern::of(&new?, source)?.literal()?;
-                let mut at = cols.iter().position(|c| *c == old)?;
-                if old != new {
-                    // A column already called `new` is replaced; the renamed
-                    // one keeps the old column's place.
-                    if let Some(pos) = cols.iter().position(|c| *c == new) {
-                        cols.remove(pos);
-                        if pos < at {
-                            at -= 1;
-                        }
-                    }
-                    cols[at] = new;
-                }
-            }
-            Some(Some(cols))
-        }
-        K::EVAL_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            for field in child_of(&own, K::FIELD_ASSIGNMENT_OR_EXPRESSION) {
-                define(&mut cols, field_name(field, source, false)?);
-            }
-            Some(Some(cols))
-        }
-        K::STATS_COMMAND => {
-            let mut cols: Vec<String> = Vec::new();
-            let by = first_token(&own, &[K::BY_KW]);
-            for agg in nodes_before(&own, by) {
-                let name = match assignment(agg).name {
-                    Some(name) => qualified_of(&name, source)?,
-                    None => verbatim(agg, source)?,
-                };
-                push_unique(&mut cols, name)?;
-            }
-            for group in by.map(|by| nodes_after(&own, by)).into_iter().flatten() {
-                push_unique(&mut cols, field_name(group, source, true)?)?;
-            }
-            Some(Some(cols))
-        }
-        K::INLINE_STATS_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            let by = first_token(&own, &[K::BY_KW]);
-            if by
-                .map(|by| nodes_after(&own, by))
-                .into_iter()
-                .flatten()
-                .any(|g| assignment(g).name.is_some())
-            {
-                return None;
-            }
-            for agg in nodes_before(&own, by) {
-                define(&mut cols, qualified_of(&assignment(agg).name?, source)?);
-            }
-            Some(Some(cols))
-        }
-        K::DISSECT_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            // The input, then the pattern; the options after.
-            let pattern = nodes(&own)
-                .map(|(_, n)| n)
-                .skip(1)
-                .find(|n| n.kind() != K::COMMAND_OPTION)?;
-            for key in dissect_keys(&string_value(text_of(pattern, source))?)? {
-                define(&mut cols, key);
-            }
-            Some(Some(cols))
-        }
-        K::GROK_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            let mut names = Vec::new();
-            // The input, then the patterns.
-            for pattern in nodes(&own).map(|(_, n)| n).skip(1) {
-                names.extend(grok_names(&string_value(text_of(pattern, source))?)?);
-            }
-            // Elasticsearch adds grok columns sorted by name.
-            names.sort();
-            names.dedup();
-            for name in names {
-                define(&mut cols, name);
-            }
-            Some(Some(cols))
-        }
-        K::ENRICH_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            // The clauses follow `WITH`; the parser reads the policy before
-            // it (`processing.rs`, `enrich`).
-            let clauses: Vec<&SyntaxNode> = first_token(&own, &[K::WITH_KW])
-                .map(|with| nodes_after(&own, with).collect())
-                .unwrap_or_default();
-            if clauses.is_empty() {
-                return Some(None);
-            }
-            for clause in clauses {
-                // `new = field`, or `field`: the first name either way.
-                if clause.kind() != K::ENRICH_WITH_CLAUSE {
-                    return None;
-                }
-                let target = nodes(&parts(clause)).map(|(_, n)| n.clone()).next()?;
-                define(&mut cols, Pattern::of(&target, source)?.literal()?);
-            }
-            Some(Some(cols))
-        }
-        K::CHANGE_POINT_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            // The two names after `AS`: the type's, the p-value's. The parser
-            // reads `BY` after them (`processing.rs`, `change_point`).
-            let mut names = first_token(&own, &[K::AS_KW])
-                .map(|at| nodes_after(&own, at))
-                .into_iter()
-                .flatten();
-            let type_name = match names.next() {
-                Some(n) => qualified_of(n, source)?,
-                None => "type".to_string(),
-            };
-            let pvalue = match names.next() {
-                Some(n) => qualified_of(n, source)?,
-                None => "pvalue".to_string(),
-            };
-            define(&mut cols, type_name);
-            define(&mut cols, pvalue);
-            Some(Some(cols))
-        }
+        K::DROP_COMMAND => drop_columns(&own, source, columns),
+        K::RENAME_COMMAND => rename_columns(&own, source, columns),
+        K::EVAL_COMMAND => eval_columns(&own, source, columns),
+        K::STATS_COMMAND => stats_columns(&own, source),
+        K::INLINE_STATS_COMMAND => inline_stats_columns(&own, source, columns),
+        K::DISSECT_COMMAND => dissect_columns(&own, source, columns),
+        K::GROK_COMMAND => grok_columns(&own, source, columns),
+        K::ENRICH_COMMAND => enrich_columns(&own, source, columns),
+        K::CHANGE_POINT_COMMAND => change_point_columns(&own, source, columns),
         K::COMPLETION_COMMAND | K::RERANK_COMMAND => {
-            let Some(mut cols) = columns else {
-                return Some(None);
-            };
-            // The target: a name before `=`.
-            let eq = first_token(&own, &[K::EQ]);
-            let target = nodes_before(&own, eq.or(Some(0))).find(|n| n.kind() != K::MAP_EXPRESSION);
-            let name = match target {
-                Some(n) => qualified_of(n, source)?,
-                None if command.kind() == K::COMPLETION_COMMAND => "completion".to_string(),
-                None => "_score".to_string(),
-            };
-            define(&mut cols, name);
-            Some(Some(cols))
+            completion_columns(command, &own, source, columns)
         }
         K::JOIN_COMMAND
         | K::FORK_COMMAND
@@ -341,6 +181,199 @@ fn apply(command: &SyntaxNode, source: &str, columns: Columns) -> Option<Columns
         | K::DENSE_VECTOR_COMMAND => Some(None),
         _ => None,
     }
+}
+
+/// The columns after a `DROP_COMMAND`.
+fn drop_columns(own: &[SyntaxElement], source: &str, columns: Columns) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    for pattern in name_patterns(own, source)? {
+        let before = cols.len();
+        cols.retain(|c| !pattern.matches(c));
+        if before == cols.len() {
+            return None;
+        }
+    }
+    Some(Some(cols))
+}
+
+/// The columns after a `RENAME_COMMAND`.
+fn rename_columns(own: &[SyntaxElement], source: &str, columns: Columns) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    for clause in child_of(own, K::RENAME_CLAUSE) {
+        let (old, new) = renamed(clause);
+        let old = Pattern::of(&old?, source)?.literal()?;
+        let new = Pattern::of(&new?, source)?.literal()?;
+        let mut at = cols.iter().position(|c| *c == old)?;
+        if old != new {
+            // A column already called `new` is replaced; the renamed
+            // one keeps the old column's place.
+            if let Some(pos) = cols.iter().position(|c| *c == new) {
+                cols.remove(pos);
+                if pos < at {
+                    at -= 1;
+                }
+            }
+            cols[at] = new;
+        }
+    }
+    Some(Some(cols))
+}
+
+/// The columns after a `EVAL_COMMAND`.
+fn eval_columns(own: &[SyntaxElement], source: &str, columns: Columns) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    for field in child_of(own, K::FIELD_ASSIGNMENT_OR_EXPRESSION) {
+        define(&mut cols, field_name(field, source, false)?);
+    }
+    Some(Some(cols))
+}
+
+/// The columns after a `STATS_COMMAND`.
+fn stats_columns(own: &[SyntaxElement], source: &str) -> Option<Columns> {
+    let mut cols: Vec<String> = Vec::new();
+    let by = first_token(own, &[K::BY_KW]);
+    for agg in nodes_before(own, by) {
+        let name = match assignment(agg).name {
+            Some(name) => qualified_of(&name, source)?,
+            None => verbatim(agg, source)?,
+        };
+        push_unique(&mut cols, name)?;
+    }
+    for group in by.map(|by| nodes_after(own, by)).into_iter().flatten() {
+        push_unique(&mut cols, field_name(group, source, true)?)?;
+    }
+    Some(Some(cols))
+}
+
+/// The columns after a `INLINE_STATS_COMMAND`.
+fn inline_stats_columns(own: &[SyntaxElement], source: &str, columns: Columns) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    let by = first_token(own, &[K::BY_KW]);
+    if by
+        .map(|by| nodes_after(own, by))
+        .into_iter()
+        .flatten()
+        .any(|g| assignment(g).name.is_some())
+    {
+        return None;
+    }
+    for agg in nodes_before(own, by) {
+        define(&mut cols, qualified_of(&assignment(agg).name?, source)?);
+    }
+    Some(Some(cols))
+}
+
+/// The columns after a `DISSECT_COMMAND`.
+fn dissect_columns(own: &[SyntaxElement], source: &str, columns: Columns) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    // The input, then the pattern; the options after.
+    let pattern = nodes(own)
+        .map(|(_, n)| n)
+        .skip(1)
+        .find(|n| n.kind() != K::COMMAND_OPTION)?;
+    for key in dissect_keys(&string_value(text_of(pattern, source))?)? {
+        define(&mut cols, key);
+    }
+    Some(Some(cols))
+}
+
+/// The columns after a `GROK_COMMAND`.
+fn grok_columns(own: &[SyntaxElement], source: &str, columns: Columns) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    let mut names = Vec::new();
+    // The input, then the patterns.
+    for pattern in nodes(own).map(|(_, n)| n).skip(1) {
+        names.extend(grok_names(&string_value(text_of(pattern, source))?)?);
+    }
+    // Elasticsearch adds grok columns sorted by name.
+    names.sort();
+    names.dedup();
+    for name in names {
+        define(&mut cols, name);
+    }
+    Some(Some(cols))
+}
+
+/// The columns after a `ENRICH_COMMAND`.
+fn enrich_columns(own: &[SyntaxElement], source: &str, columns: Columns) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    // The clauses follow `WITH`; the parser reads the policy before
+    // it (`processing.rs`, `enrich`).
+    let clauses: Vec<&SyntaxNode> = first_token(own, &[K::WITH_KW])
+        .map(|with| nodes_after(own, with).collect())
+        .unwrap_or_default();
+    if clauses.is_empty() {
+        return Some(None);
+    }
+    for clause in clauses {
+        // `new = field`, or `field`: the first name either way.
+        if clause.kind() != K::ENRICH_WITH_CLAUSE {
+            return None;
+        }
+        let target = nodes(&parts(clause)).map(|(_, n)| n.clone()).next()?;
+        define(&mut cols, Pattern::of(&target, source)?.literal()?);
+    }
+    Some(Some(cols))
+}
+
+/// The columns after a `CHANGE_POINT_COMMAND`.
+fn change_point_columns(own: &[SyntaxElement], source: &str, columns: Columns) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    // The two names after `AS`: the type's, the p-value's. The parser
+    // reads `BY` after them (`processing.rs`, `change_point`).
+    let mut names = first_token(own, &[K::AS_KW])
+        .map(|at| nodes_after(own, at))
+        .into_iter()
+        .flatten();
+    let type_name = match names.next() {
+        Some(n) => qualified_of(n, source)?,
+        None => "type".to_string(),
+    };
+    let pvalue = match names.next() {
+        Some(n) => qualified_of(n, source)?,
+        None => "pvalue".to_string(),
+    };
+    define(&mut cols, type_name);
+    define(&mut cols, pvalue);
+    Some(Some(cols))
+}
+
+/// The columns after a `COMPLETION_COMMAND`.
+fn completion_columns(
+    command: &SyntaxNode,
+    own: &[SyntaxElement],
+    source: &str,
+    columns: Columns,
+) -> Option<Columns> {
+    let Some(mut cols) = columns else {
+        return Some(None);
+    };
+    // The target: a name before `=`.
+    let eq = first_token(own, &[K::EQ]);
+    let target = nodes_before(own, eq.or(Some(0))).find(|n| n.kind() != K::MAP_EXPRESSION);
+    let name = match target {
+        Some(n) => qualified_of(n, source)?,
+        None if command.kind() == K::COMPLETION_COMMAND => "completion".to_string(),
+        None => "_score".to_string(),
+    };
+    define(&mut cols, name);
+    Some(Some(cols))
 }
 
 /// Drop an existing column of that name and append it (`EVAL`, `GROK`, ...).

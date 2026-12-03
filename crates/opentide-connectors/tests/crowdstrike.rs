@@ -233,27 +233,12 @@ fn query(text: &str, limit: usize, index: &[&str], timeout: Duration) -> QueryRe
     }
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn crowdstrike_query_jobs_run_and_stop_with_the_documented_requests() {
-    let replay = replay("crowdstrike/query", &[SECRET]);
-    let (tenant, http) = tenant(
-        &replay,
-        "crowdstrike",
-        "falcon",
-        SETUP,
-        &crowdstrike::http_defaults(),
-    );
-    let registry = registry();
-    let runner = registry.get("crowdstrike").unwrap().query_runner().unwrap();
-    let cancel = CancellationToken::new();
-    let cx = TenantContext {
-        tenant: &tenant,
-        http: &http,
-        cancel: &cancel,
-    };
-    let run = |request: QueryRequest| block_on(async { runner.run(cx, &request).await }).unwrap();
+/// What a search of the run answers.
+type Run<'a> = &'a dyn Fn(
+    QueryRequest,
+) -> Result<opentide_connectors::connector::QueryOutcome, ConnectorError>;
 
+fn a_search_is_polled_until_done_and_cut_to_its_limit(run: Run<'_>) {
     // Polled until done, cut to its limit of 1.
     let first = run(query(
         "#event_simpleName=ProcessRollup2",
@@ -278,7 +263,9 @@ fn crowdstrike_query_jobs_run_and_stop_with_the_documented_requests() {
         Some("#event_simpleName=ProcessRollup2\n| head(limit=2)")
     );
     assert_eq!(first.language.as_deref(), Some("cql"));
+}
 
+fn a_search_with_its_own_head_is_sent_as_written(run: Run<'_>) {
     // Its own head, sent as written (trimmed); every event that is an object.
     let second = run(query(
         "  #event_simpleName=DnsRequest | head(limit=5)  ",
@@ -297,7 +284,9 @@ fn crowdstrike_query_jobs_run_and_stop_with_the_documented_requests() {
     assert_eq!(second.columns.len(), 6);
     assert!(!second.truncated);
     assert_eq!(second.sent, None);
+}
 
+fn searches_that_cannot_run_are_refused_or_stopped(run: Run<'_>) {
     // Outlives its timeout: stopped with a DELETE.
     let slow = run(query("x", DEFAULT_LIMIT, &["slow_view"], Duration::ZERO)).unwrap_err();
     assert!(matches!(slow, ConnectorError::QueryTimedOut { .. }));
@@ -350,6 +339,31 @@ fn crowdstrike_query_jobs_run_and_stop_with_the_documented_requests() {
             Some("got a, b".to_owned())
         )
     );
+}
+
+#[test]
+fn crowdstrike_query_jobs_run_and_stop_with_the_documented_requests() {
+    let replay = replay("crowdstrike/query", &[SECRET]);
+    let (tenant, http) = tenant(
+        &replay,
+        "crowdstrike",
+        "falcon",
+        SETUP,
+        &crowdstrike::http_defaults(),
+    );
+    let registry = registry();
+    let runner = registry.get("crowdstrike").unwrap().query_runner().unwrap();
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let run = |request: QueryRequest| block_on(async { runner.run(cx, &request).await }).unwrap();
+
+    a_search_is_polled_until_done_and_cut_to_its_limit(&run);
+    a_search_with_its_own_head_is_sent_as_written(&run);
+    searches_that_cannot_run_are_refused_or_stopped(&run);
     assert_eq!(replay.proxy.verify(), Vec::new());
     // One token (expires_in 1799 s) serves every search of the run, where
     // the recording client signed in before each.

@@ -278,7 +278,50 @@ fn with_verdict(mut result: Json, summary: Option<&Json>) -> Json {
     result
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
+/// The workspace root whose `visibility.toml` declares the datasets, read afresh
+/// on each call as lint and validate read them. A configuration file that does
+/// not parse is `config_parse`, its place in the message, not a workspace read
+/// as if it declared nothing (#1659).
+fn offline_workspace_root(context: &Context<'_>) -> Result<Option<PathBuf>, String> {
+    if context.workspace_problem.is_some() {
+        return Ok(None);
+    }
+    match super::catalog::open(context) {
+        Ok(workspace) => Ok(Some(workspace.root().to_path_buf())),
+        Err(error @ super::catalog::OpenError::ConfigParse(_)) => Err(error.to_string()),
+        Err(super::catalog::OpenError::Other { .. }) => Ok(None),
+    }
+}
+
+/// One engine finding as the tool's diagnostic object.
+fn diagnostic_json(finding: &opentide_analysis::queries::Finding) -> Json {
+    let severity = match finding.severity.as_str() {
+        "error" => "error",
+        "warning" => "warning",
+        _ => "note",
+    };
+    Json::object([
+        ("code", Json::str(&finding.code)),
+        ("severity", Json::str(severity)),
+        ("message", Json::str(&finding.message)),
+        ("line", Json::from(finding.line)),
+        ("column", Json::from(finding.column)),
+        ("end_line", Json::from(finding.end_line)),
+        ("end_column", Json::from(finding.end_column)),
+        ("suggestion", Json::opt_str(finding.suggestion.clone())),
+        (
+            "reference",
+            Json::opt_str(
+                crate::render::codeframe::engine_reference(&finding.code).map(|(_, url)| url),
+            ),
+        ),
+        (
+            "explain",
+            Json::Str(format!("opentide explain {}", finding.code)),
+        ),
+    ])
+}
+
 fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
     let QueryCheck {
         query,
@@ -301,7 +344,7 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
              the configured credentials, so ask a person first"
         ),
     );
-    let mut payload = Object::from([
+    let payload = Object::from([
         ("supported".to_owned(), Json::Bool(true)),
         ("mode".to_owned(), Json::str("offline")),
         ("platform".to_owned(), Json::str(platform)),
@@ -358,20 +401,9 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
             ),
         ));
     };
-    // The datasets visibility.toml declares, read afresh on each call as lint
-    // and validate read them.
-    // A configuration file that does not parse is `config_parse`, its place
-    // in the message, not a workspace read as if it declared nothing (#1659).
-    let root = if context.workspace_problem.is_none() {
-        match super::catalog::open(context) {
-            Ok(workspace) => Some(workspace.root().to_path_buf()),
-            Err(error @ super::catalog::OpenError::ConfigParse(_)) => {
-                return Json::Object(failed(payload, error.to_string()));
-            }
-            Err(super::catalog::OpenError::Other { .. }) => None,
-        }
-    } else {
-        None
+    let root = match offline_workspace_root(context) {
+        Ok(root) => root,
+        Err(message) => return Json::Object(failed(payload, message)),
     };
     let findings = Profiles::install(&opentide_workspace::OsFs, root.as_deref()).check_query(
         query,
@@ -380,37 +412,39 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
         (!stack.is_empty()).then_some(stack.as_str()),
         position,
     );
-    let diagnostics: Vec<Json> = findings
-        .iter()
-        .map(|finding| {
-            let severity = match finding.severity.as_str() {
-                "error" => "error",
-                "warning" => "warning",
-                _ => "note",
-            };
-            Json::object([
-                ("code", Json::str(&finding.code)),
-                ("severity", Json::str(severity)),
-                ("message", Json::str(&finding.message)),
-                ("line", Json::from(finding.line)),
-                ("column", Json::from(finding.column)),
-                ("end_line", Json::from(finding.end_line)),
-                ("end_column", Json::from(finding.end_column)),
-                ("suggestion", Json::opt_str(finding.suggestion.clone())),
-                (
-                    "reference",
-                    Json::opt_str(
-                        crate::render::codeframe::engine_reference(&finding.code)
-                            .map(|(_, url)| url),
-                    ),
-                ),
-                (
-                    "explain",
-                    Json::Str(format!("opentide explain {}", finding.code)),
-                ),
-            ])
-        })
-        .collect();
+    let diagnostics: Vec<Json> = findings.iter().map(diagnostic_json).collect();
+    offline_report(
+        OfflineReport {
+            payload,
+            language: &chosen,
+            position,
+            query,
+            platform,
+        },
+        diagnostics,
+        live_step,
+    )
+}
+
+/// What `offline` settled before it has a verdict to report.
+struct OfflineReport<'a> {
+    payload: Object,
+    language: &'a str,
+    position: opentide_analysis::QueryPosition,
+    query: &'a str,
+    platform: &'a str,
+}
+
+/// The checked query's document: the errors and warnings among the
+/// diagnostics, the verdict, and the next actions.
+fn offline_report(report: OfflineReport<'_>, diagnostics: Vec<Json>, live_step: Json) -> Json {
+    let OfflineReport {
+        mut payload,
+        language: chosen,
+        position,
+        query,
+        platform,
+    } = report;
     let of = |severity: &str| -> Vec<Json> {
         diagnostics
             .iter()
@@ -444,11 +478,11 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
         ));
     }
     // CrowdStrike and Sysdig are checked offline only: a live step would be refused.
-    if live_query_platforms().contains(&platform.as_str()) {
+    if live_query_platforms().contains(&platform) {
         actions.push(live_step);
     }
     payload.extend([
-        ("language".to_owned(), Json::str(&chosen)),
+        ("language".to_owned(), Json::str(chosen)),
         ("position".to_owned(), Json::str(position.as_str())),
         ("valid".to_owned(), Json::Bool(errors.is_empty())),
         (
@@ -475,31 +509,51 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
 
 /// `run_query`: refused without `live`, with the call that runs it; with
 /// `live`, the command line's `query` on the tenants.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 pub fn run_query(run: &QueryRun, context: &Context<'_>) -> Result<Json, String> {
+    let platform = run.platform.as_str();
+    if !query_platforms().contains(&platform) {
+        return Ok(unsupported_query_platform(platform));
+    }
+    let (command, arguments) = run_query_command(run);
+    if run.live {
+        let (Json::Object(mut result), _) = command_result(&command, context)? else {
+            return Err("command_failed: query wrote no result".into());
+        };
+        result.shift_remove("supported");
+        result.insert("supported".to_owned(), Json::Bool(true));
+        return Ok(Json::Object(result));
+    }
+    Ok(run_query_refusal(run, command, arguments))
+}
+
+/// `run_query`'s answer for a platform that cannot run queries.
+fn unsupported_query_platform(platform: &str) -> Json {
+    Json::object([
+        ("supported", Json::Bool(false)),
+        ("status", Json::str("failed")),
+        ("platform", Json::str(platform)),
+        (
+            "message",
+            Json::Str(format!("query execution not supported for {platform}")),
+        ),
+        (
+            "choices",
+            Json::Array(
+                query_platforms()
+                    .iter()
+                    .map(|name| Json::str(*name))
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+/// The command line `run_query` stands for, and the arguments of the call that
+/// runs it: every choice the agent made is kept.
+fn run_query_command(run: &QueryRun) -> (Vec<String>, Object) {
     let platform = run.platform.as_str();
     let tenants = names(&run.tenant);
     let indices = names(&run.index);
-    if !query_platforms().contains(&platform) {
-        return Ok(Json::object([
-            ("supported", Json::Bool(false)),
-            ("status", Json::str("failed")),
-            ("platform", Json::str(platform)),
-            (
-                "message",
-                Json::Str(format!("query execution not supported for {platform}")),
-            ),
-            (
-                "choices",
-                Json::Array(
-                    query_platforms()
-                        .iter()
-                        .map(|name| Json::str(*name))
-                        .collect(),
-                ),
-            ),
-        ]));
-    }
     let mut command: Vec<String> = vec!["query".into(), "--platform".into(), platform.into()];
     let mut arguments = Object::from([
         ("query".to_owned(), Json::str(&run.query)),
@@ -545,21 +599,19 @@ pub fn run_query(run: &QueryRun, context: &Context<'_>) -> Result<Json, String> 
     if run.rule.is_empty() {
         command.push(run.query.clone());
     }
-    if run.live {
-        let (Json::Object(mut result), _) = command_result(&command, context)? else {
-            return Err("command_failed: query wrote no result".into());
-        };
-        result.shift_remove("supported");
-        result.insert("supported".to_owned(), Json::Bool(true));
-        return Ok(Json::Object(result));
-    }
+    (command, arguments)
+}
+
+/// `run_query` without `live`: refused, with the call that runs it.
+fn run_query_refusal(run: &QueryRun, command: Vec<String>, arguments: Object) -> Json {
+    let platform = run.platform.as_str();
     let shown = std::iter::once("opentide".to_owned())
         .chain(std::iter::once("--json".to_owned()))
         .chain(command)
         .map(|word| quote(&word))
         .collect::<Vec<_>>()
         .join(" ");
-    Ok(Json::object([
+    Json::object([
         ("supported", Json::Bool(true)),
         ("status", Json::str("failed")),
         ("platform", Json::str(platform)),
@@ -580,7 +632,7 @@ pub fn run_query(run: &QueryRun, context: &Context<'_>) -> Result<Json, String> 
                 ),
             )]),
         ),
-    ]))
+    ])
 }
 
 #[cfg(test)]

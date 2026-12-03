@@ -112,6 +112,24 @@ fn a_strategy_is_preview_or_release_and_a_list_has_one() {
     assert_eq!(ok.tenants("splunk").len(), 1);
 }
 
+/// `--strategy` takes `PREVIEW, RELEASE` in one string; a tenant's
+/// `strategies` always has, and an empty one names none.
+#[test]
+fn a_strategy_string_may_hold_several_separated_by_commas() {
+    let head =
+        "[platforms.splunk.platform]\nenabled = true\n[[platforms.splunk.tenants]]\nname = \"a\"\n";
+    for line in [
+        "strategies = \"PREVIEW, RELEASE\"",
+        "strategies = [\"preview, Release\"]",
+        "strategies = \"\"",
+        "strategies = \"PREVIEW,\"",
+    ] {
+        load(&format!("{head}{line}\n")).unwrap_or_else(|error| panic!("{line}: {error}"));
+    }
+    let (_, key) = refused(&format!("{head}strategies = \"PREVIEW, STAGING\"\n"));
+    assert_eq!(key, "tenants.0.strategies");
+}
+
 #[test]
 fn one_strategy_as_a_string_is_kept_as_written() {
     let config = load(

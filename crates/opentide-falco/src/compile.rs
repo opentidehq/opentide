@@ -521,172 +521,212 @@ fn class_parse<'c>(
     class: &str,
     full: &str,
 ) -> ClassParse<'c> {
-    let generic = || match longest_prefix(fields, full) {
-        Some(f) => ClassParse::Len(f.name.len(), f, None),
-        None => ClassParse::NoMatch,
+    let scan = ClassScan {
+        catalog,
+        fields,
+        full,
     };
-    let starts = |s: &str| full.starts_with(s);
-    let after = |name: &str| full.as_bytes().get(name.len()).copied();
-    // `full` starts with the field name being read, ASCII, and every offset
-    // below is past it (and past the ASCII byte `after` reads), or a `]`'s.
-    let from = |start: usize, end: usize| crate::cut(full, start, end);
-    let named = |name: &str| field_named(fields, name);
     match class {
-        "event" => {
-            let event_arg = |name: &str, raw: bool| -> ClassParse<'c> {
-                let Some(field) = named(name) else {
-                    return ClassParse::NoMatch;
-                };
-                match after(name) {
-                    Some(b'[') => {
-                        if raw {
-                            return ClassParse::Throw(
-                                "evt.arg fields must be expressed explicitly".into(),
-                            );
-                        }
-                        let end = full.find(']').unwrap_or(full.len());
-                        let num = from(name.len() + 1, end.max(name.len() + 1));
-                        if name == "evt.around" {
-                            if !scanf_int(num) {
-                                return ClassParse::Throw(format!("{num} is not a valid number"));
-                            }
-                        } else if !scanf_int(num) {
-                            return ClassParse::Throw(format!("{num} is not a valid number"));
-                        }
-                        ClassParse::Len((end + 1).min(full.len() + 1), field, None)
-                    }
-                    Some(b'.') => {
-                        if name == "evt.around" {
-                            return ClassParse::Throw("wrong syntax for evt.around".into());
-                        }
-                        let rest = from(name.len() + 1, full.len());
-                        match longest_param(catalog, rest) {
-                            Some(p) => ClassParse::Len(
-                                name.len() + p.name.len() + 1,
-                                field,
-                                raw.then(|| p.param_type.clone()),
-                            ),
-                            None => ClassParse::Throw(format!("unknown event argument {rest}")),
-                        }
-                    }
-                    _ => ClassParse::Throw(format!("filter syntax error: {full}")),
-                }
-            };
-            if starts("evt.arg") && !starts("evt.args") {
-                return event_arg("evt.arg", false);
-            }
-            if starts("evt.rawarg") {
-                return event_arg("evt.rawarg", true);
-            }
-            if starts("evt.around") {
-                return event_arg("evt.around", false);
-            }
-            if starts("evt.abspath") {
-                let Some(field) = named("evt.abspath") else {
-                    return ClassParse::NoMatch;
-                };
-                let len = if starts("evt.abspath.src") || starts("evt.abspath.dst") {
-                    15
-                } else {
-                    11
-                };
-                return ClassParse::Len(len, field, None);
-            }
-            if starts("evt.type.is") {
-                let Some(field) = named("evt.type.is") else {
-                    return ClassParse::NoMatch;
-                };
-                if after("evt.type.is") != Some(b'.') {
-                    return ClassParse::Throw(format!("filter syntax error: {full}"));
-                }
-                let itype = from("evt.type.is.".len(), full.len());
-                let known = (!itype.is_empty() && itype.bytes().all(|b| b.is_ascii_digit()))
-                    || catalog.event(itype).is_some();
-                return ClassParse::Len(if known { full.len() } else { 0 }, field, None);
-            }
-            generic()
+        "event" => scan.event(),
+        "thread" => scan.thread(),
+        "fd" => scan.fd(),
+        _ if fields.first().is_some_and(|f| f.origin == "plugin") => plugin_parse(fields, full),
+        _ => scan.generic(),
+    }
+}
+
+/// The text `class_parse` reads a field name from, and the class's fields.
+struct ClassScan<'c, 'f, 's> {
+    catalog: &'c Catalog,
+    fields: ClassFields<'c, 'f>,
+    full: &'s str,
+}
+
+impl<'c> ClassScan<'c, '_, '_> {
+    fn generic(&self) -> ClassParse<'c> {
+        match longest_prefix(self.fields, self.full) {
+            Some(f) => ClassParse::Len(f.name.len(), f, None),
+            None => ClassParse::NoMatch,
         }
-        "thread" => {
-            const INDEXED: &[&str] = &[
-                "proc.apid",
-                "proc.aname",
-                "proc.aexepath",
-                "proc.aexe",
-                "proc.acmdline",
-                "proc.aargs",
-            ];
-            let indexed_arg = |name: &str| -> ClassParse<'c> {
-                let Some(field) = named(name) else {
-                    return ClassParse::NoMatch;
-                };
-                if after(name) == Some(b'[')
-                    && let Some(end) = full.find(']')
-                    && scanf_int(from(name.len() + 1, end))
-                {
-                    return ClassParse::Len(end + 1, field, None);
+    }
+
+    fn starts(&self, s: &str) -> bool {
+        self.full.starts_with(s)
+    }
+
+    fn after(&self, name: &str) -> Option<u8> {
+        self.full.as_bytes().get(name.len()).copied()
+    }
+
+    /// `full` starts with the field name being read, ASCII, and every offset
+    /// below is past it (and past the ASCII byte `after` reads), or a `]`'s.
+    fn from(&self, start: usize, end: usize) -> &str {
+        crate::cut(self.full, start, end)
+    }
+
+    fn named(&self, name: &str) -> Option<&'c Field> {
+        field_named(self.fields, name)
+    }
+
+    /// `evt.arg[n]`, `evt.rawarg.name` and `evt.around[n]`.
+    fn event_arg(&self, name: &str, raw: bool) -> ClassParse<'c> {
+        let full = self.full;
+        let Some(field) = self.named(name) else {
+            return ClassParse::NoMatch;
+        };
+        match self.after(name) {
+            Some(b'[') => {
+                if raw {
+                    return ClassParse::Throw("evt.arg fields must be expressed explicitly".into());
                 }
-                ClassParse::Len(name.len(), field, None)
-            };
-            if starts("arg") {
-                return ClassParse::Throw(
-                    "filter error: proc.arg filter not implemented yet".into(),
-                );
-            }
-            for name in INDEXED {
-                if starts(name) {
-                    return indexed_arg(name);
-                }
-            }
-            for name in ["proc.env", "proc.args", "proc.aenv"] {
-                if starts(name) {
-                    if name == "proc.args" {
-                        return indexed_arg(name);
-                    }
-                    let Some(field) = named(name) else {
-                        return ClassParse::NoMatch;
-                    };
-                    if after(name) == Some(b'[')
-                        && let Some(end) = from(name.len(), full.len()).find(']')
-                    {
-                        return ClassParse::Len(name.len() + end + 1, field, None);
-                    }
-                    return ClassParse::Len(name.len(), field, None);
-                }
-            }
-            if starts("thread.cgroup") && !starts("thread.cgroups") {
-                let Some(field) = named("thread.cgroup") else {
-                    return ClassParse::NoMatch;
-                };
-                if after("thread.cgroup") != Some(b'.') {
-                    return ClassParse::Throw(format!("filter syntax error: {full}"));
-                }
-                let n = from("thread.cgroup.".len(), full.len())
-                    .bytes()
-                    .take_while(|b| b.is_ascii_alphabetic() || *b == b'_')
-                    .count();
-                return ClassParse::Len(14 + n, field, None);
-            }
-            generic()
-        }
-        "fd" => {
-            if starts("fd.types") {
-                let Some(field) = named("fd.types") else {
-                    return ClassParse::NoMatch;
-                };
-                if after("fd.types") == Some(b'[') {
-                    let end = full.find(']').unwrap_or(full.len());
-                    let num = from("fd.types[".len(), end.max("fd.types[".len()));
+                let end = full.find(']').unwrap_or(full.len());
+                let num = self.from(name.len() + 1, end.max(name.len() + 1));
+                if name == "evt.around" {
                     if !scanf_int(num) {
                         return ClassParse::Throw(format!("{num} is not a valid number"));
                     }
-                    return ClassParse::Len(end + 1, field, None);
+                } else if !scanf_int(num) {
+                    return ClassParse::Throw(format!("{num} is not a valid number"));
                 }
-                return ClassParse::Len(8, field, None);
+                ClassParse::Len((end + 1).min(full.len() + 1), field, None)
             }
-            generic()
+            Some(b'.') => {
+                if name == "evt.around" {
+                    return ClassParse::Throw("wrong syntax for evt.around".into());
+                }
+                let rest = self.from(name.len() + 1, full.len());
+                match longest_param(self.catalog, rest) {
+                    Some(p) => ClassParse::Len(
+                        name.len() + p.name.len() + 1,
+                        field,
+                        raw.then(|| p.param_type.clone()),
+                    ),
+                    None => ClassParse::Throw(format!("unknown event argument {rest}")),
+                }
+            }
+            _ => ClassParse::Throw(format!("filter syntax error: {full}")),
         }
-        _ if fields.first().is_some_and(|f| f.origin == "plugin") => plugin_parse(fields, full),
-        _ => generic(),
+    }
+
+    fn event(&self) -> ClassParse<'c> {
+        let full = self.full;
+        if self.starts("evt.arg") && !self.starts("evt.args") {
+            return self.event_arg("evt.arg", false);
+        }
+        if self.starts("evt.rawarg") {
+            return self.event_arg("evt.rawarg", true);
+        }
+        if self.starts("evt.around") {
+            return self.event_arg("evt.around", false);
+        }
+        if self.starts("evt.abspath") {
+            let Some(field) = self.named("evt.abspath") else {
+                return ClassParse::NoMatch;
+            };
+            let len = if self.starts("evt.abspath.src") || self.starts("evt.abspath.dst") {
+                15
+            } else {
+                11
+            };
+            return ClassParse::Len(len, field, None);
+        }
+        if self.starts("evt.type.is") {
+            let Some(field) = self.named("evt.type.is") else {
+                return ClassParse::NoMatch;
+            };
+            if self.after("evt.type.is") != Some(b'.') {
+                return ClassParse::Throw(format!("filter syntax error: {full}"));
+            }
+            let itype = self.from("evt.type.is.".len(), full.len());
+            let known = (!itype.is_empty() && itype.bytes().all(|b| b.is_ascii_digit()))
+                || self.catalog.event(itype).is_some();
+            return ClassParse::Len(if known { full.len() } else { 0 }, field, None);
+        }
+        self.generic()
+    }
+
+    /// `proc.apid[n]` and the other indexed ancestor fields.
+    fn indexed_arg(&self, name: &str) -> ClassParse<'c> {
+        let Some(field) = self.named(name) else {
+            return ClassParse::NoMatch;
+        };
+        if self.after(name) == Some(b'[')
+            && let Some(end) = self.full.find(']')
+            && scanf_int(self.from(name.len() + 1, end))
+        {
+            return ClassParse::Len(end + 1, field, None);
+        }
+        ClassParse::Len(name.len(), field, None)
+    }
+
+    fn thread(&self) -> ClassParse<'c> {
+        const INDEXED: &[&str] = &[
+            "proc.apid",
+            "proc.aname",
+            "proc.aexepath",
+            "proc.aexe",
+            "proc.acmdline",
+            "proc.aargs",
+        ];
+        let full = self.full;
+        if self.starts("arg") {
+            return ClassParse::Throw("filter error: proc.arg filter not implemented yet".into());
+        }
+        for name in INDEXED {
+            if self.starts(name) {
+                return self.indexed_arg(name);
+            }
+        }
+        for name in ["proc.env", "proc.args", "proc.aenv"] {
+            if self.starts(name) {
+                if name == "proc.args" {
+                    return self.indexed_arg(name);
+                }
+                let Some(field) = self.named(name) else {
+                    return ClassParse::NoMatch;
+                };
+                if self.after(name) == Some(b'[')
+                    && let Some(end) = self.from(name.len(), full.len()).find(']')
+                {
+                    return ClassParse::Len(name.len() + end + 1, field, None);
+                }
+                return ClassParse::Len(name.len(), field, None);
+            }
+        }
+        if self.starts("thread.cgroup") && !self.starts("thread.cgroups") {
+            let Some(field) = self.named("thread.cgroup") else {
+                return ClassParse::NoMatch;
+            };
+            if self.after("thread.cgroup") != Some(b'.') {
+                return ClassParse::Throw(format!("filter syntax error: {full}"));
+            }
+            let n = self
+                .from("thread.cgroup.".len(), full.len())
+                .bytes()
+                .take_while(|b| b.is_ascii_alphabetic() || *b == b'_')
+                .count();
+            return ClassParse::Len(14 + n, field, None);
+        }
+        self.generic()
+    }
+
+    fn fd(&self) -> ClassParse<'c> {
+        let full = self.full;
+        if self.starts("fd.types") {
+            let Some(field) = self.named("fd.types") else {
+                return ClassParse::NoMatch;
+            };
+            if self.after("fd.types") == Some(b'[') {
+                let end = full.find(']').unwrap_or(full.len());
+                let num = self.from("fd.types[".len(), end.max("fd.types[".len()));
+                if !scanf_int(num) {
+                    return ClassParse::Throw(format!("{num} is not a valid number"));
+                }
+                return ClassParse::Len(end + 1, field, None);
+            }
+            return ClassParse::Len(8, field, None);
+        }
+        self.generic()
     }
 }
 
@@ -898,56 +938,66 @@ impl<'c> Compiler<'c> {
 
     fn right_side(&mut self, check: &Check, op: &str, right: &Expr) {
         if let Expr::Transformer { .. } | Expr::Field { .. } = right {
-            let Some(rhs) = self.extract(right) else {
-                return;
-            };
-            let span = right.span();
-            let (base, _) = split_op(op);
-            if matches!(base, "pmatch" | "regex") {
-                self.error(
-                    codes::FALCO_RHS_FIELD,
-                    format!("operator '{base}' doesn't support right-hand side fields"),
-                    span,
-                );
-            } else if NET_TYPES.contains(&check.ty.name.as_str()) {
-                self.error(
-                    codes::FALCO_RHS_FIELD,
-                    "field type 'IPNET' doesn't support right-hand side fields",
-                    span,
-                );
-            } else if check.no_rhs {
-                self.error(
-                    codes::FALCO_RHS_FIELD,
-                    format!(
-                        "field '{}' doesn't support right-hand side fields",
-                        check.field.as_deref().unwrap_or("NA")
-                    ),
-                    span,
-                );
-            } else if rhs.no_rhs {
-                self.error(
-                    codes::FALCO_RHS_FIELD,
-                    format!(
-                        "field '{}' can't be used as a right-hand side field",
-                        rhs.field.as_deref().unwrap_or("NA")
-                    ),
-                    span,
-                );
-            } else if check.ty != rhs.ty {
-                self.error(
-                    codes::FALCO_RHS_FIELD,
-                    format!(
-                        "field '{}' has type '{}' while the right-hand side field '{}' has incompatible type '{}'",
-                        check.field.as_deref().unwrap_or("NA"),
-                        describe(&check.ty),
-                        rhs.field.as_deref().unwrap_or("NA"),
-                        describe(&rhs.ty)
-                    ),
-                    span,
-                );
-            }
+            self.right_field(check, op, right);
             return;
         }
+        self.right_values(check, op, right);
+    }
+
+    /// A field or a transformer on the right of a comparison.
+    fn right_field(&mut self, check: &Check, op: &str, right: &Expr) {
+        let Some(rhs) = self.extract(right) else {
+            return;
+        };
+        let span = right.span();
+        let (base, _) = split_op(op);
+        if matches!(base, "pmatch" | "regex") {
+            self.error(
+                codes::FALCO_RHS_FIELD,
+                format!("operator '{base}' doesn't support right-hand side fields"),
+                span,
+            );
+        } else if NET_TYPES.contains(&check.ty.name.as_str()) {
+            self.error(
+                codes::FALCO_RHS_FIELD,
+                "field type 'IPNET' doesn't support right-hand side fields",
+                span,
+            );
+        } else if check.no_rhs {
+            self.error(
+                codes::FALCO_RHS_FIELD,
+                format!(
+                    "field '{}' doesn't support right-hand side fields",
+                    check.field.as_deref().unwrap_or("NA")
+                ),
+                span,
+            );
+        } else if rhs.no_rhs {
+            self.error(
+                codes::FALCO_RHS_FIELD,
+                format!(
+                    "field '{}' can't be used as a right-hand side field",
+                    rhs.field.as_deref().unwrap_or("NA")
+                ),
+                span,
+            );
+        } else if check.ty != rhs.ty {
+            self.error(
+                codes::FALCO_RHS_FIELD,
+                format!(
+                    "field '{}' has type '{}' while the right-hand side field '{}' has incompatible type '{}'",
+                    check.field.as_deref().unwrap_or("NA"),
+                    describe(&check.ty),
+                    rhs.field.as_deref().unwrap_or("NA"),
+                    describe(&rhs.ty)
+                ),
+                span,
+            );
+        }
+    }
+
+    /// The values on the right of a comparison.
+    fn right_values(&mut self, check: &Check, op: &str, right: &Expr) {
         let values: Vec<(String, Span)> = match right {
             Expr::Value(v, s) => vec![(v.clone(), *s)],
             Expr::List(values, _) => values.clone(),
@@ -1192,110 +1242,11 @@ impl<'c> Compiler<'c> {
             return args.pop();
         }
         if args.len() == 1 {
-            if arg.is_some() {
-                self.error(
-                    codes::FALCO_TRANSFORMER,
-                    format!("filter error: transformer '{name}' does not support field arguments"),
-                    span,
-                );
-                return None;
-            }
-            let mut check = args.pop()?;
-            if !matches!(name, "toupper" | "tolower" | "b64" | "basename" | "len") {
-                self.error(
-                    codes::FALCO_TRANSFORMER,
-                    format!(
-                        "unknown field transfomer '{name}': `{name}()` takes more than one argument"
-                    ),
-                    span,
-                );
-                return None;
-            }
-            if check.no_transformer {
-                self.error(
-                    codes::FALCO_TRANSFORMER,
-                    format!(
-                        "field '{}' does not support transformers",
-                        check.field.as_deref().unwrap_or("NA")
-                    ),
-                    span,
-                );
-                return None;
-            }
-            let t = check.ty.name.as_str();
-            let new = match name {
-                "tolower" | "toupper" | "basename" if STRING_TYPES.contains(&t) => {
-                    Some(check.ty.clone())
-                }
-                "b64" if matches!(t, "CHARBUF" | "BYTEBUF") => Some(check.ty.clone()),
-                "len" if check.ty.list => Some(Ty::new("UINT64", false)),
-                "len" if matches!(t, "CHARBUF" | "BYTEBUF" | "FSPATH" | "FSRELPATH") => {
-                    Some(Ty::new("UINT64", false))
-                }
-                _ => None,
-            };
-            let Some(ty) = new else {
-                self.error(
-                    codes::FALCO_TRANSFORMER,
-                    format!(
-                        "can't add field transformer: type '{}' is not supported by '{name}' transformer applied on {}field '{}'",
-                        check.ty.name,
-                        if check.ty.list { "list " } else { "" },
-                        check.field.as_deref().unwrap_or("NA")
-                    ),
-                    span,
-                );
-                return None;
-            };
-            check.ty = ty;
-            check.plain = None;
-            return Some(check);
+            return self.unary_transformer(name, arg, span, args.pop()?);
         }
         // Multivalue transformers read their arguments' untransformed types.
         let types: Vec<&Ty> = args.iter().map(|a| &a.original).collect();
-        let problem = match name {
-            "join" => {
-                if types.len() != 2 {
-                    Some("join() requires exactly 2 arguments: separator and list")
-                } else if types[0].list {
-                    Some("join() first argument (separator) must be a single value, not a list")
-                } else if !types[1].list {
-                    Some("join() second argument must be a list")
-                } else if arg.is_some() {
-                    Some("transformer 'join' does not support field arguments")
-                } else {
-                    None
-                }
-            }
-            "concat" => {
-                if types.len() < 2 {
-                    Some("concat() requires at least 2 arguments")
-                } else if types.iter().any(|t| t.name != "CHARBUF" || t.list) {
-                    Some("concat() arguments must be strings")
-                } else if arg.is_some() {
-                    Some("transformer 'concat' does not support field arguments")
-                } else {
-                    None
-                }
-            }
-            "getopt" => {
-                if types.len() != 2 {
-                    Some("getopt() requires exactly 2 arguments: args list and optstring")
-                } else if !types[0].list {
-                    Some("getopt() first argument must be a list")
-                } else if types[1].list {
-                    Some("getopt() second argument (optstring) must be a single value")
-                } else if types[0].name != "CHARBUF" || types[1].name != "CHARBUF" {
-                    Some("getopt() arguments must be strings")
-                } else if arg.is_some_and(|a| a.len() != 1) {
-                    Some("getopt() field argument must be a single option character")
-                } else {
-                    None
-                }
-            }
-            _ => Some("unknown multivalue transformer"),
-        };
-        if let Some(message) = problem {
+        if let Some(message) = multivalue_problem(name, arg, &types) {
             self.error(codes::FALCO_TRANSFORMER, message, span);
             return None;
         }
@@ -1308,6 +1259,120 @@ impl<'c> Compiler<'c> {
             field: None,
             plain: None,
         })
+    }
+
+    /// A transformer applied to the one argument `check`.
+    fn unary_transformer(
+        &mut self,
+        name: &str,
+        arg: Option<&str>,
+        span: Span,
+        mut check: Check,
+    ) -> Option<Check> {
+        if arg.is_some() {
+            self.error(
+                codes::FALCO_TRANSFORMER,
+                format!("filter error: transformer '{name}' does not support field arguments"),
+                span,
+            );
+            return None;
+        }
+        if !matches!(name, "toupper" | "tolower" | "b64" | "basename" | "len") {
+            self.error(
+                codes::FALCO_TRANSFORMER,
+                format!(
+                    "unknown field transfomer '{name}': `{name}()` takes more than one argument"
+                ),
+                span,
+            );
+            return None;
+        }
+        if check.no_transformer {
+            self.error(
+                codes::FALCO_TRANSFORMER,
+                format!(
+                    "field '{}' does not support transformers",
+                    check.field.as_deref().unwrap_or("NA")
+                ),
+                span,
+            );
+            return None;
+        }
+        let t = check.ty.name.as_str();
+        let new = match name {
+            "tolower" | "toupper" | "basename" if STRING_TYPES.contains(&t) => {
+                Some(check.ty.clone())
+            }
+            "b64" if matches!(t, "CHARBUF" | "BYTEBUF") => Some(check.ty.clone()),
+            "len" if check.ty.list => Some(Ty::new("UINT64", false)),
+            "len" if matches!(t, "CHARBUF" | "BYTEBUF" | "FSPATH" | "FSRELPATH") => {
+                Some(Ty::new("UINT64", false))
+            }
+            _ => None,
+        };
+        let Some(ty) = new else {
+            self.error(
+                codes::FALCO_TRANSFORMER,
+                format!(
+                    "can't add field transformer: type '{}' is not supported by '{name}' transformer applied on {}field '{}'",
+                    check.ty.name,
+                    if check.ty.list { "list " } else { "" },
+                    check.field.as_deref().unwrap_or("NA")
+                ),
+                span,
+            );
+            return None;
+        };
+        check.ty = ty;
+        check.plain = None;
+        Some(check)
+    }
+}
+
+/// Why a transformer of several arguments (`types`, untransformed) cannot be
+/// applied, if it cannot.
+fn multivalue_problem(name: &str, arg: Option<&str>, types: &[&Ty]) -> Option<&'static str> {
+    match name {
+        "join" => {
+            if types.len() != 2 {
+                Some("join() requires exactly 2 arguments: separator and list")
+            } else if types[0].list {
+                Some("join() first argument (separator) must be a single value, not a list")
+            } else if !types[1].list {
+                Some("join() second argument must be a list")
+            } else if arg.is_some() {
+                Some("transformer 'join' does not support field arguments")
+            } else {
+                None
+            }
+        }
+        "concat" => {
+            if types.len() < 2 {
+                Some("concat() requires at least 2 arguments")
+            } else if types.iter().any(|t| t.name != "CHARBUF" || t.list) {
+                Some("concat() arguments must be strings")
+            } else if arg.is_some() {
+                Some("transformer 'concat' does not support field arguments")
+            } else {
+                None
+            }
+        }
+        "getopt" => {
+            if types.len() != 2 {
+                Some("getopt() requires exactly 2 arguments: args list and optstring")
+            } else if !types[0].list {
+                Some("getopt() first argument must be a list")
+            } else if types[1].list {
+                Some("getopt() second argument (optstring) must be a single value")
+            } else if types[0].name != "CHARBUF" || types[1].name != "CHARBUF" {
+                Some("getopt() arguments must be strings")
+            } else if arg.is_some_and(|a| a.len() != 1) {
+                Some("getopt() field argument must be a single option character")
+            } else {
+                None
+            }
+        }
+        _ => Some("unknown multivalue transformer"),
     }
 }
 

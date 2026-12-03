@@ -380,11 +380,6 @@ fn config_path(fs: &dyn FileSystem, workspace: &Workspace, platform: &str) -> St
 
 /// Runs a dry run. `changed` answers the rule files the run changed;
 /// `is_set` whether an environment variable is set.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the dry run's outcome built key by key in the payload's order; each step that \
-              computes is a helper (#1959)"
-)]
 pub fn run(
     workspace: &Workspace,
     owned: &Owned,
@@ -392,7 +387,6 @@ pub fn run(
     changed: ChangedScope<'_>,
     is_set: &dyn Fn(&str) -> bool,
 ) -> Outcome {
-    let fs = workspace.fs().as_ref();
     let runs = match run_strategies(request, owned) {
         Ok(runs) => runs,
         Err(outcome) => return *outcome,
@@ -407,26 +401,231 @@ pub fn run(
         };
     // The commits changed no rule file: say so, rather than blame a status.
     let unchanged = reads_changes && scope.files.is_empty() && scope.nested.is_empty();
+    let selection = select_rules(
+        workspace,
+        owned,
+        request,
+        &runs,
+        (&scope, no_commits),
+        (&folder, selecting),
+    );
+    let selection = match selection {
+        Ok(selection) => selection,
+        Err(outcome) => return *outcome,
+    };
+    let config = &owned.config;
+    let run_names: Vec<String> = runs.iter().map(|run| run.name().to_owned()).collect();
+    let mut warnings = selection.warnings.clone();
+    let failed_before = !selection.refused.is_empty();
+    let deployment = match narrowed_deployment(&selection, request) {
+        Ok(deployment) => deployment,
+        Err(empty) => {
+            let (message, field) = match empty {
+                Empty::Platform(platform) => (
+                    if unchanged {
+                        NO_RULE_FILE_CHANGED
+                    } else {
+                        "No rules to deploy for this platform"
+                    },
+                    ("platform", Json::from(platform.as_str())),
+                ),
+                Empty::Strategies => (
+                    if unchanged {
+                        NO_RULE_FILE_CHANGED
+                    } else {
+                        NO_RULES_MATCHED
+                    },
+                    ("strategies", Json::from(run_names.clone())),
+                ),
+            };
+            return nothing(
+                message,
+                failed_before,
+                Some(field),
+                &selection,
+                &mut warnings,
+                &runs,
+                &owned.statuses,
+                workspace,
+                config,
+                is_set,
+                &request.cwd,
+            );
+        }
+    };
+    let plan_run = PlanRun {
+        workspace,
+        owned,
+        request,
+        runs: &runs,
+        selection: &selection,
+        selecting,
+        failed_before,
+    };
+    plan_outcome(&plan_run, deployment, warnings, is_set)
+}
+
+/// What the plan of a run reads.
+struct PlanRun<'a> {
+    workspace: &'a Workspace,
+    owned: &'a Owned,
+    request: &'a Request,
+    runs: &'a RunStrategies,
+    selection: &'a plan::Selection,
+    selecting: bool,
+    failed_before: bool,
+}
+
+/// The outcome of a run with rules to plan: what each platform's rules
+/// preview as, on which tenants.
+fn plan_outcome(
+    run: &PlanRun<'_>,
+    deployment: IndexMap<String, Vec<String>>,
+    mut warnings: Vec<String>,
+    is_set: &dyn Fn(&str) -> bool,
+) -> Outcome {
+    let PlanRun {
+        workspace,
+        owned,
+        request,
+        runs,
+        selection,
+        selecting,
+        failed_before,
+    } = *run;
+    let config = &owned.config;
+    let run_names: Vec<String> = runs.iter().map(|run| run.name().to_owned()).collect();
+    let plan_payload: Object = deployment
+        .iter()
+        .map(|(platform, uuids)| (platform.clone(), Json::from(uuids.clone())))
+        .collect();
+    let tenantless = tenantless_report(workspace, config, &deployment);
+    let (targets, unrouted) = route(
+        workspace,
+        owned,
+        config,
+        &deployment,
+        &tenantless.platforms,
+        runs,
+        request.wide,
+    );
+    let mut planned = planned_changes(workspace, owned, &deployment, &targets);
+    let tenant_count: usize = targets.values().map(IndexMap::len).sum();
+    let Previews {
+        payloads,
+        deployed,
+        failing,
+        diagnostics,
+    } = preview_deployment(
+        workspace,
+        owned,
+        &deployment,
+        &targets,
+        &tenantless.platforms,
+    );
+    mark_failing(&mut planned, &failing);
+    let failed = failed_before || !diagnostics.is_empty();
+    let mut payload = base_payload(failed, &planned, deployed, plan_payload, diagnostics);
+    let mut own_warnings = tenantless_warnings(workspace, &tenantless.platforms);
+    own_warnings.extend(unrouted_warnings(workspace, &unrouted));
+    if !unrouted.is_empty() {
+        payload.insert("unrouted".into(), unrouted_json(&unrouted));
+    }
+    if !own_warnings.is_empty() {
+        payload.insert("warnings".into(), own_warnings.clone().into());
+    }
+    payload.insert("strategies".into(), run_names.into());
+    payload.insert("payloads".into(), Json::Object(payloads));
+    payload.insert("tenants".into(), tenants_json(&targets));
+    if !tenantless.missing.is_empty() {
+        payload.insert("missing_tenants".into(), Json::Object(tenantless.missing));
+        payload.insert("advice".into(), tenantless.advice.into());
+    }
+    let mut outcome = Outcome {
+        payload,
+        exit_code: i32::from(failed),
+        summary: Some(plan::summary(&planned, deployment.len(), tenant_count)),
+        outcome_kind: Some("plan"),
+        outcome_line: None,
+        usage: None,
+    };
+    finish(
+        &mut outcome,
+        selecting,
+        &mut warnings,
+        &mut own_warnings,
+        selection,
+        runs,
+        &owned.statuses,
+        workspace,
+        config,
+        &tenant_pairs(&targets),
+        is_set,
+        &request.cwd,
+    );
+    note_splunk_renames(&planned, &mut outcome);
+    outcome
+}
+
+/// Why a run has nothing to deploy.
+enum Empty {
+    /// `--platform` names a platform none of the selected rules is on.
+    Platform(String),
+    /// No platform has a rule.
+    Strategies,
+}
+
+/// The selection's platforms, narrowed to the one `--platform` names.
+fn narrowed_deployment(
+    selection: &plan::Selection,
+    request: &Request,
+) -> Result<IndexMap<String, Vec<String>>, Empty> {
+    let mut deployment = selection.platforms.clone();
+    if let Some(platform) = &request.platform {
+        match deployment.shift_remove(platform) {
+            Some(uuids) => {
+                deployment = IndexMap::from([(platform.clone(), uuids)]);
+            }
+            None => return Err(Empty::Platform(platform.clone())),
+        }
+    }
+    if deployment.is_empty() {
+        return Err(Empty::Strategies);
+    }
+    Ok(deployment)
+}
+
+/// The rules the run selects from `scope`, or the outcome of a plan that
+/// failed: a rule file that cannot be read, or a selection that fails.
+fn select_rules(
+    workspace: &Workspace,
+    owned: &Owned,
+    request: &Request,
+    runs: &RunStrategies,
+    (scope, no_commits): (&Scope, Option<String>),
+    (folder, selecting): (&str, bool),
+) -> Result<plan::Selection, Box<Outcome>> {
+    let fs = workspace.fs().as_ref();
     let enabled = plan::enabled_with(&owned.config, &request.plugins);
     let read = |path: &Path| plan::read_object_file(fs, path);
     let keep_deprecated = request.keep_deprecated.unwrap_or(!request.all);
     let selection = plan::select(
         &owned.statuses,
-        &scope,
+        scope,
         &read,
         &SelectOptions {
-            runs: &runs,
+            runs,
             wide: request.wide,
             keep_deprecated,
             enabled: &enabled,
-            folder: &folder,
+            folder,
             log: false,
         },
     );
     let mut selection = match selection {
         Ok(selection) => selection,
         Err(PlanError::ObjectFile { path, problem }) => {
-            return object_file_failed(workspace, &path, &problem);
+            return Err(Box::new(object_file_failed(workspace, &path, &problem)));
         }
         Err(PlanError::Failed(message)) => {
             let mut outcome = Outcome::failed(message, 1);
@@ -436,7 +635,7 @@ pub fn run(
             }
             let mut warnings: Vec<String> = no_commits.into_iter().collect();
             if !scope.nested.is_empty() {
-                warnings.push(plan::nested_warning(&scope.nested, &folder));
+                warnings.push(plan::nested_warning(&scope.nested, folder));
             }
             finish_failure(
                 &mut outcome,
@@ -445,7 +644,7 @@ pub fn run(
                 &mut warnings,
                 &mut Vec::new(),
             );
-            return outcome;
+            return Err(Box::new(outcome));
         }
     };
     if let Some(warning) = no_commits {
@@ -458,67 +657,29 @@ pub fn run(
             .skipped
             .retain(|entry| &entry.platform == platform);
     }
-    let config = &owned.config;
-    let index = workspace.index();
-    let cx: Context<'_> = owned.context(index);
-    let run_names: Vec<String> = runs.iter().map(|run| run.name().to_owned()).collect();
-    let mut warnings = selection.warnings.clone();
-    let failed_before = !selection.refused.is_empty();
-    let mut deployment = selection.platforms.clone();
-    if let Some(platform) = &request.platform {
-        match deployment.shift_remove(platform) {
-            Some(uuids) => {
-                deployment = IndexMap::from([(platform.clone(), uuids)]);
-            }
-            None => {
-                return nothing(
-                    if unchanged {
-                        NO_RULE_FILE_CHANGED
-                    } else {
-                        "No rules to deploy for this platform"
-                    },
-                    failed_before,
-                    Some(("platform", Json::from(platform.as_str()))),
-                    &selection,
-                    &mut warnings,
-                    &runs,
-                    &owned.statuses,
-                    workspace,
-                    config,
-                    is_set,
-                    &request.cwd,
-                );
-            }
-        }
-    }
-    if deployment.is_empty() {
-        return nothing(
-            if unchanged {
-                NO_RULE_FILE_CHANGED
-            } else {
-                NO_RULES_MATCHED
-            },
-            failed_before,
-            Some(("strategies", Json::from(run_names.clone()))),
-            &selection,
-            &mut warnings,
-            &runs,
-            &owned.statuses,
-            workspace,
-            config,
-            is_set,
-            &request.cwd,
-        );
-    }
-    let plan_payload: Object = deployment
-        .iter()
-        .map(|(platform, uuids)| (platform.clone(), Json::from(uuids.clone())))
-        .collect();
-    let tenantless: Vec<&String> = deployment
+    Ok(selection)
+}
+
+/// The platforms of a deployment that have no tenant configured, where the
+/// configuration of each is, and the advice to add one.
+struct Tenantless<'a> {
+    platforms: Vec<&'a String>,
+    missing: Object,
+    advice: String,
+}
+
+/// The platforms of `deployment` with no tenant in `config`.
+fn tenantless_report<'a>(
+    workspace: &Workspace,
+    config: &Config,
+    deployment: &'a IndexMap<String, Vec<String>>,
+) -> Tenantless<'a> {
+    let fs = workspace.fs().as_ref();
+    let platforms: Vec<&String> = deployment
         .keys()
         .filter(|platform| plan::tenants(config, &PlatformKey::new(platform)).is_empty())
         .collect();
-    let missing: Object = tenantless
+    let missing: Object = platforms
         .iter()
         .map(|platform| {
             (
@@ -527,7 +688,7 @@ pub fn run(
             )
         })
         .collect();
-    let advice = tenantless
+    let advice = platforms
         .iter()
         .map(|platform| {
             format!(
@@ -537,23 +698,38 @@ pub fn run(
         })
         .collect::<Vec<_>>()
         .join("; ");
-    let (targets, unrouted) = route(
-        workspace,
-        owned,
-        config,
-        &deployment,
-        &tenantless,
-        &runs,
-        request.wide,
-    );
+    Tenantless {
+        platforms,
+        missing,
+        advice,
+    }
+}
+
+/// What each platform's rules preview as.
+struct Previews {
+    payloads: Object,
+    deployed: Vec<String>,
+    failing: Vec<(String, String)>,
+    diagnostics: Vec<Json>,
+}
+
+/// Previews every rule of `deployment` on the tenants that take it.
+fn preview_deployment(
+    workspace: &Workspace,
+    owned: &Owned,
+    deployment: &IndexMap<String, Vec<String>>,
+    targets: &IndexMap<String, IndexMap<String, Vec<String>>>,
+    tenantless: &[&String],
+) -> Previews {
+    let fs = workspace.fs().as_ref();
+    let index = workspace.index();
+    let cx: Context<'_> = owned.context(index);
     let workspace_root = workspace.root().to_path_buf();
-    let mut planned = planned_changes(workspace, owned, &deployment, &targets);
-    let tenant_count: usize = targets.values().map(IndexMap::len).sum();
     let mut payloads = Object::new();
     let mut deployed: Vec<String> = Vec::new();
     let mut failing: Vec<(String, String)> = Vec::new();
     let mut diagnostics: Vec<Json> = Vec::new();
-    for (platform, uuids) in &deployment {
+    for (platform, uuids) in deployment {
         let key = PlatformKey::new(platform);
         let mut entries = Vec::new();
         for uuid in uuids {
@@ -591,7 +767,29 @@ pub fn run(
             deployed.push(platform.clone());
         }
     }
-    for change in &mut planned {
+    Previews {
+        payloads,
+        deployed,
+        failing,
+        diagnostics,
+    }
+}
+
+/// Each (platform, tenant) the rules are routed to.
+fn tenant_pairs(targets: &IndexMap<String, IndexMap<String, Vec<String>>>) -> Vec<(&str, &str)> {
+    targets
+        .iter()
+        .flat_map(|(platform, tenants)| {
+            tenants
+                .keys()
+                .map(move |tenant| (platform.as_str(), tenant.as_str()))
+        })
+        .collect()
+}
+
+/// Marks the changes whose rules failed their preview.
+fn mark_failing(planned: &mut [Change], failing: &[(String, String)]) {
+    for change in planned {
         if failing
             .iter()
             .any(|(platform, uuid)| *platform == change.platform && *uuid == change.uuid)
@@ -599,9 +797,18 @@ pub fn run(
             change.fails = true;
         }
     }
-    let failed = failed_before || !diagnostics.is_empty();
+}
+
+/// The payload's leading keys, in the order it is written.
+fn base_payload(
+    failed: bool,
+    planned: &[Change],
+    deployed: Vec<String>,
+    plan_payload: Object,
+    diagnostics: Vec<Json>,
+) -> Object {
     let mut payload = Object::new();
-    payload.insert("message".into(), plan::message(&planned).into());
+    payload.insert("message".into(), plan::message(planned).into());
     payload.insert(
         "status".into(),
         if failed { "failed" } else { "completed" }.into(),
@@ -621,7 +828,14 @@ pub fn run(
             format!("{} would fail to deploy", plan::plural(count, "rule")).into(),
         );
     }
-    let mut own_warnings: Vec<String> = tenantless
+    payload
+}
+
+/// The warnings for platforms with no tenant, which a real deploy would stop
+/// on.
+fn tenantless_warnings(workspace: &Workspace, tenantless: &[&String]) -> Vec<String> {
+    let fs = workspace.fs().as_ref();
+    tenantless
         .iter()
         .map(|platform| {
             format!(
@@ -629,63 +843,30 @@ pub fn run(
                 config_path(fs, workspace, platform)
             )
         })
-        .collect();
-    for (platform, uuid, reason) in &unrouted {
-        let name = index
-            .get("rule", uuid)
-            .and_then(|object| object.root())
-            .map(Json::from_node)
-            .and_then(|data| data.get("name").and_then(Json::as_str).map(str::to_owned))
-            .unwrap_or_else(|| uuid.clone());
-        own_warnings.push(format!(
-            "{name} ({uuid}) is skipped on {platform}: {reason}"
-        ));
-    }
-    if !unrouted.is_empty() {
-        payload.insert("unrouted".into(), unrouted_json(&unrouted));
-    }
-    if !own_warnings.is_empty() {
-        payload.insert("warnings".into(), own_warnings.clone().into());
-    }
-    payload.insert("strategies".into(), run_names.into());
-    payload.insert("payloads".into(), Json::Object(payloads));
-    payload.insert("tenants".into(), tenants_json(&targets));
-    if !missing.is_empty() {
-        payload.insert("missing_tenants".into(), Json::Object(missing));
-        payload.insert("advice".into(), advice.into());
-    }
-    let mut outcome = Outcome {
-        payload,
-        exit_code: i32::from(failed),
-        summary: Some(plan::summary(&planned, deployment.len(), tenant_count)),
-        outcome_kind: Some("plan"),
-        outcome_line: None,
-        usage: None,
-    };
-    finish(
-        &mut outcome,
-        selecting,
-        &mut warnings,
-        &mut own_warnings,
-        &selection,
-        &runs,
-        &owned.statuses,
-        workspace,
-        config,
-        &targets
-            .iter()
-            .flat_map(|(platform, tenants)| {
-                tenants
-                    .keys()
-                    .map(move |tenant| (platform.as_str(), tenant.as_str()))
-            })
-            .collect::<Vec<_>>(),
-        is_set,
-        &request.cwd,
-    );
-    // A Splunk saved search is named after its rule: writing or retiring
-    // one deletes the ones an earlier name of the rule left, which the
-    // tenant alone knows (#1657).
+        .collect()
+}
+
+/// The warnings for rules no tenant of their platform takes.
+fn unrouted_warnings(workspace: &Workspace, unrouted: &[(String, String, String)]) -> Vec<String> {
+    let index = workspace.index();
+    unrouted
+        .iter()
+        .map(|(platform, uuid, reason)| {
+            let name = index
+                .get("rule", uuid)
+                .and_then(|object| object.root())
+                .map(Json::from_node)
+                .and_then(|data| data.get("name").and_then(Json::as_str).map(str::to_owned))
+                .unwrap_or_else(|| uuid.clone());
+            format!("{name} ({uuid}) is skipped on {platform}: {reason}")
+        })
+        .collect()
+}
+
+/// A Splunk saved search is named after its rule: writing or retiring
+/// one deletes the ones an earlier name of the rule left, which the
+/// tenant alone knows (#1657).
+fn note_splunk_renames(planned: &[Change], outcome: &mut Outcome) {
     if planned.iter().any(|change| {
         change.platform == crate::splunk::PLATFORM && matches!(change.action, "upsert" | "delete")
     }) {
@@ -696,7 +877,6 @@ pub fn run(
         };
         outcome.payload.insert("detail".into(), detail.into());
     }
-    outcome
 }
 
 /// The rule files the run reads, and the warning of a change range that has

@@ -63,6 +63,25 @@ const IMPACTED_ASSET_IDENTIFIER_COLUMNS: [&str; 14] = [
     "InitiatingProcessAccountObjectId",
 ];
 
+/// The frequencies Defender runs a rule on Defender XDR data at, in hours,
+/// each with the fixed lookback it applies, in hours: Microsoft's custom
+/// detection docs, one hour with four, three with 12, 12 with 48, 24 with 30
+/// days. A rule on Microsoft Sentinel data sets its own.
+pub const DEFENDER_XDR_LOOKBACKS: [(u64, u64); 4] = [(1, 4), (3, 12), (12, 48), (24, 30 * 24)];
+
+/// Whether the KQL query `text` reads a Defender XDR table, as its parse
+/// says: a `let DeviceEvents = ...` alias, a column named `DeviceInfo` and a
+/// word in a comment or a string are not tables. `IdentityInfo` does not
+/// count: Microsoft Sentinel has a table of that name too. An unparseable
+/// query reads none.
+pub fn reads_defender_xdr(text: &str) -> bool {
+    opentide_kql::shape::shape(text).is_some_and(|shape| {
+        shape.tables.iter().any(|(table, _)| {
+            table != "IdentityInfo" && DEFENDER_XDR_TABLES.iter().any(|(xdr, _)| xdr == table)
+        })
+    })
+}
+
 fn is_word(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }

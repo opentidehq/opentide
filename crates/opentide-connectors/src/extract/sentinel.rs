@@ -310,22 +310,11 @@ fn indent_lines(text: &str, indent: &str) -> String {
         .join(&format!("\n{indent}"))
 }
 
-/// A listed rule as the importer writes it: its display name (with the
-/// tenant's), its file's text, or `None` for a kind it does not import (only
-/// scheduled and near-real-time rules are).
-#[expect(
-    clippy::too_many_lines,
-    reason = "the file's template filled block by block, kept in one place"
-)]
-pub fn render(rule: &Object, tenant_name: &str) -> Result<Option<(String, String)>, FieldError> {
-    let tenant_scalar = scalar(&Json::Str(tenant_name.to_owned()));
-    let status = if rule.get("enabled") == Some(&Json::Bool(true)) {
-        "PRODUCTION"
-    } else {
-        "DISABLED"
-    };
+/// The trigger and scheduling blocks of a scheduled or near-real-time rule,
+/// or `None` for any other kind.
+fn trigger_and_scheduling(rule: &Object) -> Result<Option<(String, String)>, FieldError> {
     let kind = rule.get("kind");
-    let (trigger, scheduling) =
+    Ok(Some(
         if kind.map_or_else(String::new, Json::to_text).to_uppercase() == "NRT" {
             (TRIGGER_TEMPLATE.to_owned(), NRT_SCHEDULING.to_owned())
         } else if kind == Some(&Json::Str("Scheduled".into())) {
@@ -345,22 +334,23 @@ pub fn render(rule: &Object, tenant_name: &str) -> Result<Option<(String, String
             )
         } else {
             return Ok(None);
-        };
-    let create_incident = mapping(rule, "incident_configuration")?
-        .and_then(|incident| incident.get("create_incident"))
-        .map_or_else(|| "false".to_owned(), literal);
-    let alert_suppression = if rule.get("suppression_enabled").is_none()
-        || rule.get("suppression_enabled") == Some(&Json::Bool(false))
-    {
-        "false".to_owned()
-    } else {
-        period(required_text(rule, "suppression_duration")?)
-    };
+        },
+    ))
+}
 
-    let (custom_details_commented, custom_details) = match given(rule, "custom_details") {
-        Some(details) => ("", key_columns(details, "custom_details")?),
-        None => ("#", CUSTOM_DETAILS_TEMPLATE.to_owned()),
-    };
+/// What the rule's alert details override fills in the template.
+struct AlertDetails {
+    alert_title_commented: &'static str,
+    alert_title_override: String,
+    alert_description_commented: &'static str,
+    alert_description_override: String,
+    alert_description_style: &'static str,
+    dynamic_properties_commented: &'static str,
+    dynamic_properties: String,
+}
+
+/// The alert title, description and dynamic properties of the template.
+fn alert_details(rule: &Object) -> Result<AlertDetails, FieldError> {
     // Only the lines are chosen here: every branch below sets whether the
     // block is commented out.
     let mut dynamic_properties = match given(rule, "dynamic_properties") {
@@ -440,7 +430,19 @@ pub fn render(rule: &Object, tenant_name: &str) -> Result<Option<(String, String
             }
         }
     }
+    Ok(AlertDetails {
+        alert_title_commented,
+        alert_title_override,
+        alert_description_commented,
+        alert_description_override,
+        alert_description_style,
+        dynamic_properties_commented,
+        dynamic_properties,
+    })
+}
 
+/// The `tactics` and `techniques` lines of the template.
+fn tactics_and_techniques(rule: &Object) -> Result<(String, String), FieldError> {
     let tactics = match given(rule, "tactics") {
         Some(_) => format!("tactics:{}", list_items(&items(rule, "tactics")?, "      ")),
         None => REMOVE.to_owned(),
@@ -451,13 +453,14 @@ pub fn render(rule: &Object, tenant_name: &str) -> Result<Option<(String, String
     } else {
         format!("techniques:{}", list_items(&techniques, "      "))
     };
+    Ok((tactics, techniques))
+}
 
-    let event_aggregation = scalar(
-        mapping(rule, "event_grouping_settings")?
-            .and_then(|settings| settings.get("aggregation_kind"))
-            .filter(|kind| kind.as_str().is_some_and(|kind| !kind.is_empty()))
-            .unwrap_or(&Json::Str("SingleAlert".into())),
-    );
+/// The incident grouping of the template: whether it is on, whether it
+/// reopens closed incidents, and its configuration.
+fn incident_grouping(
+    rule: &Object,
+) -> Result<(&'static str, &'static str, String, String), FieldError> {
     let empty = Object::new();
     let incident = mapping(rule, "incident_configuration")?.unwrap_or(&empty);
     let grouping = mapping(incident, "grouping_configuration")
@@ -510,8 +513,17 @@ pub fn render(rule: &Object, tenant_name: &str) -> Result<Option<(String, String
             configuration.trim_matches('\n').to_owned(),
         )
     };
+    Ok((
+        alert_grouping_enabled,
+        reopen_closed_incidents_commented,
+        reopen_closed_incidents,
+        grouping_configuration,
+    ))
+}
 
-    let (entities_commented, entities) = match given(rule, "entity_mappings") {
+/// The entity mappings of the template, and whether they are commented out.
+fn entity_blocks(rule: &Object) -> Result<(&'static str, String), FieldError> {
+    Ok(match given(rule, "entity_mappings") {
         Some(mappings) => {
             const SHOWN: &str = "entity_mappings";
             const FIELDS: &str = "entity_mappings.field_mappings";
@@ -550,7 +562,100 @@ pub fn render(rule: &Object, tenant_name: &str) -> Result<Option<(String, String
             ("", entities.join("\n"))
         }
         None => ("#", ENTITIES_TEMPLATE.to_owned()),
+    })
+}
+
+/// The rule's file: its display name and its text around *block*.
+fn rule_text(
+    rule: &Object,
+    tenant_name: &str,
+    block: &str,
+) -> Result<Option<(String, String)>, FieldError> {
+    let display_name = format!("{} - {tenant_name}", required_text(rule, "display_name")?);
+    let description = &block_text(required_text(rule, "description")?, "description")?;
+    let created = required_text(rule, "last_modified_utc")?
+        .split('T')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let text = fill(
+        RULE_TEMPLATE,
+        &[
+            (
+                "rule_name",
+                &opentide_schema::node::double_quoted(&display_name),
+            ),
+            ("rule_uuid", &scalar(required(rule, "name")?)),
+            ("rule_creation", &date_scalar(&created)),
+            ("rule_modified", &date_scalar(&created)),
+            ("rule_author", "opentide Sentinel Importer"),
+            ("rule_description_style", block_style(description)),
+            ("rule_description", &indent_lines(description, "  ")),
+            ("rule_severity", &scalar(required(rule, "severity")?)),
+            ("sentinel", block),
+        ],
+    );
+    let text = text
+        .trim_matches('\n')
+        .split('\n')
+        .filter(|line| line.trim() != REMOVE)
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(Some((display_name, text)))
+}
+
+/// A listed rule as the importer writes it: its display name (with the
+/// tenant's), its file's text, or `None` for a kind it does not import (only
+/// scheduled and near-real-time rules are).
+pub fn render(rule: &Object, tenant_name: &str) -> Result<Option<(String, String)>, FieldError> {
+    let tenant_scalar = scalar(&Json::Str(tenant_name.to_owned()));
+    let status = if rule.get("enabled") == Some(&Json::Bool(true)) {
+        "PRODUCTION"
+    } else {
+        "DISABLED"
     };
+    let Some((trigger, scheduling)) = trigger_and_scheduling(rule)? else {
+        return Ok(None);
+    };
+    let create_incident = mapping(rule, "incident_configuration")?
+        .and_then(|incident| incident.get("create_incident"))
+        .map_or_else(|| "false".to_owned(), literal);
+    let alert_suppression = if rule.get("suppression_enabled").is_none()
+        || rule.get("suppression_enabled") == Some(&Json::Bool(false))
+    {
+        "false".to_owned()
+    } else {
+        period(required_text(rule, "suppression_duration")?)
+    };
+
+    let (custom_details_commented, custom_details) = match given(rule, "custom_details") {
+        Some(details) => ("", key_columns(details, "custom_details")?),
+        None => ("#", CUSTOM_DETAILS_TEMPLATE.to_owned()),
+    };
+    let AlertDetails {
+        alert_title_commented,
+        alert_title_override,
+        alert_description_commented,
+        alert_description_override,
+        alert_description_style,
+        dynamic_properties_commented,
+        dynamic_properties,
+    } = alert_details(rule)?;
+    let (tactics, techniques) = tactics_and_techniques(rule)?;
+    let event_aggregation = scalar(
+        mapping(rule, "event_grouping_settings")?
+            .and_then(|settings| settings.get("aggregation_kind"))
+            .filter(|kind| kind.as_str().is_some_and(|kind| !kind.is_empty()))
+            .unwrap_or(&Json::Str("SingleAlert".into())),
+    );
+    let (
+        alert_grouping_enabled,
+        reopen_closed_incidents_commented,
+        reopen_closed_incidents,
+        grouping_configuration,
+    ) = incident_grouping(rule)?;
+
+    let (entities_commented, entities) = entity_blocks(rule)?;
 
     let query = &block_text(required_text(rule, "query")?, "query")?;
     let block = fill(
@@ -590,37 +695,7 @@ pub fn render(rule: &Object, tenant_name: &str) -> Result<Option<(String, String
     let block = indent_lines(&block, "  ");
     let block = block.trim_matches('\n');
 
-    let display_name = format!("{} - {tenant_name}", required_text(rule, "display_name")?);
-    let description = &block_text(required_text(rule, "description")?, "description")?;
-    let created = required_text(rule, "last_modified_utc")?
-        .split('T')
-        .next()
-        .unwrap_or_default()
-        .to_owned();
-    let text = fill(
-        RULE_TEMPLATE,
-        &[
-            (
-                "rule_name",
-                &opentide_schema::node::double_quoted(&display_name),
-            ),
-            ("rule_uuid", &scalar(required(rule, "name")?)),
-            ("rule_creation", &date_scalar(&created)),
-            ("rule_modified", &date_scalar(&created)),
-            ("rule_author", "opentide Sentinel Importer"),
-            ("rule_description_style", block_style(description)),
-            ("rule_description", &indent_lines(description, "  ")),
-            ("rule_severity", &scalar(required(rule, "severity")?)),
-            ("sentinel", block),
-        ],
-    );
-    let text = text
-        .trim_matches('\n')
-        .split('\n')
-        .filter(|line| line.trim() != REMOVE)
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(Some((display_name, text)))
+    rule_text(rule, tenant_name, block)
 }
 
 /// `text` as a JSON string.

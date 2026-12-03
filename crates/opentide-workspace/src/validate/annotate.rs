@@ -528,7 +528,6 @@ pub fn annotate(diagnostics: &mut [Diagnostic], sources: &mut Sources<'_>, works
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn annotate_one(
     diagnostic: &mut Diagnostic,
     sources: &mut Sources<'_>,
@@ -543,71 +542,19 @@ fn annotate_one(
     let mut notes: Vec<(String, String)> = Vec::new();
     let mut label = label(diagnostic);
     let mut line = diagnostic.yaml_line.map(|line| line + 1);
-    let mut span = None;
     let mut message = diagnostic.message.clone();
-    if let Some(file) = diagnostic.file_path.clone() {
-        if diagnostic.code == "yaml_parse" {
-            if let Some((problem, place, parse_notes)) = sources.yaml_problem(&file) {
-                message = problem;
-                span = Some(place);
-                notes.extend(parse_notes);
-            }
-        } else if !diagnostic.field_path.is_empty() {
-            let at_key = (diagnostic.code == "schema_validation"
-                && diagnostic.kind == Some(opentide_schema::ErrorKind::UnknownKey))
-                // A configuration key nobody reads: the key is the fault.
-                || (diagnostic.code == "unknown_key"
-                    && diagnostic.object_type == "configuration");
-            span = if diagnostic.code == opentide_core::codes::YARA_SIGNATURE_ALIAS {
-                sources.alias_anchor(&file, &diagnostic.field_path)
-            } else {
-                None
-            }
-            .or_else(|| {
-                sources.span(
-                    &file,
-                    &diagnostic.field_path,
-                    value.as_deref(),
-                    occurrence,
-                    at_key,
-                )
-            });
-        }
+    let span = locate(
+        diagnostic,
+        sources,
+        value.as_deref(),
+        occurrence,
+        &mut message,
+        &mut notes,
+    );
+    if let Some(missing) = missing_field_label(diagnostic, span.as_ref()) {
+        label = Some(missing);
     }
-    if diagnostic.code == "schema_validation"
-        && let Some(missing) = diagnostic.field_path.last()
-        && let Some(place) = &span
-        && !place.found
-    {
-        let parent = diagnostic.field_path.len() > 1;
-        label = Some(format!(
-            "add {} {}",
-            quote(missing),
-            if parent {
-                "under this key"
-            } else {
-                "at the top level"
-            }
-        ));
-    }
-    if diagnostic.code == "schema_validation"
-        && let Some((missing, parents)) = diagnostic.field_path.split_last()
-    {
-        if diagnostic.kind == Some(opentide_schema::ErrorKind::Missing) {
-            let place = if parents.is_empty() {
-                String::new()
-            } else {
-                format!(" in {}", parents.join("."))
-            };
-            message = format!("missing required field {}{place}", quote(missing));
-        } else {
-            message = format!("{}: {message}", diagnostic.field_path.join("."));
-        }
-    } else if let Some(value) = &value
-        && let Some(own) = value_message(diagnostic, value)
-    {
-        message = own;
-    }
+    restate_message(diagnostic, value.as_ref(), &mut message);
     if let Some(place) = &span {
         line = Some(place.line);
     }
@@ -635,15 +582,126 @@ fn annotate_one(
         help = Some(step.to_owned());
         sentence.clone_into(&mut message);
     }
+    let fix = suggestion_help(diagnostic, value.as_ref(), span.as_ref(), &mut help);
+    fallback_help(diagnostic, sources, &notes, &mut help);
+    code_notes(
+        diagnostic,
+        value.as_deref(),
+        sources,
+        workspace,
+        &mut message,
+        &mut notes,
+    );
+    diagnostic.path = diagnostic
+        .file_path
+        .as_ref()
+        .map(|file| relative_path(sources.fs, file, workspace));
+    diagnostic.line = line;
+    diagnostic.column = span.as_ref().map(|place| place.column);
+    diagnostic.end_line = line;
+    diagnostic.end_column = span.as_ref().map(|place| place.end_column);
+    diagnostic.help = help;
+    diagnostic.fix = fix;
+    diagnostic.label = label;
+    diagnostic.notes = notes;
+    diagnostic.headline = (message != diagnostic.message).then_some(message);
+}
+
+/// Where the diagnostic's field is in its file; a YAML parse error also
+/// replaces `message` with the parser's problem and adds its notes.
+fn locate(
+    diagnostic: &Diagnostic,
+    sources: &mut Sources<'_>,
+    value: Option<&str>,
+    occurrence: usize,
+    message: &mut String,
+    notes: &mut Vec<(String, String)>,
+) -> Option<Span> {
+    let mut span = None;
+    if let Some(file) = diagnostic.file_path.clone() {
+        if diagnostic.code == "yaml_parse" {
+            if let Some((problem, place, parse_notes)) = sources.yaml_problem(&file) {
+                *message = problem;
+                span = Some(place);
+                notes.extend(parse_notes);
+            }
+        } else if !diagnostic.field_path.is_empty() {
+            let at_key = (diagnostic.code == "schema_validation"
+                && diagnostic.kind == Some(opentide_schema::ErrorKind::UnknownKey))
+                // A configuration key nobody reads: the key is the fault.
+                || (diagnostic.code == "unknown_key"
+                    && diagnostic.object_type == "configuration");
+            span = if diagnostic.code == opentide_core::codes::YARA_SIGNATURE_ALIAS {
+                sources.alias_anchor(&file, &diagnostic.field_path)
+            } else {
+                None
+            }
+            .or_else(|| sources.span(&file, &diagnostic.field_path, value, occurrence, at_key));
+        }
+    }
+    span
+}
+
+/// The label of a required field the file lacks: where to add it.
+fn missing_field_label(diagnostic: &Diagnostic, span: Option<&Span>) -> Option<String> {
+    if diagnostic.code == "schema_validation"
+        && let Some(missing) = diagnostic.field_path.last()
+        && let Some(place) = span
+        && !place.found
+    {
+        let parent = diagnostic.field_path.len() > 1;
+        return Some(format!(
+            "add {} {}",
+            quote(missing),
+            if parent {
+                "under this key"
+            } else {
+                "at the top level"
+            }
+        ));
+    }
+    None
+}
+
+/// The headline a schema violation or a value's own message gives.
+fn restate_message(diagnostic: &Diagnostic, value: Option<&String>, message: &mut String) {
+    if diagnostic.code == "schema_validation"
+        && let Some((missing, parents)) = diagnostic.field_path.split_last()
+    {
+        if diagnostic.kind == Some(opentide_schema::ErrorKind::Missing) {
+            let place = if parents.is_empty() {
+                String::new()
+            } else {
+                format!(" in {}", parents.join("."))
+            };
+            *message = format!("missing required field {}{place}", quote(missing));
+        } else {
+            *message = format!("{}: {message}", diagnostic.field_path.join("."));
+        }
+    } else if let Some(value) = value
+        && let Some(own) = value_message(diagnostic, value)
+    {
+        *message = own;
+    }
+}
+
+/// The help for a value with a suggestion (or a reference that names none),
+/// and the fix that rewrites the value to the suggestion, when it is safe to
+/// offer.
+fn suggestion_help(
+    diagnostic: &Diagnostic,
+    value: Option<&String>,
+    span: Option<&Span>,
+    help: &mut Option<String>,
+) -> Option<Fix> {
     let mut fix = None;
     if VALUE_SUGGESTION_CODES.contains(&diagnostic.code.as_str())
         && let Some(suggestion) = &diagnostic.suggestion
     {
-        help = Some(format!("did you mean {}?", quote(suggestion)));
-        if let Some(value) = &value
-            && let Some(place) = span
-                .as_ref()
-                .filter(|place| place.found && &place.text == value && value != suggestion)
+        *help = Some(format!("did you mean {}?", quote(suggestion)));
+        if let Some(value) = value
+            && let Some(place) =
+                span.filter(|place| place.found && &place.text == value && value != suggestion)
         {
             fix = Some(Fix {
                 safe: is_safe_replacement(&diagnostic.code, value, suggestion),
@@ -664,16 +722,27 @@ fn annotate_one(
             .find(|part| !part.chars().all(|c| c.is_ascii_digit()))
             .map_or("", String::as_str);
         if let Some(listing) = reference_listing(field) {
-            help = Some(format!("{listing} lists the ones that exist"));
+            *help = Some(format!("{listing} lists the ones that exist"));
         }
     }
+    fix
+}
+
+/// The help a diagnostic without one gets: the parser's, the expected
+/// value's, the root composition's or its code's default.
+fn fallback_help(
+    diagnostic: &Diagnostic,
+    sources: &mut Sources<'_>,
+    notes: &[(String, String)],
+    help: &mut Option<String>,
+) {
     if help.is_none() && diagnostic.code == "yaml_parse" {
         if !notes.iter().any(|(kind, _)| kind == "help") {
             let kind = diagnostic
                 .file_path
                 .as_deref()
                 .and_then(|file| sources.yaml_failure(file));
-            help = Some(
+            *help = Some(
                 kind.and_then(yaml_parse_help)
                     .or_else(|| default_help("yaml_parse"))
                     .unwrap_or_default()
@@ -686,17 +755,28 @@ fn annotate_one(
             .get("expected")
             .and_then(ContextValue::as_str)
     {
-        help = Some(format!("write {expected}"));
+        *help = Some(format!("write {expected}"));
     } else if help.is_none() && is_root_composition(diagnostic) {
-        help = Some(ROOT_COMPOSITION_HELP.to_owned());
+        *help = Some(ROOT_COMPOSITION_HELP.to_owned());
     } else if help.is_none() {
-        help = default_help(&diagnostic.code).map(str::to_owned);
+        *help = default_help(&diagnostic.code).map(str::to_owned);
     }
+}
+
+/// The notes (and a duplicate's message) only some codes make.
+fn code_notes(
+    diagnostic: &Diagnostic,
+    value: Option<&str>,
+    sources: &mut Sources<'_>,
+    workspace: &Path,
+    message: &mut String,
+    notes: &mut Vec<(String, String)>,
+) {
     if diagnostic.code == "duplicate_id" {
-        if let Some(own) = duplicate_message(diagnostic, value.as_deref()) {
-            message = own;
+        if let Some(own) = duplicate_message(diagnostic, value) {
+            *message = own;
         }
-        if let Some(also) = duplicate_also(diagnostic, value.as_deref(), sources, workspace) {
+        if let Some(also) = duplicate_also(diagnostic, value, sources, workspace) {
             notes.push(("also".to_owned(), also));
         }
     }
@@ -710,19 +790,6 @@ fn annotate_one(
             format!("one of {}", allowed.join(", ")),
         ));
     }
-    diagnostic.path = diagnostic
-        .file_path
-        .as_ref()
-        .map(|file| relative_path(sources.fs, file, workspace));
-    diagnostic.line = line;
-    diagnostic.column = span.as_ref().map(|place| place.column);
-    diagnostic.end_line = line;
-    diagnostic.end_column = span.as_ref().map(|place| place.end_column);
-    diagnostic.help = help;
-    diagnostic.fix = fix;
-    diagnostic.label = label;
-    diagnostic.notes = notes;
-    diagnostic.headline = (message != diagnostic.message).then_some(message);
 }
 
 /// The stage-scoped value `value` stands for when it was written before

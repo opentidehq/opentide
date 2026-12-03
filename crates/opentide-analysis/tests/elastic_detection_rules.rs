@@ -102,8 +102,135 @@ fn strings(value: Option<&toml::Value>) -> Vec<&str> {
         .unwrap_or_default()
 }
 
+/// A query to check: its language, text and the indices it reads.
+type Query<'a> = (LanguageId, &'a str, Vec<&'a str>);
+
+/// The queries of a hunt that lists exactly one language the engine reads.
+fn hunt_queries(doc: &toml::Table) -> Vec<Query<'_>> {
+    let mut queries = Vec::new();
+    if let Some(hunt) = doc.get("hunt").and_then(|h| h.as_table()) {
+        // Hunts list their languages; analyse those with exactly one.
+        let languages: Vec<&str> = hunt
+            .get("language")
+            .and_then(|l| l.as_array())
+            .map(|l| l.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        let language = match languages.as_slice() {
+            ["ES|QL"] => Some(LanguageId::Esql),
+            ["EQL"] => Some(LanguageId::Eql),
+            _ => None,
+        };
+        let hunt_queries = hunt.get("query").and_then(|q| q.as_array());
+        if let (Some(language), Some(list)) = (language, hunt_queries) {
+            queries.extend(
+                list.iter()
+                    .filter_map(|q| q.as_str())
+                    .map(|q| (language, q, Vec::new())),
+            );
+        }
+    }
+    queries
+}
+
+/// The query and the threat query of a rule, with their indices.
+fn rule_queries(rule: &toml::Table) -> Vec<Query<'_>> {
+    let mut queries = Vec::new();
+    let get = |key: &str| rule.get(key).and_then(|v| v.as_str());
+    // A data view's fields are Kibana's: no index list to check against.
+    let index = if get("data_view_id").is_some() {
+        Vec::new()
+    } else {
+        strings(rule.get("index"))
+    };
+    if let (Some(query), Some(language)) = (
+        get("query"),
+        elastic_query_language(get("type"), get("language")),
+    ) {
+        queries.push((language, query, index));
+    }
+    if let (Some(query), Some(language)) = (
+        get("threat_query"),
+        elastic_query_language(Some("threat_match"), get("threat_language")),
+    ) {
+        queries.push((language, query, strings(rule.get("threat_index"))));
+    }
+    queries
+}
+
+/// `path: code line:column message`, the path relative to `root`.
+fn error_line(root: &Path, path: &Path, d: &Diagnostic) -> String {
+    format!(
+        "{}: {} {}:{} {}",
+        path.strip_prefix(root).unwrap_or(path).display(),
+        d.code,
+        d.range.start.line + 1,
+        d.range.start.character + 1,
+        d.message
+    )
+}
+
+/// What the sweep has counted and found so far.
+#[derive(Default)]
+struct Sweep {
+    checked: BTreeMap<&'static str, usize>,
+    ecs_checked: BTreeMap<&'static str, usize>,
+    warnings: BTreeMap<String, usize>,
+    errors: Vec<String>,
+    /// Diagnostic codes whose findings are printed
+    /// (`OPENTIDE_SWEEP_SHOW`, comma separated).
+    show: Vec<String>,
+}
+
+impl Sweep {
+    /// Counts `query` as checked, and as read on ECS indices when it is.
+    fn count(&mut self, language: LanguageId, query: &str, indices: &[&str]) {
+        *self.checked.entry(language.as_str()).or_default() += 1;
+        if reads_ecs(language, query, indices) {
+            *self.ecs_checked.entry(language.as_str()).or_default() += 1;
+        }
+    }
+
+    /// A hunt's queries: only errors are collected.
+    fn hunt(&mut self, root: &Path, path: &Path, doc: &toml::Table, queries: Vec<Query<'_>>) {
+        for (language, query, indices) in queries {
+            let query = query.trim();
+            self.count(language, query, &indices);
+            for d in analyze(language, query, min_stack(doc), &indices) {
+                if d.severity == Severity::Error {
+                    self.errors.push(error_line(root, path, &d));
+                }
+            }
+        }
+    }
+
+    /// A rule's queries: errors are collected, other findings counted, and
+    /// those in `show` printed.
+    fn rule(&mut self, root: &Path, path: &Path, doc: &toml::Table, queries: Vec<Query<'_>>) {
+        for (language, query, indices) in queries {
+            let query = query.trim_end();
+            self.count(language, query, &indices);
+            for d in analyze(language, query, min_stack(doc), &indices) {
+                if self.show.contains(&d.code) {
+                    let line = query.lines().nth(d.range.start.line as usize).unwrap_or("");
+                    eprintln!(
+                        "{} {}: {} | {}",
+                        d.code,
+                        path.strip_prefix(root).unwrap_or(path).display(),
+                        d.message,
+                        line.trim()
+                    );
+                }
+                if d.severity == Severity::Error {
+                    self.errors.push(error_line(root, path, &d));
+                } else {
+                    *self.warnings.entry(d.code).or_default() += 1;
+                }
+            }
+        }
+    }
+}
+
 #[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn every_public_elastic_rule_is_free_of_engine_errors() {
     let Some(root) = std::env::var_os("OPENTIDE_DETECTION_RULES") else {
         eprintln!("OPENTIDE_DETECTION_RULES is not set; skipping the detection-rules sweep");
@@ -115,13 +242,12 @@ fn every_public_elastic_rule_is_free_of_engine_errors() {
         rule_files(&root.join(dir), &mut files);
     }
     files.sort();
-    let mut checked: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut ecs_checked: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut warnings: BTreeMap<String, usize> = BTreeMap::new();
-    let mut errors = Vec::new();
-    let show: Vec<String> = std::env::var("OPENTIDE_SWEEP_SHOW")
-        .map(|v| v.split(',').map(str::to_string).collect())
-        .unwrap_or_default();
+    let mut sweep = Sweep {
+        show: std::env::var("OPENTIDE_SWEEP_SHOW")
+            .map(|v| v.split(',').map(str::to_string).collect())
+            .unwrap_or_default(),
+        ..Sweep::default()
+    };
     for path in &files {
         let Ok(text) = fs::read_to_string(path) else {
             continue;
@@ -129,101 +255,21 @@ fn every_public_elastic_rule_is_free_of_engine_errors() {
         let Ok(doc) = text.parse::<toml::Table>() else {
             continue;
         };
-        let mut queries: Vec<(LanguageId, &str, Vec<&str>)> = Vec::new();
-        if let Some(hunt) = doc.get("hunt").and_then(|h| h.as_table()) {
-            // Hunts list their languages; analyse those with exactly one.
-            let languages: Vec<&str> = hunt
-                .get("language")
-                .and_then(|l| l.as_array())
-                .map(|l| l.iter().filter_map(|v| v.as_str()).collect())
-                .unwrap_or_default();
-            let language = match languages.as_slice() {
-                ["ES|QL"] => Some(LanguageId::Esql),
-                ["EQL"] => Some(LanguageId::Eql),
-                _ => None,
-            };
-            let hunt_queries = hunt.get("query").and_then(|q| q.as_array());
-            if let (Some(language), Some(list)) = (language, hunt_queries) {
-                queries.extend(
-                    list.iter()
-                        .filter_map(|q| q.as_str())
-                        .map(|q| (language, q, Vec::new())),
-                );
-            }
-        }
+        let mut queries = hunt_queries(&doc);
         let Some(rule) = doc.get("rule").and_then(|r| r.as_table()) else {
-            for (language, query, indices) in queries {
-                *checked.entry(language.as_str()).or_default() += 1;
-                let query = query.trim();
-                if reads_ecs(language, query, &indices) {
-                    *ecs_checked.entry(language.as_str()).or_default() += 1;
-                }
-                for d in analyze(language, query, min_stack(&doc), &indices) {
-                    if d.severity == Severity::Error {
-                        errors.push(format!(
-                            "{}: {} {}:{} {}",
-                            path.strip_prefix(&root).unwrap_or(path).display(),
-                            d.code,
-                            d.range.start.line + 1,
-                            d.range.start.character + 1,
-                            d.message
-                        ));
-                    }
-                }
-            }
+            sweep.hunt(&root, path, &doc, queries);
             continue;
         };
-        let get = |key: &str| rule.get(key).and_then(|v| v.as_str());
-        // A data view's fields are Kibana's: no index list to check against.
-        let index = if get("data_view_id").is_some() {
-            Vec::new()
-        } else {
-            strings(rule.get("index"))
-        };
-        if let (Some(query), Some(language)) = (
-            get("query"),
-            elastic_query_language(get("type"), get("language")),
-        ) {
-            queries.push((language, query, index));
-        }
-        if let (Some(query), Some(language)) = (
-            get("threat_query"),
-            elastic_query_language(Some("threat_match"), get("threat_language")),
-        ) {
-            queries.push((language, query, strings(rule.get("threat_index"))));
-        }
-        for (language, query, indices) in queries {
-            *checked.entry(language.as_str()).or_default() += 1;
-            let query = query.trim_end();
-            if reads_ecs(language, query, &indices) {
-                *ecs_checked.entry(language.as_str()).or_default() += 1;
-            }
-            for d in analyze(language, query, min_stack(&doc), &indices) {
-                if show.contains(&d.code) {
-                    let line = query.lines().nth(d.range.start.line as usize).unwrap_or("");
-                    eprintln!(
-                        "{} {}: {} | {}",
-                        d.code,
-                        path.strip_prefix(&root).unwrap_or(path).display(),
-                        d.message,
-                        line.trim()
-                    );
-                }
-                if d.severity == Severity::Error {
-                    errors.push(format!(
-                        "{}: {} {}:{} {}",
-                        path.strip_prefix(&root).unwrap_or(path).display(),
-                        d.code,
-                        d.range.start.line + 1,
-                        d.range.start.character + 1,
-                        d.message
-                    ));
-                } else {
-                    *warnings.entry(d.code).or_default() += 1;
-                }
-            }
-        }
+        queries.extend(rule_queries(rule));
+        sweep.rule(&root, path, &doc, queries);
     }
+    let Sweep {
+        checked,
+        ecs_checked,
+        warnings,
+        errors,
+        ..
+    } = sweep;
     eprintln!(
         "checked {checked:?} (on ECS indices {ecs_checked:?}); non-error diagnostics {warnings:?}"
     );

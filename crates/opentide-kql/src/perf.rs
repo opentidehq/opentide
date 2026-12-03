@@ -255,47 +255,11 @@ fn tokenize(source: &str) -> Vec<Tok> {
             });
             continue;
         }
-        if c == b'*' {
+        if let Some(kind) = punctuation(c) {
             out.push(Tok {
                 start: i,
                 end: i + 1,
-                kind: Kind::Star,
-            });
-            i += 1;
-            continue;
-        }
-        if c == b'|' {
-            out.push(Tok {
-                start: i,
-                end: i + 1,
-                kind: Kind::Pipe,
-            });
-            i += 1;
-            continue;
-        }
-        if c == b'(' {
-            out.push(Tok {
-                start: i,
-                end: i + 1,
-                kind: Kind::LParen,
-            });
-            i += 1;
-            continue;
-        }
-        if c == b')' {
-            out.push(Tok {
-                start: i,
-                end: i + 1,
-                kind: Kind::RParen,
-            });
-            i += 1;
-            continue;
-        }
-        if c == b';' {
-            out.push(Tok {
-                start: i,
-                end: i + 1,
-                kind: Kind::Semi,
+                kind,
             });
             i += 1;
             continue;
@@ -335,6 +299,18 @@ fn tokenize(source: &str) -> Vec<Tok> {
         i += 1;
     }
     out
+}
+
+/// The kind of a one-byte punctuation token.
+fn punctuation(c: u8) -> Option<Kind> {
+    match c {
+        b'*' => Some(Kind::Star),
+        b'|' => Some(Kind::Pipe),
+        b'(' => Some(Kind::LParen),
+        b')' => Some(Kind::RParen),
+        b';' => Some(Kind::Semi),
+        _ => None,
+    }
 }
 
 fn end_quoted(bytes: &[u8], start: usize) -> usize {

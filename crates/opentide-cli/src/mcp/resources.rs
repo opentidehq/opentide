@@ -527,9 +527,115 @@ fn text_of(node: Option<Node<'_>>) -> Option<Json> {
     }
 }
 
+/// The child under `key`, when it is a mapping.
+fn map_child<'a>(body: Node<'a>, key: &str) -> Option<Node<'a>> {
+    body.get(key)
+        .filter(|child| matches!(child.value(), Value::Map(_)))
+}
+
+/// One object's entry in its family's vocabulary: `None` for an object with no
+/// metadata or no name.
+fn vocabulary_entry(family: &str, body: Node<'_>) -> Option<Object> {
+    let object_name = body.get("name");
+    let named = object_name.is_some_and(opentide_workspace::index::holds_name);
+    let meta = map_child(body, "metadata")?;
+    if !named {
+        return None;
+    }
+    let mut entry = Object::from([
+        (
+            "name".to_owned(),
+            text_of(object_name).unwrap_or(Json::Null),
+        ),
+        ("model".to_owned(), Json::Bool(true)),
+        (
+            "tlp".to_owned(),
+            text_of(meta.get("tlp")).unwrap_or_else(|| Json::str("")),
+        ),
+    ]);
+    if let Some(criticality) = text_of(body.get("criticality")) {
+        entry.insert("criticality".to_owned(), criticality);
+    }
+    if let Some(aliases) = body
+        .get("actor")
+        .filter(|actor| matches!(actor.value(), Value::Map(_)))
+        .and_then(|actor| text_of(actor.get("aliases")))
+    {
+        entry.insert("aliases".to_owned(), aliases);
+    }
+    let nested = map_child(body, family);
+    let description = match family {
+        "rule" => text_of(body.get("description")).unwrap_or_else(|| Json::str("")),
+        _ => match nested {
+            Some(nested) => text_of(nested.get("description")).unwrap_or(Json::Null),
+            None => Json::str(""),
+        },
+    };
+    if family == "objective"
+        && let Some(priority) = nested.and_then(|n| text_of(n.get("priority")))
+    {
+        entry.insert("priority".to_owned(), priority);
+    }
+    if description != Json::Null {
+        entry.insert("description".to_owned(), description);
+    }
+    Some(entry)
+}
+
+/// The entries of an objective's signals, each under its own uuid and
+/// pointing back at the objective.
+fn objective_signal_entries(uuid: &str, body: Node<'_>) -> Vec<(String, Json)> {
+    let object_name = body.get("name");
+    let Some(meta) = map_child(body, "metadata") else {
+        return Vec::new();
+    };
+    let nested = map_child(body, "objective");
+    let signals = nested
+        .and_then(|n| n.get("signals"))
+        .and_then(Node::items)
+        .unwrap_or_default();
+    let mut entries = Vec::new();
+    for signal in signals {
+        let field = |key: &str| text_of(signal.get(key));
+        let (Some(Json::Str(signal_uuid)), Some(Json::Str(signal_name))) =
+            (field("uuid"), field("name"))
+        else {
+            continue;
+        };
+        if signal_uuid.is_empty() || signal_name.is_empty() {
+            continue;
+        }
+        let base = match object_name.map(Node::value) {
+            Some(value) => value.to_string(),
+            None => String::new(),
+        };
+        let mut entry = Object::from([
+            (
+                "name".to_owned(),
+                Json::Str(format!("{base}::{signal_name}").replace("\n ", " ")),
+            ),
+            ("model".to_owned(), Json::Bool(true)),
+            (
+                opentide_schema::keys::OBJECT_PARENT.to_owned(),
+                Json::str(uuid),
+            ),
+            (
+                "tlp".to_owned(),
+                text_of(meta.get("tlp")).unwrap_or_else(|| Json::str("")),
+            ),
+        ]);
+        for key in ["severity", "description"] {
+            if let Some(value) = field(key) {
+                entry.insert(key.to_owned(), value);
+            }
+        }
+        entries.push((signal_uuid, Json::Object(entry)));
+    }
+    entries
+}
+
 /// The workspace's object vocabularies as the registry's index holds them,
 /// in the families' order.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn object_vocabularies(workspace: &Workspace) -> Object {
     let config = workspace.configuration().resolved.tree.node();
     let documentation = config.get("documentation");
@@ -563,96 +669,12 @@ fn object_vocabularies(workspace: &Workspace) -> Object {
         ]);
         let mut entries = Object::new();
         for (uuid, body) in opentide_workspace::coverage::bucket(index, family) {
-            let object_name = body.get("name");
-            let named = object_name.is_some_and(opentide_workspace::index::holds_name);
-            let Some(meta) = body
-                .get("metadata")
-                .filter(|m| matches!(m.value(), Value::Map(_)))
-            else {
+            let Some(entry) = vocabulary_entry(family, body) else {
                 continue;
             };
-            if !named {
-                continue;
-            }
-            let mut entry = Object::from([
-                (
-                    "name".to_owned(),
-                    text_of(object_name).unwrap_or(Json::Null),
-                ),
-                ("model".to_owned(), Json::Bool(true)),
-                (
-                    "tlp".to_owned(),
-                    text_of(meta.get("tlp")).unwrap_or_else(|| Json::str("")),
-                ),
-            ]);
-            if let Some(criticality) = text_of(body.get("criticality")) {
-                entry.insert("criticality".to_owned(), criticality);
-            }
-            if let Some(aliases) = body
-                .get("actor")
-                .filter(|actor| matches!(actor.value(), Value::Map(_)))
-                .and_then(|actor| text_of(actor.get("aliases")))
-            {
-                entry.insert("aliases".to_owned(), aliases);
-            }
-            let nested = body
-                .get(family)
-                .filter(|nested| matches!(nested.value(), Value::Map(_)));
-            let description = match family {
-                "rule" => text_of(body.get("description")).unwrap_or_else(|| Json::str("")),
-                _ => match nested {
-                    Some(nested) => text_of(nested.get("description")).unwrap_or(Json::Null),
-                    None => Json::str(""),
-                },
-            };
-            if family == "objective"
-                && let Some(priority) = nested.and_then(|n| text_of(n.get("priority")))
-            {
-                entry.insert("priority".to_owned(), priority);
-            }
-            if description != Json::Null {
-                entry.insert("description".to_owned(), description);
-            }
             entries.insert(uuid.to_owned(), Json::Object(entry));
-            if family != "objective" {
-                continue;
-            }
-            let signals = nested
-                .and_then(|n| n.get("signals"))
-                .and_then(Node::items)
-                .unwrap_or_default();
-            for signal in signals {
-                let field = |key: &str| text_of(signal.get(key));
-                let (Some(Json::Str(signal_uuid)), Some(Json::Str(signal_name))) =
-                    (field("uuid"), field("name"))
-                else {
-                    continue;
-                };
-                if signal_uuid.is_empty() || signal_name.is_empty() {
-                    continue;
-                }
-                let base = object_name.map(|node| node.to_string()).unwrap_or_default();
-                let mut entry = Object::from([
-                    (
-                        "name".to_owned(),
-                        Json::Str(format!("{base}::{signal_name}").replace("\n ", " ")),
-                    ),
-                    ("model".to_owned(), Json::Bool(true)),
-                    (
-                        opentide_schema::keys::OBJECT_PARENT.to_owned(),
-                        Json::str(uuid),
-                    ),
-                    (
-                        "tlp".to_owned(),
-                        text_of(meta.get("tlp")).unwrap_or_else(|| Json::str("")),
-                    ),
-                ]);
-                for key in ["severity", "description"] {
-                    if let Some(value) = field(key) {
-                        entry.insert(key.to_owned(), value);
-                    }
-                }
-                entries.insert(signal_uuid, Json::Object(entry));
+            if family == "objective" {
+                entries.extend(objective_signal_entries(uuid, body));
             }
         }
         out.insert(
@@ -866,11 +888,9 @@ fn path_json(path: &Path) -> Json {
     Json::Str(path.to_string_lossy().into_owned())
 }
 
-/// `opentide://index`: the registry's index as far as it
-/// is the workspace's: its paths, configuration, vocabularies, generated
-/// schemas and templates, objects and the files they came from.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn index(workspace: &Workspace, context: &Context<'_>) -> Json {
+/// The `paths` member of the index: where the workspace keeps its objects,
+/// schemas, templates, exports and documentation.
+fn index_paths(workspace: &Workspace) -> Object {
     let config = workspace.configuration().resolved.tree.node();
     let root = workspace.roots().workspace.clone();
     let relative = |section: &str, key: &str, default: &str| {
@@ -947,30 +967,35 @@ fn index(workspace: &Workspace, context: &Context<'_>) -> Json {
             "custom_configurations".to_owned(),
             path_json(&opentide.join("configurations")),
         ),
-        (
-            "_artifacts".to_owned(),
-            Json::Object(
-                ["schemas", "templates", "exports"]
-                    .into_iter()
-                    .map(|kind| {
-                        (
-                            kind.to_owned(),
-                            Json::Object(
-                                artifacts(config, kind)
-                                    .into_iter()
-                                    .map(|(key, file)| (key, Json::Str(file)))
-                                    .collect(),
-                            ),
-                        )
-                    })
-                    .collect(),
-            ),
-        ),
+        ("_artifacts".to_owned(), artifact_files(config)),
         ("tide".to_owned(), Json::Object(tide.clone())),
     ]);
-    let _ = context;
-    let schemas = json_schemas(workspace);
-    let index = workspace.index();
+    paths
+}
+
+/// The generated files of each artifact kind, by kind.
+fn artifact_files(config: Node<'_>) -> Json {
+    Json::Object(
+        ["schemas", "templates", "exports"]
+            .into_iter()
+            .map(|kind| {
+                (
+                    kind.to_owned(),
+                    Json::Object(
+                        artifacts(config, kind)
+                            .into_iter()
+                            .map(|(key, file)| (key, Json::Str(file)))
+                            .collect(),
+                    ),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// The `objects` member of the index: each family's objects, then the
+/// signals under their own family.
+fn index_objects(index: &opentide_workspace::index::Index) -> Object {
     let mut families: Object = index
         .objects
         .iter()
@@ -1007,6 +1032,72 @@ fn index(workspace: &Workspace, context: &Context<'_>) -> Json {
                 .collect(),
         ),
     );
+    families
+}
+
+/// The files that did not load, with the code and error of each.
+fn parse_errors_json(index: &opentide_workspace::index::Index) -> Json {
+    Json::Array(
+        index
+            .load_errors
+            .iter()
+            .map(|error| {
+                Json::object([
+                    ("path", path_json(&error.path)),
+                    ("object_type", Json::str(&error.family)),
+                    ("code", Json::str(error.code)),
+                    ("error", Json::str(&error.error)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// The files that repeat an object's uuid.
+fn duplicate_files_json(index: &opentide_workspace::index::Index) -> Json {
+    Json::Array(
+        index
+            .duplicates
+            .iter()
+            .map(|duplicate| {
+                Json::object([
+                    ("path", path_json(&duplicate.path)),
+                    ("object_type", Json::str(&duplicate.family)),
+                    ("uuid", Json::str(&duplicate.uuid)),
+                    ("message", Json::str(&duplicate.message)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// The object files found inside another object's folder.
+fn nested_files_json(index: &opentide_workspace::index::Index) -> Json {
+    Json::Array(
+        index
+            .nested
+            .iter()
+            .map(|nested| {
+                Json::object([
+                    ("path", path_json(&nested.path)),
+                    ("folder", path_json(&nested.folder)),
+                    ("object_type", Json::str(&nested.family)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// `opentide://index`: the registry's index as far as it
+/// is the workspace's: its paths, configuration, vocabularies, generated
+/// schemas and templates, objects and the files they came from.
+fn index(workspace: &Workspace, context: &Context<'_>) -> Json {
+    let _ = context;
+    let config = workspace.configuration().resolved.tree.node();
+    let paths = index_paths(workspace);
+    let schemas = json_schemas(workspace);
+    let index = workspace.index();
+    let families = index_objects(index);
     let object_vocab = object_vocabularies(workspace);
     Json::object([
         ("paths", Json::Object(paths)),
@@ -1031,56 +1122,9 @@ fn index(workspace: &Workspace, context: &Context<'_>) -> Json {
             ),
         ),
         ("templates", Json::Object(templates(workspace))),
-        (
-            "parse_errors",
-            Json::Array(
-                index
-                    .load_errors
-                    .iter()
-                    .map(|error| {
-                        Json::object([
-                            ("path", path_json(&error.path)),
-                            ("object_type", Json::str(&error.family)),
-                            ("code", Json::str(error.code)),
-                            ("error", Json::str(&error.error)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "duplicate_files",
-            Json::Array(
-                index
-                    .duplicates
-                    .iter()
-                    .map(|duplicate| {
-                        Json::object([
-                            ("path", path_json(&duplicate.path)),
-                            ("object_type", Json::str(&duplicate.family)),
-                            ("uuid", Json::str(&duplicate.uuid)),
-                            ("message", Json::str(&duplicate.message)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "nested_object_files",
-            Json::Array(
-                index
-                    .nested
-                    .iter()
-                    .map(|nested| {
-                        Json::object([
-                            ("path", path_json(&nested.path)),
-                            ("folder", path_json(&nested.folder)),
-                            ("object_type", Json::str(&nested.family)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
+        ("parse_errors", parse_errors_json(index)),
+        ("duplicate_files", duplicate_files_json(index)),
+        ("nested_object_files", nested_files_json(index)),
         ("objects", Json::Object(families)),
         (
             "files",

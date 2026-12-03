@@ -661,9 +661,84 @@ fn output_base(workspace: &Workspace) -> PathBuf {
     OsFs.resolve(&workspace.roots().repo)
 }
 
+/// Writes the pages of the scope (all, without one) and sets the run's
+/// message and data.
+fn write_docs(
+    pages_of: &Pages<'_, '_>,
+    scope: Option<DocsScope>,
+    flagged: &[Scope],
+    scope_unset: bool,
+    output_text: Json,
+    run: &mut DocsRun,
+    changes: &mut Changes,
+) -> Result<(), String> {
+    match scope {
+        Some(DocsScope::Index) => {
+            publish(
+                changes,
+                &index_pages(pages_of).map_err(|error| error.detail)?,
+                &[],
+            )?;
+            run.data = Object::from([("output".into(), output_text)]);
+            run.message = Some("Index pages written".into());
+        }
+        Some(DocsScope::Objects(_)) if scope_unset && flagged.len() > 1 => {
+            let mut counts = Counts::default();
+            for scope in flagged {
+                let (outputs, scoped) =
+                    pages(pages_of, &[*scope], None).map_err(|error| error.detail)?;
+                publish(changes, &outputs, &stale_pages(pages_of, &[*scope]))?;
+                counts.rules += scoped.rules;
+                counts.objectives += scoped.objectives;
+                counts.threats += scoped.threats;
+            }
+            let names: Vec<String> = flagged
+                .iter()
+                .map(|scope| scope.folder().to_owned())
+                .collect();
+            run.message = Some(format!(
+                "Documentation scopes {} completed",
+                names.join(", ")
+            ));
+            run.data = Object::from([
+                ("scopes".into(), strings_json(&names)),
+                ("counts".into(), counts_json(counts)),
+            ]);
+        }
+        Some(DocsScope::Objects(scope)) => {
+            let (outputs, counts) =
+                pages(pages_of, &[scope], None).map_err(|error| error.detail)?;
+            let stale = stale_pages(pages_of, &[scope]);
+            publish(changes, &outputs, &stale)?;
+            run.message = Some(format!("Documentation scope {} completed", scope.folder()));
+            run.data = Object::from([
+                ("counts".into(), counts_json(counts)),
+                ("removed".into(), count_json(stale.len())),
+            ]);
+        }
+        None => {
+            let (outputs, counts) =
+                pages(pages_of, &Scope::ALL, None).map_err(|error| error.detail)?;
+            let stale = stale_pages(pages_of, &Scope::ALL);
+            publish(changes, &outputs, &stale)?;
+            publish(
+                changes,
+                &index_pages(pages_of).map_err(|error| error.detail)?,
+                &[],
+            )?;
+            run.message = Some("Full documentation pipeline completed".into());
+            run.data = Object::from([
+                ("counts".into(), counts_json(counts)),
+                ("removed".into(), count_json(stale.len())),
+                ("output".into(), output_text),
+            ]);
+        }
+    }
+    Ok(())
+}
+
 /// The work of the docs phase: the pages, the stale pages removed, the
 /// index; `run` gets the result's keys.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn docs_phase(
     args: &DocsArgs,
     workspace: &Workspace,
@@ -706,10 +781,9 @@ fn docs_phase(
     let vocabularies = Vocabularies::bundled();
     // What deploy would do with each rule: the statuses, the enabled
     // platforms, their tenants (never their credentials) and the state's ids.
-    let config = opentide_compile::Json::from_node(resolved.tree.node());
     let enabled = opentide_compile::plan::enabled_with(typed, &crate::plugins::plugin_ids());
     let deployment = DeploymentFacts::read(
-        &config,
+        typed,
         &enabled,
         &OsFs,
         root,
@@ -736,68 +810,15 @@ fn docs_phase(
     if args.changed {
         return changed_phase(workspace, cx, &pages_of, output_text, run, changes);
     }
-    match scope {
-        Some(DocsScope::Index) => {
-            publish(
-                changes,
-                &index_pages(&pages_of).map_err(|error| error.detail)?,
-                &[],
-            )?;
-            run.data = Object::from([("output".into(), output_text)]);
-            run.message = Some("Index pages written".into());
-        }
-        Some(DocsScope::Objects(_)) if args.scope.is_none() && flagged.len() > 1 => {
-            let mut counts = Counts::default();
-            for scope in &flagged {
-                let (outputs, scoped) =
-                    pages(&pages_of, &[*scope], None).map_err(|error| error.detail)?;
-                publish(changes, &outputs, &stale_pages(&pages_of, &[*scope]))?;
-                counts.rules += scoped.rules;
-                counts.objectives += scoped.objectives;
-                counts.threats += scoped.threats;
-            }
-            let names: Vec<String> = flagged
-                .iter()
-                .map(|scope| scope.folder().to_owned())
-                .collect();
-            run.message = Some(format!(
-                "Documentation scopes {} completed",
-                names.join(", ")
-            ));
-            run.data = Object::from([
-                ("scopes".into(), strings_json(&names)),
-                ("counts".into(), counts_json(counts)),
-            ]);
-        }
-        Some(DocsScope::Objects(scope)) => {
-            let (outputs, counts) =
-                pages(&pages_of, &[scope], None).map_err(|error| error.detail)?;
-            let stale = stale_pages(&pages_of, &[scope]);
-            publish(changes, &outputs, &stale)?;
-            run.message = Some(format!("Documentation scope {} completed", scope.folder()));
-            run.data = Object::from([
-                ("counts".into(), counts_json(counts)),
-                ("removed".into(), count_json(stale.len())),
-            ]);
-        }
-        None => {
-            let (outputs, counts) =
-                pages(&pages_of, &Scope::ALL, None).map_err(|error| error.detail)?;
-            let stale = stale_pages(&pages_of, &Scope::ALL);
-            publish(changes, &outputs, &stale)?;
-            publish(
-                changes,
-                &index_pages(&pages_of).map_err(|error| error.detail)?,
-                &[],
-            )?;
-            run.message = Some("Full documentation pipeline completed".into());
-            run.data = Object::from([
-                ("counts".into(), counts_json(counts)),
-                ("removed".into(), count_json(stale.len())),
-                ("output".into(), output_text),
-            ]);
-        }
-    }
+    write_docs(
+        &pages_of,
+        scope,
+        &flagged,
+        args.scope.is_none(),
+        output_text,
+        run,
+        changes,
+    )?;
     Ok(())
 }
 

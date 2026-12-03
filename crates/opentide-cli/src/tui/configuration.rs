@@ -1049,9 +1049,10 @@ fn status_strategies(
     found
 }
 
+type Strategies = BTreeMap<String, opentide_compile::strategy::StatusStrategy>;
+
 /// A card per platform file: `rules` are the rule
 /// bodies by UUID, in the catalogue's order.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn platform_cards(
     resolved: Node<'_>,
     rules: &[(String, Node<'_>)],
@@ -1084,96 +1085,17 @@ fn platform_cards(
                 matches!(block.value(), Value::Map(_)).then_some((uuid.as_str(), block))
             })
             .collect();
-        let mut tenants = Vec::new();
-        let listed_tenants = document
+        let listed_tenants: Vec<Node<'_>> = document
             .get("tenants")
             .and_then(Node::items)
+            .map(|items| items.iter().collect())
             .unwrap_or_default();
-        for (index, tenant) in listed_tenants.iter().enumerate() {
-            if !matches!(tenant.value(), Value::Map(_)) {
-                continue;
-            }
-            let name = tenant
-                .get("name")
-                .and_then(|name| name.as_str())
-                .filter(|name| !name.is_empty())
-                .map_or_else(|| format!("tenant {}", index + 1), str::to_owned);
-            let accepted: Vec<String> = match tenant.get("strategies") {
-                Some(node) => match node.value() {
-                    Value::Seq(items) => items
-                        .iter()
-                        .map(|item| scalar_text(item).to_uppercase())
-                        .collect(),
-                    // `strategies = "PREVIEW"`: the one strategy.
-                    _ => node
-                        .as_str()
-                        .map_or_else(Vec::new, |one| vec![one.to_uppercase()]),
-                },
-                None => Vec::new(),
-            };
-            let manual = matches!(
-                tenant.get("manual").map(Node::value),
-                Some(Value::Bool(true))
-            );
-            let mut credentials = Vec::new();
-            if let Some(Value::Map(setup)) = tenant.get("setup").map(Node::value) {
-                for field in setup {
-                    let variable = reference(field.value);
-                    let is_set = variable
-                        .as_ref()
-                        .map(|variable| env.get(variable).is_some_and(|value| !value.is_empty()));
-                    credentials.push(Credential {
-                        key: scalar_text(field.key),
-                        variable,
-                        is_set,
-                        flag: match field.value.value() {
-                            Value::Bool(flag) => Some(flag),
-                            _ => None,
-                        },
-                    });
-                }
-            }
-            let mut reaching = Vec::new();
-            for (uuid, block) in &with_block {
-                if matches!(
-                    block.get("enabled").map(Node::value),
-                    Some(Value::Bool(false))
-                ) {
-                    continue;
-                }
-                let listed: Vec<String> = match block.get("tenants").map(Node::value) {
-                    Some(Value::Seq(items)) => items.iter().map(scalar_text).collect(),
-                    _ => Vec::new(),
-                };
-                if !listed.is_empty() {
-                    if listed.contains(&name) {
-                        reaching.push((*uuid).to_owned());
-                    }
-                    continue;
-                }
-                if manual {
-                    continue;
-                }
-                let status = block.get("status").and_then(|status| status.as_str());
-                let Some(strategy) = status.and_then(|status| strategies.get(status)) else {
-                    continue;
-                };
-                let runs = opentide_compile::strategy::deployed_by(*strategy);
-                if runs
-                    .iter()
-                    .any(|run| accepted.iter().any(|name| name == run.name()))
-                {
-                    reaching.push((*uuid).to_owned());
-                }
-            }
-            tenants.push(TenantCard {
-                name,
-                strategies: accepted,
-                manual,
-                credentials,
-                rules: reaching,
-            });
-        }
+        let tenants = listed_tenants
+            .iter()
+            .enumerate()
+            .filter(|(_, tenant)| matches!(tenant.value(), Value::Map(_)))
+            .map(|(index, tenant)| tenant_card(*tenant, index, &with_block, &strategies, env))
+            .collect();
         cards.push(PlatformCard {
             platform,
             enabled,
@@ -1185,6 +1107,115 @@ fn platform_cards(
         });
     }
     cards
+}
+
+/// One tenant of a platform file: its strategies, credentials and the rules
+/// (`with_block`: the rules with a block for the platform) that reach it.
+fn tenant_card(
+    tenant: Node<'_>,
+    index: usize,
+    with_block: &[(&str, Node<'_>)],
+    strategies: &Strategies,
+    env: &Env,
+) -> TenantCard {
+    let name = tenant
+        .get("name")
+        .and_then(|name| name.as_str())
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| format!("tenant {}", index + 1), str::to_owned);
+    let listed = tenant.get("strategies");
+    let accepted: Vec<String> = match listed.map(Node::value) {
+        Some(Value::Seq(items)) => items
+            .iter()
+            .map(|item| scalar_text(item).to_uppercase())
+            .collect(),
+        // `strategies = "PREVIEW"`: the one strategy.
+        Some(_) => listed
+            .and_then(Node::as_str)
+            .map_or_else(Vec::new, |one| vec![one.to_uppercase()]),
+        None => Vec::new(),
+    };
+    let manual = matches!(
+        tenant.get("manual").map(Node::value),
+        Some(Value::Bool(true))
+    );
+    let credentials = tenant_credentials(tenant, env);
+    let reaching = reaching_rules(with_block, &name, manual, &accepted, strategies);
+    TenantCard {
+        name,
+        strategies: accepted,
+        manual,
+        credentials,
+        rules: reaching,
+    }
+}
+
+/// The tenant's `setup` fields, each with the variable it names and whether
+/// that variable is set.
+fn tenant_credentials(tenant: Node<'_>, env: &Env) -> Vec<Credential> {
+    let mut credentials = Vec::new();
+    if let Some(Value::Map(setup)) = tenant.get("setup").map(Node::value) {
+        for field in setup {
+            let variable = reference(field.value);
+            let is_set = variable
+                .as_ref()
+                .map(|variable| env.get(variable).is_some_and(|value| !value.is_empty()));
+            credentials.push(Credential {
+                key: scalar_text(field.key),
+                variable,
+                is_set,
+                flag: match field.value.value() {
+                    Value::Bool(flag) => Some(flag),
+                    _ => None,
+                },
+            });
+        }
+    }
+    credentials
+}
+
+/// The UUIDs of the rules whose platform block reaches the tenant `name`.
+fn reaching_rules(
+    with_block: &[(&str, Node<'_>)],
+    name: &str,
+    manual: bool,
+    accepted: &[String],
+    strategies: &Strategies,
+) -> Vec<String> {
+    let mut reaching = Vec::new();
+    for (uuid, block) in with_block {
+        if matches!(
+            block.get("enabled").map(Node::value),
+            Some(Value::Bool(false))
+        ) {
+            continue;
+        }
+        let listed: Vec<String> = match block.get("tenants").map(Node::value) {
+            Some(Value::Seq(items)) => items.iter().map(|item| scalar_text(item)).collect(),
+            _ => Vec::new(),
+        };
+        if !listed.is_empty() {
+            if listed.iter().any(|listed| listed == name) {
+                reaching.push((*uuid).to_owned());
+            }
+            continue;
+        }
+        if manual {
+            continue;
+        }
+        let status = block.get("status").and_then(|status| status.as_str());
+        let Some(strategy) = status.and_then(|status| strategies.get(status)) else {
+            continue;
+        };
+        let runs = opentide_compile::strategy::deployed_by(*strategy);
+        if runs
+            .iter()
+            .any(|run| accepted.iter().any(|name| name == run.name()))
+        {
+            reaching.push((*uuid).to_owned());
+        }
+    }
+    reaching
 }
 
 /// The tab's content for the workspace at `root`, whose configuration

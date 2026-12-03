@@ -111,9 +111,27 @@ pub struct Promotion {
     pub target: Json,
 }
 
+/// One `[[statuses]]` entry of `deployment.toml`, as the file holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    /// `name`.
+    pub name: String,
+    /// `description`; empty when the file sets none.
+    pub description: String,
+    /// `strategy`, as written: the name of a [`crate::strategy::StatusStrategy`]
+    /// or something `opentide validate` reports.
+    pub strategy: String,
+}
+
 /// What a compile and a deploy read of `deployment.toml`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Deployment {
+    /// `default_responders`: who a generated page names as the default
+    /// responders; empty when the file sets none.
+    pub default_responders: String,
+    /// The `[[statuses]]` that have a `name` and a `strategy` of text, in
+    /// file order. An entry without them is left out: `validate` reports it.
+    pub statuses: Vec<Status>,
     /// `[deployment] max_changed_rules`, when the file sets it.
     pub max_changed_rules: Option<u64>,
     /// `[promotion]`.
@@ -288,6 +306,25 @@ fn deployment(file: &Json) -> Result<Deployment, ConfigError> {
     const FILE: &str = "deployment.toml";
     let table = object(FILE, "", file)?;
     let mut out = Deployment::default();
+    if let Some(value) = member(table, "default_responders") {
+        out.default_responders = read(FILE, "default_responders", value)?;
+    }
+    if let Some(Json::Array(entries)) = member(table, "statuses") {
+        out.statuses = entries
+            .iter()
+            .filter_map(|entry| {
+                Some(Status {
+                    name: entry.get("name")?.as_str()?.to_owned(),
+                    description: entry
+                        .get("description")
+                        .and_then(Json::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    strategy: entry.get("strategy")?.as_str()?.to_owned(),
+                })
+            })
+            .collect();
+    }
     if let Some(value) = member(table, "deployment") {
         let settings = object(FILE, "deployment", value)?;
         if let Some(limit) = member(settings, "max_changed_rules") {
@@ -337,12 +374,19 @@ fn platform(id: &str, file: &Json) -> Result<Platform, ConfigError> {
 }
 
 /// A tenant strategy: `PREVIEW` or `RELEASE`, in any case, spaces around
-/// ignored.
+/// ignored. Several may be written in one string, separated by commas
+/// (`"PREVIEW, RELEASE"`), and an empty one is skipped, as `--strategy`
+/// reads them ([`crate::strategy::parse_strategies`]).
 fn strategy(file: &str, key: &str, text: &str) -> Result<(), ConfigError> {
-    let name = text.trim();
-    if ["PREVIEW", "RELEASE"]
-        .iter()
-        .any(|known| name.eq_ignore_ascii_case(known))
+    let known = |name: &str| {
+        ["PREVIEW", "RELEASE"]
+            .iter()
+            .any(|known| name.eq_ignore_ascii_case(known))
+    };
+    if text
+        .split(',')
+        .map(str::trim)
+        .all(|name| name.is_empty() || known(name))
     {
         return Ok(());
     }

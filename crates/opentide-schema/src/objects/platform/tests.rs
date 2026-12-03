@@ -819,11 +819,9 @@ fn sysdig_omitted_status_is_the_missing_field_not_a_code() {
     );
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
-fn sysdig_each_constraint_reports_its_code() {
+fn sysdig_shape_and_tuning_cases() -> Vec<(&'static str, Json)> {
     let (r, t) = (rule(), tuning());
-    for (code, block) in [
+    vec![
         ("sysdig_rule_shape", json!({"status": "STAGING"})),
         (
             "sysdig_rule_shape",
@@ -900,6 +898,12 @@ fn sysdig_each_constraint_reports_its_code() {
             "lists": [{"name": "dup", "items": ["a"]}]}),
             ),
         ),
+    ]
+}
+
+fn sysdig_exception_and_definition_cases() -> Vec<(&'static str, Json)> {
+    let r = rule();
+    vec![
         (
             "sysdig_exception_shape",
             merged(
@@ -973,7 +977,14 @@ fn sysdig_each_constraint_reports_its_code() {
             "exceptions": [{"name": "e", "fields": "proc.cmdline", "values": ["run shells"]}]}),
             ),
         ),
-    ] {
+    ]
+}
+
+#[test]
+fn sysdig_each_constraint_reports_its_code() {
+    let mut cases = sysdig_shape_and_tuning_cases();
+    cases.extend(sysdig_exception_and_definition_cases());
+    for (code, block) in cases {
         let codes = sysdig::block_codes(json_node(&block).node());
         assert!(codes.contains(code), "{code}: {block} gave {codes:?}");
         assert!(errors("sysdig", &block).contains(code), "{code}");

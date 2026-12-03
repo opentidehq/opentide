@@ -433,9 +433,82 @@ type Before = (Vec<u8>, Option<String>);
 
 type Planned = (Vec<Event>, Vec<(PathBuf, Vec<u8>, Before)>, Option<Stop>);
 
+/// One file read and planned: what to write, if it promotes anything; the
+/// events it adds; or the stop that fails the run.
+fn plan_file(
+    path: &PathBuf,
+    settings: &Settings,
+    target: &str,
+    events: &mut Vec<Event>,
+) -> Result<Option<(PathBuf, Vec<u8>, Before)>, Stop> {
+    let bytes = std::fs::read(path)
+        .map_err(|error| Stop::Failed(format!("{}: {error}", path.display())))?;
+    // A file that does not read as YAML fails the run (UC-6.0d).
+    let document = node::load_bytes(&bytes).map_err(|error| {
+        Stop::Failed(format!("{}: {}", path.display(), promotion::placed(&error)))
+    })?;
+    let root = document.root_node();
+    if let Err(message) = promotion::name_error(root) {
+        return Err(Stop::Failed(format!("{}: {message}", path.display())));
+    }
+    let name = root
+        .and_then(|root| root.get("name"))
+        .map(|name| name.to_string())
+        .unwrap_or_default();
+    let blocks = root
+        .map(|root| promotion::promotable(root, &settings.non_promotable))
+        .unwrap_or_default();
+    if blocks.is_empty() {
+        events.push(Event::Info(
+            "nothing_to_promote_rule_already_in_production_status",
+            vec![("detail", name.clone())],
+        ));
+        return Ok(None);
+    }
+    events.push(Event::Info(
+        "detected_statuses_needing_promotion_for_the_following_rule",
+        vec![("detail", name.clone())],
+    ));
+    let listed: Vec<String> = blocks
+        .iter()
+        .map(|(platform, status)| format!("{platform} : {status}"))
+        .collect();
+    events.push(Event::Info(
+        "promoting_the_following_systems_statuses",
+        vec![("detail", listed.join(", "))],
+    ));
+    let statuses: Vec<String> = blocks.into_iter().map(|(_, status)| status).collect();
+    match promotion::promote_block_statuses(&document, &statuses, target) {
+        Ok(None) => Ok(None),
+        Ok(Some(text)) => {
+            let mut out = Vec::with_capacity(text.len() + 3);
+            if bytes.starts_with("\u{feff}".as_bytes()) {
+                out.extend_from_slice("\u{feff}".as_bytes());
+            }
+            out.extend_from_slice(text.as_bytes());
+            let uuid = root
+                .and_then(|root| root.get("metadata"))
+                .and_then(|metadata| metadata.get("uuid"))
+                .and_then(|uuid| uuid.as_str())
+                .map(opentide_compile::rule::canonical_uuid);
+            Ok(Some((path.clone(), out, (bytes.clone(), uuid))))
+        }
+        Err(Error::Refused(detail)) => {
+            events.push(Event::NotPromoted {
+                path: path.display().to_string(),
+                detail,
+            });
+            Ok(None)
+        }
+        Err(error @ (Error::Unreadable(_) | Error::NonStringKey(_))) => Err(Stop::Failed(format!(
+            "{}: cannot promote its statuses: {error}",
+            path.display()
+        ))),
+    }
+}
+
 /// Every file read and planned, nothing written yet: the events to log, the
 /// bytes to write, and how the run stops, if it does.
-#[expect(clippy::too_many_lines, reason = "kept whole; split when next touched")]
 fn plan(promotion: &Promotion<'_>) -> Planned {
     let settings = promotion.settings;
     let mut events = vec![Event::Info(
@@ -478,77 +551,10 @@ fn plan(promotion: &Promotion<'_>) -> Planned {
     };
     let mut planned = Vec::new();
     for path in files {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                let failed = Stop::Failed(format!("{}: {error}", path.display()));
-                return (events, Vec::new(), Some(failed));
-            }
-        };
-        // A file that does not read as YAML fails the run (UC-6.0d).
-        let document = match node::load_bytes(&bytes) {
-            Ok(document) => document,
-            Err(error) => {
-                let message = format!("{}: {}", path.display(), promotion::placed(&error));
-                let failed = Stop::Failed(message);
-                return (events, Vec::new(), Some(failed));
-            }
-        };
-        let root = document.root_node();
-        if let Err(message) = promotion::name_error(root) {
-            let message = format!("{}: {message}", path.display());
-            return (events, Vec::new(), Some(Stop::Failed(message)));
-        }
-        let name = root
-            .and_then(|root| root.get("name"))
-            .map(|name| name.to_string())
-            .unwrap_or_default();
-        let blocks = root
-            .map(|root| promotion::promotable(root, &settings.non_promotable))
-            .unwrap_or_default();
-        if blocks.is_empty() {
-            events.push(Event::Info(
-                "nothing_to_promote_rule_already_in_production_status",
-                vec![("detail", name.clone())],
-            ));
-            continue;
-        }
-        events.push(Event::Info(
-            "detected_statuses_needing_promotion_for_the_following_rule",
-            vec![("detail", name.clone())],
-        ));
-        let listed: Vec<String> = blocks
-            .iter()
-            .map(|(platform, status)| format!("{platform} : {status}"))
-            .collect();
-        events.push(Event::Info(
-            "promoting_the_following_systems_statuses",
-            vec![("detail", listed.join(", "))],
-        ));
-        let statuses: Vec<String> = blocks.into_iter().map(|(_, status)| status).collect();
-        match promotion::promote_block_statuses(&document, &statuses, target) {
+        match plan_file(path, settings, target, &mut events) {
+            Ok(Some(file)) => planned.push(file),
             Ok(None) => {}
-            Ok(Some(text)) => {
-                let mut out = Vec::with_capacity(text.len() + 3);
-                if bytes.starts_with("\u{feff}".as_bytes()) {
-                    out.extend_from_slice("\u{feff}".as_bytes());
-                }
-                out.extend_from_slice(text.as_bytes());
-                let uuid = root
-                    .and_then(|root| root.get("metadata"))
-                    .and_then(|metadata| metadata.get("uuid"))
-                    .and_then(|uuid| uuid.as_str())
-                    .map(opentide_compile::rule::canonical_uuid);
-                planned.push((path.clone(), out, (bytes.clone(), uuid)));
-            }
-            Err(Error::Refused(detail)) => events.push(Event::NotPromoted {
-                path: path.display().to_string(),
-                detail,
-            }),
-            Err(error @ (Error::Unreadable(_) | Error::NonStringKey(_))) => {
-                let message = format!("{}: cannot promote its statuses: {error}", path.display());
-                return (events, Vec::new(), Some(Stop::Failed(message)));
-            }
+            Err(stop) => return (events, Vec::new(), Some(stop)),
         }
     }
     (events, planned, None)

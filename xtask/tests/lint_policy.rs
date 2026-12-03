@@ -151,10 +151,6 @@ fn each_unsafe_crate_copies_the_workspace_lints_with_unsafe_denied() -> TestResu
 /// (#1959).
 const DEFERRED: &str = "split when next";
 
-/// The functions that still carry the deferred reason, one `path function`
-/// per line: the list only shrinks.
-const DEFERRED_LIST: &str = "xtask/too_many_lines.txt";
-
 /// Every `.rs` file under `dir`, but in build outputs and hidden directories.
 fn rust_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
     for entry in std::fs::read_dir(dir)? {
@@ -253,41 +249,14 @@ fn every_wording_of_the_deferral_is_found() -> TestResult {
 }
 
 #[test]
-fn no_new_too_many_lines_suppression_defers_its_split() -> TestResult {
+fn no_too_many_lines_suppression_defers_its_split() -> TestResult {
     let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
     let found = deferred_sites(&root)?;
-    let listed_text = std::fs::read_to_string(root.join(DEFERRED_LIST))?;
-    let mut listed: Vec<String> = listed_text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_string)
-        .collect();
-    listed.sort();
-    let mut new = found.clone();
-    for site in &listed {
-        if let Some(at) = new.iter().position(|other| other == site) {
-            new.remove(at);
-        }
-    }
-    let mut gone = listed.clone();
-    for site in &found {
-        if let Some(at) = gone.iter().position(|other| other == site) {
-            gone.remove(at);
-        }
-    }
     assert!(
-        new.is_empty(),
-        "a `too_many_lines` suppression whose reason says \"{DEFERRED}\" is not in \
-         {DEFERRED_LIST}: split the function, or give the reason it is long \
-         (#1959):\n{}",
-        new.join("\n")
-    );
-    assert!(
-        gone.is_empty(),
-        "{DEFERRED_LIST} lists functions that no longer defer their split: take \
-         them off the list:\n{}",
-        gone.join("\n")
+        found.is_empty(),
+        "a `too_many_lines` suppression whose reason says \"{DEFERRED}\": split the \
+         function, or give the reason it is long (#1959):\n{}",
+        found.join("\n")
     );
     Ok(())
 }
