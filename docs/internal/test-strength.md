@@ -141,9 +141,9 @@ cargo-mutants run on the functions, and by hand):
     block lacks and at a key it has.
 
 The other survivors are listed in [`mutants-844.txt`](mutants-844.txt); the 819 that are neither
-killed here nor held elsewhere are followed by file in
-[#1614](https://github.com/opentidehq/opentide/issues/1614), `validate/` and the platform models
-first.
+killed here nor held elsewhere were followed by file in
+[#1614](https://github.com/opentidehq/opentide/issues/1614). That issue answered every one of them
+with a test, a reason, or a note that the code is gone (the sections below).
 
 ### Re-run for #1614 (2026-12-02)
 
@@ -176,9 +176,8 @@ mutants: 60 caught, 3 missed) found nothing else to kill: its three survivors ar
 
 The old list reproduced: every #844 survivor of these functions that the re-run reached survived again,
 with one exception (`scan`'s `>` to `<`, since held by another test), so the list's per-file counts in
-[#1614](https://github.com/opentidehq/opentide/issues/1614) still stand for the files **not** re-run:
-`validate/mod.rs`, `objects.rs` and `annotate.rs` beyond the part above, the rest of
-`opentide-workspace`, and `opentide-schema` outside the platform models (re-run below).
+[#1614](https://github.com/opentidehq/opentide/issues/1614) held for the files it had not reached. The
+sections below reach them all: the platform models, then the rest of both crates.
 
 ### The platform models (#1614, 2026-12-03)
 
@@ -223,6 +222,62 @@ Of the 181 lines, **169 are killed**, **9 are equivalent** and **3 are gone**:
 - Gone: three mutants whose code no longer exists in any function: `first_paths` (replaced by a
   comparison of positions), `tokenize`'s loop bound (now a `while let`) and `required`'s `"splunk"` arm
   (now an exhaustive match on `PlatformId`, where deleting an arm does not compile).
+
+### The rest of the record (#1614, 2026-12-03)
+
+The other sections of [#1614](https://github.com/opentidehq/opentide/issues/1614) ran the same way.
+Each record line was traced through its source text at `8d8e77f` to the mutant at the same place
+today. That mutant then ran with cargo-mutants 27.1.0 (`--in-place --cap-lints false --timeout
+120`), together with the tests the change adds. Every survivor was then killed by a test or explained.
+
+Each change also had an independent review. It re-ran a sample of the kills, traced every line marked
+"gone" back to `8d8e77f`, and tried to build an input that tells each "equivalent" mutant from the
+code. These reviews found mutants marked equivalent or gone that a test can tell apart, and each is
+now killed:
+- [#2574]: `alias_anchor`'s `+ 1`, through an empty signature under an aliased Bitdefender block.
+- [#2577]: `editor_findings`' `cwd`, reachable through the public `lint_file`; `write_atomically`'s
+  first guard (`ENAMETOOLONG`); `text_fields`' indent.
+- [#2578]: seven of the TOML reader's depth bounds. toml_edit's own limit of 80 applies to each
+  dotted key and inline nesting separately, so a document still reaches `MAX_DEPTH`.
+
+| Section | Lines | Killed | Equivalent | Platform-only | Gone | First run: missed of tested | After the change's tests |
+|---|---:|---:|---:|---:|---:|---|---|
+| `opentide-workspace` `validate/`, beyond the first re-run ([#2574]) | 154 | 139 | 1 | 1 (wasm) | 13 | 28 of 141 | the 2 explained |
+| `opentide-workspace`, every other file ([#2577]) | 186 | 149 | 11 | 26 (24 Windows, 2 wasm) | 0 | 45 of 184 (2 timeouts caught) | the 11 equivalents, the 26 platform-only, and `list_item_label` (now the code, [#2573]) |
+| `opentide-schema` `generate/` and `python.rs` ([#2576]) | 146 | 100 | 4 | 0 | 42 | 41 of 120 | the 4 equivalents |
+| `opentide-schema`, every other file ([#2578]) | 137 | 121 | 14 | 0 | 2 | 23 of 160 (16 delete-field mutants outside the record included) | the 14 equivalents |
+
+The whole record now reads, over its 905 lines:
+
+| Killed | Equivalent | Platform-only | Gone | Already held by the re-run | Held elsewhere |
+|---:|---:|---:|---:|---:|---:|
+| 712 (23 in #844, 689 in #1614) | 46 | 27 | 60 | 1 | 59 |
+
+- **Bugs.** Three mutants were bugs, not test gaps, and their fixes are in the code:
+  - a placeholder in a compact YAML list was labelled after the wrong key ([#2573]);
+  - an absolute path was written `//ws` in messages ([#2575]);
+  - a Windows drive or share was written with mixed separators, `C:/\/ws` ([#2579], from #2575's review).
+- **Platform-only.** These lines are compiled only for Windows or for `wasm32`, so no Linux run builds
+  them. A Windows line names the test that holds it on the Windows nightly; no mutation run has
+  verified those tests. A line with no test says why: timing, or a mutant that does not compile there.
+- **Gone.** The code no longer exists in any function, for these reasons:
+  - [#2574]: `model_codes`' scan of the message text, which #2471 replaced with `SchemaError::codes`.
+  - [#2576], 17 lines: the deprecation shims that #2511 removed.
+  - [#2576], 25 lines: `python.rs`'s return-value mutants, which no longer compile. `PyResult` is an
+    alias cargo-mutants does not read as a `Result`. #844 built `opentide-schema` without its
+    `python` feature, so those mutants never compiled.
+  - [#2578]: `configurations_directory`'s slice, which `rsplit_once` and `trim_end_matches` replaced.
+- **Held elsewhere** and not annotated, as #1614 scoped them: the 51 `JsonSchema` implementations
+  (`cargo xtask codegen --check`) and the 8 `IntoPyObject` ones (the Python suite; three of
+  `python.rs`'s moved lines were killed there too, in `tests/test_models/test_native_models.py`).
+
+[#2573]: https://github.com/opentidehq/opentide/pull/2573
+[#2574]: https://github.com/opentidehq/opentide/pull/2574
+[#2575]: https://github.com/opentidehq/opentide/pull/2575
+[#2576]: https://github.com/opentidehq/opentide/pull/2576
+[#2577]: https://github.com/opentidehq/opentide/pull/2577
+[#2578]: https://github.com/opentidehq/opentide/pull/2578
+[#2579]: https://github.com/opentidehq/opentide/pull/2579
 
 ### Running it again
 
