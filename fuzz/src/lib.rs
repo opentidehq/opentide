@@ -482,7 +482,7 @@ pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
     }
     // The values the dry run copies out of a rule (#1927).
     if let Ok(document) = opentide_schema::node::load_bytes(data)
-        && let Some(root) = document.root()
+        && let Some(root) = document.root_node()
     {
         let _ = opentide_core::json::Json::from_node(root).to_compact();
     }
