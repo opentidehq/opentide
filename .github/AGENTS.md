@@ -158,7 +158,14 @@ budgeted Rust benchmarks and the language server's cold start, native and WASI, 
 `tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
 oracles, with the Carbon Black Cloud tenant: `secrets: inherit` on both calls) and `fuzz`
 ([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target for ten minutes, the nightly's one
-fuzz pass). ci.yml keeps the two nightly jobs that need this run's `release`: `cli-windows-smoke`
+fuzz pass), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
+`mutants-report`, [`scripts/ci/nightly_mutants.py`](../scripts/ci/nightly_mutants.py),
+[`docs/internal/test-strength.md`](../docs/internal/test-strength.md#every-night): cargo-mutants
+on the Rust lines changed since the commit the last night tested, in up to 16 time-boxed shards,
+the files of the mutants the box did not reach carried to the next night;
+an issue labelled `mutants` per pull request with survivors no issue holds yet; survivors never
+fail the nightly; `mutants-report` is nightly.yml's one job that writes, `issues`, which the
+`nightly` job grants). ci.yml keeps the two nightly jobs that need this run's `release`: `cli-windows-smoke`
 (the console launcher and Ctrl-C on the `wheels-windows-x64` wheel `release` built; nothing
 compiles) and `engine-release-consumers` (the engine assets in vscode-extension), each
 `always() &&` so an unrelated release failure does not skip it. With the release tier above,
@@ -168,7 +175,7 @@ issue labelled `nightly-failure` with the run's failing jobs, nested ones includ
 ...`). nightly.yml, coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml
 have `workflow_call` and `workflow_dispatch` only: ci.yml runs them (ci.yml → nightly.yml →
 coverage.yml is three levels, within GitHub's limit; the `nightly` job's permissions, `contents`
-and `actions: read`, cap every job below it). The schedule runs `development`'s copy of the
+and `actions: read`, and `issues: write` for `mutants-report`, cap every job below it). The schedule runs `development`'s copy of the
 workflows: test a change to the nightly with Run workflow on ci.yml (`scope: nightly`) on its
 branch.
 

@@ -1,6 +1,9 @@
-# cargo-mutants (https://mutants.rs) settings for a run by hand. Mutation
-# testing is not a recurring job here: #844 ran it once, as a time-boxed
-# experiment, and docs/internal/test-strength.md records what it found.
+# cargo-mutants (https://mutants.rs) settings, for a run by hand and for the
+# nightly's mutation testing of each night's new code (nightly.yml's `mutants`
+# jobs, scripts/ci/nightly_mutants.py: the lines changed since the last night,
+# sharded and time-boxed, an issue labelled `mutants` per pull request with
+# new survivors). #844 ran it once over everything;
+# docs/internal/test-strength.md records what it found and how the nightly runs.
 #
 #   export CARGO_TARGET_DIR=<a target pool that holds the workspace's build>
 #   cargo mutants -p opentide-schema --in-place --cap-lints false
@@ -20,3 +23,8 @@ additional_cargo_args = ["--locked"]
 # A lint that a mutant trips (an unused variable, say) is not a reason to call
 # the mutant unviable: only a build error is.
 cap_lints = true
+# The code `cargo xtask codegen` writes from each grammar (the typed AST) and
+# the binding's generated models: regenerated whole when a grammar changes,
+# held by the generator's own checks (`codegen --check`, the conformance rules),
+# and nearly half of a language crate's mutants.
+exclude_globs = ["**/src/generated/**", "bindings/python/src/models/generated.rs"]
