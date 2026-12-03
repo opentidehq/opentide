@@ -492,10 +492,13 @@ pub fn semantic_run(data: &[u8]) -> Option<SemanticRun> {
         compile_check: Some(&Compilers),
         ..ValidateOptions::default()
     });
+    // The template's configuration is fixed, not fuzzed: a failure to read it
+    // is the harness's bug, so it panics rather than skip every input.
     let owned = opentide_compile::Owned::new(
         VOCABULARIES.get_or_init(Vocabularies::bundled),
         &workspace.configuration().resolved,
-    );
+    )
+    .expect("the template workspace's configuration reads");
     let request = Request {
         strategies: vec!["PREVIEW".to_owned(), "RELEASE".to_owned()],
         all: true,
