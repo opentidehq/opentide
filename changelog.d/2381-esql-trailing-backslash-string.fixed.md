@@ -1,1 +1,0 @@
-- **The editor no longer stalls on an ES|QL query with an unterminated string that ends in a backslash** ([#2381](https://github.com/opentidehq/opentide/issues/2381)). A long run of escaped quotes (`"\"\"\"…`) after an opening quote froze the check, and the wait grew with the square of the text.

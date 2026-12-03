@@ -1,1 +1,0 @@
-- **`opentide validate` no longer crashes on an Exabeam search with thousands of nested `FOREACH`** ([#1612](https://github.com/opentidehq/opentide/issues/1612)). Each `FOREACH` in another's body now counts as a level of nesting, as a group or a `NOT` does, so past 200 levels the query reports `exabeam_parse_error` instead of overflowing the stack.
