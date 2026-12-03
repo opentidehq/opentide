@@ -2430,9 +2430,9 @@ impl Session {
         let checks = r.checks.try_borrow().ok()?;
         let changed = checks.changed_since(memo.revision)?;
         // The workspace names a file under the root's resolved folder
-        // (`/private/var/…` for the editor's `/var/…` on macOS, `\\?\C:\…` on
-        // Windows), the editor under the root's own: compared under the
-        // editor's, as `open` is.
+        // (`/private/var/…` for the editor's `/var/…` on macOS, the long name
+        // for an 8.3 one such as `RUNNER~1` on Windows), the editor under the
+        // root's own: compared under the editor's, as `open` is.
         let resolved = checks.resolve(&r.path);
         changed
             .iter()

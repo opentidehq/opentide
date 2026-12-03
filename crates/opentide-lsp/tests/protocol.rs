@@ -5060,8 +5060,8 @@ fn an_unchanged_workspace_pull_visits_no_file() {
 }
 
 /// The same with the root named through a symbolic link, as macOS's
-/// temporary folder (`/var` is `/private/var`) and Windows' resolved paths
-/// (`\\?\C:\…`) name it: the workspace reports the files that changed under
+/// temporary folder (`/var` is `/private/var`) and Windows' (`RUNNER~1` for
+/// the long name) name it: the workspace reports the files that changed under
 /// the resolved folder, the editor opens them under the link (#2565).
 #[cfg(unix)]
 #[test]
