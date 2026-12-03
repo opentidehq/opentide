@@ -970,3 +970,73 @@ fn a_model_vocabulary_with_hints_turned_off_offers_its_values_only() {
         ["00000000-0000-4000-8000-000000000001", "<null>"]
     );
 }
+
+/// An object vocabulary with two stages whose descriptions sit either side
+/// of the 300-character cut, and one entry `W` named `W`.
+fn staged() -> Vocabulary {
+    let text = format!(
+        "name = \"Objectives\"\nfield = \"objective\"\nkey = \"id\"\n\
+         [[stages]]\nid = \"S1\"\nname = \"Stage One\"\ndescription = \"{}\"\n\
+         [[stages]]\nid = \"S2\"\nname = \"Stage Two\"\ndescription = \"{}\"\n\
+         [[keys]]\nid = \"W\"\nname = \"W\"\ndescription = \"Wins. Then more.\"\n\
+         criticality = \"\"\npriority = \"P1\"\nlink = \"https://example.com/w\"\n",
+        "a".repeat(300),
+        "b".repeat(301),
+    );
+    Vocabulary::from_file("objective.vocab.toml", &text).unwrap()
+}
+
+#[test]
+fn a_dropdown_shows_each_part_it_has_and_its_stages_by_name() {
+    // #1614: an empty level is passed over for the next, each stage is the
+    // one its id names, a description past 300 characters is cut, and an
+    // unknown stage is written as it is.
+    let vocabulary = staged();
+    let entry = &vocabulary.entries["W"];
+    let stages = ["S1".to_owned(), "S2".to_owned()];
+    assert_eq!(
+        dropdown(&vocabulary, entry, &stages),
+        format!(
+            "### W\n\n**Identifier**: `W`\n\n_Vocabulary_ : `Objectives`\n\n**Priority**: P1\n\n\
+             **Stage One**: _{}_\n\n**Stage Two**: _{}..._\n\nhttps://example.com/w\n\n---\n\n\
+             Wins. Then more.\n",
+            "a".repeat(300),
+            "b".repeat(300),
+        )
+    );
+    let unknown = dropdown(&vocabulary, entry, &["S9".to_owned()]);
+    assert!(
+        unknown.contains("**Priority**: P1\n\n`S9`\n\nhttps://"),
+        "{unknown}"
+    );
+}
+
+#[test]
+fn a_dropdown_leaves_out_the_parts_an_entry_lacks() {
+    // #1614: no level, no stage, no link and no description write nothing.
+    let vocabulary = Vocabulary::from_file(
+        "t.vocab.toml",
+        "name = \"T\"\nfield = \"t\"\n[[keys]]\nname = \"a\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        dropdown(&vocabulary, &vocabulary.entries["a"], &[]),
+        "### A\n\n**Identifier**: `a`\n\n_Vocabulary_ : `T`\n\n---\n"
+    );
+}
+
+#[test]
+fn a_plain_description_leaves_out_a_name_the_value_ends_with() {
+    // #1614: `W` offered as `W` is described by its first sentence alone.
+    let vocabulary = staged();
+    let offer = offer_of(
+        &vocabulary,
+        &"objective".parse().unwrap(),
+        VocabOptions {
+            scoped: false,
+            no_wrap: false,
+        },
+    );
+    assert_eq!(offer.values[0], "W");
+    assert_eq!(offer.plain[0], "Wins.");
+}
