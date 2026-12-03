@@ -437,6 +437,23 @@ mod tests {
         };
         assert_eq!(named("ab-cd").as_deref(), Some("opentide_ab_cd"));
         assert_eq!(named("1").as_deref(), Some("opentide_"));
+        // A null `name` is no name: the title gives the rule's.
+        let null_name = enabled_rule_name(
+            rule(
+                "name: Odd Logon\nmetadata:\n  uuid: ab-cd\nconfigurations:\n  \
+                 google_secops:\n    enabled: true\n    name:\n",
+            )
+            .node(),
+        );
+        let titled = enabled_rule_name(
+            rule(
+                "name: Odd Logon\nmetadata:\n  uuid: ab-cd\nconfigurations:\n  \
+                 google_secops:\n    enabled: true\n",
+            )
+            .node(),
+        );
+        assert!(titled.is_some());
+        assert_eq!(null_name, titled);
         assert_eq!(
             NameDuplicate::field_path(),
             ["configurations", "google_secops"]
