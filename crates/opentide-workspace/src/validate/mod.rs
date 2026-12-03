@@ -1260,6 +1260,11 @@ fn nested_message(path: &str, folder: &str) -> String {
     )
 }
 
+/// `elapsed` in milliseconds, to the hundredth: a run's `wall_ms`.
+fn milliseconds(elapsed: std::time::Duration) -> f64 {
+    (elapsed.as_secs_f64() * 100_000.0).round() / 100.0
+}
+
 /// When the run started, where the target has a clock.
 ///
 /// The browser build (wasm32-unknown-unknown, which the language server's
@@ -1665,9 +1670,7 @@ fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validati
     };
     annotate::annotate(&mut issues, &mut sources, root);
     annotate::annotate(&mut warnings, &mut sources, root);
-    stats.wall_ms = started.map_or(0.0, |started| {
-        (started.elapsed().as_secs_f64() * 100_000.0).round() / 100.0
-    });
+    stats.wall_ms = started.map_or(0.0, |started| milliseconds(started.elapsed()));
     validation(
         options,
         &checks,
@@ -3423,5 +3426,329 @@ mod tests {
             assert!(VALIDATION_CODES.contains(code), "{code}");
         }
         assert!(VALIDATION_CODES.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    /// #1614: the YARA codes are the two prefixes', and only theirs.
+    #[test]
+    fn a_yara_code_starts_with_one_of_the_two_prefixes() {
+        for (code, yara) in [
+            ("yara_include", true),
+            ("yara_", true),
+            ("bitdefender_yara_include", true),
+            ("harfanglab_sigma_level", false),
+            ("schema_validation", false),
+            ("bitdefender_include", false),
+            ("not_yara_include", false),
+            ("", false),
+        ] {
+            assert_eq!(is_yara_code(code), yara, "{code}");
+        }
+    }
+
+    fn yara_finding(code: &str, file: &str, field: &[&str]) -> Diagnostic {
+        Diagnostic::error(code, "m")
+            .file(file)
+            .at(field.iter().copied())
+    }
+
+    /// #1614: a YARA code is placed by its file, the first two parts of its
+    /// field path (the `configurations` block) and the code itself.
+    #[test]
+    fn a_yara_code_is_placed_at_its_file_block_and_code() {
+        let issue = yara_finding(
+            "schema_validation",
+            "/ws/objects/rules/a.yaml",
+            &["configurations", "harfanglab", "yara_signature"],
+        );
+        assert_eq!(
+            yara_place(&issue, "yara_include"),
+            (
+                Some(PathBuf::from("/ws/objects/rules/a.yaml")),
+                vec!["configurations".to_owned(), "harfanglab".to_owned()],
+                "yara_include".to_owned()
+            )
+        );
+        let unfiled = Diagnostic::error("yara_include", "m").at(["configurations"]);
+        assert_eq!(
+            yara_place(&unfiled, "yara_x"),
+            (None, vec!["configurations".to_owned()], "yara_x".to_owned())
+        );
+    }
+
+    /// #1614: the model's YARA codes are those of its findings, each at its
+    /// block; a constraint code and an unrelated finding's codes are not.
+    #[test]
+    fn the_models_yara_codes_are_its_findings_yara_codes_at_their_blocks() {
+        let mut harfanglab = yara_finding(
+            "schema_validation",
+            "/a.yaml",
+            &["configurations", "harfanglab", "yara_signature"],
+        );
+        harfanglab.codes = vec!["harfanglab_sigma_level".into(), "yara_include".into()];
+        let bitdefender = yara_finding(
+            "bitdefender_yara_import",
+            "/b.yaml",
+            &["configurations", "bitdefender"],
+        );
+        let mut other = yara_finding("invalid_ref", "/c.yaml", &["configurations", "x"]);
+        other.codes = vec!["yara_include".into()];
+        let block = |platform: &str| vec!["configurations".to_owned(), platform.to_owned()];
+        assert_eq!(
+            model_yara_codes(&[harfanglab, bitdefender, other]),
+            BTreeSet::from([
+                (
+                    Some(PathBuf::from("/a.yaml")),
+                    block("harfanglab"),
+                    "yara_include".to_owned()
+                ),
+                (
+                    Some(PathBuf::from("/b.yaml")),
+                    block("bitdefender"),
+                    "bitdefender_yara_import".to_owned()
+                ),
+            ])
+        );
+        assert!(model_yara_codes(&[]).is_empty());
+    }
+
+    /// #1614: a model finding is dropped only when every code it carries is
+    /// a YARA code the engine reported in that block of that file.
+    #[test]
+    fn a_model_finding_the_engine_reported_in_full_is_dropped() {
+        let block = ["configurations", "harfanglab", "yara_signature"];
+        let model = |codes: &[&str]| {
+            let mut issue = yara_finding("schema_validation", "/a.yaml", &block);
+            issue.codes = codes.iter().map(|code| (*code).to_owned()).collect();
+            issue
+        };
+        let engine = [
+            yara_finding("yara_include", "/a.yaml", &block),
+            yara_finding("yara_import", "/a.yaml", &block),
+            yara_finding("kql_syntax", "/a.yaml", &block),
+        ];
+        let kept = |issues: Vec<Diagnostic>, engine: &[Diagnostic]| -> Vec<Vec<String>> {
+            without_engine_reported_yara(issues, engine)
+                .into_iter()
+                .map(|issue| issue.codes)
+                .collect()
+        };
+        // (codes of the model's finding, kept)
+        for (codes, expected) in [
+            (vec!["yara_include"], false),
+            (vec!["yara_include", "yara_import"], false),
+            // A code the engine did not report keeps it.
+            (vec!["yara_include", "yara_hash"], true),
+            // A constraint code keeps it.
+            (vec!["harfanglab_sigma_level", "yara_include"], true),
+            // A finding without codes is not the model's.
+            (vec![], true),
+        ] {
+            let issue = model(&codes);
+            let want: Vec<Vec<String>> = if expected {
+                vec![issue.codes.clone()]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(kept(vec![issue], &engine), want, "{codes:?}");
+        }
+        // Another file's or another block's engine finding drops nothing.
+        for (file, field) in [
+            ("/b.yaml", &block[..]),
+            (
+                "/a.yaml",
+                &["configurations", "bitdefender", "yara_signature"][..],
+            ),
+        ] {
+            let elsewhere = [yara_finding("yara_include", file, field)];
+            assert_eq!(
+                kept(vec![model(&["yara_include"])], &elsewhere),
+                [vec!["yara_include".to_owned()]],
+                "{file} {field:?}"
+            );
+        }
+        // A model finding that is not a YARA code is kept whatever the
+        // engine reported: the engine's own code is not a model code.
+        let constraint = yara_finding("harfanglab_sigma_level", "/a.yaml", &block);
+        assert_eq!(
+            without_engine_reported_yara(vec![constraint], &engine).len(),
+            1
+        );
+    }
+
+    /// #1614: a query finding is placed at its platform block when it is on
+    /// a block's own `query` (`configurations.<platform>.query`), else at
+    /// its own path.
+    #[test]
+    fn a_query_finding_is_placed_at_its_block_or_its_own_path() {
+        let place = |field: &[&str]| {
+            let (file, path) = query_place(&yara_finding("kql_syntax", "/a.yaml", field));
+            assert_eq!(file, Some(PathBuf::from("/a.yaml")));
+            path
+        };
+        for (field, expected) in [
+            (
+                &["configurations", "splunk", "query"][..],
+                &["configurations", "splunk"][..],
+            ),
+            (
+                &["configurations", "splunk"][..],
+                &["configurations", "splunk"][..],
+            ),
+            (
+                &["configurations", "splunk", "x", "query"][..],
+                &["configurations", "splunk", "x", "query"][..],
+            ),
+            (
+                &["hunt", "splunk", "query"][..],
+                &["hunt", "splunk", "query"][..],
+            ),
+            (&["query"][..], &["query"][..]),
+        ] {
+            assert_eq!(place(field), expected, "{field:?}");
+        }
+    }
+
+    /// #1614: in one file, a finding with no line sorts before one on the
+    /// first line (`yaml_line` 0), and lines sort by number.
+    #[test]
+    fn a_finding_without_a_line_sorts_first_in_its_file() {
+        let at = |line: Option<usize>, code: &str| {
+            let mut issue = Diagnostic::error(code, "m").file("/a.yaml");
+            issue.yaml_line = line;
+            issue
+        };
+        let mut issues = vec![
+            at(Some(2), "b"),
+            at(Some(0), "c"),
+            at(None, "d"),
+            at(Some(1), "a"),
+        ];
+        sort_errors(&mut issues);
+        let order: Vec<(Option<usize>, &str)> = issues
+            .iter()
+            .map(|issue| (issue.yaml_line, issue.code.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            [(None, "d"), (Some(0), "c"), (Some(1), "a"), (Some(2), "b")]
+        );
+    }
+
+    /// #1614: the options' debug form names each field, and whether each
+    /// hook is set, not the hook.
+    #[test]
+    fn options_debug_names_each_field_and_whether_each_hook_is_set() {
+        let shown = format!("{:?}", Options::default());
+        assert!(shown.starts_with("Options { check: None, "), "{shown}");
+        for field in [
+            "strict: false",
+            "query_check: false",
+            "cve_check: false",
+            "platform_configurations: false",
+        ] {
+            assert!(shown.contains(field), "{field} in {shown}");
+        }
+    }
+
+    /// #1614: a run's `wall_ms` is its duration in milliseconds, rounded to
+    /// the hundredth.
+    #[test]
+    fn wall_time_is_milliseconds_to_the_hundredth() {
+        use std::time::Duration;
+        for (elapsed, expected) in [
+            (Duration::ZERO, 0.0),
+            (Duration::from_micros(4), 0.0),
+            (Duration::from_micros(1_234), 1.23),
+            (Duration::from_micros(1_236), 1.24),
+            (Duration::from_millis(250), 250.0),
+            (Duration::from_secs(2), 2_000.0),
+        ] {
+            assert!(
+                (milliseconds(elapsed) - expected).abs() < 1e-9,
+                "{elapsed:?}: {} for {expected}",
+                milliseconds(elapsed)
+            );
+        }
+    }
+
+    /// A workspace in memory with `rules` rule files and `broken` files that
+    /// do not load, opened at `/ws`.
+    fn rules_workspace(rules: usize, broken: usize) -> Workspace {
+        use crate::fs::MemoryFs;
+        use crate::root::RootOptions;
+        use crate::workspace::Options as WorkspaceOptions;
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        fs.create_dir("/ws/objects/rules");
+        fs.create_dir("/ws/objects/objectives");
+        for i in 0..rules {
+            fs.write(
+                format!("/ws/objects/rules/r{i}.yaml"),
+                format!(
+                    "name: Rule {i}\nmetadata:\n  uuid: 00000000-0000-4000-8000-{i:012}\n  \
+                     schema: rule::1.1\n"
+                ),
+            );
+        }
+        for i in 0..broken {
+            fs.write(format!("/ws/objects/rules/broken{i}.yaml"), "name: [\n");
+        }
+        Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            WorkspaceOptions {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap()
+    }
+
+    /// #1614: the object phase runs on the threads its objects take, the
+    /// UUID phase on those its files (loaded or not) take, and the run is
+    /// parallel when either phase is. Each case holds whatever the cores:
+    /// on one core every phase runs on one thread.
+    #[test]
+    fn the_phases_threads_follow_their_objects_and_files() {
+        let stats = |ws: &Workspace, check: Option<Check>, selection: Option<&Selection>| {
+            let stats = validate(
+                ws,
+                &Options {
+                    check,
+                    selection,
+                    ..Options::default()
+                },
+            )
+            .report
+            .stats;
+            (stats.object_workers, stats.id_workers, stats.parallel)
+        };
+        let three = rules_workspace(3, 0);
+        // Both phases over three rules.
+        assert_eq!(
+            stats(&three, None, None),
+            (workers(3), workers(3), workers(3) > 0)
+        );
+        // The UUID phase counts the files that did not load too.
+        let four = rules_workspace(3, 1);
+        assert_eq!(stats(&four, None, None).1, workers(4));
+        // Only the object phase.
+        assert_eq!(
+            stats(&three, Some(Check::UuidFormat), None),
+            (workers(3), 0, workers(3) > 0)
+        );
+        // Only the UUID phase: the scope selects no object.
+        let objectives = Selection {
+            types: vec!["objective".to_owned()],
+            ..Selection::default()
+        };
+        assert_eq!(
+            stats(&three, None, Some(&objectives)),
+            (0, workers(3), workers(3) > 0)
+        );
+        // Neither: one rule runs on one thread.
+        assert_eq!(stats(&rules_workspace(1, 0), None, None), (0, 0, false));
     }
 }

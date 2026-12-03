@@ -1428,7 +1428,7 @@ pub fn merge_reference_findings(issues: Vec<Diagnostic>) -> Vec<Diagnostic> {
 mod tests {
 
     use super::*;
-    use crate::diagnostic::Severity;
+    use crate::diagnostic::{ContextValue, Severity};
 
     #[test]
     fn expected_values_are_spelt_as_yaml() {
@@ -1511,6 +1511,265 @@ mod tests {
         assert_eq!(
             named.into_iter().collect::<Vec<_>>(),
             ["sectors", "stakeholders", "tlp"]
+        );
+        // #1614: a definition under a property is not that property's
+        // value, so its `true` names nothing; a list (`anyOf`) under a
+        // property is, so its `true` names the property.
+        let nested = vocabulary_fields(&serde_json::json!({
+            "properties": {
+                "tlp": { "$defs": { "Loose": { "tide.vocab": true } } },
+                "sectors": { "definitions": { "Loose": { "tide.vocab": true } } },
+                "pap": { "anyOf": [{ "type": "null" }, { "tide.vocab": true }] },
+            },
+        }));
+        assert_eq!(nested.into_iter().collect::<Vec<_>>(), ["pap"]);
+    }
+
+    fn parts(path: &[&str]) -> Vec<String> {
+        path.iter().map(|part| (*part).to_owned()).collect()
+    }
+
+    /// #1614: a path without its list indexes keeps every name, and an
+    /// empty part, which is no index.
+    #[test]
+    fn a_path_without_indexes_keeps_names_and_empty_parts() {
+        for (path, expected) in [
+            (&["a", "0", "b", "12"][..], &["a", "b"][..]),
+            (&["a", "", "0"][..], &["a", ""][..]),
+            (&["x1", "1x"][..], &["x1", "1x"][..]),
+            (&["0"][..], &[][..]),
+            (&[][..], &[][..]),
+        ] {
+            assert_eq!(without_indexes(&parts(path)), parts(expected), "{path:?}");
+        }
+    }
+
+    /// #1614: a path's leaf is its last part that is not a list index.
+    #[test]
+    fn a_path_s_leaf_is_its_last_name() {
+        for (path, expected) in [
+            (&["threats", "0"][..], Some("threats")),
+            (&["chaining", "1", "vector"][..], Some("vector")),
+            (&["a", "b2"][..], Some("b2")),
+            (&["0", "1"][..], None),
+            (&[][..], None),
+        ] {
+            assert_eq!(leaf(&parts(path)), expected, "{path:?}");
+        }
+    }
+
+    /// #1614: a node's branches are its `anyOf` (or `oneOf`) objects, each
+    /// with its `$ref` followed, or the node itself when it has none.
+    #[test]
+    fn a_node_s_branches_are_its_alternatives_or_itself() {
+        let root = serde_json::json!({
+            "$defs": { "Name": { "type": "string" } },
+        });
+        let union = serde_json::json!({
+            "anyOf": [{ "$ref": "#/$defs/Name" }, { "type": "null" }],
+        });
+        assert_eq!(
+            branches(&union, &root),
+            [&root["$defs"]["Name"], &union["anyOf"][1]]
+        );
+        let one_of = serde_json::json!({ "oneOf": [{ "type": "integer" }] });
+        assert_eq!(branches(&one_of, &root), [&one_of["oneOf"][0]]);
+        // Alternatives that are not objects leave the node itself.
+        let loose = serde_json::json!({ "anyOf": [true, 1] });
+        assert_eq!(branches(&loose, &root), [&loose]);
+        let plain = serde_json::json!({ "$ref": "#/$defs/Name" });
+        assert_eq!(branches(&plain, &root), [&root["$defs"]["Name"]]);
+    }
+
+    /// #1614: a field takes configured values when its keyword is set to
+    /// anything but `false` or `null`.
+    #[test]
+    fn a_configured_value_keyword_is_one_set_to_neither_false_nor_null() {
+        for (schema, expected) in [
+            (
+                serde_json::json!({ "tide.config.responders": true }),
+                Some("tide.config.responders"),
+            ),
+            (
+                serde_json::json!({ "tide.config.statuses": "deployment" }),
+                Some("tide.config.statuses"),
+            ),
+            (serde_json::json!({ "tide.config.statuses": false }), None),
+            (serde_json::json!({ "tide.config.statuses": null }), None),
+            (
+                serde_json::json!({
+                    "tide.config.responders": false,
+                    "tide.config.statuses": true,
+                }),
+                Some("tide.config.statuses"),
+            ),
+            (serde_json::json!({ "type": "string" }), None),
+        ] {
+            assert_eq!(config_keyword(&schema), expected, "{schema}");
+        }
+    }
+
+    /// A document holding `value` (YAML) at key `v`.
+    fn value_node(value: &str) -> opentide_schema::node::Document {
+        opentide_schema::node::load(&format!("v: {value}\n")).unwrap()
+    }
+
+    /// The messages and suggestions of `vocab_values` for `value` under
+    /// `schema`, at `tlp`.
+    fn vocab_findings(schema: &Json, value: &str) -> Vec<(String, Option<String>)> {
+        let index = Index::default();
+        let graph = Graph::new(&index, Vocabularies::bundled(), None);
+        let document = value_node(value);
+        let node = document.root_node().and_then(|root| root.get("v"));
+        vocab_values(node, schema, &parts(&["tlp"]), &Walk { graph: &graph })
+            .into_iter()
+            .map(|(path, diagnostic)| {
+                assert_eq!(path, ["tlp"]);
+                (diagnostic.message, diagnostic.suggestion)
+            })
+            .collect()
+    }
+
+    /// #1614: a vocabulary field names its vocabulary by `true` (the
+    /// field's own name), by name, or by the first name of a list; its
+    /// `scoped` flag is on for any value but `false` and `null`; its stages,
+    /// one or a list, narrow the values it takes.
+    #[test]
+    fn a_vocabulary_field_reads_its_vocabulary_scope_and_stages() {
+        use serde_json::json;
+        let unknown = |value: &str, vocab: &str| {
+            format!("Value \"{value}\" is not a valid \"{vocab}\" vocabulary entry")
+        };
+        let ambr = vec![(unknown("ambr", "tlp"), Some("amber".to_owned()))];
+        assert_eq!(vocab_findings(&json!({"tide.vocab": true}), "ambr"), ambr);
+        assert_eq!(vocab_findings(&json!({"tide.vocab": "tlp"}), "ambr"), ambr);
+        assert_eq!(
+            vocab_findings(&json!({"tide.vocab": ["tlp", "x"]}), "ambr"),
+            ambr
+        );
+        assert!(vocab_findings(&json!({"tide.vocab": [1]}), "ambr").is_empty());
+        assert!(vocab_findings(&json!({"tide.vocab": true}), "null").is_empty());
+        // Scoped, `Windows` is not a surface; unscoped, it is.
+        let windows = vec![(unknown("Windows", "surface"), None)];
+        for (scoped, expected) in [
+            (json!(true), windows.clone()),
+            (json!("yes"), windows.clone()),
+            (json!(false), Vec::new()),
+            (json!(null), Vec::new()),
+        ] {
+            let schema = json!({"tide.vocab": "surface", "tide.vocab.scoped": scoped});
+            assert_eq!(vocab_findings(&schema, "Windows"), expected, "{schema}");
+        }
+        let os_windows = vec![(unknown("OS::Windows", "surface"), None)];
+        for (stages, expected) in [
+            (json!("OS"), Vec::new()),
+            (json!(["OS"]), Vec::new()),
+            (json!("Cloud"), os_windows.clone()),
+            (json!(["Cloud"]), os_windows.clone()),
+        ] {
+            let schema = json!({
+                "tide.vocab": "surface",
+                "tide.vocab.scoped": true,
+                "tide.vocab.stages": stages,
+            });
+            assert_eq!(vocab_findings(&schema, "OS::Windows"), expected, "{schema}");
+        }
+    }
+
+    /// The values of `config_values` for `value` under `schema`, with
+    /// `statuses` configured: each finding's value, suggestion and allowed
+    /// list.
+    fn config_findings(
+        schema: &Json,
+        value: &str,
+        statuses: &[&str],
+    ) -> Vec<(String, Option<String>, Option<ContextValue>)> {
+        let index = Index::default();
+        let mut graph = Graph::new(&index, Vocabularies::bundled(), None);
+        graph.statuses = parts(statuses);
+        let document = value_node(value);
+        let node = document.root_node().and_then(|root| root.get("v"));
+        config_values(node, schema, &parts(&["status"]), &graph)
+            .into_iter()
+            .map(|(path, diagnostic)| {
+                assert_eq!(path, ["status"]);
+                (
+                    diagnostic.value().unwrap_or_default().to_owned(),
+                    diagnostic.suggestion.clone(),
+                    diagnostic.context.get("allowed").cloned(),
+                )
+            })
+            .collect()
+    }
+
+    /// #1614: a configured-value field takes its schema's own `enum` when
+    /// it lists any, else the configured names; a value outside them is a
+    /// finding naming them, and a null value none.
+    #[test]
+    fn a_configured_value_is_one_of_its_enum_or_the_configured_names() {
+        use serde_json::json;
+        let statuses = json!({"tide.config.statuses": true});
+        let configured = ["LIVE", "STAGING"];
+        let allowed = |names: &[&str]| Some(ContextValue::from(parts(names)));
+        assert_eq!(
+            config_findings(&statuses, "STAGIN", &configured),
+            [(
+                "STAGIN".to_owned(),
+                Some("STAGING".to_owned()),
+                allowed(&configured)
+            )]
+        );
+        assert!(config_findings(&statuses, "LIVE", &configured).is_empty());
+        assert!(config_findings(&statuses, "STAGING", &configured).is_empty());
+        assert!(config_findings(&statuses, "null", &configured).is_empty());
+        // Nothing configured leaves the field open.
+        assert!(config_findings(&statuses, "anything", &[]).is_empty());
+        // A list is checked item by item.
+        assert_eq!(
+            config_findings(&statuses, "[LIVE, Gone]", &configured)
+                .into_iter()
+                .map(|(value, ..)| value)
+                .collect::<Vec<_>>(),
+            ["Gone"]
+        );
+        // The schema's own `enum` (or its items') wins over the configured names;
+        // an empty one does not.
+        let own = json!({"tide.config.statuses": true, "enum": ["A", "B"]});
+        assert!(config_findings(&own, "A", &configured).is_empty());
+        assert_eq!(
+            config_findings(&own, "LIVE", &configured),
+            [("LIVE".to_owned(), None, allowed(&["A", "B"]))]
+        );
+        let items = json!({"tide.config.statuses": true, "items": {"enum": ["A"]}});
+        assert!(config_findings(&items, "[A]", &configured).is_empty());
+        let empty = json!({"tide.config.statuses": true, "enum": []});
+        assert!(config_findings(&empty, "LIVE", &configured).is_empty());
+        assert_eq!(config_findings(&empty, "A", &configured).len(), 1);
+    }
+
+    /// #1614: each platform block's `status` is checked against the
+    /// configured statuses, at its own path.
+    #[test]
+    fn each_platform_block_s_status_is_a_configured_status() {
+        let index = Index::default();
+        let mut graph = Graph::new(&index, Vocabularies::bundled(), None);
+        graph.statuses = parts(&["LIVE", "STAGING"]);
+        let document = opentide_schema::node::load(
+            "configurations:\n  splunk:\n    status: STAGIN\n  sentinel:\n    status: LIVE\n  \
+             elastic:\n    enabled: true\n",
+        )
+        .unwrap();
+        let found = platform_status_issues(document.root_node().unwrap(), &graph);
+        let found: Vec<(Vec<String>, Option<&str>)> = found
+            .iter()
+            .map(|(path, diagnostic)| (path.clone(), diagnostic.value()))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                parts(&["configurations", "splunk", "status"]),
+                Some("STAGIN")
+            )]
         );
     }
 }
