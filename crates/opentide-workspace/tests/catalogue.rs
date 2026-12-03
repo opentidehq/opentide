@@ -315,6 +315,20 @@ mod catalogue {
     }
 
     #[test]
+    fn tactics_come_from_the_attack_revision_the_models_pin() {
+        let fs = Arc::new(MemoryFs::new());
+        // #1614: T1697 is in `att&ck` from revision 1.2, the one the models
+        // pin; the catalogue's tactics read that revision.
+        fs.write(
+            "/ws/objects/rules/r.yaml",
+            "metadata:\n  uuid: r-1\nname: Rule\ntechniques: [T1697]\n",
+        );
+        let workspace = Workspace::open(Arc::clone(&fs) as Arc<dyn FileSystem>, options()).unwrap();
+        let catalogue = build(&workspace);
+        assert_eq!(object(&catalogue, "r-1").tactics, ["credential-access"]);
+    }
+
+    #[test]
     fn a_threat_lists_its_own_actors() {
         // #1614: a threat is its own parent threat.
         let catalogue = catalogue();

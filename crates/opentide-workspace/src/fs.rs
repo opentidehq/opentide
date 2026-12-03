@@ -910,6 +910,124 @@ mod tests {
         ));
     }
 
+    /// A case-insensitive filesystem, as macOS's and Windows' are: every name
+    /// is looked up lowercased.
+    struct Folding(MemoryFs);
+
+    fn folded(path: &Path) -> PathBuf {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    }
+
+    impl FileSystem for Folding {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            self.0.read(&folded(path))
+        }
+        fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+            self.0.kind(&folded(path))
+        }
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
+            self.0.read_dir(&folded(path))
+        }
+        fn resolve(&self, path: &Path) -> PathBuf {
+            self.0.resolve(&folded(path))
+        }
+    }
+
+    impl WriteFs for Folding {
+        fn replace(&self, path: &Path, before: &[u8], after: &[u8]) -> Result<(), WriteError> {
+            self.0.replace(&folded(path), before, after)
+        }
+        fn write_durable(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            self.0.write_durable(&folded(path), bytes)
+        }
+        fn remove_durable(&self, path: &Path) -> io::Result<()> {
+            self.0.remove_durable(&folded(path))
+        }
+        fn rename_file(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.0.rename_file(&folded(from), &folded(to))
+        }
+        fn same_file(&self, a: &Path, b: &Path) -> bool {
+            self.0.same_file(&folded(a), &folded(b))
+        }
+    }
+
+    #[test]
+    fn a_rename_is_case_only_when_both_names_are_one_file() {
+        let folding = Folding(MemoryFs::new());
+        folding.0.write("/w/rule.yaml", "x");
+        let sensitive = MemoryFs::new();
+        sensitive.write("/w/Rule.yaml", "x");
+        sensitive.write("/w/rule.yaml", "y");
+        let case_only = |fs: &dyn WriteFs, from: &str, to: &str| {
+            case_only_rename(fs, Path::new(from), Path::new(to))
+        };
+        // #1614: names that differ only in case, of one file, with no staged
+        // name in the way.
+        assert!(case_only(&folding, "/w/Rule.yaml", "/w/rule.yaml"));
+        assert!(case_only(&folding, "/w/rule.yaml", "/w/RULE.yaml"));
+        // The same name, other names, or a destination that is not there.
+        assert!(!case_only(&folding, "/w/rule.yaml", "/w/rule.yaml"));
+        assert!(!case_only(&folding, "/w/rule.yaml", "/w/other.yaml"));
+        assert!(!case_only(&folding, "/w/Gone.yaml", "/w/gone.yaml"));
+        // Two files whose names differ only in case are not one file.
+        assert!(!case_only(&sensitive, "/w/Rule.yaml", "/w/rule.yaml"));
+        // A staged name left by an earlier rename is in the way.
+        folding
+            .0
+            .write(format!("/w/rule.yaml{CASE_RENAME_SUFFIX}"), "z");
+        assert!(!case_only(&folding, "/w/Rule.yaml", "/w/rule.yaml"));
+    }
+
+    #[test]
+    fn os_fs_same_file_is_one_inode() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::write(&a, "x").unwrap();
+        std::fs::write(&b, "x").unwrap();
+        // #1614: a file is itself, by another spelling or a hard link, and
+        // not another file of the same bytes, nor a missing one.
+        assert!(OsFs.same_file(&a, &a));
+        assert!(OsFs.same_file(&a, &dir.path().join(".").join("a")));
+        let link = dir.path().join("link");
+        std::fs::hard_link(&a, &link).unwrap();
+        assert!(OsFs.same_file(&a, &link));
+        assert!(!OsFs.same_file(&a, &b));
+        assert!(!OsFs.same_file(&a, &dir.path().join("missing")));
+        assert!(!OsFs.same_file(&dir.path().join("missing"), &a));
+    }
+
+    #[test]
+    fn os_fs_a_rename_that_fails_leaves_the_file_where_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("rule.yaml");
+        std::fs::write(&from, "x").unwrap();
+        // #1614: not a case-only rename, so one rename, which fails whole.
+        assert!(
+            OsFs.rename_file(&from, &dir.path().join("missing").join("rule.yaml"))
+                .is_err()
+        );
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["rule.yaml"]);
+    }
+
+    #[test]
+    fn an_atomic_write_replaces_the_file_with_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.yaml");
+        std::fs::write(&path, "old").unwrap();
+        let held = std::fs::File::open(&path).unwrap();
+        // #1614: a regular file is replaced, not written in place: what a
+        // reader holds open is the old file, whole.
+        write_atomically(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        let mut old = String::new();
+        std::io::Read::read_to_string(&mut &held, &mut old).unwrap();
+        assert_eq!(old, "old");
+    }
+
     #[test]
     fn os_fs_replaces_through_a_temporary_file_keeping_the_mode_and_links() {
         let dir = tempfile::tempdir().unwrap();

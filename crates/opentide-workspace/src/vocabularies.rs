@@ -213,4 +213,47 @@ mod tests {
         );
         assert!(vocabularies[2].entries.is_empty());
     }
+
+    #[test]
+    fn each_family_reads_its_description_and_needs_a_name() {
+        let mut index = Index::default();
+        let family = |family: &str, objects: &[(&str, &str)]| {
+            objects
+                .iter()
+                .map(|(uuid, text)| ((*uuid).to_owned(), object(family, uuid, text)))
+                .collect::<IndexMap<_, _>>()
+        };
+        index.objects.insert(
+            "threat".to_owned(),
+            family(
+                "threat",
+                &[
+                    (
+                        "t1",
+                        "name: T\nmetadata: {}\nthreat:\n  description: Threat text.\n",
+                    ),
+                    // #1614: `false` as text, or empty, is no name.
+                    ("t2", "name: 'false'\nmetadata: {}\n"),
+                    ("t3", "name: ''\nmetadata: {}\n"),
+                ],
+            ),
+        );
+        index.objects.insert(
+            "rule".to_owned(),
+            family(
+                "rule",
+                &[(
+                    "r1",
+                    "name: R\nmetadata: {}\ndescription: Rule text.\nthreat: {description: not this}\n",
+                )],
+            ),
+        );
+        let config = opentide_schema::configuration::toml::parse("").unwrap();
+        let vocabularies = object_vocabularies(&index, config.node());
+        // #1614: a threat's description is under `threat`, a rule's at the root.
+        let threats = &vocabularies[0];
+        assert_eq!(threats.entries.keys().collect::<Vec<_>>(), ["t1"]);
+        assert_eq!(threats.entries["t1"].description, "Threat text.");
+        assert_eq!(vocabularies[2].entries["r1"].description, "Rule text.");
+    }
 }

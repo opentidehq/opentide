@@ -446,4 +446,61 @@ mod watch {
         // A folder that does not exist is left out, not an error.
         assert!(Events::watch(&OsFs, &[dir.path().join("none")]).is_ok());
     }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_wake_lets_the_burst_settle_first() {
+        use opentide_workspace::OsFs;
+        use opentide_workspace::watch::events::{Events, SETTLE};
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::watch(&OsFs, &[dir.path().to_path_buf()]).unwrap();
+        // #1614: `Debug` names the type and nothing of the platform's watcher.
+        assert_eq!(format!("{events:?}"), "Events { .. }");
+        std::fs::write(dir.path().join("a.yaml"), format!("uuid: {U1}\n")).unwrap();
+        // #1614: woken, the wait lasts at least `SETTLE` more, whatever
+        // arrives in it.
+        let started = Instant::now();
+        assert!(events.wait(Duration::from_secs(10)));
+        assert!(started.elapsed() >= SETTLE, "{:?}", started.elapsed());
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_loop_shows_the_first_pass_and_each_change_until_stopped() {
+        use opentide_workspace::OsFs;
+        use std::cell::Cell;
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("rules");
+        std::fs::create_dir(&rules).unwrap();
+        std::fs::write(rules.join("a.yaml"), format!("uuid: {U1}\n")).unwrap();
+        let mut watcher = Watcher::new(
+            &OsFs,
+            vec![rules.clone()],
+            Scripted::default(),
+            false,
+            true,
+            &[],
+        );
+        // #1614: the folders it was given.
+        assert_eq!(watcher.roots(), [rules.clone()]);
+        let shown = Cell::new(0);
+        let stops = Cell::new(0);
+        watcher
+            .run(
+                |_| shown.set(shown.get() + 1),
+                || {
+                    stops.set(stops.get() + 1);
+                    if stops.get() == 1 {
+                        // A save while the loop runs: it wakes and shows a pass.
+                        std::fs::write(rules.join("b.yaml"), format!("uuid: {U2}\n")).unwrap();
+                    }
+                    shown.get() >= 2 || stops.get() > 40
+                },
+            )
+            .unwrap();
+        // #1614: the first pass, then the save's, then the stop.
+        assert_eq!(shown.get(), 2);
+        assert_eq!(stops.get(), 2);
+    }
 }
