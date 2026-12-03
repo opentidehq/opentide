@@ -852,6 +852,8 @@ fn duplicate_names_compare_case_insensitively_among_enabled_blocks() {
     let c = rule_node(&rule_with("Failed logins", &json!({"enabled": false})));
     let d = rule_node(&rule_with("Unique", &json!({"enabled": true})));
     let long = rule_node(&rule_with(&"x".repeat(129), &json!({"enabled": false})));
+    // #1614: a name of exactly 128 characters is within the limit.
+    let edge = rule_node(&rule_with(&"z".repeat(128), &json!({"enabled": false})));
     let named = rule_node(&rule_with(
         &"y".repeat(129),
         &json!({"enabled": true, "name": "short"}),
@@ -862,9 +864,13 @@ fn duplicate_names_compare_case_insensitively_among_enabled_blocks() {
         ("c", c.node()),
         ("d", d.node()),
         ("long", long.node()),
+        ("edge", edge.node()),
         ("named", named.node()),
     ];
-    let found = name_findings(&rules, ["a", "b", "c", "d", "long", "named", "missing"]);
+    let found = name_findings(
+        &rules,
+        ["a", "b", "c", "d", "long", "edge", "named", "missing"],
+    );
     let summary: Vec<(&str, &str)> = found.iter().map(|f| (f.uuid.as_str(), f.code)).collect();
     assert_eq!(
         summary,

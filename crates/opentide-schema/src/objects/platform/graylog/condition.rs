@@ -769,6 +769,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unexpected_character_is_its_own_range() {
+        // #1614: the error spans the one character no token starts with,
+        // all of its bytes.
+        for (condition, range) in [("count() > 1 $", (12, 13)), ("count() > 1 é", (12, 14))] {
+            let error = parse_condition(condition).err();
+            assert_eq!(
+                error.map(|error| (error.start, error.end)),
+                Some(range),
+                "{condition}"
+            );
+        }
+    }
+
+    #[test]
     fn each_closed_level_is_left_and_the_deepest_one_named() {
         // #1614: a `(` or `NOT` closed gives its level back, so 33 groups
         // side by side nest one deep; the error is at the 33rd opener.
