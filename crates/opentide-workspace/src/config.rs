@@ -12,7 +12,7 @@ use opentide_schema::configuration::codes;
 use opentide_schema::configuration::models::PathsConfiguration;
 use opentide_schema::configuration::resolve::{Folder, Instance, ResolveError, Resolved, resolve};
 use opentide_schema::from_node::Context;
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::Node;
 use opentide_schema::{FromNode, Surface};
 
 use crate::fs::{EntryKind, FileSystem};
@@ -201,12 +201,12 @@ fn is_toml(name: &str) -> bool {
     name.ends_with(".toml")
 }
 
-fn string_at<'n>(node: &'n Node, path: &[&str]) -> Option<&'n str> {
-    let mut current = node;
+fn string_at<'n>(node: Option<Node<'n>>, path: &[&str]) -> Option<&'n str> {
+    let mut current = node?;
     for key in path {
         current = current.get(key)?;
     }
-    current.value.as_str()
+    current.as_str()
 }
 
 /// The configuration folders read and merged, before `paths.toml` is checked.
@@ -306,17 +306,11 @@ pub fn load(fs: &dyn FileSystem, roots: &Roots) -> Result<Configuration, ConfigE
             });
         }
     };
-    let paths_node = paths_node
-        .cloned()
-        .unwrap_or_else(|| Node::null_at(opentide_schema::node::Mark::default()));
-
-    let families: Vec<String> = match paths_node.get("metaschemas").map(|node| &node.value) {
-        Some(Value::Map(entries)) => entries
-            .iter()
-            .map(|entry| entry.key.value.to_string())
-            .collect(),
-        _ => Vec::new(),
-    };
+    let families: Vec<String> = paths_node
+        .and_then(|node| node.get("metaschemas"))
+        .and_then(Node::entries)
+        .map(|entries| entries.iter().map(|entry| entry.key.to_string()).collect())
+        .unwrap_or_default();
     let object_folders = families
         .iter()
         .filter(|family| !SKIPPED_FAMILIES.contains(&family.as_str()))
@@ -324,7 +318,7 @@ pub fn load(fs: &dyn FileSystem, roots: &Roots) -> Result<Configuration, ConfigE
             family: family.clone(),
             path: FOLDER_FAMILIES
                 .contains(&family.as_str())
-                .then(|| string_at(&paths_node, &["paths", "objects", family]))
+                .then(|| string_at(paths_node, &["paths", "objects", family]))
                 .flatten()
                 .filter(|relative| !relative.is_empty())
                 .map(|relative| fs.resolve(&roots.workspace.join(relative))),

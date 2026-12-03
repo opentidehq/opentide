@@ -25,6 +25,7 @@ use opentide_schema::configuration::lint::{FilenameConfig, METADATA_KEYS, parse_
 use opentide_schema::configuration::merge::merge_layers;
 use opentide_schema::configuration::resolve::{Folder, Instance, ResolveError, resolve};
 use opentide_schema::configuration::{Finding, bundled, toml as config_toml};
+use opentide_schema::tree::NodeRef;
 use serde_json::{Map, Value as Json, json};
 
 const TABLE: &str = include_str!("oracle/config_table.json");
@@ -87,8 +88,10 @@ fn text_case(case: &toml::Value) -> Json {
     let earlier = parse_all("earlier");
     let later = parse_all("later").unwrap_or_default();
     let layers = Layers {
-        earlier: earlier.as_ref().map(|nodes| nodes.iter().collect()),
-        later: later.iter().collect(),
+        earlier: earlier
+            .as_ref()
+            .map(|nodes| nodes.iter().map(NodeRef::node).collect()),
+        later: later.iter().map(NodeRef::node).collect(),
         status_names: case
             .get("status_names")
             .map(|_| strings(case.get("status_names"))),
@@ -157,8 +160,8 @@ fn filenames_json(config: &FilenameConfig) -> Json {
 fn lint_case(case: &toml::Value) -> Json {
     let bundled = config_toml::parse(bundled::text("lint.toml").unwrap()).unwrap();
     let own = config_toml::parse(case["text"].as_str().unwrap()).unwrap();
-    let merged = merge_layers([&bundled, &own]);
-    match parse_lint_config(Some(&merged)) {
+    let merged = merge_layers([bundled.node(), own.node()]);
+    match parse_lint_config(Some(merged.node())) {
         Err(error) => json!({"error": error.0}),
         Ok(config) => {
             let checks: Map<String, Json> = config
@@ -569,7 +572,7 @@ fn the_deployment_template_declares_no_responders() {
     }
     let parsed = config_toml::parse(text).unwrap();
     assert!(
-        parsed.get("responders").is_none(),
+        parsed.node().get("responders").is_none(),
         "deployment.toml declares responders"
     );
     assert!(
@@ -1059,7 +1062,7 @@ fn the_dataset_list_refusal_covers_sourcetypes_and_a_missing_system() {
 fn debug_of<T: opentide_schema::FromNode + std::fmt::Debug>(text: &str) -> String {
     let node = config_toml::parse(text).unwrap();
     let mut cx = opentide_schema::from_node::Context::new();
-    let value = T::from_node(&node, &mut cx);
+    let value = T::from_node(node.node(), &mut cx);
     assert_eq!(cx.into_errors(), [], "{text}");
     format!("{:?}", value.unwrap())
 }

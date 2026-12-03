@@ -4,7 +4,6 @@
 //! workspace, `/`-separated; the host writes the files.
 
 use crate::configuration::lint::parse_lint_config;
-use crate::node::{Node, Value};
 use crate::objects::objective::ObjectiveV1_0;
 use crate::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
@@ -15,6 +14,7 @@ use crate::objects::rule::{RuleV1_0, RuleV1_1};
 use crate::objects::threat::ThreatVectorV1_0;
 use crate::platforms::PlatformId;
 use crate::revisions::{Kind, REVISIONS, SchemaId};
+use crate::tree::{Node, Value};
 
 use super::json::{Json, Object};
 use super::router::{router, schema_artifact_name, template_artifact_name};
@@ -111,22 +111,22 @@ pub fn identifiers_for_families(families: &[&str]) -> Vec<SchemaId> {
         .collect()
 }
 
-fn table<'n>(node: Option<&'n Node>, key: &str) -> Option<&'n Node> {
-    node.and_then(|node| node.get(key)).map(AsRef::as_ref)
+fn table<'n>(node: Option<Node<'n>>, key: &str) -> Option<Node<'n>> {
+    node.and_then(|node| node.get(key))
 }
 
-fn string<'n>(node: Option<&'n Node>, key: &str) -> Option<&'n str> {
-    table(node, key).and_then(|node| node.value.as_str())
+fn string<'n>(node: Option<Node<'n>>, key: &str) -> Option<&'n str> {
+    table(node, key).and_then(|node| node.as_str())
 }
 
 /// A table's string values in order (`[metaschemas]`, `[artifacts.templates]`).
-fn entries(node: Option<&Node>) -> Vec<(String, Option<String>)> {
-    match node.map(|node| &node.value) {
+fn entries(node: Option<Node<'_>>) -> Vec<(String, Option<String>)> {
+    match node.map(Node::value) {
         Some(Value::Map(entries)) => entries
             .iter()
             .filter_map(|entry| {
-                let key = entry.key.value.as_str()?.to_owned();
-                Some((key, entry.value.value.as_str().map(str::to_owned)))
+                let key = entry.key.as_str()?.to_owned();
+                Some((key, entry.value.as_str().map(str::to_owned)))
             })
             .collect(),
         _ => Vec::new(),
@@ -163,7 +163,7 @@ struct Settings {
 }
 
 impl Settings {
-    fn of(config: &Node) -> Self {
+    fn of(config: Node<'_>) -> Self {
         let paths = table(Some(config), "paths");
         let section = table(paths, "paths");
         let opentide = table(section, "opentide");
@@ -202,13 +202,13 @@ impl Settings {
 
 /// The templates folder (`[paths.opentide] templates`, `.opentide/templates/`
 /// by default), relative to the workspace.
-pub fn templates_dir(config: &Node) -> String {
+pub fn templates_dir(config: Node<'_>) -> String {
     Settings::of(config).templates_dir
 }
 
 /// The schemas folder (`[paths.opentide] schemas`, `.opentide/schemas/` by
 /// default), relative to the workspace.
-pub fn schemas_dir(config: &Node) -> String {
+pub fn schemas_dir(config: Node<'_>) -> String {
     Settings::of(config).schemas_dir
 }
 
@@ -220,16 +220,16 @@ pub fn join_path(dir: &str, name: &str) -> String {
 
 /// Platforms with a rule block whose merged `[platform] enabled` is `true`,
 /// in the configuration's order, each with its display name.
-pub fn enabled_platforms(config: &Node) -> Vec<(String, String)> {
+pub fn enabled_platforms(config: Node<'_>) -> Vec<(String, String)> {
     let Some(config_platforms) = table(Some(config), "platforms") else {
         return Vec::new();
     };
-    let Value::Map(platforms) = &config_platforms.value else {
+    let Value::Map(platforms) = config_platforms.value() else {
         return Vec::new();
     };
     let mut enabled = Vec::new();
     for entry in platforms {
-        let Some(identifier) = entry.key.value.as_str() else {
+        let Some(identifier) = entry.key.as_str() else {
             continue;
         };
         if !PLATFORM_CONFIG_MODELS
@@ -238,7 +238,7 @@ pub fn enabled_platforms(config: &Node) -> Vec<(String, String)> {
         {
             continue;
         }
-        let section = table(Some(&entry.value), "platform");
+        let section = table(Some(entry.value), "platform");
         if crate::configuration::resolve::platform_enabled(Some(config_platforms), identifier) {
             let name = string(section, "name")
                 .filter(|name| !name.is_empty())
@@ -252,10 +252,10 @@ pub fn enabled_platforms(config: &Node) -> Vec<(String, String)> {
 /// The `generate templates` phase: every registered revision of each
 /// configured family, the family's configured template when it is another
 /// file, and every enabled platform's block.
-pub fn templates(config: &Node) -> Result<Vec<Artifact>, GenerateError> {
+pub fn templates(config: Node<'_>) -> Result<Vec<Artifact>, GenerateError> {
     let settings = Settings::of(config);
-    let lint = parse_lint_config(config.get("lint").map(AsRef::as_ref))
-        .map_err(|error| GenerateError::Lint(error.0))?;
+    let lint =
+        parse_lint_config(config.get("lint")).map_err(|error| GenerateError::Lint(error.0))?;
     let options = Options {
         required_metadata: lint.required_metadata,
         indent: 0,
@@ -356,7 +356,7 @@ pub enum SnippetsError {
 /// # Errors
 ///
 /// [`SnippetsError`] names the first template that is missing.
-pub fn snippets(config: &Node, templates: &[Artifact]) -> Result<Artifact, SnippetsError> {
+pub fn snippets(config: Node<'_>, templates: &[Artifact]) -> Result<Artifact, SnippetsError> {
     let settings = Settings::of(config);
     let find = |path: &str| {
         let key = normal(path);
@@ -402,7 +402,7 @@ pub fn snippets(config: &Node, templates: &[Artifact]) -> Result<Artifact, Snipp
 }
 
 /// The router schema, at its configured name in the schemas folder.
-pub fn router_artifact(config: &Node) -> Artifact {
+pub fn router_artifact(config: Node<'_>) -> Artifact {
     let settings = Settings::of(config);
     let name = settings
         .schema_map
@@ -419,7 +419,7 @@ pub fn router_artifact(config: &Node) -> Artifact {
 
 /// The schema file of each registered object revision, by its identifier
 /// (`schema_artifact_name`): where `generate schemas` writes them.
-pub fn schema_paths(config: &Node) -> Vec<(SchemaId, String)> {
+pub fn schema_paths(config: Node<'_>) -> Vec<(SchemaId, String)> {
     let settings = Settings::of(config);
     identifiers_for_families(&CORE_OBJECT_TYPES)
         .into_iter()
@@ -439,7 +439,7 @@ pub fn schema_paths(config: &Node) -> Vec<(SchemaId, String)> {
 /// Where `generate schemas` writes `visibility.toml`'s schema: the
 /// `[artifacts.schemas] visibility` name, `visibility.1.0.schema.json` by
 /// default, in the schemas folder.
-pub fn visibility_schema_path(config: &Node) -> String {
+pub fn visibility_schema_path(config: Node<'_>) -> String {
     let settings = Settings::of(config);
     let name = settings
         .schema_map
@@ -456,14 +456,14 @@ pub fn visibility_schema_path(config: &Node) -> String {
 /// workspace's resolved configuration and vocabularies (UC-1.8b, #900).
 pub fn schema_artifacts(sources: &super::schema::Sources) -> Vec<Artifact> {
     let mut artifacts = Vec::new();
-    for (id, path) in schema_paths(&sources.config) {
+    for (id, path) in schema_paths(sources.config.node()) {
         if let Some(schema) = super::schema::revision_schema(&id.to_string(), sources) {
             push(&mut artifacts, path, super::schema::editor_text(&schema));
         }
     }
     push(
         &mut artifacts,
-        visibility_schema_path(&sources.config),
+        visibility_schema_path(sources.config.node()),
         super::schema::editor_text(&super::schema::visibility_schema()),
     );
     artifacts
@@ -475,8 +475,9 @@ mod tests {
 
     use crate::configuration::lint::LintConfig;
     use crate::configuration::toml::parse;
+    use crate::tree::NodeRef;
 
-    fn config(text: &str) -> Node {
+    fn config(text: &str) -> NodeRef {
         parse(text).unwrap()
     }
 
@@ -516,7 +517,7 @@ enabled = true
     fn only_platforms_enabled_with_true_are_generated() {
         let tree = config(PLATFORMS);
         assert_eq!(
-            enabled_platforms(&tree),
+            enabled_platforms(tree.node()),
             [
                 ("sentinel".to_owned(), "Microsoft Sentinel".to_owned()),
                 (
@@ -525,7 +526,7 @@ enabled = true
                 ),
             ]
         );
-        let artifacts = templates(&tree).unwrap();
+        let artifacts = templates(tree.node()).unwrap();
         assert_eq!(
             paths(&artifacts),
             [
@@ -537,7 +538,7 @@ enabled = true
             artifacts[0].text,
             platform_template("sentinel").unwrap().unwrap()
         );
-        let snippet = snippets(&tree, &artifacts).unwrap();
+        let snippet = snippets(tree.node(), &artifacts).unwrap();
         assert_eq!(snippet.path, ".vscode/model-templates.code-snippets");
         assert!(
             snippet
@@ -559,7 +560,7 @@ enabled = true
     #[test]
     fn a_snippet_without_its_template_is_an_error() {
         let tree = config(PLATFORMS);
-        let missing = snippets(&tree, &[]).unwrap_err();
+        let missing = snippets(tree.node(), &[]).unwrap_err();
         assert_eq!(
             missing,
             SnippetsError::PlatformTemplate {
@@ -576,7 +577,7 @@ enabled = true
             "[paths.metaschemas]\nrule = \"rule\"\n\
              [paths.artifacts.templates]\nrule = \"rule.template.yaml\"\n",
         );
-        let missing = snippets(&tree, &[]).unwrap_err();
+        let missing = snippets(tree.node(), &[]).unwrap_err();
         assert_eq!(
             missing,
             SnippetsError::CoreTemplate {
@@ -590,7 +591,7 @@ enabled = true
         );
     }
 
-    fn rule_configured(file: &str) -> Node {
+    fn rule_configured(file: &str) -> NodeRef {
         config(&format!(
             "[paths.metaschemas]\nrule = \"rule\"\n\
              [paths.artifacts.templates]\nrule = \"{file}\"\n"
@@ -599,7 +600,7 @@ enabled = true
 
     #[test]
     fn a_configured_revision_template_is_not_written_twice() {
-        let artifacts = templates(&rule_configured("rule.1.0.template.yaml")).unwrap();
+        let artifacts = templates((rule_configured("rule.1.0.template.yaml")).node()).unwrap();
         assert_eq!(
             paths(&artifacts),
             [
@@ -614,7 +615,7 @@ enabled = true
     #[test]
     fn a_configured_template_of_no_revision_is_the_newest_revision() {
         let tree = rule_configured("rule.template.yaml");
-        let artifacts = templates(&tree).unwrap();
+        let artifacts = templates(tree.node()).unwrap();
         assert_eq!(
             paths(&artifacts),
             [
@@ -624,7 +625,7 @@ enabled = true
             ]
         );
         assert_eq!(artifacts[2].text, rendered("rule::1.1"));
-        let snippet = snippets(&tree, &artifacts).unwrap();
+        let snippet = snippets(tree.node(), &artifacts).unwrap();
         assert!(
             snippet.text.contains("\"rule Template\""),
             "{}",
@@ -639,7 +640,7 @@ enabled = true
             "[paths.metaschemas]\nthreat = \"threat\"\n\
              [paths.artifacts.templates]\nthreat = \"rule.1.0.template.yaml\"\n",
         );
-        let artifacts = templates(&tree).unwrap();
+        let artifacts = templates(tree.node()).unwrap();
         assert_eq!(
             paths(&artifacts),
             [
@@ -653,7 +654,7 @@ enabled = true
     #[test]
     fn a_family_without_a_configured_template_writes_none() {
         let tree = config("[paths.metaschemas]\nrule = \"rule\"\nvisibility = \"v\"\n");
-        assert!(templates(&tree).unwrap().is_empty());
+        assert!(templates(tree.node()).unwrap().is_empty());
     }
 
     #[test]

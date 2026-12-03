@@ -26,7 +26,7 @@ fn conversion_errors(
 ) {
     let document = crate::node::load(yaml).unwrap();
     let mut cx = Context::new();
-    let built = HarfangLabSigma::from_node(document.root().unwrap(), &mut cx);
+    let built = HarfangLabSigma::from_node(document.root_node().unwrap(), &mut cx);
     let errors = cx
         .into_errors()
         .into_iter()

@@ -22,15 +22,15 @@ use serde::{Deserialize, Serialize};
 use crate::FromNode;
 use crate::error::{ErrorKind, ExpectedType, ValueRule};
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::platform::{literal_enum, platform_block};
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 pub use checks::{Finding, block_codes, block_findings};
 
 /// A mapping's value at `key`, a null included.
-fn get<'n>(node: &'n Node, key: &str) -> Option<&'n Node> {
-    node.get(key).map(AsRef::as_ref)
+fn get<'n>(node: Node<'n>, key: &str) -> Option<Node<'n>> {
+    node.get(key)
 }
 
 /// `is: str | int`: an exact-match value.
@@ -98,7 +98,7 @@ impl BitdefenderCriterion {
 }
 
 /// `criteria`: at least one (`Field(min_length=1)`).
-fn criteria_list(node: &Node, cx: &mut Context) -> Option<Vec<BitdefenderCriterion>> {
+fn criteria_list(node: Node<'_>, cx: &mut Context) -> Option<Vec<BitdefenderCriterion>> {
     let list = Vec::<BitdefenderCriterion>::from_node(node, cx)?;
     if list.is_empty() {
         cx.error_with(
@@ -248,7 +248,7 @@ impl JsonSchema for ProcessAction {
 }
 
 /// The error for a value other than `true`, at the node (`not_a_literal`).
-fn not_true(node: &Node, cx: &mut Context) {
+fn not_true(node: Node<'_>, cx: &mut Context) {
     cx.error_with(
         ErrorKind::InvalidValue(ValueRule::NotLiteral),
         crate::from_node::messages::EXPECTED_TRUE,
@@ -258,8 +258,8 @@ fn not_true(node: &Node, cx: &mut Context) {
 }
 
 /// `Literal[True] | None`.
-pub fn literal_true(node: &Node, cx: &mut Context) -> Option<Option<bool>> {
-    match node.value {
+pub fn literal_true(node: Node<'_>, cx: &mut Context) -> Option<Option<bool>> {
+    match node.value() {
         Value::Null => Some(None),
         Value::Bool(true) => Some(Some(true)),
         _ => {
@@ -279,8 +279,8 @@ pub fn garde_true(value: &Option<bool>, _pins: &Pins) -> garde::Result {
 
 /// `Literal[True] | BitdefenderProcessScope | None`: a smart union,
 /// each member's error under its tag when neither takes the value.
-pub fn process_action(node: &Node, cx: &mut Context) -> Option<Option<ProcessAction>> {
-    match &node.value {
+pub fn process_action(node: Node<'_>, cx: &mut Context) -> Option<Option<ProcessAction>> {
+    match node.value() {
         Value::Null => Some(None),
         Value::Bool(true) => Some(Some(ProcessAction::On(true))),
         Value::Map(_) => BitdefenderProcessScope::from_node(node, cx)
@@ -445,7 +445,7 @@ fn garde_block(block: &BitdefenderConfig, _pins: &Pins) -> garde::Result {
     let value = serde_json::to_value(block).map_err(|error| {
         garde::Error::new(format!("BitdefenderConfig does not serialise: {error}"))
     })?;
-    let findings = block_findings(&crate::objects::platform::json_node(&value));
+    let findings = block_findings(crate::objects::platform::json_node(&value).node());
     match findings.first() {
         None => Ok(()),
         Some(finding) => Err(garde::Error::new(format!(
@@ -459,9 +459,9 @@ fn garde_block(block: &BitdefenderConfig, _pins: &Pins) -> garde::Result {
 /// With a `status`, every
 /// finding of [`block_findings`] is one error typed by its code, at its path
 /// under the block; the block's fields are then not converted.
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
     if matches!(
-        node.get("status").map(|status| &status.value),
+        node.get("status").map(Node::value),
         None | Some(Value::Null)
     ) {
         return true;

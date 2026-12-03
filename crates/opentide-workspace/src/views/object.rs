@@ -14,10 +14,9 @@
 //! revision in `metadata.schema`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use indexmap::IndexMap;
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 
 use crate::index::Index;
 
@@ -299,25 +298,25 @@ fn strip_indexes(path: &str) -> String {
         .join(".")
 }
 
-fn is_scalar(node: &Node) -> bool {
-    !matches!(node.value, Value::Map(_) | Value::Seq(_))
+fn is_scalar(node: Node<'_>) -> bool {
+    !matches!(node.value(), Value::Map(_) | Value::Seq(_))
 }
 
-fn scalar(node: &Node) -> Option<Scalar> {
-    match &node.value {
+fn scalar(node: Node<'_>) -> Option<Scalar> {
+    match node.value() {
         Value::Null => None,
-        Value::Bool(flag) => Some(Scalar::Bool(*flag)),
-        other => Some(Scalar::Text(other.to_string())),
+        Value::Bool(flag) => Some(Scalar::Bool(flag)),
+        _ => Some(Scalar::Text(node.to_string())),
     }
 }
 
-fn key_text(node: &Node) -> String {
-    node.value.to_string()
+fn key_text(node: Node<'_>) -> String {
+    node.to_string()
 }
 
-fn item_label(item: &Node, index: usize) -> String {
+fn item_label(item: Node<'_>, index: usize) -> String {
     for key in ["name", "title", "relation", "vector", "link"] {
-        if let Some(text) = item.get(key).and_then(|value| value.value.as_str())
+        if let Some(text) = item.get(key).and_then(Node::as_str)
             && !text.is_empty()
         {
             return format!("{}. {text}", index + 1);
@@ -352,16 +351,16 @@ impl Builder<'_> {
     }
 
     /// The `metadata` section: the entries that are not header keys, if any.
-    fn metadata_section(&mut self, metadata: Option<&Node>) -> Option<Section> {
-        let Some(Value::Map(entries)) = metadata.map(|metadata| &metadata.value) else {
+    fn metadata_section(&mut self, metadata: Option<Node<'_>>) -> Option<Section> {
+        let Some(Value::Map(entries)) = metadata.map(Node::value) else {
             return None;
         };
         let rows: Vec<FieldRow> = entries
             .iter()
-            .filter(|entry| !HEADER_KEYS.contains(&key_text(&entry.key).as_str()))
+            .filter(|entry| !HEADER_KEYS.contains(&key_text(entry.key).as_str()))
             .flat_map(|entry| {
-                let key = key_text(&entry.key);
-                self.rows(&format!("metadata.{key}"), &key, &entry.value, 0)
+                let key = key_text(entry.key);
+                self.rows(&format!("metadata.{key}"), &key, entry.value, 0)
             })
             .collect();
         if rows.is_empty() {
@@ -379,21 +378,21 @@ impl Builder<'_> {
     /// The rows of the top-level values (description, status, severity, …),
     /// which read as one section, and each block (objective, threat,
     /// response, configurations) as a section of its own.
-    fn body_sections(&mut self, root: &Node) -> (Vec<FieldRow>, Vec<Section>) {
+    fn body_sections(&mut self, root: Node<'_>) -> (Vec<FieldRow>, Vec<Section>) {
         let mut overview = Vec::new();
         let mut blocks = Vec::new();
-        if let Value::Map(entries) = &root.value {
+        if let Value::Map(entries) = root.value() {
             for entry in entries {
-                let key = key_text(&entry.key);
+                let key = key_text(entry.key);
                 if key == "name" || key == "metadata" {
                     continue;
                 }
-                if let Value::Map(children) = &entry.value.value {
+                if let Value::Map(children) = entry.value.value() {
                     let rows: Vec<FieldRow> = children
                         .iter()
                         .flat_map(|child| {
-                            let name = key_text(&child.key);
-                            self.rows(&format!("{key}.{name}"), &name, &child.value, 0)
+                            let name = key_text(child.key);
+                            self.rows(&format!("{key}.{name}"), &name, child.value, 0)
                         })
                         .collect();
                     let node = self.node(&key);
@@ -404,14 +403,14 @@ impl Builder<'_> {
                         rows,
                     });
                 } else {
-                    overview.extend(self.rows(&key, &key, &entry.value, 0));
+                    overview.extend(self.rows(&key, &key, entry.value, 0));
                 }
             }
         }
         (overview, blocks)
     }
 
-    fn rows(&mut self, path: &str, key: &str, value: &Node, depth: usize) -> Vec<FieldRow> {
+    fn rows(&mut self, path: &str, key: &str, value: Node<'_>, depth: usize) -> Vec<FieldRow> {
         let schema_path = strip_indexes(path);
         let node = self.node(&schema_path).cloned();
         let node = node.as_ref();
@@ -427,15 +426,15 @@ impl Builder<'_> {
             links: Vec::new(),
             severity: false,
         };
-        match &value.value {
+        match value.value() {
             Value::Map(entries) => {
                 let mut rows = vec![heading(title(node, key), RowKind::Group)];
                 for entry in entries {
-                    let child = key_text(&entry.key);
+                    let child = key_text(entry.key);
                     rows.extend(self.rows(
                         &format!("{path}.{child}"),
                         &child,
-                        &entry.value,
+                        entry.value,
                         depth + 1,
                     ));
                 }
@@ -459,13 +458,13 @@ impl Builder<'_> {
                         links: Vec::new(),
                         severity: false,
                     });
-                    if let Value::Map(entries) = &item.value {
+                    if let Value::Map(entries) = item.value() {
                         for entry in entries {
-                            let child = key_text(&entry.key);
+                            let child = key_text(entry.key);
                             rows.extend(self.rows(
                                 &format!("{path}.{index}.{child}"),
                                 &child,
-                                &entry.value,
+                                entry.value,
                                 depth + 2,
                             ));
                         }
@@ -512,21 +511,21 @@ impl Builder<'_> {
 }
 
 /// Every path `node` sets, without list indexes; a `null` value sets none.
-fn present(node: &Node, prefix: &str, found: &mut BTreeSet<String>) {
-    match &node.value {
+fn present(node: Node<'_>, prefix: &str, found: &mut BTreeSet<String>) {
+    match node.value() {
         Value::Map(entries) => {
             for entry in entries {
-                if matches!(entry.value.value, Value::Null) {
+                if matches!(entry.value.value(), Value::Null) {
                     continue;
                 }
-                let key = key_text(&entry.key);
+                let key = key_text(entry.key);
                 let path = if prefix.is_empty() {
                     key
                 } else {
                     format!("{prefix}.{key}")
                 };
                 found.insert(path.clone());
-                present(&entry.value, &path, found);
+                present(entry.value, &path, found);
             }
         }
         Value::Seq(items) => {
@@ -544,7 +543,7 @@ fn present(node: &Node, prefix: &str, found: &mut BTreeSet<String>) {
 /// the object leaves out is one entry, not one per field inside it.
 /// Required fields are not listed: leaving one out is a validation error,
 /// not an option.
-fn unset(root: &Node, fields: &BTreeMap<String, FieldNode>) -> Vec<UnsetField> {
+fn unset(root: Node<'_>, fields: &BTreeMap<String, FieldNode>) -> Vec<UnsetField> {
     let mut set = BTreeSet::new();
     present(root, "", &mut set);
     fields
@@ -569,14 +568,14 @@ fn unset(root: &Node, fields: &BTreeMap<String, FieldNode>) -> Vec<UnsetField> {
 /// The [`ObjectView`] of `root`, an object of `kind`. `links` maps each
 /// UUID of the catalogue (objects and signals) to what it names.
 pub fn build_object_view(
-    root: &Node,
+    root: Node<'_>,
     kind: &str,
     links: &BTreeMap<String, LinkTarget>,
     nodes: &FieldNodes,
 ) -> ObjectView {
     let metadata = root
         .get("metadata")
-        .filter(|node| matches!(node.value, Value::Map(_)));
+        .filter(|node| matches!(node.value(), Value::Map(_)));
     let schema = metadata
         .and_then(|metadata| metadata.get("schema"))
         .and_then(|node| scalar(node))
@@ -598,7 +597,7 @@ pub fn build_object_view(
         found: Vec::new(),
     };
     let mut sections = Vec::new();
-    sections.extend(builder.metadata_section(metadata.map(AsRef::as_ref)));
+    sections.extend(builder.metadata_section(metadata));
     let (overview, blocks) = builder.body_sections(root);
     if !overview.is_empty() {
         sections.insert(
@@ -660,13 +659,12 @@ pub fn catalogue_links(
         };
         let signals = root
             .get("objective")
-            .and_then(|section| section.get("signals"))
-            .map(Arc::as_ref);
-        let Some(Value::Seq(signals)) = signals.map(|node| &node.value) else {
+            .and_then(|section| section.get("signals"));
+        let Some(Value::Seq(signals)) = signals.map(Node::value) else {
             continue;
         };
         for signal in signals {
-            let Some(uuid) = signal.get("uuid").and_then(|node| node.value.as_str()) else {
+            let Some(uuid) = signal.get("uuid").and_then(Node::as_str) else {
                 continue;
             };
             let name = signal
@@ -724,7 +722,7 @@ mod tests {
             opens: "00000000-0000-4000-8002-000000000001".into(),
         };
         let links = BTreeMap::from([(objective.uuid.clone(), objective.clone())]);
-        let view = build_object_view(document.root().unwrap(), "rule", &links, &nodes());
+        let view = build_object_view(document.root_node().unwrap(), "rule", &links, &nodes());
         assert_eq!(view.name, "R");
         assert_eq!(
             view.header.keys().collect::<Vec<_>>(),
@@ -761,7 +759,12 @@ mod tests {
     fn an_unknown_revision_is_shown_as_written() {
         let text = RULE.replace("rule::1.0", "rule::9.9");
         let document = opentide_schema::node::load(&text).unwrap();
-        let view = build_object_view(document.root().unwrap(), "rule", &BTreeMap::new(), &nodes());
+        let view = build_object_view(
+            document.root_node().unwrap(),
+            "rule",
+            &BTreeMap::new(),
+            &nodes(),
+        );
         assert_eq!(
             view.unknown_schema.as_deref(),
             Some("opentide does not know the fields of \"rule::9.9\": they are shown as written")
@@ -776,7 +779,7 @@ mod tests {
         let text = "name: O\nobjective:\n  signals:\n    - name: First\n      severity: High\n    - uuid: x\n";
         let document = opentide_schema::node::load(text).unwrap();
         let view = build_object_view(
-            document.root().unwrap(),
+            document.root_node().unwrap(),
             "objective",
             &BTreeMap::new(),
             &nodes(),

@@ -6,7 +6,6 @@
 //! every root, what a host supplied) is read with the same parser.
 
 use opentide_analysis::IndexedObject;
-use std::sync::Arc;
 
 use opentide_schema::node::{self, Document};
 
@@ -20,7 +19,7 @@ pub(crate) fn index_text(path: &str, text: &str) -> Option<IndexedObject> {
 
 /// The index entry of the object file at `path`, from its parse.
 pub(crate) fn index_document(path: &str, document: &Document) -> Option<IndexedObject> {
-    opentide_analysis::tide::index_value(path, document.source(), Arc::clone(document.root()?))
+    opentide_analysis::tide::index_value(path, document.source(), document.root_ref()?)
 }
 
 #[cfg(test)]

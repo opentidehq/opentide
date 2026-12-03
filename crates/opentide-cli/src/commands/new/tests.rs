@@ -75,9 +75,8 @@ fn a_path_names_the_file_or_its_folder() {
     );
 }
 
-fn configuration(text: &str) -> std::sync::Arc<Node> {
-    let root = opentide_schema::configuration::toml::parse(text).unwrap();
-    std::sync::Arc::new(root)
+fn configuration(text: &str) -> NodeRef {
+    opentide_schema::configuration::toml::parse(text).unwrap()
 }
 
 #[test]
@@ -101,7 +100,7 @@ fn a_signal_is_found_by_any_spelling_and_kept_as_the_catalogue_writes_it() {
 const CONFIGURED_UUID: &str = "11111111-2222-4333-8444-555555555555";
 
 /// `organisation.toml` as the resolved configuration holds it.
-fn organisation_file(body: &str) -> std::sync::Arc<Node> {
+fn organisation_file(body: &str) -> NodeRef {
     configuration(&format!("[organisation]\n{body}\n"))
 }
 
@@ -121,11 +120,11 @@ fn the_configured_organisation_is_read_trimmed_and_checked() {
         "uuid = \" {CONFIGURED_UUID} \"\nname = \" Example Corp \""
     ));
     assert_eq!(
-        configured_organisation(&valid),
+        configured_organisation(valid.node()),
         Configured::Usable(CONFIGURED_UUID.to_owned(), "Example Corp".to_owned())
     );
     assert_eq!(
-        configured_organisation(&configuration("x = 1\n")),
+        configured_organisation(configuration("x = 1\n").node()),
         Configured::Absent
     );
     // A file `new` cannot write: what is wrong with it, in `setup`'s words
@@ -165,7 +164,7 @@ fn the_configured_organisation_is_read_trimmed_and_checked() {
         ),
     ] {
         assert_eq!(
-            configured_organisation(&organisation_file(&body)),
+            configured_organisation(organisation_file(&body).node()),
             Configured::Unusable {
                 problems: problems.to_owned(),
                 advice,
@@ -182,21 +181,21 @@ fn the_organisation_is_the_configured_one_and_nothing_else() {
     let configured = organisation_file(&format!(
         "uuid = \"{CONFIGURED_UUID}\"\nname = \"Example Corp\""
     ));
-    let choice = organisation_for(&configured);
+    let choice = organisation_for(configured.node());
     assert_eq!(
         choice.organisation,
         Some((CONFIGURED_UUID.to_owned(), "Example Corp".to_owned()))
     );
     assert_eq!(choice.left_out, "");
 
-    let choice = organisation_for(&configuration("x = 1\n"));
+    let choice = organisation_for(configuration("x = 1\n").node());
     assert_eq!(choice.organisation, None);
     assert_eq!(
         choice.left_out,
         "no organisation is configured; run 'opentide setup --org \"<name>\"'"
     );
 
-    let choice = organisation_for(&organisation_file("name = \"A\""));
+    let choice = organisation_for(organisation_file("name = \"A\"").node());
     assert_eq!(choice.organisation, None);
     assert_eq!(
         choice.left_out,
@@ -213,7 +212,7 @@ fn the_organisation_is_the_configured_one_and_nothing_else() {
     // A uuid that is there is kept by `setup --org`, so the advice is to
     // replace it by hand, not to run `setup`.
     for body in ["uuid = \"u1\"\nname = \"A\"", "uuid = 7\nname = \"A\""] {
-        let choice = organisation_for(&organisation_file(body));
+        let choice = organisation_for(organisation_file(body).node());
         assert_eq!(choice.organisation, None);
         assert!(
             choice
@@ -297,8 +296,8 @@ fn the_first_inert_status_is_where_a_block_starts() {
         "[deployment]\nstatuses = [{name = \"LIVE\", strategy = \"RELEASE\"}, {name = \"DRAFT\", strategy = \"inert\"}, {name = \"X\", strategy = \"INERT\"}]\n",
     )
     .unwrap();
-    let typed = |node| {
-        opentide_compile::config::Config::from_tree(&opentide_compile::Json::from_node(node))
+    let typed = |node: &NodeRef| {
+        opentide_compile::config::Config::from_tree(&opentide_compile::Json::from_node(node.node()))
             .unwrap()
     };
     assert_eq!(inert_status(&typed(&config)), Some("DRAFT".to_owned()));

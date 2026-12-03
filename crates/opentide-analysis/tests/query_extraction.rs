@@ -13,11 +13,11 @@
 
 use opentide_analysis::tide::{elastic_query_language, extract_injections, hunt_query_language};
 use opentide_core::LanguageId;
-use opentide_core::node::{self, Node, Value};
+use opentide_core::node;
+use opentide_core::tree::{Items, Node};
 use opentide_schema::objects::platform::google_secops::yaral::section_header_line;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -41,22 +41,19 @@ fn yaml_files(dir: &Path, out: &mut Vec<PathBuf>) {
 type Query = (String, &'static str, String, String);
 
 /// A parsed document's node.
-type Config = Arc<Node>;
+type Config<'a> = Node<'a>;
 
-fn text(value: Option<&Config>) -> Option<&str> {
-    value.and_then(|v| v.value.as_str())
+fn text(value: Option<Config<'_>>) -> Option<&str> {
+    value.and_then(Node::as_str)
 }
 
-fn sequence(value: Option<&Config>) -> Option<&[Config]> {
-    match &value?.value {
-        Value::Seq(items) => Some(items),
-        _ => None,
-    }
+fn sequence(value: Option<Config<'_>>) -> Option<Items<'_>> {
+    value?.items()
 }
 
 /// The queries of the platforms that keep one text in a field.
 fn expected_text_blocks(
-    configurations: Option<&Config>,
+    configurations: Option<Config<'_>>,
     add: &mut impl FnMut(String, LanguageId, &str, &str),
 ) {
     for (platform, fields, language) in [
@@ -83,7 +80,7 @@ fn expected_text_blocks(
 
 /// The YARA signatures of HarfangLab's and Bitdefender's blocks.
 fn expected_yara(
-    configurations: Option<&Config>,
+    configurations: Option<Config<'_>>,
     add: &mut impl FnMut(String, LanguageId, &str, &str),
     source: &str,
 ) {
@@ -109,7 +106,7 @@ fn expected_yara(
 
 /// The queries of Elastic's block.
 fn expected_elastic(
-    configurations: Option<&Config>,
+    configurations: Option<Config<'_>>,
     add: &mut impl FnMut(String, LanguageId, &str, &str),
 ) {
     if let Some(elastic) = configurations.and_then(|c| c.get("elastic")) {
@@ -147,7 +144,7 @@ fn expected_elastic(
 
 /// The Falco texts of Sysdig's block.
 fn expected_sysdig(
-    configurations: Option<&Config>,
+    configurations: Option<Config<'_>>,
     add: &mut impl FnMut(String, LanguageId, &str, &str),
 ) {
     if let Some(sysdig) = configurations.and_then(|c| c.get("sysdig")) {
@@ -177,7 +174,7 @@ fn expected_sysdig(
 
 /// The text sections of Google SecOps' block.
 fn expected_google_secops(
-    configurations: Option<&Config>,
+    configurations: Option<Config<'_>>,
     add: &mut impl FnMut(String, LanguageId, &str, &str),
 ) {
     // A Google SecOps block's text sections, each its own injection (the
@@ -210,7 +207,7 @@ fn expected_google_secops(
 
 /// The sequence filters of Exabeam's block.
 fn expected_exabeam(
-    configurations: Option<&Config>,
+    configurations: Option<Config<'_>>,
     add: &mut impl FnMut(String, LanguageId, &str, &str),
 ) {
     // An Exabeam block's sequence filters, each its own injection.
@@ -229,7 +226,7 @@ fn expected_exabeam(
 }
 
 /// The queries a YAML loader finds, as `(path, language, platform, text)`.
-fn expected(doc: &Node, source: &str) -> BTreeSet<Query> {
+fn expected(doc: Node<'_>, source: &str) -> BTreeSet<Query> {
     let mut out = BTreeSet::new();
     let mut add = |path: String, language: LanguageId, platform: &str, value: &str| {
         let value = value.trim_matches(['\n', '\r']);
@@ -283,7 +280,7 @@ fn every_testdata_query_is_extracted_as_yaml_loads_it() {
         let Ok(document) = node::load(&source) else {
             continue;
         };
-        let Some(doc) = document.root() else {
+        let Some(doc) = document.root_node() else {
             continue;
         };
         let want = expected(doc, &source);

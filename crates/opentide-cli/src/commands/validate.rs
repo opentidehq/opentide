@@ -325,7 +325,7 @@ fn online_cve(
 /// the configuration does not resolve.
 pub fn validate_once(args: &Args, cx: &Context<'_>) -> Result<Run, String> {
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    let ws = super::open(options)?;
+    let mut ws = super::open(options)?;
     let queries = args.queries.unwrap_or_default();
     let cve = online_cve(args, &ws, cx)?;
     let options = Options {
@@ -343,7 +343,9 @@ pub fn validate_once(args: &Args, cx: &Context<'_>) -> Result<Run, String> {
         memo: None,
         stop: None,
     };
-    let validation = ws.validate(&options);
+    // The run reads no more objects: their trees are freed before the
+    // queries check (#1071).
+    let validation = ws.validate_releasing(&options);
     Ok(run_of(validation, ws.root()))
 }
 
@@ -452,7 +454,9 @@ fn open_and_validate(
             Err(error) => return Err(Box::new(Report::error(COMMAND, error.to_string()))),
         }
     } else {
-        ws.validate(&options)
+        // The run reads no more objects: their trees are freed before the
+        // queries check (#1071).
+        ws.validate_releasing(&options)
     };
     Ok((ws, validation, fix_run))
 }

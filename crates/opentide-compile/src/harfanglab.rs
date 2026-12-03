@@ -560,7 +560,7 @@ mod tests {
                     yara:\n      signature: \"import \\\"pe\\\"\\r\\nrule a {\\r\\n  condition: \\
                     pe.is_dll()\\r\\n}\"\n";
         let document = opentide_schema::node::load(text).unwrap();
-        let rule = Rule::new(document.root().unwrap(), None);
+        let rule = Rule::new(document.root_node().unwrap(), None);
         let body = yara_body(&rule);
         assert_eq!(
             body.get("content").and_then(Json::as_str),
@@ -578,7 +578,7 @@ mod tests {
              strings: '$a = \"x\"'\n      condition: $a\n"
         );
         let document = opentide_schema::node::load(&text).unwrap();
-        let rule = Rule::new(document.root().unwrap(), None);
+        let rule = Rule::new(document.root_node().unwrap(), None);
         let body = yara_body(&rule);
         body.get("content")
             .and_then(Json::as_str)

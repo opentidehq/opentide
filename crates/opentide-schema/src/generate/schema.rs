@@ -43,13 +43,13 @@ use serde_json::{Map, Value, json};
 use crate::configuration::models::VisibilityConfig;
 use crate::configuration::types::StatusStrategy;
 use crate::keys;
-use crate::node::{Node, Value as NodeValue};
 use crate::objects::objective::ObjectiveV1_0;
 use crate::objects::platform::schema::root_extras as platform_root_extras;
 use crate::objects::platform::{PLATFORM_CONFIG_MODELS, Registered};
 use crate::objects::rule::{RuleV1_0, RuleV1_1};
 use crate::objects::threat::ThreatVectorV1_0;
 use crate::pins::{PinTable, Pins};
+use crate::tree::{Items, Node, NodeRef, Value as NodeValue};
 use crate::vocab::offer::{Offer, VocabOptions, offer_of};
 use crate::vocab::{VocabRef, Vocabularies, bundled_offer};
 
@@ -63,7 +63,7 @@ use super::workspace::enabled_platforms;
 #[derive(Clone)]
 pub struct Sources {
     /// The resolved configuration (`configuration::resolve`).
-    pub config: Arc<Node>,
+    pub config: NodeRef,
     /// The vocabularies, with the workspace's object vocabularies inserted.
     pub vocabularies: Arc<Vocabularies>,
 }
@@ -115,7 +115,7 @@ fn transformed(identifier: &str, sources: &Sources, recompose: bool) -> Option<S
     }
     if recompose {
         Recompose {
-            config: &sources.config,
+            config: sources.config.node(),
         }
         .transform(&mut schema);
     }
@@ -419,7 +419,7 @@ fn has_type(kind: &Value, name: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 pub struct Recompose<'a> {
     /// The resolved configuration.
-    pub config: &'a Node,
+    pub config: Node<'a>,
 }
 
 impl Transform for Recompose<'_> {
@@ -450,7 +450,7 @@ impl Transform for Recompose<'_> {
                 .and_then(|platforms| platforms.get(&identifier))
                 .and_then(|platform| platform.get("platform"))
                 .and_then(|platform| platform.get("description"))
-                .and_then(|description| description.value.as_str())
+                .and_then(|description| description.as_str())
                 .unwrap_or_default()
                 .to_owned();
             recomposed.insert(
@@ -654,24 +654,24 @@ fn flag(value: Option<&Value>) -> bool {
 fn resolve_field(map: &mut Map<String, Value>, key: Option<&str>, sources: &Sources) {
     let config = &sources.config;
     if flag(map.get(keys::CONFIG_VISIBILITY_LOGSOURCE_NAMES))
-        && let Some(offer) = logsources(config)
+        && let Some(offer) = logsources(config.node())
     {
         let mut items = offer.keywords(false);
         items.insert("uniqueItems".to_owned(), true.into());
         map.insert("items".to_owned(), Value::Object(items));
     }
     if let Some(platform) = map.get(keys::CONFIG_SYSTEM_TENANTS).and_then(Value::as_str) {
-        let offer = tenants(config, platform);
+        let offer = tenants(config.node(), platform);
         if !offer.values.is_empty() {
             apply_enum(map, &offer.keywords(false));
         }
     }
     if flag(map.get(keys::CONFIG_STATUSES)) {
-        let offer = statuses(config);
+        let offer = statuses(config.node());
         set_typed(map, &offer.keywords(false));
     }
     if flag(map.get(keys::CONFIG_RESPONDERS)) {
-        let offer = responders(config);
+        let offer = responders(config.node());
         if !offer.values.is_empty() {
             apply_enum(map, &offer.keywords(false));
         }
@@ -850,23 +850,20 @@ fn vocabulary_offer(vocabularies: &Vocabularies, reference: &str, options: Vocab
 
 // --- configured values --------------------------------------------------------------------
 
-fn text(node: Option<&Arc<Node>>) -> Option<&str> {
-    node.and_then(|node| node.value.as_str())
+fn text(node: Option<Node<'_>>) -> Option<&str> {
+    node.and_then(|node| node.as_str())
 }
 
-fn display(node: Option<&Arc<Node>>) -> String {
-    node.map(|node| node.value.to_string()).unwrap_or_default()
+fn display(node: Option<Node<'_>>) -> String {
+    node.map(|node| node.to_string()).unwrap_or_default()
 }
 
-fn sequence(node: Option<&Arc<Node>>) -> &[Arc<Node>] {
-    match node.map(|node| &node.value) {
-        Some(NodeValue::Seq(items)) => items,
-        _ => &[],
-    }
+fn sequence(node: Option<Node<'_>>) -> Items<'_> {
+    node.and_then(Node::items).unwrap_or_default()
 }
 
 /// The deployment statuses, each described by its strategy.
-fn statuses(config: &Node) -> Offer {
+fn statuses(config: Node<'_>) -> Offer {
     let mut offer = Offer::default();
     let deployment = config.get("deployment");
     for status in sequence(deployment.and_then(|deployment| deployment.get("statuses"))) {
@@ -886,7 +883,7 @@ fn statuses(config: &Node) -> Offer {
 
 /// The alert-handling teams `deployment.toml` declares; none leaves the
 /// field unconstrained.
-fn responders(config: &Node) -> Offer {
+fn responders(config: Node<'_>) -> Offer {
     let mut offer = Offer::default();
     let deployment = config.get("deployment");
     for responder in sequence(deployment.and_then(|deployment| deployment.get("responders"))) {
@@ -901,7 +898,7 @@ fn responders(config: &Node) -> Offer {
 
 /// The tenants configured for `platform`; none leaves the field
 /// unconstrained.
-fn tenants(config: &Node, platform: &str) -> Offer {
+fn tenants(config: Node<'_>, platform: &str) -> Offer {
     let mut offer = Offer::default();
     let section = config
         .get("platforms")
@@ -910,7 +907,7 @@ fn tenants(config: &Node, platform: &str) -> Offer {
         let Some(name) = tenant.get("name") else {
             continue;
         };
-        offer.values.push(name.value.to_string());
+        offer.values.push(name.to_string());
         offer.markdown.push(
             text(tenant.get("description"))
                 .unwrap_or("No Description")
@@ -920,12 +917,12 @@ fn tenants(config: &Node, platform: &str) -> Offer {
     offer
 }
 
-fn visibility_assets(visibility: Option<&Arc<Node>>) -> Vec<Arc<Node>> {
-    sequence(visibility.and_then(|visibility| visibility.get("assets"))).to_vec()
+fn visibility_assets(visibility: Option<Node<'_>>) -> Items<'_> {
+    sequence(visibility.and_then(|visibility| visibility.get("assets")))
 }
 
 /// An asset's Markdown, or a warning when no `[[assets]]` entry declares it.
-fn format_asset(name: &str, assets: &[Arc<Node>]) -> String {
+fn format_asset(name: &str, assets: Items<'_>) -> String {
     let Some(asset) = assets
         .iter()
         .find(|asset| text(asset.get("name")) == Some(name))
@@ -940,31 +937,25 @@ fn format_asset(name: &str, assets: &[Arc<Node>]) -> String {
         display(asset.get("criticality")),
         display(asset.get("description"))
     );
-    if let Some(NodeValue::Map(details)) = asset.get("custom_details").map(|node| &node.value)
+    if let Some(NodeValue::Map(details)) = asset.get("custom_details").map(Node::value)
         && !details.is_empty()
     {
         out.push_str("\n  - _Custom Details_:");
         for detail in details {
-            out.push_str(&format!(
-                "\n    - {}: {}",
-                detail.key.value, detail.value.value
-            ));
+            out.push_str(&format!("\n    - {}: {}", detail.key, detail.value));
         }
     }
     out
 }
 
-fn strings(node: Option<&Arc<Node>>) -> Vec<String> {
-    sequence(node)
-        .iter()
-        .map(|item| item.value.to_string())
-        .collect()
+fn strings(node: Option<Node<'_>>) -> Vec<String> {
+    sequence(node).iter().map(|item| item.to_string()).collect()
 }
 
 /// The log source names a signal may name (`<name>`, `<system>::<name>`,
 /// `<system>::<tenant>::<name>`); `None` when `visibility.toml` declares
 /// none. A name two systems declare is one bare value described for both.
-fn logsources(config: &Node) -> Option<Offer> {
+fn logsources(config: Node<'_>) -> Option<Offer> {
     let visibility = config.get("visibility");
     let sources = sequence(visibility.and_then(|visibility| visibility.get("logsources")));
     if sources.is_empty() {
@@ -988,7 +979,7 @@ fn logsources(config: &Node) -> Option<Offer> {
         if !asset_names.is_empty() {
             description.push_str("### Associated Assets:\n");
             for asset in &asset_names {
-                description.push_str(&format_asset(asset, &assets));
+                description.push_str(&format_asset(asset, assets));
                 description.push('\n');
             }
         }

@@ -29,11 +29,13 @@ pub mod states;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::{self, Finding};
-use opentide_schema::node::{Node, Value};
+use opentide_schema::node::Document;
+use opentide_schema::tree::{Node, Value};
 use rayon::prelude::*;
 use serde::Serialize;
 
@@ -315,7 +317,7 @@ pub struct CompileRule<'a> {
     /// Its file.
     pub path: &'a Path,
     /// Its document's root mapping.
-    pub root: &'a Node,
+    pub root: Node<'a>,
 }
 
 /// A rule a platform's offline compiler refuses: the
@@ -704,7 +706,7 @@ struct IdRow<'a> {
     family: &'a str,
     uuid: std::borrow::Cow<'a, str>,
     /// What holds the row's `name`: the object's root, or its signal.
-    named: &'a Node,
+    named: Node<'a>,
     /// Where a signal's UUID is in its objective's `signals`; `None` for
     /// the object's own.
     signal: Option<usize>,
@@ -715,7 +717,7 @@ impl IdRow<'_> {
         id_rows_named(1);
         self.named
             .get("name")
-            .map_or_else(String::new, |n| n.value.to_string())
+            .map_or_else(String::new, |n| n.to_string())
     }
 
     fn field_path(&self) -> Vec<String> {
@@ -732,11 +734,11 @@ impl IdRow<'_> {
 }
 
 /// A scalar as its text, borrowed where it is a string: what
-/// `value.to_string()` makes.
-fn scalar_text(value: &Value) -> std::borrow::Cow<'_, str> {
-    match value {
+/// `node.to_string()` makes.
+fn scalar_text(node: Node<'_>) -> std::borrow::Cow<'_, str> {
+    match node.value() {
         Value::Str(text) | Value::Datetime(text) => std::borrow::Cow::Borrowed(text),
-        other => std::borrow::Cow::Owned(other.to_string()),
+        _ => std::borrow::Cow::Owned(node.to_string()),
     }
 }
 
@@ -754,11 +756,11 @@ fn id_rows_named(n: usize) {
 /// The node `id_rows` lists for an object file: its `metadata.uuid`, when that
 /// holds a name. (The object's identity is `index::identifier`, which prefers
 /// a top-level `uuid`; the two differ in a file that has both.)
-fn metadata_uuid_node(root: &Node) -> Option<&std::sync::Arc<Node>> {
+fn metadata_uuid_node(root: Node<'_>) -> Option<Node<'_>> {
     root.get("metadata")
-        .filter(|m| matches!(m.value, Value::Map(_)))
+        .filter(|m| matches!(m.value(), Value::Map(_)))
         .and_then(|m| m.get("uuid"))
-        .filter(|uuid| crate::index::holds_name(uuid))
+        .filter(|uuid| crate::index::holds_name(*uuid))
 }
 
 /// The UUID text `id_rows` lists for a document's own row, if any: what an
@@ -767,21 +769,21 @@ pub(crate) fn metadata_uuid_text(parsed: &crate::load::Parsed) -> Option<String>
     let crate::load::Parsed::Document(document) = parsed else {
         return None;
     };
-    let uuid = metadata_uuid_node(document.root()?)?;
-    Some(scalar_text(&uuid.value).into_owned())
+    let uuid = metadata_uuid_node(document.root_node()?)?;
+    Some(scalar_text(uuid).into_owned())
 }
 
 fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
     let mut rows = Vec::new();
     for source in &index.sources {
-        let Some(root) = source.document.root() else {
+        let Some(root) = source.document.root_node() else {
             continue;
         };
         if let Some(uuid) = metadata_uuid_node(root) {
             rows.push(IdRow {
                 path: &source.path,
                 family: &source.family,
-                uuid: scalar_text(&uuid.value),
+                uuid: scalar_text(uuid),
                 named: root,
                 signal: None,
             });
@@ -789,18 +791,19 @@ fn id_rows(index: &Index) -> Vec<IdRow<'_>> {
         if source.family == "objective" {
             let signals = root
                 .get("objective")
-                .filter(|o| matches!(o.value, Value::Map(_)))
+                .filter(|o| matches!(o.value(), Value::Map(_)))
                 .and_then(|o| o.get("signals"));
-            if let Some(Value::Seq(signals)) = signals.map(|s| &s.value) {
+            if let Some(Value::Seq(signals)) = signals.map(Node::value) {
                 for (position, signal) in signals.iter().enumerate() {
-                    if !matches!(signal.value, Value::Map(_)) {
+                    if !matches!(signal.value(), Value::Map(_)) {
                         continue;
                     }
-                    if let Some(uuid) = signal.get("uuid").filter(|u| crate::index::holds_name(u)) {
+                    if let Some(uuid) = signal.get("uuid").filter(|u| crate::index::holds_name(*u))
+                    {
                         rows.push(IdRow {
                             path: &source.path,
                             family: "signal",
-                            uuid: scalar_text(&uuid.value),
+                            uuid: scalar_text(uuid),
                             named: signal,
                             signal: Some(position),
                         });
@@ -899,7 +902,7 @@ fn exabeam_names(
     let in_scope = keys.iter().filter_map(|key| {
         cross_rule_steps(1);
         let source = groups.exabeam_source(index, key)?;
-        Some((key.as_str(), source.document.root()?.as_ref()))
+        Some((key.as_str(), source.document.root_node()?))
     });
     let mut out = Vec::new();
     for finding in groups.exabeam.findings(in_scope) {
@@ -1062,7 +1065,7 @@ fn configuration_diagnostic(finding: Finding) -> Diagnostic {
 
 /// The platforms deploy sends to, and the keys that misspell `enabled`.
 fn enabled_platforms(
-    platforms: Option<&Node>,
+    platforms: Option<Node<'_>>,
 ) -> (BTreeSet<String>, std::collections::HashMap<String, String>) {
     let mut enabled = BTreeSet::new();
     let mut misspelled = std::collections::HashMap::new();
@@ -1076,9 +1079,9 @@ fn enabled_platforms(
         if opentide_schema::configuration::resolve::platform_enabled(platforms, platform) {
             enabled.insert(platform.to_owned());
         }
-        if let Value::Map(entries) = &block.value {
+        if let Value::Map(entries) = block.value() {
             for entry in entries {
-                let key = entry.key.value.to_string();
+                let key = entry.key.to_string();
                 if key != "enabled"
                     && (key.to_lowercase() == "enabled"
                         || opentide_core::suggest::closest(&key.to_lowercase(), ["enabled"])
@@ -1109,14 +1112,14 @@ fn plugin_blocks(
     for subject in work.iter().filter(|subject| subject.family == "rule") {
         let Some(Value::Map(blocks)) = subject
             .document
-            .root()
+            .root_node()
             .and_then(|root| root.get("configurations"))
-            .map(|node| &node.value)
+            .map(Node::value)
         else {
             continue;
         };
         for block in blocks {
-            let platform = block.key.value.to_string();
+            let platform = block.key.to_string();
             if !owned.contains(&platform) || objects::PLATFORMS.contains(&platform.as_str()) {
                 continue;
             }
@@ -1126,7 +1129,7 @@ fn plugin_blocks(
                     && issue.file_path.as_deref() == Some(subject.path)
                     && issue.field_path == place)
             });
-            let json = opentide_schema::configuration::merge::to_json(&block.value);
+            let json = opentide_schema::configuration::merge::to_json(block.value);
             for finding in plugins.check(&platform, &json) {
                 let mut field_path = place.to_vec();
                 field_path.extend(finding.field_path);
@@ -1163,12 +1166,12 @@ fn compile_findings(
         .iter()
         .filter(|subject| subject.family == "rule")
         .filter_map(|subject| {
-            let root = subject.document.root()?;
+            let root = subject.document.root_node()?;
             Some((
                 subject,
                 CompileRule {
                     path: subject.path,
-                    root: root.as_ref(),
+                    root,
                 },
             ))
         })
@@ -1196,27 +1199,27 @@ fn compile_findings(
     findings
 }
 
-fn root_of<'d>(subject: &Subject<'d>) -> Option<&'d Node> {
-    subject.document.root().map(AsRef::as_ref)
+fn root_of<'d>(subject: &Subject<'d>) -> Option<Node<'d>> {
+    subject.document.root_node()
 }
 
 /// The line, from 0, of the deepest key of `field_path` the document has:
 /// the key at fault, or the block that should hold it (`_nearest_line`).
-fn nearest_key_line(root: Option<&Node>, field_path: &[String]) -> Option<usize> {
+fn nearest_key_line(root: Option<Node<'_>>, field_path: &[String]) -> Option<usize> {
     let mut node = root?;
     let mut line = None;
     for part in field_path {
-        let Value::Map(entries) = &node.value else {
+        let Value::Map(entries) = node.value() else {
             break;
         };
         let Some(entry) = entries
             .iter()
-            .find(|entry| entry.key.value.as_str() == Some(part.as_str()))
+            .find(|entry| entry.key.as_str() == Some(part.as_str()))
         else {
             break;
         };
-        line = entry.key.start.line().checked_sub(1);
-        node = &entry.value;
+        line = entry.key.start().line().checked_sub(1);
+        node = entry.value;
     }
     line
 }
@@ -1276,10 +1279,10 @@ fn clock_start() -> Option<Instant> {
 
 /// The entries of a `cve` field: the field's items, or the field itself
 /// when it is one value; none when it is absent or null.
-fn cve_entries(field: Option<&Node>) -> Vec<&Node> {
-    match field.map(|field| (field, &field.value)) {
+fn cve_entries(field: Option<Node<'_>>) -> Vec<Node<'_>> {
+    match field.map(|field| (field, field.value())) {
         None | Some((_, Value::Null)) => Vec::new(),
-        Some((_, Value::Seq(items))) => items.iter().map(AsRef::as_ref).collect(),
+        Some((_, Value::Seq(items))) => items.iter().collect(),
         Some((field, _)) => vec![field],
     }
 }
@@ -1287,10 +1290,10 @@ fn cve_entries(field: Option<&Node>) -> Vec<&Node> {
 /// The identifiers of a `cve` field, canonical, each once.
 /// An entry that is not a string is no
 /// identifier: [`cve_non_strings`] names it.
-pub fn cve_identifiers(field: Option<&Node>, canonical: &dyn Fn(&str) -> String) -> Vec<String> {
+pub fn cve_identifiers(field: Option<Node<'_>>, canonical: &dyn Fn(&str) -> String) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for entry in cve_entries(field) {
-        let Value::Str(text) = &entry.value else {
+        let Value::Str(text) = entry.value() else {
             continue;
         };
         let id = canonical(text);
@@ -1303,17 +1306,13 @@ pub fn cve_identifiers(field: Option<&Node>, canonical: &dyn Fn(&str) -> String)
 
 /// The entries of a `cve` field that are not strings, each as YAML writes
 /// it and with its type (`5 (integer, not a string)`), each once.
-pub fn cve_non_strings(field: Option<&Node>) -> Vec<String> {
+pub fn cve_non_strings(field: Option<Node<'_>>) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for entry in cve_entries(field) {
-        if matches!(entry.value, Value::Str(_)) {
+        if matches!(entry.value(), Value::Str(_)) {
             continue;
         }
-        let shown = format!(
-            "{} ({}, not a string)",
-            entry.value,
-            entry.value.type_name()
-        );
+        let shown = format!("{} ({}, not a string)", entry, entry.type_name());
         if !found.contains(&shown) {
             found.push(shown);
         }
@@ -1328,9 +1327,8 @@ fn cve_findings(threat: &crate::index::Object, lookup: &dyn CveCheck) -> Vec<Dia
     let field = threat
         .root()
         .and_then(|root| root.get("threat"))
-        .filter(|block| matches!(block.value, Value::Map(_)))
-        .and_then(|block| block.get("cve"))
-        .map(AsRef::as_ref);
+        .filter(|block| matches!(block.value(), Value::Map(_)))
+        .and_then(|block| block.get("cve"));
     let ids = cve_identifiers(field, &|text| lookup.canonical(text));
     let mut broken: Vec<String> = cve_non_strings(field);
     let mut unchecked: Vec<String> = Vec::new();
@@ -1401,12 +1399,66 @@ pub fn validate(ws: &Workspace, options: &Options<'_>) -> Validation {
 /// ([`Options::memo`]): `None` when it stopped, the same report an
 /// uninterrupted run makes otherwise.
 pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Validation> {
-    if let Some(refusal) = options
+    if let Some(refusal) = refusal(options) {
+        return Some(refusal);
+    }
+    prepare(ws, options, false).map(|prepared| finish(ws, options, prepared))
+}
+
+/// The refusal of a run whose selection names an unknown type.
+fn refusal(options: &Options<'_>) -> Option<Validation> {
+    options
         .selection
         .and_then(|selection| unknown_types(&selection.types))
-    {
-        return Some(Validation::refusing(refusal));
+        .map(Validation::refusing)
+}
+
+/// The text of an object the queries check reads: its document's, or a copy
+/// once the index is released ([`Workspace::validate_releasing`]).
+enum QueryText {
+    Shared(Arc<Document>),
+    Owned(String),
+}
+
+impl QueryText {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Shared(document) => document.source(),
+            Self::Owned(text) => text,
+        }
     }
+}
+
+/// An object the queries check reads, owning what it needs.
+struct QueryJob {
+    path: PathBuf,
+    uuid: String,
+    family: String,
+    text: QueryText,
+}
+
+/// What [`prepare`] found: every check but the queries, which [`finish`]
+/// runs. It borrows nothing from the workspace; when it was prepared to
+/// release the index, it holds of the index's documents only those of the
+/// files its findings name (annotation reads them), and the queries check's
+/// texts are copies of the others.
+struct Prepared {
+    started: Option<Instant>,
+    checks: BTreeSet<Check>,
+    scope_full: bool,
+    issues: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
+    stats: Stats,
+    queries: Vec<QueryJob>,
+    /// The documents annotation reads, when the index is to be released;
+    /// `None`: annotation reads the index.
+    documents: Option<HashMap<PathBuf, Option<Arc<Document>>>>,
+}
+
+/// The checks of `validate` before the queries check, in the order they
+/// run; `None` when [`Options::stop`] said to stop. `release`: the index
+/// is released before [`finish`], so nothing prepared may need it.
+fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepared> {
     let started = clock_start();
     let fs = ws.fs().as_ref();
     let index = ws.index();
@@ -1468,7 +1520,7 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
     if object_checks {
         run.object_findings(&work, &mut graph, &mut issues, &mut warnings)?;
     }
-    let mut stats = Stats {
+    let stats = Stats {
         objects_checked: if object_checks || run.has(Check::Queries) {
             work.len()
         } else {
@@ -1481,25 +1533,152 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
         queries_checked: None,
         wall_ms: 0.0,
     };
-    run.query_findings(&work, &mut issues, &mut warnings, &mut stats);
+    let documents = release.then(|| released_documents(index, &issues, &warnings));
+    let queries = if run.has(Check::Queries) && options.query_check.is_some() {
+        query_jobs(&work, documents.as_ref())
+    } else {
+        Vec::new()
+    };
+    Some(Prepared {
+        started,
+        scope_full: run.scope.is_full(),
+        checks: run.checks,
+        issues,
+        warnings,
+        stats,
+        queries,
+        documents,
+    })
+}
 
-    if run.has(Check::Schema) && run.scope.is_full() {
+/// The documents annotation reads once the index is released: those of the
+/// files with a finding so far. The queries check adds only findings the
+/// engine placed, which annotation leaves as they are, and the state scan
+/// files no object.
+fn released_documents(
+    index: &Index,
+    issues: &[Diagnostic],
+    warnings: &[Diagnostic],
+) -> HashMap<PathBuf, Option<Arc<Document>>> {
+    let named: BTreeSet<&Path> = issues
+        .iter()
+        .chain(warnings)
+        .filter_map(|issue| issue.file_path.as_deref())
+        .collect();
+    annotate::documents(index, &|path| named.contains(path))
+}
+
+/// What the queries check reads of each of `work`'s objects: a document kept
+/// for annotation, or every one when the index stays, is shared; the text of
+/// any other is copied, so the index can be released.
+fn query_jobs(
+    work: &[Subject<'_>],
+    kept: Option<&HashMap<PathBuf, Option<Arc<Document>>>>,
+) -> Vec<QueryJob> {
+    work.iter()
+        .map(|subject| QueryJob {
+            path: subject.path.to_path_buf(),
+            uuid: subject.uuid.to_owned(),
+            family: subject.family.to_owned(),
+            text: match kept {
+                Some(kept) if !kept.contains_key(subject.path) => {
+                    QueryText::Owned(subject.document.source().to_owned())
+                }
+                _ => QueryText::Shared(Arc::clone(subject.document)),
+            },
+        })
+        .collect()
+}
+
+/// The queries check over `queries`, by the engine the host brings: its
+/// findings join `issues` and `warnings`, as `validate` reports them; how
+/// many queries it checked.
+fn check_queries(
+    ws: &Workspace,
+    options: &Options<'_>,
+    queries: &[QueryJob],
+    issues: &mut Vec<Diagnostic>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Option<usize> {
+    let query_check = options.query_check?;
+    let objects: Vec<QueryObject<'_>> = queries
+        .iter()
+        .map(|job| QueryObject {
+            path: &job.path,
+            uuid: &job.uuid,
+            family: &job.family,
+            source: job.text.as_str(),
+        })
+        .collect();
+    let found = query_check.check(ws, &objects, options.queries == QueriesMode::Warn);
+    // A query the schema check rejects (an empty one) is its finding, once.
+    let rejected: BTreeSet<(Option<PathBuf>, Vec<String>)> = issues
+        .iter()
+        .filter(|issue| issue.field_path.last().is_some_and(|last| last == "query"))
+        .map(query_place)
+        .collect();
+    // A YARA code the model and the engine both find is shown once. Only
+    // an engine *error* replaces the model's: with --queries warn the
+    // model's error stays, so validate fails the rule as deploy would,
+    // and the engine's warning for the same code is dropped instead.
+    *issues = without_engine_reported_yara(std::mem::take(issues), &found.errors);
+    let modelled = model_yara_codes(issues);
+    issues.extend(
+        found
+            .errors
+            .into_iter()
+            .filter(|issue| !rejected.contains(&query_place(issue))),
+    );
+    warnings.extend(found.warnings.into_iter().filter(|issue| {
+        !rejected.contains(&query_place(issue))
+            && !modelled.contains(&yara_place(issue, &issue.code))
+    }));
+    Some(found.queries)
+}
+
+/// The queries check, then the state scan, annotation and the summary.
+fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validation {
+    let Prepared {
+        started,
+        checks,
+        scope_full,
+        mut issues,
+        mut warnings,
+        mut stats,
+        queries,
+        documents,
+    } = prepared;
+    let fs = ws.fs().as_ref();
+    let root = ws.root();
+    if checks.contains(&Check::Queries) {
+        stats.queries_checked = check_queries(ws, options, &queries, &mut issues, &mut warnings);
+    }
+
+    if checks.contains(&Check::Schema) && scope_full {
         issues.extend(state_issues(fs, root));
     }
 
     issues.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
-    let mut sources = annotate::Sources::new(fs, index);
+    let mut sources = match documents {
+        Some(documents) => annotate::Sources::with_documents(fs, documents),
+        None => annotate::Sources::new(fs, ws.index()),
+    };
     annotate::annotate(&mut issues, &mut sources, root);
     annotate::annotate(&mut warnings, &mut sources, root);
     stats.wall_ms = started.map_or(0.0, |started| {
         (started.elapsed().as_secs_f64() * 100_000.0).round() / 100.0
     });
-    Some(run.validation(Report {
-        ok: issues.is_empty(),
-        issues,
-        warnings,
-        stats,
-    }))
+    validation(
+        options,
+        &checks,
+        fs,
+        Report {
+            ok: issues.is_empty(),
+            issues,
+            warnings,
+            stats,
+        },
+    )
 }
 
 /// What one [`validate_resumable`] run reads from.
@@ -1870,105 +2049,60 @@ impl<'a> Run<'a> {
             );
         }
     }
+}
 
-    /// The `queries` check, by the engine the host brings.
-    fn query_findings(
-        &self,
-        work: &[Subject<'_>],
-        issues: &mut Vec<Diagnostic>,
-        warnings: &mut Vec<Diagnostic>,
-        stats: &mut Stats,
-    ) {
-        if !self.has(Check::Queries) {
-            return;
-        }
-        let objects: Vec<QueryObject<'_>> = work
-            .iter()
-            .map(|subject| QueryObject {
-                path: subject.path,
-                uuid: subject.uuid,
-                family: subject.family,
-                source: subject.document.source(),
-            })
-            .collect();
-        if let Some(query_check) = self.options.query_check {
-            let found =
-                query_check.check(self.ws, &objects, self.options.queries == QueriesMode::Warn);
-            // A query the schema check rejects (an empty one) is its finding, once.
-            let rejected: BTreeSet<(Option<PathBuf>, Vec<String>)> = issues
-                .iter()
-                .filter(|issue| issue.field_path.last().is_some_and(|last| last == "query"))
-                .map(query_place)
-                .collect();
-            // A YARA code the model and the engine both find is shown once. Only
-            // an engine *error* replaces the model's: with --queries warn the
-            // model's error stays, so validate fails the rule as deploy would,
-            // and the engine's warning for the same code is dropped instead.
-            *issues = without_engine_reported_yara(std::mem::take(issues), &found.errors);
-            let modelled = model_yara_codes(issues);
-            issues.extend(
-                found
-                    .errors
-                    .into_iter()
-                    .filter(|issue| !rejected.contains(&query_place(issue))),
-            );
-            warnings.extend(found.warnings.into_iter().filter(|issue| {
-                !rejected.contains(&query_place(issue))
-                    && !modelled.contains(&yara_place(issue, &issue.code))
-            }));
-            stats.queries_checked = Some(found.queries);
-        }
+/// The report as the validation a run returns.
+fn validation(
+    options: &Options<'_>,
+    checks: &BTreeSet<Check>,
+    fs: &dyn FileSystem,
+    report: Report,
+) -> Validation {
+    let check_list: Vec<(Check, &'static str)> = match options.check {
+        Some(check) => vec![check],
+        None => Check::DEFAULT
+            .into_iter()
+            .filter(|check| checks.contains(check))
+            .collect(),
     }
-
-    /// The report as the validation the run returns.
-    fn validation(&self, report: Report) -> Validation {
-        let options = self.options;
-        let check_list: Vec<(Check, &'static str)> = match options.check {
-            Some(check) => vec![check],
-            None => Check::DEFAULT
-                .into_iter()
-                .filter(|check| self.checks.contains(check))
-                .collect(),
-        }
-        .into_iter()
-        .map(|check| (check, status(&report, check)))
-        .collect();
-        let warned = report
-            .warnings
+    .into_iter()
+    .map(|check| (check, status(&report, check)))
+    .collect();
+    let warned = report
+        .warnings
+        .iter()
+        .any(|warning| !STRICT_EXEMPT_WARNINGS.contains(&warning.code.as_str()));
+    let failed = !report.ok || (options.strict && warned);
+    let files_with = |severity: Severity| {
+        report
+            .issues
             .iter()
-            .any(|warning| !STRICT_EXEMPT_WARNINGS.contains(&warning.code.as_str()));
-        let failed = !report.ok || (options.strict && warned);
-        let files_with = |severity: Severity| {
-            report
-                .issues
-                .iter()
-                .chain(&report.warnings)
-                .filter(|item| item.severity == severity)
-                .filter_map(|item| item.path.as_deref())
-                .collect::<BTreeSet<_>>()
-                .len()
-        };
-        let summary = Summary {
-            objects: report.stats.objects_checked,
-            errors: report.issues.len(),
-            warnings: report.warnings.len(),
-            files: files_with(Severity::Error),
-            warning_files: files_with(Severity::Warning),
-            queries: report.stats.queries_checked,
-            // What `--fix` would apply: the safe fixes that still fit their file,
-            // not every finding that offers one.
-            fixable: crate::fix::plan(self.fs, report.issues.iter().chain(&report.warnings))
-                .changes
-                .len(),
-        };
-        Validation {
-            checks: check_list,
-            report,
-            summary,
-            failed,
-            warned,
-            refused: None,
-        }
+            .chain(&report.warnings)
+            .filter(|item| item.severity == severity)
+            .filter_map(|item| item.path.as_deref())
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    let summary = Summary {
+        objects: report.stats.objects_checked,
+        errors: report.issues.len(),
+        warnings: report.warnings.len(),
+        files: files_with(Severity::Error),
+        warning_files: files_with(Severity::Warning),
+        queries: report.stats.queries_checked,
+        // What `--fix` would apply: the safe fixes that still fit their file,
+        // not every finding that offers one.
+        fixable: crate::fix::plan(fs, report.issues.iter().chain(&report.warnings))
+            .changes
+            .len(),
+    };
+    Validation {
+        checks: check_list,
+        report,
+        summary,
+        failed,
+        warned,
+        refused: None,
     }
 }
 
@@ -2304,6 +2438,32 @@ impl Workspace {
     /// ([`validate_resumable`]).
     pub fn validate_resumable(&self, options: &Options<'_>) -> Option<Validation> {
         validate_resumable(self, options)
+    }
+
+    /// Runs `validate` ([`validate`]) for a caller that reads no more of
+    /// the workspace's objects afterwards (the command line): the index and
+    /// the parsed files are released before the queries check, so the node
+    /// trees are freed before the query engines build their catalogs, where
+    /// the run's memory peaks (#1071). The findings are the same as
+    /// [`Workspace::validate`]'s; afterwards the workspace holds no objects
+    /// (its configuration and file system stay), so it is reloaded before
+    /// it is read again. It runs to the end: [`Options::memo`] and
+    /// [`Options::stop`] are not used.
+    pub fn validate_releasing(&mut self, options: &Options<'_>) -> Validation {
+        let never = Options {
+            memo: None,
+            stop: None,
+            ..*options
+        };
+        if let Some(refusal) = refusal(options) {
+            return refusal;
+        }
+        let Some(prepared) = prepare(self, &never, true) else {
+            // Only a stop hook makes a run stop, and `never` has none.
+            return Validation::empty(None);
+        };
+        self.release_documents();
+        finish(self, &never, prepared)
     }
 
     /// The `deployment_state_*` findings a full `validate` run reports on the

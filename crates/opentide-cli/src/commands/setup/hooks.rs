@@ -7,9 +7,9 @@
 //! edit is written only when the file reads back as before plus the hook.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use opentide_schema::node::{self, Node, Value};
+use opentide_schema::node;
+use opentide_schema::tree::{Entries, Entry, Items, Node, NodeRef, Value};
 
 use super::files::{StepResult, read_text, shown, strings};
 use super::stage::Stage;
@@ -60,10 +60,7 @@ pub fn hook_entry(relative: &str) -> String {
 /// The string `text` reads as in YAML, if it is one.
 fn yaml_string(text: &str) -> Option<String> {
     let document = node::load(text).ok()?;
-    match &document.root()?.value {
-        Value::Str(value) => Some(value.to_string()),
-        _ => None,
-    }
+    document.root_node()?.as_str().map(str::to_owned)
 }
 
 /// `value` as a YAML scalar that reads back unchanged: plain when it can
@@ -80,9 +77,9 @@ fn yaml_value(value: &str) -> String {
             .ok()
             .and_then(|document| {
                 document
-                    .root()
+                    .root_node()
                     .and_then(|root| root.get("entry"))
-                    .and_then(|entry| entry.value.as_str().map(str::to_owned))
+                    .and_then(|entry| entry.as_str().map(str::to_owned))
             });
         if read.as_deref() == Some(value) {
             return candidate;
@@ -279,23 +276,6 @@ fn kept_pin_warning(shown: &str, pin: &str, relative: &str) -> String {
     )
 }
 
-/// Two YAML trees equal in value, wherever their nodes are.
-fn same(a: &Node, b: &Node) -> bool {
-    match (&a.value, &b.value) {
-        (Value::Seq(left), Value::Seq(right)) => {
-            left.len() == right.len() && left.iter().zip(right).all(|(l, r)| same(l, r))
-        }
-        (Value::Map(left), Value::Map(right)) => {
-            left.len() == right.len()
-                && left
-                    .iter()
-                    .zip(right)
-                    .all(|(l, r)| same(&l.key, &r.key) && same(&l.value, &r.value))
-        }
-        (left, right) => left == right,
-    }
-}
-
 /// `text` before and from code point `index` (all of `text` before, when it
 /// is shorter).
 fn split_at_char(text: &str, index: usize) -> (&str, &str) {
@@ -310,8 +290,8 @@ fn split_at_char(text: &str, index: usize) -> (&str, &str) {
 }
 
 /// Whether the node at `index` opens a flow collection.
-fn is_flow(text: &str, node: &Node) -> bool {
-    matches!(text.chars().nth(node.start.index()), Some('{' | '['))
+fn is_flow(text: &str, node: Node<'_>) -> bool {
+    matches!(text.chars().nth(node.start().index()), Some('{' | '['))
 }
 
 fn indented_hook(relative: &str, indent: usize) -> String {
@@ -358,35 +338,33 @@ fn with_local_hook_lf(text: &str, relative: &str) -> Option<String> {
         format!("{text}\n")
     };
     let document = node::load(&text).ok()?;
-    let Some(root) = document.root() else {
+    let Some(root) = document.root_node() else {
         return Some(format!("{text}repos:\n{}", indented_hook(relative, 2)));
     };
-    let Value::Map(entries) = &root.value else {
-        return None;
-    };
+    let entries = root.entries()?;
     if is_flow(&text, root) {
         return None;
     }
     let Some(entry) = entries
         .iter()
-        .find(|entry| entry.key.value.as_str() == Some("repos"))
+        .find(|entry| entry.key.as_str() == Some("repos"))
     else {
         return Some(format!(
             "{text}repos:\n{}",
-            indented_hook(relative, root.start.column() - 1 + 2)
+            indented_hook(relative, root.start().column() - 1 + 2)
         ));
     };
-    let repos: &Arc<Node> = &entry.value;
-    if let Value::Seq(items) = &repos.value
+    let repos = entry.value;
+    if let Value::Seq(items) = repos.value()
         && !items.is_empty()
         && !is_flow(&text, repos)
     {
         let mut lines: Vec<&str> = text.split('\n').collect();
-        let last_item_line = items.last().map_or(0, |item| item.start.line() - 1);
+        let last_item_line = items.last().map_or(0, |item| item.start().line() - 1);
         // The sequence ends where the next token starts, after any comments
         // and blank lines; those stay below the new entry.
-        let mut end = repos.end.line() - 1;
-        if repos.end.index() >= text.chars().count() {
+        let mut end = repos.end().line() - 1;
+        if repos.end().index() >= text.chars().count() {
             end = lines.len() - 1;
         }
         let mut insert_at = end.min(lines.len() - 1);
@@ -394,15 +372,16 @@ fn with_local_hook_lf(text: &str, relative: &str) -> Option<String> {
             insert_at -= 1;
         }
         // The `-` of the first entry: its line's indent.
-        let dash = lines
-            .get(items[0].start.line() - 1)
+        let dash = items
+            .first()
+            .and_then(|first| lines.get(first.start().line() - 1))
             .map_or(0, |line| line.len() - line.trim_start_matches(' ').len());
         let block = indented_hook(relative, dash);
         let block = block.trim_end_matches('\n').to_owned();
         lines.insert(insert_at, &block);
         return Some(lines.join("\n"));
     }
-    let empty = match &repos.value {
+    let empty = match repos.value() {
         Value::Seq(items) => items.is_empty(),
         Value::Null => true,
         _ => false,
@@ -410,71 +389,64 @@ fn with_local_hook_lf(text: &str, relative: &str) -> Option<String> {
     if !empty {
         return None;
     }
-    let (head, _) = split_at_char(&text, repos.start.index());
-    let (_, tail) = split_at_char(&text, repos.end.index());
+    let (head, _) = split_at_char(&text, repos.start().index());
+    let (_, tail) = split_at_char(&text, repos.end().index());
     let head = head.trim_end_matches([' ', '\t']);
-    let block = indented_hook(relative, entry.key.start.column() - 1 + 2);
+    let block = indented_hook(relative, entry.key.start().column() - 1 + 2);
     Some(format!("{head}\n{}{tail}", block.trim_end_matches('\n')))
 }
 
 /// `text` as YAML: `Ok(None)` for a document of comments only.
-fn parse_config(text: &str) -> Result<Option<Arc<Node>>, String> {
+fn parse_config(text: &str) -> Result<Option<NodeRef>, String> {
     let document = node::load(text).map_err(|error| error.to_string())?;
-    Ok(document.root().cloned())
+    Ok(document.root_ref())
+}
+
+/// The entries of a mapping but `repos`.
+fn others(entries: Entries<'_>) -> Vec<Entry<'_>> {
+    entries
+        .iter()
+        .filter(|entry| entry.key.as_str() != Some("repos"))
+        .collect()
+}
+
+/// The items of `repos`, none when it is not a sequence.
+fn repos(entries: Entries<'_>) -> Items<'_> {
+    entries
+        .iter()
+        .find(|entry| entry.key.as_str() == Some("repos"))
+        .and_then(|entry| entry.value.items())
+        .unwrap_or_default()
 }
 
 /// Whether `after` is `before` with the opentide hook appended to `repos`.
-fn adds_only_the_hook(
-    before: Option<&Arc<Node>>,
-    after: Option<&Arc<Node>>,
-    relative: &str,
-) -> bool {
+fn adds_only_the_hook(before: Option<Node<'_>>, after: Option<Node<'_>>, relative: &str) -> bool {
     let Some(after) = after else { return false };
-    let Value::Map(after_entries) = &after.value else {
+    let Some(after_entries) = after.entries() else {
         return false;
     };
-    let before_entries: &[node::Entry] = match before.map(|node| &node.value) {
-        Some(Value::Map(entries)) => entries,
-        _ => &[],
-    };
-    let others = |entries: &[node::Entry]| -> Vec<node::Entry> {
-        entries
-            .iter()
-            .filter(|entry| entry.key.value.as_str() != Some("repos"))
-            .cloned()
-            .collect()
-    };
+    let before_entries = before.and_then(Node::entries).unwrap_or_default();
     let (left, right) = (others(before_entries), others(after_entries));
     if left.len() != right.len()
         || !left
             .iter()
             .zip(&right)
-            .all(|(l, r)| same(&l.key, &r.key) && same(&l.value, &r.value))
+            .all(|(l, r)| l.key.same_value(r.key) && l.value.same_value(r.value))
     {
         return false;
     }
-    let repos = |entries: &[node::Entry]| -> Vec<Arc<Node>> {
-        entries
-            .iter()
-            .find(|entry| entry.key.value.as_str() == Some("repos"))
-            .and_then(|entry| match &entry.value.value {
-                Value::Seq(items) => Some(items.clone()),
-                _ => None,
-            })
-            .unwrap_or_default()
-    };
     let (old, new) = (repos(before_entries), repos(after_entries));
     let Ok(Some(hook)) = parse_config(&local_hook_block(relative)) else {
         return false;
     };
-    let Value::Seq(hook) = &hook.value else {
+    let Some(hook) = hook.node().items() else {
         return false;
     };
     new.len() == old.len() + 1
-        && old.iter().zip(&new).all(|(l, r)| same(l, r))
+        && old.iter().zip(new.iter()).all(|(l, r)| l.same_value(r))
         && hook
             .first()
-            .is_some_and(|hook| new.last().is_some_and(|last| same(hook, last)))
+            .is_some_and(|hook| new.last().is_some_and(|last| hook.same_value(last)))
 }
 
 /// The config pre-commit reads in `target`, the hook added or refreshed.
@@ -515,7 +487,7 @@ fn ensure_pre_commit_config(
         return Ok(false);
     };
     if let Some(root) = &parsed
-        && !matches!(root.value, Value::Map(_))
+        && !matches!(root.node().value(), Value::Map(_))
     {
         warnings.push(format!(
             "{PRE_COMMIT_CONFIG_PATH} is not a mapping; left unchanged. Add a local opentide-validate hook manually."
@@ -527,7 +499,13 @@ fn ensure_pre_commit_config(
         .as_deref()
         .and_then(|candidate| parse_config(candidate).ok().flatten());
     match candidate {
-        Some(candidate) if adds_only_the_hook(parsed.as_ref(), after.as_ref(), relative) => {
+        Some(candidate)
+            if adds_only_the_hook(
+                parsed.as_ref().map(NodeRef::node),
+                after.as_ref().map(NodeRef::node),
+                relative,
+            ) =>
+        {
             stage.write(&dest, candidate);
             Ok(true)
         }
@@ -810,7 +788,11 @@ mod tests {
         assert!(added.ends_with("# trailing\nci:\n  skip: []\n"), "{added}");
         let before = parse_config(text).unwrap();
         let after = parse_config(&added).unwrap();
-        assert!(adds_only_the_hook(before.as_ref(), after.as_ref(), ""));
+        assert!(adds_only_the_hook(
+            before.as_ref().map(NodeRef::node),
+            after.as_ref().map(NodeRef::node),
+            ""
+        ));
     }
 
     #[test]

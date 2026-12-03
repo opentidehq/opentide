@@ -780,7 +780,7 @@ fn object_names(workspace: &Workspace) -> BTreeMap<String, String> {
             if let Some(name) = object
                 .root()
                 .and_then(|root| root.get("name"))
-                .and_then(|name| name.value.as_str())
+                .and_then(|name| name.as_str())
                 .filter(|name| !name.is_empty())
             {
                 names.insert(uuid.clone(), name.to_owned());

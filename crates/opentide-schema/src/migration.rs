@@ -16,11 +16,10 @@
 //! migrate` changes files with span-based text edits of its own
 //! ([`vocab_scope`], UC-3.5).
 
-use std::sync::Arc;
-
-use crate::node::{Entry, Mark, Node, Value};
+use crate::node::Mark;
 use crate::objects::{ObjectMetadata, RuleMetadata, RuleV1_0, RuleV1_1};
 use crate::revisions::{Revision, SchemaId, TideObject, lookup, revisions_of};
+use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
 
 /// Why a migration cannot run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -198,80 +197,59 @@ fn check_direction(source: &Revision, target: &Revision) -> Result<(), Migration
 /// `metadata` becomes `{schema: <id>}` in its place, and a missing one is
 /// added last. A root that is not a mapping is returned as it is: it has no
 /// `metadata` to set.
-pub fn stamp_schema_identifier(root: &Node, schema_id: &str) -> Node {
-    let Value::Map(entries) = &root.value else {
-        return root.clone();
+pub fn stamp_schema_identifier(root: Node<'_>, schema_id: &str) -> NodeRef {
+    let Value::Map(entries) = root.value() else {
+        return root.to_ref();
     };
     if schema_id.is_empty() {
-        return root.clone();
+        return root.to_ref();
     }
-    let schema = Entry {
-        key: text("schema"),
-        value: text(schema_id),
-    };
-    let stamped_metadata = |metadata: &Node| -> Arc<Node> {
-        let entries = match &metadata.value {
-            Value::Map(entries) => set(entries, schema.clone()),
-            _ => vec![schema.clone()],
-        };
-        Arc::new(Node {
-            value: Value::Map(entries),
-            start: metadata.start,
-            end: metadata.end,
-            text: None,
-        })
-    };
-    let entries = match entries
-        .iter()
-        .position(|entry| entry.key.value.as_str() == Some("metadata"))
-    {
-        Some(index) => {
-            let mut entries = entries.clone();
-            entries[index].value = stamped_metadata(&entries[index].value);
-            entries
+    let mut builder = Builder::new();
+    builder.at(root.start()).map();
+    let mut has_metadata = false;
+    for entry in entries {
+        builder.graft(entry.key);
+        if has_metadata || entry.key.as_str() != Some("metadata") {
+            builder.graft(entry.value);
+            continue;
         }
-        None => {
-            let mut entries = entries.clone();
-            entries.push(Entry {
-                key: text("metadata"),
-                value: Arc::new(Node {
-                    value: Value::Map(vec![schema]),
-                    start: Mark::default(),
-                    end: Mark::default(),
-                    text: None,
-                }),
-            });
-            entries
+        has_metadata = true;
+        let metadata = entry.value;
+        builder.at(metadata.start()).map();
+        let mut has_schema = false;
+        for field in metadata.entries().unwrap_or_default() {
+            builder.graft(field.key);
+            if !has_schema && field.key.as_str() == Some("schema") {
+                has_schema = true;
+                builder.at(Mark::default()).scalar(Scalar::Str(schema_id));
+            } else {
+                builder.graft(field.value);
+            }
         }
-    };
-    Node {
-        value: Value::Map(entries),
-        start: root.start,
-        end: root.end,
-        text: None,
+        if !has_schema {
+            schema_entry(&mut builder, schema_id);
+        }
+        builder.at(metadata.end()).end();
     }
+    if !has_metadata {
+        builder
+            .at(Mark::default())
+            .scalar(Scalar::Str("metadata"))
+            .map();
+        schema_entry(&mut builder, schema_id);
+        builder.at(Mark::default()).end();
+    }
+    builder.at(root.end()).end();
+    // Keys and values alternate in each mapping, so the builder makes a tree.
+    builder.finish().unwrap_or_else(|_| root.to_ref())
 }
 
-/// `entries` with `entry`'s key set: replaced in place, or appended.
-fn set(entries: &[Entry], entry: Entry) -> Vec<Entry> {
-    let mut entries = entries.to_vec();
-    match entries
-        .iter_mut()
-        .find(|existing| existing.key.value.as_str() == entry.key.value.as_str())
-    {
-        Some(existing) => existing.value = entry.value,
-        None => entries.push(entry),
-    }
-    entries
-}
-
-fn text(value: &str) -> Arc<Node> {
-    Arc::new(Node {
-        value: Value::Str(value.into()),
-        start: Mark::default(),
-        end: Mark::default(),
-        text: None,
-    })
+/// `schema: <schema_id>`, at no position.
+fn schema_entry(builder: &mut Builder, schema_id: &str) {
+    builder
+        .at(Mark::default())
+        .scalar(Scalar::Str("schema"))
+        .scalar(Scalar::Str(schema_id));
 }
 
 pub mod vocab_scope;

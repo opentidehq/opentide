@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::models::ObjectFamily;
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{Entry, Vocabularies};
 use opentide_workspace::config::Configuration;
 use opentide_workspace::coverage::RuleTechniques;
@@ -110,10 +110,10 @@ impl Settings {
             .resolved
             .get("documentation")
             .and_then(|documentation| documentation.get("object_names"))
-            .map(|names| match &names.value {
+            .map(|names| match names.value() {
                 Value::Map(entries) => entries
                     .iter()
-                    .map(|entry| (node_text(&entry.key), node_text(&entry.value)))
+                    .map(|entry| (node_text(entry.key), node_text(entry.value)))
                     .collect(),
                 _ => IndexMap::new(),
             })
@@ -163,14 +163,14 @@ fn techniques_of(
     let Some(members) = index.objects.get(family) else {
         return Ok(IndexMap::new());
     };
-    let mut ordered: Vec<(String, &str, &Node)> = members
+    let mut ordered: Vec<(String, &str, Node<'_>)> = members
         .values()
         .filter_map(|object| {
             let root = object.root()?;
             let name = root
                 .get("name")
-                .filter(|name| holds_name(name))
-                .map(|name| node_text(name))
+                .filter(|name| holds_name(*name))
+                .map(node_text)
                 .unwrap_or_default();
             Some((
                 caseless::default_case_fold_str(&name),
@@ -198,7 +198,7 @@ fn techniques_of(
         let fail = |key: &str| PhaseError::rendering(uuid, &Cause::MissingKey(key.into()));
         let name = root
             .get("name")
-            .map(|name| node_text(name))
+            .map(node_text)
             .ok_or_else(|| fail("name"))?;
         root.get("metadata")
             .ok_or_else(|| fail("metadata"))?
@@ -275,22 +275,21 @@ fn navigator(relations: &Relations<'_>, settings: &Settings) -> Result<Output, P
 }
 
 /// The value of `key`, or [`Cause::MissingKey`] naming it.
-fn required<'n>(node: &'n Node, key: &str) -> Result<&'n Node, Cause> {
+fn required<'n>(node: Node<'n>, key: &str) -> Result<Node<'n>, Cause> {
     node.get(key)
-        .map(AsRef::as_ref)
         .ok_or_else(|| Cause::MissingKey(key.to_owned()))
 }
 
 /// The `description` of the *section* of the document (the root when none),
 /// as text; empty when there is none.
-fn description(root: &Node, section: Option<&str>) -> String {
+fn description(root: Node<'_>, section: Option<&str>) -> String {
     let holder = match section {
-        Some(section) => root.get(section).map(AsRef::as_ref),
+        Some(section) => root.get(section),
         None => Some(root),
     };
     holder
         .and_then(|holder| holder.get("description"))
-        .map_or_else(String::new, |value| node_text(value))
+        .map_or_else(String::new, node_text)
 }
 
 /// A vocabulary entry by key, after its stage prefix, or by `legacy`.
@@ -315,20 +314,20 @@ fn vocab_entry(vocabularies: &Vocabularies, field: &str, id: &str) -> Option<Ent
 
 /// `threat.actors` as display names: each actor's `name` before ` #`,
 /// without its `actor::` prefix, named as the `actors` vocabulary names it.
-fn actor_names(actors: &Node, vocabularies: &Vocabularies) -> Vec<String> {
-    let Value::Seq(items) = &actors.value else {
+fn actor_names(actors: Node<'_>, vocabularies: &Vocabularies) -> Vec<String> {
+    let Value::Seq(items) = actors.value() else {
         return Vec::new();
     };
     items
         .iter()
         .filter_map(|actor| {
-            if !matches!(actor.value, Value::Map(_)) {
+            if !matches!(actor.value(), Value::Map(_)) {
                 return None;
             }
             let raw = actor
                 .get("name")
-                .filter(|name| holds_name(name))
-                .map(|name| node_text(name))
+                .filter(|name| holds_name(*name))
+                .map(node_text)
                 .unwrap_or_default();
             let token = raw.split(" #").next().unwrap_or_default().trim().to_owned();
             let identifier = token
@@ -346,8 +345,8 @@ fn actor_names(actors: &Node, vocabularies: &Vocabularies) -> Vec<String> {
 }
 
 /// `{"relation":["vector",...]}`: each relation's vectors, as JSON.
-fn chaining_text(chains: &Node) -> Result<String, Cause> {
-    let Value::Seq(items) = &chains.value else {
+fn chaining_text(chains: Node<'_>) -> Result<String, Cause> {
+    let Value::Seq(items) = chains.value() else {
         return Ok(String::new());
     };
     let mut flat: IndexMap<String, Vec<crate::json::Json>> = IndexMap::new();
@@ -365,13 +364,9 @@ fn chaining_text(chains: &Node) -> Result<String, Cause> {
     Ok(crate::json::Json::Object(object).to_compact())
 }
 
-fn joined(node: &Node) -> String {
-    match &node.value {
-        Value::Seq(items) => items
-            .iter()
-            .map(|item| node_text(item))
-            .collect::<Vec<_>>()
-            .join(", "),
+fn joined(node: Node<'_>) -> String {
+    match node.value() {
+        Value::Seq(items) => items.iter().map(node_text).collect::<Vec<_>>().join(", "),
         // Only a list names techniques, as `attack::resolve` reads it: a
         // string alone is no technique list.
         _ => String::new(),
@@ -385,7 +380,7 @@ fn row(
     relations: &Relations<'_>,
     uuid: &str,
     family: &str,
-    root: &Node,
+    root: Node<'_>,
     settings: &Settings,
     vocabularies: &Vocabularies,
 ) -> Result<Json, Cause> {
@@ -408,10 +403,10 @@ fn row(
         "threat" => {
             description_text = description(root, Some("threat"));
             let threat = required(root, "threat")?;
-            if let Some(chains) = threat.get("chaining").filter(|chains| has_items(chains)) {
+            if let Some(chains) = threat.get("chaining").filter(|chains| has_items(*chains)) {
                 chaining = chaining_text(chains)?;
             }
-            if let Some(list) = threat.get("actors").filter(|actors| has_items(actors)) {
+            if let Some(list) = threat.get("actors").filter(|actors| has_items(*actors)) {
                 actors = actor_names(list, vocabularies).join(", ");
             }
             attack = joined(required(threat, "mitre_attack")?);
@@ -421,7 +416,7 @@ fn row(
             let objective = required(root, "objective")?;
             if let Some(techniques) = objective
                 .get("mitre_attack")
-                .filter(|techniques| has_items(techniques))
+                .filter(|techniques| has_items(*techniques))
             {
                 attack = joined(techniques);
             }
@@ -495,12 +490,9 @@ fn revisions(index: &Index, settings: &Settings) -> Output {
             let Some(root) = object.root() else {
                 continue;
             };
-            let metadata = root
-                .get("metadata")
-                .map(AsRef::as_ref)
-                .filter(|metadata| has_items(metadata));
+            let metadata = root.get("metadata").filter(|metadata| has_items(*metadata));
             let field = |key: &str| metadata.and_then(|metadata| metadata.get(key));
-            let version = field("version").map_or_else(String::new, |version| node_text(version));
+            let version = field("version").map_or_else(String::new, node_text);
             if version.is_empty() {
                 continue;
             }
@@ -515,7 +507,7 @@ fn revisions(index: &Index, settings: &Settings) -> Output {
                 entry.insert(
                     "name".into(),
                     root.get("name")
-                        .map_or_else(|| Json::from(""), |name| Json::from_node(name)),
+                        .map_or_else(|| Json::from(""), Json::from_node),
                 );
                 entry.insert(
                     "object".into(),
@@ -536,7 +528,7 @@ fn revisions(index: &Index, settings: &Settings) -> Output {
                 entry.insert("versions".into(), Json::Object(Object::new()));
                 entry
             });
-            let value = |key: &str| field(key).map_or(Json::Null, |node| Json::from_node(node));
+            let value = |key: &str| field(key).map_or(Json::Null, Json::from_node);
             let mut revision = Object::new();
             revision.insert("schema".into(), value("schema"));
             revision.insert("modified".into(), value("modified"));
@@ -560,13 +552,13 @@ fn revisions(index: &Index, settings: &Settings) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_schema::tree::NodeRef;
 
-    fn node(text: &str) -> std::sync::Arc<Node> {
+    fn node(text: &str) -> NodeRef {
         opentide_schema::node::load(text)
             .unwrap()
-            .root()
+            .root_ref()
             .unwrap()
-            .clone()
     }
 
     #[test]
@@ -575,12 +567,12 @@ mod tests {
             "- {relation: leads_to, vector: a}\n- {relation: leads_to, vector: b}\n- {relation: x, vector: c}\n",
         );
         assert_eq!(
-            chaining_text(&chains).unwrap(),
+            chaining_text(chains.node()).unwrap(),
             r#"{"leads_to":["a","b"],"x":["c"]}"#
         );
         let broken = node("- {vector: a}\n");
         assert_eq!(
-            chaining_text(&broken).unwrap_err(),
+            chaining_text(broken.node()).unwrap_err(),
             Cause::MissingKey("relation".into())
         );
     }
@@ -590,7 +582,7 @@ mod tests {
         let vocabularies = Vocabularies::bundled();
         let actors = node("- name: 'actor::G0006 # note'\n- name: Unknown Crew\n- plain\n");
         assert_eq!(
-            actor_names(&actors, &vocabularies),
+            actor_names(actors.node(), &vocabularies),
             ["[Enterprise] APT1", "Unknown Crew"]
         );
     }
@@ -775,7 +767,7 @@ mod tests {
         );
         let actors = node("- name: 'actor::OLD-1'\n- name: G9001\n- name: OLD-2\n");
         assert_eq!(
-            actor_names(&actors, &vocabularies),
+            actor_names(actors.node(), &vocabularies),
             ["Current Name", "Current Name", "OLD-2"]
         );
     }
@@ -801,8 +793,8 @@ mod tests {
 
     #[test]
     fn a_string_alone_names_no_technique() {
-        assert_eq!(joined(&node("T1")), "");
-        assert_eq!(joined(&node("[T1, T2]")), "T1, T2");
+        assert_eq!(joined(node("T1").node()), "");
+        assert_eq!(joined(node("[T1, T2]").node()), "T1, T2");
     }
 
     #[test]

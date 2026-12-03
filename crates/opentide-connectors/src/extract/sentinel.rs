@@ -840,13 +840,13 @@ mod tests {
         let (_, text) = render(&object(&rule), "soc").unwrap().unwrap();
         let document =
             opentide_schema::node::load(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         let at = |path: &[&str]| -> Option<String> {
             let mut node = root;
             for key in path {
                 node = node.get(key)?;
             }
-            node.value.as_str().map(str::to_owned)
+            node.as_str().map(str::to_owned)
         };
         assert_eq!(
             at(&["metadata", "created"]).as_deref(),
@@ -888,9 +888,9 @@ mod tests {
         let (_, text) = render(&object(&rule), "soc").unwrap().unwrap();
         let document =
             opentide_schema::node::load(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         assert_eq!(
-            root.get("name").unwrap().value.as_str(),
+            root.get("name").unwrap().as_str(),
             Some("Rule OPENTIDE::REMOVE - soc"),
             "{text}"
         );
@@ -900,7 +900,7 @@ mod tests {
             .and_then(|block| block.get("sentinel"))
             .and_then(|block| block.get("query"))
             .unwrap();
-        assert_eq!(query.value.as_str(), Some("T\nname: INJECTED\n"), "{text}");
+        assert_eq!(query.as_str(), Some("T\nname: INJECTED\n"), "{text}");
         let refused = RULE.replace(r#""query": "T""#, r#""query": "T\u0001""#);
         assert_eq!(
             render(&object(&refused), "soc").unwrap_err().to_string(),

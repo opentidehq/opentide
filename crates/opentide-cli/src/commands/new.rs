@@ -28,7 +28,8 @@ use opentide_schema::generate::schema::revision_model_schema;
 use opentide_schema::generate::workspace::{
     enabled_platforms, identifiers_for_families, join_path, schemas_dir, templates_dir,
 };
-use opentide_schema::node::{Node, Value as NodeValue, load_bytes};
+use opentide_schema::node::load_bytes;
+use opentide_schema::tree::{Node, NodeRef, Value as NodeValue};
 use opentide_workspace::Workspace;
 use opentide_workspace::lint::stems::{expected_stem, object_stem, slugify, split_object_name};
 use serde_json::Value;
@@ -260,7 +261,7 @@ struct Artifacts {
 /// editor's default revision, which can be older: a new object starts on the
 /// latest one.
 fn artifacts(workspace: &Workspace, root: &Path, family: &str) -> Artifacts {
-    let config = &workspace.configuration().resolved.tree;
+    let config = workspace.configuration().resolved.tree.node();
     let latest = identifiers_for_families(&[family]).into_iter().last();
     let (template, schema) = latest.map_or_else(
         || (String::new(), String::new()),
@@ -313,16 +314,16 @@ fn object_files(root: &Path) -> Vec<PathBuf> {
 }
 
 /// A file's `metadata` mapping, if it parses and has one.
-fn metadata_of(path: &Path) -> Option<std::sync::Arc<Node>> {
+fn metadata_of(path: &Path) -> Option<NodeRef> {
     let bytes = std::fs::read(path).ok()?;
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     let document = load_bytes(bytes).ok()?;
-    let metadata = document.root()?.get("metadata")?.clone();
-    matches!(metadata.value, NodeValue::Map(_)).then_some(metadata)
+    let metadata = document.root_node()?.get("metadata")?;
+    matches!(metadata.value(), NodeValue::Map(_)).then(|| metadata.to_ref())
 }
 
-fn text_of<'n>(node: &'n Node, key: &str) -> Option<&'n str> {
-    node.get(key).and_then(|value| value.value.as_str())
+fn text_of<'n>(node: Node<'n>, key: &str) -> Option<&'n str> {
+    node.get(key).and_then(Node::as_str)
 }
 
 /// What the resolved configuration says of `organisation.toml`.
@@ -349,17 +350,17 @@ enum Key<'n> {
     Text(&'n str),
 }
 
-fn key_of<'n>(node: &'n Node, key: &str) -> Key<'n> {
+fn key_of<'n>(node: Node<'n>, key: &str) -> Key<'n> {
     match node.get(key) {
         None => Key::Missing,
-        Some(value) => value.value.as_str().map_or(Key::NotText, Key::Text),
+        Some(value) => value.as_str().map_or(Key::NotText, Key::Text),
     }
 }
 
 /// The organisation `setup --org` kept in `organisation.toml`, as the
 /// resolved configuration holds it. The reasons are `setup`'s words for the
 /// same file.
-fn configured_organisation(config: &Node) -> Configured {
+fn configured_organisation(config: Node<'_>) -> Configured {
     let Some(organisation) = config.get("organisation") else {
         return Configured::Absent;
     };
@@ -428,7 +429,7 @@ struct OrganisationChoice {
 /// repository; `new` never derives it from objects already written, so
 /// editing the file, or running `setup --org` again, reaches every later
 /// object.
-fn organisation_for(config: &Node) -> OrganisationChoice {
+fn organisation_for(config: Node<'_>) -> OrganisationChoice {
     match configured_organisation(config) {
         Configured::Usable(uuid, name) => OrganisationChoice {
             organisation: Some((uuid, name)),
@@ -458,7 +459,7 @@ fn catalogue_spellings(folder: &Path) -> HashMap<String, String> {
     object_files(folder)
         .iter()
         .filter_map(|path| metadata_of(path))
-        .filter_map(|metadata| text_of(&metadata, "uuid").map(|uuid| uuid.trim().to_owned()))
+        .filter_map(|metadata| text_of(metadata.node(), "uuid").map(|uuid| uuid.trim().to_owned()))
         .map(|uuid| (uuid.to_lowercase(), uuid))
         .collect()
 }
@@ -475,12 +476,15 @@ fn signal_spellings(folder: &Path) -> HashMap<String, String> {
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         let Some(root) = load_bytes(bytes)
             .ok()
-            .and_then(|document| document.root().cloned())
+            .and_then(|document| document.root_ref())
         else {
             continue;
         };
-        let signals = root.get("objective").and_then(|node| node.get("signals"));
-        if let Some(NodeValue::Seq(signals)) = signals.map(|node| &node.value) {
+        let signals = root
+            .node()
+            .get("objective")
+            .and_then(|node| node.get("signals"));
+        if let Some(NodeValue::Seq(signals)) = signals.map(Node::value) {
             found.extend(
                 signals
                     .iter()
@@ -1170,11 +1174,12 @@ fn start(
     let family = args.family.as_str();
     let name = resolve_name(args, cx, command, family)?;
     let workspace = super::open_for(command, options)?;
-    let config = workspace.configuration().resolved.tree.clone();
+    let config_tree = workspace.configuration().resolved.tree.clone();
+    let config = config_tree.node();
     let typed =
         opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
             .map_err(|error| Box::new(super::config_invalid(command, &error)))?;
-    let enabled: Vec<String> = enabled_platforms(&config)
+    let enabled: Vec<String> = enabled_platforms(config)
         .into_iter()
         .map(|(key, _)| key)
         .collect();
@@ -1188,7 +1193,7 @@ fn start(
         resolve_references(args, cx, command, &workspace, root).map_err(with_steps)?;
     let kind = format!("{family}s");
     let loaded = load_scaffold(command, family, &prepared.paths, || {
-        parse_lint_config(config.get("lint").map(AsRef::as_ref))
+        parse_lint_config(config.get("lint"))
             .map(|lint| for_kind(&lint.filenames, &kind).clone())
             .map_err(|error| error.0)
     })
@@ -1196,7 +1201,7 @@ fn start(
     Ok(Start {
         name,
         inert: inert_status(&typed),
-        organisation: organisation_for(&config),
+        organisation: organisation_for(config),
         enabled,
         platforms,
         prepared,

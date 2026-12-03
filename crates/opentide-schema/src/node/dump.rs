@@ -54,7 +54,8 @@ pub fn double_quoted(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node::{Value, load};
+    use crate::node::load;
+    use crate::tree::Value;
 
     #[test]
     fn strings_that_look_like_other_types_read_back_as_strings() {
@@ -85,10 +86,10 @@ mod tests {
         ];
         let yaml = to_yaml(&texts).unwrap();
         let document = load(&yaml).unwrap();
-        let Value::Seq(items) = &document.root().unwrap().value else {
+        let Value::Seq(items) = document.root_node().unwrap().value() else {
             panic!("{yaml}")
         };
-        let back: Vec<&str> = items.iter().map(|n| n.value.as_str().unwrap()).collect();
+        let back: Vec<&str> = items.iter().map(|n| n.as_str().unwrap()).collect();
         assert_eq!(back, texts, "{yaml}");
     }
 
@@ -107,7 +108,7 @@ mod tests {
             let quoted = double_quoted(text);
             let document = load(&quoted).unwrap();
             assert_eq!(
-                document.root().unwrap().value.as_str(),
+                document.root_node().unwrap().as_str(),
                 Some(text),
                 "{quoted}"
             );
@@ -121,11 +122,11 @@ mod tests {
         let floats = [0.5, 1e16, 1.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, 1e-7];
         let yaml = to_yaml(&floats).unwrap();
         let document = load(&yaml).unwrap();
-        let Value::Seq(items) = &document.root().unwrap().value else {
+        let Value::Seq(items) = document.root_node().unwrap().value() else {
             panic!("{yaml}")
         };
         for (item, float) in items.iter().zip(floats) {
-            match item.value {
+            match item.value() {
                 Value::Float(back) => assert_eq!(back.to_bits(), float.to_bits(), "{yaml}"),
                 ref other => panic!("{other:?} in {yaml}"),
             }

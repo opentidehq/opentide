@@ -6,7 +6,7 @@ use opentide_schema::configuration::errors::{describe_error, model_errors};
 use opentide_schema::configuration::models::DeploymentConfiguration;
 use opentide_schema::configuration::resolve::Resolved;
 pub use opentide_schema::configuration::types::StatusStrategy;
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 
 /// What a run deploys, and what a tenant accepts: `--strategy` and a tenant's
 /// `strategies` take only these, in this order.
@@ -76,7 +76,7 @@ pub struct Statuses(pub Vec<(String, StatusStrategy)>, pub Option<String>);
 
 /// Why `deployment.toml` does not match its model: every failing key, in
 /// the words a configuration check uses ([`describe_error`]), never a value.
-pub fn deployment_error(deployment: &Node) -> Option<String> {
+pub fn deployment_error(deployment: Node<'_>) -> Option<String> {
     let mut cx = opentide_schema::from_node::Context::new();
     let _ = DeploymentConfiguration::from_node(deployment, &mut cx);
     let errors = cx.into_errors();
@@ -109,14 +109,14 @@ impl Statuses {
             return Self(statuses, None);
         };
         let invalid = deployment_error(deployment);
-        let Some(Value::Seq(entries)) = deployment.get("statuses").map(|node| &node.value) else {
+        let Some(Value::Seq(entries)) = deployment.get("statuses").map(Node::value) else {
             return Self(statuses, invalid);
         };
         for entry in entries {
-            let name = entry.get("name").and_then(|node| node.value.as_str());
+            let name = entry.get("name").and_then(Node::as_str);
             let strategy = entry
                 .get("strategy")
-                .and_then(|node| node.value.as_str())
+                .and_then(Node::as_str)
                 .and_then(StatusStrategy::from_name);
             if let (Some(name), Some(strategy)) = (name, strategy) {
                 statuses.push((name.to_owned(), strategy));
@@ -419,7 +419,7 @@ mod tests {
             "statuses:\n- name: A\n  strategy: PREVIEW\n  colour: red\n- strategy: RELEASE\n",
         )
         .unwrap();
-        let error = deployment_error(document.root().unwrap()).unwrap();
+        let error = deployment_error(document.root_node().unwrap()).unwrap();
         assert!(error.starts_with("deployment.toml is invalid: "), "{error}");
         assert!(error.contains("statuses.0.colour: unknown key"), "{error}");
         assert!(
@@ -430,7 +430,7 @@ mod tests {
             "statuses:\n- name: A\n  description: d\n  strategy: PREVIEW\n",
         )
         .unwrap();
-        assert_eq!(deployment_error(valid.root().unwrap()), None);
+        assert_eq!(deployment_error(valid.root_node().unwrap()), None);
         let invalid = Statuses(Vec::new(), Some(error.clone()));
         assert_eq!(
             invalid.strategy("A"),

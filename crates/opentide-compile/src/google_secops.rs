@@ -7,7 +7,6 @@
 //! The text is the same on every tenant: `compile_offline` is the
 //! `rules.create` body (`{"text": ...}`), which the dry run shows.
 
-use opentide_schema::node::{Entry, Mark, Node, Value};
 use opentide_schema::objects::platform::GoogleSecopsConfig;
 use opentide_schema::objects::platform::google_secops::assemble::{
     self as assembly, AssembledRule, RuleFacts,
@@ -15,6 +14,7 @@ use opentide_schema::objects::platform::google_secops::assemble::{
 use opentide_schema::objects::platform::google_secops::{
     GoogleSecopsSchedule, RunFrequency, duration_seconds,
 };
+use opentide_schema::tree::{BuildError, NodeRef};
 
 use crate::config::Tenant;
 use crate::deploy::{self, Write};
@@ -30,42 +30,15 @@ pub const PLATFORM: &str = "google_secops";
 pub const DISPLAY: &str = "Google SecOps";
 
 /// A YAML node of a JSON value, keys in order and without positions: the
-/// form `opentide-schema`'s assembly reads.
-pub fn node_of(value: &Json) -> Node {
-    let value = match value {
-        Json::Null => Value::Null,
-        Json::Bool(flag) => Value::Bool(*flag),
-        Json::Int(integer) => Value::Int(*integer),
-        // The node has no integer beyond i64: the nearest float, as before.
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "only an integer beyond i64 is approximated"
-        )]
-        Json::UInt(integer) => Value::Float(*integer as f64),
-        Json::Float(float) => Value::Float(*float),
-        Json::Str(text) => Value::Str(text.as_str().into()),
-        Json::Array(items) => Value::Seq(items.iter().map(|item| node_of(item).into()).collect()),
-        Json::Object(map) => Value::Map(
-            map.iter()
-                .map(|(key, item)| Entry {
-                    key: Node {
-                        value: Value::Str(key.as_str().into()),
-                        start: Mark::default(),
-                        end: Mark::default(),
-                        text: None,
-                    }
-                    .into(),
-                    value: node_of(item).into(),
-                })
-                .collect(),
-        ),
-    };
-    Node {
-        value,
-        start: Mark::default(),
-        end: Mark::default(),
-        text: None,
-    }
+/// form `opentide-schema`'s assembly reads. An integer beyond `i64` is the
+/// nearest float: the node has no wider integer.
+///
+/// # Errors
+///
+/// None in practice: a JSON value's keys are strings, so the builder always
+/// makes a tree.
+pub fn node_of(value: &Json) -> Result<NodeRef, BuildError> {
+    typed::json_node(value)
 }
 
 /// What the derived `meta` reads off `rule`: its title, uuid, version,
@@ -111,8 +84,8 @@ fn block_of(rule: &Rule) -> Result<&Json, CompileError> {
 }
 
 /// The rule's block as a node, or the failure of a rule without one.
-pub fn block_node(rule: &Rule) -> Result<Node, CompileError> {
-    block_of(rule).map(node_of)
+pub fn block_node(rule: &Rule) -> Result<NodeRef, CompileError> {
+    node_of(block_of(rule)?).map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
 
 /// `block`, the rule's Google SecOps block, read by the model `validate`
@@ -125,7 +98,7 @@ fn config_of(block: &Json) -> Result<GoogleSecopsConfig, CompileError> {
 /// The YARA-L rule `rule` deploys (`assemble`).
 pub fn assemble(cx: &Context<'_>, rule: &Rule) -> Result<AssembledRule, CompileError> {
     let block = block_node(rule)?;
-    assembly::assemble(&facts(cx, rule), &block)
+    assembly::assemble(&facts(cx, rule), block.node())
         .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
 
@@ -665,6 +638,7 @@ pub fn compile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_schema::tree::Value;
 
     fn json(text: &str) -> Json {
         serde_json::from_str(text).unwrap_or_else(|error| panic!("{error}"))
@@ -691,12 +665,12 @@ mod tests {
     #[test]
     fn an_integer_beyond_i64_is_the_nearest_float_in_a_node() {
         // The node has no integer beyond i64: u64::MAX is 2^64 as the nearest float.
-        let Value::Float(float) = node_of(&Json::UInt(u64::MAX)).value else {
+        let Value::Float(float) = node_of(&Json::UInt(u64::MAX)).unwrap().node().value() else {
             panic!("a UInt is a node float");
         };
         assert_eq!(float.to_bits(), 2f64.powi(64).to_bits());
         assert!(matches!(
-            node_of(&Json::Int(i64::MAX)).value,
+            node_of(&Json::Int(i64::MAX)).unwrap().node().value(),
             Value::Int(i64::MAX)
         ));
     }

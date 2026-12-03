@@ -1,6 +1,6 @@
 //! The structural conversion (UC-1.2, #808): a model built from the YAML node
-//! tree ([`crate::node`]) with every structural error collected, each with
-//! its field path and position.
+//! tree ([`crate::tree`], read from [`crate::node`]) with every structural
+//! error collected, each with its field path and position.
 //!
 //! serde stops at the first error; the CLI reports every error of an object
 //! at once. `#[derive(FromNode)]` (`opentide-schema-derive`) writes
@@ -36,11 +36,11 @@
 //! [`crate::Pins`] context) run after a successful conversion: [`validate`].
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use crate::error::{ErrorKind, ExpectedType, PathSegment, SchemaError, ValueRule};
-use crate::node::{Document, Entry, Mark, Node, Value};
+use crate::node::{Document, Mark};
 use crate::pins::Pins;
+use crate::tree::{Entries, Node, NodeRef, Value};
 
 /// The messages the engine reports for the errors it names by kind: its own
 /// words, one per code. A host that words them differently (the Python SDK's
@@ -199,7 +199,7 @@ impl Context {
     }
 
     /// Reports an error about `input` at the current path.
-    pub fn error(&mut self, kind: ErrorKind, message: impl Into<String>, input: &Node) {
+    pub fn error(&mut self, kind: ErrorKind, message: impl Into<String>, input: Node<'_>) {
         self.error_with(kind, message, input, &[]);
     }
 
@@ -208,7 +208,7 @@ impl Context {
         &mut self,
         kind: ErrorKind,
         message: impl Into<String>,
-        input: &Node,
+        input: Node<'_>,
         context: &[(&str, String)],
     ) {
         self.error_coded(kind, message, input, context, &[]);
@@ -220,7 +220,7 @@ impl Context {
         &mut self,
         kind: ErrorKind,
         message: impl Into<String>,
-        input: &Node,
+        input: Node<'_>,
         context: &[(&str, String)],
         codes: &[&'static str],
     ) {
@@ -228,7 +228,7 @@ impl Context {
             return;
         }
         let mut error = SchemaError::new(kind, self.path.clone(), message);
-        error.input = input.value.as_str().map(str::to_owned);
+        error.input = input.as_str().map(str::to_owned);
         error.context = context
             .iter()
             .map(|(key, value)| ((*key).to_owned(), value.clone()))
@@ -290,7 +290,7 @@ impl Context {
 pub trait FromNode: Sized {
     /// The value `node` holds, or `None` after reporting, in `cx`, every
     /// error that stops it.
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self>;
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self>;
 
     /// The kind of value the type reads, which a union uses to tell which
     /// member a value was meant for. [`Shape::Any`] unless the type says.
@@ -330,11 +330,11 @@ pub trait Model {
 pub fn from_document<T: FromNode>(document: &Document) -> Result<T, Vec<SchemaError>> {
     let mut cx = Context::new();
     let null;
-    let root: &Node = match document.root() {
+    let root: Node<'_> = match document.root_node() {
         Some(root) => root,
         None => {
-            null = Node::null_at(Mark::new(0, 1, 1));
-            &null
+            null = NodeRef::null_at(Mark::new(0, 1, 1));
+            null.node()
         }
     };
     let value = T::from_node(root, &mut cx);
@@ -380,14 +380,14 @@ where
 
 /// The entries of a model's mapping, or `expected_model` for anything else.
 pub fn model_entries<'n>(
-    node: &'n Node,
+    node: Node<'n>,
     cx: &mut Context,
     class_name: &str,
-) -> Option<&'n [Entry]> {
+) -> Option<Entries<'n>> {
     if !cx.tick() {
         return None;
     }
-    if let Value::Map(entries) = &node.value {
+    if let Value::Map(entries) = node.value() {
         Some(entries)
     } else {
         cx.error_with(
@@ -410,14 +410,14 @@ pub enum Missing<T> {
 
 /// A model's mapping, field by field: which entries the fields took.
 pub struct Fields<'n> {
-    node: &'n Node,
-    entries: &'n [Entry],
+    node: Node<'n>,
+    entries: Entries<'n>,
     used: Vec<bool>,
 }
 
 impl<'n> Fields<'n> {
     /// The fields of `node`, whose entries are `entries`.
-    pub fn new(node: &'n Node, entries: &'n [Entry]) -> Self {
+    pub fn new(node: Node<'n>, entries: Entries<'n>) -> Self {
         Self {
             node,
             entries,
@@ -428,7 +428,7 @@ impl<'n> Fields<'n> {
     fn find(&self, name: &str) -> Option<usize> {
         self.entries
             .iter()
-            .position(|entry| entry.key.value.as_str() == Some(name))
+            .position(|entry| entry.key.as_str() == Some(name))
     }
 
     /// One field: the first of `names` (the serialised name, then each alias)
@@ -440,8 +440,8 @@ impl<'n> Fields<'n> {
         cx: &mut Context,
         names: &[&str],
         missing: Missing<T>,
-        before: Option<fn(&Node, &mut Context) -> bool>,
-        convert: impl FnOnce(&Node, &mut Context) -> Option<T>,
+        before: Option<fn(Node<'_>, &mut Context) -> bool>,
+        convert: impl FnOnce(Node<'n>, &mut Context) -> Option<T>,
     ) -> Option<T> {
         let found = names
             .iter()
@@ -460,7 +460,7 @@ impl<'n> Fields<'n> {
             };
         };
         self.used[index] = true;
-        let value = &self.entries[index].value;
+        let value = self.entries.get(index)?.value;
         cx.at_key(name, |cx| {
             if let Some(before) = before
                 && !before(value, cx)
@@ -479,25 +479,25 @@ impl<'n> Fields<'n> {
             if used {
                 continue;
             }
-            match entry.key.value.as_str() {
+            match entry.key.as_str() {
                 Some(key) => {
                     if closed && !tolerated.contains(&key) {
                         cx.at_key(key, |cx| {
                             cx.error(
                                 ErrorKind::UnknownKey,
                                 messages::EXTRA_FORBIDDEN,
-                                &entry.value,
+                                entry.value,
                             );
                         });
                     }
                 }
                 None => {
-                    let key = entry.key.value.to_string();
+                    let key = entry.key.to_string();
                     cx.at_key(&key, |cx| {
                         cx.error(
                             ErrorKind::InvalidType(ExpectedType::MappingKey),
                             messages::INVALID_KEY,
-                            &entry.key,
+                            entry.key,
                         );
                     });
                 }
@@ -510,12 +510,12 @@ impl<'n> Fields<'n> {
 /// `literal` chooses `not_a_literal` (a `Literal[...]`) over `not_a_member` (an
 /// `Enum`).
 pub fn enum_value<T: Copy>(
-    node: &Node,
+    node: Node<'_>,
     cx: &mut Context,
     variants: &[(&str, T)],
     literal: bool,
 ) -> Option<T> {
-    if let Some(text) = node.value.as_str()
+    if let Some(text) = node.as_str()
         && let Some((_, value)) = variants.iter().find(|(name, _)| *name == text)
     {
         return Some(*value);
@@ -540,8 +540,8 @@ pub fn enum_value<T: Copy>(
 /// `.leverage`) is `vocab_list_type`, naming the field (the last key of the
 /// path) and, when the string packs names with `;`, telling to split it. Use
 /// it as `#[from_node(before = "opentide_schema::from_node::require_vocab_list")]`.
-pub fn require_vocab_list(node: &Node, cx: &mut Context) -> bool {
-    let Some(text) = node.value.as_str() else {
+pub fn require_vocab_list(node: Node<'_>, cx: &mut Context) -> bool {
+    let Some(text) = node.as_str() else {
         return true;
     };
     let field = cx
@@ -592,7 +592,7 @@ pub enum Shape {
 
 impl Shape {
     /// Whether `value` has this shape.
-    pub fn fits(&self, value: &Value) -> bool {
+    pub fn fits(&self, value: &Value<'_>) -> bool {
         match self {
             Self::Any => true,
             Self::String => matches!(value, Value::Str(_)),
@@ -651,7 +651,7 @@ pub struct Member<T> {
     /// The kind of value the member reads ([`FromNode::shape`]).
     pub shape: fn() -> Shape,
     /// The conversion.
-    pub convert: fn(&Node, &mut Context) -> Option<T>,
+    pub convert: fn(Node<'_>, &mut Context) -> Option<T>,
 }
 
 /// A union: the first member that takes the value. When none does, the
@@ -659,7 +659,7 @@ pub struct Member<T> {
 /// the fewest errors, then the first), at their own paths; when no member's
 /// shape fits, one error at the value's own path, of the first member's type
 /// (`expected_string`, `expected_model`, ...), naming what the union accepts.
-pub fn union_value<T>(node: &Node, cx: &mut Context, members: &[Member<T>]) -> Option<T> {
+pub fn union_value<T>(node: Node<'_>, cx: &mut Context, members: &[Member<T>]) -> Option<T> {
     let mut fitting: Option<Vec<SchemaError>> = None;
     let mut first_kind = None;
     for member in members {
@@ -682,7 +682,7 @@ pub fn union_value<T>(node: &Node, cx: &mut Context, members: &[Member<T>]) -> O
         if first_kind.is_none() {
             first_kind = trial.errors.first().map(|error| error.kind);
         }
-        if (member.shape)().fits(&node.value)
+        if (member.shape)().fits(&node.value())
             && fitting
                 .as_ref()
                 .is_none_or(|errors| trial.errors.len() < errors.len())
@@ -710,9 +710,9 @@ pub fn union_value<T>(node: &Node, cx: &mut Context, members: &[Member<T>]) -> O
 // ---------------------------------------------------------------------------
 
 impl FromNode for String {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        if let Value::Str(text) = &node.value {
-            return Some(text.to_string());
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        if let Value::Str(text) = node.value() {
+            return Some(text.to_owned());
         }
         cx.error(
             ErrorKind::InvalidType(ExpectedType::String),
@@ -728,8 +728,8 @@ impl FromNode for String {
 }
 
 impl FromNode for i64 {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        if let Value::Int(integer) = node.value {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        if let Value::Int(integer) = node.value() {
             return Some(integer);
         }
         cx.error(
@@ -746,8 +746,8 @@ impl FromNode for i64 {
 }
 
 impl FromNode for f64 {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        match node.value {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        match node.value() {
             Value::Float(float) => Some(float),
             #[expect(
                 clippy::cast_precision_loss,
@@ -771,8 +771,8 @@ impl FromNode for f64 {
 }
 
 impl FromNode for bool {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        if let Value::Bool(flag) = node.value {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        if let Value::Bool(flag) = node.value() {
             return Some(flag);
         }
         cx.error(
@@ -789,8 +789,8 @@ impl FromNode for bool {
 }
 
 impl<T: FromNode> FromNode for Option<T> {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        if matches!(node.value, Value::Null) {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        if matches!(node.value(), Value::Null) {
             return Some(None);
         }
         T::from_node(node, cx).map(Some)
@@ -802,7 +802,7 @@ impl<T: FromNode> FromNode for Option<T> {
 }
 
 impl<T: FromNode> FromNode for Box<T> {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         T::from_node(node, cx).map(Box::new)
     }
 
@@ -812,8 +812,8 @@ impl<T: FromNode> FromNode for Box<T> {
 }
 
 impl<T: FromNode> FromNode for Vec<T> {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
-        let Value::Seq(items) = &node.value else {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        let Value::Seq(items) = node.value() else {
             cx.error(
                 ErrorKind::InvalidType(ExpectedType::List),
                 messages::LIST_TYPE,
@@ -843,11 +843,11 @@ impl<T: FromNode> FromNode for Vec<T> {
 /// A mapping with string keys and `V` values. The ordered map keeps the
 /// document's order.
 fn string_map<V: FromNode, M: Default>(
-    node: &Node,
+    node: Node<'_>,
     cx: &mut Context,
     insert: impl Fn(&mut M, String, V),
 ) -> Option<M> {
-    let Value::Map(entries) = &node.value else {
+    let Value::Map(entries) = node.value() else {
         cx.error(
             ErrorKind::InvalidType(ExpectedType::Mapping),
             messages::DICT_TYPE,
@@ -861,10 +861,10 @@ fn string_map<V: FromNode, M: Default>(
         if !cx.tick() {
             return None;
         }
-        let key = entry.key.value.to_string();
+        let key = entry.key.to_string();
         cx.at_key(&key, |cx| {
-            let name = cx.at_key("[key]", |cx| String::from_node(&entry.key, cx));
-            let value = V::from_node(&entry.value, cx);
+            let name = cx.at_key("[key]", |cx| String::from_node(entry.key, cx));
+            let value = V::from_node(entry.value, cx);
             match (name, value) {
                 (Some(name), Some(value)) => {
                     insert(&mut values, name, value);
@@ -877,7 +877,7 @@ fn string_map<V: FromNode, M: Default>(
 }
 
 impl<V: FromNode> FromNode for BTreeMap<String, V> {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         string_map(node, cx, |map: &mut Self, key, value| {
             map.insert(key, value);
         })
@@ -889,7 +889,7 @@ impl<V: FromNode> FromNode for BTreeMap<String, V> {
 }
 
 impl<V: FromNode> FromNode for indexmap::IndexMap<String, V> {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         string_map(node, cx, |map: &mut Self, key, value| {
             map.insert(key, value);
         })
@@ -901,9 +901,9 @@ impl<V: FromNode> FromNode for indexmap::IndexMap<String, V> {
 }
 
 /// Any value, unchecked: a field whose structure another item checks.
-impl FromNode for Arc<Node> {
-    fn from_node(node: &Node, _cx: &mut Context) -> Option<Self> {
-        Some(Arc::new(node.clone()))
+impl FromNode for NodeRef {
+    fn from_node(node: Node<'_>, _cx: &mut Context) -> Option<Self> {
+        Some(node.to_ref())
     }
 }
 
@@ -919,18 +919,18 @@ mod tests {
         Ints(Vec<i64>),
     }
 
-    fn ints(node: &Node, cx: &mut Context) -> Option<Either> {
+    fn ints(node: Node<'_>, cx: &mut Context) -> Option<Either> {
         Vec::<i64>::from_node(node, cx).map(Either::Ints)
     }
 
-    fn texts(node: &Node, cx: &mut Context) -> Option<Either> {
+    fn texts(node: Node<'_>, cx: &mut Context) -> Option<Either> {
         Vec::<String>::from_node(node, cx).map(Either::Texts)
     }
 
     #[test]
     fn a_union_members_work_is_the_callers() {
         let document = load("[1, 2, 3]\n").unwrap();
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         let mut cx = Context::new();
         cx.remaining = 100;
         let members = [
@@ -955,7 +955,7 @@ mod tests {
     #[test]
     fn a_union_that_spends_the_budget_reports_the_limit_once() {
         let document = load("[1, 2, 3, 4, 5, 6]\n").unwrap();
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         let mut cx = Context::new();
         cx.remaining = 4;
         let members = [
@@ -996,7 +996,7 @@ mod tests {
         let document = load(source).unwrap();
         let mut cx = Context::new();
         assert_eq!(
-            union_value(document.root().unwrap(), &mut cx, &lists()),
+            union_value(document.root_node().unwrap(), &mut cx, &lists()),
             None
         );
         cx.into_errors()

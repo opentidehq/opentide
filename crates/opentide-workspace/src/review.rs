@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
-use opentide_schema::node::{Node, Value};
 use opentide_schema::objects::checks::{REVIEWED_SHAPE, check_reviewed};
+use opentide_schema::tree::{Node, Value};
 use serde::Serialize;
 
 use crate::fields::{get, mapping, str_at};
@@ -173,11 +173,11 @@ pub fn review_instant(text: &str) -> Result<Timestamp, ReviewError> {
 
 /// `metadata.reviewed` as the predicate reads it: text, trimmed, `None` when
 /// empty or absent.
-fn reviewed_text(node: Option<&Node>) -> Option<String> {
+fn reviewed_text(node: Option<Node<'_>>) -> Option<String> {
     let node = node?;
-    let text = match &node.value {
+    let text = match node.value() {
         Value::Null => return None,
-        _ => node.value.to_string(),
+        _ => node.to_string(),
     };
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
@@ -242,7 +242,7 @@ pub fn unreviewed(
                 continue;
             }
         };
-        let Some(root) = document.root() else {
+        let Some(root) = document.root_node() else {
             continue;
         };
         let Some(metadata) = mapping(root, "metadata") else {

@@ -2,32 +2,28 @@
 //! quotes, Rust's escapes), any other value as YAML and JSON write it
 //! (`null`, `true`, `1.5`), lists and tables bracketed.
 
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 
 pub use crate::vocab::quote;
 
 /// A node as a message shows the value it holds: a string quoted, a scalar
 /// as YAML writes it, a list `[a, b]` and a table `{k: v}`.
-pub fn node(node: &Node) -> String {
-    match &node.value {
+pub fn node(node: Node<'_>) -> String {
+    match node.value() {
         Value::Str(text) | Value::Datetime(text) => quote(text),
         Value::Seq(items) => format!(
             "[{}]",
-            items
-                .iter()
-                .map(|item| self::node(item))
-                .collect::<Vec<_>>()
-                .join(", ")
+            items.iter().map(self::node).collect::<Vec<_>>().join(", ")
         ),
         Value::Map(entries) => format!(
             "{{{}}}",
             entries
                 .iter()
-                .map(|entry| format!("{}: {}", self::node(&entry.key), self::node(&entry.value)))
+                .map(|entry| format!("{}: {}", self::node(entry.key), self::node(entry.value)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        other => other.to_string(),
+        _ => node.to_string(),
     }
 }
 
@@ -48,9 +44,9 @@ mod tests {
     fn values_are_written_as_yaml_writes_them() {
         let doc = parse("a = [1, 1.5, true, \"x\", {k = false}]\nb = 2.0\n").unwrap();
         assert_eq!(
-            node(doc.get("a").unwrap()),
+            node(doc.node().get("a").unwrap()),
             "[1, 1.5, true, \"x\", {\"k\": false}]"
         );
-        assert_eq!(node(doc.get("b").unwrap()), "2.0");
+        assert_eq!(node(doc.node().get("b").unwrap()), "2.0");
     }
 }

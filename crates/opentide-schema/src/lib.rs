@@ -35,6 +35,7 @@ pub mod generate;
 pub mod keys;
 pub mod migration;
 pub mod node;
+pub use opentide_core::tree;
 pub mod objects;
 pub mod pins;
 pub mod platforms;

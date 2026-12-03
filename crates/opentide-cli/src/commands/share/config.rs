@@ -8,7 +8,7 @@ use opentide_schema::configuration::Severity;
 use opentide_schema::configuration::checks::{bundled_status_names, status_names};
 use opentide_schema::configuration::sharing::{SharingIssue, merge_sharing};
 use opentide_schema::configuration::{bundled, toml};
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, NodeRef};
 use opentide_workspace::Workspace;
 
 use crate::env::Env;
@@ -68,11 +68,14 @@ fn structural(code: &'static str, message: String) -> SharingIssue {
 pub fn load(workspace: &Workspace, env: &Env) -> Sharing {
     let fs = workspace.fs().as_ref();
     let mut issues = Vec::new();
-    let mut documents: Vec<Node> = Vec::new();
+    let mut documents: Vec<NodeRef> = Vec::new();
     // The bundled folder holds no `sharing/` and its file always parses.
     if let Some(text) = bundled::text("sharing.toml")
         && let Ok(document) = toml::parse(text)
-        && matches!(&document.value, Value::Map(entries) if !entries.is_empty())
+        && document
+            .node()
+            .entries()
+            .is_some_and(|entries| !entries.is_empty())
     {
         documents.push(document);
     }
@@ -99,7 +102,11 @@ pub fn load(workspace: &Workspace, env: &Env) -> Sharing {
                     // Where, never what: a parser's message may quote the file.
                     Err(error) => Some(format!("not valid TOML: {}", toml_position(&error))),
                     Ok(document) => {
-                        if matches!(&document.value, Value::Map(entries) if !entries.is_empty()) {
+                        if document
+                            .node()
+                            .entries()
+                            .is_some_and(|entries| !entries.is_empty())
+                        {
                             documents.push(document);
                         }
                         None
@@ -120,7 +127,7 @@ pub fn load(workspace: &Workspace, env: &Env) -> Sharing {
         .get("deployment")
         .map(status_names)
         .unwrap_or_else(bundled_status_names);
-    let layers: Vec<&Node> = documents.iter().collect();
+    let layers: Vec<Node<'_>> = documents.iter().map(NodeRef::node).collect();
     let merged = merge_sharing(&layers, &statuses, &bundled::tlp_names());
     issues.extend(merged.issues);
     let failed = issues.iter().any(|issue| issue.severity == Severity::Error);

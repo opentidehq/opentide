@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use opentide_schema::node::{Node, Value};
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Index;
 
 use super::Cause;
@@ -21,15 +21,15 @@ use super::Cause;
 #[derive(Clone, Copy)]
 pub struct Body<'i> {
     /// The document's root, or the signal's mapping.
-    pub node: &'i Node,
+    pub node: Node<'i>,
     /// The objective a signal is indexed under (`owner`).
     pub owner: Option<&'i str>,
 }
 
 impl<'i> Body<'i> {
     /// The value of `key`; a signal's `owner` is its objective.
-    pub fn get(&self, key: &str) -> Option<&'i Node> {
-        self.node.get(key).map(AsRef::as_ref)
+    pub fn get(&self, key: &str) -> Option<Node<'i>> {
+        self.node.get(key)
     }
 }
 
@@ -67,12 +67,12 @@ const CHILD_RELATIONS: [ChildRelation; 3] = [
 ];
 
 /// The UUIDs a reference names: a string, or the strings of a list.
-fn referenced(node: Option<&Node>) -> Vec<String> {
-    match node.map(|node| &node.value) {
+fn referenced(node: Option<Node<'_>>) -> Vec<String> {
+    match node.map(Node::value) {
         Some(Value::Str(text)) => vec![text.to_string()],
         Some(Value::Seq(items)) => items
             .iter()
-            .filter_map(|item| item.value.as_str().map(str::to_owned))
+            .filter_map(|item| item.as_str().map(str::to_owned))
             .collect(),
         _ => Vec::new(),
     }
@@ -100,11 +100,11 @@ impl<'i> Relations<'i> {
                         for section in sections {
                             let section = body
                                 .get(section)
-                                .filter(|node| matches!(node.value, Value::Map(_)));
+                                .filter(|node| matches!(node.value(), Value::Map(_)));
                             for reference in references {
-                                parents.extend(referenced(section.and_then(|section| {
-                                    section.get(reference).map(AsRef::as_ref)
-                                })));
+                                parents.extend(referenced(
+                                    section.and_then(|section| section.get(reference)),
+                                ));
                             }
                         }
                     }
@@ -132,7 +132,7 @@ impl<'i> Relations<'i> {
                     (
                         signal.uuid.as_str(),
                         Body {
-                            node: signal.node.as_ref(),
+                            node: signal.node.node(),
                             owner: Some(signal.owner.as_str()),
                         },
                     )
@@ -166,7 +166,7 @@ impl<'i> Relations<'i> {
             }
         }
         self.index.signals.get(uuid).map(|signal| Body {
-            node: signal.node.as_ref(),
+            node: signal.node.node(),
             owner: Some(signal.owner.as_str()),
         })
     }
@@ -185,8 +185,7 @@ impl<'i> Relations<'i> {
         let schema = body
             .get("metadata")
             .and_then(|metadata| metadata.get("schema"))
-            .map(AsRef::as_ref)
-            .filter(|schema| opentide_workspace::index::holds_name(schema));
+            .filter(|schema| opentide_workspace::index::holds_name(*schema));
         if let Some(schema) = schema {
             let text = node_text(schema);
             return Ok(text.split("::").next().unwrap_or_default().to_owned());
@@ -232,24 +231,23 @@ impl<'i> Relations<'i> {
         let Some(body) = self.body(uuid) else {
             return Ok(Vec::new());
         };
-        let parents: Vec<String> = match kind.as_str() {
-            "objective" => {
-                let objective = body
-                    .get("objective")
-                    .ok_or_else(|| Cause::MissingKey("objective".to_owned()))?;
-                let threats = objective
-                    .get("threats")
-                    .map(AsRef::as_ref)
-                    .filter(|node| has_items(node) || opentide_workspace::index::holds_name(node));
-                listed(threats)
-            }
-            "signal" => body.owner.map(str::to_owned).into_iter().collect(),
-            "rule" => listed(
-                body.get("detection_model")
-                    .filter(|node| has_items(node) || opentide_workspace::index::holds_name(node)),
-            ),
-            _ => return Ok(Vec::new()),
-        };
+        let parents: Vec<String> =
+            match kind.as_str() {
+                "objective" => {
+                    let objective = body
+                        .get("objective")
+                        .ok_or_else(|| Cause::MissingKey("objective".to_owned()))?;
+                    let threats = objective.get("threats").filter(|node| {
+                        has_items(*node) || opentide_workspace::index::holds_name(*node)
+                    });
+                    listed(threats)
+                }
+                "signal" => body.owner.map(str::to_owned).into_iter().collect(),
+                "rule" => listed(body.get("detection_model").filter(|node| {
+                    has_items(*node) || opentide_workspace::index::holds_name(*node)
+                })),
+                _ => return Ok(Vec::new()),
+            };
         if kind == "rule" {
             let missing: Vec<&str> = parents
                 .iter()
@@ -268,8 +266,8 @@ impl<'i> Relations<'i> {
 }
 
 /// Whether `node` is a sequence or a mapping with at least one item.
-pub(super) fn has_items(node: &Node) -> bool {
-    match &node.value {
+pub(super) fn has_items(node: Node<'_>) -> bool {
+    match node.value() {
         Value::Seq(items) => !items.is_empty(),
         Value::Map(entries) => !entries.is_empty(),
         _ => false,
@@ -277,18 +275,18 @@ pub(super) fn has_items(node: &Node) -> bool {
 }
 
 /// A reference field as a list: a string alone, or a list's items as text.
-fn listed(node: Option<&Node>) -> Vec<String> {
-    match node.map(|node| &node.value) {
+fn listed(node: Option<Node<'_>>) -> Vec<String> {
+    match node.map(Node::value) {
         None => Vec::new(),
-        Some(Value::Seq(items)) => items.iter().map(|item| node_text(item)).collect(),
+        Some(Value::Seq(items)) => items.iter().map(node_text).collect(),
         Some(_) => node.map(node_text).into_iter().collect(),
     }
 }
 
 /// A value as text: a string as it is, anything else as its JSON (`1`,
 /// `null`, `true`, `["x",1]`).
-pub fn node_text(node: &Node) -> String {
-    match &node.value {
+pub fn node_text(node: Node<'_>) -> String {
+    match node.value() {
         Value::Str(text) | Value::Datetime(text) => text.to_string(),
         _ => crate::json::Json::from_node(node).to_compact(),
     }
@@ -302,7 +300,7 @@ mod tests {
     fn values_as_text() {
         let document =
             opentide_schema::node::load("a: x\nb: 1\nc: ~\nd: true\ne: 1.5\nf: [x, 1]\n").unwrap();
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         let text = |key: &str| node_text(root.get(key).unwrap());
         assert_eq!(text("a"), "x");
         assert_eq!(text("b"), "1");
@@ -384,9 +382,8 @@ mod tests {
                 owner: "o1".into(),
                 node: opentide_schema::node::load("name: S\n")
                     .unwrap()
-                    .root()
-                    .unwrap()
-                    .clone(),
+                    .root_ref()
+                    .unwrap(),
             },
         );
         let relations = Relations::new(&index);
@@ -412,10 +409,10 @@ mod tests {
     #[test]
     fn references_are_strings_or_lists_of_strings() {
         let document = opentide_schema::node::load("a: x\nb: [x, 1, y]\nc: 3\n").unwrap();
-        let root = document.root().unwrap();
-        assert_eq!(referenced(root.get("a").map(AsRef::as_ref)), ["x"]);
-        assert_eq!(referenced(root.get("b").map(AsRef::as_ref)), ["x", "y"]);
-        assert!(referenced(root.get("c").map(AsRef::as_ref)).is_empty());
+        let root = document.root_node().unwrap();
+        assert_eq!(referenced(root.get("a")), ["x"]);
+        assert_eq!(referenced(root.get("b")), ["x", "y"]);
+        assert!(referenced(root.get("c")).is_empty());
         assert!(referenced(None).is_empty());
     }
 }

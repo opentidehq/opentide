@@ -405,7 +405,7 @@ mod tests {
 
     fn rule(yaml: &str) -> Rule {
         let document = opentide_schema::node::load(yaml).unwrap();
-        Rule::new(document.root().unwrap(), None)
+        Rule::new(document.root_node().unwrap(), None)
     }
 
     fn texts(rule: &Rule, platform: &str) -> Vec<String> {

@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::FromNode;
 use crate::configuration::repr;
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 /// Declares a Splunk model whose every field is optional: `name: Type`, each
 /// with its doc comment.
@@ -94,8 +94,8 @@ pub const MAX_LOOKBACK_MINUTES: i64 = i64::MAX;
     reason = "a FromNode `with` function's signature: the outer Option is the conversion's \
               success, the inner the optional field's own value (as `sentinel::duration`)"
 )]
-fn lookback(node: &Node, cx: &mut Context) -> Option<Option<String>> {
-    if matches!(node.value, Value::Null) {
+fn lookback(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
+    if matches!(node.value(), Value::Null) {
         return Some(None);
     }
     let value = String::from_node(node, cx)?;
@@ -393,22 +393,22 @@ fn check_saved_search_key(key: &str) -> Result<(), Violation> {
               success, the inner the optional field's own value (as `optional_query_text`)"
 )]
 fn saved_search_table(
-    node: &Node,
+    node: Node<'_>,
     cx: &mut Context,
 ) -> Option<Option<IndexMap<String, Option<SavedSearchValue>>>> {
-    if matches!(node.value, Value::Null) {
+    if matches!(node.value(), Value::Null) {
         return Some(None);
     }
     let table = IndexMap::<String, Option<SavedSearchValue>>::from_node(node, cx);
     let mut ok = true;
-    if let Value::Map(entries) = &node.value {
+    if let Value::Map(entries) = node.value() {
         for entry in entries {
-            if let Value::Str(key) = &entry.key.value
+            if let Value::Str(key) = entry.key.value()
                 && let Err(violation) = check_saved_search_key(key)
             {
                 ok = false;
                 cx.at_key(key, |cx| {
-                    cx.at_key("[key]", |cx| violation.report(&entry.key, cx));
+                    cx.at_key("[key]", |cx| violation.report(entry.key, cx));
                 });
             }
         }

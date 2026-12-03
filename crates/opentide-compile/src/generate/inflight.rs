@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use opentide_schema::node::{Document, Node, Value};
+use opentide_schema::node::Document;
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Index;
 use opentide_workspace::index::ReferenceKind;
 
@@ -35,28 +36,27 @@ pub struct Shard {
 
 impl Shard {
     /// The shard's root mapping.
-    pub fn root(&self) -> Option<&Node> {
+    pub fn root(&self) -> Option<Node<'_>> {
         self.document
-            .root()
-            .map(AsRef::as_ref)
-            .filter(|root| matches!(root.value, Value::Map(_)))
+            .root_node()
+            .filter(|root| matches!(root.value(), Value::Map(_)))
     }
 
     /// Whether it is an envelope.
     pub fn is_wrapped(&self) -> bool {
         self.root()
             .and_then(|root| root.get("schema"))
-            .and_then(|schema| schema.value.as_str())
+            .and_then(Node::as_str)
             .is_some_and(|schema| schema.starts_with("inflight.shard"))
     }
 
     /// The object it carries (`shard_object`): an envelope's `object`, or the
     /// shard itself.
-    pub fn object(&self) -> Option<&Node> {
+    pub fn object(&self) -> Option<Node<'_>> {
         let root = self.root()?;
         if self.is_wrapped()
             && let Some(object) = root.get("object")
-            && matches!(object.value, Value::Map(_))
+            && matches!(object.value(), Value::Map(_))
         {
             return Some(object);
         }
@@ -67,55 +67,56 @@ impl Shard {
 /// `metadata.version` as an integer: a float truncated toward zero, a
 /// boolean as 0 or 1, a string parsed after trimming; 0 when it is missing
 /// or not a number.
-pub fn object_version(body: &Node) -> i64 {
+pub fn object_version(body: Node<'_>) -> i64 {
     let Some(metadata) = body
         .get("metadata")
-        .filter(|m| matches!(m.value, Value::Map(_)))
+        .filter(|m| matches!(m.value(), Value::Map(_)))
     else {
         return 0;
     };
-    match metadata.get("version").map(|version| &version.value) {
-        Some(Value::Int(version)) => *version,
+    match metadata.get("version").map(Node::value) {
+        Some(Value::Int(version)) => version,
         #[expect(
             clippy::cast_possible_truncation,
             reason = "a float version truncates toward zero, as this cast does; out of range saturates"
         )]
         Some(Value::Float(version)) if version.is_finite() => version.trunc() as i64,
-        Some(Value::Bool(flag)) => i64::from(*flag),
+        Some(Value::Bool(flag)) => i64::from(flag),
         Some(Value::Str(text)) => text.trim().parse().unwrap_or(0),
         _ => 0,
     }
 }
 
 /// An object's UUID: `uuid`, else `metadata.uuid`.
-pub fn object_uuid(body: &Node) -> Option<String> {
-    let named = |node: &&Arc<Node>| opentide_workspace::index::holds_name(node);
+pub fn object_uuid(body: Node<'_>) -> Option<String> {
+    let named = |node: &Node<'_>| opentide_workspace::index::holds_name(*node);
     body.get("uuid")
         .filter(named)
         .or_else(|| {
             body.get("metadata")
-                .filter(|m| matches!(m.value, Value::Map(_)))
+                .filter(|m| matches!(m.value(), Value::Map(_)))
                 .and_then(|metadata| metadata.get("uuid"))
                 .filter(named)
         })
-        .map(|uuid| node_text(uuid))
+        .map(node_text)
 }
 
 /// The family an object says it is: its schema's prefix,
 /// else the first section it has.
-pub fn object_family(body: &Node) -> Option<String> {
+pub fn object_family(body: Node<'_>) -> Option<String> {
     if let Some(schema) = body
         .get("metadata")
-        .filter(|m| matches!(m.value, Value::Map(_)))
+        .filter(|m| matches!(m.value(), Value::Map(_)))
         .and_then(|metadata| metadata.get("schema"))
-        .and_then(|schema| schema.value.as_str())
+        .and_then(Node::as_str)
         && schema.contains("::")
     {
         return schema.split("::").next().map(str::to_owned);
     }
     let has = |key: &str| {
-        body.get(key)
-            .is_some_and(|value| matches!(&value.value, Value::Map(entries) if !entries.is_empty()))
+        body.get(key).is_some_and(
+            |value| matches!(value.value(), Value::Map(entries) if !entries.is_empty()),
+        )
     };
     if has("threat") {
         Some("threat".into())
@@ -169,7 +170,7 @@ fn parse(text: &str) -> Option<Document> {
 }
 
 /// Whether `shard` replaces `existing`.
-fn replaces(existing: &Node, shard: &Shard, object: &Node) -> bool {
+fn replaces(existing: Node<'_>, shard: &Shard, object: Node<'_>) -> bool {
     let (current, candidate) = (object_version(existing), object_version(object));
     candidate > current || (candidate == current && shard.is_wrapped())
 }
@@ -222,7 +223,7 @@ fn previews(index: &Index, shards: &IndexMap<String, Shard>) -> Vec<Preview> {
                 .root()
                 .filter(|_| shard.is_wrapped())
                 .and_then(|root| root.get("change"))
-                .map(|change| Json::from_node(change)),
+                .map(Json::from_node),
         });
     }
     previews
@@ -401,9 +402,9 @@ pub fn vet(
 fn skip(preview: Preview, error: String) -> Skipped {
     let name = preview
         .document
-        .root()
+        .root_node()
         .and_then(|root| root.get("name"))
-        .and_then(|name| name.value.as_str())
+        .and_then(Node::as_str)
         .filter(|name| !name.is_empty())
         .map(str::to_owned);
     Skipped {
@@ -521,7 +522,7 @@ pub fn change(
 ) -> Json {
     if let Some(text) = env("INFLIGHT_CHANGE_JSON").filter(|text| !text.trim().is_empty())
         && let Some(document) = parse(text.trim())
-        && let Some(root) = document.root()
+        && let Some(root) = document.root_node()
         && let Json::Object(mut data) = Json::from_node(root)
     {
         data.entry("source_path".into())
@@ -538,7 +539,7 @@ pub fn change(
         crate::git::Ci::GitHub => {
             let payload = event
                 .and_then(parse)
-                .and_then(|document| document.root().map(|root| Json::from_node(root)))
+                .and_then(|document| document.root_node().map(Json::from_node))
                 .unwrap_or(Json::Null);
             let pull = payload
                 .get("pull_request")
@@ -615,7 +616,7 @@ pub fn change(
 }
 
 /// The shard of `object`.
-pub fn shard(object: &Node, written_at: &str, change: Json) -> Json {
+pub fn shard(object: Node<'_>, written_at: &str, change: Json) -> Json {
     let mut shard = crate::json::Object::new();
     shard.insert("schema".into(), Json::from(SHARD_SCHEMA));
     shard.insert("written_at".into(), Json::from(written_at));
@@ -818,8 +819,14 @@ mod tests {
 
     #[test]
     fn versions_read_as_integers() {
-        let version =
-            |text: &str| object_version(opentide_schema::node::load(text).unwrap().root().unwrap());
+        let version = |text: &str| {
+            object_version(
+                opentide_schema::node::load(text)
+                    .unwrap()
+                    .root_node()
+                    .unwrap(),
+            )
+        };
         assert_eq!(version("metadata: {version: 3}"), 3);
         assert_eq!(version("metadata: {version: '4'}"), 4);
         assert_eq!(version("metadata: {version: 2.9}"), 2);
@@ -901,7 +908,7 @@ mod tests {
 
     /// A model check for these tests: an object with `bad` fails it.
     fn bad_fails(_family: &str, document: &Document) -> Result<(), crate::generate::PhaseError> {
-        match document.root().and_then(|root| root.get("bad")) {
+        match document.root_node().and_then(|root| root.get("bad")) {
             Some(_) => Err(crate::generate::PhaseError::new(
                 "metadata.created: input is not a valid date",
             )),

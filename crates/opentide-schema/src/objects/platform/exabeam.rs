@@ -26,10 +26,10 @@ use crate::FromNode;
 use crate::configuration::repr;
 use crate::error::{ErrorKind, PathSegment};
 use crate::from_node::Context;
-use crate::node::{Node, Value};
 use crate::objects::checks::check_at_least_one;
 use crate::objects::platform::{field, keys, literal_enum, platform_block, text};
 use crate::pins::Pins;
+use crate::tree::{Node, Value};
 
 /// The schema identifier.
 pub const SCHEMA: &str = "platform::exabeam::1.0";
@@ -452,7 +452,7 @@ model! {
 }
 
 /// A list with `min_length=1` (`too_few_items`), its items converted first.
-fn at_least_one<T: FromNode>(node: &Node, cx: &mut Context) -> Option<Vec<T>> {
+fn at_least_one<T: FromNode>(node: Node<'_>, cx: &mut Context) -> Option<Vec<T>> {
     let items = Vec::<T>::from_node(node, cx)?;
     match check_at_least_one(items.len()) {
         Ok(()) => Some(items),
@@ -463,7 +463,7 @@ fn at_least_one<T: FromNode>(node: &Node, cx: &mut Context) -> Option<Vec<T>> {
     }
 }
 
-fn raw_block(node: &Node, cx: &mut Context) -> bool {
+fn raw_block(node: Node<'_>, cx: &mut Context) -> bool {
     if !super::is_map(Some(node))
         || !super::present(super::get(Some(node), "status"))
         || !super::within_budget(node)
@@ -478,7 +478,7 @@ fn raw_block(node: &Node, cx: &mut Context) -> bool {
     findings.is_empty()
 }
 
-fn report_at(cx: &mut Context, path: &[PathSegment], finding: &Finding, input: &Node) {
+fn report_at(cx: &mut Context, path: &[PathSegment], finding: &Finding, input: Node<'_>) {
     match path.split_first() {
         None => cx.error(ErrorKind::Constraint(finding.code), &finding.message, input),
         Some((head, rest)) => cx.at(head.clone(), |cx| report_at(cx, rest, finding, input)),
@@ -488,7 +488,7 @@ fn report_at(cx: &mut Context, path: &[PathSegment], finding: &Finding, input: &
 fn garde_block(block: &ExabeamConfig, _pins: &Pins) -> garde::Result {
     let value = serde_json::to_value(block)
         .map_err(|error| garde::Error::new(format!("ExabeamConfig does not serialise: {error}")))?;
-    let findings = block_findings(&super::json_node(&value));
+    let findings = block_findings(super::json_node(&value).node());
     match findings.first() {
         None => Ok(()),
         Some(first) => Err(garde::Error::new(format!(
@@ -586,17 +586,17 @@ fn path(parts: &[PathSegment], last: &str) -> Vec<PathSegment> {
 }
 
 /// A string with something besides whitespace.
-fn non_blank(node: Option<&Node>) -> bool {
+fn non_blank(node: Option<Node<'_>>) -> bool {
     text(node).is_some_and(|text| !text.trim().is_empty())
 }
 
 /// An integer or a float, not a boolean.
-fn number(node: &Node) -> bool {
-    matches!(node.value, Value::Int(_) | Value::Float(_))
+fn number(node: Node<'_>) -> bool {
+    matches!(node.value(), Value::Int(_) | Value::Float(_))
 }
 
 /// Whether `value` is a string and one of `allowed`.
-fn one_of(node: Option<&Node>, allowed: &[&str]) -> bool {
+fn one_of(node: Option<Node<'_>>, allowed: &[&str]) -> bool {
     text(node).is_some_and(|value| allowed.contains(&value))
 }
 
@@ -629,7 +629,7 @@ pub fn duration(value: &str, units: &str) -> Option<(u64, char)> {
 }
 
 /// A node's duration ([`duration`]), when it is a string.
-fn node_duration(node: Option<&Node>, units: &str) -> Option<(u64, char)> {
+fn node_duration(node: Option<Node<'_>>, units: &str) -> Option<(u64, char)> {
     text(node).and_then(|value| duration(value, units))
 }
 
@@ -700,8 +700,8 @@ pub fn uses_context_table(query: &str) -> bool {
 
 /// A list of up to three distinct non-blank strings, empty
 /// only when `allow_empty`.
-fn group_by_ok(node: &Node, allow_empty: bool) -> bool {
-    let Value::Seq(items) = &node.value else {
+fn group_by_ok(node: Node<'_>, allow_empty: bool) -> bool {
+    let Value::Seq(items) = node.value() else {
         return false;
     };
     if items.len() > GROUP_BY_LIMIT || (items.is_empty() && !allow_empty) {
@@ -710,16 +710,13 @@ fn group_by_ok(node: &Node, allow_empty: bool) -> bool {
     if !items.iter().all(|item| non_blank(Some(item))) {
         return false;
     }
-    let distinct: BTreeSet<&str> = items
-        .iter()
-        .filter_map(|item| item.value.as_str())
-        .collect();
+    let distinct: BTreeSet<&str> = items.iter().filter_map(|item| item.as_str()).collect();
     distinct.len() == items.len()
 }
 
-fn threshold_findings(threshold: &Node, at: &[PathSegment]) -> Vec<Finding> {
+fn threshold_findings(threshold: Node<'_>, at: &[PathSegment]) -> Vec<Finding> {
     let found = |code: &'static str, message: String| Finding::new(code, at.to_vec(), message);
-    if !matches!(threshold.value, Value::Map(_)) {
+    if !matches!(threshold.value(), Value::Map(_)) {
         return vec![found(
             "exabeam_threshold_function",
             "threshold is a table".to_owned(),
@@ -775,7 +772,7 @@ fn threshold_findings(threshold: &Node, at: &[PathSegment]) -> Vec<Finding> {
             let value = field(threshold, "value");
             let (ok, shape) = if NUMERIC_OPERATORS.contains(&operator) {
                 let integral = INTEGRAL_FUNCTIONS.contains(&function);
-                let ok = value.is_some_and(|value| match value.value {
+                let ok = value.is_some_and(|value| match value.value() {
                     Value::Int(integer) => !integral || integer >= 0,
                     Value::Float(_) => !integral,
                     _ => false,
@@ -787,7 +784,7 @@ fn threshold_findings(threshold: &Node, at: &[PathSegment]) -> Vec<Finding> {
                 };
                 (ok, shape)
             } else {
-                let ok = matches!(value.map(|value| &value.value), Some(Value::Seq(items))
+                let ok = matches!(value.map(Node::value), Some(Value::Seq(items))
                 if !items.is_empty() && items.iter().all(|item| {
                     number(item)
                         || text(Some(item)).is_some_and(|text| {
@@ -817,8 +814,8 @@ fn threshold_findings(threshold: &Node, at: &[PathSegment]) -> Vec<Finding> {
     findings
 }
 
-fn sequence_findings(sequences: Option<&Node>) -> Vec<Finding> {
-    let items = match sequences.map(|node| &node.value) {
+fn sequence_findings(sequences: Option<Node<'_>>) -> Vec<Finding> {
+    let items = match sequences.map(Node::value) {
         Some(Value::Seq(items)) if !items.is_empty() => items,
         _ => {
             return vec![Finding::new(
@@ -831,7 +828,7 @@ fn sequence_findings(sequences: Option<&Node>) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (index, sequence) in items.iter().enumerate() {
         let at = vec![key("sequences"), PathSegment::Index(index)];
-        if !matches!(sequence.value, Value::Map(_)) {
+        if !matches!(sequence.value(), Value::Map(_)) {
             findings.push(Finding::new(
                 "exabeam_sequences",
                 at,
@@ -871,7 +868,7 @@ fn sequence_findings(sequences: Option<&Node>) -> Vec<Finding> {
     findings
 }
 
-fn correlation_findings(correlation: Option<&Node>, count: usize) -> Vec<Finding> {
+fn correlation_findings(correlation: Option<Node<'_>>, count: usize) -> Vec<Finding> {
     let at = vec![key("correlation")];
     let Some(correlation) = correlation else {
         if count >= 2 {
@@ -890,7 +887,7 @@ fn correlation_findings(correlation: Option<&Node>, count: usize) -> Vec<Finding
             "one sequence has nothing to correlate with: remove correlation",
         )];
     }
-    if !matches!(correlation.value, Value::Map(_)) {
+    if !matches!(correlation.value(), Value::Map(_)) {
         return vec![Finding::new(
             "exabeam_correlation",
             at,
@@ -920,11 +917,11 @@ fn correlation_findings(correlation: Option<&Node>, count: usize) -> Vec<Finding
 /// Whether `email` is a mapping with a non-empty list of distinct valid
 /// addresses in `recipients`, a non-blank `subject` when set, and a boolean
 /// `attach_csv` when set.
-fn email_ok(email: &Node) -> bool {
-    if !matches!(email.value, Value::Map(_)) {
+fn email_ok(email: Node<'_>) -> bool {
+    if !matches!(email.value(), Value::Map(_)) {
         return false;
     }
-    let Some(Value::Seq(recipients)) = field(email, "recipients").map(|node| &node.value) else {
+    let Some(Value::Seq(recipients)) = field(email, "recipients").map(Node::value) else {
         return false;
     };
     if recipients.is_empty()
@@ -934,10 +931,7 @@ fn email_ok(email: &Node) -> bool {
     {
         return false;
     }
-    let distinct: BTreeSet<&str> = recipients
-        .iter()
-        .filter_map(|item| item.value.as_str())
-        .collect();
+    let distinct: BTreeSet<&str> = recipients.iter().filter_map(|item| item.as_str()).collect();
     if distinct.len() != recipients.len() {
         return false;
     }
@@ -946,12 +940,12 @@ fn email_ok(email: &Node) -> bool {
     {
         return false;
     }
-    field(email, "attach_csv").is_none_or(|flag| matches!(flag.value, Value::Bool(_)))
+    field(email, "attach_csv").is_none_or(|flag| matches!(flag.value(), Value::Bool(_)))
 }
 
-fn suppression_findings(suppression: &Node) -> Vec<Finding> {
+fn suppression_findings(suppression: Node<'_>) -> Vec<Finding> {
     let at = vec![key("suppression")];
-    if !matches!(suppression.value, Value::Map(_)) {
+    if !matches!(suppression.value(), Value::Map(_)) {
         return vec![Finding::new(
             "exabeam_duration",
             path(&at, "for"),
@@ -979,16 +973,18 @@ fn suppression_findings(suppression: &Node) -> Vec<Finding> {
 }
 
 /// No two items hold the same value.
-fn distinct(items: &[std::sync::Arc<Node>]) -> bool {
-    items
-        .iter()
-        .enumerate()
-        .all(|(index, item)| items[..index].iter().all(|seen| seen.value != item.value))
+fn distinct(items: crate::tree::Items<'_>) -> bool {
+    items.iter().enumerate().all(|(index, item)| {
+        items
+            .iter()
+            .take(index)
+            .all(|seen| seen.value() != item.value())
+    })
 }
 
 /// Why `recurrence` is not a valid `schedule[]` entry.
-fn recurrence_problem(recurrence: &Node) -> Option<String> {
-    let every = if matches!(recurrence.value, Value::Map(_)) {
+fn recurrence_problem(recurrence: Node<'_>) -> Option<String> {
+    let every = if matches!(recurrence.value(), Value::Map(_)) {
         text(field(recurrence, "every"))
     } else {
         None
@@ -1022,7 +1018,7 @@ fn recurrence_problem(recurrence: &Node) -> Option<String> {
     }
     match every {
         "week" => {
-            let ok = matches!(field(recurrence, "days").map(|node| &node.value), Some(Value::Seq(days))
+            let ok = matches!(field(recurrence, "days").map(Node::value), Some(Value::Seq(days))
                 if !days.is_empty()
                     && distinct(days)
                     && days.iter().all(|day| one_of(Some(day), &WEEKDAYS)));
@@ -1034,9 +1030,9 @@ fn recurrence_problem(recurrence: &Node) -> Option<String> {
             }
         }
         "month" => {
-            let last_day = match field(recurrence, "last_day").map(|node| &node.value) {
+            let last_day = match field(recurrence, "last_day").map(Node::value) {
                 None => false,
-                Some(Value::Bool(flag)) => *flag,
+                Some(Value::Bool(flag)) => flag,
                 Some(_) => return Some("last_day is true or false".to_owned()),
             };
             let days = field(recurrence, "days");
@@ -1044,10 +1040,10 @@ fn recurrence_problem(recurrence: &Node) -> Option<String> {
                 return Some("a month recurrence has days, last_day: true, or both".to_owned());
             }
             if let Some(days) = days {
-                let ok = matches!(&days.value, Value::Seq(days)
+                let ok = matches!(&days.value(), Value::Seq(days)
                     if !days.is_empty()
-                        && distinct(days)
-                        && days.iter().all(|day| matches!(day.value, Value::Int(1..=31))));
+                        && distinct(*days)
+                        && days.iter().all(|day| matches!(day.value(), Value::Int(1..=31))));
                 if !ok {
                     return Some(
                         "a month recurrence's days are distinct day numbers, 1 to 31".to_owned(),
@@ -1068,8 +1064,8 @@ fn recurrence_problem(recurrence: &Node) -> Option<String> {
     None
 }
 
-fn schedule_findings(schedule: &Node) -> Vec<Finding> {
-    let items = match &schedule.value {
+fn schedule_findings(schedule: Node<'_>) -> Vec<Finding> {
+    let items = match schedule.value() {
         Value::Seq(items) if !items.is_empty() => items,
         _ => {
             return vec![Finding::new(
@@ -1112,13 +1108,13 @@ pub fn name_length_finding(name: &str) -> Finding {
 /// path (`block_findings`). A null is the key left out, at the root and
 /// inside every table. A block that is not a mapping has none: its type is
 /// the model's error.
-pub fn block_findings(block: &Node) -> Vec<Finding> {
-    if !matches!(block.value, Value::Map(_)) {
+pub fn block_findings(block: Node<'_>) -> Vec<Finding> {
+    if !matches!(block.value(), Value::Map(_)) {
         return Vec::new();
     }
     let sequences = field(block, "sequences");
     let mut findings = sequence_findings(sequences);
-    let count = match sequences.map(|node| &node.value) {
+    let count = match sequences.map(Node::value) {
         Some(Value::Seq(items)) => items.len(),
         _ => 0,
     };
@@ -1182,7 +1178,7 @@ pub fn block_findings(block: &Node) -> Vec<Finding> {
 }
 
 /// Every exabeam-1.0 constraint code a block breaks, sorted (`block_codes`).
-pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
+pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
     block_findings(block)
         .into_iter()
         .map(|finding| finding.code)
@@ -1197,19 +1193,19 @@ pub fn block_codes(block: &Node) -> BTreeSet<&'static str> {
 pub const NAME_DUPLICATE: &str = "exabeam_name_duplicate";
 
 /// A rule's `configurations.exabeam` block, when it is a table.
-fn rule_block(rule: &Node) -> Option<&Node> {
+fn rule_block(rule: Node<'_>) -> Option<Node<'_>> {
     let block = rule.get("configurations")?.get("exabeam")?;
-    matches!(block.value, Value::Map(_)).then_some(block.as_ref())
+    matches!(block.value(), Value::Map(_)).then_some(block)
 }
 
 /// The Exabeam rule name a rule resolves to: the block's `name`, else the
 /// rule's; `None` without a block, or, when `enabled_only`, for a block
 /// that is not `enabled: true`.
-pub fn rule_exabeam_name(rule: &Node, enabled_only: bool) -> Option<String> {
+pub fn rule_exabeam_name(rule: Node<'_>, enabled_only: bool) -> Option<String> {
     let block = rule_block(rule)?;
     if enabled_only
         && !matches!(
-            field(block, "enabled").map(|node| &node.value),
+            field(block, "enabled").map(Node::value),
             Some(Value::Bool(true))
         )
     {
@@ -1257,7 +1253,7 @@ fn name_steps() -> usize {
 /// connector matches names on deploy (`ﬁle` and `FILE`, `ß` and `ss`, are one
 /// name); a block with no `name` whose rule name is longer than 128 characters.
 pub fn name_findings<'r>(
-    rules: &[(&'r str, &'r Node)],
+    rules: &[(&'r str, Node<'r>)],
     in_scope: impl IntoIterator<Item = &'r str>,
 ) -> Vec<NameFinding> {
     NAME_STEPS.set(NAME_STEPS.get() + rules.len());
@@ -1285,14 +1281,14 @@ pub struct NameTable {
 
 impl NameTable {
     /// Groups `rules` (UUID and document) by their enabled block's name.
-    pub fn new(rules: &[(&str, &Node)]) -> Self {
+    pub fn new(rules: &[(&str, Node<'_>)]) -> Self {
         let mut table = Self {
             by_name: std::collections::BTreeMap::new(),
             first: std::collections::HashMap::with_capacity(rules.len()),
         };
         for (position, (uuid, rule)) in rules.iter().enumerate() {
             table.first.entry((*uuid).to_owned()).or_insert(position);
-            if let Some(name) = rule_exabeam_name(rule, true) {
+            if let Some(name) = rule_exabeam_name(*rule, true) {
                 table
                     .by_name
                     .entry(caseless::default_case_fold_str(&name))
@@ -1313,7 +1309,7 @@ impl NameTable {
     /// its first rule ([`Self::first`]).
     pub fn findings<'r>(
         &self,
-        in_scope: impl IntoIterator<Item = (&'r str, &'r Node)>,
+        in_scope: impl IntoIterator<Item = (&'r str, Node<'r>)>,
     ) -> Vec<NameFinding> {
         let mut findings = Vec::new();
         for (uuid, rule) in in_scope {
@@ -1384,7 +1380,7 @@ const STEP_MINUTES: u64 = 1;
 /// Every advisory code (`ADVISORY_CODES`).
 pub const ADVISORY_CODES: [&str; 2] = [OUTCOME_SILENT, CORRELATION_WINDOW];
 
-fn minutes(node: Option<&Node>) -> Option<u64> {
+fn minutes(node: Option<Node<'_>>) -> Option<u64> {
     let (number, unit) = node_duration(node, "mhd")?;
     let factor = match unit {
         'h' => 60,
@@ -1398,10 +1394,10 @@ fn minutes(node: Option<&Node>) -> Option<u64> {
 /// one minute for an any-match sequence) and one minute between sequences;
 /// `None` when a window does not parse, which is a constraint error already
 /// (`ordered_minutes`).
-pub fn ordered_minutes(sequences: &[std::sync::Arc<Node>]) -> Option<u64> {
+pub fn ordered_minutes(sequences: crate::tree::Items<'_>) -> Option<u64> {
     let mut needed = STEP_MINUTES * (sequences.len() as u64).saturating_sub(1);
     for sequence in sequences {
-        let threshold = if matches!(sequence.value, Value::Map(_)) {
+        let threshold = if matches!(sequence.value(), Value::Map(_)) {
             field(sequence, "threshold")
         } else {
             None
@@ -1410,7 +1406,7 @@ pub fn ordered_minutes(sequences: &[std::sync::Arc<Node>]) -> Option<u64> {
             needed += STEP_MINUTES;
             continue;
         };
-        let within = if matches!(threshold.value, Value::Map(_)) {
+        let within = if matches!(threshold.value(), Value::Map(_)) {
             field(threshold, "within")
         } else {
             None
@@ -1422,7 +1418,7 @@ pub fn ordered_minutes(sequences: &[std::sync::Arc<Node>]) -> Option<u64> {
 
 /// Every advisory a rule's `exabeam` block, as authored, earns,
 /// each one of [`ADVISORY_CODES`].
-pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
+pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
     let Some(block) = rule_block(rule) else {
         return Vec::new();
     };
@@ -1444,8 +1440,8 @@ pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
         });
     }
     if let Some(correlation) =
-        field(block, "correlation").filter(|node| matches!(node.value, Value::Map(_)))
-        && let Some(Value::Seq(sequences)) = field(block, "sequences").map(|node| &node.value)
+        field(block, "correlation").filter(|node| matches!(node.value(), Value::Map(_)))
+        && let Some(Value::Seq(sequences)) = field(block, "sequences").map(Node::value)
         && sequences.len() >= 2
         && let Some(window) = minutes(field(correlation, "within"))
         && let Some(needed) = ordered_minutes(sequences)
@@ -1453,8 +1449,7 @@ pub fn advisories(rule: &Node) -> Vec<super::Advisory> {
     {
         let within = field(correlation, "within")
             .map(|node| {
-                node.value
-                    .as_str()
+                node.as_str()
                     .map_or_else(|| repr::node(node), str::to_owned)
             })
             .unwrap_or_default();

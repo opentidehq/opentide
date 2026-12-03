@@ -12,7 +12,7 @@
 use regex::Regex;
 
 use super::repr;
-use crate::node::{Node, Value};
+use crate::tree::{Node, Value};
 
 /// Check names, in the order `opentide lint` runs them.
 pub const CHECK_NAMES: [&str; 5] = [
@@ -213,15 +213,15 @@ fn quoted(names: &[String]) -> String {
         .join(", ")
 }
 
-fn entries(node: &Node) -> &[crate::node::Entry] {
-    match &node.value {
+fn entries(node: Node<'_>) -> crate::tree::Entries<'_> {
+    match node.value() {
         Value::Map(entries) => entries,
-        _ => &[],
+        _ => crate::tree::Entries::default(),
     }
 }
 
-fn key_of(entry: &crate::node::Entry) -> String {
-    entry.key.value.to_string()
+fn key_of(entry: crate::tree::Entry<'_>) -> String {
+    entry.key.to_string()
 }
 
 /// Checks the merged `[lint]` tables (the resolved `lint` table, `None` when
@@ -231,11 +231,11 @@ fn key_of(entry: &crate::node::Entry) -> String {
 ///
 /// The first problem, in the order the checks run, with a message naming
 /// the key.
-pub fn parse_lint_config(raw: Option<&Node>) -> Result<LintConfig, LintConfigError> {
+pub fn parse_lint_config(raw: Option<Node<'_>>) -> Result<LintConfig, LintConfigError> {
     let Some(raw) = raw else {
         return Ok(LintConfig::default());
     };
-    if !matches!(raw.value, Value::Map(_)) {
+    if !matches!(raw.value(), Value::Map(_)) {
         return Err(LintConfigError(format!(
             "{SOURCE} must hold tables, one per check"
         )));
@@ -259,7 +259,7 @@ pub fn parse_lint_config(raw: Option<&Node>) -> Result<LintConfig, LintConfigErr
             continue;
         };
         let place = format!("{SOURCE} [{name}]");
-        if !matches!(table.value, Value::Map(_)) {
+        if !matches!(table.value(), Value::Map(_)) {
             return Err(LintConfigError(format!("{place} must be a table")));
         }
         let known = check_keys(name);
@@ -279,9 +279,9 @@ pub fn parse_lint_config(raw: Option<&Node>) -> Result<LintConfig, LintConfigErr
                 known.join(", ")
             )));
         }
-        let enabled = match table.get("enabled").map(|node| &node.value) {
+        let enabled = match table.get("enabled").map(Node::value) {
             None => true,
-            Some(Value::Bool(flag)) => *flag,
+            Some(Value::Bool(flag)) => flag,
             Some(_) => {
                 let value = table
                     .get("enabled")
@@ -293,7 +293,7 @@ pub fn parse_lint_config(raw: Option<&Node>) -> Result<LintConfig, LintConfigErr
         };
         let severity = match table.get("severity") {
             None => None,
-            Some(node) => match node.value.as_str() {
+            Some(node) => match node.as_str() {
                 Some(text) if SEVERITIES.contains(&text) => Some(text.to_owned()),
                 _ => {
                     return Err(LintConfigError(format!(
@@ -331,12 +331,12 @@ pub fn parse_lint_config(raw: Option<&Node>) -> Result<LintConfig, LintConfigErr
 /// `[<check>.codes]`: each key a code of that check, each value a severity or `off`.
 /// A retired code is skipped with a warning.
 fn code_levels(
-    node: &Node,
+    node: Node<'_>,
     check: &str,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<(String, String)>, LintConfigError> {
     let place = format!("{SOURCE} [{check}.codes]");
-    if !matches!(node.value, Value::Map(_)) {
+    if !matches!(node.value(), Value::Map(_)) {
         return Err(LintConfigError(format!("{place} must be a table")));
     }
     let mut levels = Vec::new();
@@ -368,7 +368,7 @@ fn code_levels(
             }
             Some(_) => {}
         }
-        match entry.value.value.as_str() {
+        match entry.value.as_str() {
             Some(text) if SEVERITIES.contains(&text) || text == CODE_OFF => {
                 levels.push((code, text.to_owned()));
             }
@@ -376,7 +376,7 @@ fn code_levels(
                 return Err(LintConfigError(format!(
                     "{place}.{code} must be one of {}, {CODE_OFF}, got {}",
                     SEVERITIES.join(", "),
-                    repr::node(&entry.value)
+                    repr::node(entry.value)
                 )));
             }
         }
@@ -384,13 +384,13 @@ fn code_levels(
     Ok(levels)
 }
 
-fn reject_unknown_kinds(table: &Node, unknown: &[String]) -> Result<(), LintConfigError> {
+fn reject_unknown_kinds(table: Node<'_>, unknown: &[String]) -> Result<(), LintConfigError> {
     let tables: Vec<String> = unknown
         .iter()
         .filter(|key| {
             table
                 .get(key)
-                .is_some_and(|node| matches!(node.value, Value::Map(_)))
+                .is_some_and(|node| matches!(node.value(), Value::Map(_)))
         })
         .cloned()
         .collect();
@@ -432,14 +432,14 @@ fn compile(raw: &str, place: &str) -> Result<Regex, LintConfigError> {
 }
 
 fn filename_config(
-    table: &Node,
+    table: Node<'_>,
     key: &str,
     base: Option<&FilenameConfig>,
 ) -> Result<FilenameConfig, LintConfigError> {
     let place = format!("{SOURCE} [{key}]");
     let style = match table.get("style") {
         None => base.map_or_else(|| "slug".to_owned(), |base| base.style.clone()),
-        Some(node) => match node.value.as_str() {
+        Some(node) => match node.as_str() {
             Some(text) if FILENAME_STYLES.contains(&text) => text.to_owned(),
             _ => {
                 return Err(LintConfigError(format!(
@@ -457,7 +457,7 @@ fn filename_config(
         |base| base.pattern_key.clone(),
     );
     if let Some(node) = table.get("pattern") {
-        let Value::Str(raw) = &node.value else {
+        let Value::Str(raw) = node.value() else {
             return Err(LintConfigError(format!(
                 "{place}.pattern must be a string, got {}",
                 repr::node(node)
@@ -486,7 +486,7 @@ fn filename_config(
         let Some(own) = table.get(kind) else {
             continue;
         };
-        if !matches!(own.value, Value::Map(_)) {
+        if !matches!(own.value(), Value::Map(_)) {
             return Err(LintConfigError(format!(
                 "{place}.{kind} must be a table, got {}",
                 repr::node(own)
@@ -510,15 +510,15 @@ fn filename_config(
     Ok(config)
 }
 
-fn required_metadata(value: &Node, place: &str) -> Result<Vec<String>, LintConfigError> {
-    let Value::Seq(items) = &value.value else {
+fn required_metadata(value: Node<'_>, place: &str) -> Result<Vec<String>, LintConfigError> {
+    let Value::Seq(items) = value.value() else {
         return Err(LintConfigError(format!(
             "{place}.required must be a list of metadata keys"
         )));
     };
     let mut names = Vec::with_capacity(items.len());
     for item in items {
-        let Value::Str(name) = &item.value else {
+        let Value::Str(name) = item.value() else {
             return Err(LintConfigError(format!(
                 "{place}.required must be a list of metadata keys"
             )));
@@ -553,7 +553,7 @@ mod tests {
 
     fn filenames(text: &str) -> Result<LintConfig, LintConfigError> {
         let document = parse(text).unwrap();
-        parse_lint_config(Some(&document))
+        parse_lint_config(Some(document.node()))
     }
 
     #[test]

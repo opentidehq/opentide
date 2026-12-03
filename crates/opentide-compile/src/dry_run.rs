@@ -325,7 +325,7 @@ pub fn selected_scope(
                 .read(path)
                 .ok()
                 .and_then(|bytes| opentide_schema::node::load_bytes(&bytes).ok())
-                .and_then(|document| document.root().map(|root| Json::from_node(root)))
+                .and_then(|document| document.root_node().map(Json::from_node))
                 .and_then(|data| {
                     data.get("uuid")
                         .filter(|value| value.is_name())

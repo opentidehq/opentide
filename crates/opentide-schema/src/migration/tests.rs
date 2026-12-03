@@ -424,10 +424,10 @@ fn stamp_schema_identifier_keeps_its_semantics() {
     for (input, schema_id, expected) in cases {
         let input = node::load(input).unwrap();
         let expected = node::load(expected).unwrap();
-        let stamped = stamp_schema_identifier(input.root().unwrap(), schema_id);
+        let stamped = stamp_schema_identifier(input.root_node().unwrap(), schema_id);
         assert!(
-            crate::objects::Any(std::sync::Arc::new(stamped.clone()))
-                == crate::objects::Any(expected.root().unwrap().clone()),
+            crate::objects::Any(stamped.clone())
+                == crate::objects::Any(expected.root_ref().unwrap()),
             "{schema_id}: {stamped:#?}"
         );
     }

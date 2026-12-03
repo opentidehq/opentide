@@ -460,6 +460,21 @@ impl Workspace {
             .is_ok_and(|now| now.tree == self.config.resolved.tree)
     }
 
+    /// Drops the index and the parsed files, and the node trees with them,
+    /// for a run that reads no more of them
+    /// ([`Workspace::validate_releasing`]).
+    pub(crate) fn release_documents(&mut self) {
+        self.parsed = HashMap::new();
+        self.index = Arc::new(Index::default());
+        // What was worked out from the index goes with it: a later read
+        // works it out again from the (empty) index, never from the objects
+        // released.
+        self.validate_vocabularies = Arc::default();
+        self.duplicate_ids = Arc::default();
+        self.name_groups = Arc::default();
+        self.lint_records = Arc::default();
+    }
+
     /// The objects loaded from the object folders, and the files that did
     /// not load.
     pub fn index(&self) -> &Arc<Index> {
@@ -887,9 +902,9 @@ fn stale_scan_steps(n: usize) {
 
 /// `node` as text, where it is written ignored: scalars as they are, a
 /// collection with its contents, so two nodes that say the same dump the same.
-fn dump(node: &opentide_schema::node::Node, out: &mut String) {
-    use opentide_schema::node::Value;
-    match &node.value {
+fn dump(node: opentide_schema::tree::Node<'_>, out: &mut String) {
+    use opentide_schema::tree::Value;
+    match node.value() {
         Value::Seq(items) => {
             out.push('[');
             for item in items {
@@ -901,9 +916,9 @@ fn dump(node: &opentide_schema::node::Node, out: &mut String) {
         Value::Map(entries) => {
             out.push('{');
             for entry in entries {
-                dump(&entry.key, out);
+                dump(entry.key, out);
                 out.push(':');
-                dump(&entry.value, out);
+                dump(entry.value, out);
                 out.push(',');
             }
             out.push('}');
@@ -912,7 +927,9 @@ fn dump(node: &opentide_schema::node::Node, out: &mut String) {
         Value::Str(text) | Value::Datetime(text) => {
             out.push_str(&format!("{text:?}"));
         }
-        other => out.push_str(&other.to_string()),
+        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {
+            out.push_str(&node.to_string());
+        }
     }
 }
 
@@ -1051,7 +1068,7 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
         let name = object
             .root()
             .and_then(|root| root.get("name"))
-            .map_or_else(|| object.uuid.clone(), |name| name.value.to_string());
+            .map_or_else(|| object.uuid.clone(), |name| name.to_string());
         owners.insert(object.uuid.as_str());
         facts.insert((0, object.family.clone(), object.uuid.clone(), name));
     }
@@ -1067,8 +1084,9 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
         if owners.contains(signal.owner.as_str()) {
             let name = signal
                 .node
+                .node()
                 .get("name")
-                .map_or_else(|| signal.uuid.clone(), |name| name.value.to_string());
+                .map_or_else(|| signal.uuid.clone(), |name| name.to_string());
             facts.insert((2, signal.owner.clone(), signal.uuid.clone(), name));
         }
     }
@@ -1154,6 +1172,41 @@ mod tests {
     };
     use crate::fs::{FileSystem, MemoryFs};
     use crate::root::RootOptions;
+
+    /// #1595: releasing the documents drops what was worked out from the
+    /// index with it, so a later read works it out again from the empty
+    /// index, never from the objects released.
+    #[test]
+    fn releasing_the_documents_forgets_what_the_index_gave() {
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let uuid = "00000000-0000-4000-8003-000000000001";
+        for name in ["a", "b"] {
+            fs.write(
+                format!("/ws/objects/rules/{name}.yaml"),
+                format!("name: {name}\nmetadata:\n  uuid: {uuid}\n"),
+            );
+        }
+        let mut ws = Workspace::open(
+            Arc::clone(&fs) as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some(PathBuf::from("/ws")),
+                    cwd: PathBuf::from("/ws"),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        assert!(ws.has_duplicate_ids());
+        let _ = ws.validate_vocabularies();
+        let _ = ws.name_groups();
+        ws.release_documents();
+        assert!(ws.duplicate_ids.get().is_none());
+        assert!(ws.validate_vocabularies.get().is_none());
+        assert!(ws.name_groups.get().is_none());
+        assert!(!ws.has_duplicate_ids());
+    }
 
     /// #2122: an edit of a file the workspace holds compares no cached path
     /// with it, and every change names the files comparing each cached path

@@ -7,7 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use opentide_schema::node::{Node, Value, load};
+use opentide_schema::node::load;
+use opentide_schema::tree::{Node, Value};
 use opentide_workspace::Index;
 use serde_json::Value as JsonValue;
 
@@ -96,17 +97,17 @@ fn json_version(object: &JsonValue) -> i64 {
     }
 }
 
-fn node_version(root: &Node) -> i64 {
+fn node_version(root: Node<'_>) -> i64 {
     match root
         .get("metadata")
         .and_then(|metadata| metadata.get("version"))
-        .map(|node| &node.value)
+        .map(Node::value)
     {
-        Some(Value::Int(number)) => *number,
+        Some(Value::Int(number)) => number,
         #[expect(clippy::cast_possible_truncation, reason = "int() truncates")]
         Some(Value::Float(float)) => float.trunc() as i64,
         Some(Value::Str(text)) => version_number(text),
-        Some(Value::Bool(flag)) => i64::from(*flag),
+        Some(Value::Bool(flag)) => i64::from(flag),
         _ => 0,
     }
 }
@@ -173,7 +174,7 @@ pub fn overlay(index: &Index, folder: &Path) -> (Option<Index>, Vec<Skipped>) {
             .then(|| shard.get("change"))
             .flatten()
             .and_then(|change| load(&change.to_string()).ok())
-            .and_then(|change| change.root().map(|root| Json::from_node(root)));
+            .and_then(|change| change.root_node().map(Json::from_node));
         previews.push(Preview {
             family,
             uuid,

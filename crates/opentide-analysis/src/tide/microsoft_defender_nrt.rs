@@ -25,7 +25,7 @@
 //! function or another database, and the supported operator list (a page of
 //! its own) are not judged.
 
-use opentide_core::node::Node;
+use opentide_core::tree::Node;
 use opentide_core::{ByteSpan, Diagnostic, codes, span_to_range};
 
 use crate::tide::{InjectedQuery, remap_span};
@@ -84,18 +84,22 @@ pub(crate) const EMAIL_EVENTS_EXCLUDED: [&str; 2] =
     ["LatestDeliveryLocation", "LatestDeliveryAction"];
 
 /// Whether the Defender block `block` runs continuously.
-fn runs_continuously(block: &Node) -> bool {
+fn runs_continuously(block: Node<'_>) -> bool {
     block
         .get("schedule")
         .and_then(|schedule| schedule.get("frequency"))
-        .and_then(|frequency| frequency.value.as_str())
+        .and_then(Node::as_str)
         == Some("NRT")
 }
 
 /// The `microsoft_defender_nrt_query` findings of the Defender block `block`
 /// on its query `query`, in the file `source`; none when the block does not
 /// run continuously or the query does not parse.
-pub(crate) fn nrt_findings(source: &str, block: &Node, query: &InjectedQuery) -> Vec<Diagnostic> {
+pub(crate) fn nrt_findings(
+    source: &str,
+    block: Node<'_>,
+    query: &InjectedQuery,
+) -> Vec<Diagnostic> {
     if !runs_continuously(block) {
         return Vec::new();
     }

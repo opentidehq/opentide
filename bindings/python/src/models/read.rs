@@ -1,15 +1,14 @@
 //! Python values as the structural conversion reads them (`Reader`), and
 //! serde data and nodes as Python values.
 
-use std::sync::Arc;
-
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 use serde::Serialize;
 
 use opentide_schema::error::{ErrorKind, ExpectedType, PathSegment, SchemaError, ValueRule};
-use opentide_schema::node::{Entry, MAX_DEPTH, Mark, Node, Value};
+use opentide_schema::node::MAX_DEPTH;
+use opentide_schema::tree::{Builder, Node, NodeRef, Scalar, Value};
 
 // ---------------------------------------------------------------------------
 // Values: serde data and nodes to Python, Python to nodes.
@@ -67,12 +66,12 @@ pub(crate) fn serde_to_py<'py, T: Serialize + ?Sized>(
 
 /// A node as the Python value the YAML loader gives: `None`, `bool`, `int`,
 /// `float`, `str`, `list` or `dict` (in the document's order).
-pub(super) fn node_to_py<'py>(py: Python<'py>, node: &Node) -> PyResult<Bound<'py, PyAny>> {
-    Ok(match &node.value {
+pub(super) fn node_to_py<'py>(py: Python<'py>, node: Node<'_>) -> PyResult<Bound<'py, PyAny>> {
+    Ok(match node.value() {
         Value::Null => py.None().into_bound(py),
-        Value::Bool(flag) => PyBool::new(py, *flag).to_owned().into_any(),
+        Value::Bool(flag) => PyBool::new(py, flag).to_owned().into_any(),
         Value::Int(integer) => integer.into_pyobject(py)?.into_any(),
-        Value::Float(float) => PyFloat::new(py, *float).into_any(),
+        Value::Float(float) => PyFloat::new(py, float).into_any(),
         Value::Str(text) | Value::Datetime(text) => PyString::new(py, text).into_any(),
         Value::Seq(items) => {
             let list = PyList::empty(py);
@@ -84,19 +83,10 @@ pub(super) fn node_to_py<'py>(py: Python<'py>, node: &Node) -> PyResult<Bound<'p
         Value::Map(entries) => {
             let dict = PyDict::new(py);
             for entry in entries {
-                dict.set_item(node_to_py(py, &entry.key)?, node_to_py(py, &entry.value)?)?;
+                dict.set_item(node_to_py(py, entry.key)?, node_to_py(py, entry.value)?)?;
             }
             dict.into_any()
         }
-    })
-}
-
-fn at(value: Value) -> Arc<Node> {
-    Arc::new(Node {
-        value,
-        start: Mark::default(),
-        end: Mark::default(),
-        text: None,
     })
 }
 
@@ -115,52 +105,82 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    /// A Python value as a node: `None`, `bool`, `int` (64 bits), `float`,
-    /// `str`, a `date`, `datetime` or `time`, a sequence (`list`, `tuple`), a
-    /// mapping (`dict`), or a model (its `model_dump(by_alias=True,
-    /// exclude_none=True)`: a Pydantic model too).
-    pub(super) fn read(&mut self, value: &Bound<'_, PyAny>, depth: usize) -> PyResult<Arc<Node>> {
+    /// A Python value as a node tree ([`Reader::read`]).
+    pub(super) fn tree(&mut self, value: &Bound<'_, PyAny>) -> PyResult<NodeRef> {
+        let mut out = Builder::new();
+        self.read(value, 0, &mut out)?;
+        out.finish()
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// A Python value as the next node of `out`: `None`, `bool`, `int` (64
+    /// bits), `float`, `str`, a `date`, `datetime` or `time`, a sequence
+    /// (`list`, `tuple`), a mapping (`dict`), or a model (its
+    /// `model_dump(by_alias=True, exclude_none=True)`: a Pydantic model too).
+    fn read(&mut self, value: &Bound<'_, PyAny>, depth: usize, out: &mut Builder) -> PyResult<()> {
         // The recursion keeps its frame small (the conversions of a leaf are
         // functions of their own), so the deepest value it reads fits a
         // thread's stack in a debug build too.
         if depth > MAX_DEPTH {
             self.refuse(too_deep());
-            return Ok(at(Value::Null));
+            out.scalar(Scalar::Null);
+            return Ok(());
         }
         if let Ok(dict) = value.cast::<PyDict>() {
-            let mut entries = Vec::with_capacity(dict.len());
+            out.map();
             for (key, item) in dict.iter() {
                 let refused = self.unreadable.len();
-                let key = self.read(&key, depth + 1)?;
-                let segment = PathSegment::Key(segment(&key));
+                let mut read_key = Builder::new();
+                self.read(&key, depth + 1, &mut read_key)?;
+                let key = read_key
+                    .finish()
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?;
+                let segment = PathSegment::Key(segment(key.node()));
                 // A key that cannot be read is refused where the conversion
                 // reports the entry it reads as `None`.
                 for error in &mut self.unreadable[refused..] {
                     error.path.insert(self.path.len(), segment.clone());
                 }
+                let collection = matches!(key.node().value(), Value::Seq(_) | Value::Map(_));
+                place_key(key.node(), out);
                 self.path.push(segment);
-                let item = self.read(&item, depth + 1);
+                if collection {
+                    // Refused here, as the conversion refuses it on a model,
+                    // so that a free-form field (`Any`) refuses it too
+                    // rather than keep its text as a string key.
+                    self.refuse((
+                        ErrorKind::InvalidType(ExpectedType::MappingKey),
+                        opentide_schema::from_node::messages::INVALID_KEY.to_owned(),
+                    ));
+                }
+                let item = self.read(&item, depth + 1, out);
                 self.path.pop();
-                entries.push(Entry { key, value: item? });
+                item?;
             }
-            return Ok(at(Value::Map(entries)));
+            out.end();
+            return Ok(());
         }
         if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
-            let mut items = Vec::new();
+            out.seq();
             for (index, item) in value.try_iter()?.enumerate() {
                 self.path.push(PathSegment::Index(index));
-                let item = item.and_then(|item| self.read(&item, depth + 1));
+                let item = item.and_then(|item| self.read(&item, depth + 1, out));
                 self.path.pop();
-                items.push(item?);
+                item?;
             }
-            return Ok(at(Value::Seq(items)));
+            out.end();
+            return Ok(());
         }
         match leaf(value)? {
-            Leaf::Value(value) => Ok(at(value)),
-            Leaf::Model(dumped) => self.read(&dumped, depth + 1),
+            Leaf::Value(value) => {
+                out.scalar(value.scalar());
+                Ok(())
+            }
+            Leaf::Model(dumped) => self.read(&dumped, depth + 1, out),
             Leaf::Unreadable(error) => {
                 self.refuse(error);
-                Ok(at(Value::Null))
+                out.scalar(Scalar::Null);
+                Ok(())
             }
         }
     }
@@ -178,11 +198,17 @@ impl Reader {
         if self.unreadable.is_empty() {
             return errors;
         }
+        // A key refused as a collection stands for the conversion's error on
+        // the key itself (`[key]`, a typed mapping's): one error per key.
+        let key_segment = PathSegment::Key("[key]".to_owned());
         errors.retain(|error| {
-            !self
-                .unreadable
-                .iter()
-                .any(|refused| refused.path == error.path)
+            !self.unreadable.iter().any(|refused| {
+                refused.path == error.path
+                    || (refused.kind == ErrorKind::InvalidType(ExpectedType::MappingKey)
+                        && error.path.len() == refused.path.len() + 1
+                        && error.path.starts_with(&refused.path)
+                        && error.path.last() == Some(&key_segment))
+            })
         });
         errors.extend(self.unreadable);
         errors
@@ -191,10 +217,46 @@ impl Reader {
 
 /// A mapping key as a location segment, as the conversion names it: a
 /// string key's text, else the value's text (`null` for `None`).
-fn segment(key: &Node) -> String {
-    key.value
-        .as_str()
-        .map_or_else(|| key.value.to_string(), str::to_owned)
+fn segment(key: Node<'_>) -> String {
+    key.as_str().map_or_else(|| key.to_string(), str::to_owned)
+}
+
+/// `key` as the next mapping key of `out`. A tree's keys are scalars, and a
+/// Python key can be a `tuple` (or a hashable model): such a key stands as
+/// the scalar that reads as it does, no string, written as YAML writes a
+/// collection (`[...]`, `{...}`), at the location the conversion names; the
+/// reader refuses it there (`invalid_mapping_key`), so it never reaches a
+/// value as a string key.
+fn place_key(key: Node<'_>, out: &mut Builder) {
+    match key.value() {
+        Value::Seq(_) | Value::Map(_) => {
+            out.scalar(Scalar::Datetime(&key.to_string()));
+        }
+        _ => {
+            out.graft(key);
+        }
+    }
+}
+
+/// A scalar a Python value reads as, owned.
+enum Plain {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+}
+
+impl Plain {
+    fn scalar(&self) -> Scalar<'_> {
+        match self {
+            Self::Null => Scalar::Null,
+            Self::Bool(flag) => Scalar::Bool(*flag),
+            Self::Int(integer) => Scalar::Int(*integer),
+            Self::Float(float) => Scalar::Float(*float),
+            Self::Str(text) => Scalar::Str(text),
+        }
+    }
 }
 
 #[inline(never)]
@@ -208,7 +270,7 @@ fn too_deep() -> (ErrorKind, String) {
 /// What a value that is not a collection reads as.
 enum Leaf<'py> {
     /// A scalar.
-    Value(Value),
+    Value(Plain),
     /// A model's `model_dump(by_alias=True, exclude_none=True)`.
     Model(Bound<'py, PyAny>),
     /// A value no Tide document holds: the error's kind and message.
@@ -218,14 +280,14 @@ enum Leaf<'py> {
 #[inline(never)]
 fn leaf<'py>(value: &Bound<'py, PyAny>) -> PyResult<Leaf<'py>> {
     if value.is_none() {
-        return Ok(Leaf::Value(Value::Null));
+        return Ok(Leaf::Value(Plain::Null));
     }
     if let Ok(flag) = value.cast::<PyBool>() {
-        return Ok(Leaf::Value(Value::Bool(flag.is_true())));
+        return Ok(Leaf::Value(Plain::Bool(flag.is_true())));
     }
     if value.is_instance_of::<PyInt>() {
         return Ok(match value.extract::<i64>() {
-            Ok(integer) => Leaf::Value(Value::Int(integer)),
+            Ok(integer) => Leaf::Value(Plain::Int(integer)),
             Err(_) => Leaf::Unreadable((
                 ErrorKind::InvalidValue(ValueRule::IntegerOutOfRange),
                 "Input should be an integer from -2**63 to 2**63 - 1".to_owned(),
@@ -233,11 +295,11 @@ fn leaf<'py>(value: &Bound<'py, PyAny>) -> PyResult<Leaf<'py>> {
         });
     }
     if let Ok(float) = value.cast::<PyFloat>() {
-        return Ok(Leaf::Value(Value::Float(float.value())));
+        return Ok(Leaf::Value(Plain::Float(float.value())));
     }
     if let Ok(text) = value.cast::<PyString>() {
         return Ok(match text.to_str() {
-            Ok(text) => Leaf::Value(Value::Str(text.into())),
+            Ok(text) => Leaf::Value(Plain::Str(text.to_owned())),
             // Pydantic's type and message for a `str` with lone surrogates.
             Err(_) => Leaf::Unreadable((
                 ErrorKind::InvalidType(ExpectedType::UnicodeString),
@@ -247,7 +309,7 @@ fn leaf<'py>(value: &Bound<'py, PyAny>) -> PyResult<Leaf<'py>> {
         });
     }
     if let Some(text) = temporal(value)? {
-        return Ok(Leaf::Value(Value::Str(text.into())));
+        return Ok(Leaf::Value(Plain::Str(text)));
     }
     if value.hasattr("model_dump")? {
         let options = PyDict::new(value.py());

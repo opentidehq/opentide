@@ -14,11 +14,11 @@ use crate::FromNode;
 use crate::configuration::repr;
 use crate::error::ValueRule;
 use crate::from_node::{Context, Shape};
-use crate::node::Node;
 use crate::objects::any::Any;
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
 use crate::pins::Pins;
+use crate::tree::Node;
 use crate::vocab::sentinel::{SentinelAttack, VERSION};
 
 /// Analytics-rule template (`SentinelTemplate`).
@@ -88,8 +88,8 @@ pub const MAX_DURATION_SECONDS: u64 = SENTINEL_MAX_SECONDS;
 
 /// A duration field in the conversion: `null`, or a string [`check_duration`]
 /// accepts.
-pub fn duration(node: &Node, cx: &mut Context) -> Option<Option<String>> {
-    if matches!(node.value, crate::node::Value::Null) {
+pub fn duration(node: Node<'_>, cx: &mut Context) -> Option<Option<String>> {
+    if matches!(node.value(), crate::tree::Value::Null) {
         return Some(None);
     }
     let value = String::from_node(node, cx)?;
@@ -110,7 +110,7 @@ pub fn garde_duration(value: &Option<String>, _pins: &Pins) -> garde::Result {
 }
 
 /// `alert.suppression`: the union, then [`check_duration`] on a string.
-fn suppression(node: &Node, cx: &mut Context) -> Option<Suppression> {
+fn suppression(node: Node<'_>, cx: &mut Context) -> Option<Suppression> {
     let value = Suppression::from_node(node, cx)?;
     if let Suppression::Duration(text) = &value
         && let Err(violation) = check_duration(text)
@@ -223,18 +223,18 @@ pub fn schedule_findings(
 
 /// [`schedule_findings`] as a `mode="after"` validator: each finding an error
 /// typed by its code, at its key.
-fn schedule_bounds(value: &SentinelScheduling, node: &Node, cx: &mut Context) -> bool {
+fn schedule_bounds(value: &SentinelScheduling, node: Node<'_>, cx: &mut Context) -> bool {
     let found = schedule_findings(
         value.nrt,
         value.frequency.as_deref(),
         value.lookback.as_deref(),
     );
     for finding in &found {
-        let input = match &node.value {
-            crate::node::Value::Map(entries) => entries
+        let input = match node.value() {
+            crate::tree::Value::Map(entries) => entries
                 .iter()
-                .find(|entry| entry.key.value.as_str() == Some(finding.key))
-                .map_or(node, |entry| entry.value.as_ref()),
+                .find(|entry| entry.key.as_str() == Some(finding.key))
+                .map_or(node, |entry| entry.value),
             _ => node,
         };
         cx.at_key(finding.key, |cx| {
@@ -371,7 +371,7 @@ pub fn check_technique(value: &str) -> Result<(), Violation> {
 }
 
 impl FromNode for SentinelTechnique {
-    fn from_node(node: &Node, cx: &mut Context) -> Option<Self> {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
         let value = String::from_node(node, cx)?;
         match check_technique(&value) {
             Ok(()) => Some(Self(value)),
@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn schedule_bounds_in_the_conversion_and_garde() {
         let document = crate::node::load("frequency: 2h\nlookback: 1m\n").unwrap();
-        let root = document.root().unwrap();
+        let root = document.root_node().unwrap();
         let mut cx = Context::new();
         assert!(SentinelScheduling::from_node(root, &mut cx).is_none());
         let errors = cx.into_errors();

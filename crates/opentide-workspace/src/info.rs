@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use opentide_schema::configuration::resolve::platform_enabled;
-use opentide_schema::node::{Node, Value};
 use opentide_schema::objects::fields::{model_schema, newest_model_schema, property};
 use opentide_schema::pins::PinTable;
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{Version, Vocabularies, Vocabulary};
 use regex::Regex;
 use serde::Serialize;
@@ -91,8 +91,8 @@ pub fn env_reference(value: &str) -> Option<&str> {
 /// The strategies a tenant's `strategies` names: those it lists in
 /// deployable order, or every one when absent; as written when one is not
 /// a deployable strategy (`validate` reports it).
-fn strategies(raw: Option<&Node>) -> Vec<String> {
-    let values: Vec<&Node> = match raw.map(|node| (node, &node.value)) {
+fn strategies(raw: Option<Node<'_>>) -> Vec<String> {
+    let values: Vec<Node<'_>> = match raw.map(|node| (node, node.value())) {
         None => {
             return DEPLOYABLE_STRATEGIES
                 .iter()
@@ -100,18 +100,18 @@ fn strategies(raw: Option<&Node>) -> Vec<String> {
                 .collect();
         }
         Some((node, Value::Str(_))) => vec![node],
-        Some((_, Value::Seq(items))) => items.iter().map(AsRef::as_ref).collect(),
+        Some((_, Value::Seq(items))) => items.iter().collect(),
         Some(_) => Vec::new(),
     };
     let mut chosen = Vec::new();
     for value in &values {
-        for part in value.value.to_string().split(',') {
+        for part in value.to_string().split(',') {
             let name = part.trim().to_uppercase();
             if name.is_empty() {
                 continue;
             }
             if !DEPLOYABLE_STRATEGIES.contains(&name.as_str()) {
-                return values.iter().map(|value| value.value.to_string()).collect();
+                return values.iter().map(ToString::to_string).collect();
             }
             chosen.push(name);
         }
@@ -124,26 +124,26 @@ fn strategies(raw: Option<&Node>) -> Vec<String> {
 }
 
 /// The text of `node` when it holds a name.
-fn name_text(node: Option<&Node>) -> Option<String> {
-    node.filter(|node| crate::index::holds_name(node))
-        .map(|node| node.value.to_string())
+fn name_text(node: Option<Node<'_>>) -> Option<String> {
+    node.filter(|node| crate::index::holds_name(*node))
+        .map(|node| node.to_string())
 }
 
 /// Each `[[tenants]]` entry as written. `is_set` says whether the
 /// environment sets a variable to something; its value is never read here.
-pub fn tenants(configured: Option<&Node>, is_set: &dyn Fn(&str) -> bool) -> Vec<Tenant> {
-    let Some(Value::Seq(items)) = configured.map(|node| &node.value) else {
+pub fn tenants(configured: Option<Node<'_>>, is_set: &dyn Fn(&str) -> bool) -> Vec<Tenant> {
+    let Some(Value::Seq(items)) = configured.map(Node::value) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for (position, tenant) in items.iter().enumerate() {
-        if !matches!(tenant.value, Value::Map(_)) {
+        if !matches!(tenant.value(), Value::Map(_)) {
             continue;
         }
         let mut variables: Vec<Variable> = Vec::new();
-        if let Some(Value::Map(entries)) = get(tenant, "setup").map(|n| &n.value) {
+        if let Some(Value::Map(entries)) = get(tenant, "setup").map(Node::value) {
             for entry in entries {
-                if let Value::Str(value) = &entry.value.value
+                if let Value::Str(value) = entry.value.value()
                     && let Some(name) = env_reference(value)
                     && !variables.iter().any(|v| v.name == name)
                 {
@@ -160,7 +160,7 @@ pub fn tenants(configured: Option<&Node>, is_set: &dyn Fn(&str) -> bool) -> Vec<
             description: name_text(get(tenant, "description")).unwrap_or_default(),
             strategies: strategies(get(tenant, "strategies")),
             manual: matches!(
-                get(tenant, "manual").map(|n| &n.value),
+                get(tenant, "manual").map(Node::value),
                 Some(Value::Bool(true))
             ),
             variables,
@@ -172,7 +172,7 @@ pub fn tenants(configured: Option<&Node>, is_set: &dyn Fn(&str) -> bool) -> Vec<
 /// The platforms, all or the one `only` names, with their tenants, from the
 /// resolved `platforms` table.
 pub fn platforms(
-    platforms: Option<&Node>,
+    platforms: Option<Node<'_>>,
     only: Option<&str>,
     is_set: &dyn Fn(&str) -> bool,
 ) -> Vec<PlatformInfo> {
@@ -402,8 +402,8 @@ mod tests {
     use super::*;
     use opentide_schema::node;
 
-    fn root(text: &str) -> Node {
-        node::load(text).unwrap().root().unwrap().as_ref().clone()
+    fn root(text: &str) -> node::Document {
+        node::load(text).unwrap()
     }
 
     #[test]
@@ -411,10 +411,11 @@ mod tests {
         let systems = root(
             "elastic:\n  platform: {enabled: true}\n  tenants:\n    - name: prod\n      strategies: release\n      manual: true\n      setup: {key: $API_KEY, url: '${URL}', secret: '$uP3r-S3cret!', again: $API_KEY}\n    - strategies: [preview, STAGING]\n      description: two\n    - 5\n    - {}\n",
         );
+        let systems = systems.root_node().unwrap();
         let set = |name: &str| name == "API_KEY";
-        let all = platforms(Some(&systems), None, &set);
+        let all = platforms(Some(systems), None, &set);
         assert_eq!(all.len(), opentide_schema::platforms::COUNT);
-        let elastic = platforms(Some(&systems), Some("elastic"), &set).remove(0);
+        let elastic = platforms(Some(systems), Some("elastic"), &set).remove(0);
         assert!(elastic.enabled);
         let tenants = elastic.tenants;
         assert_eq!(tenants.len(), 3);
@@ -445,8 +446,8 @@ mod tests {
     #[test]
     fn strategies_come_in_deployable_order_once_each() {
         let strategies_of = |text: &str| -> Vec<String> {
-            let node = root(text);
-            strategies(get(&node, "strategies"))
+            let document = root(text);
+            strategies(get(document.root_node().unwrap(), "strategies"))
         };
         // Out of order, repeated, in any case: each once, in deployable order.
         assert_eq!(

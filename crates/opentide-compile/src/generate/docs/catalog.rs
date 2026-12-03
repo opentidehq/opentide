@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 use opentide_schema::error::SchemaError;
 use opentide_schema::from_node::{Invalid, validate};
-use opentide_schema::node::{Node, Value};
 use opentide_schema::objects::{
     ObjectiveV1_0, RuleV1_0, RuleV1_1, ThreatVector, threat::Killchain,
 };
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::{PinTable, Pins};
 use opentide_workspace::Index;
 
@@ -261,7 +261,7 @@ impl<'i> Catalog<'i> {
             let model = rule_model(&object.document)?;
             if let Some(configurations) = object
                 .document
-                .root()
+                .root_node()
                 .and_then(|root| root.get("configurations"))
             {
                 written
@@ -522,9 +522,9 @@ impl<'i> Catalog<'i> {
                 continue;
             };
             let mut deprecated = false;
-            if let Some(Value::Map(blocks)) = body.get("configurations").map(|node| &node.value) {
+            if let Some(Value::Map(blocks)) = body.get("configurations").map(Node::value) {
                 for block in blocks {
-                    let status = match &block.value.value {
+                    let status = match block.value.value() {
                         Value::Map(_) => block
                             .value
                             .get("status")
@@ -1009,10 +1009,10 @@ pub fn check_model(
 /// The rule's model, by the revision `metadata.schema` names.
 fn rule_model(document: &opentide_schema::node::Document) -> Result<RuleModel, PhaseError> {
     let schema = document
-        .root()
+        .root_node()
         .and_then(|root| root.get("metadata"))
         .and_then(|metadata| metadata.get("schema"))
-        .and_then(|schema| schema.value.as_str())
+        .and_then(Node::as_str)
         .unwrap_or_default();
     if schema == "rule::1.0" {
         typed::<RuleV1_0>(document).map(|rule| RuleModel::V1_0(Box::new(rule)))
@@ -1028,11 +1028,11 @@ fn typed<T>(document: &opentide_schema::node::Document) -> Result<T, PhaseError>
 where
     T: opentide_schema::FromNode + garde::Validate<Context = Pins>,
 {
-    let root = document.root().map(AsRef::as_ref);
+    let root = document.root_node();
     let revision = root
         .and_then(|root| root.get("metadata"))
         .and_then(|metadata| metadata.get("schema"))
-        .and_then(|schema| schema.value.as_str())
+        .and_then(Node::as_str)
         .unwrap_or_default();
     let pins = PinTable::bundled()
         .get(revision)
@@ -1048,7 +1048,7 @@ where
 
 /// One line for a model's failed constraints, worded as [`describe`] words
 /// a structure error: the first, where and what, and how many more.
-fn describe_constraints(report: &garde::Report, root: Option<&Node>) -> String {
+fn describe_constraints(report: &garde::Report, root: Option<Node<'_>>) -> String {
     let errors: Vec<_> = report.iter().collect();
     let Some((path, error)) = errors.first() else {
         return NO_DETAIL.to_owned();
@@ -1058,7 +1058,7 @@ fn describe_constraints(report: &garde::Report, root: Option<&Node>) -> String {
 
 /// One line for a model's errors: the first error, where and what, the
 /// object's name, and how many more.
-fn describe(errors: &[SchemaError], root: Option<&Node>) -> String {
+fn describe(errors: &[SchemaError], root: Option<Node<'_>>) -> String {
     let Some(first) = errors.first() else {
         return NO_DETAIL.to_owned();
     };
@@ -1075,10 +1075,10 @@ const NO_DETAIL: &str = "an object does not validate; opentide validate shows ea
 
 /// `<name> does not validate: <location>: <message> (and N more)`, the
 /// name the root's `name`.
-fn sentence(root: Option<&Node>, location: &str, message: &str, count: usize) -> String {
+fn sentence(root: Option<Node<'_>>, location: &str, message: &str, count: usize) -> String {
     let subject = root
         .and_then(|root| root.get("name"))
-        .and_then(|name| name.value.as_str())
+        .and_then(Node::as_str)
         .filter(|name| !name.is_empty())
         .map_or_else(|| "an object".to_owned(), |name| format!("{name:?}"));
     let location = if location.is_empty() {
@@ -1242,7 +1242,7 @@ mod tests {
         threat.threat.leverage = Vec::new();
         let report = threat.validate_with(&Pins::default()).unwrap_err();
         let root = opentide_schema::node::load("name: Threat\n").unwrap();
-        let line = describe_constraints(&report, root.root().map(AsRef::as_ref));
+        let line = describe_constraints(&report, root.root_node());
         assert!(
             line.starts_with(
                 "\"Threat\" does not validate: threat.impact[0]: \"a; b\" packs several"

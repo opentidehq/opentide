@@ -10,9 +10,10 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use indexmap::IndexMap;
-use opentide_schema::node::{self, Node, Value};
+use opentide_schema::node;
 use opentide_schema::objects::FieldRole;
 use opentide_schema::pins::PinTable;
+use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::{Version, Vocabularies, attack};
 use regex::Regex;
 use serde::Serialize;
@@ -426,10 +427,10 @@ fn paths(
 }
 
 /// Status name to strategy, from `deployment.toml` as written.
-fn status_strategies(deployment: Option<&Node>) -> HashMap<String, String> {
+fn status_strategies(deployment: Option<Node<'_>>) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let statuses = deployment.and_then(|d| get(d, "statuses"));
-    if let Some(Value::Seq(entries)) = statuses.map(|s| &s.value) {
+    if let Some(Value::Seq(entries)) = statuses.map(Node::value) {
         for entry in entries {
             if let (Some(name), Some(strategy)) = (str_at(entry, "name"), str_at(entry, "strategy"))
             {
@@ -443,19 +444,19 @@ fn status_strategies(deployment: Option<&Node>) -> HashMap<String, String> {
     out
 }
 
-fn platform_blocks(rule: &Node, strategies: &HashMap<String, String>) -> Vec<PlatformBlock> {
-    let Some(Value::Map(blocks)) = get(rule, "configurations").map(|n| &n.value) else {
+fn platform_blocks(rule: Node<'_>, strategies: &HashMap<String, String>) -> Vec<PlatformBlock> {
+    let Some(Value::Map(blocks)) = get(rule, "configurations").map(Node::value) else {
         return Vec::new();
     };
     blocks
         .iter()
-        .filter(|entry| matches!(entry.value.value, Value::Map(_)))
+        .filter(|entry| matches!(entry.value.value(), Value::Map(_)))
         .map(|entry| {
-            let status = text(get(&entry.value, "status"));
+            let status = text(get(entry.value, "status"));
             PlatformBlock {
-                id: entry.key.value.to_string(),
+                id: entry.key.to_string(),
                 enabled: matches!(
-                    get(&entry.value, "enabled").map(|n| &n.value),
+                    get(entry.value, "enabled").map(Node::value),
                     Some(Value::Bool(true))
                 ),
                 strategy: status.as_ref().and_then(|s| strategies.get(s).cloned()),
@@ -492,7 +493,7 @@ fn attack_matrix(vocabularies: &Vocabularies) -> (attack::Matrix, HashMap<String
 fn parent_threats<'n>(
     uuid: &'n str,
     family: &str,
-    root: &'n Node,
+    root: Node<'n>,
     index: &'n Index,
 ) -> Vec<&'n str> {
     let objective = match family {
@@ -506,10 +507,7 @@ fn parent_threats<'n>(
     let threats = mapping(objective, "objective").and_then(|section| get(section, "threats"));
     as_list(threats)
         .into_iter()
-        .filter_map(|threat| match &threat.value {
-            Value::Str(text) => Some(text.as_str()),
-            _ => None,
-        })
+        .filter_map(Node::as_str)
         .collect()
 }
 
@@ -547,30 +545,30 @@ impl Builder<'_> {
 
     /// `covers` to each threat, and each of its signals' `parent` and
     /// `logsource`.
-    fn objective_edges(&mut self, uuid: &str, root: &Node) {
+    fn objective_edges(&mut self, uuid: &str, root: Node<'_>) {
         let Some(section) = mapping(root, "objective") else {
             return;
         };
         for threat in as_list(get(section, "threats")) {
-            if let Value::Str(target) = &threat.value
+            if let Value::Str(target) = threat.value()
                 && !target.is_empty()
             {
                 let missing = !self.has("threat", target);
                 self.edge(uuid, target, "covers", "objective.threats", None, missing);
             }
         }
-        let Some(Value::Seq(signals)) = get(section, "signals").map(|n| &n.value) else {
+        let Some(Value::Seq(signals)) = get(section, "signals").map(Node::value) else {
             return;
         };
         for (position, signal) in signals.iter().enumerate() {
-            if !matches!(signal.value, Value::Map(_)) {
+            if !matches!(signal.value(), Value::Map(_)) {
                 continue;
             }
-            let Some(signal_uuid) = get(signal, "uuid").filter(|n| crate::index::holds_name(n))
+            let Some(signal_uuid) = get(signal, "uuid").filter(|n| crate::index::holds_name(*n))
             else {
                 continue;
             };
-            let signal_uuid = signal_uuid.value.to_string();
+            let signal_uuid = signal_uuid.to_string();
             // A signal UUID another objective defined first is indexed under that one.
             if self
                 .index
@@ -581,10 +579,10 @@ impl Builder<'_> {
                 continue;
             }
             let prefix = format!("objective.signals.{position}");
-            if let Some(Value::Str(parent)) = get(signal, "parent").map(|n| &n.value)
+            if let Some(Value::Str(parent)) = get(signal, "parent").map(Node::value)
                 && !parent.is_empty()
             {
-                let missing = !self.index.signals.contains_key(parent.as_str());
+                let missing = !self.index.signals.contains_key(parent);
                 self.edge(
                     &signal_uuid,
                     parent,
@@ -596,7 +594,7 @@ impl Builder<'_> {
             }
             let logsources = mapping(signal, "data").and_then(|data| get(data, "logsources"));
             for name in as_list(logsources) {
-                if let Value::Str(name) = &name.value
+                if let Value::Str(name) = name.value()
                     && !name.is_empty()
                 {
                     self.edge(
@@ -639,7 +637,7 @@ pub fn build(workspace: &Workspace) -> Catalogue {
 pub fn build_from(
     fs: &dyn FileSystem,
     index: &Index,
-    deployment: Option<&Node>,
+    deployment: Option<Node<'_>>,
     root: &Path,
     vocabularies: &Vocabularies,
 ) -> Catalogue {
@@ -742,7 +740,7 @@ impl RowReader<'_> {
         &self,
         family: &str,
         uuid: &str,
-        body: &Node,
+        body: Node<'_>,
     ) -> (ObjectRow, Vec<(String, String)>) {
         let (fs, index, root) = (self.fs, self.index, self.root);
         let own = role_values(body, FieldRole::Techniques);
@@ -823,7 +821,7 @@ impl RowReader<'_> {
 
 /// The edges an object makes by its family: a threat's chaining, an
 /// objective's signals, a rule's detection model.
-fn family_edges(builder: &mut Builder<'_>, family: &str, uuid: &str, body: &Node) {
+fn family_edges(builder: &mut Builder<'_>, family: &str, uuid: &str, body: Node<'_>) {
     let index = builder.index;
     match family {
         "threat" => {
@@ -845,11 +843,11 @@ fn family_edges(builder: &mut Builder<'_>, family: &str, uuid: &str, body: &Node
         }
         "objective" => builder.objective_edges(uuid, body),
         _ => {
-            if let Some(Value::Str(target)) = get(body, "detection_model").map(|n| &n.value)
+            if let Some(Value::Str(target)) = get(body, "detection_model").map(Node::value)
                 && !target.trim().is_empty()
             {
-                let missing = !builder.has("objective", target)
-                    && !index.signals.contains_key(target.as_str());
+                let missing =
+                    !builder.has("objective", target) && !index.signals.contains_key(target);
                 builder.edge(uuid, target, "implements", "detection_model", None, missing);
             }
         }
@@ -890,12 +888,12 @@ fn signal_rows(index: &Index) -> Vec<SignalRow> {
     index
         .signals
         .values()
-        .filter(|signal| matches!(signal.node.value, Value::Map(_)))
+        .filter(|signal| matches!(signal.node.node().value(), Value::Map(_)))
         .map(|signal| SignalRow {
             uuid: signal.uuid.clone(),
-            name: string(get(&signal.node, "name")).unwrap_or_default(),
+            name: string(get(signal.node.node(), "name")).unwrap_or_default(),
             objective: Some(signal.owner.clone()).filter(|owner| !owner.trim().is_empty()),
-            parent: string(get(&signal.node, "parent")),
+            parent: string(get(signal.node.node(), "parent")),
         })
         .collect()
 }
