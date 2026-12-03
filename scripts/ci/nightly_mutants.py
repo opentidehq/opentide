@@ -764,16 +764,22 @@ def render_issue(
     origin = group.reference
     if group.title:
         origin += f" ({_code_span(group.title)})"
-    lines = [
+    intro = (
         f"The nightly's mutation testing ([run]({context['run_url']}), "
         f"{context['window']}) found {count} mutant{plural} of the code that {origin} "
         "wrote that the package's tests do not catch: each change below builds, and every "
-        "test of the package still passes.",
-        "",
+        "test of the package still passes."
+    )
+    advice = (
         "For each one, either add the test that fails on it, or, if it cannot change "
         "behaviour (an equivalent mutant), say so here; `#[mutants::skip]` or an "
         "`exclude_re` in `.cargo/mutants.toml` keeps a recurring one out. "
-        "`docs/internal/test-strength.md` has the method.",
+        "`docs/internal/test-strength.md` has the method."
+    )
+    lines = [
+        intro,
+        "",
+        advice,
         "",
         "| Mutant | Line | Package |",
         "|---|---|---|",
