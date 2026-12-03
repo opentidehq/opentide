@@ -1962,7 +1962,7 @@ exit: 0
     },
     {
       "code": "vscode_settings",
-      "meaning": "The workspace recommends the opentide VS Code extension (`opentidehq.opentide`) in `.vscode/extensions.json`, and `.vscode/settings.json` maps no object files to opentide's JSON schemas in `yaml.schemas`."
+      "meaning": "The workspace recommends the opentide VS Code extension in `.vscode/extensions.json` under both its ids (`opentide.opentide-vscode` on the VS Code Marketplace, `opentidehq.opentide` on Open VSX), and `.vscode/settings.json` maps no object files to opentide's JSON schemas in `yaml.schemas`."
     },
     {
       "code": "vscode_snippets",

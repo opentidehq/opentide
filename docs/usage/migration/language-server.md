@@ -26,7 +26,7 @@ There is no musl build of `opentide-lsp`. On Alpine, build it with `cargo instal
 4. **Take the grammars from opentide's release.** An editor that copies the TextMate grammars or the Monaco and Helix maps takes them from `highlights-vX.Y.Z.zip` on opentide's GitHub Release; the browser build is `opentide-wasm-web-vX.Y.Z.zip` there. The assets keep their names.
 5. **Pin opentide's version.** A check of the server's version (`opentide-lsp --version`, `serverInfo.version`, `capabilities.experimental.opentide.engine`) now reads opentide's version (1.0.0 and later), not language-server's (0.12.0 and earlier). Under `opentide lsp start`, `capabilities.experimental.opentide.host` names opentide; from `opentide-lsp` on its own it is `null` ([Server identity](../../cli/lsp.md#server-identity)).
 
-In VS Code, the opentide extension (`opentidehq.opentide`) brings the server: there is nothing to change.
+In VS Code, the opentide extension (`opentide.opentide-vscode`) brings the server: there is nothing to change.
 
 ## What the server reads now
 
