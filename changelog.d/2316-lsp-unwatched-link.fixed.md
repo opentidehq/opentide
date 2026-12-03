@@ -1,1 +1,0 @@
-- **Links that become files are rechecked without a file watcher** ([#2316](https://github.com/opentidehq/opentide/issues/2316)). An editor that watches no files kept an object file's old findings after a link to another file was replaced by a file with the same text. `duplicate_id` was missing.

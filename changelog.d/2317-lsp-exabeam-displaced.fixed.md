@@ -1,1 +1,0 @@
-- **A replaced rule file shows its Exabeam name clash** ([#2317](https://github.com/opentidehq/opentide/issues/2317)). When two rule files share a UUID, the editor and `opentide validate --file` did not report `exabeam_name_duplicate` on the first file, though `opentide validate` did. They report it.

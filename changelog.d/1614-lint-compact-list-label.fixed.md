@@ -1,1 +1,0 @@
-- **`opentide lint` names a placeholder in a compact YAML list after its key** ([#1614](https://github.com/opentidehq/opentide/issues/1614)). A list whose items sit at their key's own indent (`tags:` then `- a` on the next line, unindented) was labelled after the key above it (`metadata[1]`) or as `list item 1`; it is now `tags[1]`, as an indented list always was.

@@ -1,2 +1,0 @@
-#### `opentide-falco`
-- **Falco's tree lexes the operator after a field as libsinsp does** ([opentide#1612](https://github.com/opentidehq/opentide/issues/1612)). `exists` and the list operators `in`, `intersects` and `pmatch` are read as the start of the word that follows a field or a transformer (`existsand macro`, `a.a inv`, `inval(x.y)`), and `<` and `>` take a transformer that touches them (`<b64(x.y)`). With the other fixes of this series, the tree has an error on exactly the texts libsinsp's parser refuses, over the more than 550,000 texts of `tests/tree_verdicts.rs`.

@@ -1,2 +1,0 @@
-#### `opentide-kql`
-- **`arg_max(T, *)` leaves out the column an aliased `by` key renames** ([opentide#1892](https://github.com/opentidehq/opentide/issues/1892)). `summarize arg_max(Timestamp, *) by Dev = DeviceId` returns `Dev, Timestamp, DeviceName, ...` as Microsoft's KQL parser does, also for `by Dev = (DeviceId)` and `by Dev = tostring(DeviceId)`, not `Dev, Timestamp, DeviceId, ...`, so the Defender output checks no longer count `DeviceId` among the columns returned. A key computed from a column (`by Hour = bin(Timestamp, 1h)`) still leaves none out.

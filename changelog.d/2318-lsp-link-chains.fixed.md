@@ -1,1 +1,0 @@
-- **The editor follows links to links** ([#2318](https://github.com/opentidehq/opentide/issues/2318)). A link to a link that was pointed elsewhere kept the old findings, and a link whose target was deleted and written again showed nothing. Both follow the files they lead to.

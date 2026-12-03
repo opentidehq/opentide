@@ -7,6 +7,91 @@ description: Public package versions of opentide on PyPI.
 
 Every version of the [`opentide`](https://pypi.org/project/opentide/) package, newest first. Each opens with what it does for you, then the steps to take after upgrading, then what changed, under the same headings every time: Breaking, Added, Changed, Deprecated, Removed, Fixed and Security. Pin a version in CI. [`CHANGELOG.md`](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md) records every change in full; GitHub Releases are tagged `v*` and publish to PyPI.
 
+## 1.2.0 — 3 December 2026
+
+Datadog Cloud SIEM support: deploy rules to Datadog, the fourteenth platform. `validate` and `deploy` catch more rules a platform would refuse.
+
+**Install**
+
+```bash
+pip install opentide==1.2.0
+export OPENTIDE_REPO_ROOT=/path/to/detection-repo
+opentide validate --strict
+```
+
+**Upgrade**
+
+1. If you run opentide on Python 3.10, install it on Python 3.11 or later: `uv tool install --python 3.12 opentide`. Write a pipeline `opentide setup ci` made for 3.10 again with `--python-version 3.12`.
+2. Run `opentide doctor` and fix each key its `configuration` check names. A key of the wrong type in `deployment.toml` or a `platforms/*.toml`, such as a tenant without a `name`, now stops `deploy`.
+3. If you deploy to Microsoft Sentinel, run `opentide validate` and fix each `sentinel_frequency`, `sentinel_lookback`, `kql_rule_search_star`, `kql_rule_union_star` and `kql_rule_too_long` it reports.
+4. If you deploy HarfangLab Sigma rules, fix each `harfanglab_sigma_condition` that `opentide validate` reports, then check each `harfanglab_sigma_modifier` warning.
+5. If you deploy to Sentinel, Graylog, Exabeam, Sysdig or Google SecOps, fix each `schema_validation` finding `opentide validate` reports on those blocks: `deploy` now refuses them.
+6. If CI runs `opentide lint --strict` on Microsoft Defender rules, fix the four new Defender warnings, or set each to `"info"` under `[queries.codes]` in `.opentide/configurations/lint.toml`: `microsoft_defender_custom_details_limit`, `microsoft_defender_placeholder_limit`, `microsoft_defender_nrt_query` and `microsoft_defender_xdr_schedule`.
+7. If a deploy changes more than 50 rules on one tenant, check the diff, then pass `opentide deploy --allow-bulk`, or raise `max_changed_rules` under `[deployment]` in `deployment.toml`.
+8. If CI runs `opentide generate docs --changed` in a shallow clone, check out the full history (`fetch-depth: 0` on GitHub Actions).
+9. If you run `opentide deploy replay-state @{push}`, name the remote branch instead: `opentide deploy replay-state origin/<branch>`.
+10. If you track opentide's SARIF or GitLab Code Quality reports, dismiss or accept the schema findings once: their fingerprints change one last time.
+11. If a script matches a schema finding's `message`, match its `code` and `field_path` instead.
+12. If you use the Python SDK, read `Model.__tide_fields__` where you read `model_fields`, and call `model_validate(values)` where you called `model_construct(**values)`.
+13. If you use the Rust SDK, follow the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#120--2026-12-03)'s Upgrade step for it: wildcard arms on `LanguageId`, `RuleConfigurations::default()`, `SchemaError::new`, no `python` feature.
+
+**Breaking**
+
+- **opentide needs Python 3.11 or later.** Python 3.10 reached its end of life in October 2026. pip and uv on Python 3.10 keep installing 1.1.0.
+- **`validate` refuses Sentinel rules Sentinel refuses.** A schedule outside 5 minutes to 14 days, a lookback shorter than the frequency, `search *`, `union *` and queries over 10,000 characters are errors ([#1915](https://github.com/opentidehq/opentide/issues/1915), [#1916](https://github.com/opentidehq/opentide/issues/1916)).
+- **`validate` refuses a HarfangLab Sigma condition naming an undefined selection**, as `harfanglab_sigma_condition`, with the nearest defined name ([#1703](https://github.com/opentidehq/opentide/issues/1703)).
+- **`deploy` refuses a platform block whose shape `validate` refuses.** A Sentinel, Graylog, Exabeam, Sysdig or Google SecOps block with a missing field, an unknown key or a wrong type fails with `compile_failed` instead of deploying ([#1951](https://github.com/opentidehq/opentide/issues/1951)).
+- **`deploy` stops at more than 50 rules on one tenant**, with `deploy_bulk_refused`. Go on with `--allow-bulk`, or set `max_changed_rules` ([#740](https://github.com/opentidehq/opentide/issues/740)).
+- **A configuration key of the wrong type stops the run.** `deploy`, `generate docs`, `new` and `opentide query` name the file and the key ([#2494](https://github.com/opentidehq/opentide/issues/2494)).
+- **Schema errors are worded by opentide**: `missing required field` for `Field required`, `unknown field` for `Extra inputs are not permitted`. Codes and field paths are unchanged; SARIF and Code Quality fingerprints change once ([#2486](https://github.com/opentidehq/opentide/issues/2486)).
+- **`deploy replay-state` refuses `@{push}`.** It reads the repository without the `git` program; the other revisions git reads still work ([#1955](https://github.com/opentidehq/opentide/issues/1955)).
+- **The deprecated Pydantic methods of `opentide.models` are removed**: `model_fields`, `model_construct`, `model_rebuild` and `model_post_init` ([#2486](https://github.com/opentidehq/opentide/issues/2486)).
+- **The Rust SDK's types are open for growth.** `LanguageId`, `RuleConfigurations` and `SchemaError` are `#[non_exhaustive]`, the `python` and `stubs` features and `Platform::sharer()` are gone, and a deploy's configuration is typed ([#1911](https://github.com/opentidehq/opentide/issues/1911), [#2038](https://github.com/opentidehq/opentide/issues/2038), [#2494](https://github.com/opentidehq/opentide/issues/2494), [#2498](https://github.com/opentidehq/opentide/issues/2498)).
+
+**Added**
+
+- **Datadog Cloud SIEM support.** Deploy threshold, new value, anomaly and impossible travel rules from a `configurations.datadog` block. `validate`, `validate query --live`, `opentide query`, the editor and MCP all know Datadog's search syntax ([#1920](https://github.com/opentidehq/opentide/issues/1920)).
+- **`deploy --dry-run` shows what each tenant receives**, under `bodies`, so tenants with different exclusions or modifiers can be compared ([#2095](https://github.com/opentidehq/opentide/issues/2095)).
+- **MCP `graph` answers "where are we blind?"**: threats without an objective, without a rule, or without a rule in production, in one call ([#1045](https://github.com/opentidehq/opentide/pull/1045)).
+- **Check a query on its own as a rule's**, with `opentide validate query --position rule --platform …` ([#1993](https://github.com/opentidehq/opentide/issues/1993)).
+- **Sentinel and Microsoft Defender sign in with OpenID Connect**, with no client secret: set `auth = "oidc"` on a tenant ([#2420](https://github.com/opentidehq/opentide/issues/2420)).
+- **Defender rules are checked against Microsoft's documented limits**: custom details, alert placeholders, NRT queries and the fixed Defender XDR schedules ([#1890](https://github.com/opentidehq/opentide/issues/1890)).
+- **HarfangLab Sigma modifiers are checked**: a misspelt `contians` is a warning ([#1703](https://github.com/opentidehq/opentide/issues/1703)).
+- **Defender's advanced hunting functions are known**: `FileProfile`, `DeviceFromIP`, `SeenBy` and `AssignedIPAddresses` get hover and completion ([#1914](https://github.com/opentidehq/opentide/issues/1914)).
+- **`opentide setup mcp --claude-desktop` adds opentide to Claude Desktop** ([#1036](https://github.com/opentidehq/opentide/issues/1036)).
+- **Generated CI records deployments.** GitHub and Azure deploy jobs run in `staging` and `production` environments, Azure write-backs can push with `OPENTIDE_PUSH_URL`, and `doctor` checks GitLab's production resource group ([#2297](https://github.com/opentidehq/opentide/issues/2297), [#2298](https://github.com/opentidehq/opentide/issues/2298), [#2300](https://github.com/opentidehq/opentide/issues/2300)).
+- **Python 3.15 is supported.**
+
+**Changed**
+
+- **The editor keeps up with large workspaces.** A keystroke no longer rebuilds the workspace index, re-runs every open object's queries or rehashes every path ([#2122](https://github.com/opentidehq/opentide/issues/2122), [#1943](https://github.com/opentidehq/opentide/issues/1943), [#2002](https://github.com/opentidehq/opentide/issues/2002)).
+- **`validate`, `lint` and the language server use less memory and run faster** on large workspaces ([#1595](https://github.com/opentidehq/opentide/issues/1595)).
+- **`deploy` and `validate query --live` work on up to four tenants of a platform at once** ([#1940](https://github.com/opentidehq/opentide/issues/1940), [#1941](https://github.com/opentidehq/opentide/issues/1941)).
+- **`setup hooks`, `setup ci`, `new`, `generate inflight` and the home screen no longer need the `git` program** ([#1955](https://github.com/opentidehq/opentide/issues/1955)).
+- **`opentide deploy` reports every platform's rule outcome the same way** ([#2514](https://github.com/opentidehq/opentide/issues/2514)).
+
+**Fixed**
+
+- **The editor follows links, nested files and changes made while it starts**, with or without a file watcher ([#1777](https://github.com/opentidehq/opentide/issues/1777), [#2315](https://github.com/opentidehq/opentide/issues/2315), [#2320](https://github.com/opentidehq/opentide/issues/2320), [#2565](https://github.com/opentidehq/opentide/issues/2565)).
+- **The editor no longer stalls** on an unterminated Falco or ES|QL string, a long run of SPL macros, or unclosed YARA-L strings ([#2377](https://github.com/opentidehq/opentide/issues/2377), [#2381](https://github.com/opentidehq/opentide/issues/2381), [#2384](https://github.com/opentidehq/opentide/issues/2384), [#2388](https://github.com/opentidehq/opentide/issues/2388)).
+- **Removing a key from a Microsoft Defender rule puts the tenant back to the default** ([#1891](https://github.com/opentidehq/opentide/issues/1891)).
+- **`deploy --dry-run` applies tenant-scoped `[[modifiers]]`, exclusions and tags on every platform** ([#1952](https://github.com/opentidehq/opentide/issues/1952), [#2081](https://github.com/opentidehq/opentide/issues/2081)).
+- **A tenant with `strategies = "PREVIEW"` takes only that strategy** ([#2517](https://github.com/opentidehq/opentide/issues/2517)).
+- **`deploy` names the field a platform block gets wrong**, and refuses a platform it does not know ([#1951](https://github.com/opentidehq/opentide/issues/1951), [#1948](https://github.com/opentidehq/opentide/issues/1948)).
+- **A tenant's answer is capped at 64 MiB and can no longer hold a request forever**, and credentials no longer appear in a debug print ([#1936](https://github.com/opentidehq/opentide/issues/1936), [#1933](https://github.com/opentidehq/opentide/issues/1933)).
+- **KQL accepts nine forms Kusto accepts, and flags more it refuses** ([#1650](https://github.com/opentidehq/opentide/issues/1650)).
+- **VS Code suggests the opentide extension again, and serves its snippets in rules, threats and objectives** ([#2567](https://github.com/opentidehq/opentide/issues/2567), [#2569](https://github.com/opentidehq/opentide/issues/2569)).
+
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#120--2026-12-03) for every change.
+
+**Links**
+
+- [PyPI](https://pypi.org/project/opentide/1.2.0/)
+- [crates.io](https://crates.io/crates/opentide/1.2.0)
+- [npm](https://www.npmjs.com/package/@opentide/opentide/v/1.2.0)
+- [GitHub Release](https://github.com/opentidehq/opentide/releases/tag/v1.2.0)
+- [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md)
+
 ## 1.1.0 — 26 November 2026
 
 Microsoft Defender deploys work for every rule, and `validate` catches Defender blocks that would fail at deploy. Its breaking changes correct 1.0.0 defects.

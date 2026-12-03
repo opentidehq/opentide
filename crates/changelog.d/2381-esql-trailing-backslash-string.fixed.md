@@ -1,2 +1,0 @@
-#### `opentide-esql`
-- **Checking an ES|QL query with an unterminated string that ends in a backslash no longer stalls** ([#2381](https://github.com/opentidehq/opentide/issues/2381)). A query that opens a quote, fills the rest with escaped quotes (`"\"\"\"…`) and ends in a backslash took about two seconds at 16 KB and grew with the square of the size, because every quote searched the rest of the text for its closing one. The text is now read once.
